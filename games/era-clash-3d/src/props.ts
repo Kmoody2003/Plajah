@@ -54,7 +54,7 @@ export class Props {
     for (const list of groups.values()) {
       const src = list[0].mesh;
       const mesh = new THREE.InstancedMesh(src.geometry, src.material, list.length);
-      mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+      mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
       this.batches.push({ mesh, bodies: list });
       for (const b of list) b.mesh.visible = false;
@@ -62,14 +62,24 @@ export class Props {
     this.sync();
   }
   /** Copy each proxy's world transform into its batch (a held prop rides in Haru's hands). */
-  sync() {
+  private readonly settled = new WeakMap<Body, boolean>();
+  sync(force = true) {
     for (const { mesh, bodies } of this.batches) {
+      let changed = false;
       bodies.forEach((b, i) => {
+        // Flush the last pose on settling, including objects that broke at rest.
+        if (!force && (b.gone || (b.asleep && !b.held)) && this.settled.get(b) === b.gone) return;
+        if (b.gone || (b.asleep && !b.held)) this.settled.set(b, b.gone);
+        else this.settled.delete(b);
+        changed = true;
         if (b.gone) { mesh.setMatrixAt(i, Props.ZERO); return; }
         b.mesh.updateWorldMatrix(true, false);
         mesh.setMatrixAt(i, b.mesh.matrixWorld);
       });
-      mesh.instanceMatrix.needsUpdate = true;
+      if (changed) {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.boundingSphere = null;
+      }
     }
   }
 
@@ -139,7 +149,7 @@ export class Props {
     this.acc = Math.min(this.acc + dt, 0.05);
     const step = 1 / 60;
     while (this.acc >= step) { this.simulate(step, player, bodiesNear, targets); this.acc -= step; }
-    this.sync();
+    this.sync(false);
     for (let i = this.shards.length - 1; i >= 0; i--) {
       const s = this.shards[i]; s.t -= dt;
       const p = s.m.position, g = groundAt(p.x, p.z) + 0.03;

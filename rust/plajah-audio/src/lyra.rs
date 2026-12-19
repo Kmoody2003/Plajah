@@ -1528,7 +1528,13 @@ impl LyraVoice {
     fn brass_tone(&mut self, p: &Params) {
         let bright = p01(p, LY_BRIGHTNESS);
         let d = self.vel.clamp(0.0, 1.0);
-        let fc = (self.f0 * lerp(1.5, 20.0, d * d) * lerp(0.3, 1.6, bright)).clamp(250.0, 0.45 * self.sr);
+        let (inst, _) = brass_map(self.model, self.variant);
+        let inst_lp = match inst {
+            5.. => 0.68,
+            3..=4 => 0.80,
+            _ => 1.0,
+        };
+        let fc = (self.f0 * lerp(1.5, 13.5, d * d) * lerp(0.3, 1.6, bright) * inst_lp).clamp(250.0, 0.45 * self.sr);
         self.brass_lp_k = 1.0 - (-TAU * fc / self.sr).exp();
     }
 
@@ -1648,10 +1654,10 @@ impl LyraVoice {
         let age = self.heritage_age;
         let size = lerp(1.16, 0.84, p01(p, LY_BODY_SIZE));
         let (jet_k, base_pole, nz, lo, hi, rad, gain) = match self.variant {
-            1 => (0.86, 0.63, 0.06, 1050.0, 12500.0, 0.32, 1.6), // piccolo
-            2 => (1.14, 0.82, 0.09, 460.0,  5200.0,  0.18, 2.2), // alto flute
-            3 => (0.94, 0.68, 0.20, 780.0,  12000.0, 0.35, 1.6), // tin whistle
-            _ => (1.00, 0.74, 0.05, 620.0,  9200.0,  0.25, 1.8), // concert flute
+            1 => (0.86, 0.72, 0.045, 920.0,  6800.0, 0.20, 1.65), // piccolo
+            2 => (1.14, 0.87, 0.06,  420.0,  3200.0, 0.12, 2.25), // alto flute
+            3 => (0.94, 0.68, 0.20,  780.0, 12000.0, 0.35, 1.6),  // tin whistle
+            _ => (1.00, 0.82, 0.038, 560.0,  4800.0, 0.16, 1.85), // concert flute
         };
         self.jet_ratio = lerp(0.22, 0.42, p01(p, LY_EXCITE_POS)) * jet_k;
         self.pole = (base_pole + 0.06 * age - 0.08 * bright - 0.10 * 22050.0 / sr).clamp(0.20, 0.90);
@@ -1691,15 +1697,15 @@ impl LyraVoice {
         let bass = self.variant == 1;
         if bass {
             self.set_body(&[(400.0, 2.0, 0.35), (1100.0, 2.0, 0.25)], 1.0, p01(p, LY_BODY) * (1.0 + 0.25 * age));
-            self.dyn_lo = lerp(700.0, 1300.0, bright) * (1.0 - 0.14 * age);
-            self.dyn_hi = lerp(3500.0, 7000.0, bright) * (1.0 - 0.22 * age);
+            self.dyn_lo = lerp(520.0, 1050.0, bright) * (1.0 - 0.14 * age);
+            self.dyn_hi = lerp(1800.0, 4200.0, bright) * (1.0 - 0.22 * age);
         } else {
             // The tone-hole lattice cuts off around 1.5 kHz: below it odd harmonics, above it all.
             self.set_body(&[(1500.0, 1.5, 0.35), (3000.0, 2.0, 0.2)], 1.0, p01(p, LY_BODY) * (1.0 + 0.25 * age));
-            self.dyn_lo = lerp(1300.0, 2400.0, bright) * (1.0 - 0.14 * age);
-            self.dyn_hi = lerp(6000.0, 12000.0, bright) * (1.0 - 0.22 * age);
+            self.dyn_lo = lerp(1100.0, 2200.0, bright) * (1.0 - 0.14 * age);
+            self.dyn_hi = lerp(4200.0, 8800.0, bright) * (1.0 - 0.22 * age);
         }
-        self.rad_amt = 0.5;
+        self.rad_amt = if bass { 0.28 } else { 0.44 };
         self.direct = 0.85;
         self.gain = if bass { 4.0 } else { 3.5 };
     }
@@ -1715,7 +1721,7 @@ impl LyraVoice {
         self.max_drive = self.blow(p, self.vel);
         self.env_up = 1.0 / (lerp(0.01, 0.3, p01(p, LY_ATTACK)) * sr);
         self.env_down = 1.0 / (lerp(0.03, 0.6, p01(p, LY_DECAY)) * sr);
-        self.noise_gain = p01(p, LY_NOISE) * 0.18;
+        self.noise_gain = 0.025 + p01(p, LY_NOISE) * 0.14;
         self.growl = p01(p, LY_DRIVE) * 0.4;
         let bright = p01(p, LY_BRIGHTNESS);
         let age = self.heritage_age;
@@ -1735,8 +1741,8 @@ impl LyraVoice {
                 self.gain = 2.5;
             }
         }
-        self.dyn_lo = lerp(1500.0, 2600.0, bright) * (1.0 - 0.14 * age);
-        self.dyn_hi = lerp(6000.0, 11000.0, bright) * (1.0 - 0.22 * age);
+        self.dyn_lo = lerp(1350.0, 2400.0, bright) * (1.0 - 0.14 * age);
+        self.dyn_hi = lerp(4200.0, 8200.0, bright) * (1.0 - 0.22 * age);
         self.rad_amt = 0.5;
         self.direct = 0.45;
     }

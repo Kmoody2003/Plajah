@@ -152,6 +152,22 @@ export const GARMENTS: GarmentItem[] = [
   g('kosode-indigo', 'Indigo asa kosode', 'kosode', '#31334a', 'canvas', 'Sayo Flow turnaround', { roughness: 0.86 }),
   g('juban-white', 'White juban', 'juban', '#e8e3d6', 'plain', 'Sayo Flow turnaround', { roughness: 0.8 }),
   g('tabi-zori', 'White tabi on straw zori', 'tabi', '#efece4', 'plain', 'Sayo Flow turnaround'),
+  // Era Clash cast (Kenne's Flow sheets, Era Clash Assets 12-17-26): the base layers under each character's Forge kit
+  // (scripts/eraclash3d/characters/<id>-flow/rig.json, built on the rig by scripts/avatar/.eraKit.tmp.ts)
+  g('gambeson-oat', 'Quilted gambeson sleeves', 'longsleeve', '#a99c7c', 'canvas', 'Knight Flow turnaround'),
+  g('chausses-mail', 'Mail chausses', 'trousers', '#6b6b6a', 'knit', 'Knight Flow turnaround'),
+  g('boot-riding', 'Turned-down riding boot', 'tallBoot', '#5c3c26', 'leather', 'Knight Flow turnaround'),
+  g('happi-indigo', 'Indigo work happi', 'shirtOpen', '#3d4f6c', 'canvas', 'Fisherman Flow turnaround'),
+  g('fundoshi', 'Cotton loincloth', 'shorts', '#cfc8b6', 'canvas', 'Fisherman Flow turnaround'),
+  g('waraji', 'Straw waraji', 'sandal', '#a68b5c', 'canvas', 'Fisherman Flow turnaround'),
+  g('kosode-grey', 'Grey kosode', 'kosode', '#7b7c7a', 'canvas', 'Magistrate Kuroda Flow turnaround'),
+  g('kataginu-black', 'Black kataginu', 'vest', '#1d1d1f', 'canvas', 'Magistrate Kuroda Flow turnaround'),
+  g('jinbaori-black', 'Black jinbaori', 'vest', '#1b1a1a', 'canvas', 'Armored daimyo Flow turnaround', { trimColor: '#b08a3a' }),
+  g('trousers-earth', 'Brown wool trousers', 'trousers', '#57483a', 'canvas', 'Sea-raider Flow turnaround'),
+  g('trousers-ash', 'Grey hemp trousers', 'trousers', '#7a756b', 'canvas', 'Warrior monk Flow turnaround'),
+  g('mail-shirt', 'Riveted mail shirt', 'longsleeve', '#5d5e5e', 'knit', 'Sea-raider Flow turnaround'),
+  g('wrap-boot', 'Wrapped leg and shoe', 'tallBoot', '#6d6152', 'canvas', 'Warrior monk Flow turnaround'),
+  g('ls-iron', 'Blackened arming coat', 'longsleeve', '#2a2a2b', 'canvas', 'Armored captain Flow turnaround'),
   g('blouse-rust', 'Rust linen blouse', 'blouse', '#a9532f', 'canvas', 'Female character turnaround'),
   g('trousers-charcoal', 'Charcoal tapered trousers', 'trousers', '#3a3b3f', 'tweed', 'Female character turnaround', { color2: '#2a2b2e' }),
   g('trousers-black', 'Black suit trousers', 'trousers', '#1b1b1e', 'plain', 'Female architect turnaround'),
@@ -334,8 +350,53 @@ export const LOOKS: Look[] = [
   // turnaround + face close-up (scripts/avatar/sheetTurntable.py → headFromTurntable.ts), body fitted to the same sheet
   L('sayo', 'Lady Sayo', 'Sayo Flow turnaround', 'Era Clash: the daimyo\'s daughter', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 0, age: 21, muscle: 0.4, mass: 0.32, height: 0.65 }, '#e6c2a8', {
     top: 'juban-white', outer: 'kosode-indigo', feet: 'tabi-zori', gear: ['obi-rose'],
-    hair: 'lowpony', hairColor: '#110d0b', brows: 'none',
+    hair: 'lowponySleek', hairColor: '#110d0b', brows: 'none',
   }, '#2a1a12'),
+  // the Era Clash cast on the rig (Kenne's Flow sheets + turntables): base layers here, armour and period pieces from
+  // the Forge kit (scripts/eraclash3d/characters/<id>-flow/rig.json); scored by forgeFidelity against sheet and turntable
+  L('era-knight', 'Sir Roland', 'Knight Flow turnaround 17805cd5 + turntable 1e93e56b', 'Era Clash: the knight', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 1, age: 38, muscle: 0.8, mass: 0.75, height: 0.6 }, '#d6a688', {
+    top: 'gambeson-oat', bottom: 'chausses-mail', feet: 'boot-riding', hair: 'textured', hairColor: '#4a3322', beard: 'boxed',
+  }, '#5a4a3a'),
+  L('era-monk', 'Chen', 'Warrior monk Flow turnaround dc9e6a2c + turntable 6d5588fb', 'Era Clash: the warrior monk', { blendA: 0.05, blendB: 0.85, blendC: 0.1, sex: 1, age: 45, muscle: 0.65, mass: 0.4, height: 0.63 }, '#c99470', {
+    top: 'tee-mustard', bottom: 'trousers-ash', feet: 'wrap-boot', hair: 'bald', hairColor: '#1a1512', beard: 'none',
+  }, '#2a1a12'),
+  L('era-chieftain', 'Norse chieftain', 'Chieftain Flow turnaround b7c109f6 + turntable 561f9b0c', 'Era Clash: the raider chieftain', { blendA: 0.05, blendB: 0.05, blendC: 0.9, sex: 1, age: 52, muscle: 0.75, mass: 0.8, height: 0.6 }, '#d9a482', {
+    top: 'mail-shirt', bottom: 'trousers-earth', feet: 'boot-adventure', hair: 'longWavy', hairColor: '#7a3e1e', beard: 'full',
+  }, '#4a5a6a'),
+  L('era-raider', 'Sea raider', 'Sea-raider Flow turnaround 6ebb934f + turntable 284a88c3', 'Era Clash: a northern sea raider', { blendA: 0.05, blendB: 0.05, blendC: 0.9, sex: 1, age: 36, muscle: 0.7, mass: 0.6, height: 0.54 }, '#d7a487', {
+    top: 'mail-shirt', bottom: 'trousers-earth', feet: 'wrap-boot', hair: 'mediumWavy', hairColor: '#5a3b24', beard: 'full',
+  }, '#4a5a6a'),
+  L('era-daimyo', 'Lord Takamine', 'Armored daimyo Flow turnaround c9058c9a + turntable 9251fe3b', 'Era Clash: the daimyo', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 58, muscle: 0.55, mass: 0.5, height: 0.58 }, '#c8956e', {
+    top: 'ls-black', outer: 'jinbaori-black', bottom: 'trousers-navy', feet: 'tabi-zori', hair: 'bun', hairColor: '#6e6a66', beard: 'mustache',
+  }, '#24160f'),
+  L('era-captain', 'The armoured captain', 'Armored captain Flow turnaround ebab2b7f + turntable f83e7998', 'Era Clash: the dark captain', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 1, age: 40, muscle: 0.75, mass: 0.6, height: 0.57 }, '#c99a7a', {
+    top: 'ls-iron', bottom: 'chausses-mail', feet: 'boot-combat', hair: 'crew', hairColor: '#1a1512', beard: 'none', gear: ['helmet-black'],
+  }, '#3a2a1a'),
+  L('era-fisherman', 'Otsu fisherman', 'Fisherman Flow turnaround ce3ae39d + turntable aa67d73b', 'Era Clash: a fisherman of Otsu-no-ura', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 48, muscle: 0.55, mass: 0.3, height: 0.51 }, '#b98560', {
+    outer: 'happi-indigo', bottom: 'fundoshi', feet: 'waraji', hair: 'crew', hairColor: '#2a2420', beard: 'stubble',
+  }, '#24160f'),
+  L('era-magistrate', 'Magistrate Kuroda', 'Magistrate Kuroda Flow turnaround fb6a554e + turntable 86078ba5', 'Era Clash: the magistrate', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 50, muscle: 0.45, mass: 0.4, height: 0.6 }, '#d2a27e', {
+    top: 'juban-white', outer: 'kosode-grey', feet: 'tabi-zori', hair: 'bun', hairColor: '#16120f', beard: 'none',
+  }, '#24160f'),
+  // the six Otsu-no-ura townsfolk (Flow sheet 95e835e4, turntable 88ae4555): sides and backs from the turntable
+  L('era-tf-woman', 'Otsu townswoman', 'Townsfolk sheet 95e835e4 #1', 'Era Clash: a townswoman with a basket', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 0, age: 42, muscle: 0.4, mass: 0.4, height: 0.52 }, '#c8956e', {
+    top: 'juban-white', outer: 'kosode-indigo', feet: 'waraji', hair: 'lowbun', hairColor: '#1a1512', brows: 'none',
+  }, '#24160f'),
+  L('era-tf-carpenter', 'Old carpenter', 'Townsfolk sheet 95e835e4 #2', 'Era Clash: the old carpenter', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 68, muscle: 0.5, mass: 0.25, height: 0.47 }, '#b98560', {
+    outer: 'happi-indigo', bottom: 'trousers-navy', feet: 'waraji', hair: 'crew', hairColor: '#8a8580', beard: 'stubble',
+  }, '#24160f'),
+  L('era-tf-boy', 'Town boy', 'Townsfolk sheet 95e835e4 #3', 'Era Clash: a town boy', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 12, muscle: 0.3, mass: 0.3, height: 0.62 }, '#c8956e', {
+    outer: 'happi-indigo', bottom: 'fundoshi', feet: 'waraji', hair: 'crew', hairColor: '#120f0d', beard: 'none',
+  }, '#24160f'),
+  L('era-tf-acolyte', 'Temple acolyte', 'Townsfolk sheet 95e835e4 #4', 'Era Clash: the temple acolyte', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 35, muscle: 0.45, mass: 0.4, height: 0.56 }, '#c8956e', {
+    top: 'juban-white', outer: 'kosode-grey', bottom: 'trousers-ash', feet: 'tabi-zori', hair: 'bald', hairColor: '#1a1512', beard: 'none',
+  }, '#24160f'),
+  L('era-tf-labourer', 'Harbour labourer', 'Townsfolk sheet 95e835e4 #5', 'Era Clash: a harbour labourer', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 40, muscle: 0.6, mass: 0.5, height: 0.55 }, '#b98560', {
+    outer: 'happi-indigo', bottom: 'trousers-navy', feet: 'waraji', hair: 'crew', hairColor: '#16120f', beard: 'stubble',
+  }, '#24160f'),
+  L('era-tf-ashigaru', 'Ashigaru watchman', 'Townsfolk sheet 95e835e4 #6', 'Era Clash: an ashigaru of the watch', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 30, muscle: 0.6, mass: 0.45, height: 0.5 }, '#c8956e', {
+    top: 'ls-iron', outer: 'kosode-grey', bottom: 'trousers-navy', feet: 'wrap-boot', hair: 'crew', hairColor: '#16120f', beard: 'stubble',
+  }, '#24160f'),
 ];
 
 export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));
@@ -385,5 +446,9 @@ for (const l of LOOKS) {
     };
   }
 }
+// Lady Sayo, fitted in profile against her Flow turnaround (sculpt sweep 12-18, scored by forgeFidelity): a fuller
+// chest (the kosode front stood behind the art's line: side torso IoU 0.907 → 0.931 at +0.2, worse past it) and a
+// slightly shallower skull (side head 0.874 → 0.880 at −0.3). Set after the head loop, which drops face channels.
+{ const sayo = LOOKS.find((l) => l.id === 'sayo'); if (sayo) sayo.sculpt = { ...(sayo.sculpt ?? {}), chest: 0.2, headDepth: -0.3 }; }
 export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));
 export const DEFAULT_OUTFIT: OutfitSelection = LOOKS[0].outfit;

@@ -4,6 +4,7 @@
 // weapons later in the campaign share the exact same aiming feel, ballistic preview, and draw-release tension.
 import * as THREE from 'three/webgpu';
 import { getActiveInputMode } from '../../../../playkit/platform/mobileStandard';
+import { flowPart } from '../flowAssets';
 
 export type AimKind = 'harpoon' | 'bow';
 
@@ -168,6 +169,13 @@ export class AimThrow {
     const hook = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 6, 10), iron);
     hook.position.z = -0.48;
     this.harpoon.add(shaft, tip, barbL, barbR, hook);
+    // Kenne's Flow grappling harpoon (flowAssets.ts: built shaft-up, 0.78 m) replaces the primitives once it loads:
+    // laid tip to +Z, a little over life size so it reads in flight
+    void flowPart('grapple_harpoon', 'harpoon', { fit: 1.1 }).then((h) => {
+      h.rotation.x = Math.PI / 2;
+      for (const c of [shaft, tip, barbL, barbR, hook]) c.visible = false;
+      this.harpoon.add(h);
+    }, (e) => console.warn('[eraclash3d] harpoon kept its stand-in', e));
     this.harpoon.visible = false;
     this.group.add(this.harpoon);
 

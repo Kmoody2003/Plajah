@@ -18,7 +18,7 @@ export interface HairStyle {
   shell?: { top: number; fade?: number; noise?: number; noiseScale?: number; ridges?: number; volume?: number; hairline?: number };
   strands?: { kind: 'ribbon' | 'loc' | 'braid'; length: number; count: number; width: number; wave?: number; from?: 'back' | 'all' | 'crown'; bangs?: boolean };
   bun?: { size: number; at: 'crown' | 'nape' | 'top'; twin?: boolean };
-  ponytail?: { length: number; at: 'crown' | 'nape'; twin?: boolean; /** gathered tight and lying down the back (period updos), not fanned out */ sleek?: boolean };
+  ponytail?: { length: number; at: 'crown' | 'nape'; twin?: boolean; /** gathered tight and lying down the back (period updos), not fanned out */ sleek?: boolean; /** the tie's colour (default near-black elastic); a period paper motoyui is white */ tie?: string };
   /** structural groom silhouette specializations handled natively by hairEngine.ts */
   crest?: 'mohawk' | 'mullet' | 'pompadour' | 'slickback' | 'undercut';
   fringe?: 'curtain' | 'sideSweep' | 'full';
@@ -68,7 +68,7 @@ export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'ponytail', name: 'Ponytail', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.3, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'highPonyWaves', name: 'High wavy pony', group: 'Updos', shell: { top: 0.010, fade: 0.05 }, ponytail: { length: 0.40, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'lowpony', name: 'Low ponytail', group: 'Updos', shell: { top: 0.01, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.26, at: 'nape' }, source: "Women's ponytail and bun hairstyles" }),
-  s({ id: 'lowponySleek', name: 'Sleek low ponytail', group: 'Updos', shell: { top: 0.01, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.3, at: 'nape', sleek: true }, source: 'Sayo Flow turnaround' }),
+  s({ id: 'lowponySleek', name: 'Sleek low ponytail', group: 'Updos', shell: { top: 0.01, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.3, at: 'nape', sleek: true, tie: '#e8e2d6' }, source: 'Sayo Flow turnaround' }),
   s({ id: 'twinPigtails', name: 'Twin pigtails', group: 'Updos', shell: { top: 0.009, fade: 0.05 }, ponytail: { length: 0.28, at: 'crown', twin: true }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'pixie', name: 'Pixie', group: 'Medium', shell: { top: 0.02, fade: 0.4, noise: 0.3, volume: 0.3 }, source: 'Short layered hairstyles' }),
   s({ id: 'bob', name: 'Straight bob', group: 'Medium', shell: { top: 0.012, fade: 0, noise: 0.05 }, strands: { kind: 'ribbon', length: 0.1, count: 220, width: 0.02, from: 'all' }, source: 'Women straight bob hairstyle sheet' }),

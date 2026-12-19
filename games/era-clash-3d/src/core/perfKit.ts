@@ -8,7 +8,7 @@
 //   GpuDynamicResolution — holds the frame budget by GPU time (timestamp queries), not by the wall-clock frame time:
 //     a CPU-bound frame (hundreds of draws) no longer drops the internal resolution, which only blurred the picture
 //     without making it any faster.
-import type * as THREE from 'three/webgpu';
+import * as THREE from 'three/webgpu';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
 /** Cull an InstancedMesh with nothing in it before three does any per-object work; restore it once it fills.
@@ -51,6 +51,9 @@ interface LodUd { charLod?: Lvl; charLodFull?: THREE.BufferGeometry; charLodShad
 const reduced = new Map<THREE.BufferGeometry, (THREE.BufferGeometry | null)[]>();
 const KEEP = [1, 0.4, 0.15];
 export class CharacterLod {
+  private readonly frustum = new THREE.Frustum();
+  private readonly vp = new THREE.Matrix4();
+  private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 5);
   private list: THREE.SkinnedMesh[] = [];
   private scanT = 1e9;
   private queue: [THREE.BufferGeometry, number][] = [];
@@ -103,6 +106,8 @@ export class CharacterLod {
         this.list.push(o as THREE.SkinnedMesh);
       });
     }
+    this.vp.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.vp, this.camera.coordinateSystem, this.camera.reversedDepth);
     const c = this.camera.matrixWorld.elements, cx = c[12], cy = c[13], cz = c[14];
     const { mid, far, shadow, hide } = this.o;
     for (let i = 0; i < this.list.length; i++) {
@@ -111,7 +116,11 @@ export class CharacterLod {
       const cur = ud.charLod ?? 0;
       // hysteresis: a figure must come 2 m inside a threshold to step back up
       const pad = (t: number, lvlAbove: number) => (cur > lvlAbove ? t - 2 : t);
-      const want: Lvl = d > pad(hide, 2) ? 3 : d > pad(far, 1) ? 2 : d > pad(mid, 0) ? 1 : 0;
+      // Animated meshes disable Three's bind-pose culling. Retain potential
+      // close shadow casters, with space for animation and weapon reach.
+      this.bounds.center.set(e[12], e[13] + 1, e[14]);
+      const outside = d > shadow + 5 && !this.frustum.intersectsSphere(this.bounds);
+      const want: Lvl = outside || d > pad(hide, 2) ? 3 : d > pad(far, 1) ? 2 : d > pad(mid, 0) ? 1 : 0;
       if (ud.charLodShadow === undefined) ud.charLodShadow = m.castShadow;
       const sh = ud.charLodShadow && d < shadow;
       if (m.castShadow !== sh) m.castShadow = sh;
@@ -139,6 +148,13 @@ export class CharacterLod {
 export class GpuDynamicResolution {
   height: number;
   gpuMs = 0;
+  private staleSeconds = 0;
+  get stale() { return this.staleSeconds > 1.5; }
+  setBounds(min: number, max: number, height: number) {
+    this.o.min = min;
+    this.o.max = max;
+    this.height = height;
+  }
   readonly timestamps: boolean;
   private busy = false; private frames = 0;
   private acc = 0; private n = 0; private hold = 0;
@@ -151,6 +167,7 @@ export class GpuDynamicResolution {
   }
   /** Call right after the frame's render (its commands are submitted); dt in seconds. */
   afterRender(dt: number) {
+    this.staleSeconds += Math.min(dt, .1);
     this.frames++;
     if (!this.busy && this.frames >= 4) {
       this.busy = true; this.frames = 0;
@@ -159,7 +176,12 @@ export class GpuDynamicResolution {
       const q = (this.renderer.backend as any)?.device?.queue as GPUQueue | undefined;
       const read: Promise<number | undefined> = this.timestamps ? this.renderer.resolveTimestampsAsync('render' as never).then((ms) => (ms as number | undefined) ?? 0)
         : q ? q.onSubmittedWorkDone().then(() => performance.now() - t0) : Promise.resolve(undefined);
-      read.then((ms) => { if (ms !== undefined && ms > 0) { this.acc += ms; this.n++; } }).catch(() => {}).finally(() => { this.busy = false; });
+      read.then((ms) => {
+        if (ms !== undefined && Number.isFinite(ms) && ms > 0) {
+          this.staleSeconds = 0;
+          this.acc += ms; this.n++;
+        }
+      }).catch(() => {}).finally(() => { this.busy = false; });
     }
     this.hold -= dt;
     if (this.n < 3 || this.hold > 0) return;
@@ -170,7 +192,7 @@ export class GpuDynamicResolution {
     const want = h * Math.sqrt(budget / Math.max(0.5, ms));
     if (ms > budget * 1.05) h -= Math.min(h * 0.15, Math.max(h * 0.05, h - want));
     else if (ms < budget * 0.75) h += Math.min(h * 0.1, Math.max(h * 0.05, want - h));
-    h = Math.round(Math.min(this.o.max, Math.max(this.o.min, h)) / 8) * 8;
+    h = Math.min(this.o.max, Math.max(this.o.min, Math.round(h / 8) * 8));
     if (Math.abs(h - this.height) >= 8) { this.height = h; this.o.apply(h); this.hold = 0.5; }
     else this.hold = 0.25;
   }

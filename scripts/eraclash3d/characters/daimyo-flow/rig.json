@@ -1,0 +1,24 @@
+{
+  "look": "era-daimyo",
+  "kit": [
+    "do",
+    "watagami",
+    "kusazuri",
+    "sode",
+    "kote",
+    "suneate",
+    "eri",
+    "obi",
+    "kabuto",
+    "katana"
+  ],
+  "colors": {
+    "lacquer": "#1c1c1e",
+    "lace": "#7a1e1c"
+  },
+  "arms": [
+    0.85,
+    0.12
+  ],
+  "head": 1.12
+}

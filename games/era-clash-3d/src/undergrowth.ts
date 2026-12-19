@@ -215,10 +215,10 @@ interface Kind {
 
 export interface Undergrowth { group: THREE.Group; update(cam: THREE.Vector3): void; count(): number }
 
-export function buildUndergrowth(env: FloorEnv): Undergrowth {
+export function buildUndergrowth(env: FloorEnv, compact = false): Undergrowth {
   const group = new THREE.Group(); group.name = 'undergrowth';
   const kinds: Kind[] = [
-    { name: 'fern', role: 'fern', near: fernGeo(), far: fernGeo(5, 2), map: frondTex(), bend: 0.35, tint: 0.95, perTile: 110, tries: 260, size: [0.7, 1.45],
+    { name: 'fern', role: 'fern', near: compact ? fernGeo(6, 4) : fernGeo(), far: compact ? fernGeo(4, 2) : fernGeo(5, 2), map: frondTex(), bend: 0.35, tint: 0.95, perTile: 110, tries: 260, size: [0.7, 1.45],
       at: (x, z, e) => { const c = e.canopy(x, z), rv = e.riverEdge(x, z); return e.wild(x, z) * Math.max(c * 0.85, rv > 0 && rv < 6 ? 0.5 : 0) * (e.roadD(x, z) > 5.5 ? 1 : 0); } },
     { name: 'yamabuki', role: 'shrub', near: shrubGeo(), far: shrubGeo(8), map: shrubTex('#f2c21a', '#d08a10', 5, 7, 34), bend: 0.12, perTile: 14, tries: 60, size: [0.9, 1.6],
       at: (x, z, e) => { const c = e.canopy(x, z), dr = e.roadD(x, z); return dr < 6 ? 0 : e.wild(x, z) * ((c > 0.15 && c < 0.7 ? 0.35 : 0.05) + (dr < 11 ? 0.35 : 0)); } },

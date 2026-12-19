@@ -23,7 +23,7 @@ import type { GpuTier, PartRecipe } from '../playkit/parts/types';
 const REQUEST = 'rune-etched bone dagger, 40 cm, Void Stalker tier';
 
 test('every family builds and passes every check at its defaults, on both GPU tiers', () => {
-  assert.equal(FAMILIES.length, 10);
+  assert.equal(FAMILIES.length, 11);
   for (const f of FAMILIES) for (const tier of ['low', 'high'] as GpuTier[]) {
     const part = buildPart(defaultRecipe(f.id, 3), { tier });
     const r = validatePart(part);

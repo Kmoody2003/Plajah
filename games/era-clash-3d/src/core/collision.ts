@@ -2,7 +2,6 @@
 // Handles walls, floors, ramps and stairs (steps ≤ ~0.35 m are climbed by the
 // capsule's rounded base plus an explicit step-up probe).
 import * as THREE from 'three/webgpu';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
 
 /** Mark an object (and its descendants) as world collision. */
@@ -52,20 +51,35 @@ export class CollisionWorld {
   /** (Re)build from the current scene graph. Call after async props finish loading. */
   rebuild() {
     this.root.updateMatrixWorld(true);
-    const geos: THREE.BufferGeometry[] = [];
+    // Keep shared terrain vertices. Expanding every triangle, cloning and
+    // merging them again created a large transient allocation at boot.
+    const meshes: THREE.Mesh[] = [];
+    let vertexCount = 0, indexCount = 0;
     this.root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || !m.userData.collide || (m as unknown as THREE.InstancedMesh).isInstancedMesh) return;
       const src = m.geometry;
       if (!src?.attributes.position) return;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', src.attributes.position.clone());
-      if (src.index) g.setIndex(src.index.clone());
-      g.applyMatrix4(m.matrixWorld);
-      geos.push(g.index ? g.toNonIndexed() : g);
+      meshes.push(m);
+      vertexCount += src.attributes.position.count;
+      indexCount += src.index?.count ?? src.attributes.position.count;
     });
-    if (!geos.length) return;
-    const merged = mergeGeometries(geos, false)!;
+    if (!meshes.length) return;
+    const points = new Float32Array(vertexCount * 3), indices = new Uint32Array(indexCount);
+    let base = 0, cursor = 0;
+    const v = new THREE.Vector3();
+    for (const mesh of meshes) {
+      const { attributes: { position }, index } = mesh.geometry;
+      for (let i = 0; i < position.count; ++i) {
+        v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).toArray(points, (base + i) * 3);
+      }
+      const count = index?.count ?? position.count;
+      for (let i = 0; i < count; ++i) indices[cursor++] = base + (index ? index.getX(i) : i);
+      base += position.count;
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(points, 3));
+    merged.setIndex(new THREE.BufferAttribute(indices, 1));
     this.bvh = new MeshBVH(merged);
     this.debugMesh.geometry = merged;
   }

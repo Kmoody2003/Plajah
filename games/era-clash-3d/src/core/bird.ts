@@ -36,23 +36,46 @@ export const SPECIES: Record<string, BirdSpecies> = {
   },
 };
 
-/** A feather atlas: one card, base at v=0, tip at v=1; alpha cuts the vane's outline. */
-function featherTexture(sp: BirdSpecies) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+/**
+ * A feather atlas: one card, base at v=0, tip at v=1; alpha cuts the vane's outline. `bars` sets how strongly it is
+ * barred (flight and tail feathers are banded; the coverts over them are near plain with a pale edge, per the sheet).
+ */
+function featherTexture(sp: BirdSpecies, bars = 0.85) {
+  const W = 128, H = 512;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d')!;
   const base = new THREE.Color(sp.plumage.feather), bar = new THREE.Color(sp.plumage.featherBar);
   const css = (col: THREE.Color, a = 1) => `rgba(${(col.r * 255) | 0},${(col.g * 255) | 0},${(col.b * 255) | 0},${a})`;
-  g.clearRect(0, 0, 64, 256);
-  // the vane: a long leaf, rounded at the tip, narrow at the quill (canvas y=0 is the tip)
-  g.beginPath(); g.moveTo(32, 252);
-  g.bezierCurveTo(4, 200, 2, 40, 30, 3); g.bezierCurveTo(62, 40, 60, 200, 32, 252); g.closePath();
-  g.fillStyle = css(base); g.fill();
+  g.clearRect(0, 0, W, H);
+  // the vane: a long leaf, rounded at the tip, narrow at the quill (canvas y=0 is the tip); the outer vane narrower
+  const cx = W * 0.47;
+  g.beginPath(); g.moveTo(cx, H - 4);
+  g.bezierCurveTo(W * 0.1, H * 0.78, W * 0.04, H * 0.16, cx, 5); g.bezierCurveTo(W * 0.98, H * 0.16, W * 0.95, H * 0.78, cx, H - 4); g.closePath();
+  // the vane darkens toward its edges and its base (where the next feather covers it)
+  const lg = g.createLinearGradient(0, 0, W, 0);
+  lg.addColorStop(0, css(base.clone().multiplyScalar(0.72))); lg.addColorStop(0.47, css(base.clone().multiplyScalar(1.08))); lg.addColorStop(1, css(base.clone().multiplyScalar(0.8)));
+  g.fillStyle = lg; g.fill();
   g.save(); g.clip();
-  for (let y = 14; y < 240; y += 26) { g.fillStyle = css(bar, 0.85); g.fillRect(0, y, 64, 9); }   // dark bars
-  for (let i = 0; i < 90; i++) { g.strokeStyle = css(base.clone().multiplyScalar(0.8 + Math.random() * 0.4), 0.35); g.beginPath(); const y = Math.random() * 256; g.moveTo(32, y); g.lineTo(Math.random() < 0.5 ? 0 : 64, y - 18); g.stroke(); }   // barbs
+  // soft dark bars, each a little wavy and closer together toward the tip
+  if (bars > 0) for (let y = 30, k = 0; y < H - 30; y += 44 - k * 1.5, k++) {
+    const bg = g.createLinearGradient(0, y - 8, 0, y + 14);
+    bg.addColorStop(0, css(bar, 0)); bg.addColorStop(0.45, css(bar, bars)); bg.addColorStop(1, css(bar, 0));
+    g.fillStyle = bg; g.beginPath(); g.moveTo(0, y + 4);
+    for (let x = 0; x <= W; x += 16) g.lineTo(x, y + Math.sin(x * 0.08 + k) * 3 - (Math.abs(x - cx) / W) * 10);
+    g.lineTo(W, y + 22); g.lineTo(0, y + 22); g.closePath(); g.fill();
+  }
+  // barbs: fine strokes slanting from the rachis toward the tip
+  for (let i = 0; i < 420; i++) {
+    const y = Math.random() * H, side = Math.random() < 0.5 ? -1 : 1, len = 20 + Math.random() * 50;
+    g.strokeStyle = css(base.clone().multiplyScalar(0.7 + Math.random() * 0.55), 0.22); g.lineWidth = 1;
+    g.beginPath(); g.moveTo(cx, y); g.lineTo(cx + side * len, y - len * 0.45); g.stroke();
+  }
+  // the pale fringe round the tip
+  const tg = g.createLinearGradient(0, 0, 0, 40); tg.addColorStop(0, 'rgba(225,222,212,0.55)'); tg.addColorStop(1, 'rgba(225,222,212,0)');
+  g.fillStyle = tg; g.fillRect(0, 0, W, 40);
   g.restore();
-  g.strokeStyle = 'rgba(225,220,205,0.9)'; g.lineWidth = 2; g.beginPath(); g.moveTo(32, 256); g.lineTo(32, 6); g.stroke();   // rachis
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  g.strokeStyle = 'rgba(215,210,195,0.85)'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(cx, H); g.lineTo(cx, 10); g.stroke();   // rachis
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
 
@@ -103,7 +126,10 @@ export class Bird {
     const bodyMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
     const under = smoothstep(float(0.05), float(-0.35), normalLocal.y);
     const bars = smoothstep(float(0.55), float(0.85), sin(positionLocal.z.mul(170).add(sin(positionLocal.x.mul(90)).mul(0.8))));
-    bodyMat.colorNode = mix(color(P.back), mix(color(P.under), color(P.bar), bars.mul(0.75)), under);
+    // the mantle (back): rows of overlapping feathers, each paler at its edge (the sheet's top view)
+    const scale = smoothstep(float(0.55), float(0.95), sin(positionLocal.x.mul(140)).mul(sin(positionLocal.z.mul(110).add(positionLocal.x.abs().mul(70)))).abs());
+    const back = mix(color(P.back), color(P.back).mul(1.35), scale.mul(0.45));
+    bodyMat.colorNode = mix(back, mix(color(P.under), color(P.bar), bars.mul(0.75)), under);
     const b = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), bodyMat);
     b.scale.set(...sp.body); b.position.z = 0; b.castShadow = true;
     // the breast fuller and lower than the back
@@ -140,6 +166,8 @@ export class Bird {
     const foldMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.8 });
     foldMat.colorNode = mix(color(P.back), color(P.featherBar), smoothstep(float(0.6), float(0.9), sin(positionLocal.z.mul(60))).mul(0.35));
     const card = (len: number, w: number) => { const m = new THREE.Mesh(featherGeo(len, w), fMat); m.castShadow = true; return m; };
+    const covMat = new THREE.MeshStandardNodeMaterial({ map: featherTexture(sp, 0.25), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 });
+    const covert = (len: number, w: number) => { const m = new THREE.Mesh(featherGeo(len, w), covMat); m.castShadow = true; return m; };
     // the tail: a fan from the rump
     const tailRoot = new THREE.Object3D(); tailRoot.position.set(0, sp.body[1] * 0.1, -sp.body[2] * 0.82); this.body.add(tailRoot);
     for (let i = 0; i < sp.tail.n; i++) { const f = new THREE.Object3D(); f.add(card(sp.tail.len, sp.tail.w)); f.position.y = i * 0.0012; tailRoot.add(f); this.tail.push(f); }
@@ -150,7 +178,16 @@ export class Bird {
       const elbow = new THREE.Object3D(); elbow.position.x = s * arm; shoulder.add(elbow);
       const wrist = new THREE.Object3D(); wrist.position.x = s * fore; elbow.add(wrist);
       // coverts: a broad card over the arm, so the leading edge is closed
-      const cov = card(sp.secondaries.len * 0.55, arm * 1.1); cov.position.set(s * arm * 0.5, 0.004, 0.01); shoulder.add(cov);
+      const cov = covert(sp.secondaries.len * 0.55, arm * 1.1); cov.position.set(s * arm * 0.5, 0.004, 0.01); shoulder.add(cov);
+      // greater coverts (half over the secondaries) and lesser coverts (a short row at the leading edge), on the
+      // forearm and the arm, each row a step higher so the rows lie over one another like the sheet's wing
+      const rows: [THREE.Object3D, number, number][] = [[elbow, -arm * 0.15, fore], [shoulder, 0, arm]];
+      for (const [joint, x0, span] of rows) for (const [n, len, w, y, z] of [[8, 0.5, 0.042, 0.02, 0.012], [7, 0.3, 0.036, 0.026, 0.03]] as const) {
+        for (let i = 0; i < n; i++) {
+          const k = i / (n - 1), f = covert(sp.secondaries.len * len * (1 - 0.15 * k), w);
+          f.position.set(s * (x0 + span * k), y + 0.0008 * i, z); f.rotation.y = -s * 0.08; joint.add(f);
+        }
+      }
       const sec: THREE.Object3D[] = [], prim: THREE.Object3D[] = [];
       for (let i = 0; i < sp.secondaries.n; i++) {
         const f = new THREE.Object3D(); const k = i / (sp.secondaries.n - 1);

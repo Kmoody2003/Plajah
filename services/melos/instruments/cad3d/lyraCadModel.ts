@@ -107,12 +107,25 @@ export function buildLyraCadModel(
     }
     addSolidMesh(m, 'body', 'Flamed Maple Back & Ribs', translate(extrude(boutPts, [], -0.038, 0.005), -0.16, skewY, 0), varnish);
     addSolidMesh(m, 'soundboard', 'Spruce Belly', translate(extrude(boutPts, [], 0.003, 0.015), -0.16, skewY, 0), spruce);
-    addSolidMesh(m, 'f_holes', 'Cremonese f-holes', merge(
-      boxSolid(0.075, 0.01, 0.006, -0.16, -0.048, 0.014),
-      boxSolid(0.075, 0.01, 0.006, -0.16, 0.048, 0.014),
-    ), '#110C09');
+    const fCurve = (yOff: number): Solid =>
+      tubeAlong(
+        Array.from({ length: 9 }, (_, i) => {
+          const t = i / 8 - 0.5;
+          return [-0.16 + t * 0.082, yOff + Math.sin(t * Math.PI) * 0.008, 0.017] as [number, number, number];
+        }),
+        0.0032,
+        6,
+      );
+    addSolidMesh(m, 'f_holes', 'Cremonese f-holes', merge(fCurve(-0.048), fCurve(0.048)), '#110C09');
+    addSolidMesh(m, 'chinrest', 'Ebony Chinrest', boxSolid(0.072, 0.056, 0.014, -0.29, -0.048, 0.014), ebony);
+    addSolidMesh(m, 'tailpiece', 'Ebony Tailpiece', boxSolid(0.095, 0.032, 0.010, -0.28, skewY, 0.018), ebony);
     addSolidMesh(m, 'neck', 'Neck & Ebony Fingerboard', boxSolid(0.32, 0.032, 0.018, 0.14, 0, 0.012), ebony);
     addSolidMesh(m, 'scroll', 'Carved Scroll', tubeAlong([[0.3, 0, 0.02], [0.35, 0, 0.025], [0.37, 0, 0.048], [0.34, 0, 0.055]], 0.012, 10), varnish);
+    for (let p = 0; p < 4; p++) {
+      const px = 0.312 + p * 0.011;
+      const side = p % 2 === 0 ? 1 : -1;
+      addSolidMesh(m, `peg_${p}`, `Tuning Peg ${p + 1}`, rodBetween([px, 0, 0.022], [px, side * 0.032, 0.022], 0.0036), ebony);
+    }
     addSolidMesh(m, 'bridge', 'Despiau Maple Bridge', boxSolid(0.009, 0.054, 0.026, -0.16, skewY, 0.015), '#F3E5AB');
     for (let s = 0; s < 4; s++) {
       const sy = -0.016 + (0.032 * s) / 3;
@@ -192,22 +205,30 @@ export function buildLyraCadModel(
         }
       }
       if (model === 'trumpet' && variant > 0) {
-        addSolidMesh(m, 'mute', 'Straight Harmon Mute', translate(rotateY(cylinderZ(0.022, 0.052, 0, 0.11, 20), -Math.PI * 0.5), -0.34, 0, 0.08), '#94A3B8');
+        addSolidMesh(m, 'mute', variant === 2 ? 'Harmon Mute (Stem-Out)' : variant === 1 ? 'Cup Mute' : 'Straight Mute', translate(rotateY(cylinderZ(0.022, variant === 2 ? 0.048 : 0.052, 0, 0.11, 20), -Math.PI * 0.5), -0.34, 0, 0.08), '#CBD5E1');
+        if (variant === 2) {
+          addSolidMesh(m, 'mute_cork', 'Harmon Cork Collar', translate(rotateY(cylinderZ(0.038, 0.042, 0, 0.024, 18), -Math.PI * 0.5), -0.31, 0, 0.08), '#9C6B3B');
+        }
       }
+      addSolidMesh(m, 'slide_ring', '3rd-Valve Finger Ring', translate(cylinderZ(0.013, 0.013, -0.004, 0.004, 16), 0.075, 0.018, 0.032), keyCol);
     } else if (model === 'sax') {
       const saxPts: Array<[number, number, number]> = [
         [-0.14, 0, 0.24], [-0.04, 0, 0.2], [0.02, 0, 0.08], [0.02, 0, -0.2], [0.08, 0, -0.26], [0.16, 0, -0.18],
       ];
       addSolidMesh(m, 'bore', 'Conical Brass Body & Bow', tubeAlong(saxPts, [0.008, 0.012, 0.018, 0.028, 0.036, 0.042], 14), brassCol);
+      addSolidMesh(m, 'mouthpiece', 'Mouthpiece & Ligature', boxSolid(0.052, 0.020, 0.022, -0.164, 0, 0.24), '#18181B');
       addSolidMesh(m, 'bell', 'Saxophone Bell', translate(cylinderZ(0.042, 0.088, -0.18, -0.05, 24), 0.16, 0, 0), brassCol);
+      addSolidMesh(m, 'key_rod', 'Side Hinge Post Rod', rodBetween([0.048, -0.024, 0.09], [0.048, -0.024, -0.21], 0.0032), keyCol);
+      addSolidMesh(m, 'key_guard', 'Lower Bell Key Guard', tubeAlong([[0.10, 0.03, -0.20], [0.16, 0.055, -0.20], [0.18, 0.05, -0.10]], 0.004, 8), keyCol);
       for (let k = 0; k < 6; k++) {
-        addSolidMesh(m, `key_${k}`, `Brass Key Cup ${k + 1}`, translate(rotateZ(cylinderZ(0.016, 0.016, 0, 0.008, 12), 0), 0.036, 0, 0.055 - k * 0.044), keyCol);
+        addSolidMesh(m, `key_${k}`, `Pearl Key Cup ${k + 1}`, translate(cylinderZ(0.014, 0.014, 0, 0.008, 12), 0.050, 0, 0.055 - k * 0.044), ivory);
       }
     } else {
-      // Flute / Clarinet / Double Reed linear bore + bell & individual silver keywork
+      // Flute / Clarinet / Double Reed linear bore + bell & individual silver keywork + hinge rod
       const cone = model === 'reed';
       const pipe = rotateY(cylinderZ(cone ? 0.008 : 0.012, model === 'clarinet' || cone ? 0.042 : 0.014, -0.34, 0.34, 24), Math.PI * 0.5);
       addSolidMesh(m, 'bore', `${model} Resonant Bore`, pipe, hornCol);
+      addSolidMesh(m, 'key_rod', 'Silver Hinge Post Rod', rodBetween([-0.24, -0.024, 0.012], [0.24, -0.024, 0.012], 0.0028), keyCol);
       for (let k = 0; k < 6; k++) {
         addSolidMesh(
           m,

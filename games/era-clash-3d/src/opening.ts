@@ -21,6 +21,36 @@ import { OTSU } from './otsu';
 import { COAST_DZ } from './river';
 import type { Voice } from './voice';
 import { sheetMaterial } from './core/materials';
+import { swapIn } from './flowAssets';
+import { FlowTwins, KNEEL_EYE, type SayoMode } from './flowTwins';
+import { texture, uv, vec3, dot, mix, smoothstep, color } from 'three/tsl';
+
+/**
+ * The avatar-rig Sayo's head, tuned for the camera (Flow I08 close on her face):
+ * - the face painted from the sheet keeps a few cold blue patches where the projection caught a shadow (nose, cheek):
+ *   lit skin that runs bluer than red is pulled back to her skin tone at its own brightness;
+ * - the painted scalp under the hair cards ran warm brown: dark regions are drawn toward her near-black hair;
+ * - the skin lost its plastic sheen (no clearcoat, softer highlight); the hair cards darkened toward black.
+ * (To bake into the export later: scripts/avatar/.sayoExport.tmp.ts rebuildSkinned.)
+ */
+function tuneRigSayo(fig: THREE.Object3D, skinHex: string) {
+  fig.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    const src = m.material as THREE.MeshPhysicalMaterial;
+    if (o.name === 'Body_head' && src.map) {
+      const mat = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.64, metalness: 0, specularIntensity: 0.3, clearcoat: 0, sheen: 0 });
+      const c = texture(src.map, uv(src.map.channel)).rgb;   // (the painted map is on the second UV set: texCoord 1)
+      const lum = dot(c, vec3(0.299, 0.587, 0.114));
+      const cold = smoothstep(-0.005, 0.04, c.b.sub(c.r)).mul(smoothstep(0.05, 0.12, lum));
+      const skin = color(skinHex).mul(lum.div(0.6));   // (0.6: the tone's own linear luminance)
+      const dark = smoothstep(0.07, 0.025, lum);
+      mat.colorNode = mix(mix(c, skin, cold), vec3(lum.mul(0.75)), dark.mul(0.75));
+      if (src.normalMap) mat.normalMap = src.normalMap;
+      m.material = mat;
+    } else if (/^Eye(Left|Right)_head$/.test(o.name)) { src.clearcoat = 0.45; src.roughness = 0.18; }
+    else if (src.name === 'hairCards' && src.map) { src.color.setHex(0x4a4648); src.sheen = 0.2; }
+  });
+}
 
 export interface OpeningCtx {
   scene: THREE.Scene;
@@ -40,6 +70,8 @@ export interface OpeningCtx {
   lights: { hemi: THREE.HemisphereLight; amb: THREE.AmbientLight };
   /** Where the shadow-casting sun is centred (it follows this point). */
   focus(p: THREE.Vector3): void;
+  /** The opening's own time of day (null hands the clock back), and the sun off indoors (her room by one lamp). */
+  sky?: { setHour(h: number | null): void; sunOff(off: boolean): void };
   /** Compile the scene's pipelines for this camera ahead of time (renderer.compileAsync), so no shot stalls on a shader. */
   compile?(): Promise<void>;
 }
@@ -51,7 +83,12 @@ const SAYO_HAIR = {
   color: '#141216',
   profile: { partPosition: 0, crownLiftM: 0.01, templeVolumeM: 0.012, backVolumeM: 0.012, bangsCoverage: 0, waveAmplitude: 0.04, earExposed: false, rootHex: '#0d0c0f', midHex: '#141216', tipHex: '#1d191b' },
 };
-const SAYO_URLS = new URLSearchParams(globalThis.location?.search ?? '').has('sayo')
+// ?sayo=rig: Sayo built on the Plajah avatar rig and painted from Kenne's Flow sheet (scripts/avatar, scored 89% vs the
+// sheet), skinned on the rig's skeleton under the contract's names; ?sayo=1 the Forge's
+const SAYO_Q = new URLSearchParams(globalThis.location?.search ?? '').get('sayo');
+const SAYO_URLS = SAYO_Q === 'rig'
+  ? ['/games/era-clash/3d/assets/characters/sayo-rig.glb', '/games/era-clash/3d/assets/characters/peasant.glb']
+  : SAYO_Q !== null
   ? ['/games/era-clash/3d/assets/characters/sayo.glb', '/games/era-clash/3d/assets/characters/peasant.glb']
   : ['/games/era-clash/3d/assets/characters/peasant.glb'];
 /** A Forge model carries no clips: Sayo borrows the peasant woman's contract idle, joint for joint (as mobs.ts does). */
@@ -59,6 +96,10 @@ const LEND_URL = '/games/era-clash/3d/assets/characters/peasant.glb';
 const CONTRACT_SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs };
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+/** How far above the yard her balcony stands (Flow I01: the keep's rail, the bay below). */
+const BALCONY_UP = 12;
+/** Her turn toward the camera in the hero close-up (Flow I01: three-quarters, looking off frame left). */
+const HERO_YAW = -0.85;
 const ease = (t: number) => t * t * (3 - 2 * t);
 const lerpV = (a: THREE.Vector3, b: THREE.Vector3, t: number, out = new THREE.Vector3()) => out.copy(a).lerp(b, t);
 
@@ -95,6 +136,13 @@ export class Opening {
   private sayo: THREE.Object3D | null = null;
   private sayoHair: SpringBones | null = null;
   private sayoMixer: THREE.AnimationMixer | null = null;
+  /** a pose laid over her idle each frame (kneeling at the desk, writing); null leaves the idle as it is */
+  private sayoPose: (() => void) | null = null;
+  private sayoRail: { at: THREE.Vector3; eye: number } | null = null;
+  private sleeve: THREE.Object3D | null = null;
+  private andon: THREE.Object3D | null = null;
+  /** The in-engine twins of the Flow edit's 27 shots (?intro=compare / hybrid). */
+  private twins: FlowTwins | null = null;
   private room = new THREE.Group();
   private letter: { tex: THREE.CanvasTexture; draw(k: number): void } | null = null;
   private brush = new THREE.Group();
@@ -150,6 +198,28 @@ export class Opening {
     return b.shots.length;
   }
   get shotCounts() { return this.beats.map((b) => b.shots.length); }
+  /**
+   * Dev (scripts/eraclash3d/flowTwins): the compare film (?intro=compare / hybrid, Sayo's thirteen Flow beats) stopped
+   * at `sec` seconds into Flow beat `bi` (0-based), the beat `dur` seconds long as its Flow clip is. Returns the shot.
+   */
+  async twinAt(bi: number, sec: number, dur = 8) {
+    // (a run with ?opening=0 calls release() once it has loaded, which would take down sets built before it)
+    for (let k = 0; k < 600 && !this.released; k++) await new Promise((r) => setTimeout(r, 100));
+    if (!this.active) { this.follow = true; this.followDur = dur; await this.start(undefined, INTRO_IDS.length, bi); this.c.voice.hush(); }
+    this.frozen = true;
+    if (bi !== this.bi) { this.followDur = dur; this.enterBeat(bi, false); }
+    const b = this.beats[bi];
+    let acc = 0, si = b.shots.length - 1, st = 0;
+    for (let i = 0; i < b.shots.length; i++) {
+      const d = b.shots[i].share * this.beatDur;
+      if (sec < acc + d || i === b.shots.length - 1) { si = i; st = sec - acc; break; }
+      acc += d;
+    }
+    if (si !== this.si) { this.si = si; b.shots[si].enter?.(); }
+    this.st = st;
+    this.frame(0);
+    return si;
+  }
 
   /** Pad B / Back (main.ts forwards it). */
   skip() { if (this.active) { this.timing.skipped = true; this.finish(); } }
@@ -158,9 +228,10 @@ export class Opening {
    * `introFrom`: the first of the tale's four prologue beats still to tell (0 = all four; the Read Prologue's stills
    * may have told some while the world loaded). Absent or 4 = Sayo's six beats only.
    */
-  async play(opts?: { onReady?: () => void; introFrom?: number }): Promise<void> {
+  async play(opts?: { onReady?: () => void; introFrom?: number; follow?: { from: number; dur: number; note?: (unbuilt: boolean) => void } }): Promise<void> {
     if (this.active) return;
-    await this.start(opts?.onReady, opts?.introFrom ?? INTRO_IDS.length);
+    this.follow = !!opts?.follow; this.followDur = opts?.follow?.dur ?? 8; this.followNote = opts?.follow?.note ?? null;
+    await this.start(opts?.onReady, opts?.introFrom ?? INTRO_IDS.length, opts?.follow?.from ?? 0);
     return new Promise((r) => { this.done = r; });
   }
   /**
@@ -175,7 +246,26 @@ export class Opening {
   prep = { build: 0, clips: 0, compile: [] as number[] };
   private clipSec = new Map<string, number>();
   private hybridBeats: Beat[] = [];
-  private readonly hybrid = new URLSearchParams(location.search).get('intro') === 'hybrid';
+  /**
+   * ?intro=compare — the default while Kenne decides between the two: Sayo's thirteen-beat opening with the Flow edit
+   * (left) and the in-engine film (right) side by side, labelled, each beat starting both together. ?intro=hybrid is the
+   * in-engine film alone, ?intro=film (campaign.ts) the Flow edit alone, ?intro=classic the older six-beat opening.
+   */
+  private readonly introMode = new URLSearchParams(location.search).get('intro') ?? 'compare';
+  private readonly compare = this.introMode === 'compare';
+  private readonly hybrid = this.introMode === 'hybrid' || this.compare;
+  /**
+   * Follow mode (?intro=compare): the Flow edit beside it drives the beats (followBeat), each as long as its clip; the
+   * engine film is silent (her voice plays once, from the Flow side) and never moves on by itself.
+   */
+  private follow = false;
+  private followDur = 8;
+  private followNote: ((unbuilt: boolean) => void) | null = null;
+  followBeat(i: number, dur: number) {
+    if (!this.active || !this.follow || i === this.bi) return;
+    this.followDur = dur;
+    this.enterBeat(i, false);
+  }
   private insertVid: HTMLVideoElement | null = null;
   /** Show a Flow action clip over the scene for this beat (null hides it); it starts so its last frame lands on the line's end. */
   private showInsert(name: string | null, dur = 8) {
@@ -223,7 +313,7 @@ export class Opening {
           }
         }
       }
-      if (this.c.compile && this.beats.length) {
+      if (this.c.compile && this.beats.length && !new URLSearchParams(location.search).has('nowarm')) {   // (?nowarm: dev stills, pipelines built as each shot first draws)
         const cam = this.c.camera, was = { p: cam.position.clone(), q: cam.quaternion.clone() };
         const sh = (this.introBeats[0] ?? this.beats[0]).shots[0]; sh.cam(0, this._a); sh.look(0, this._b);
         cam.position.copy(this._a); cam.lookAt(this._b);
@@ -237,12 +327,14 @@ export class Opening {
     return this.prepared;
   }
   /** The story card's Continue (no opening this run): take the prepared sets out of the world again. */
+  private released = false;
   release() {
+    this.released = true;
     if (this.active) return;
     for (const o of this.keep) o.removeFromParent();
     this.keep.length = 0; this.prepared = null; this.isReady = false;
   }
-  private async start(onReady?: () => void, introFrom = INTRO_IDS.length) {
+  private async start(onReady?: () => void, introFrom = INTRO_IDS.length, first = 0) {
     this.timing = { clicked: performance.now(), started: 0, beats: [], frames: 0, ended: 0, skipped: false };
     await this.prepare();
     this.prepared = null;   // a later run builds afresh (finish() takes the sets down)
@@ -251,7 +343,9 @@ export class Opening {
     this.beats = [...this.introBeats.slice(Math.max(0, Math.min(this.introBeats.length, introFrom))), ...sayo];
     this.active = true;
     this.timing.started = performance.now();
-    this.skipBtn.style.display = ''; this.card.style.display = ''; document.body.classList.add('filming');
+    // following the Flow edit, its own Skip and captions stand for both
+    if (!this.follow) { this.skipBtn.style.display = ''; this.card.style.display = ''; }
+    document.body.classList.add('filming');
     addEventListener('keydown', this.onKey, true);
     const { lights, scene, camera, hero, allies } = this.c;
     this.saved = { hemi: lights.hemi.intensity, amb: lights.amb.intensity, env: (scene as unknown as { environmentIntensity?: number }).environmentIntensity ?? 1, fov: camera.fov,
@@ -259,11 +353,11 @@ export class Opening {
     hero.visible = false; allies.forEach((a) => (a.visible = false));
     this.c.look.setRaid(this.beats[0] === sayo[0] ? 0.55 : 0);   // the tale opens at peace; Sayo's third night burns
     // Stage Beat 0 Shot 0 (Lady Sayo's hero close-up) BEFORE revealing the 3D scene and starting her introduction
-    this.enterBeat(0, false);
+    this.enterBeat(Math.min(first, this.beats.length - 1), false);
     this.sayoMixer?.update(0.016);
     this.frame(0);
     onReady?.();
-    this.speakCurrentBeat();
+    if (!this.follow) this.speakCurrentBeat();
   }
 
   /** Called every frame after the game's own tick (it owns the camera while active). */
@@ -310,12 +404,14 @@ export class Opening {
     if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
     this.bird.update(dt);
     this.sayoMixer?.update(dt);
+    this.twins?.update(dt);
+    this.sayoPose?.();
     this.sayoHair?.update(dt);
     if (this.crewOn) this.seatCrew();
     if (this.frozen) return;
     if ((!pb || pb.id !== b.line) && t >= 1 && this.si < b.shots.length - 1) { this.si++; this.st = 0; b.shots[this.si].enter?.(); }
     // Advance immediately once her voice finishes the beat (with a hard ceiling if audio never fired)
-    else if (this.lineDone && (this.si >= b.shots.length - 1 || t >= 0.85 || performance.now() - this.beatAt > (this.beatDur + 0.4) * 1000)) this.next();
+    else if (!this.follow && this.lineDone && (this.si >= b.shots.length - 1 || t >= 0.85 || performance.now() - this.beatAt > (this.beatDur + 0.4) * 1000)) this.next();
   }
 
   private enterBeat(idx: number, speak = true) {
@@ -329,7 +425,8 @@ export class Opening {
     const clip = this.clipSec.get(b.line);
     this.beatDur = Math.max(b.shots.length * 1.4, clip ? clip : words * 0.3 + 0.5);
     b.enter?.(); b.shots[0].enter?.();
-    this.showInsert(b.insert ?? null, this.beatDur);
+    if (this.follow) { this.beatDur = this.followDur; this.followNote?.(!!b.insert); }
+    else this.showInsert(b.insert ?? null, this.beatDur);
     this.showSuper(b.super ?? null);
     this.timing.beats.push({ line: b.line, at: performance.now(), dur: this.beatDur });
     if (speak) this.speakCurrentBeat();
@@ -367,6 +464,7 @@ export class Opening {
       hero.visible = this.saved.vis[0]; allies.forEach((a, i) => (a.visible = this.saved!.vis[i + 1]));
     }
     this.c.look.restore();
+    this.c.sky?.sunOff(false); this.c.sky?.setHour(null);
     this.sayoKey.intensity = 0;
     for (const o of this.keep) o.removeFromParent();
     this.keep.length = 0;
@@ -396,9 +494,10 @@ export class Opening {
         const g = await loadGLB(url);
         const fig = cloneSkinned(g.scene); fig.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
         const forged = dressForgeModel(fig);   // Sayo from the Forge: node materials, her living face skin, soft-edged hair strands
+        if (!forged && /sayo-rig/.test(url)) tuneRigSayo(fig, '#e6c2a8');
         // her hair from the avatar rig's groom (curved cards, Marschner shading, spring-hung tail) in place of the Forge's
         // strand cards: the portrait's centre part, a little lift, the sides over the ears' tops, drawn to a low tie
-        const groom = forged ? groomForgeModel(fig, 'lowpony', SAYO_HAIR.color, SAYO_HAIR.profile) : null;
+        const groom = forged ? groomForgeModel(fig, 'lowponySleek', SAYO_HAIR.color, SAYO_HAIR.profile) : null;
         if (groom) { livingHairOnRoot(fig); if (groom.springs.length) this.sayoHair = new SpringBones(fig, groom.springs, []); }
         // the Forge builds Sayo at her own 1.52 m; the stand-in is a 1.56 m figure already
         let idle = g.animations.find((a) => a.name === 'idle');
@@ -412,7 +511,10 @@ export class Opening {
         this.sayo = fig; break;
       } catch { /* try the next */ }
     }
-    sayoAt = yard.clone().add(V(0, 0, -3.5)); sayoAt.y = world.heightAt(sayoAt.x, sayoAt.z);
+    // Flow's I01 has her at the keep's rail high over the bay: down in the yard, walls hid everything behind her, so
+    // she stands on a balcony 12 m up, where the town and the bay fall away to the south in the evening haze
+    sayoAt = yard.clone().add(V(0, 0, -3.5)); sayoAt.y = world.heightAt(sayoAt.x, sayoAt.z) + BALCONY_UP;
+    this.buildBalcony(sayoAt);
     let sayoEyeY = sayoAt.y + 1.42;
     if (this.sayo) {
       this.sayo.position.copy(sayoAt);
@@ -425,8 +527,10 @@ export class Opening {
       }
       scene.add(this.sayo);
       this.keep.push(this.sayo);
+      this.sayoRail = { at: sayoAt.clone(), eye: sayoEyeY - sayoAt.y };
     }
-    this.sayoKey.position.set(sayoAt.x - 1.05, sayoEyeY + 0.42, sayoAt.z - 1.55);
+    const keyAt = V(sayoAt.x - 1.05, sayoEyeY + 0.42, sayoAt.z - 1.55);   // (the hawk's flight borrows this light; her shot puts it back)
+    this.sayoKey.position.copy(keyAt);
     this.sayoKey.intensity = 0;
     scene.add(this.sayoKey);
     this.keep.push(this.sayoKey);
@@ -454,8 +558,10 @@ export class Opening {
       const s = this.saved!; const { hemi, amb } = this.c.lights;
       hemi.intensity = room ? s.hemi * 0.03 : s.hemi; amb.intensity = room ? s.amb * 0.05 : s.amb;
       (this.c.scene as unknown as { environmentIntensity?: number }).environmentIntensity = room ? 0.03 : s.env;
-      this.lamp.intensity = room ? 2.6 : 0;
+      this.lamp.intensity = room ? 2.0 : 0;
       if (room) this.sayoKey.intensity = 0;
+      this.c.sky?.sunOff(room);
+      this.placeSayo(room ? 'desk' : 'rail');
     };
     const bird = this.bird;
     const flyTo = (from: THREE.Vector3, to: THREE.Vector3, bank: number) => (t: number) => {
@@ -472,11 +578,12 @@ export class Opening {
     const beats: Beat[] = [
       { line: 'n-open-castle', enter: () => setLights(false), shots: [
         // Shot 0 ("My name is Sayo. I was seventeen the spring the sea opened."): front three-quarter hero close-up of Sayo at dusk, backlit by Takamine Castle with Hayate perched beside her
-        { share: 0.42, enter: () => { this.c.focus(sayoAt); this.sayoKey.intensity = 2.8; }, fov: 28,
-          cam: path(V(sayoAt.x - 0.68, sayoEyeY + 0.04, sayoAt.z - 2.02), V(sayoAt.x - 0.34, sayoEyeY + 0.02, sayoAt.z - 1.38)),
-          look: path(V(sayoAt.x + 0.08, sayoEyeY - 0.06, sayoAt.z + 0.02), V(sayoAt.x + 0.02, sayoEyeY - 0.03, sayoAt.z)) },
+        // (reframed to Flow's I01: from her front-right, chest up, the haze-filled town and bay falling away behind her)
+        { share: 0.42, enter: () => { this.c.focus(sayoAt); this.sayoKey.position.copy(keyAt); this.sayoKey.intensity = 2.8; if (this.sayo) this.sayo.rotation.y = HERO_YAW; }, fov: 30,
+          cam: path(V(sayoAt.x + 0.62, sayoEyeY + 0.05, sayoAt.z + 1.78), V(sayoAt.x + 0.52, sayoEyeY + 0.04, sayoAt.z + 1.5)),
+          look: path(V(sayoAt.x - 0.15, sayoEyeY - 0.14, sayoAt.z - 0.2), V(sayoAt.x - 0.13, sayoEyeY - 0.12, sayoAt.z - 0.18)) },
         // Shot 1 ("My father, Lord Takamine, had taken his spears inland to the war,"): grand crane up the dusk keep on its hill
-        { share: 0.28, enter: () => { this.c.focus(C); this.sayoKey.intensity = 0; }, fov: 38,
+        { share: 0.28, enter: () => { this.c.focus(C); this.sayoKey.intensity = 0; if (this.sayo) this.sayo.rotation.y = Math.PI; }, fov: 38,
           cam: path(hAt(C.x - 52, C.z - 92, 10), hAt(C.x - 42, C.z - 74, 21)),
           look: path(V(C.x, C.y + 14, C.z), V(C.x, C.y + 21, C.z)) },
         // Shot 2 ("and left me his castle above the bay."): over Sayo's shoulder looking out across the burning harbour and mist-wrapped bay
@@ -485,14 +592,15 @@ export class Opening {
           look: path(V(sayoAt.x, sayoEyeY - 0.14, sayoAt.z - 4), view) },
       ] },
       { line: 'n-open-letter', enter: () => { setLights(true); this.c.focus(room); }, shots: [
-        // the lamp, the desk, the brush moving down the paper
-        { share: 0.6, fov: 32, cam: path(desk.clone().add(V(0.55, 0.62, 0.62)), desk.clone().add(V(0.32, 0.5, 0.42))), look: fixed(desk.clone().add(V(0, 0.02, 0))),
+        // Flow I08: Sayo kneeling at the desk from her front-right, head to desk, the lamp glowing behind her left
+        // shoulder, her brush moving down the paper (a slow push in)
+        { share: 0.6, fov: 34, cam: path(room.clone().add(V(0.86, 1.02, 0.86)), room.clone().add(V(0.72, 0.96, 0.7))), look: path(room.clone().add(V(-0.02, 0.6, -0.3)), room.clone().add(V(-0.02, 0.58, -0.28))),
           tick: (t) => this.writeAt(t * 0.85) },
         // closer: the last column, the name
         { share: 0.4, fov: 26, cam: path(desk.clone().add(V(-0.12, 0.42, 0.3)), desk.clone().add(V(-0.08, 0.34, 0.22))), look: fixed(desk.clone().add(V(-0.06, 0.02, -0.02))),
           tick: (t) => this.writeAt(0.85 + t * 0.15) },
       ] },
-      { line: 'n-open-hawk', enter: () => { setLights(false); this.sayoKey.intensity = 1.2; this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
+      { line: 'n-open-hawk', enter: () => { this.c.sky?.setHour(20.5); setLights(false); this.sayoKey.intensity = 1.2; this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
         // Hayate on the perch, the letter on her leg; she rouses, opens and is gone over the parapet
         { share: 0.5, fov: 30, cam: fixed(birdPerch.clone().add(V(-0.8, 0.12, 1.0))), look: fixed(birdPerch.clone().add(V(0, 0.05, 0))),
           tick: (t) => { Object.assign(bird.pose, { fold: t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3, beat: t > 0.85 ? 0.6 : 0, fan: 0.15 + t * 0.5 }); } },
@@ -500,15 +608,20 @@ export class Opening {
           enter: () => { bird.pose.legs = 0.4; },
           tick: (t) => { const k = t * t; bird.group.position.copy(birdPerch).add(V(0, 0.6 * t + 4 * k, -22 * k)); Object.assign(bird.pose, { fold: 0, beat: 1, bank: 0, fan: 0.7, legs: Math.max(0, 0.4 - t) }); } },
       ] },
-      { line: 'n-open-coast', enter: () => { this.sayoKey.intensity = 0; }, shots: (() => {
+      { line: 'n-open-coast', enter: () => { this.sayoKey.intensity = 0; this.c.sky?.setHour(21.5); this.c.look.setRaid(1); }, shots: (() => {
         // down the valley over the town; over the harbour and the burning boats on the beach; out into the fog
         const a0 = sayoAt.clone().add(V(0, 12, -30)), a1 = hAt(30, 120, 40);
         const b0 = hAt(-30, -380, 26), b1 = hAt(-78, -500, 14);
         const c0 = V(-86, 12, -520), c1 = V(-20, 10, -590);
         return [
           { share: 0.34, fov: 50, enter: () => this.c.focus(a1), tick: flyTo(a0, a1, 0.25), cam: (t: number, o: THREE.Vector3) => o.copy(bird.group.position).add(V(3 - t * 2, 2.2, 7)), look: birdLook(-1.5) },
-          { share: 0.33, fov: 46, enter: () => { this.c.focus(b1); this.c.look.setMist(0.6); }, tick: flyTo(b0, b1, -0.3), cam: (t: number, o: THREE.Vector3) => o.copy(bird.group.position).add(V(6, 1.5 + t, 5)), look: birdLook(-2) },
-          { share: 0.33, fov: 44, enter: () => { this.c.focus(c0); this.c.look.setMist(1); }, tick: flyTo(c0, c1, 0.4), cam: fixed(V(-92, 9, -500)), look: birdLook() },
+          // Flow I10: just behind and above Hayate, her wings filling the top of the frame, the burning harbour below
+          // (the fires' glow on her: a warm light ahead of her and to the left, catching the tops of her wings)
+          { share: 0.33, fov: 48, enter: () => { this.c.focus(b1); this.c.look.setMist(0.45); this.sayoKey.intensity = 3.5; },
+            tick: (() => { const fly = flyTo(b0, b1, -0.3); return (t: number) => { fly(t); this.sayoKey.position.copy(bird.group.position).add(V(1.6, 0.6, -1.6)); }; })(),
+            cam: (t: number, o: THREE.Vector3) => o.copy(bird.group.position).add(V(-0.5, 1.0 - 0.1 * t, 1.2)),
+            look: (_t: number, o: THREE.Vector3) => o.copy(bird.group.position).add(V(7, -7, -12)) },   // (toward the burning quay, east of her line, Hayate in the foreground)
+          { share: 0.33, fov: 44, enter: () => { this.c.focus(c0); this.c.look.setMist(1); this.sayoKey.intensity = 0; }, tick: flyTo(c0, c1, 0.4), cam: fixed(V(-92, 9, -500)), look: birdLook() },
         ];
       })() },
       // (no sea: the shots still frame where the ships would come from)
@@ -534,8 +647,26 @@ export class Opening {
     this.sayoBeats = beats;
     // Sayo's castle beat sets her night's look itself (the prologue beats before it may have left peace or fire)
     const castleEnter = beats[0].enter;
-    beats[0].enter = () => { this.c.look.setRaid(0.55); this.c.look.setMist(0); this.crewOn = false; this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); castleEnter?.(); };
-    this.hybridBeats = this.buildHybrid(beats, sayoAt, fixed);
+    beats[0].enter = () => { this.c.sky?.setHour(19.55);   // blue hour (Flow I01), past the orange of sunset
+       this.c.look.setRaid(0.55); this.c.look.setMist(0); this.crewOn = false; this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); castleEnter?.(); };
+    if (this.hybrid) {
+      const tw = this.twins = new FlowTwins({
+        scene, heightAt: (x, z) => world.heightAt(x, z), keep: this.keep,
+        placeSayo: (mode, at, yaw) => this.placeSayo(mode, at, yaw),
+        sayoVisible: (v) => { if (this.sayo) this.sayo.visible = v; },
+        sayoEye: () => this.sayoRail?.eye ?? 1.42,
+        bird: this.bird, room: this.room, lamp: this.lamp, andon: this.andon,
+        writeAt: (k) => this.writeAt(k),
+        setLights: (room) => { setLights(room); },
+        hour: (h) => this.c.sky?.setHour(h),
+        look: this.c.look, focus: (p) => this.c.focus(p),
+        crew: (show) => { this.crewOn = show; if (show) this.seatCrew(true); else { this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); } },
+        boat: () => { const b = this.c.harbour?.boat(); return b ? { pos: b.pos, yaw: b.yaw } : null; },
+      });
+      await tw.build();
+      this.hybridBeats = tw.beats(SAYO_INTRO_IDS);
+    }
+    void this.buildHybrid;
     this.introBeats = this.buildIntro(C, hAt, fixed, path, ship, setLights);
     this.beats = [...this.introBeats, ...this.sayoBeats];
   }
@@ -663,18 +794,30 @@ export class Opening {
     // shoji sheet: four 0.9 m panels side by side per wall (panel = 0.9 x 1.8 m, stretched to the 2.2 m wall)
     const shoji = sheetMaterial('shoji_lattice', [4, 1]);
     shoji.side = THREE.DoubleSide;
-    shoji.emissive = new THREE.Color(0xffdfae); shoji.emissiveIntensity = 0.18;   // lamp-lit washi
-    for (const [x, z, ry] of [[0, -1.8, 0], [-1.8, 0, Math.PI / 2], [1.8, 0, Math.PI / 2], [0, 1.8, 0]] as [number, number, number][]) {
+    shoji.emissive = new THREE.Color(0xffdfae); shoji.emissiveIntensity = 0.02;   // (was 0.18: Flow's room is dark, the lamp the one bright thing)
+    // Flow I08: the wall behind the lamp is dark wood (panels between posts); the paper screens are on the other walls
+    for (const [x, z, ry] of [[0, -1.8, 0], [1.8, 0, Math.PI / 2], [0, 1.8, 0]] as [number, number, number][]) {
       const w = new THREE.Group(); w.position.set(x, 0, z); w.rotation.y = ry; R.add(w);
       const p = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.2), shoji); p.position.y = 1.1; p.receiveShadow = p.castShadow = true; w.add(p);
     }
     box(3.7, 0.18, 3.7, m(0x2a1d14), 0, 2.29, 0);   // the ceiling
+    const panel = m(0x24170e, 0.55), post = m(0x170e08, 0.5);
+    box(0.04, 2.2, 3.6, panel, -1.82, 1.1, 0);                                         // the wood wall
+    for (const z of [-1.76, -0.6, 0.6, 1.76]) box(0.1, 2.2, 0.1, post, -1.76, 1.1, z);   // its posts
+    box(0.08, 0.08, 3.6, post, -1.76, 1.85, 0);                                        // the nageshi rail above
+    box(0.08, 0.06, 3.6, post, -1.76, 0.04, 0);                                        // the sill
+    for (const x of [-1.76, 1.76]) box(0.1, 2.2, 0.1, post, x, 1.1, -1.76);             // the back corners
+    // her brother's daishō on its stand against the wood wall (Kenne's Flow katana and wakizashi, flowAssets.ts)
+    swapIn(R, [], 'katana_wakizashi', { at: V(-1.62, 0, 1.15), yaw: Math.PI / 2 });
     // the low desk (tsukue), the inkstone, the brush rest
     const wood = m(0x3a2418, 0.45);
-    box(0.9, 0.035, 0.45, wood, 0, 0.34, 0);
-    for (const x of [-0.4, 0.4]) box(0.05, 0.32, 0.4, wood, x, 0.16, 0);
-    box(0.12, 0.025, 0.18, m(0x15161a, 0.2), 0.33, 0.37, 0.02);   // suzuri
-    box(0.08, 0.008, 0.05, m(0x050505, 0.05), 0.33, 0.384, -0.03);   // the ink pool
+    const deskStandIn = [box(0.9, 0.035, 0.45, wood, 0, 0.34, 0)];
+    for (const x of [-0.4, 0.4]) deskStandIn.push(box(0.05, 0.32, 0.4, wood, x, 0.16, 0));
+    deskStandIn.push(box(0.12, 0.025, 0.18, m(0x15161a, 0.2), 0.33, 0.37, 0.02));   // suzuri
+    deskStandIn.push(box(0.08, 0.008, 0.05, m(0x050505, 0.05), 0.33, 0.384, -0.03));   // the ink pool
+    // Kenne's Flow writing set (flowAssets.ts: the same 0.9 × 0.45 desk, top at 0.357) replaces these; the letter
+    // canvas and the brush below stay the game's own (the brush writes onto it)
+    swapIn(R, deskStandIn, 'writing_set', { then: (ws) => { for (const n of ['letter', 'brush']) { const o = ws.getObjectByName(n); if (o) o.visible = false; } } });
     // the letter: a canvas the brush writes onto, column by column (right to left, top to bottom)
     const cv = document.createElement('canvas'); cv.width = 512; cv.height = 384;
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
@@ -709,12 +852,173 @@ export class Opening {
     this.brush.add(handle, bt); this.brush.rotation.set(0.25, 0, -0.2); R.add(this.brush);
     (this.brush.userData as { tip: THREE.Vector3 }).tip = tip;
     // the lamp: an andon, paper round a flame
-    const andon = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 4, 1, true), new THREE.MeshStandardNodeMaterial({ color: 0xfff0d0, emissive: 0xffa040, emissiveIntensity: 1.4, side: THREE.DoubleSide, roughness: 1 }));
-    andon.position.set(0.62, 0.5, -0.35); R.add(andon);
-    this.lamp.position.set(0.62, 0.55, -0.35); R.add(this.lamp);
+    const andon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.46, 20, 1, true), new THREE.MeshStandardNodeMaterial({ color: 0xfff0d0, emissive: 0xffa040, emissiveIntensity: 3.2, side: THREE.DoubleSide, roughness: 1 }));
+    andon.position.set(-0.78, 0.5, -0.82); R.add(andon); this.andon = andon;
+    this.lamp.position.set(-0.78, 0.55, -0.82); R.add(this.lamp);
+    // the lamp's glow coming back off the paper walls onto her face (Flow I08 has her face softly lit from the lamp side)
+    const bounce = new THREE.PointLight(0xffc48a, 0.9, 2.6, 2); bounce.position.set(-0.35, 1.05, 0.25); R.add(bounce);
     // her silhouette's sleeve at the frame's edge: a dark indigo fold (the figure itself waits for her Forge model)
     const sleeve = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), m(0x1b2140, 0.8)); sleeve.scale.set(0.16, 0.1, 0.3); sleeve.position.set(-0.55, 0.42, 0.35); R.add(sleeve);
+    this.sleeve = sleeve;
     this.c.scene.add(R); this.keep.push(R);
+  }
+
+  /** Her balcony on the keep: a plank deck and a rail on its bay side, posts below it, dark lacquered wood. */
+  private buildBalcony(at: THREE.Vector3) {
+    const g = new THREE.Group(); g.position.copy(at);
+    const wood = new THREE.MeshStandardNodeMaterial({ color: 0x3b2a1e, roughness: 0.62 });
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wood); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); };
+    box(4.2, 0.12, 2.8, 0, -0.06, 0);                         // the deck
+    box(4.2, 0.08, 0.1, 0, 0.98, -1.12);                      // the rail on the bay side
+    box(4.2, 0.05, 0.06, 0, 0.5, -1.12);                      // its lower bar
+    for (const x of [-2, -1, 0, 1, 2]) box(0.1, 1.0, 0.1, x, 0.5, -1.12);
+    for (const [x, z] of [[-2, -1.3], [2, -1.3], [-2, 1.3], [2, 1.3]]) box(0.22, BALCONY_UP, 0.22, x, -BALCONY_UP / 2, z);   // the posts down to the yard
+    this.c.scene.add(g); this.keep.push(g);
+  }
+
+  /**
+   * At the rail (outdoors) or kneeling at her desk (the room), as Flow's I08 has her: behind the desk facing the room,
+   * the lamp behind her. Kneeling is the standing figure lowered to a seated eye height, the floor and the desk hiding
+   * the legs; her right hand holds the brush and follows it down the paper, her left rests on the sheet.
+   */
+  private placeSayo(mode: SayoMode = 'rail', at?: THREE.Vector3, yaw?: number) {
+    const fig = this.sayo, rail = this.sayoRail;
+    if (!fig || !rail) return;
+    const room = mode === 'desk';
+    if (this.sleeve) this.sleeve.visible = !room && !at;
+    fig.visible = true;
+    const R = this.room;
+    // kneeling upright (the twins' voice shots in the hall): the standing figure lowered so her eyes sit KNEEL_EYE up, the
+    // tatami hiding the legs; the hands in her lap
+    const sink = mode === 'kneel' ? rail.eye - KNEEL_EYE : 0;
+    if (room) { fig.position.copy(at ?? R.position.clone().add(V(0.02, 0, -0.3))).add(V(0, 0.8 - rail.eye, 0)); fig.rotation.y = yaw ?? 0.18; }   // (at -0.5 the brush was 0.61 m from her shoulder, past her reach)
+    else { fig.position.copy(at ?? rail.at); fig.position.y -= sink; fig.rotation.y = yaw ?? Math.PI; }
+    const bone = (n: string) => { let b: THREE.Bone | null = null; fig.traverse((o) => { if (!b && (o as THREE.Bone).isBone && o.name === n) b = o as THREE.Bone; }); return b as THREE.Bone | null; };
+    const arm = (side: 'Left' | 'Right') => ({ s: bone(`${side}Arm`), e: bone(`${side}ForeArm`), h: bone(`${side}Hand`), side: side === 'Left' ? 1 : -1 });
+    const arms = [arm('Right'), arm('Left')];
+    const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion();
+    // turn `b` so its child `c` points at `to` (world)
+    const aim = (b: THREE.Bone, c: THREE.Bone, to: THREE.Vector3) => {
+      const bp = b.getWorldPosition(v[0]), from = c.getWorldPosition(v[1]).sub(bp).normalize(), dir = v[2].copy(to).sub(bp).normalize();
+      q0.setFromUnitVectors(from, dir).multiply(b.getWorldQuaternion(q1));
+      b.parent!.getWorldQuaternion(q2).invert();
+      b.quaternion.copy(q2.multiply(q0));
+      b.updateMatrixWorld(true);
+    };
+    const target = new THREE.Vector3(), pole = new THREE.Vector3(), elbow = new THREE.Vector3();
+    // at the desk her head bows over the letter (Flow I08): neck and head pitched forward about her own right axis
+    // (the idle clip has no neck or head keys, so each frame starts them from their rest pose, or the bow would add up)
+    const bow = [[bone('Neck'), 0.24], [bone('Head'), 0.24]] as const, side = new THREE.Vector3(), qb = new THREE.Quaternion();
+    // (eyes: turned down to the letter at the desk; the GLB has no lid shapes, so the bowed head does the rest)
+    const eyes = [bone('LeftEye'), bone('RightEye')];
+    // fingers: four chains of three and the thumb, curled about the knuckle line each frame (rest pose first)
+    const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'] as const;
+    const hands = (['Right', 'Left'] as const).map((sd) => ({
+      side: sd, hand: bone(`${sd}Hand`),
+      fingers: FINGERS.map((f) => [1, 2, 3].map((i) => bone(`${sd}Hand${f}${i}`))),
+      thumb: [bone(`${sd}HandThumb1`), bone(`${sd}HandThumb2`) ?? bone(`${sd}HandThumb1_1`), bone(`${sd}HandThumb3`)],   // (Thumb1_1: GLBs exported before the thumb naming fix)
+      sign: 0,
+    }));
+    // per finger, per joint (radians): the right hand closed round the brush, the left resting flat on the sheet,
+    // both hands softly closed over each other at the rail
+    const CURL: Record<string, number[][]> = {
+      roomRight: [[0.45, 0.55, 0.35], [0.75, 0.8, 0.45], [1.05, 0.95, 0.5], [1.15, 0.95, 0.5]],
+      roomLeft: [[0.12, 0.15, 0.08], [0.14, 0.15, 0.08], [0.2, 0.2, 0.1], [0.26, 0.22, 0.1]],
+      rail: [[0.35, 0.45, 0.3], [0.45, 0.5, 0.3], [0.55, 0.55, 0.3], [0.6, 0.55, 0.3]],
+    };
+    const spine = [bone('Spine1'), bone('Spine2')];
+    const all = [...bow.map(([b]) => b), ...spine, ...eyes, ...hands.flatMap((h) => [h.hand, ...h.fingers.flat(), ...h.thumb])];
+    for (const b of all) if (b && !b.userData.rest) b.userData.rest = b.quaternion.clone();
+    const wq = new THREE.Quaternion(), axis = new THREE.Vector3(), tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+    // rotate bone `b` by `ang` about a world axis, keeping its parent
+    const turn = (b: THREE.Bone, ax: THREE.Vector3, ang: number) => {
+      qb.setFromAxisAngle(ax, ang).multiply(b.getWorldQuaternion(wq));
+      b.quaternion.copy(b.parent!.getWorldQuaternion(q2).invert().multiply(qb)); b.updateMatrixWorld(true);
+    };
+    const gripOff = new THREE.Vector3(), grip = new THREE.Vector3();
+    const curlHand = (h: (typeof hands)[number], curl: number[][], palmDown = false) => {
+      const i1 = h.fingers[0][0], p1 = h.fingers[3][0], thumbBase = h.thumb[0];
+      if (!i1 || !p1 || !thumbBase || !h.hand) return;
+      // the knuckle line, index → little finger
+      axis.copy(p1.getWorldPosition(tmp)).sub(i1.getWorldPosition(tmp2)).normalize();
+      // which way is "into the palm": the first time, try both and keep the one that brings the index tip toward the thumb
+      if (!h.sign) {
+        const tipB = h.fingers[0][2]!, base = thumbBase.getWorldPosition(new THREE.Vector3());
+        const d0 = tipB.getWorldPosition(new THREE.Vector3()).distanceTo(base);
+        turn(i1, axis, 0.6); const d1 = tipB.getWorldPosition(new THREE.Vector3()).distanceTo(base);
+        i1.quaternion.copy(i1.userData.rest as THREE.Quaternion); i1.updateMatrixWorld(true);
+        h.sign = d1 < d0 ? 1 : -1;
+      }
+      // at the desk, roll the wrist so the palm faces down (the arm IK aims the forearm but leaves the hand's roll as the
+      // idle had it: palm up beside the sheet). Out of the palm = sign·(knuckle line × finger direction).
+      if (palmDown) {
+        const m1 = h.fingers[1][0]!;
+        const fdir = m1.getWorldPosition(tmp).sub(h.hand.getWorldPosition(tmp2)).normalize().clone();
+        const n = axis.clone().cross(fdir).multiplyScalar(h.sign);
+        const want = new THREE.Vector3(0, -1, 0).addScaledVector(fdir, fdir.y).normalize();
+        n.addScaledVector(fdir, -n.dot(fdir)).normalize();
+        const ang = Math.atan2(fdir.dot(n.clone().cross(want)), n.dot(want));
+        turn(h.hand, fdir, ang);
+        axis.copy(p1.getWorldPosition(tmp)).sub(i1.getWorldPosition(tmp2)).normalize();
+      }
+      h.fingers.forEach((chain, f) => chain.forEach((b, j) => { if (b) turn(b, axis, h.sign * curl[f][j]); }));
+      // the thumb comes across toward the index finger's middle joint
+      const toward = h.fingers[0][1]!.getWorldPosition(tmp2).lerp(h.fingers[1][0]!.getWorldPosition(tmp), 0.3);
+      if (h.thumb[1]) aim(h.thumb[0]!, h.thumb[1], toward);
+      if (h.thumb[1] && h.thumb[2]) aim(h.thumb[1], h.thumb[2], toward);
+    };
+    this.sayoPose = () => {
+      for (const b of all) if (b) b.quaternion.copy(b.userData.rest as THREE.Quaternion);
+      fig.updateMatrixWorld(true);
+      if (mode === 'bow') for (const b of spine) {
+        if (!b) continue;
+        side.set(1, 0, 0).applyQuaternion(fig.getWorldQuaternion(q0));
+        qb.setFromAxisAngle(side, 0.3).multiply(b.getWorldQuaternion(q1));
+        b.quaternion.copy(b.parent!.getWorldQuaternion(q2).invert().multiply(qb));
+        b.updateMatrixWorld(true);
+      }
+      if (room) for (const [b, ang] of bow) {
+        if (!b) continue;
+        side.set(1, 0, 0).applyQuaternion(fig.getWorldQuaternion(q0));
+        qb.setFromAxisAngle(side, ang).multiply(b.getWorldQuaternion(q1));
+        b.quaternion.copy(b.parent!.getWorldQuaternion(q2).invert().multiply(qb));
+        b.updateMatrixWorld(true);
+      }
+      for (const a of arms) {
+        if (!a.s || !a.e || !a.h) continue;
+        // at the desk: right hand a little up the brush handle, left flat on the sheet's far corner;
+        // at the rail: hands folded together at the obi (the borrowed idle held its arms out in front)
+        if (mode === 'railHands') target.set(a.side * 0.2, 1.03, 0.44).applyMatrix4(fig.matrixWorld);
+        else if (mode === 'kneel') target.set(a.side * 0.07, sink + 0.4, 0.26).applyMatrix4(fig.matrixWorld);
+        else if (mode === 'glove' && a.side > 0) target.set(0.28, rail.eye + 0.22, 0.42).applyMatrix4(fig.matrixWorld);
+        else if (!room) target.set(a.side * 0.035, rail.eye * 0.62, 0.21).applyMatrix4(fig.matrixWorld);
+        else if (a.side < 0) target.set(0, 0.075, 0).applyMatrix4(this.brush.matrixWorld).sub(gripOff);
+        else target.set(0.2, 0.375, -0.06).applyMatrix4(R.matrixWorld);
+        const S = a.s.getWorldPosition(new THREE.Vector3()), E = a.e.getWorldPosition(new THREE.Vector3()), H = a.h.getWorldPosition(new THREE.Vector3());
+        const la = S.distanceTo(E), lb = E.distanceTo(H);
+        const st = target.clone().sub(S); const d = Math.min(st.length(), la + lb - 1e-3); st.normalize();
+        const x = (la * la - lb * lb + d * d) / (2 * d), h = Math.sqrt(Math.max(0, la * la - x * x));
+        // the elbow drops and swings out to her own side
+        pole.set(a.side * 0.6, -1, 0.15).applyAxisAngle(V(0, 1, 0), fig.rotation.y);
+        pole.addScaledVector(st, -pole.dot(st)).normalize();
+        elbow.copy(S).addScaledVector(st, x).addScaledVector(pole, h);
+        aim(a.s, a.e, elbow);
+        aim(a.e, a.h, S.clone().addScaledVector(st, d));
+      }
+      curlHand(hands[0], room ? CURL.roomRight : CURL.rail, room);
+      curlHand(hands[1], room ? CURL.roomLeft : CURL.rail, room);
+      if (room) {
+        side.set(1, 0, 0).applyQuaternion(fig.getWorldQuaternion(q0));
+        for (const e of eyes) if (e) turn(e, side, 0.32);
+        // where the brush sits in her hand: between the thumb tip and the index finger's middle joint
+        const h = hands[0];
+        if (h.hand && h.thumb[2] && h.fingers[0][1]) {
+          grip.copy(h.thumb[2].getWorldPosition(tmp)).lerp(h.fingers[0][1].getWorldPosition(tmp2), 0.5);
+          gripOff.copy(grip).sub(h.hand.getWorldPosition(tmp));
+        }
+      }
+    };
   }
 
   private writeAt(k: number) {

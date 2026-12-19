@@ -79,7 +79,8 @@ def main():
     max_yaw = float(sys.argv[3]) if len(sys.argv) > 3 else 0.55
     xy, mz, yaws, idx = tracks(clip, max_yaw)
     F, P, _ = xy.shape
-    if F < 12 or np.ptp(yaws) < 0.4:
+    # TT_MIN_TURN: a sheet-made clip (sheetTurntable.py) from small art can turn less; default keeps the 0.4 rad rule
+    if F < 10 or np.ptp(yaws) < float(os.environ.get('TT_MIN_TURN', '0.4')):
         sys.exit(f"not enough turn to measure depth ({F} frames, yaw range {np.ptp(yaws):.2f})")
     wf, wp = np.ones(F), np.ones(P)
     for _ in range(4):                                                   # drop what doesn't move rigidly

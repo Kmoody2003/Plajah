@@ -1,0 +1,33 @@
+{
+  "look": "era-tf-ashigaru",
+  "kit": [
+    "do",
+    "kusazuri",
+    "kote",
+    "suneate",
+    "obi",
+    "katana"
+  ],
+  "colors": {},
+  "arms": [
+    1.6,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "spear",
+      "side": "Left",
+      "length": 2.3,
+      "color": "#4a3a2a",
+      "name": "yari"
+    },
+    {
+      "type": "jingasa",
+      "color": "#3a3634",
+      "name": "jingasa",
+      "size": 0.22,
+      "down": 0.09
+    }
+  ],
+  "head": 1.12
+}

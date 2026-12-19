@@ -520,7 +520,7 @@ export class Forest {
     }
     const geo = meshes[0].geometry;
     if (!geo.boundingSphere) geo.computeBoundingSphere();
-    for (const m of meshes) m.frustumCulled = false;   // culled per instance in cull()
+    for (const m of meshes) { m.frustumCulled = false; m.userData.warmShow = true; }   // culled per instance in cull() (fastCompile shows them while it warms)
     const sphere = geo.boundingSphere!.clone();
     const bounds = new Float32Array(mats.length * 4), src = new Float32Array(mats.length * 16), slot = new Int32Array(mats.length);
     mats.forEach((m, i) => {

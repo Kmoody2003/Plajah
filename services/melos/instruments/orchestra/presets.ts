@@ -32,9 +32,11 @@ export const ARCO_PRESETS: OrchestraPreset[] = [
       [AR.SECTION]: 0,
       [AR.ARTIC]: 0,
       [AR.DYNAMICS]: 0.65,
-      [AR.BOW_POS]: 0.5,
-      [AR.BOW_FORCE]: 0.52,
-      [AR.VIB_DEPTH]: 0.5,
+      [AR.BOW_POS]: 0.34,
+      [AR.BOW_FORCE]: 0.36,
+      [AR.ROSIN]: 0.32,
+      [AR.BODY]: 0.56,
+      [AR.VIB_DEPTH]: 0.22,
       [AR.INTONATION]: 0.15,
       [AR.TIGHTNESS]: 0.15,
       [AR.STRING_SET]: 0,
@@ -150,7 +152,7 @@ export const ARCO_PRESETS: OrchestraPreset[] = [
     defaultNote: 48,
     params: {
       [AR.INSTRUMENT]: 2, [AR.ENSEMBLE]: 0, [AR.SECTION]: 0, [AR.ARTIC]: 0,
-      [AR.DYNAMICS]: 0.72, [AR.BOW_POS]: 0.48, [AR.BOW_FORCE]: 0.58, [AR.VIB_DEPTH]: 0.58,
+      [AR.DYNAMICS]: 0.72, [AR.BOW_POS]: 0.48, [AR.BOW_FORCE]: 0.60, [AR.ROSIN]: 0.34, [AR.BODY]: 0.56, [AR.VIB_DEPTH]: 0.24,
       [AR.PORTAMENTO]: 0.42, [AR.LEGATO]: 0.78, [AR.STRING_SET]: 1, [RV.MIX]: 0.28,
     },
   },
@@ -166,7 +168,7 @@ export const ARCO_PRESETS: OrchestraPreset[] = [
     defaultNote: 36,
     params: {
       [AR.INSTRUMENT]: 3, [AR.ENSEMBLE]: 4, [AR.SECTION]: 5, [AR.ARTIC]: 0,
-      [AR.DYNAMICS]: 0.76, [AR.BOW_FORCE]: 0.64, [AR.DEEP]: 0.82, [AR.BASS_OCTAVE]: 0.8, [AR.WIDTH]: 0.76, [RV.MIX]: 0.28,
+      [AR.DYNAMICS]: 0.76, [AR.BOW_POS]: 0.30, [AR.BOW_FORCE]: 0.60, [AR.ROSIN]: 0.26, [AR.DEEP]: 0.82, [AR.VIB_DEPTH]: 0.22, [AR.BASS_OCTAVE]: 0.8, [AR.WIDTH]: 0.76, [RV.MIX]: 0.28,
     },
   },
   {
@@ -301,7 +303,7 @@ export const ARCO_PRESETS: OrchestraPreset[] = [
     defaultNote: 60,
     params: {
       [AR.INSTRUMENT]: 1, [AR.ENSEMBLE]: 0, [AR.SECTION]: 0, [AR.ARTIC]: 0,
-      [AR.DYNAMICS]: 0.62, [AR.BOW_POS]: 0.44, [AR.VIB_DEPTH]: 0.52, [AR.MUTE]: 0.22, [RV.MIX]: 0.28,
+      [AR.DYNAMICS]: 0.62, [AR.BOW_POS]: 0.34, [AR.BOW_FORCE]: 0.34, [AR.ROSIN]: 0.30, [AR.VIB_DEPTH]: 0.24, [AR.MUTE]: 0.28, [RV.MIX]: 0.28,
     },
   },
   // ── Discovered by Pulse (Apex Elohim & Noir Rodeo 28-Track Physical String Suite) ─────────
@@ -396,10 +398,12 @@ export const CORNU_PRESETS: OrchestraPreset[] = [
       [CN.SECTION]: 0,
       [CN.ARTIC]: 0,
       [CN.MUTE]: 0,
-      [CN.DYNAMICS]: 0.72,
+      [CN.DYNAMICS]: 0.78,
       [CN.TONGUE]: 0.62,
-      [CN.BRASSINESS]: 0.58,
-      [CN.BELL]: 0.55,
+      [CN.BRASSINESS]: 0.54,
+      [CN.BELL]: 0.82,
+      [CN.LIP]: 0.64,
+      [CN.VIB_DEPTH]: 0.38,
       [RV.MIX]: 0.22,
     },
   },
@@ -559,7 +563,7 @@ export const CORNU_PRESETS: OrchestraPreset[] = [
     defaultNote: 48,
     params: {
       [CN.INSTRUMENT]: 6, [CN.ENSEMBLE]: 4, [CN.SECTION]: 4, [CN.ARTIC]: 2, [CN.MUTE]: 0,
-      [CN.DYNAMICS]: 0.92, [CN.TONGUE]: 0.88, [CN.BRASSINESS]: 0.84, [CN.TIGHTNESS]: 0.16, [CN.WIDTH]: 0.82, [RV.MIX]: 0.24,
+      [CN.DYNAMICS]: 0.92, [CN.TONGUE]: 0.88, [CN.BRASSINESS]: 0.84, [CN.BELL]: 0.76, [CN.LIP]: 0.62, [CN.VIB_DEPTH]: 0.22, [CN.TIGHTNESS]: 0.16, [CN.WIDTH]: 0.82, [RV.MIX]: 0.24,
     },
   },
   {
@@ -604,7 +608,7 @@ export const CORNU_PRESETS: OrchestraPreset[] = [
     defaultNote: 36,
     params: {
       [CN.INSTRUMENT]: 9, [CN.ENSEMBLE]: 0, [CN.SECTION]: 0, [CN.ARTIC]: 0, [CN.MUTE]: 0,
-      [CN.DYNAMICS]: 0.74, [CN.BRASSINESS]: 0.44, [CN.BELL]: 0.62, [RV.MIX]: 0.28,
+      [CN.DYNAMICS]: 0.74, [CN.BRASSINESS]: 0.44, [CN.BELL]: 0.64, [CN.LIP]: 0.38, [CN.VIB_DEPTH]: 0.18, [RV.MIX]: 0.28,
     },
   },
   {
@@ -725,9 +729,11 @@ export const AULOS_PRESETS: OrchestraPreset[] = [
       [AU.ENSEMBLE]: 0,
       [AU.SECTION]: 0,
       [AU.ARTIC]: 0,
-      [AU.DYNAMICS]: 0.64,
-      [AU.REED]: 0.55,
-      [AU.VIB_DEPTH]: 0.48,
+      [AU.DYNAMICS]: 0.76,
+      [AU.REED]: 0.45,
+      [AU.EMBOUCHURE]: 0.72,
+      [AU.LATTICE]: 0.85,
+      [AU.VIB_DEPTH]: 0.56,
       [RV.MIX]: 0.22,
     },
   },
@@ -747,8 +753,10 @@ export const AULOS_PRESETS: OrchestraPreset[] = [
       [AU.SECTION]: 0,
       [AU.ARTIC]: 0,
       [AU.DYNAMICS]: 0.65,
-      [AU.REED]: 0.48,
-      [AU.VIB_DEPTH]: 0.2,
+      [AU.REED]: 0.40,
+      [AU.EMBOUCHURE]: 0.68,
+      [AU.LATTICE]: 0.76,
+      [AU.VIB_DEPTH]: 0.24,
       [RV.MIX]: 0.22,
     },
   },
@@ -807,7 +815,7 @@ export const AULOS_PRESETS: OrchestraPreset[] = [
     defaultNote: 58,
     params: {
       [AU.INSTRUMENT]: 11, [AU.ENSEMBLE]: 0, [AU.SECTION]: 0, [AU.ARTIC]: 1,
-      [AU.DYNAMICS]: 0.62, [AU.REED]: 0.54, [AU.EMBOUCHURE]: 0.44, [AU.VIB_DEPTH]: 0.54, [AU.LEGATO]: 0.84, [RV.MIX]: 0.3,
+      [AU.DYNAMICS]: 0.74, [AU.REED]: 0.44, [AU.EMBOUCHURE]: 0.54, [AU.LATTICE]: 0.82, [AU.VIB_DEPTH]: 0.58, [AU.LEGATO]: 0.84, [RV.MIX]: 0.3,
     },
   },
   {
@@ -822,7 +830,7 @@ export const AULOS_PRESETS: OrchestraPreset[] = [
     defaultNote: 65,
     params: {
       [AU.INSTRUMENT]: 10, [AU.ENSEMBLE]: 0, [AU.SECTION]: 0, [AU.ARTIC]: 1,
-      [AU.DYNAMICS]: 0.7, [AU.REED]: 0.58, [AU.VIB_DEPTH]: 0.58, [AU.PORTAMENTO]: 0.36, [AU.LEGATO]: 0.82, [RV.MIX]: 0.28,
+      [AU.DYNAMICS]: 0.76, [AU.REED]: 0.42, [AU.EMBOUCHURE]: 0.66, [AU.LATTICE]: 0.76, [AU.VIB_DEPTH]: 0.64, [AU.PORTAMENTO]: 0.36, [AU.LEGATO]: 0.82, [RV.MIX]: 0.28,
     },
   },
   {
@@ -912,7 +920,7 @@ export const AULOS_PRESETS: OrchestraPreset[] = [
     defaultNote: 60,
     params: {
       [AU.INSTRUMENT]: 4, [AU.ENSEMBLE]: 0, [AU.SECTION]: 0, [AU.ARTIC]: 1,
-      [AU.DYNAMICS]: 0.62, [AU.REED]: 0.56, [AU.VIB_DEPTH]: 0.52, [RV.MIX]: 0.3,
+      [AU.DYNAMICS]: 0.74, [AU.REED]: 0.56, [AU.EMBOUCHURE]: 0.36, [AU.LATTICE]: 0.85, [AU.VIB_DEPTH]: 0.56, [RV.MIX]: 0.3,
     },
   },
   {
@@ -927,7 +935,7 @@ export const AULOS_PRESETS: OrchestraPreset[] = [
     defaultNote: 46,
     params: {
       [AU.INSTRUMENT]: 6, [AU.ENSEMBLE]: 0, [AU.SECTION]: 0, [AU.ARTIC]: 2,
-      [AU.DYNAMICS]: 0.7, [AU.REED]: 0.52, [AU.TONGUE]: 0.72, [RV.MIX]: 0.26,
+      [AU.DYNAMICS]: 0.70, [AU.REED]: 0.44, [AU.EMBOUCHURE]: 0.74, [AU.LATTICE]: 0.88, [AU.TONGUE]: 0.72, [RV.MIX]: 0.26,
     },
   },
   {

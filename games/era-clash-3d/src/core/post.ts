@@ -58,7 +58,7 @@ export function setLut(tex: THREE.Data3DTexture | null, amount: number) {
 function normalFromResolvedDepth(depthTexture: THREE.Texture, projInv: any) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (uvIn: any): any => Fn(() => {
-    const size = textureSize(textureLoad(depthTexture));
+    const size = textureSize(textureLoad(depthTexture)) as unknown as THREE.Node<'uvec2'>;
     const p = ivec2(uvIn.mul(size)).toVar();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const at = (o: any) => textureLoad(depthTexture, o).r.toVar();
@@ -102,6 +102,16 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
   // whole chain after the scene silently ran at display res (FSR upscaled 1080p → 1080p). Bake
   // intermediates at the scene pass's internal size (× scale) instead.
   const sceneRT = scenePass.renderTarget;
+  // the depth of the render() call the scene pass is drawn at (nested in the chain's own): warm() compiles into that
+  // render context, not the top-level one (three keys contexts by call depth; see core/fastCompile.ts)
+  let sceneDepth = 1, sceneDrawn = false;
+  {
+    const spUpdate = scenePass.updateBefore.bind(scenePass);
+    scenePass.updateBefore = (frame) => {
+      sceneDepth = Math.max(0, ((renderer as unknown as { _callDepth?: number })._callDepth ?? 0) + 1); sceneDrawn = true;
+      return spUpdate(frame);
+    };
+  }
   const displaySize = new THREE.Vector2();
   const internal = (node: unknown, scale = 1, of: 'scene' | 'display' = 'scene') => {
     const t = rtt(node as never);
@@ -298,6 +308,8 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
 
   const out = {
     pipeline, ssrNode, bloomNode,
+    /** The render-call depth the scene pass was last drawn at (dev: what warm() compiles for). */
+    get sceneDepth() { return sceneDepth; },
     /** Internal render scale relative to the drawing buffer (1 = native). */
     setInternalScale(s: number) { scenePass.setResolutionScale(s); },
     /**
@@ -305,10 +317,17 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
      * not — compiled in parallel against this chain's scene pass (its MSAA samples, formats and MRT), not the canvas.
      * `background` spreads the work over animation frames (4 ms slices) so play goes on meanwhile.
      */
-    warm(root: THREE.Scene, cam: THREE.Camera = camera, background = false) {
+    warm(root: THREE.Scene, cam: THREE.Camera = camera, background = false, visibleOnly = false) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const sp = scenePass as any;
-      return compileEverything(renderer, root, cam, { target: sceneRT, mrt: sp.getMRT?.() ?? sp._mrt ?? null, background });
+      // the depth is the chain's (how many passes wrap the scene pass): learn it from one empty frame (nothing on the
+      // camera's layers, so nothing is drawn or built) if the chain hasn't drawn yet, as at load
+      if (!sceneDrawn) {
+        const m = camera.layers.mask;
+        camera.layers.mask = 0;
+        try { pipeline.render(); } catch { /* the default depth stands */ } finally { camera.layers.mask = m; }
+      }
+      return compileEverything(renderer, root, cam, { target: sceneRT, mrt: sp.getMRT?.() ?? sp._mrt ?? null, background, visibleOnly, callDepth: sceneDepth });
     },
   };
   // dev access for benches / the console (the post chain isn't otherwise reachable from eraclash3d.*)

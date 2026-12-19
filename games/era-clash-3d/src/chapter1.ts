@@ -1,3 +1,4 @@
+import { bakeArchitectureLight } from './core/architectureLight';
 // Chapter I, "Smoke Over the Valley" (The coastal villages): the shore where the wakō land, the village road
 // with its storehouses burning and the watchtower bell, then the climb to the hilltop of the Kyoto Dusk painting
 // (stage-japan.webp): the wooden platform, the five-storey pagoda and the cherry trees, with the painting itself
@@ -11,7 +12,7 @@ import { collide } from './core/collision';
 import { uvMaterial, sheetMaterial, pbr, HIRES, textureTier } from './core/materials';
 import { Forest, type TreeSpot, type Species } from './core/forest';
 import { rng } from './core/kit';
-import { buildTerrain, rippleNormals, type Splat } from './ground';
+import { buildTerrain, tileTerrain, rippleNormals, type Splat } from './ground';
 import { Ocean, type OceanTier } from './core/ocean';
 import { Wake } from './core/wake';
 import { FloatingDebris } from './core/buoyancy';
@@ -26,7 +27,9 @@ import { buildCastleHill, castleHillCut, castleRoadAt, TEMPLE, type CastleHill }
 import { buildUndergrowth, type Undergrowth } from './undergrowth';
 import { buildForestFloor } from './forestFloor';
 import { buildRoadStones } from './roadStones';
+import { buildGroundScatter } from './groundScatter';
 import { buildRiver, riverCut, riverAt, COAST_DZ, RIVER_TOP, type River } from './river';
+import { flowPart } from './flowAssets';
 
 export interface Fire { group: THREE.Group; flames: THREE.Mesh[]; smoke: THREE.Mesh[]; seed: number; size: number; raid: boolean }
 export interface Section { name: string; zMin: number; zMax: number; spawn: THREE.Vector3[] }
@@ -147,7 +150,10 @@ export function heightAt(x: number, z: number): number {
   if (tk > 0) { const t = hp / HILL.step, f = Math.floor(t); hq = hp + ((f + hillStepShape(t - f, f < HILL_RISERS.length ? hillLaneK(x) : 0)) * HILL.step - hp) * tk; }
   y += hq;
   y += (0.35 * Math.sin(x * 0.11 + z * 0.07) * ss(-70, -40, z) + 0.25 * Math.sin(x * 0.23 - z * 0.13)) * (1 - tk);
-  const wall = x > 0 ? Math.max(0, x - 42) : Math.max(0, -x - 160);
+  // Follow the bend of the northern valley. Extending the town's east bank
+  // through the keep raised a cliff directly against the level courtyard.
+  const eastBank = 42 + 65 * ss(175, 350, z);
+  const wall = x > 0 ? Math.max(0, x - eastBank) : Math.max(0, -x - 160);
   y += Math.pow(wall, 1.35) * 0.32;                        // the valley side (east), the hills (west)
   // the canal: a stone-banked channel across the city
   if (x > CANAL.west - 2 && x < CANAL.east + 2) {
@@ -274,6 +280,9 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     const hillTown = hillTerraceK(x, z) * (1 - ss(lastR - 0.5, lastR + 0.5, z)) * ss(HILL.x0 + 6, HILL.x0 + 9, x);
     const dirt = Math.max((1 - ss(1.6, 2.6, dr)) * onRoad, town, hillTown * 0.85, bank * 0.6, cr ? 1 - ss(2.4, 3.4, cr.d) : 0);
     const gravel = Math.max((ss(1.4, 2.2, dr) * (1 - ss(3.2, 4.4, dr))) * onRoad * 0.9 * (1 - town), rv ? 1 - ss(rv.half - 0.5, rv.half + 1.2, rv.d) : 0, cr ? ss(2.4, 3.2, cr.d) * (1 - ss(3.6, 4.8, cr.d)) : 0, court);
+    // the castle's top (castleHill.ts CASTLE_HILL 62,400 r46): a gravelled yard with worn earth (Flow Castle_yard)
+    const ctr = Math.hypot(x - 62, z - 400), ctop = 1 - ss(42.5, 45, ctr);
+    if (ctop > 0) { const g2 = gravel + (0.78 - gravel) * ctop, d2 = dirt + (0.22 - dirt) * ctop; return { grass: Math.max(0, 1 - sand - d2 - g2), dirt: d2, gravel: g2, sand }; }
     const grass = Math.max(0, 1 - sand - dirt - gravel);
     return { grass, dirt, gravel, sand };
   };
@@ -282,11 +291,14 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   group.add(collide(ground));
   await yieldTick();
   // the forest belt down to the new coast: same x columns, so the two tiles meet vertex for vertex at Z_MIN
-  const forestGround = buildTerrain({ xMin: X_MIN, xMax: X_MAX, zMin: FOREST_Z0, zMax: Z_MIN, segX: X_MAX - X_MIN, segZ: 280, heightAt, splatAt });
+  const forestGround = buildTerrain({ sharedMaterial: ground.material, xMin: X_MIN, xMax: X_MAX, zMin: FOREST_Z0, zMax: Z_MIN, segX: X_MAX - X_MIN, segZ: 280, heightAt, splatAt });
   group.add(collide(forestGround));
   await yieldTick();
-  const northGround = buildTerrain({ xMin: X_MIN, xMax: X_MAX, zMin: Z_MAX, zMax: NORTH_Z1, segX: X_MAX - X_MIN, segZ: 236, heightAt, splatAt });
+  const northGround = buildTerrain({ sharedMaterial: ground.material, xMin: X_MIN, xMax: X_MAX, zMin: Z_MAX, zMax: NORTH_Z1, segX: X_MAX - X_MIN, segZ: 236, heightAt, splatAt });
   group.add(collide(northGround));
+  if (opts.oceanTier === 'low') {
+    for (const terrain of [ground, forestGround, northGround]) tileTerrain(group, terrain);
+  }
   await yieldTick();
   // the open sea: a Gerstner swell that builds from the still harbour out into the fog (core/ocean.ts), with the
   // jade shallows and the surf line along the beach
@@ -319,7 +331,8 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     m.colorNode = mix(weathered, vec3(0.16, 0.13, 0.1), grime.mul(grime).mul(0.55));
     return m;
   };
-  const wood = weather(uvMaterial('japanese_cedar_planks', [1.1, 1.1], { tint: 0x9a8670 }), 'japanese_cedar_planks', 0.5, 0.45);
+  // town boarding: Kenne's own weathered harbour planks (Flow sheet, ~0.9 m a tile: five boards), weathered as before
+  const wood = weather(sheetMaterial('weathered_planks', [1.1, 1.1], { tint: 0xc8bcb0 }), 'japanese_cedar_planks', 0.5, 0.35);
   const darkWood = weather(uvMaterial('black_painted_planks', [1.2, 1.2], { tint: 0x9a8e84 }), 'black_painted_planks', 0.4, 0.2);
   const plaster = weather(uvMaterial('painted_plaster_wall', [0.45, 0.45], { tint: 0xf2eadc, roughnessScale: 1.1 }), 'painted_plaster_wall', 0.45, 0, 1.0);
   // kaya thatch (photoreal sheet, tile = 2 m on gableGeo) replaces slate tinted brown
@@ -376,8 +389,13 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   group.add(castleHill.group);
   await yieldTick();
   const PLAZA = { x: roadX(OTSU.plaza.z), z: OTSU.plaza.z, r: OTSU.plaza.r };
+  // the merchant town's houses: earthen tsuchikabe (clay and straw, CC0 clay_plaster); the castle, the temple and the
+  // kura keep the white lime plaster
+  const earth = weather(uvMaterial('clay_plaster', [0.5, 0.5], { tint: 0xe2d6c4, roughnessScale: 1.05 }), 'clay_plaster', 0.45, 0, 0.8);
+  // and their dark timber: weathered overlapping shitami-ita boards (CC0 dark_planks); sumi-black stays on kura and castle
+  const shitami = weather(uvMaterial('dark_planks', [1, 1], { tint: 0xa49a90 }), 'dark_planks', 0.4, 0.15);
   const village = buildVillage({
-    heightAt, roadX, mats: { wood, darkWood, plaster, thatch, tile, boardRoof },
+    heightAt, roadX, mats: { wood, darkWood: shitami, plaster: earth, thatch, tile, boardRoof },
     z0: OTSU.wallZ + 3, z1: OTSU.townZ1, rows: [7.6, 15.8, 24.2], plaza: PLAZA, huddleZ: [OTSU.plaza.z, 8, 31],
     streets: [...MERCHANT_STREETS, ...hill.streets], keepOutRect: hill.keepOutRect,
     keepOut: (x, z, r) => (Math.abs(z - CANAL.z) < CANAL.half + 1.4 + r && x > CANAL.west - 3 && x < CANAL.east + 3)
@@ -393,6 +411,9 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const quayMat = sheetMaterial('dock_stones', [0.5, 0.5], { tint: 0xb8b0a4 });   // quay/mole faces (tile = 2 m on boxGeo)
   const otsu = buildOtsu({ heightAt, roadX, village, waterGate: { x: CHANNEL.x, hw: CHANNEL.half + 2.9 }, mats: { wood, darkWood, plaster, tile, stone: stoneMat, quay: quayMat } });
   group.add(otsu.group);
+  const buildingSurfaces = [wood, darkWood, plaster, earth, shitami, stoneMat, tile, boardRoof, thatch, lacquer, quayMat];
+  bakeArchitectureLight([village.group, otsu.group, hill.group], buildingSurfaces);
+  bakeArchitectureLight([castleHill.group], buildingSurfaces);
   await yieldTick();
   // the canal and its bridges: the main road and the three inner streets of the grid cross it
   const canal = buildCanal({ spec: CANAL, heightAt, mats: { stone: stoneMat, wood, darkWood },
@@ -415,7 +436,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     return y;
   };
   // the landmarks of the reference shots: the volcano, the castle on its hill, forested hills between
-  const landmarks = buildLandmarks({ inner: { xMin: X_MIN, xMax: X_MAX, zMin: FOREST_Z0, zMax: NORTH_Z1 }, heightAt });
+  const landmarks = buildLandmarks({ compact: opts.oceanTier === 'low', inner: { xMin: X_MIN, xMax: X_MAX, zMin: FOREST_Z0, zMax: NORTH_Z1 }, heightAt });
   group.add(landmarks.group);
   await yieldTick();
 
@@ -582,6 +603,8 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const troof = gable(3.8, 3.8, 1.4, thatch); troof.position.y = 8.6; tower.add(troof);
   const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 0.9, 16, 1, true), new THREE.MeshStandardNodeMaterial({ color: 0x8a6a2a, metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide }));
   bell.position.y = 7.6; tower.add(bell);
+  // Kenne's Flow temple bell (flowAssets.ts) hangs in its place: a child of the stand-in, which goes invisible
+  void flowPart('temple_bell', 'bell', { fit: 1.05 }).then((b) => { (bell.material as THREE.Material).visible = false; bell.add(b); }, (e) => console.warn('[eraclash3d] watchtower kept its bell', e));
   at(collide(tower), roadX(36) + 6, 36);
 
   // ── The torii at the foot of the climb ──────────────────────────────────────────────────────────
@@ -632,7 +655,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
       const spot = { p: new THREE.Vector3(t.x, t.y + 0.3, t.z), h: t.h * (hillSpecies(t) === 'pine' ? 1.35 : 1), species: hillSpecies(t) as Species };
       if (Math.abs(t.x) < 56 && i % 5 < 3) near.push(spot); else wallFar.push(spot);
     });
-    forest.plant(near, { umbrella: 1 }, 1570);
+    forest.plant(near, { umbrella: 1 }, 1570, opts.oceanTier === 'low' ? 34 : Forest.nearDist);
     // ── The forest belt between the harbour and the Outer Wall (docs/era-clash-3d-forest-road.md): dense mixed
     //    woods of oak, ash, pine and umbrella pine, cherries and aspens by the river, glades where the noise opens
     //    them; the road and the river keep clear, and the fields before the wall are open.
@@ -654,8 +677,31 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
       const sp: Species = byWater ? (r < 0.35 ? 'cherry' : r < 0.7 ? 'aspen' : 'ash') : r < 0.3 ? 'oak' : r < 0.52 ? 'pine' : r < 0.7 ? 'ash' : r < 0.86 ? 'umbrella' : r < 0.95 ? 'aspen' : 'dead';
       belt.push({ p: new THREE.Vector3(px, heightAt(px, pz) - 0.1, pz), h: (sp === 'pine' ? 13 : sp === 'cherry' ? 7 : 10) * (0.8 + hr(pz, px) * 0.5), species: sp });
     }
-    forest.plant(belt, { oak: 1 }, 4471, 32);   // dense: 3D only close by, the baked impostors beyond
+    forest.plant(belt, { oak: 1 }, 4471, opts.oceanTier === 'low' ? 22 : 32);   // dense: 3D only close by, the baked impostors beyond
     for (const t of belt) treeSpots.push({ x: t.p.x, z: t.p.z, r: t.h * 0.28 });
+    // ── The castle hill and its ridge (the castle-hill tile, z Z_MAX…NORTH_Z1): pine woods to the walls, as in
+    //    Kenne's Flow refs (Castle_of_Otsu-no-ura_view, I01, I07), where the tile had stood bare. The castle road, the
+    //    keep's hilltop, the temple court and every building on the hill stay clear; the valley floor too.
+    const ridge: TreeSpot[] = [];
+    const CH = { x: 62, z: 400, r: 46 };   // castleHill.ts CASTLE_HILL
+    const hillFoot = castleHill.footprints.map((b) => b.clone().expandByScalar(3));
+    for (let z = Z_MAX + 4; z < NORTH_Z1 - 2; z += 5.6) for (let x = X_MIN + 2; x < X_MAX - 2; x += 5.6) {
+      const px = x + (hr(x, z + 9) - 0.5) * 4.6, pz = z + (hr(z + 9, x) - 0.5) * 4.6;
+      const y = heightAt(px, pz);
+      if (y < 18.5) continue;                                                    // the valley floor and the forecourt
+      if (Math.hypot(px - CH.x, pz - CH.z) < CH.r + 3) continue;                 // the castle's hilltop inside its rim
+      if (castleRoadAt(px, pz).d < 7 + hr(px, 5) * 3) continue;                  // the road up
+      if (Math.abs(px - TEMPLE.x) < TEMPLE.hw + 5 && Math.abs(pz - TEMPLE.z) < TEMPLE.hd + 5) continue;
+      if (hillFoot.some((b) => px > b.min.x && px < b.max.x && pz > b.min.z && pz < b.max.z)) continue;
+      if (gladeNoise(px, pz) > 0.7) continue;                                    // the odd clearing
+      // the opening's crane up the keep (opening.ts beat 0 shot 1: C−(52,92) → C−(42,74)) climbs through here: no trunk in its lens
+      { const t = THREE.MathUtils.clamp(((px - 10) * 10 + (pz - 308) * 18) / 424, 0, 1); if (Math.hypot(px - 10 - 10 * t, pz - 308 - 18 * t) < 16) continue; }
+      const r = hr(px * 0.9, pz * 1.7);
+      const sp: Species = y > 40 ? (r < 0.55 ? 'umbrella' : 'pine') : r < 0.42 ? 'pine' : r < 0.72 ? 'umbrella' : r < 0.86 ? 'oak' : r < 0.95 ? 'ash' : 'cherry';
+      ridge.push({ p: new THREE.Vector3(px, y - 0.15, pz), h: (sp === 'pine' ? 14 : sp === 'cherry' ? 7 : 10.5) * (0.78 + hr(pz, px * 2) * 0.5), species: sp });
+    }
+    forest.plant(ridge, { pine: 1 }, 9133, opts.oceanTier === 'low' ? 22 : 32);
+    for (const t of ridge) treeSpots.push({ x: t.p.x, z: t.p.z, r: t.h * 0.28 });
     forest.plantFar([...wallFar, ...landmarks.treeFar.filter((t) => !(t.z > 160 && t.z < 470 && t.x < 125 && t.x > -185)).map((t) => ({ p: new THREE.Vector3(t.x, t.y + 0.3, t.z), h: t.h * (hillSpecies(t) === 'pine' ? 1.35 : 1), species: hillSpecies(t) as Species }))], ['umbrella']);
   }
   group.add(forest.group);
@@ -723,12 +769,23 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const wild = (x: number, z: number) => (z < OTSU.wallZ - 4 || (z > 168 && hillTerraceK(x, z) === 0)) && splatAt(x, z).sand < 0.3 ? 1 : 0;
   const undergrowth: Undergrowth | null = new URLSearchParams(location.search).has('noplants') ? null
     : buildUndergrowth({ heightAt, canopy, riverEdge, roadD, blocked: builtOver, wild,
-      dirtRoad: (x, z) => { if (z > OTSU.wallZ - 2 || z < -462) return false; const r = riverAt(x, z); return !(r && r.d < r.half + 3); } });
+      dirtRoad: (x, z) => { if (z > OTSU.wallZ - 2 || z < -462) return false; const r = riverAt(x, z); return !(r && r.d < r.half + 3); } }, opts.oceanTier === 'low');
   if (undergrowth) group.add(undergrowth.group);
   await yieldTick();
   const stones = new URLSearchParams(location.search).has('nostones') ? null : buildRoadStones({ heightAt, roadX,
     skip: (x, z) => { const r = z < CHANNEL.z0 + 2 ? riverAt(x, z) : null; return !!(r && r.d < r.half + 2.5) || builtOver(x, z); } });
   if (stones) group.add(stones.group);
+  // the ground's volume everywhere else: grit, pebbles and stones on the town's dirt, the castle yard, the shoulders
+  //    (buildings' own footprints only: the collider boxes builtOver adds span whole yards and lanes)
+  const houses = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...castleHill.footprints];
+  const HG = 8, hgrid = new Map<number, THREE.Box3[]>();
+  for (const b0 of houses) for (let i = Math.floor(b0.min.x / HG); i <= Math.floor(b0.max.x / HG); i++) for (let j = Math.floor(b0.min.z / HG); j <= Math.floor(b0.max.z / HG); j++) {
+    const k = i * 100003 + j; (hgrid.get(k) ?? hgrid.set(k, []).get(k)!).push(b0);
+  }
+  const underHouse = (x: number, z: number) => (hgrid.get(Math.floor(x / HG) * 100003 + Math.floor(z / HG)) ?? []).some((b0) => x > b0.min.x && x < b0.max.x && z > b0.min.z && z < b0.max.z);
+  const scatter = new URLSearchParams(location.search).has('nostones') ? null : buildGroundScatter({ heightAt, splatAt,
+    skip: (x, z) => { if (heightAt(x, z) < SEA_Y + 0.15) return true; const r = z < CHANNEL.z0 + 2 ? riverAt(x, z) : null; return !!(r && r.d < r.half + 1.5) || underHouse(x, z); } });
+  if (scatter) group.add(scatter.group);
   await yieldTick();
   group.add(buildForestFloor({
     area: { x0: -158, x1: 40, z0: -445, z1: -60 }, sunDir: new THREE.Vector3(120, -60, -260),
@@ -736,7 +793,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
       free: (x, z, r) => roadD(x, z) > r + 4 && riverEdge(x, z) > r + 0.5 && !builtOver(x, z) && canopy(x, z) < 0.95 + 0 * r },
   }));
   const params0 = new URLSearchParams(location.search);
-  const grass: GrassField | null = params0.has('nograss') ? null : buildGrassField(heightAt, grassAt, Number(params0.get('grass')) || 2200);
+  const grass: GrassField | null = params0.has('nograss') ? null : buildGrassField(heightAt, grassAt, Number(params0.get('grass')) || (opts.oceanTier === 'low' ? 1400 : 2200));
   if (grass) group.add(grass.group);
 
   // flotsam: what the raid has already broken drifts in the harbour; burning ships add to it (naval.ts)
@@ -781,6 +838,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
       grass?.update(camera.position);
       undergrowth?.update(camera.position);
       stones?.update(camera.position);
+      // (groundScatter follows the rendered camera itself: see groundScatter.ts)
       for (const pl of plumes) pl.sprites.forEach((sp, k) => {
         const ph = ((t * 0.07 + k / pl.sprites.length + pl.seed) % 1);
         sp.position.set(pl.p.x + ph * ph * 7 + Math.sin(t * 0.4 + k + pl.seed) * 0.4, pl.p.y + ph * 14, pl.p.z + ph * 2.5);

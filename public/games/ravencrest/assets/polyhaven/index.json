@@ -232,6 +232,132 @@
       "rough": "textures/sakura_bark/rough.jpg",
       "ao": "textures/sakura_bark/ao.jpg",
       "disp": "textures/sakura_bark/disp.jpg"
+    },
+    "japanese_wooden_wall": {
+      "diff": "textures/japanese_wooden_wall/diff.jpg",
+      "nor_gl": "textures/japanese_wooden_wall/nor_gl.jpg",
+      "rough": "textures/japanese_wooden_wall/rough.jpg",
+      "ao": "textures/japanese_wooden_wall/ao.jpg",
+      "disp": "textures/japanese_wooden_wall/disp.jpg"
+    },
+    "hinoki_planks": {
+      "diff": "textures/hinoki_planks/diff.jpg",
+      "nor_gl": "textures/hinoki_planks/nor_gl.jpg",
+      "rough": "textures/hinoki_planks/rough.jpg",
+      "ao": "textures/hinoki_planks/ao.jpg",
+      "disp": "textures/hinoki_planks/disp.jpg"
+    },
+    "weathered_brown_planks": {
+      "diff": "textures/weathered_brown_planks/diff.jpg",
+      "nor_gl": "textures/weathered_brown_planks/nor_gl.jpg",
+      "rough": "textures/weathered_brown_planks/rough.jpg",
+      "ao": "textures/weathered_brown_planks/ao.jpg",
+      "disp": "textures/weathered_brown_planks/disp.jpg"
+    },
+    "worn_plaster_wall": {
+      "diff": "textures/worn_plaster_wall/diff.jpg",
+      "nor_gl": "textures/worn_plaster_wall/nor_gl.jpg",
+      "rough": "textures/worn_plaster_wall/rough.jpg",
+      "ao": "textures/worn_plaster_wall/ao.jpg",
+      "disp": "textures/worn_plaster_wall/disp.jpg"
+    },
+    "white_plaster_rough_01": {
+      "diff": "textures/white_plaster_rough_01/diff.jpg",
+      "nor_gl": "textures/white_plaster_rough_01/nor_gl.jpg",
+      "rough": "textures/white_plaster_rough_01/rough.jpg",
+      "ao": "textures/white_plaster_rough_01/ao.jpg",
+      "disp": "textures/white_plaster_rough_01/disp.jpg"
+    },
+    "mossy_stone_wall": {
+      "diff": "textures/mossy_stone_wall/diff.jpg",
+      "nor_gl": "textures/mossy_stone_wall/nor_gl.jpg",
+      "rough": "textures/mossy_stone_wall/rough.jpg",
+      "ao": "textures/mossy_stone_wall/ao.jpg",
+      "disp": "textures/mossy_stone_wall/disp.jpg"
+    },
+    "stacked_stone_wall": {
+      "diff": "textures/stacked_stone_wall/diff.jpg",
+      "nor_gl": "textures/stacked_stone_wall/nor_gl.jpg",
+      "rough": "textures/stacked_stone_wall/rough.jpg",
+      "ao": "textures/stacked_stone_wall/ao.jpg",
+      "disp": "textures/stacked_stone_wall/disp.jpg"
+    },
+    "thatch_roof_angled": {
+      "diff": "textures/thatch_roof_angled/diff.jpg",
+      "nor_gl": "textures/thatch_roof_angled/nor_gl.jpg",
+      "rough": "textures/thatch_roof_angled/rough.jpg",
+      "ao": "textures/thatch_roof_angled/ao.jpg",
+      "disp": "textures/thatch_roof_angled/disp.jpg"
+    },
+    "gravel_floor_02": {
+      "diff": "textures/gravel_floor_02/diff.jpg",
+      "nor_gl": "textures/gravel_floor_02/nor_gl.jpg",
+      "rough": "textures/gravel_floor_02/rough.jpg",
+      "ao": "textures/gravel_floor_02/ao.jpg",
+      "disp": "textures/gravel_floor_02/disp.jpg"
+    },
+    "leaves_forest_ground": {
+      "diff": "textures/leaves_forest_ground/diff.jpg",
+      "nor_gl": "textures/leaves_forest_ground/nor_gl.jpg",
+      "rough": "textures/leaves_forest_ground/rough.jpg",
+      "ao": "textures/leaves_forest_ground/ao.jpg",
+      "disp": "textures/leaves_forest_ground/disp.jpg"
+    },
+    "seaside_rock": {
+      "diff": "textures/seaside_rock/diff.jpg",
+      "nor_gl": "textures/seaside_rock/nor_gl.jpg",
+      "rough": "textures/seaside_rock/rough.jpg",
+      "ao": "textures/seaside_rock/ao.jpg",
+      "disp": "textures/seaside_rock/disp.jpg"
+    },
+    "damp_beach_sand": {
+      "diff": "textures/damp_beach_sand/diff.jpg",
+      "nor_gl": "textures/damp_beach_sand/nor_gl.jpg",
+      "rough": "textures/damp_beach_sand/rough.jpg",
+      "ao": "textures/damp_beach_sand/ao.jpg",
+      "disp": "textures/damp_beach_sand/disp.jpg"
+    },
+    "pine_bark": {
+      "diff": "textures/pine_bark/diff.jpg",
+      "nor_gl": "textures/pine_bark/nor_gl.jpg",
+      "rough": "textures/pine_bark/rough.jpg",
+      "ao": "textures/pine_bark/ao.jpg",
+      "disp": "textures/pine_bark/disp.jpg"
+    },
+    "lacquered_cherry_wood": {
+      "diff": "textures/lacquered_cherry_wood/diff.jpg",
+      "nor_gl": "textures/lacquered_cherry_wood/nor_gl.jpg",
+      "rough": "textures/lacquered_cherry_wood/rough.jpg",
+      "ao": "textures/lacquered_cherry_wood/ao.jpg",
+      "disp": "textures/lacquered_cherry_wood/disp.jpg"
+    },
+    "old_wood_floor": {
+      "diff": "textures/old_wood_floor/diff.jpg",
+      "nor_gl": "textures/old_wood_floor/nor_gl.jpg",
+      "rough": "textures/old_wood_floor/rough.jpg",
+      "ao": "textures/old_wood_floor/ao.jpg",
+      "disp": "textures/old_wood_floor/disp.jpg"
+    },
+    "dark_planks": {
+      "diff": "textures/dark_planks/diff.jpg",
+      "nor_gl": "textures/dark_planks/nor_gl.jpg",
+      "rough": "textures/dark_planks/rough.jpg",
+      "ao": "textures/dark_planks/ao.jpg",
+      "disp": "textures/dark_planks/disp.jpg"
+    },
+    "pebble_ground_01": {
+      "diff": "textures/pebble_ground_01/diff.jpg",
+      "nor_gl": "textures/pebble_ground_01/nor_gl.jpg",
+      "rough": "textures/pebble_ground_01/rough.jpg",
+      "ao": "textures/pebble_ground_01/ao.jpg",
+      "disp": "textures/pebble_ground_01/disp.jpg"
+    },
+    "dry_river_pebbles": {
+      "diff": "textures/dry_river_pebbles/diff.jpg",
+      "nor_gl": "textures/dry_river_pebbles/nor_gl.jpg",
+      "rough": "textures/dry_river_pebbles/rough.jpg",
+      "ao": "textures/dry_river_pebbles/ao.jpg",
+      "disp": "textures/dry_river_pebbles/disp.jpg"
     }
   },
   "models": {

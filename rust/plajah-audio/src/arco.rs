@@ -109,7 +109,7 @@ static FIDDLES: [Fiddle; NUM_INSTRUMENTS] = [
     // Double bass: E1 A1 D2 G2 on 1.06 m (orchestral steel); A0 ≈ 62 Hz.
     Fiddle { opens: &[28.0, 33.0, 38.0, 43.0], len: 1.06, tensions: &[330.0, 300.0, 290.0, 280.0], bow_len: 0.70, beta: 0.10,
         modes: &[(62.0, 8.5, 0.82), (95.0, 18.0, 0.62), (118.0, 24.0, 0.96), (150.0, 22.0, 0.88), (200.0, 22.0, 0.56), (260.0, 22.0, 0.48), (330.0, 22.0, 0.42), (410.0, 24.0, 0.34)],
-        y0: 0.9e-3, cross: 500.0, density: 0.090, eta: 0.030, peaks: &[(650.0, 0.56, 0.6), (1300.0, 0.24, 0.5)], floor: 0.16, level: 1.0, range: (28.0, 55.0), rad_hi: 3400.0, rad_lp: (1700.0, 3100.0) },
+        y0: 0.9e-3, cross: 500.0, density: 0.090, eta: 0.030, peaks: &[(650.0, 0.56, 0.6), (1100.0, 0.14, 0.5)], floor: 0.16, level: 1.0, range: (28.0, 55.0), rad_hi: 2100.0, rad_lp: (900.0, 1750.0) },
 ];
 
 /// Smooth 2nd-order Butterworth stereo low-pass modeling Cremonese wood-body high-frequency directivity.
@@ -1426,7 +1426,7 @@ impl ArcoRack {
                 eta_slope: 0.28,
                 floor: fd.floor * (1.0 - 0.35 * mute),
                 peaks: &peaks,
-                tilt_db: -10.4 - 3.0 * mute,
+                tilt_db: -10.4 - 3.0 * mute - if fi == 3 { 4.8 } else { 0.0 },
                 seed: 0xA2C0 + (fi as u32) * 977 + (b as u32) * 131,
             };
             render_cloud(&cloud, sr, fd.y0 * body, &mut self.ir_l, &mut self.ir_r);

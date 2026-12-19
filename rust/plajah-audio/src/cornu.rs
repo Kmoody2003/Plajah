@@ -906,7 +906,8 @@ impl CornuVoice {
                 let wp = pl.wander_p.tick(rng);
                 let (v, shape) = pl.vib.cents(pt, 16.0 * dt, wp);
                 let wheel = if self.mod_dyn { 0.0 } else { 18.0 * self.expr * shape };
-                let mut c = v * self.vib_amt * 30.0 + wheel + wp * 2.2 + pl.scoop * (-pt / 0.022).exp();
+                let vib_c = match self.role.inst { 9 => 12.0, 7 | 8 => 16.0, 5 | 6 => 20.0, _ => 24.0 };
+                let mut c = v * self.vib_amt * vib_c + wheel + wp * 2.2 + pl.scoop * (-pt / 0.022).exp();
                 if self.released {
                     // Clean orchestral breath taper (gentle 2.5 cent relax, never sour pitch sag).
                     c -= 2.5 * (rel_time / 0.12).min(1.0);

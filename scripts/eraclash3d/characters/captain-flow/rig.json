@@ -1,0 +1,30 @@
+{
+  "look": "era-captain",
+  "kit": [
+    "breastplate",
+    "spaulders",
+    "armHarness",
+    "legHarness",
+    "gorget",
+    "cloak"
+  ],
+  "colors": {
+    "plate": "#2c2d30",
+    "cloak": "#1d1c1c"
+  },
+  "arms": [
+    0.85,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "spear",
+      "side": "Right",
+      "length": 2.0,
+      "color": "#4a3a2a",
+      "name": "spear",
+      "out": -0.06
+    }
+  ],
+  "head": 1.12
+}

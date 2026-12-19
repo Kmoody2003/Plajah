@@ -12,6 +12,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
 import { boxGeo, gableGeo } from './village';
+import { swapPart } from './flowAssets';
 
 export interface HillMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; flags: THREE.Material; lacquer: THREE.Material }
 export interface HillSpec { x0: number; x1: number; z0: number; z1: number; step: number; lanes: number[]; laneHalf: number }
@@ -72,6 +73,8 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
   const eave = (F: THREE.Matrix4, w: number, y: number, over = 1.6, h = 0.9, mat = mats.tile) =>
     put(new THREE.CylinderGeometry((w / 2) * Math.SQRT2 * 0.62, (w / 2 + over) * Math.SQRT2, h, 4, 1).rotateY(Math.PI / 4), mat, F, { y: y + h / 2 }, false);
   const yAt = (x: number, z: number) => heightAt(x, z);
+  /** Pieces kept out of the merge: Flow models swapped in over their stand-ins (flowAssets.ts). */
+  const flowBits = new THREE.Group(); flowBits.name = 'hillside-flow';
   /** A wall along z at x = cx: thickness t, its top following ys over zs, its foot at yb (both faces, top, ends). */
   const ribbonWall = (cx: number, t: number, zs: number[], ys: number[], yb: number, mat = mats.stone) => {
     const pts: number[] = [], uvs: number[] = [], xa = cx - t / 2, xb = cx + t / 2;
@@ -234,7 +237,11 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(boxGeo(0.3, 4.6, 0.3), mats.darkWood, B, { x: sx * 1.6, y: 2.7, z: sz * 1.6, rx: sz * 0.04, rz: -sx * 0.04 });
     put(boxGeo(3.8, 0.28, 3.8), mats.darkWood, B, { y: 5.0 });
     eave(B, 3.4, 5.1, 1.2, 1.3);
-    put(new THREE.CylinderGeometry(0.45, 0.62, 1.4, 16, 1), new THREE.MeshStandardNodeMaterial({ color: 0x4a5a4a, metalness: 0.75, roughness: 0.45 }), B, { y: 3.9 }, false);
+    { // the bronze bell: a stand-in until Kenne's Flow temple bell (flowAssets.ts) loads
+      const sb = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.62, 1.4, 16, 1), new THREE.MeshStandardNodeMaterial({ color: 0x4a5a4a, metalness: 0.75, roughness: 0.45 }));
+      sb.position.set(bx, yAt(bx, bz) + 3.9, bz); sb.castShadow = true; flowBits.add(sb);
+      swapPart(flowBits, [sb], 'temple_bell', 'bell', { fit: 1.4, at: sb.position.clone() });
+    }
     put(boxGeo(0.16, 0.16, 2.4), mats.wood, B, { x: 0.9, y: 3.6 }, false);
     foot(bx, bz, 4.4, 4.4);
     // the three-storey pagoda (sanjūnotō), east of the approach
@@ -315,7 +322,7 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
   const brazier = new THREE.Vector3(LX + half - 0.4, ly + deckY + 0.55, LZ + half - 0.4);
 
   // ── Merge ────────────────────────────────────────────────────────────────────────────────────────────
-  const group = new THREE.Group(); group.name = 'hillside'; group.add(group0);
+  const group = new THREE.Group(); group.name = 'hillside'; group.add(group0, flowBits);
   for (const [mat, b] of buckets) for (const solid of [true, false]) {
     const list = solid ? b.solid : b.decor; if (!list.length) continue;
     const g = mergeGeometries(list, false); if (!g) continue;

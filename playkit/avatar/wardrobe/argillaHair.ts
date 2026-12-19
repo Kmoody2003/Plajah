@@ -328,11 +328,14 @@ export function buildArgillaHair(
     }
     const allTies = groomed.ties?.length ? groomed.ties : (groomed.tieAt ? [groomed.tieAt] : []);
     allTies.forEach((tie, ti) => {
-      const tieGeo = new THREE.TorusGeometry(tie.radius, 0.0045, 10, 22);
+      // a paper motoyui is a wrapped band, not a thin elastic: fatter, and stretched along the tail
+      const tieGeo = new THREE.TorusGeometry(tie.radius, style.ponytail?.tie ? 0.0065 : 0.0045, 10, 22);
+      if (style.ponytail?.tie) tieGeo.scale(1, 1, 1.8);
       const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...tie.dir).normalize());
       tieGeo.applyQuaternion(q);
       tieGeo.translate(...tie.center);
-      const tieMat = new THREE.MeshStandardMaterial({ color: '#18161a', roughness: 0.45, metalness: 0.15 });
+      const paper = !!style.ponytail?.tie;
+      const tieMat = new THREE.MeshStandardMaterial({ color: style.ponytail?.tie ?? '#18161a', roughness: paper ? 0.85 : 0.45, metalness: paper ? 0 : 0.15 });
       meshes.push(skinnedToHead(map, tieGeo, tieMat, ti === 0 ? 'hair:tie' : `hair:tie_${ti}`, 0));
     });
     return { meshes, bones: [], springs: [] };

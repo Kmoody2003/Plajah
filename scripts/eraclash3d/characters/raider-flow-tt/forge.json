@@ -1,0 +1,54 @@
+{
+  "id": "raider-flow-tt",
+  "name": "Sea raider (Flow)",
+  "note": "Sea raider (Flow) scored against Kenne's Flow turntable frames at 45/135/225 deg, FORGE_YAW=-45,-45,-45 (+-20 fit).",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/raider-flow-ref/front.png",
+    "turnaround": "D:/Plajah Runtime/forge/raider-flow-ref/tt45.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.82,
+    "build": 1.08,
+    "musculature": 0.7,
+    "weight": 0.2,
+    "age": 35,
+    "sex": 0
+  },
+  "head": {
+    "forward": 0,
+    "up": 0,
+    "scale": 1.0,
+    "width": 1.0,
+    "neck": 1.0
+  },
+  "kit": {
+    "pieces": [
+      "brigandine",
+      "mailShirt",
+      "belt",
+      "bracers"
+    ]
+  },
+  "hold": {
+    "Right": "Right:relaxed",
+    "Left": "Left:relaxed"
+  },
+  "out": {
+    "character": "D:/plajah-tmp/ec-cast/raider/raider-rig.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/raider-flow/kit"
+  },
+  "gates": {
+    "overall": 0.98,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "context": {
+    "archetype": "warrior",
+    "tradition": "norse"
+  }
+}

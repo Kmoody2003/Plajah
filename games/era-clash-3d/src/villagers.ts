@@ -5,10 +5,12 @@
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB } from './core/character';
+import { CAST_RIG, CROWD, loadCast } from './core/castRig';
 
 /** The villagers from the reference pack's turnaround sheet (scripts/eraclash3d/buildSheetCast.py). */
-const MODELS = ['fisherman', 'carpenter', 'peasant'].map((id) => `/games/era-clash/3d/assets/characters/${id}.glb`);
-const HEIGHT = [1.62, 1.68, 1.56];
+// the rig cast (default; ?cast=old for the old three): the six Flow townsfolk and the fisherman on the avatar rig (core/castRig.ts)
+const MODELS = CAST_RIG ? CROWD.map((c) => c.url) : ['fisherman', 'carpenter', 'peasant'].map((id) => `/games/era-clash/3d/assets/characters/${id}.glb`);
+const HEIGHT = CAST_RIG ? CROWD.map((c) => c.h) : [1.62, 1.68, 1.56];
 
 export interface Villager { group: THREE.Group; body: THREE.Group; rig?: Rigged; state: 'held' | 'freeing' | 'fleeing' | 'safe'; t: number; free: number; home: THREE.Vector3; phase: number }
 
@@ -74,7 +76,7 @@ export class Villagers {
   }
   /** Swap the sculpted stand-ins for the painted, rigged villagers (keeps the stand-ins if a model fails). */
   async dress() {
-    const files = await Promise.all(MODELS.map((u) => loadGLB(u).catch(() => null)));
+    const files = await Promise.all(MODELS.map((u, i) => (CAST_RIG ? loadCast(u, CROWD[i].from) : loadGLB(u)).catch(() => null)));
     this.list.forEach((v, i) => {
       const k = i % files.length, f = files[k];
       if (!f) return;

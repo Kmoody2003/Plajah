@@ -14,6 +14,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { loadGLB, retarget, GRIND_TO_RIG17, GRINDHOUSE_URL, CMU_TO_CONTRACT, type RigSpec } from './character';
 import { textureTier } from './materials';
+import { CAST_RIG } from './castRig';
 import type { CollisionWorld } from './collision';
 
 const MUSE = '/games/ravencrest/assets/characters/muse/';
@@ -153,6 +154,14 @@ if (new URLSearchParams(globalThis.location?.search ?? '').get('looks') !== '0')
   // the chieftain keeps chieftain.glb until his Forge head is right (no face measured on his war-painted art)
   KINDS.raider.looks = [{ url: KINDS.raider.url }, ...['wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand'].map(forgeLook)];
 }
+// the rig cast (default; ?cast=old for the Forge looks above): Roland and Chen in their Flow designs, the chieftain and
+// the raider on the avatar rig (core/castRig.ts), the wakō crews kept
+if (CAST_RIG) {
+  KINDS.monk.looks = [{ url: `${CHARS}monk-rig.glb` }];
+  KINDS.knight.looks = [{ url: `${CHARS}knight-rig.glb` }];
+  KINDS.chieftain.looks = [{ url: `${CHARS}chieftain-rig.glb` }];
+  KINDS.raider.looks = [{ url: `${CHARS}raider-rig.glb` }, ...['wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand'].map(forgeLook)];
+}
 
 type ClipName = 'idle' | 'walk' | 'run' | 'chase' | 'attack' | 'attack2' | 'attack3' | 'hit' | 'death' | 'guard' | 'fall';
 /** A blow's clip, as fractions: the coil ends (the blow commits) and the contact frame. */
@@ -280,6 +289,8 @@ export class Mob {
   horde = false;
   /** Driven from outside (a cutscene owns the transform): only the animation advances. */
   scripted = false;
+  /** Scripted actors: a pose laid over the clip each frame after the mixer (naval.ts seats the allies to paddle). */
+  postPose: ((dt: number) => void) | null = null;
   /** Boss escalation (bridgeBattle/nightmare tiers): damage and speed multipliers. */
   power = 1;
   haste = 1;
@@ -387,7 +398,7 @@ export class Mob {
   private riposteT = 0;
   riposte() { if (!this.alive) return; this.go('chase'); this.anim('idle', 0.1); this.cooldown = 0; this.riposteT = 1.2; }
 
-  constructor(readonly kind: MobKind, public team: Team, home: THREE.Vector3, level: string, yaw = 0) {
+  constructor(readonly kind: MobKind, public team: Team, home: THREE.Vector3, level: string, yaw = 0, lookUrl?: string) {
     const k = KINDS[kind];
     this.hp = this.maxHp = Math.round(k.hp * (k.xp > 0 ? Difficulty.mul : 1));
     this.home = home.clone();
@@ -396,7 +407,8 @@ export class Mob {
     this.object.position.copy(home);
     this.object.name = `mob:${kind}`;
     this.object.userData.dynamic = true;
-    let look = k.looks?.[Math.floor(Math.random() * k.looks.length)];
+    // `lookUrl`: a named foe in his own model (core/castRig.ts NAMED), else a look picked at random
+    let look = lookUrl ? { url: lookUrl, crowd: false } : k.looks?.[Math.floor(Math.random() * k.looks.length)];
     // a look that won't load (a file not shipped yet) falls back to the kind's own model
     prototype(kind, look?.url).catch((e) => { console.warn(`[eraclash3d] look ${look?.url} → ${kind}`, e); look = undefined; return prototype(kind); }).then(async (p) => {
       const body = cloneSkinned(p.node);
@@ -546,7 +558,7 @@ export class Mob {
    */
   update(dt: number, world: CollisionWorld | null, foe: { pos: THREE.Vector3; alive: boolean } | null, leader: THREE.Vector3 | null, strike: (m: Mob) => void) {
     if (!this.ready) return;
-    if (this.scripted) { this.mixer.update(dt); return; }
+    if (this.scripted) { this.mixer.update(dt); this.postPose?.(dt); return; }
     this.sinceHit += dt; this.poise -= dt; this.provoked -= dt; this.exposed -= dt; this.age += dt; this.guardCd -= dt; this.riposteT -= dt;
     this.st += dt;
     this.cooldown -= dt;

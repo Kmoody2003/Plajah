@@ -9,7 +9,7 @@ import { hangingCloth, awningRipple } from './core/wind';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
-import { pbr, sheetMaterial } from './core/materials';
+import { pbr, sheetMaterial, triplanarMaterial } from './core/materials';
 import { attribute, texture, uv, vec3, mix, normalMap } from 'three/tsl';
 import type { PropKind } from './props';
 
@@ -89,7 +89,8 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
     stone.colorNode = mix(sc, sc.mul(vec3(0.55, 0.68, 0.42)), gm.mul(0.8));
     stone.normalNode = normalMap(texture(S.nor, uv().mul(0.6)));
   }
-  const char = new THREE.MeshStandardNodeMaterial({ color: 0x1c1512, roughness: 0.95 });
+  // burnt timber: real bark and grain, charred near black (CC0 pine_bark, world-projected)
+  const char = triplanarMaterial('pine_bark', { metresPerTile: 0.8, tint: 0x2a2220 });
   // cloth: indigo noren with a family crest (mon) resist-dyed white, a slubby weave; undyed hemp with its own weave
   const clothTex = (base: string, weave: string, crest: boolean) => {
     const c = document.createElement('canvas'); c.width = 128; c.height = 256;
@@ -133,7 +134,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
   const lanternRed = lanternMat('#b8321e', '#1a0c08', '祭', 0xff7a3a);
   const lanternWhite = lanternMat('#e8dcc0', '#1a120c', '御', 0xffc070);
   const iron = new THREE.MeshStandardNodeMaterial({ color: 0x2a2a2c, metalness: 0.6, roughness: 0.5 });
-  const logs = new THREE.MeshStandardNodeMaterial({ color: 0x6a4a32, roughness: 0.95 });
+  const logs = triplanarMaterial('pine_bark', { metresPerTile: 0.6 });   // stacked firewood in its bark
 
   // Buckets: material × solid → geometries in world space, merged at the end.
   const buckets = new Map<string, { mat: THREE.Material; solid: THREE.BufferGeometry[]; decor: THREE.BufferGeometry[] }>();

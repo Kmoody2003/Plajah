@@ -93,28 +93,28 @@ struct Wind {
 
 #[rustfmt::skip]
 static WINDS: [Wind; NUM_INSTRUMENTS] = [
-    // Flute: open–open cylinder, lattice ~2 kHz, jet 6 mm at mf.
-    Wind { ex: EX_JET, bore: BORE_OPEN, bore_r: 0.0095, lattice: 2200.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.006, offset: 0.12, breath: 0.035, vibrato: 0.6, apex: 0.000, level: 1.0, range: (60.0, 96.0) },
-    Wind { ex: EX_JET, bore: BORE_OPEN, bore_r: 0.0052, lattice: 3800.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.0035, offset: 0.12, breath: 0.03, vibrato: 0.5, apex: 0.000, level: 0.9, range: (74.0, 108.0) },
-    Wind { ex: EX_JET, bore: BORE_OPEN, bore_r: 0.0125, lattice: 1600.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.0075, offset: 0.12, breath: 0.04, vibrato: 0.55, apex: 0.000, level: 1.0, range: (55.0, 86.0) },
-    // Oboe: narrow cone, double reed (stiff, small opening), lattice ~1.4 kHz: the nasal one.
-    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0055, lattice: 1400.0, p_close: 11000.0, reed_f: 3300.0, reed_q: 4.0, h0: 7.2e-04, width: 0.007, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.4, apex: 0.035, level: 1.0, range: (58.0, 89.0) },
-    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0065, lattice: 950.0, p_close: 9000.0, reed_f: 2600.0, reed_q: 4.0, h0: 8.0e-04, width: 0.0075, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.35, apex: 0.045, level: 1.0, range: (52.0, 81.0) },
-    // B♭ clarinet: cylinder, single reed on a lay, lattice ~1.5 kHz.
-    Wind { ex: EX_REED, bore: BORE_CYL, bore_r: 0.0075, lattice: 1500.0, p_close: 7000.0, reed_f: 2300.0, reed_q: 3.0, h0: 4.0e-4, width: 0.012, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.0, apex: 0.000, level: 1.0, range: (50.0, 91.0) },
-    Wind { ex: EX_REED, bore: BORE_CYL, bore_r: 0.0115, lattice: 800.0, p_close: 5000.0, reed_f: 1500.0, reed_q: 3.0, h0: 6.0e-4, width: 0.016, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.0, apex: 0.000, level: 1.05, range: (34.0, 75.0) },
-    // Bassoon: long narrow cone, double reed, low lattice ~450 Hz: dark and reedy.
-    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0085, lattice: 480.0, p_close: 7000.0, reed_f: 1700.0, reed_q: 3.5, h0: 1.2e-03, width: 0.013, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.3, apex: 0.070, level: 1.05, range: (34.0, 72.0) },
-    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0110, lattice: 260.0, p_close: 5000.0, reed_f: 1100.0, reed_q: 3.5, h0: 1.6e-03, width: 0.016, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.2, apex: 0.120, level: 1.1, range: (22.0, 55.0) },
-    // Saxophones: wide cones, single reed, lattice ~1 kHz.
-    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0075, lattice: 1700.0, p_close: 6500.0, reed_f: 2400.0, reed_q: 0.7, h0: 1.8e-03, width: 0.012, jet_w: 0.0, offset: 0.0, breath: 0.006, vibrato: 0.5, apex: 0.050, level: 1.0, range: (56.0, 87.0) },
-    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0095, lattice: 1200.0, p_close: 5500.0, reed_f: 2000.0, reed_q: 0.7, h0: 2.2e-03, width: 0.014, jet_w: 0.0, offset: 0.0, breath: 0.006, vibrato: 0.5, apex: 0.070, level: 1.0, range: (49.0, 80.0) },
-    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0120, lattice: 850.0, p_close: 4800.0, reed_f: 1600.0, reed_q: 0.7, h0: 2.6e-03, width: 0.016, jet_w: 0.0, offset: 0.0, breath: 0.007, vibrato: 0.5, apex: 0.100, level: 1.0, range: (44.0, 75.0) },
-    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0150, lattice: 600.0, p_close: 4200.0, reed_f: 1200.0, reed_q: 0.7, h0: 3.0e-03, width: 0.018, jet_w: 0.0, offset: 0.0, breath: 0.007, vibrato: 0.4, apex: 0.140, level: 1.05, range: (36.0, 68.0) },
+    // Flute: open–open cylinder, lattice ~2 kHz, jet 6 mm at mf; off-center labium split gives real H2.
+    Wind { ex: EX_JET, bore: BORE_OPEN, bore_r: 0.0095, lattice: 2200.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.006, offset: 0.42, breath: 0.035, vibrato: 0.72, apex: 0.000, level: 1.0, range: (60.0, 96.0) },
+    Wind { ex: EX_JET, bore: BORE_OPEN, bore_r: 0.0052, lattice: 3800.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.0035, offset: 0.42, breath: 0.03, vibrato: 0.62, apex: 0.000, level: 0.9, range: (74.0, 108.0) },
+    Wind { ex: EX_JET, bore: BORE_OPEN, bore_r: 0.0125, lattice: 1600.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.0075, offset: 0.40, breath: 0.04, vibrato: 0.68, apex: 0.000, level: 1.0, range: (55.0, 86.0) },
+    // Oboe: narrow cone, double reed (stiff, small opening), nasal formant ~2.1 kHz lattice.
+    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0055, lattice: 2100.0, p_close: 11000.0, reed_f: 3300.0, reed_q: 4.0, h0: 7.2e-04, width: 0.007, jet_w: 0.0, offset: 0.0, breath: 0.016, vibrato: 0.68, apex: 0.035, level: 1.0, range: (58.0, 89.0) },
+    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0065, lattice: 1350.0, p_close: 9000.0, reed_f: 2600.0, reed_q: 4.0, h0: 8.0e-04, width: 0.0075, jet_w: 0.0, offset: 0.0, breath: 0.015, vibrato: 0.62, apex: 0.045, level: 1.0, range: (52.0, 81.0) },
+    // B♭ clarinet: cylinder, single reed on a lay, lattice ~1.5 kHz, subtle reed air turbulence.
+    Wind { ex: EX_REED, bore: BORE_CYL, bore_r: 0.0075, lattice: 1500.0, p_close: 7000.0, reed_f: 2300.0, reed_q: 3.0, h0: 4.0e-4, width: 0.012, jet_w: 0.0, offset: 0.0, breath: 0.024, vibrato: 0.12, apex: 0.000, level: 1.0, range: (50.0, 91.0) },
+    Wind { ex: EX_REED, bore: BORE_CYL, bore_r: 0.0115, lattice: 1050.0, p_close: 5000.0, reed_f: 1500.0, reed_q: 3.0, h0: 6.0e-4, width: 0.016, jet_w: 0.0, offset: 0.0, breath: 0.032, vibrato: 0.12, apex: 0.000, level: 1.05, range: (34.0, 75.0) },
+    // Bassoon & contrabassoon: long narrow cone, double reed, warm woody formant + cane air.
+    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0085, lattice: 620.0, p_close: 7000.0, reed_f: 1700.0, reed_q: 3.5, h0: 1.2e-03, width: 0.013, jet_w: 0.0, offset: 0.0, breath: 0.020, vibrato: 0.48, apex: 0.070, level: 1.05, range: (34.0, 72.0) },
+    Wind { ex: EX_DOUBLE, bore: BORE_CONE, bore_r: 0.0110, lattice: 490.0, p_close: 5000.0, reed_f: 1100.0, reed_q: 3.5, h0: 1.6e-03, width: 0.016, jet_w: 0.0, offset: 0.0, breath: 0.024, vibrato: 0.50, apex: 0.120, level: 1.1, range: (22.0, 55.0) },
+    // Saxophones: wide cones, single reed, natural breath turbulence & singing vibrato.
+    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0075, lattice: 1700.0, p_close: 6500.0, reed_f: 2400.0, reed_q: 0.7, h0: 1.8e-03, width: 0.012, jet_w: 0.0, offset: 0.0, breath: 0.024, vibrato: 0.65, apex: 0.050, level: 1.0, range: (56.0, 87.0) },
+    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0095, lattice: 1200.0, p_close: 5500.0, reed_f: 2000.0, reed_q: 0.7, h0: 2.2e-03, width: 0.014, jet_w: 0.0, offset: 0.0, breath: 0.030, vibrato: 0.68, apex: 0.070, level: 1.0, range: (49.0, 80.0) },
+    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0120, lattice: 850.0, p_close: 4800.0, reed_f: 1600.0, reed_q: 0.7, h0: 2.6e-03, width: 0.016, jet_w: 0.0, offset: 0.0, breath: 0.036, vibrato: 0.65, apex: 0.100, level: 1.0, range: (44.0, 75.0) },
+    Wind { ex: EX_REED, bore: BORE_CONE, bore_r: 0.0150, lattice: 600.0, p_close: 4200.0, reed_f: 1200.0, reed_q: 0.7, h0: 3.0e-03, width: 0.018, jet_w: 0.0, offset: 0.0, breath: 0.036, vibrato: 0.55, apex: 0.140, level: 1.05, range: (36.0, 68.0) },
     // Alto recorder: duct-fixed jet, little dynamic range, pure.
-    Wind { ex: EX_DUCT, bore: BORE_OPEN, bore_r: 0.0085, lattice: 2500.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.004, offset: 0.08, breath: 0.02, vibrato: 0.15, apex: 0.000, level: 0.9, range: (65.0, 93.0) },
+    Wind { ex: EX_DUCT, bore: BORE_OPEN, bore_r: 0.0085, lattice: 2500.0, p_close: 0.0, reed_f: 0.0, reed_q: 0.0, h0: 0.0, width: 0.0, jet_w: 0.004, offset: 0.22, breath: 0.02, vibrato: 0.22, apex: 0.000, level: 0.9, range: (65.0, 93.0) },
     // E♭ clarinet: small, shrill.
-    Wind { ex: EX_REED, bore: BORE_CYL, bore_r: 0.0068, lattice: 1900.0, p_close: 7500.0, reed_f: 2600.0, reed_q: 3.0, h0: 3.6e-4, width: 0.011, jet_w: 0.0, offset: 0.0, breath: 0.004, vibrato: 0.0, apex: 0.000, level: 0.95, range: (55.0, 94.0) },
+    Wind { ex: EX_REED, bore: BORE_CYL, bore_r: 0.0068, lattice: 1900.0, p_close: 7500.0, reed_f: 2600.0, reed_q: 3.0, h0: 3.6e-4, width: 0.011, jet_w: 0.0, offset: 0.0, breath: 0.022, vibrato: 0.10, apex: 0.000, level: 0.95, range: (55.0, 94.0) },
 ];
 
 #[inline]
@@ -675,7 +675,7 @@ impl AulosVoice {
                 let (v, shape) = pl.vib.cents(pt, 16.0 * dt, wp);
                 let wheel = if self.mod_dyn { 0.0 } else { self.expr * shape };
                 pl.ctl_vib = v * self.vib_amt + wheel;
-                let mut c = wp * 3.0 + pl.ctl_vib * 8.0;
+                let mut c = wp * 3.0 + pl.ctl_vib * 14.0;
                 if self.released {
                     // Clean orchestral woodwind release taper (never sour flat sag at phrase endings)
                     c -= 2.8 * (pl.rel_t / 0.1).min(1.0);
@@ -751,7 +751,7 @@ impl AulosVoice {
                 // Jet drive: Δp = ρ·δ/S · dq/dt (δ ≈ 5 mm end correction of the hole).
                 let src = RHO * 0.005 / s_hole * (q - pl.q_prev) * sr;
                 pl.q_prev = q;
-                pl.jet_lp += (src - pl.jet_lp) * 0.5;
+                pl.jet_lp += (src - pl.jet_lp) * if w.ex == EX_JET { 0.34 } else { 0.5 };
                 // Open embouchure end: the incoming wave reflects inverted; the jet adds its drive.
                 let po = -p_in + pl.jet_lp;
                 pl.q_prev_v = (po - p_in) / (pl.zc * s_hole);

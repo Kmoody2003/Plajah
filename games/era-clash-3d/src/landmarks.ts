@@ -1,10 +1,11 @@
+import { keepTier } from './keep';
 // The landmarks every reference shot is composed around: a snow-capped volcano far up the valley beside the
 // low sun, the castle keep on its own hill in the middle distance (stone ishigaki base, white plaster tiers,
 // dark kawara roofs, corner turrets), and layered forested hills between, so the valley never ends in open sea.
 // The haze (look.ts) turns all of it into the soft, warm silhouettes of the shots.
 import * as THREE from 'three/webgpu';
 import { positionLocal, positionWorld, normalWorld, mix, smoothstep, vec3, float, sin, atan, color, texture, vec2, normalMap, attribute, abs } from 'three/tsl';
-import { pbr } from './core/materials';
+import { pbr, triplanarMaterial } from './core/materials';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -24,7 +25,7 @@ export interface Landmarks { group: THREE.Group; castle: THREE.Group; castleAt: 
   /** Umbrella-pine spots for the forest: full 3D on the valley walls, impostors beyond. */
   treeNear: TreeAt[]; treeFar: TreeAt[] }
 
-export function buildLandmarks(o: { inner: { xMin: number; xMax: number; zMin: number; zMax: number }; heightAt: (x: number, z: number) => number }): Landmarks {
+export function buildLandmarks(o: { compact?: boolean; inner: { xMin: number; xMax: number; zMin: number; zMax: number }; heightAt: (x: number, z: number) => number }): Landmarks {
   const group = new THREE.Group(); group.name = 'landmarks';
   const { inner } = o;
 
@@ -33,7 +34,7 @@ export function buildLandmarks(o: { inner: { xMin: number; xMax: number; zMin: n
   const mountainAt = new THREE.Vector3(-420, 0, 4300);
   const H = 980, R = 3400;
   {
-    const RINGS = 110, SEGS = 320;
+    const RINGS = o.compact ? 64 : 110, SEGS = o.compact ? 160 : 320;
     const pos = new Float32Array((RINGS + 1) * (SEGS + 1) * 3), gul = new Float32Array((RINGS + 1) * (SEGS + 1));
     const ridged = (v: number) => 1 - Math.abs(2 * v - 1);
     for (let j = 0; j <= RINGS; j++) {
@@ -81,7 +82,7 @@ export function buildLandmarks(o: { inner: { xMin: number; xMax: number; zMin: n
   // ── Far land: forested hills ringing the play area and climbing toward the mountain. One mesh whose grid is
   //    packed near the valley (metres between vertices) and loose at the horizon (tens of metres), shaped by
   //    eroded (ridged) noise, painted with aerial grass-over-rock and bare rock on the steeps. ─────────────
-  const fx = 9000, seg = 300, FC = new THREE.Vector2(0, 300), half = fx / 2, WP = 2.0;
+  const fx = 9000, seg = o.compact ? 200 : 300, FC = new THREE.Vector2(0, 300), half = fx / 2, WP = 2.0;
   const warp = (u: number) => Math.sign(u) * Math.pow(Math.abs(u), WP) * half;         // grid → world (u in −1…1)
   const unwarp = (w: number) => Math.sign(w) * Math.pow(Math.min(1, Math.abs(w) / half), 1 / WP);
   const castleAt = new THREE.Vector3(62, 0, 400);   // on the sightline up the street, left of the mountain (the street shot)
@@ -140,15 +141,19 @@ export function buildLandmarks(o: { inner: { xMin: number; xMax: number; zMin: n
   // ── The town beyond: a carpet of roofs from the valley head to the castle hill (the shots' sea of roofs) ──
   {
     const bodyG = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    const pr = new THREE.Shape(); pr.moveTo(-0.62, 0); pr.lineTo(0, 0.5); pr.lineTo(0.62, 0); pr.lineTo(-0.62, 0);
+    const pr = new THREE.Shape(); pr.moveTo(-0.62, 0); pr.lineTo(-.26,.23); pr.lineTo(-.04,.47); pr.lineTo(-.04,.55); pr.lineTo(.04,.55); pr.lineTo(.04,.47); pr.lineTo(.26,.23); pr.lineTo(0.62, 0); pr.lineTo(-0.62, 0);
     const roofG = new THREE.ExtrudeGeometry(pr, { depth: 1.12, bevelEnabled: false }).translate(0, 0, -0.56).rotateY(Math.PI / 2);
     const MAXN = 900;
     // seen from the hilltop and down the street: plaster walls over a dark timber skirt, tiled kawara roofs
     const PL = pbr('painted_plaster_wall'), RT = pbr('grey_roof_tiles');
     const bodyMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
     const pw: N = positionWorld;
-    const skirt: N = smoothstep(1.25, 1.1, positionLocal.y.mul(3.2));   // the lower third of each house (unit box)
-    bodyMat.colorNode = mix(texture(PL.diff, vec2(pw.x.add(pw.z), pw.y).div(3)).rgb, vec3(0.16, 0.12, 0.09), skirt);
+    const skirt: N = smoothstep(.32, .36, positionLocal.y).oneMinus();   // the lower third of each house (unit box)
+    const wood = pbr('japanese_wooden_wall');
+    const facade = vec2(pw.x.add(pw.z), pw.y);
+    const boards = texture(wood.diff, facade.div(2.3)).rgb;
+    const shade = smoothstep(.78, 1, positionLocal.y).mul(.52).oneMinus();
+    bodyMat.colorNode = mix(texture(PL.diff, vec2(pw.x.add(pw.z), pw.y).div(3)).rgb, boards, skirt).mul(shade);
     const roofMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55 });
     roofMat.colorNode = texture(RT.diff, pw.xz.div(2.2)).rgb.mul(vec3(0.5, 0.53, 0.6));
     roofMat.normalNode = normalMap(texture(RT.nor, pw.xz.div(2.2)));
@@ -217,67 +222,66 @@ export function buildLandmarks(o: { inner: { xMin: number; xMax: number; zMin: n
   }
 
   // ── The castle keep: ishigaki base, five white tiers under flared kawara roofs, two turrets ──────────
-  const S = pbr('japanese_stone_wall'), T = pbr('grey_roof_tiles');
-  const stone = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
-  stone.colorNode = texture(S.diff, positionWorld.xy.add(positionWorld.zy).mul(1 / 4)).rgb.mul(vec3(0.95, 0.93, 0.9));
-  const plaster = new THREE.MeshStandardNodeMaterial({ color: 0xece6d8, roughness: 0.85 });
+  const T = pbr('grey_roof_tiles');
+  // photoreal pass (Flow Castle_of_Otsu-no-ura_view): the ishigaki in real stone relief, the tiers in rough lime
+  // plaster with grey rain streaks run down from each eave, the boarding weathered dark (core/materials triplanar:
+  // cavity, anti-tiling and relief)
+
+  const stone = triplanarMaterial('japanese_stone_wall', { metresPerTile: 5.2, tint: 0xbcb6b0, bump: 2.2 }).clone();
+  // Mineral staining at the foot of the battered walls, in castle-local metres.
+  const damp = smoothstep(0, 5, positionLocal.y).oneMinus();
+  stone.colorNode = (stone.colorNode as N).mul(mix(vec3(1), vec3(.51, .58, .47), damp));
+  const plaster = triplanarMaterial('painted_plaster_wall', { metresPerTile: 2.6, desat: 0.5, cavity: 0.3, bump: 0.6 }).clone();
+  {
+    // the scan averages ~0.67 grey: lift it to the lime white of the refs (~0.78), a touch warm
+    const base: N = (plaster.colorNode as N).mul(vec3(1.17, 1.16, 1.12) as N);
+    // streaks: thin vertical runs, densest just under each tier's eave (the tiers are ~5–6 m: a sawtooth in height)
+    const run: N = sin(positionWorld.x.add(positionWorld.z).mul(5.3)).mul(sin(positionWorld.x.sub(positionWorld.z).mul(2.1))).mul(0.5).add(0.5);
+    const under: N = positionWorld.y.mul(1 / 5.6).fract().oneMinus().pow(3);
+    plaster.colorNode = base.mul(attribute('eaveLight', 'float')).mul(mix(float(1), vec3(0.7, 0.69, 0.68), run.mul(under).mul(0.4)));
+  }
   const roof = new THREE.MeshStandardNodeMaterial({ roughness: 0.6 });
-  roof.colorNode = texture(T.diff, positionWorld.xz.mul(1 / 3)).rgb.mul(vec3(0.62, 0.66, 0.74));
-  roof.normalNode = normalMap(texture(T.nor, positionWorld.xz.mul(1 / 3)));
-  const timber = new THREE.MeshStandardNodeMaterial({ color: 0x2a221c, roughness: 0.8 });
+  // Rotate tile rows with each hip. Use the scan's packed AO and roughness
+  // instead of one uniform highlight across every tile and mortar joint.
+  const roofUV = mix(positionLocal.xz, vec2(positionLocal.z, positionLocal.x.negate()),
+    abs(normalWorld.x).greaterThan(abs(normalWorld.z)).select(1, 0)).div(3.4);
+  const channels = texture(T.ard, roofUV);
+  roof.colorNode = texture(T.diff, roofUV).rgb.mul(vec3(.48, .55, .62));
+  roof.normalNode = normalMap(texture(T.nor, roofUV));
+  roof.aoNode = channels.r;
+  roof.roughnessNode = channels.g.clamp(.32, .91);
+  const timber = triplanarMaterial('japanese_wooden_wall', { metresPerTile: 1.8, tint: 0xd8d0c8 });   // charred yakisugi boarding
   void vec2;
   const castle = new THREE.Group(); castle.name = 'castle';
   const base = new THREE.Mesh(new THREE.CylinderGeometry(24, 33, 16, 4, 1), stone); base.rotation.y = Math.PI / 4; base.position.y = 8; castle.add(base);
-  const tier = (w: number, d: number, h: number, y: number, eave: number) => {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plaster); body.position.y = y + h / 2; castle.add(body);
-    // dark timber band and windows under the eave
-    const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.6, d + 0.1), timber); band.position.y = y + h - 0.3; castle.add(band);
-    for (const side of [-1, 1]) for (let k = -2; k <= 2; k++) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(1, 1.1, 0.2), timber); win.position.set(k * w / 6, y + h * 0.55, side * (d / 2 + 0.05)); castle.add(win);
-    }
-    // the flared hip roof: a four-sided frustum, wider than the tier, kicked up at the eaves
-    const r = new THREE.Mesh(new THREE.CylinderGeometry((Math.max(w, d) * 0.5) * 0.62, (Math.max(w, d) * 0.5 + eave) * 1.414, 2.6, 4, 1), roof);
-    r.rotation.y = Math.PI / 4; r.scale.set(1, 1, d / w); r.position.y = y + h + 1.3; castle.add(r);
-    const lip = new THREE.Mesh(new THREE.CylinderGeometry((Math.max(w, d) * 0.5 + eave) * 1.414, (Math.max(w, d) * 0.5 + eave + 0.4) * 1.414, 0.35, 4, 1), roof);
-    lip.rotation.y = Math.PI / 4; lip.scale.set(1, 1, d / w); lip.position.y = y + h + 0.05; castle.add(lip);
-    // a karahafu-style gable on the front
-    const gab = new THREE.Mesh(new THREE.ConeGeometry(w * 0.22, 2.2, 3), roof); gab.rotation.z = 0; gab.position.set(0, y + h + 1.6, d / 2 + eave * 0.6); gab.rotation.x = 0.2; castle.add(gab);
-  };
   let y = 16;
-  [[30, 26, 7.5, 3.2], [25, 21, 6.5, 2.8], [20, 17, 6, 2.5], [15, 13, 5.5, 2.2], [11, 10, 5, 2]].forEach(([w, d, h, e]) => { tier(w, d, h, y, e); y += h + 2.4; });
-  const finial = new THREE.Mesh(new THREE.BoxGeometry(3, 1.2, 0.6), new THREE.MeshStandardNodeMaterial({ color: 0xc9a040, metalness: 0.8, roughness: 0.35 })); finial.position.y = y + 0.4; castle.add(finial);
+  [[30, 26, 7.5, 3.2], [25, 21, 6.5, 2.8], [20, 17, 6, 2.5], [15, 13, 5.5, 2.2], [11, 10, 5, 2]].forEach(([w, d, h, e]) => { keepTier(castle, plaster, timber, roof, w, d, h, y, e, w === 11); y += h + 2.4; });
   for (const [tx, tz] of [[-38, 22], [36, 30], [-30, -34]]) {
     const t = new THREE.Group();
     const b2 = new THREE.Mesh(new THREE.CylinderGeometry(8, 11, 9, 4, 1), stone); b2.rotation.y = Math.PI / 4; b2.position.y = 4.5; t.add(b2);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(11, 6, 9), plaster); body.position.y = 12; t.add(body);
-    const r = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 9.5, 2.6, 4, 1), roof); r.rotation.y = Math.PI / 4; r.position.y = 16.3; t.add(r);
+    keepTier(t, plaster, timber, roof, 11, 9, 6, 9, 1.7, true);
     t.position.set(tx, 0, tz); castle.add(t);
   }
-  // the outer walls between the turrets
-  // (the outer walls between the turrets are gone: the castle's top is walkable now, walled round its rim by
-  //  castleHill.ts)
-  for (const [ax, az, bx, bz] of [] as number[][]) {
-    const len = Math.hypot(bx - ax, bz - az);
-    const w2 = new THREE.Mesh(new THREE.BoxGeometry(len, 7, 2.2), plaster); w2.position.set((ax + bx) / 2, 9.5, (az + bz) / 2); w2.rotation.y = -Math.atan2(bz - az, bx - ax); castle.add(w2);
-    const s2 = new THREE.Mesh(new THREE.BoxGeometry(len, 6, 5), stone); s2.position.set((ax + bx) / 2, 3, (az + bz) / 2); s2.rotation.y = w2.rotation.y; castle.add(s2);
-  }
-  castle.traverse((m) => { (m as THREE.Mesh).castShadow = false; });
   castle.position.copy(castleAt);
   castle.rotation.y = Math.PI + 0.25;   // the keep's face toward the town
-  group.add(mergeByMaterial(castle));   // ~90 pieces → one draw per material
+  group.add(mergeByMaterial(castle, plaster));   // keep and turrets → one draw per material
   return { group, castle, castleAt, mountainAt, treeNear, treeFar };
 }
 
 /** Bake a built group into one mesh per material (its own transform kept): a few draw calls instead of one a piece. */
-function mergeByMaterial(root: THREE.Object3D) {
+function mergeByMaterial(root: THREE.Object3D, plaster: THREE.Material) {
   root.updateMatrixWorld(true);
   const inv = root.matrixWorld.clone().invert(), m4 = new THREE.Matrix4();
   const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material)) return;
-    const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m4.multiplyMatrices(inv, m.matrixWorld));
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    const g = m.geometry.clone().applyMatrix4(m4.multiplyMatrices(inv, m.matrixWorld));
+    // Preserve shared roof vertices and hard box edges through batching.
+    if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
+    if (m.material === plaster && !g.attributes.eaveLight) {
+      g.setAttribute('eaveLight', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(1), 1));
+    }
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
     (by.get(m.material) ?? by.set(m.material, []).get(m.material)!).push(g);
   });

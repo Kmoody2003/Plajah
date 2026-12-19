@@ -31,7 +31,10 @@ type R = {
   _nodes: { getForRender: (ro: unknown) => unknown; updateBefore: (ro: unknown) => void; updateForRender: (ro: unknown) => void; updateAfter: (ro: unknown) => void };
   _bindings: { updateForRender: (ro: unknown) => void };
   _pipelines: { getForRender: (ro: unknown, promises: Promise<unknown>[] | null) => unknown };
+  _renderContexts: { get: (target: unknown, mrt: unknown, callDepth?: number) => unknown };
   __ecQueue?: Item[] | null;
+  /** The render-call depth the compiled frame is really drawn at (CompileTarget.callDepth). */
+  __ecDepth?: number;
 };
 
 const channel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
@@ -62,16 +65,34 @@ export function installFastCompile(renderer: THREE.WebGPURenderer) {
   } as R['_createObjectPipeline'];
   r.compileAsync = async function (this: R, scene: THREE.Object3D, camera: THREE.Camera, targetScene: THREE.Scene | null = null) {
     const t0 = performance.now();
+    // the target and MRT the caller compiles for (compileEverything sets them only for this synchronous call)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rq = this as any, cTarget = rq.getRenderTarget?.() ?? null, cMrt = rq.getMRT?.() ?? null;
     const queue: Item[] = [];
     const prev = this.__ecQueue; this.__ecQueue = queue;
+    // three keys a render context by the depth of the render() call as well as its target and MRT, and compileAsync
+    // always asks for depth 0. A scene pass is drawn nested inside the post chain's own render (depth 1 or more), so
+    // compiling at 0 built every object's node graphs into a context the real frame never uses: the boat cutaways
+    // rebuilt the whole valley (~800 objects, 10+ s) on the first look at the shore. Ask at the real depth.
+    const rc = this._renderContexts, depth = this.__ecDepth ?? 0, ownGet = Object.prototype.hasOwnProperty.call(rc, 'get'), get = rc.get;
+    if (depth > 0) rc.get = (t, m, d = 0) => get.call(rc, t, m, d || depth);
     let projected: Promise<void>;
-    try { projected = original.call(this, scene, camera, targetScene); } finally { this.__ecQueue = prev ?? null; }
+    try { projected = original.call(this, scene, camera, targetScene); }
+    finally {
+      this.__ecQueue = prev ?? null;
+      if (depth > 0) { if (ownGet) rc.get = get; else delete (rc as { get?: unknown }).get; }
+    }
     await projected;
     compileStats.calls++; compileStats.objects += queue.length;
     const pending: Promise<unknown>[] = [];
     let slice = performance.now();
+    // the node graphs are built here, after compileAsync's caller has put the renderer's target and MRT back: a material
+    // reads both as it builds, so without them it wrote only colour, and its pipeline (keyed on the context's 3 SSR
+    // targets) failed validation; the background's took the whole ?ssr scene pass black
+    const liveTarget = rq.getRenderTarget?.() ?? null, liveMrt = rq.getMRT?.() ?? null;
     for (const it of queue) {
       try {
+        rq.setRenderTarget?.(cTarget); rq.setMRT?.(cMrt);
         const ro = this._objects.get(it.object, it.material, it.scene, it.camera, it.lightsNode, it.renderContext, it.clippingContext, it.passId);
         ro.drawRange = it.object.geometry.drawRange;
         ro.group = it.group;
@@ -83,6 +104,7 @@ export function installFastCompile(renderer: THREE.WebGPURenderer) {
         this._pipelines.getForRender(ro, pending);   // starts the GPU compile, doesn't wait for it
         this._nodes.updateAfter(ro);
       } catch (e) { console.warn('[eraclash3d] precompile skipped an object', e); }
+      finally { rq.setRenderTarget?.(liveTarget); rq.setMRT?.(liveMrt); }   // a live frame may run in the yield below
       if (performance.now() - slice > sliceMs) { await (sliceYieldsFrame ? yieldFrame() : yieldFast()); slice = performance.now(); }
     }
     compileStats.pipelines += pending.length;
@@ -99,6 +121,9 @@ export interface CompileTarget {
   mrt?: any;
   /** Background mode: 4 ms slices, one per animation frame, so the game keeps running while it compiles. */
   background?: boolean;
+  visibleOnly?: boolean;
+  /** The depth of the render() call that really draws the frame (post.ts: its scene pass, nested in the chain's). */
+  callDepth?: number;
 }
 
 /**
@@ -107,21 +132,34 @@ export interface CompileTarget {
  */
 export async function compileEverything(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, o: CompileTarget = {}) {
   installFastCompile(renderer);
-  const lifted: THREE.Object3D[] = [], masks: [THREE.Object3D, number][] = [];
-  scene.traverse((x) => {
+  const lifted: THREE.Object3D[] = [], masks: [THREE.Object3D, number][] = [], shown: [THREE.Object3D, boolean, number | undefined][] = [];
+  if (!o.visibleOnly) scene.traverse((x) => {
     if (x.frustumCulled) { x.frustumCulled = false; lifted.push(x); }
+    // culled per camera by their owner (core/forest.ts cull(): visible only while some instance is in view): shown, with
+    // at least two instances, for the projection, or a view the warm-up camera can't see (a dialogue cutaway looking
+    // back at the shore) builds them on first sight
+    if (x.userData.warmShow) {
+      const n = (x as THREE.Object3D & { count?: number }).count;
+      if (!x.visible || (n !== undefined && n < 2)) { shown.push([x, x.visible, n]); x.visible = true; if (n !== undefined && n < 2) (x as unknown as { count: number }).count = 2; }
+    }
     if (x.userData.emptySkip !== undefined && x.layers.mask === 0) { masks.push([x, x.layers.mask]); x.layers.mask = x.userData.emptySkip; }
   });
   // put everything back on the next microtask: three's projection (synchronous, inside compileAsync) has collected its
   // work items by then, so no live frame ever renders the whole valley unculled
   let restored = false;
-  const restore = () => { if (restored) return; restored = true; for (const x of lifted) x.frustumCulled = true; for (const [x, m] of masks) x.layers.mask = m; };
+  const restore = () => {
+    if (restored) return; restored = true;
+    for (const x of lifted) x.frustumCulled = true;
+    for (const [x, m] of masks) x.layers.mask = m;
+    for (const [x, v, n] of shown) { x.visible = v; if (n !== undefined) (x as unknown as { count: number }).count = n; }
+  };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rr = renderer as any;
   const prevTarget = renderer.getRenderTarget(), prevMrt = rr.getMRT?.() ?? null;
   const prevSlice = sliceMs, prevYield = sliceYieldsFrame;
   if (o.background) { sliceMs = 4; sliceYieldsFrame = true; }
   if (o.target !== undefined) renderer.setRenderTarget(o.target);
+  rr.__ecDepth = o.callDepth ?? 0;
   if (o.mrt !== undefined) rr.setMRT?.(o.mrt);
   let p: Promise<void>;
   try { p = renderer.compileAsync(scene, camera); }
@@ -129,6 +167,7 @@ export async function compileEverything(renderer: THREE.WebGPURenderer, scene: T
     // compileAsync reads the target and MRT synchronously (its render context): restore them at once
     if (o.target !== undefined) renderer.setRenderTarget(prevTarget);
     if (o.mrt !== undefined) rr.setMRT?.(prevMrt);
+    rr.__ecDepth = 0;
     queueMicrotask(restore);
   }
   try { await p; } finally { restore(); sliceMs = prevSlice; sliceYieldsFrame = prevYield; }

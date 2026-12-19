@@ -46,7 +46,15 @@ interface PrologueBeat {
   text: string;
   fx: PrologueFX;
   shots: [ShotArt, ShotArt];
+  /** Kenne's Flow B-roll for this page (film/chronicle/), played in order across the paragraph over the stills */
+  clips?: string[];
+  /** for each clip after the first, the narrator's word it cuts in on (equal shares of the paragraph if not found) */
+  cues?: string[];
 }
+
+const CLIP_BASE = '/games/era-clash/3d/assets/film/chronicle/';
+/** every Chronicle clip is an 8 s Flow take */
+const CLIP_LEN = 8;
 
 const ART_BASE = '/games/era-clash/3d/loading/';
 const ROMAN = ['I', 'II', 'III', 'IV'];
@@ -59,11 +67,13 @@ function buildBeats(ch: number): PrologueBeat[] {
   const chapter = FALLING_PETAL.chapters[ch] ?? FALLING_PETAL.chapters[0];
   if (ch === 0) {
     const paragraphs = [...FALLING_PETAL.intro, ...chapter.story];
-    const specs: { kicker: string; title: string; fx: PrologueFX; shots: [ShotArt, ShotArt] }[] = [
+    const specs: { kicker: string; title: string; fx: PrologueFX; shots: [ShotArt, ShotArt]; clips: string[]; cues: string[] }[] = [
       {
         kicker: 'PROLOGUE I · SENGOKU AGE, c. 1570',
         title: 'The Peace of Otsu-no-ura',
         fx: 'petals',
+        // the harbour from the air, the Lance firing, the crack through the ice, the seam over the bay
+        clips: ['C01', 'C02', 'C03', 'C04'], cues: ['far', 'wound', 'spring'],
         shots: [
           { img: 'mountain', from: 'scale(1.04) translate3d(-1.2%, 0.8%, 0)', to: 'scale(1.13) translate3d(1.2%, -1.0%, 0)', filter: 'saturate(.96) contrast(1.06) brightness(.94)' },
           { img: 'petals', from: 'scale(1.10) translate3d(1.4%, -0.5%, 0)', to: 'scale(1.03) translate3d(-1.4%, 0.8%, 0)', filter: 'saturate(1.04) contrast(1.06) brightness(.92)' },
@@ -73,6 +83,8 @@ function buildBeats(ch: number): PrologueBeat[] {
         kicker: 'PROLOGUE II · THE SEAM IN THE SEA',
         title: 'Warriors of Three Ages',
         fx: 'mist',
+        // longships out of the fog; Haru kneeling to Takamine with the monk and the knight behind
+        clips: ['C05', 'C06'], cues: ['sent'],
         shots: [
           { img: 'harbour', from: 'scale(1.03) translate3d(-1.0%, 0.4%, 0)', to: 'scale(1.12) translate3d(1.2%, -0.8%, 0)', filter: 'saturate(.88) contrast(1.08) brightness(.90)' },
           { img: 'duel', from: 'scale(1.05) translate3d(0.8%, 0.5%, 0)', to: 'scale(1.14) translate3d(-0.8%, -0.8%, 0)', filter: 'saturate(.95) contrast(1.1) brightness(.88)' },
@@ -82,6 +94,8 @@ function buildBeats(ch: number): PrologueBeat[] {
         kicker: `CHAPTER I · ${chapter.place.toUpperCase()}`,
         title: chapter.title,
         fx: 'embers',
+        // the longships beached in the surf; the fleet and the warehouses burning
+        clips: ['C07', 'C08'], cues: ['fired'],
         shots: [
           { img: 'docks', from: 'scale(1.04) translate3d(-1.5%, 0.4%, 0)', to: 'scale(1.13) translate3d(1.3%, -0.8%, 0)', filter: 'saturate(.94) contrast(1.1) brightness(.88)' },
           { img: 'raid', from: 'scale(1.12) translate3d(1.0%, -0.4%, 0)', to: 'scale(1.04) translate3d(-1.2%, 0.7%, 0)', filter: 'saturate(1.02) contrast(1.12) brightness(.86)' },
@@ -91,6 +105,8 @@ function buildBeats(ch: number): PrologueBeat[] {
         kicker: 'CHAPTER I · THE CASTLE SEAL',
         title: 'Before the Seam’s Captain Arrives',
         fx: 'dusk',
+        // Kuroda's seal box, the chieftain in the burning street, the three running for the gate
+        clips: ['C09', 'C10', 'C11'], cues: ['somewhere', 'haru'],
         shots: [
           { img: 'burning', from: 'scale(1.04) translate3d(-1.0%, 0.8%, 0)', to: 'scale(1.14) translate3d(1.0%, -1.0%, 0)', filter: 'saturate(1.05) contrast(1.12) brightness(.86)' },
           { img: 'rain', from: 'scale(1.08) translate3d(1.0%, -0.5%, 0)', to: 'scale(1.02) translate3d(-1.0%, 0.6%, 0)', filter: 'saturate(.85) contrast(1.1) brightness(.82)' },
@@ -104,6 +120,8 @@ function buildBeats(ch: number): PrologueBeat[] {
       text,
       fx: specs[i].fx,
       shots: specs[i].shots,
+      clips: specs[i].clips,
+      cues: specs[i].cues,
     }));
   }
 
@@ -143,6 +161,12 @@ export class PrologueCutscene {
   private root: HTMLDivElement;
   private stageA: HTMLDivElement;
   private stageB: HTMLDivElement;
+  /** two video layers over the stills: one plays while the other buffers the next clip */
+  private vids: HTMLVideoElement[] = [];
+  private vidFlip = 1;
+  private clipIdx = -1;
+  private clipAt: number[] | null = null;
+  private clipAtWords: WordTiming[] | null = null;
   private fxCanvas: HTMLCanvasElement;
   private fxCtx: CanvasRenderingContext2D | null;
   private titleWrap: HTMLDivElement;
@@ -218,6 +242,8 @@ export class PrologueCutscene {
       <div class="pr-stage">
         <div class="pr-art" id="prArtA"></div>
         <div class="pr-art" id="prArtB"></div>
+        <video class="pr-vid" muted playsinline preload="auto"></video>
+        <video class="pr-vid" muted playsinline preload="auto"></video>
         <div class="pr-grade"></div>
         <canvas class="pr-fx" id="prFx"></canvas>
         <div class="pr-vig"></div>
@@ -279,6 +305,10 @@ export class PrologueCutscene {
 
     this.stageA = this.root.querySelector('#prArtA')!;
     this.stageB = this.root.querySelector('#prArtB')!;
+    this.vids = [...this.root.querySelectorAll<HTMLVideoElement>('.pr-vid')];
+    // the first page's first clip loads with the page, so it is ready the moment the reading starts
+    const c0 = this.beats[0]?.clips?.[0];
+    if (c0) this.vids[0].src = `${CLIP_BASE}${c0}.mp4`;
     this.fxCanvas = this.root.querySelector('#prFx')!;
     this.fxCtx = this.fxCanvas.getContext('2d');
     this.titleWrap = this.root.querySelector('#prTitleWrap')!;
@@ -612,6 +642,7 @@ export class PrologueCutscene {
     this.opts.voice.hush();
     this.enterSent = true;
     this.pendingEnter = req;
+    this.stopClips();
     const allReady = this.worldReady && (this.openingReady || req.skipOpening);
     this.setState('entering');
     if (allReady) {
@@ -638,6 +669,7 @@ export class PrologueCutscene {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
       this.root.style.display = 'none';
+      for (const v of this.vids) { v.pause(); v.removeAttribute('src'); v.load(); }
     }, 560);
   }
 
@@ -714,6 +746,7 @@ export class PrologueCutscene {
     const g = ++this.gen;
     this.bi = idx;
     this.shotIdx = 0;
+    this.clipIdx = -1;
     this.beatElapsed = 0;
     this.beatWallStart = performance.now();
     this.voiceDone = false;
@@ -791,6 +824,51 @@ export class PrologueCutscene {
         if (this.gen === g) this.voiceDone = true;
       });
     });
+  }
+
+  /** when each of the page's clips starts, in seconds into the paragraph: at its cue word's time in the narration */
+  private clipStarts(b: PrologueBeat): number[] {
+    if (this.clipAt && this.clipAtWords === this.activeWords) return this.clipAt;
+    const n = b.clips!.length, words = this.activeWords;
+    const norm = (w: string) => w.toLowerCase().replace(/[^a-zÀ-ɏ]/g, '');
+    const at = [0];
+    let from = 0;
+    for (let i = 1; i < n; i++) {
+      const cue = b.cues?.[i - 1];
+      const wi = cue ? words.findIndex((w, j) => j >= from && norm(w.text) === cue) : -1;
+      if (wi >= 0) { at.push(words[wi].start); from = wi + 1; } else at.push((this.beatDur * i) / n);
+    }
+    this.clipAt = at; this.clipAtWords = words;
+    return at;
+  }
+
+  private playClip(clips: string[], k: number, slot: number) {
+    const g = this.gen;
+    const v = this.vids[this.vidFlip ^= 1], o = this.vids[this.vidFlip ^ 1];
+    const url = `${CLIP_BASE}${clips[k]}.mp4`;
+    if (!v.src.endsWith(url)) v.src = url;
+    else v.currentTime = 0;
+    // a slot longer than the clip slows it to fill (no slower than half speed); a shorter one cuts it early
+    v.playbackRate = Math.max(0.5, Math.min(1, CLIP_LEN / Math.max(1, slot)));
+    // shown only once it really plays, so a slow clip never cuts to black: the still stays until then
+    void v.play().then(() => {
+      if (this.gen !== g || this.state === 'hidden' || this.state === 'entering') return;
+      v.style.opacity = '1'; o.style.opacity = '0';
+      // the layer going out buffers the next clip (this page's, or the next page's first)
+      window.setTimeout(() => {
+        if (v.style.opacity !== '1') return;
+        o.pause();
+        const nb = k + 1 < clips.length ? clips[k + 1] : this.beats[this.bi + 1]?.clips?.[0];
+        if (nb) { o.src = `${CLIP_BASE}${nb}.mp4`; o.load(); }
+      }, 1000);
+    }).catch(() => {});
+  }
+
+  /** fade the clips out (entering the game, or leaving the reading) */
+  private stopClips() {
+    this.clipIdx = -1;
+    for (const v of this.vids) v.style.opacity = '0';
+    window.setTimeout(() => { for (const v of this.vids) if (v.style.opacity === '0') v.pause(); }, 1000);
   }
 
   private showArt(shot: ShotArt, instant: boolean) {
@@ -954,7 +1032,15 @@ export class PrologueCutscene {
     const fill = this.timelineFills[this.bi];
     if (fill) fill.style.width = `${(frac * 100).toFixed(1)}%`;
 
-    // Mid-beat painting crossfade (2 shots per beat)
+    // the page's Flow clips, each given an equal share of the paragraph (slowed to fill it when the share is long)
+    const clips = b.clips;
+    if (clips?.length) {
+      const at = this.clipStarts(b);
+      let k = 0;
+      while (k + 1 < at.length && elapsed >= at[k + 1]) k++;
+      if (k !== this.clipIdx) { this.clipIdx = k; this.playClip(clips, k, (at[k + 1] ?? this.beatDur) - at[k]); }
+    }
+    // Mid-beat painting crossfade (2 shots per beat), under the clips: what shows if a clip can't play
     if (this.shotIdx === 0 && frac >= 0.48) {
       this.shotIdx = 1;
       this.showArt(b.shots[1], false);

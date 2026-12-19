@@ -29,6 +29,7 @@ import { CollisionWorld } from './core/collision';
 import { PlayerController } from './core/player';
 import { loadJack, prefetchHero, type Character, type CombatMove } from './core/character';
 import { Mob, preloadMobs, type MobKind } from './core/mobs';
+import { CAST_RIG, NAMED, tickCastRigs } from './core/castRig';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
 import { cutMove, captureMoves, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
@@ -61,7 +62,7 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { Opening } from './opening';
-import { filmWanted, playFlowFilm } from './flowFilm';
+import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady } from './flowFilm';
 import { Naval } from './naval';
 import { Interactions, type Offer, type OfferKind } from './core/interact';
 import { Traverse } from './core/traverse';
@@ -106,7 +107,10 @@ function setLoad(pct: number, msg?: string) {
   const t = document.getElementById('ldPct'); if (t) t.textContent = `${Math.round(pct)}%`;
   if (msg) { const m = document.getElementById('loadMsg'); if (m) m.textContent = msg; }
   prologue.setLoadProgress(pct, msg);
+  loadNote?.(pct, msg);
 }
+/** The side-by-side opening's engine half shows the loading progress until the engine joins (enter, ?intro=compare). */
+let loadNote: ((pct: number, msg?: string) => void) | null = null;
 setLoad(8, 'Looking for the installed game');
 // Start fetching Haru's .web.glb + base locomotion rig immediately in parallel with GPU detection
 prefetchHero('haru', params.get('haru') !== 'v2' ? '/games/era-clash/3d/assets/characters/samurai_v3.glb' : undefined);
@@ -153,7 +157,7 @@ const Q = {
 const frameTarget = tierChoice.frameTargetMs;
 // Browser deployments ship 1K/KTX2 surface scans (0 2K Poly Haven JPEGs); avoiding 2K probes eliminates 30+ 404 retries.
 const texTier = (isBrowserWeb && params.get('tex') !== '2k') ? '1k' : tierChoice.textures;
-setTextureTier(texTier);
+setTextureTier(texTier, integrated ? 4 : 8);
 console.info(`[eraclash3d] GPU ${adapterInfo?.vendor ?? '?'} ${adapterInfo?.architecture ?? ''} → ${tierChoice.tier} · ${quality} · tex=${texTier}${pkg ? ` · package ${pkg.index.version} (${pkg.index.paths.length} files)` : ''}`);
 
 const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
@@ -230,8 +234,18 @@ if (useCSM) {
 // ?ssr=1 opts in, and native-pc HQ keeps SSR on).
 const useSSR = (!isBrowserWeb || params.has('ssr')) && !isMobileWeb && (quality === 'high' || quality === 'ultra') && !params.has('nossr');
 setReflectEnabled(useSSR);
+const HARU_V3 = params.get('haru') !== 'v2';
+const heroLoad = (HARU_V3
+  ? loadJack('haru', { url: '/games/era-clash/3d/assets/characters/samurai_v3.glb' }).catch((e) => { console.warn('[eraclash3d] Haru v3', e); return loadJack('haru'); })
+  : loadJack('haru'));
+// Observe an early failure while terrain is building. heroReady still propagates it.
+void heroLoad.catch(() => {});
+const ALLY_KIND: Record<string, MobKind> = { monk: 'monk', knight: 'knight', gladiator: 'gladiator', samurai: 'samurai', viking: 'viking', raider: 'raider', chieftain: 'chieftain' };
+const alliesReady = preloadMobs([...new Set(chapter.allies.map((a) => ALLY_KIND[a]))]);
+performance.mark('era:world-start');
 setLoad(24, 'Painting the valley');
 const world = await buildChapter1({ oceanTier: quality as OceanTier });
+performance.mark('era:world-built');
 scene.add(world.group);
 setLoad(50, 'Lighting the sky');
 // the archangel's glade and the raiders' forest camp (shrine.ts), placed before the collision world is built
@@ -378,7 +392,7 @@ const townsfolk = new Townsfolk({ heightAt: world.heightAt, roadX, plaza: { x: r
 scene.add(townsfolk.group);
 const _threats: THREE.Vector3[] = [];
 // Edges: 4× MSAA on desktop/native; mobile web browsers use 0× MSAA + lean single-pass post to stay well under tab VRAM limits
-const MSAA = params.has('msaa') ? Number(params.get('msaa')) : (quality === 'low' || isMobileWeb) ? 0 : 4;
+const MSAA = params.has('msaa') ? Number(params.get('msaa')) : (quality === 'low' || isMobileWeb || (integrated && quality === 'medium')) ? 0 : 4;
 Forest.cull = !params.has('nocull');
 Forest.coverage = MSAA > 1;   // LOD cross-fades blend by MSAA coverage (core/forest.ts)
 // Browser-tuned post chain: mobile web runs lean single-pass upscale + tone map (zero GTAO/bloom/shaft VRAM spikes);
@@ -440,10 +454,7 @@ async function useCapture(name: string): Promise<string[]> {
 const mocapMoves = new Map<string, CutMove>();
 // Haru v3 from the Character Forge (real armour and cloth, springs, correctives; docs/character-forge.md) is the hero.
 // ?haru=v2 brings back the previous model, which is also the fallback if v3 can't load.
-const HARU_V3 = params.get('haru') !== 'v2';
-const heroReady = (HARU_V3
-  ? loadJack('haru', { url: '/games/era-clash/3d/assets/characters/samurai_v3.glb' }).catch((e) => { console.warn('[eraclash3d] Haru v3', e); return loadJack('haru'); })
-  : loadJack('haru')).then(async (c) => {
+const heroReady = heroLoad.then(async (c) => {
   haru = c; player.character = c; player.object.add(c.root);
   // painted cloth and lacquer, not chrome: drop the baked gloss, as for the sheet cast (mobs.ts matte)
   if (!c.forge) c.root.traverse((o) => {
@@ -464,7 +475,7 @@ const heroReady = (HARU_V3
   const cap = params.get('capture');
   if (cap) await useCapture(cap);
 });
-const ALLY_KIND: Record<string, MobKind> = { monk: 'monk', knight: 'knight', gladiator: 'gladiator', samurai: 'samurai', viking: 'viking', raider: 'raider', chieftain: 'chieftain' };
+
 // Foes: the wakō are the turnaround-sheet raiders (Bjorn the ally keeps the viking model).
 const FOE_KIND = (c: string): MobKind => (c === 'viking' ? 'raider' : ALLY_KIND[c] ?? 'raider');
 const allies: Mob[] = chapter.allies.map((id, i) => {
@@ -476,7 +487,7 @@ const ALLY_NAMES: Record<string, string> = { monk: 'Chen', knight: 'Roland', gla
 // Stage 1: Haru + Chen + Roland (needed immediately for the boat opening & launch).
 // Raiders, parkour clips, chieftain & townsfolk stream cleanly in Stages 2 & 3 right after!
 setLoad(60, 'Haru, Chen and Roland assemble');
-await Promise.all([heroReady, preloadMobs([...new Set(chapter.allies.map((a) => ALLY_KIND[a]))])]);
+await Promise.all([heroReady, alliesReady]);
 
 // ── Sound: reuse the AudioContext, MusicDirector, and Voice already playing the Prologue Cutscene ──────
 const SFX = new Map<string, AudioBuffer[]>();
@@ -543,6 +554,34 @@ const opening = new Opening({
   },
   lights: { hemi, amb },
   focus: (p) => { sunFocus = p.clone(); },
+  sky: {
+    // the opening keeps its own hours (dusk at the rail, night over the harbour), then hands the clock back
+    setHour: (h) => {
+      if (h === null) {
+        if (heldHour !== null) { climate.hour = heldHour; heldHour = null; if (heldSky) Object.assign(climate, heldSky); heldSky = null; pinClimate(); applyClimate(0); }
+        return;
+      }
+      // (seasonTargets is private on Climate, and intersecting with it collapses the type: take a loose view of the fields)
+      const c = climate as unknown as Record<string, any> & { seasonTargets(): Record<string, number> };
+      if (heldHour === null) {
+        heldHour = climate.hour;
+        heldSky = { sky: c.sky, cloud: c.cloud, rain: c.rain, snow: c.snow, season: c.season, snowCover: c.snowCover, wet: c.wet, autumn: c.autumn, bare: c.bare, bloom: c.bloom };
+      }
+      // Flow's dusk and night are clear, with sea mist: no rain over her balcony or the hawk's flight. And it's the
+      // spring the sea opened (her first line), whatever season the day rolled: no snow lying, the trees in leaf.
+      climate.hour = h; climate.frozenClock = true; climate.frozenSky = true;
+      Object.assign(c, { sky: 'clear', cloud: 0.15, rain: 0, snow: 0, season: 'spring', snowCover: 0, wet: 0 });
+      Object.assign(c, c.seasonTargets());
+      // the game loop doesn't run applyClimate while the opening is filming, so light the new hour now
+      applyClimate(0);
+    },
+    // her room is lit by one lamp: the sun, overhead the whole map, would light it like noon
+    sunOff: (off) => {
+      if (off && !sunHeldOff) sunBefore = sun.intensity;
+      if (!off && sunHeldOff) sun.intensity = sunBefore;
+      sunHeldOff = off;
+    },
+  },
   // Compile all opening sets once against the real post scene pass in 4 ms background slices
   compile: async () => {
     await post.warm(scene, camera, true);
@@ -565,9 +604,12 @@ const naval = new Naval({
   onLanded: () => startSection(0),
   hud: (t) => { $('hudWave').textContent = t; },
   audio: { actx, out: sfxBus },
+  warm: () => post.warm(scene, camera, true),   // the boat cutaways: the valley's pipelines rebuilt under the sea's light
 });
 let continuing = false;
 let entered = false;
+let heldHour: number | null = null, sunHeldOff = false, sunBefore = 1;
+let heldSky: Pick<typeof climate, 'sky' | 'cloud' | 'rain' | 'snow' | 'season' | 'snowCover' | 'wet' | 'autumn' | 'bare' | 'bloom'> | null = null;
 
 // Serialized GPU warm-up pipeline (forest bake → valley shader warm → Opening prepare) so render targets
 // never collide, followed immediately by Stage 2 (raiders, parkour, SFX) and Stage 3 (chieftain, townsfolk).
@@ -577,14 +619,35 @@ const stage1GpuReady = (async () => {
   if (!isLowMemMobile) {
     try { await world.forest.bake(renderer); } catch (e) { console.warn('[eraclash3d] forest impostors failed', e); }
   }
+  performance.mark('era:forest-ready');
   setLoad(84, 'Warming the valley shaders');
+  // Direct play can warm its actual spawn view. Keep comprehensive warming
+  // for the film's camera cuts and for captures that request it explicitly.
+  const direct = !openingShouldPlay && params.has('quickwarm');
   const k = raidShown;
-  world.setRaid(1); world.forest.unpack();
-  const pv = precip.group.children.map((c) => c.visible); precip.group.children.forEach((c) => { c.visible = true; });
-  try { await post.warm(scene, camera, true); } catch (e) { console.warn('[eraclash3d] shader warm-up', e); }
-  precip.group.children.forEach((c, i) => { c.visible = pv[i]; });
-  world.setRaid(Math.max(0, k));
+  const pv = precip.group.children.map((c) => c.visible);
+  const oldPos = camera.position.clone(), oldRot = camera.quaternion.clone();
+  if (direct) {
+    camera.position.copy(world.spawn.position).add(new THREE.Vector3(0, 2, -4));
+    camera.lookAt(world.spawn.position.clone().add(new THREE.Vector3(0, 1, 7)));
+    world.forest.cull(camera);
+  } else {
+    world.setRaid(1); world.forest.unpack();
+    precip.group.children.forEach((c) => { c.visible = true; });
+  }
+  try { await post.warm(scene, camera, false, direct); }
+  catch (e) { console.warn('[eraclash3d] shader warm-up', e); }
+  finally {
+    if (direct) {
+      camera.position.copy(oldPos); camera.quaternion.copy(oldRot);
+      camera.updateMatrixWorld();
+    } else {
+      precip.group.children.forEach((c, i) => { c.visible = pv[i]; });
+      world.setRaid(Math.max(0, k));
+    }
+  }
   console.info('[eraclash3d] shaders warmed');
+  performance.mark('era:world-ready');
   prologue.markWorldReady();
   if (openingShouldPlay) {
     setLoad(92, 'Preparing the opening film');
@@ -623,17 +686,69 @@ async function enter(req: PrologueEnterRequest) {
     continuing = true;
   }
   const runOpening = CH === 0 && !continuing && !req.skipOpening && params.get('opening') !== '0';
+  if (runOpening && compareWanted(params)) {
+    // The opening starts the moment the Chronicle ends: the Flow edit at once in the left half (it needs no GPU),
+    // the valley still loading behind it, its progress in the right half. When the engine is ready its film joins at
+    // the beat the Flow edit is on and follows it; whichever is still going when the Flow edit ends hands over to play.
+    music.stop();
+    prologue.reveal();
+    document.body.classList.add('filming');
+    flowFilmUp = true;   // nothing drawn under the film until the engine has warmed (first frames took 16-40 s)
+    // the engine film pre-rendered (film/engine/E01…E13) plays back beside the Flow edit; without it, the live engine joins
+    const prerendered = await engineClipsReady(params);
+    const cmp = playFlowCompare({ engineClips: prerendered });
+    if (!prerendered) loadNote = (pct, msg) => cmp.loading(pct, msg);
+    let engineStarted = false;
+    void stage1GpuReady.catch(() => {}).then(() => {
+      if (cmp.ended || prerendered) return;
+      engineStarted = true;
+      void opening.play({
+        follow: { from: cmp.beat, dur: cmp.dur, note: (u) => cmp.note(u) },
+        onReady: () => {
+          flowFilmUp = false;
+          clock.getDelta();
+          try { world.forest.cull(camera); post.pipeline.render(); } catch (e) { console.warn('[eraclash3d] compare first-frame render failed', e); }
+          cmp.engineIn(renderer.domElement);
+        },
+      });
+      cmp.onBeat = (i, d) => opening.followBeat(i, d);
+    });
+    await cmp.done;
+    loadNote = null; cmp.onBeat = null;
+    await stage1GpuReady.catch(() => {});
+    if (engineStarted) opening.skip(); else opening.release();
+    player.teleport(world.spawn.position, world.spawn.yaw);
+    allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
+    beginChapter();
+    flowFilmUp = true;
+    try { tick(1 / 60); world.forest.cull(camera); post.pipeline.render(); } catch (e) { console.warn('[eraclash3d] compare hand-over render failed', e); }
+    flowFilmUp = false;
+    clock.getDelta();
+    cmp.close();
+    return;
+  }
   if (runOpening && filmWanted(params)) {
     // ?intro=film: the opening as the film cut from Kenne's Flow clips (its own voice and sound) in place of the
     // in-engine one. It needs no GPU, so it plays at once and the valley's warm-up finishes underneath it.
     music.stop();
     opening.release();
     prologue.reveal();
-    await playFlowFilm();
+    // the film covers the screen: drawing the valley behind it cost 16-40 s per first frame, and a page frozen in
+    // one of those can't put up the video (the clips' sound played over black)
+    flowFilmUp = true;
+    let closeFilm = () => {};
+    // the live loop stays paused until the game's first frame is drawn: resumed early, it drew the valley before it
+    // was warmed, at many seconds a frame, behind the film's last picture
+    try { closeFilm = await playFlowFilm(); } catch { /* the film never blocks the game */ }
     await stage1GpuReady.catch(() => {});
     player.teleport(world.spawn.position, world.spawn.yaw);
     allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
     beginChapter();
+    // the game's first frame is drawn under the film's last one, which then fades off it
+    try { tick(1 / 60); world.forest.cull(camera); post.pipeline.render(); } catch (e) { console.warn('[eraclash3d] film first-frame render failed', e); }
+    flowFilmUp = false;
+    clock.getDelta();
+    closeFilm();
     return;
   }
   await stage1GpuReady.catch(() => {});
@@ -741,7 +856,7 @@ function spawnFoe(f: Foe, fixed?: THREE.Vector3, aggro = 4) {
   const base = s.spawn[(Math.random() * s.spawn.length) | 0];
   const at = fixed ? fixed.clone() : base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0, (Math.random() - 0.5) * 6));
   at.y = world.heightAt(at.x, at.z);
-  const m = new Mob(FOE_KIND(f.c), 'enemy', at, 'ch', Math.PI);
+  const m = new Mob(FOE_KIND(f.c), 'enemy', at, 'ch', Math.PI, CAST_RIG ? NAMED[f.n] : undefined);
   m.hp = m.maxHp = Math.round(m.maxHp * f.hp * 1.4);
   m.power = f.dm;
   m.aggroMul = aggro;
@@ -1586,13 +1701,26 @@ $('endBack').addEventListener('click', () => { location.href = '/games/era-clash
 
 // ── The frame ───────────────────────────────────────────────────────────────────────────────────────
 let simTime = 0, internalH = Number(params.get('res')) || Q.res, frameEma = 16, scaleTimer = 0;
-const resMax = Math.max(internalH, Math.round(innerHeight * Math.min(devicePixelRatio, 2)));
-function applyRes() { const buf = renderer.getDrawingBufferSize(new THREE.Vector2()); post.setInternalScale(Math.min(1, internalH / Math.max(1, buf.y))); }
+let resMax = internalH, resMin = Q.resMin;
+let dynres: GpuDynamicResolution | null = null;
+const adaptive = params.get('dynres') !== '0';
+function applyRes() {
+  const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
+  // The post pass cannot supersample. Keep its controller in actual buffer
+  // pixels so it responds immediately after a resize or pixel ratio change.
+  if (adaptive) {
+    resMax = Math.max(1, buf.y);
+    resMin = Math.min(Q.resMin, resMax);
+    internalH = THREE.MathUtils.clamp(internalH, resMin, resMax);
+    dynres?.setBounds(resMin, resMax, internalH);
+  }
+  post.setInternalScale(Math.min(1, internalH / Math.max(1, buf.y)));
+}
 function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.fov = computeAdaptiveFov(46, camera.aspect, 76); camera.updateProjectionMatrix(); applyRes(); }
 addEventListener('resize', resize); resize();
 // resolution follows GPU time where the browser exposes timestamps (CPU-bound frames no longer drag it to the floor);
 // otherwise the frame-time rule below stays in charge
-const dynres = params.get('dynres') === '0' ? null : (() => { const d = new GpuDynamicResolution(renderer, { start: internalH, min: Q.resMin, max: resMax, targetMs: frameTarget, apply: (h) => { internalH = h; applyRes(); } }); return d.timestamps ? d : null; })();
+dynres = !adaptive ? null : (() => { const d = new GpuDynamicResolution(renderer, { start: internalH, min: resMin, max: resMax, targetMs: frameTarget, apply: (h) => { internalH = h; applyRes(); } }); return d.timestamps ? d : null; })();
 const emptySkip = new EmptyInstanceSkip(scene);   // instanced meshes with no instances skip their draw
 // figures lose detail, then shadow, then are dropped with distance (Haru never): ranges per quality, in metres
 const CHAR_LOD = { low: { mid: 6, far: 16, shadow: 14, hide: 70 }, medium: { mid: 8, far: 22, shadow: 22, hide: 110 },
@@ -1635,6 +1763,7 @@ function tick(rawDt: number) {
   if (!naval.busy) {
     player.update(dt, camera);
   }
+  naval.talkCam(camera, dt);   // the rowing talk cuts to whoever speaks (camera only; the oar stays in the player's hands)
   // roll: tumble the body one full turn about a pivot at hip height, tucked mid-roll
   if (haru && rollT >= 0) {
     if (naval.busy || player.swimming || rafts.riding >= 0) {
@@ -1843,24 +1972,27 @@ const desktopUltraSync = PlaykitDesktopUltraBridge.isWinUiDesktop()
   ? createThreeSceneSyncAdapter(scene as any, camera as any, renderer as any)
   : null;
 let filming = false;   // dev film(): the live loop stands still while frames are stepped and captured
+let flowFilmUp = false;   // ?intro=film: the Flow film covers the screen, so the valley isn't drawn under it
 renderer.setAnimationLoop(() => {
   // Pause 3D rendering while the opaque 2D Prologue Cutscene covers the screen so 100% of GPU & CPU
   // goes to smooth 60 FPS prologue animation + fast background shader/asset preparation.
-  if (filming || (prologue.active && !opening.active)) {
+  if (filming || flowFilmUp || (prologue.active && !opening.active)) {
     clock.getDelta();
     return;
   }
   const raw = clock.getDelta();
   frameEma += (raw * 1000 - frameEma) * 0.1;
   scaleTimer += raw;
-  if (params.get('dynres') !== '0' && !dynres && scaleTimer > 0.35) {
+  if (adaptive && (!dynres || dynres.stale) && scaleTimer > 0.35) {
     scaleTimer = 0;
     const next = frameEma > frameTarget * 1.12 ? internalH * 0.90 : frameEma < frameTarget * 0.84 ? internalH * 1.04 : internalH;
-    const c = Math.round(THREE.MathUtils.clamp(next, Q.resMin, resMax));
+    const c = Math.round(THREE.MathUtils.clamp(next, resMin, resMax));
     if (Math.abs(c - internalH) >= 8) { internalH = c; applyRes(); }
   }
   updateWind(Math.min(raw, 0.05));   // the gusts (core/wind.ts)
   if (!paused) applyClimate(Math.min(raw, 0.05));
+  // indoors (her room): applyClimate relights sky and fill every frame, so hold them at the room's level after it
+  if (sunHeldOff) { sun.intensity = 0; hemi.intensity = 0.02; amb.intensity = 0.02; }
   kick.update(Math.min(raw, 0.05), camera);
   tick(Math.min(raw, 0.05));
   if (opening.active) {
@@ -1881,6 +2013,8 @@ renderer.setAnimationLoop(() => {
   world.forest.cull(camera);   // after any camera change this frame: the trees drawn match the view rendered
   emptySkip.tick(raw);
   charLod?.tick(raw);
+  // rig cast: faces, soft tissue, muscles and cloth wind from the designer rig (core/castRig.ts → playkit/avatar/rigRuntime.ts)
+  if (!paused) tickCastRigs(scene, Math.min(raw, 0.05));
   heroKeyFrame();
   post.pipeline.render();
   desktopUltraSync?.pushFrame(raw);
@@ -2156,7 +2290,7 @@ let camHold: (() => void) | null = null;
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
   warp(z: number) { const x = roadX(z); player.teleport(new THREE.Vector3(x, world.heightAt(x, z), z), 0); allies.forEach((a, i) => a.object.position.set(x + (i ? 2 : -2), world.heightAt(x, z), z - 2)); },
-  worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, pad, callGuide,
+  worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, callGuide,
   /** Dev: run the kill-cam on the nearest living foe (or set the impact pulse). */
   killCam() { const v = enemies.find((e) => e.alive) ?? enemies[0]; if (v) killCam(v); return !!v; }, fightLook,
   /** Dev: the clocks that bend time in a fight (filmstrip diagnosis). */
@@ -2203,6 +2337,75 @@ let camHold: (() => void) | null = null;
       await fetch(`/__capture?name=${encodeURIComponent(name)}`, { method: 'POST', body: c.toDataURL('image/jpeg', 0.85) }).catch(() => {});
       return shots.length;
     } finally { filming = false; clock.getDelta(); }
+  },
+  /**
+   * Dev: pre-render Sayo's in-engine opening (the thirteen I-beats, as ?intro=compare plays them) to H.264 clips,
+   * film/engine/E01…E13.mp4, each exactly as long as its Flow clip, for the side-by-side to play back instead of the
+   * live engine. The live loop stands still; the world is stepped at a fixed `fps`, so a slow frame never shows, and
+   * each frame is rendered at w×h at full internal resolution. Clips go to the clip receiver (D:/plajah-tmp/sayo-rig/
+   * recvClip.cjs, :4399). `beats`: 0-based beat indices (all 13 by default).
+   */
+  async renderOpening(o: { fps?: number; w?: number; h?: number; kbps?: number; beats?: number[]; to?: string } = {}) {
+    const fps = o.fps ?? 24, W = o.w ?? 1920, H = o.h ?? 1080, dt = 1 / fps, to = o.to ?? 'http://127.0.0.1:4399/';
+    const beats = o.beats ?? Array.from({ length: 13 }, (_, i) => i);
+    await stage1GpuReady;
+    const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
+    // each beat as long as its Flow clip (I01…I13), so the two halves cut together
+    const durs = await Promise.all(Array.from({ length: 13 }, (_, i) => new Promise<number>((res) => {
+      const v = document.createElement('video'); v.preload = 'metadata';
+      v.onloadedmetadata = () => res(v.duration || 8); v.onerror = () => res(8);
+      v.src = `/games/era-clash/3d/assets/film/I${String(i + 1).padStart(2, '0')}.mp4`;
+    })));
+    filming = true;
+    const pr = renderer.getPixelRatio();
+    renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+    camera.aspect = W / H; camera.updateProjectionMatrix();
+    post.setInternalScale(1);
+    // the WebGPU canvas only holds its frame until the task ends: copy it to a 2D canvas in the same task as the render
+    const grab = document.createElement('canvas'); grab.width = W; grab.height = H;
+    const gg = grab.getContext('2d', { alpha: false })!;
+    const made: Record<string, number> = {};
+    try {
+      void opening.play({ follow: { from: beats[0], dur: durs[beats[0]] } });
+      for (let k = 0; k < 3600 && !opening.active; k++) await new Promise((r) => setTimeout(r, 100));
+      if (!opening.active) throw new Error('the opening did not start');
+      for (const i of beats) {
+        opening.followBeat(i, durs[i]);
+        const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
+        let failed: unknown = null;
+        const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => { failed = e; } });
+        enc.configure({ codec: 'avc1.640028', width: W, height: H, bitrate: (o.kbps ?? 5000) * 1000, framerate: fps, latencyMode: 'quality' });
+        const n = Math.round(durs[i] * fps);
+        for (let f = 0; f < n; f++) {
+          updateWind(dt);
+          if (!paused) applyClimate(dt);
+          if (sunHeldOff) { sun.intensity = 0; hemi.intensity = 0.02; amb.intensity = 0.02; }
+          kick.update(dt, camera);
+          tick(dt);
+          opening.frame(dt);
+          if (sunFocus) { sun.target.position.copy(sunFocus); sun.position.copy(sunFocus).addScaledVector(sunDir, 280); }
+          world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
+          post.pipeline.render();
+          gg.drawImage(renderer.domElement, 0, 0, W, H);
+          const frame = new VideoFrame(grab, { timestamp: Math.round((f * 1e6) / fps), duration: Math.round(1e6 / fps) });
+          enc.encode(frame, { keyFrame: f % (fps * 2) === 0 });
+          frame.close();
+          while (enc.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 5));
+          if (failed) throw failed;
+        }
+        await enc.flush(); enc.close(); muxer.finalize();
+        const name = `E${String(i + 1).padStart(2, '0')}.mp4`;
+        const buf = (muxer.target as InstanceType<typeof ArrayBufferTarget>).buffer;
+        await fetch(to + name, { method: 'POST', body: buf });
+        made[name] = buf.byteLength;
+        console.info('[eraclash3d] rendered', name, n, 'frames', buf.byteLength, 'bytes');
+      }
+    } finally {
+      opening.skip();
+      renderer.setPixelRatio(pr); resize(); applyRes();
+      filming = false; clock.getDelta();
+    }
+    return made;
   },
   async capture(name: string) {
     post.pipeline.render();

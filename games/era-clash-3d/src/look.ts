@@ -85,7 +85,7 @@ export function goldenHour(o: {
     c = mix(c, grey.mul(float(1).sub(nightU.mul(0.78))), cloudU.mul(0.85));
     return mix(c, raid, raidU.mul(0.85));
   };
-  const warm = lerp3(goldWarm, dayWarm, nightC, greyC, color3(0x7a5a52));
+  const warm = lerp3(goldWarm, dayWarm, nightC, greyC, color3(0x626468));   // raid smoke: cool grey, not pink-brown (Flow I07/I10)
   const cool = lerp3(goldCool, dayCool, nightC, greyC, color3(0x3c4658));
   const glow = lerp3(goldGlow, dayGlow, color3(0x2a3448), greyC, color3(0xc0603a));
   const hazeAt = (dir: N) => {
@@ -97,7 +97,12 @@ export function goldenHour(o: {
   const altitude: N = exp(max(positionWorld.y.sub(15), 0).div(-700));
   // how far the air carries: clear at midday, thick in rain and snow and the raid's smoke
   const reach: N = float(-210).add(dayU.mul(-140)).add(precipU.mul(110)).add(cloudU.mul(25)).add(raidU.mul(60));
-  const factor: N = clamp(float(1).sub(exp(d.div(reach))).mul(0.82).mul(altitude.mul(0.55).add(0.45)), 0, mix(float(0.86), float(0.94), max(raidU, precipU)));
+  // onset by (d/reach)^1.35: the first ~100 m stay clear and dark (Flow's near hills keep their blacks), the far layers
+  // haze as before
+  // blue hour (sun 0…−9° under the horizon, peaking ~−5°): the air clears and cools (Flow I01/I07/bay). The engine's
+  // dusk had a dense, sunlit-gold haze that washed the bay and the keep to beige.
+  const twiH: N = nightU.mul(float(1).sub(nightU)).mul(4).clamp(0, 1);
+  const factor: N = clamp(float(1).sub(exp(pow(d.div(reach.negate()), 1.35).negate())).mul(0.82).mul(altitude.mul(0.55).add(0.45)).mul(float(1).sub(twiH.mul(0.32))), 0, mix(float(0.86), float(0.94), max(raidU, precipU)));
   // the sea mist: optical depth along the view ray through a bank of fog lying on the water (Simpson over the
   // eye, the midpoint and the surface), so from the shore it stands as a wall, and inside it closes in all round
   const rho = (y: N, z: N): N => float(SEA_MIST.density).mul(smoothstep(float(SEA_MIST.clear), float(SEA_MIST.full), z)).mul(exp(max(y.sub(1), 0).div(-SEA_MIST.lift)));
@@ -105,7 +110,8 @@ export function goldenHour(o: {
   const tau: N = d.mul(rho(cameraPosition.y, cameraPosition.z).add(rho(midP.y, midP.z).mul(4)).add(rho(positionWorld.y, positionWorld.z))).div(6).mul(mistU);
   const fm: N = float(1).sub(exp(tau.negate())).min(0.995);
   // the mist's colour: the haze's, cooled and greyed toward a cold sea-green, darker at dusk and by night
-  const hz: N = hazeAt(normalize(toP));
+  const hz0: N = hazeAt(normalize(toP));
+  const hz: N = mix(hz0, color3(0x8a9ab4).mul(dot(hz0, vec3(0.2126, 0.7152, 0.0722)).mul(1.1).add(0.02)), twiH.mul(0.62)).mul(float(1).sub(twiH.mul(0.22)));   // cooled, a little darker
   const mistC: N = mix(hz.mul(0.82), color3(0x7d8a86), 0.55).mul(float(1).sub(raidU.mul(0.35)).sub(nightU.mul(0.55)));
   const total: N = float(1).sub(float(1).sub(factor).mul(float(1).sub(fm)));
   (scene as unknown as { fogNode: N }).fogNode = fog(mix(hz, mistC, fm.div(max(total, 0.001))), total);
@@ -144,7 +150,12 @@ export function goldenHour(o: {
   // inside the sea mist the sky is gone too: a grey lid, brightest overhead where the sun comes through
   const mistCam: N = mistU.mul(smoothstep(float(SEA_MIST.clear), float(SEA_MIST.full), cameraPosition.z));
   const mistSky: N = mix(color3(0x7d8a86), hazeAt(normalize(v)).mul(0.9), 0.4).mul(float(1).sub(raidU.mul(0.35)).sub(nightU.mul(0.55))).mul(smoothstep(-0.1, 0.8, v.y).mul(0.25).add(0.85));
-  scene.backgroundNode = mix(skyAll, mistSky, mistCam.mul(smoothstep(0.75, 0.0, v.y).mul(0.35).add(0.62)).min(0.97));
+  // blue hour (Flow I01/I07/I13): between sunset and full night the sky keeps a pale grey-blue luminance, about twice
+  // what the night mix left it; the lift peaks mid-twilight and is gone by day and by full night
+  const twi: N = nightU.mul(float(1).sub(nightU)).mul(4).clamp(0, 1);
+  const skyLum: N = dot(skyAll, vec3(0.2126, 0.7152, 0.0722));
+  const skyTwi: N = mix(skyAll, mix(vec3(skyLum), color3(0x8a98b0).mul(skyLum.mul(1.6).add(0.04)), 0.55), twi.mul(0.6)).mul(twi.mul(0.85).add(1));
+  scene.backgroundNode = mix(skyTwi, mistSky, mistCam.mul(smoothstep(0.75, 0.0, v.y).mul(0.35).add(0.62)).min(0.97));
 
   // ── Grade (display space, after tone mapping): warm highlights, teal shadows, contrast ────────────
   setLut(gradeLut(), 1);

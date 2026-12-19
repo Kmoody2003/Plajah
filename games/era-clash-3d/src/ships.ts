@@ -12,12 +12,13 @@
 // deck) and goes down (lists, settles, breaks up into floating debris).
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { uniform, positionLocal, uv, vec3, float, sin, time, mix, smoothstep, step, mx_noise_float, color } from 'three/tsl';
+import { uniform, positionLocal, uv, vec2, vec3, float, sin, time, mix, smoothstep, step, mx_noise_float, color, texture } from 'three/tsl';
 import { Floater } from './core/buoyancy';
 import { Mover } from './core/collision';
 import type { Ocean } from './core/ocean';
 import type { Wake } from './core/wake';
 import { uvMaterial, sheetMaterial } from './core/materials';
+import { flowModel } from './flowAssets';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -144,12 +145,16 @@ function makeShared() {
   return { mat, lantern, rope, iron, straw, net, ember, bannerMat, flagMat };
 }
 
+/** The colour map a Flow material was converted from (flowAssets.ts toNode keeps it on the material's map). */
+function flowMap(m: THREE.MeshStandardNodeMaterial): THREE.Texture | null { return (m as unknown as { flowMap?: THREE.Texture }).flowMap ?? null; }
+
 export type ShipKind = 'wako' | 'kobune';
 export type ShipState = 'sail' | 'heave' | 'moored' | 'burning' | 'sinking' | 'sunk';
 
 export const HULLS: Record<ShipKind, HullSpec> = {
-  // Spacious, truly fightable wakō warship deck (~29.5 m × 9.2 m beam, ~8 m clear fighting width)
-  wako: { len: 29.5, beam: 9.2, depth: 3.35, draft: 1.15, sheerBow: 1.65, sheerStern: 1.15, transom: 0.68, rake: 2.6, rocker: 0.95 },
+  // The Norse raiders' warship of Kenne's Flow sheets (flowAssets.ts 'warship', lofted on this very spec): a
+  // double-ender 29.5 m × 8.2 m, ~7 m clear fighting width amidships, the sheer sweeping up to the dragon stem.
+  wako: { len: 29.5, beam: 8.2, depth: 3.35, draft: 1.15, sheerBow: 1.9, sheerStern: 1.6, transom: 0.08, rake: 2.6, rocker: 0.95 },
   kobune: { len: 8.6, beam: 2.1, depth: 1.25, draft: 0.38, sheerBow: 0.55, sheerStern: 0.25, transom: 0.55, rake: 0.9, rocker: 0.3 },
 };
 /** How far below the sheer the deck lies (the bulwark's height above it comes from the shields or rails). */
@@ -283,14 +288,47 @@ export class Ship {
     if (big) this.fitWako(add, box, deckY, uOf, S, darkMat, woodMat, walk);
     else this.fitKobune(add, box, deckY, uOf, S, darkMat, woodMat);
 
+    const standIn: THREE.Object3D[] = [];
     for (const [m, list] of parts) {
       const g = mergeGeometries(list, false); if (!g) continue;
       const mesh = new THREE.Mesh(g, m); mesh.castShadow = true; mesh.receiveShadow = true;
-      this.group.add(mesh);
+      this.group.add(mesh); standIn.push(mesh);
     }
+    this.dressFlow(big, standIn, charred);
     const wg = mergeGeometries(walk.map((g) => { const c = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(c.attributes)) if (k !== 'position') c.deleteAttribute(k); return c; }), false)!;
     this.mover = new Mover(wg, this.group);
     this.place(0);
+  }
+
+  /**
+   * Kenne's Flow model of this ship (flowAssets.ts: 'warship' / 'fishing_boat', lofted on HULLS so the collider
+   * above fits it) replaces the code-built hull once it loads; each copy chars on its own. The wakō keeps its own
+   * sail (it reefs and burns), wearing the Flow sail's striped wool, and its sweeps and lantern-lit hold.
+   */
+  private dressFlow(big: boolean, standIn: THREE.Object3D[], charred: (m: THREE.MeshStandardNodeMaterial) => THREE.MeshStandardNodeMaterial) {
+    const wrap = (m: THREE.MeshStandardNodeMaterial) => (m.emissive.getHex() ? m : charred(m));
+    void flowModel(big ? 'warship' : 'fishing_boat', { wrap }).then((root) => {
+      if (big && this.sail) {
+        const fs = root.getObjectByName('sail');
+        let map: THREE.Texture | null = null;
+        fs?.traverse((n) => { if (!map && (n as THREE.Mesh).isMesh) map = flowMap((n as THREE.Mesh).material as THREE.MeshStandardNodeMaterial); });
+        if (fs) fs.visible = false;
+        if (map) {
+          const t = map as THREE.Texture;
+          // the Flow sail's wool is tiled in metres (3.6 m a stripe repeat across, 9 m down); the game's sail is 9.6 × 9.4 m on uv 0…1
+          this.sail.traverse((n) => {
+            const mesh = n as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            if (mesh.userData.batten !== undefined) { mesh.visible = false; return; }
+            const sm = mesh.material as THREE.MeshStandardNodeMaterial;
+            sm.colorNode = texture(t, uv().mul(vec2(9.6 * t.repeat.x, 9.4 * t.repeat.y)).add(vec2(t.offset.x, t.offset.y))).rgb;
+            sm.roughnessNode = null; sm.normalNode = null; sm.roughness = 0.95; sm.needsUpdate = true;
+          });
+        }
+      }
+      for (const m of standIn) m.visible = false;
+      this.group.add(root);
+    }, (e) => console.warn('[eraclash3d] ship kept its code-built hull', e));
   }
 
   // ── The wakō ship's fittings ─────────────────────────────────────────────────────────────────────────

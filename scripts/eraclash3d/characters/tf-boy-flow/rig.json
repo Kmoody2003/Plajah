@@ -1,0 +1,20 @@
+{
+  "look": "era-tf-boy",
+  "kit": [
+    "obi"
+  ],
+  "colors": {},
+  "arms": [
+    1.4,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "box",
+      "side": "Left",
+      "color": "#8a6a44",
+      "name": "toolbox"
+    }
+  ],
+  "head": 1.12
+}

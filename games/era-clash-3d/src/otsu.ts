@@ -15,6 +15,7 @@ import { collide } from './core/collision';
 import { rng } from './core/kit';
 import { boxGeo, gableGeo, type Avoid, type Village } from './village';
 import { uvMaterial, sheetMaterial } from './core/materials';
+import { swapIn } from './flowAssets';
 
 export interface OtsuMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; quay: THREE.Material }
 export interface Otsu {
@@ -46,6 +47,8 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   const R = rng(9071);
   const buckets = new Map<THREE.Material, { solid: THREE.BufferGeometry[]; decor: THREE.BufferGeometry[] }>();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1);
+  /** Where the next put() goes instead of the merged town (a stand-in that a Flow model replaces: flowAssets.ts). */
+  let into: { parts: Map<THREE.Material, THREE.BufferGeometry[]> } | null = null;
   const put = (g: THREE.BufferGeometry, mat: THREE.Material, frame: THREE.Matrix4, l: { x?: number; y?: number; z?: number; ry?: number; rx?: number; rz?: number }, solid = true) => {
     e.set(l.rx ?? 0, l.ry ?? 0, l.rz ?? 0); q.setFromEuler(e);
     m4.compose(new THREE.Vector3(l.x ?? 0, l.y ?? 0, l.z ?? 0), q, one).premultiply(frame);
@@ -54,6 +57,7 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     const pp = c.attributes.position as THREE.BufferAttribute, gr = new Float32Array(pp.count);
     for (let i = 0; i < pp.count; i++) gr[i] = Math.max(0, Math.min(1, 1 - (pp.getY(i) - heightAt(pp.getX(i), pp.getZ(i))) / 1.3));
     c.setAttribute('grime', new THREE.BufferAttribute(gr, 1));
+    if (into) { (into.parts.get(mat) ?? into.parts.set(mat, []).get(mat)!).push(c); return; }
     let b = buckets.get(mat); if (!b) { b = { solid: [], decor: [] }; buckets.set(mat, b); }
     (solid ? b.solid : b.decor).push(c);
   };
@@ -141,7 +145,19 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     for (let x = QUAY.x0 + 2; x < QUAY.x1; x += 4.5) put(new THREE.CylinderGeometry(0.16, 0.2, 0.7, 8), mats.darkWood, frame(x, QUAY.top, QUAY.z0 + 0.4), { y: 0.35 }, false);
     foot(cx, cz, w, d);
   }
+  const flowBoats = new THREE.Group(); flowBoats.name = 'otsu-boats';
   const boat = (x: number, z: number, yaw: number, big: boolean) => {
+    // the stand-in hull goes in its own group; Kenne's Flow boat (a fishing boat, or a Sengoku rowing boat for the
+    // small ones) replaces it when it loads, moored bow out to sea
+    into = { parts: new Map() };
+    try { boatStandIn(x, z, yaw, big); } finally {
+      const meshes: THREE.Object3D[] = [];
+      for (const [m, list] of into.parts) { const g = mergeGeometries(list, false); if (!g) continue; const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; flowBoats.add(mesh); meshes.push(mesh); }
+      into = null;
+      swapIn(flowBoats, meshes, big ? 'fishing_boat' : 'sengoku_rowboat', { at: new THREE.Vector3(x, 0, z), yaw: yaw + Math.PI });
+    }
+  };
+  const boatStandIn = (x: number, z: number, yaw: number, big: boolean) => {
     const F = frame(x, -0.35, z, yaw), L = big ? 11 : 6.5, B = big ? 1.5 : 0.9;
     const hull = new THREE.CylinderGeometry(B, B * 0.6, L, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).rotateZ(Math.PI);
     put(hull, mats.darkWood, F, { y: B * 0.85 }, false);
@@ -165,6 +181,9 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     if (px !== -41) boat(px - 3.0, zw, -0.05, false);   // west of the long pier lies the raiders' moored ship (naval.ts)
     foot(px, (z0 + z1) / 2, 3, len);
   }
+  // Kenne's Flow dock set (flowAssets.ts: staging, bales, barrels, crates, a hand cart, a net rack, lanterns) at the
+  // quay's east end, past the last net rack
+  swapIn(flowBoats, [], 'dock_props', { at: new THREE.Vector3(-15.6, QUAY.top, QUAY.z1 - 2.0), yaw: Math.PI });
   // fishing nets drying on racks on the quay, cargo stacked along it (loose: throw it)
   {
     const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -427,6 +446,7 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
 
   // ── Merge ──────────────────────────────────────────────────────────────────────────────────────────
   const group = new THREE.Group(); group.name = 'otsu';
+  group.add(flowBoats);
   for (const [mat, b] of buckets) for (const solid of [true, false]) {
     const list = solid ? b.solid : b.decor; if (!list.length) continue;
     const g = mergeGeometries(list, false); if (!g) continue;

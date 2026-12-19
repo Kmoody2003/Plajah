@@ -10,6 +10,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { boxGeo, gableGeo } from './village';
 import { walkRamp } from './waterways';
+import { swapPart } from './flowAssets';
 
 /** The castle's hilltop (the landmark keep stands at its centre, at `top`). */
 export const CASTLE_HILL = { x: 62, z: 400, top: 46, r: 46 };
@@ -148,6 +149,16 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     F(boxGeo(W * 2 + 4.6, 0.5, 3.6), mats.darkWood, 0, 4.4, 0);
     F(boxGeo(W * 2 + 4.2, 2.6, 3.2), mats.plaster, 0, 4.65 + 1.3, 0);
     F(boxGeo(W * 2 + 4.3, 0.5, 3.3), mats.darkWood, 0, 4.9, 0);
+    // Yagura-mon watch gallery and the projecting lintel above the passage.
+    for (const side of [-1, 1]) {
+      F(boxGeo(W * 2 + 5, .26, .38), mats.darkWood, 0, 7.1, side * 1.72);
+      for (let bay = -2; bay <= 2; bay++) {
+        const x = bay * (W + 2) / 2.5;
+        F(boxGeo(1.25, 1.12, .14), mats.darkWood, x, 6.1, side * 1.62);
+        for (const dx of [-.38, 0, .38]) F(boxGeo(.08, 1.14, .14), mats.plaster, x + dx, 6.1, side * 1.73);
+        F(boxGeo(.23, .33, .76), mats.darkWood, x, 6.88, side * 1.88);
+      }
+    }
     F(gableGeo(W * 2 + 4.6, 3.8, 1.8, 0.9), mats.tile, 0, 7.95, 0);
     // the leaves, swung open against the inner face
     for (const sx of [-1, 1]) F(boxGeo(0.18, 3.8, W * 0.95), mats.darkWood, sx * (W - 0.3), 1.9, -W * 0.5 - 1.5, 0, false);
@@ -225,7 +236,10 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) F(boxGeo(0.34, 4.4, 0.34), mats.lacquer, sx * 1.9, 2.7, sz * 1.9, 0, true);
     F(boxGeo(4.6, 0.36, 0.36), mats.darkWood, 0, 4.7, 0);
     F(gableGeo(5, 5, 2.2, 0.9), mats.tile, 0, 5.0, 0);
-    F(new THREE.CylinderGeometry(0.62, 0.72, 1.7, 16, 1, true), mats.darkWood, 0, 3.6, 0);
+    // the great bell: a stand-in until Kenne's Flow temple bell (flowAssets.ts) loads
+    const sb = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 1.7, 16, 1, true), mats.darkWood);
+    sb.position.set(bell.x, TY + 3.6, bell.z); sb.castShadow = true; group.add(sb);
+    swapPart(group, [sb], 'temple_bell', 'bell', { fit: 1.7, at: sb.position.clone() });
     foot(bell.x, bell.z, 2.8, 2.8);
   }
   // the stable (umaya): a long open shed on the south side, stalls, a hay rack, saddles on the rail

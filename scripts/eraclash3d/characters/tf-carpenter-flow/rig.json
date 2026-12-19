@@ -1,0 +1,13 @@
+{
+  "look": "era-tf-carpenter",
+  "kit": [
+    "obi",
+    "hachimaki"
+  ],
+  "colors": {},
+  "arms": [
+    1.2,
+    0.12
+  ],
+  "head": 1.12
+}

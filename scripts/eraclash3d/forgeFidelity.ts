@@ -179,6 +179,7 @@ function partOf(node: string, mat: string, joint: string): number {
   }
   if (/saya|wakizashi|sheathed/.test(node) || /^(Sageo|Saya)/.test(joint) || m === 'sageo') return P('sword');
   // a model baked to static meshes (the avatar rig's export, scripts/avatar): its parts named on the material
+  if (m === 'skinarms') return P('arms');
   if (m === 'arms' || m === 'do' || m === 'kyahan' && !joint) return P(m === 'kyahan' ? 'shins' : m);
   if (/_head$/.test(node) || /^(Head|Tail_|HairLock|LeftEye|RightEye)/.test(joint) || m === 'hairCards') return P('head');
   if (/^Kusazuri/.test(joint)) return P('kusazuri');
@@ -299,6 +300,22 @@ const SW = sheet.info.width, SHh = sheet.info.height, S = sheet.data;
 const bg = [S[(5 * SW + 5) * 4], S[(5 * SW + 5) * 4 + 1], S[(5 * SW + 5) * 4 + 2]];
 const artMask = new Uint8Array(SW * SHh);
 for (let i = 0; i < SW * SHh; i++) artMask[i] = Math.abs(S[i * 4] - bg[0]) + Math.abs(S[i * 4 + 1] - bg[1]) + Math.abs(S[i * 4 + 2] - bg[2]) > 40 ? 1 : 0;
+// keying noise out: specks of figure off the figure, and pinholes in it (white tabi on a light ground key as holes), each
+// under 100 px. Every one was an outline of its own, scored against the model's nearest edge (up to 60 px away): on Sayo
+// 36 of them. The real gaps (an arm and the body, ~300 px) are kept.
+{
+  const seen = new Uint8Array(SW * SHh), q = new Int32Array(SW * SHh);
+  for (let s0 = 0; s0 < SW * SHh; s0++) {
+    if (seen[s0]) continue;
+    const v = artMask[s0]; let n = 0, h = 0, edge = false; q[n++] = s0; seen[s0] = 1;
+    while (h < n) {
+      const i = q[h++], x = i % SW, y = (i / SW) | 0;
+      if (x === 0 || y === 0 || x === SW - 1 || y === SHh - 1) edge = true;
+      for (const j of [x > 0 ? i - 1 : -1, x < SW - 1 ? i + 1 : -1, y > 0 ? i - SW : -1, y < SHh - 1 ? i + SW : -1]) if (j >= 0 && !seen[j] && artMask[j] === v) { seen[j] = 1; q[n++] = j; }
+    }
+    if (n < 100 && !edge) for (let k = 0; k < n; k++) artMask[q[k]] = v ? 0 : 1;
+  }
+}
 const centreOf = (x0: number, x1: number) => { const xs: number[] = []; for (let y = 400; y < 1250; y += 4) for (let x = x0; x < x1; x++) if (artMask[y * SW + x]) xs.push(x); xs.sort((a, b) => a - b); return xs[xs.length >> 1]; };
 // the model's chin height, read off the model's own face (landmark 152 is the chin), as forgeSilhouette does. It was a fixed
 // 1.537 m, Haru's: right at 1.74 m, but on the 1.52 m Sayo (chin 1.34 m) it laid the art 19 cm above her, so the head fit
@@ -366,14 +383,19 @@ for (const [name, r] of [['front', SH.front], ['side', SH.side], ['back', SH.bac
 
 // ---- rendering ------------------------------------------------------------------------------------------------------
 const LIGHT: Record<ViewName, number[]> = { front: [-0.35, 0.45, 0.82], side: [0.82, 0.45, 0.35], back: [0.35, 0.45, -0.82] };
+const YAW_OF: Record<string, number> = (() => { const y = (process.env.FORGE_YAW ?? '').split(',').map(Number); return y.length === 3 && y.every(Number.isFinite) ? { front: y[0], side: y[1], back: y[2] } : {}; })();
 function render(tris: Tri[], v: ViewName) {
   const { x0, x1, proj } = VIEWS[v];
   const W = x1 - x0, H = SHh;
   const depth = new Float32Array(W * H).fill(-Infinity), rgb = new Float32Array(W * H * 3), mask = new Uint8Array(W * H);
   const matId = new Int16Array(W * H).fill(-1), shadeOf = new Float32Array(W * H), partId = new Int8Array(W * H).fill(-1);
   const L = LIGHT[v], ll = Math.hypot(L[0], L[1], L[2]);
+  // FORGE_YAW "front,side,back" (degrees): each panel's figure turned about its vertical axis before it is projected (+ turns
+  // the face toward the viewer's right in the front panel), so a sheet cut from a turntable's in-between angles scores too
+  const yw = (YAW_OF[v] ?? 0) * Math.PI / 180, yc = Math.cos(yw), ys = Math.sin(yw);
+  const rot = (q: number[]) => (yw ? [yc * q[0] + ys * q[2], q[1], -ys * q[0] + yc * q[2]] : q);
   for (const t of tris) {
-    const a = proj(t.p.slice(0, 3)), b = proj(t.p.slice(3, 6)), c = proj(t.p.slice(6, 9));
+    const a = proj(rot(t.p.slice(0, 3))), b = proj(rot(t.p.slice(3, 6))), c = proj(rot(t.p.slice(6, 9)));
     const ax = a[0] - x0, bx = b[0] - x0, cx = c[0] - x0;
     const d = (bx - ax) * (c[1] - a[1]) - (cx - ax) * (b[1] - a[1]);
     if (Math.abs(d) < 1e-9) continue;
@@ -395,7 +417,8 @@ function render(tris: Tri[], v: ViewName) {
         // texture is sRGB, factor is linear
         col = col.map((f: number, j: number) => f * srgbToLin(im.d[k + j] / 255));
       }
-      const nx = w0 * t.n[0] + w1 * t.n[3] + w2 * t.n[6], ny = w0 * t.n[1] + w1 * t.n[4] + w2 * t.n[7], nz = w0 * t.n[2] + w1 * t.n[5] + w2 * t.n[8];
+      const nx0 = w0 * t.n[0] + w1 * t.n[3] + w2 * t.n[6], ny = w0 * t.n[1] + w1 * t.n[4] + w2 * t.n[7], nz0 = w0 * t.n[2] + w1 * t.n[5] + w2 * t.n[8];
+      const nx = yc * nx0 + ys * nz0, nz = -ys * nx0 + yc * nz0;
       const nl = Math.hypot(nx, ny, nz) || 1;
       const lam = Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2]) / (nl * ll));
       // soft, like the painted art's own light (and a painted-from-art texture already carries its shading)
@@ -503,6 +526,11 @@ function score(r: ReturnType<typeof render>, v: ViewName, save: boolean) {
       hp.data.set([...c.map((q) => Math.max(0, Math.min(255, Math.round(q)))), 255], i * 4);
     }
     fs.writeFileSync(path.join(outDir, `delta_${v}.png`), PNG.sync.write(hp));
+    if (process.env.FORGE_DUMP_MASKS) {   // debugging the outline term: the raw art (red) and model (green) masks as scored
+      const mp = new PNG({ width: W, height: H });
+      for (let i = 0; i < W * H; i++) mp.data.set([A[i] ? 255 : 0, r.mask[i] ? 255 : 0, 0, 255], i * 4);
+      fs.writeFileSync(path.join(outDir, `masks_${v}.png`), PNG.sync.write(mp));
+    }
   }
   return { shift: s, regions: out, A, mask: r.mask, W, H };
 }
@@ -762,6 +790,16 @@ if (args.includes('--calibrate')) {
   console.log('materials from the art:', Object.entries(cal).map(([k, v]) => `${k} ${v.color.map((c) => c.toFixed(3)).join(',')} (${v.samples})`).join('; '));
 }
 const report: Record<string, ReturnType<typeof score>> = {};
+// FORGE_YAW_FIT=<deg>: a turntable's frames are only roughly at their angles (it eases): each panel's yaw searched ±deg
+if (process.env.FORGE_YAW_FIT && Object.keys(YAW_OF).length) {
+  const R = Number(process.env.FORGE_YAW_FIT);
+  for (const v of ['front', 'side', 'back'] as ViewName[]) {
+    const base = YAW_OF[v]; let best = base, bestS = -1;
+    for (let d = -R; d <= R; d += 5) { YAW_OF[v] = base + d; const r = score(render(tris, v), v, false).regions; const sh = Object.values(r).reduce((a, q) => a + q.shape, 0); if (sh > bestS) { bestS = sh; best = base + d; } }
+    YAW_OF[v] = best;
+  }
+  console.log(`yaw fitted: ${JSON.stringify(YAW_OF)}`);
+}
 for (const v of ['front', 'side', 'back'] as ViewName[]) report[v] = score(render(tris, v), v, true);
 {
   const headZ = (() => { const W0 = worlds({}); const h = byName.get('Head'); return h === undefined ? 0.02 : W0[h][14]; })();

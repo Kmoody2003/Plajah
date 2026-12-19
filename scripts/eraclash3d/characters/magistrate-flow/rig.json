@@ -1,0 +1,14 @@
+{
+  "look": "era-magistrate",
+  "kit": [
+    "hakama",
+    "obi",
+    "katana"
+  ],
+  "colors": {},
+  "arms": [
+    1.0,
+    0.12
+  ],
+  "head": 1.12
+}

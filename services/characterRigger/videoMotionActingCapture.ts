@@ -1,3 +1,4 @@
+import {acousticTrack} from '../../playkit/character/acousticTrack';
 /**
  * videoMotionActingCapture.ts — Lightweight browser-native Motion, Gait, Voice Prosody & Emotional Acting Extractor.
  *
@@ -157,6 +158,7 @@ export async function capturePerformanceFromStudioVideo(
   const sampleCount = videoSpec.category === 'walk_gait' ? 24 : 20;
 
   // 1. Decode embedded voice audio track when available (fast Web Audio API decode, zero GPU)
+  let speech:ReturnType<typeof acousticTrack>;
   let rmsWin = Array(sampleCount).fill(0);
   let brightWin = Array(sampleCount).fill(1);
   let voiceProsody: ExtractedVoiceProsodySummary | undefined;
@@ -169,6 +171,7 @@ export async function capturePerformanceFromStudioVideo(
         try {
           const decoded = await ac.decodeAudioData(ab.slice(0));
           const ch0 = decoded.getChannelData(0);
+          speech=acousticTrack(ch0,decoded.sampleRate);
           const analyzed = analyzeVoicePcmToProsody(ch0, decoded.sampleRate, sampleCount);
           rmsWin = analyzed.rmsPerWindow;
           brightWin = analyzed.brightnessPerWindow;
@@ -282,6 +285,7 @@ export async function capturePerformanceFromStudioVideo(
 
   return {
     id: `cap-${videoSpec.id}`,
+    speech,
     sourceFile: videoSpec.file,
     title: videoSpec.title,
     category: videoSpec.category,

@@ -742,7 +742,7 @@ impl SaxCore {
         let n = self.rng.bipolar() as f64;
         self.turb[0] += 0.35 * (n - self.turb[0]);
         self.turb[1] += 0.08 * (self.turb[0] - self.turb[1]);
-        let turb = (self.turb[0] - self.turb[1]) * (0.12 + 0.9 * c.breath as f64);
+        let turb = (self.turb[0] - self.turb[1]) * (0.045 + 0.36 * c.breath as f64);
         let zeta = self.zeta * (1.0 + 0.4 * drift) * (1.0 - 0.25 * c.breath as f64 * (1.0 - c.dynamic as f64));
         let kk = zeta * h * (1.0 + turb) * self.seal;
         let d = pm - v - z * u_r;

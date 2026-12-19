@@ -22,7 +22,9 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Ship } from './ships';
 import { mistTransmit } from './look';
 import { loadGLB, type Character } from './core/character';
+import { castUrl, borrowIdle, CAST_RIG } from './core/castRig';
 import { AimThrow, type AimTarget } from './core/aimThrow';
+import { seatedPaddler, makePaddle, type SeatedPaddler, type TalkGesture } from './core/seatedPaddle';
 import { COAST_DZ } from './river';
 import type { Chapter1World } from './chapter1';
 import type { CollisionWorld } from './core/collision';
@@ -56,6 +58,9 @@ export interface NavalCtx {
   /** The wave line on the HUD. */
   hud(text: string): void;
   audio?: { actx: AudioContext; out: AudioNode };
+  /** Background shader warm-up of the whole scene against the real post pass, under the lighting as it is now
+   *  (campaign.ts post.warm). The sea changes the light, so the valley's pipelines are built again for it. */
+  warm?(): Promise<void>;
 }
 
 type Phase = 'idle' | 'sea' | 'return' | 'shore';
@@ -95,6 +100,46 @@ export const NAVAL_SPOTS = {
   hostages: [[-132, -182, 0.9, false], [42, -170, -0.6, false], [-6.5, -85, Math.PI / 2, true]] as [number, number, number, boolean][],
 };
 
+/** The voyage talk, leg by leg (Haru, Roland and Chen in the tenma; naval.ts lets the lines out as the boat is rowed). */
+const VOYAGE: Record<1 | 2 | 3 | 4, string[]> = {
+  1: ['h-voy1-sayo', 'r-voy1-tease', 'h-voy1-oath', 'r-voy1-love', 'c-voy1-fish'],
+  2: ['r-voy2-thrill', 'h-voy2-stealth', 'c-voy2-humor'],
+  3: ['h-voy3-bond', 'r-voy3-honor', 'c-voy3-tea'],
+  4: ['c-voy4-past1', 'c-voy4-past2', 'r-voy4-quiet', 'c-voy4-fate'],
+};
+
+/**
+ * The talk cutaways, staged line by line from Kenne's Flow boat clips (D:\plajah game assets…\Era Clash Assets 12-17-26):
+ *  yaw  camera bearing round the speaker from straight ahead of her (+ toward her left), radians
+ *  fov  vertical lens, degrees (the clips' long-lens look; d keeps the head as big in frame as the clip has it)
+ *  d    distance from the head, metres; push: how far it creeps in over the line
+ *  dy   camera height against the eyes (- below)
+ *  fx/fy where the head sits in frame, from the centre (-1..1; fy + above)
+ * Bearings keep the camera inside the tenma's 1.9 m beam (a 3/4 the clip shoots from outboard is mirrored inboard), but
+ * the high wide fish shot, which rises over the gunwale. Distances stay over 1.6 m: campaign.ts hides allies nearer the camera than that (which also clears the bow-side
+ * ally out of the way of a frontal shot). Haru has no speaking clip; his shots borrow the knight's grammar.
+ */
+interface TalkCut { clip: string; yaw: number; fov: number; d: number; push: number; dy: number; fx: number; fy: number; gesture?: TalkGesture; hand?: 1 | -1 }
+const deg = Math.PI / 180;
+const TALK_CUTS: Record<string, TalkCut> = {
+  'h-voy1-sayo':    { clip: 'Knight_speaking_in_boat_82970844',        yaw: -15 * deg, fov: 24, d: 1.85, push: 0.1,  dy: -0.08, fx: -0.06, fy: 0.55 },
+  'h-voy1-oath':    { clip: 'Knight_gripping_sword_in_boat_c9791e87',  yaw: 5 * deg,   fov: 24, d: 1.85, push: 0.15, dy: -0.1,  fx: -0.02, fy: 0.57 },
+  'h-voy2-stealth': { clip: 'Knight_sitting_in_boat_7a19fbc6',         yaw: -22 * deg, fov: 24, d: 1.85, push: 0,    dy: -0.06, fx: -0.08, fy: 0.55 },
+  'h-voy3-bond':    { clip: 'Knight_speaking_in_boat_82970844',        yaw: -12 * deg, fov: 24, d: 1.85, push: 0.2,  dy: -0.08, fx: -0.04, fy: 0.55 },
+  'r-voy1-tease':   { clip: 'Knight_teasing_friend_in_boat_af27e5bf',  yaw: 10 * deg,  fov: 24, d: 1.85, push: 0.12, dy: -0.12, fx: -0.1,  fy: 0.62, gesture: 'laugh' },
+  'r-voy1-love':    { clip: 'Knight_apologizing_in_rowing_boat_347289ce', yaw: 0,      fov: 24, d: 1.9,  push: 0.15, dy: -0.1,  fx: 0.04,  fy: 0.55, gesture: 'palm', hand: -1 },
+  'r-voy2-thrill':  { clip: 'Knight_boasting_in_wooden_boat_48456533', yaw: -10 * deg, fov: 24, d: 1.9,  push: 0.1,  dy: -0.16, fx: -0.05, fy: 0.5,  gesture: 'laugh' },
+  'r-voy3-honor':   { clip: 'Knight_points_in_rowing_boat_f5319e6b',   yaw: 5 * deg,   fov: 24, d: 1.95, push: 0.1,  dy: -0.1,  fx: -0.04, fy: 0.55, gesture: 'point', hand: -1 },
+  'r-voy4-quiet':   { clip: 'Knight_sitting_in_boat_7a19fbc6',         yaw: 30 * deg, fov: 24, d: 1.85, push: 0.08, dy: -0.06, fx: -0.08, fy: 0.55, gesture: 'gaze' },
+  'c-voy1-fish':    { clip: 'Warrior-monk_pointing_at_water_afc3030f', yaw: -12 * deg, fov: 30, d: 2.1,  push: 0.1,  dy: 0.35,  fx: -0.06, fy: 0.62, gesture: 'pointDown', hand: 1 },
+  'c-voy2-humor':   { clip: 'Monk_holding_oar_on_boat_4025bba6',       yaw: 10 * deg,  fov: 24, d: 1.85, push: 0.1,  dy: -0.08, fx: 0.1,   fy: 0.58, gesture: 'raise' },
+  'c-voy3-tea':     { clip: 'Warrior_monk_rows_boat_ef961fee',         yaw: 15 * deg,  fov: 24, d: 1.9,  push: 0.1,  dy: -0.1,  fx: 0.12,  fy: 0.55 },
+  'c-voy4-past1':   { clip: 'Warrior-monk_sitting_in_boat_aeccce66',   yaw: -30 * deg, fov: 20, d: 1.8,  push: 0.06, dy: -0.04, fx: -0.12, fy: 0.5,  gesture: 'gaze' },
+  'c-voy4-past2':   { clip: 'Warrior_monk_speaking_in_boat_5e38c140',  yaw: 0,         fov: 20, d: 1.8,  push: 0.12, dy: -0.05, fx: 0,     fy: 0.55 },
+  'c-voy4-fate':    { clip: 'Warrior_monk_sitting_in_boat_d8e8fc3e',   yaw: -10 * deg, fov: 22, d: 1.9,  push: 0.2,  dy: -0.06, fx: 0,     fy: 0.48 },
+};
+const TALK_DEFAULT: TalkCut = { clip: '', yaw: 0.5, fov: 24, d: 1.85, push: 0.1, dy: -0.08, fx: 0, fy: 0.55 };
+
 const SHORE_Z = -88 + COAST_DZ; // quay front is at -71; beyond -88 the boat is out among the pier heads
 const ease = (t: number) => t * t * (3 - 2 * t);
 
@@ -116,6 +161,26 @@ export class Naval {
 
   private t = 0;
   private told = new Set<string>();
+  // The voyage talk: lines wait here and come one at a time as the boat is rowed (sitting still, nobody talks)
+  private voyQ: string[] = [];
+  private voyRowed = 0;
+  private voyNeed = 4;
+  private voyLast = new THREE.Vector3();
+  private voyHave = false;
+  // The cutaway to whoever is speaking (camera only: the player keeps rowing)
+  private talk: { who: 'h' | 'c' | 'r'; id: string; t: number; yaw?: number; dy?: number } | null = null;
+  private talkRay = new THREE.Raycaster();
+  /** The leg's lines wait for this: every pipeline a cutaway can show, built under the sea's lighting first. */
+  private cutsWarm: Promise<void> | null = null;
+  private cutsReady = false;
+  private gunwaleY: number | undefined;
+  // The allies sat on the thwarts, paddling
+  private paddlers = new Map<Mob, SeatedPaddler>();
+  private strokePh = 0;
+  private strokeAmp = 0;
+  private paddleWood = new THREE.MeshStandardNodeMaterial({ color: 0x6b4a2c, roughness: 0.8 });
+  /** The two paddles, lying in the boat until Chen and Roland pick them up (built now so the warm-up compiles them). */
+  private paddles: THREE.Group[] = [];
   private fogFar0 = 620;
   private boatTied: Ship | null = null;
   private activeRaider: Raider | null = null;
@@ -185,6 +250,7 @@ export class Naval {
   constructor(private c: NavalCtx) {
     const { world } = c, ocean = world.ocean, wake = world.wake;
     this.boat = c.rafts.list.findIndex((r) => r.kind === 'tenma');
+    for (let i = 0; i < 2; i++) { const p = makePaddle(this.paddleWood); this.paddles.push(p); this.stowPaddle(p); }
     this.aim = new AimThrow(c.scene, c.dom, (n, g) => c.sfx(n, g));
 
     // Three wakō warships heaving to in the pre-dawn mist off Otsu-no-ura
@@ -252,6 +318,7 @@ export class Naval {
     dorsal.position.set(0, 0.12, -0.02);
     this.fishGroup.add(body, tailPivot, dorsal);
     this.fishGroup.visible = false;
+    this.fishGroup.userData.warmShow = true;   // hidden until Chen's line: shown to the shader warm-up (core/fastCompile.ts) so it doesn't build mid-cut
     this.fishTail = tailPivot;
     c.scene.add(this.fishGroup);
 
@@ -260,6 +327,8 @@ export class Naval {
     c.voice.onLineStart = (id) => {
       prevLineStart?.(id);
       if (id === 'c-voy1-fish' && this.phase === 'sea') this.fishT = 0;
+      const m = /^([hcr])-voy/.exec(id);
+      if (m && this.raidState === 'boat' && this.c.rafts.riding === this.boat) this.talk = { who: m[1] as 'h' | 'c' | 'r', id, t: 0 };
     };
 
     c.rafts.obstacles = () => [...this.raiders.flatMap((r) => r.ship.circles()), ...this.port.circles(), ...this.hostages.flatMap((h) => h.ship.circles())];
@@ -302,7 +371,7 @@ export class Naval {
 
   private async fisherman(h: Hostage) {
     try {
-      const f = await loadGLB('/games/era-clash/3d/assets/characters/fisherman.glb');
+      const f = await loadGLB(castUrl('/games/era-clash/3d/assets/characters/fisherman.glb'));
       const node = cloneSkinned(f.scene);
       const box = new THREE.Box3().setFromObject(f.scene);
       node.scale.setScalar(1.62 / Math.max(0.3, box.max.y - box.min.y));
@@ -315,7 +384,7 @@ export class Naval {
       rope.name = 'rope';
       h.ship.group.add(node, rope);
       const mixer = new THREE.AnimationMixer(node);
-      const idle = f.animations.find((a) => a.name === 'idle');
+      const idle = f.animations.find((a) => a.name === 'idle') ?? (CAST_RIG ? await borrowIdle(node, '/games/era-clash/3d/assets/characters/fisherman.glb') : undefined);
       if (idle) mixer.clipAction(idle).play();
       node.userData.mixer = mixer;
       h.fisher = node;
@@ -341,6 +410,10 @@ export class Naval {
       this.c.say('n-sea-open');
       this.c.say('h-sea-open');
       this.queueVoyageLeg(1);
+      // fetch and decode every voyage clip now, so no line (and its cutaway) waits on a download mid-row
+      const ids = Object.values(VOYAGE).flat();
+      this.c.voice.preload(ids);   // their word timings (the subtitles)
+      for (const id of ids) void this.c.voice.clipSec(id);
     }, 2400);
   }
 
@@ -348,13 +421,141 @@ export class Naval {
     const key = `voy${leg}`;
     if (this.told.has(key)) return;
     this.told.add(key);
-    const seq: Record<1 | 2 | 3 | 4, string[]> = {
-      1: ['h-voy1-sayo', 'r-voy1-tease', 'h-voy1-oath', 'r-voy1-love', 'c-voy1-fish'],
-      2: ['r-voy2-thrill', 'h-voy2-stealth', 'c-voy2-humor'],
-      3: ['h-voy3-bond', 'r-voy3-honor', 'c-voy3-tea'],
-      4: ['c-voy4-past1', 'c-voy4-past2', 'r-voy4-quiet', 'c-voy4-fate'],
-    };
-    for (const id of seq[leg]) this.c.say(id);
+    const seq = VOYAGE;
+    // held, and let out one at a time as the boat is rowed (update → rowTalk)
+    this.voyQ.push(...seq[leg]);
+    // build every pipeline the cutaways can show (the valley behind the boat included) under the light as it is now,
+    // in the background, before the leg's first line can cut to anyone
+    if (this.c.warm) {
+      this.cutsReady = false;
+      // (never more than 12 s: a warm-up that stalls must not keep the talk from coming)
+      const w = this.cutsWarm = Promise.race([this.c.warm().catch(() => {}), new Promise<void>((r) => window.setTimeout(r, 12000))])
+        .then(() => { if (this.cutsWarm === w) this.cutsReady = true; });
+    } else this.cutsReady = true;
+  }
+
+  /** The voyage talk: the next line once the boat has been rowed far enough since the last one ended. */
+  private rowTalk() {
+    const { rafts, voice } = this.c;
+    const r = rafts.list[this.boat];
+    const rowing = this.raidState === 'boat' && rafts.riding === this.boat && !!r;
+    if (!rowing) { this.voyHave = false; return; }
+    if (this.voyHave) this.voyRowed += Math.hypot(r.pos.x - this.voyLast.x, r.pos.z - this.voyLast.z);
+    this.voyLast.copy(r.pos); this.voyHave = true;
+    if (voice.speaking) { this.voyRowed = 0; return; }   // the distance counts from the end of the last line
+    if (this.voyQ.length && this.voyRowed >= this.voyNeed && this.cutsReady) {
+      this.c.say(this.voyQ.shift()!);
+      this.voyRowed = 0; this.voyNeed = 7;
+    }
+  }
+
+  /**
+   * The cutaway: while a voyage line plays, the camera cuts to its speaker (a close side-front shot at head height,
+   * easing in a little), then cuts back when the line ends. Camera only: steering and rowing stay live.
+   * Call after the player's camera has been placed for the frame.
+   */
+  talkCam(camera: THREE.PerspectiveCamera, dt: number) {
+    const tk = this.talk;
+    if (!tk) return;
+    const { rafts, voice, player } = this.c;
+    if (!voice.speaking || this.raidState !== 'boat' || rafts.riding !== this.boat) { this.talk = null; return; }
+    const who = tk.who === 'h' ? player.object : tk.who === 'c' ? this.chen?.object : this.roland?.object;
+    if (!who || !who.visible && tk.who !== 'h') { this.talk = null; return; }
+    tk.t += dt;
+    const cut = TALK_CUTS[tk.id] ?? TALK_DEFAULT;
+    const head = this.headOf(who).add(new THREE.Vector3(0, 0.09, 0));   // the face, not the skull's pivot at the nape
+    const q = who.getWorldQuaternion(new THREE.Quaternion());
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q).setY(0).normalize();
+    const left = new THREE.Vector3(0, 1, 0).cross(fwd).normalize();
+    // a hard cut onto the clip's bearing, height and lens, then its slow creep in. The bearing is chosen once, as the
+    // line starts: the clip's, or its mirror (or a little wider) if a ship's hull alongside stands in the way
+    const d = cut.d - cut.push * THREE.MathUtils.smoothstep(tk.t, 0, 6);
+    if (tk.yaw === undefined) {
+      // the clip's bearing first; then its mirror, wider, and raised, until nothing stands between the face and the
+      // lens: the tenma's own hull (Chen sits under the bow's raised stem) or a ship alongside
+      const hulls = rafts.obstacles?.() ?? [];
+      const boat = rafts.list[this.boat]?.group;
+      const pos = new THREE.Vector3(), dir = new THREE.Vector3();
+      const clear = (yaw: number, dy: number) => {
+        pos.copy(head).addScaledVector(fwd, Math.cos(yaw) * cut.d).addScaledVector(left, Math.sin(yaw) * cut.d);
+        pos.y += dy;
+        const sx = pos.x - head.x, sz = pos.z - head.z, ll = sx * sx + sz * sz;
+        const offShips = hulls.every((h) => {
+          const k = THREE.MathUtils.clamp(((h.x - head.x) * sx + (h.z - head.z) * sz) / ll, 0, 1);
+          return Math.hypot(head.x + sx * k - h.x, head.z + sz * k - h.z) > h.r + 0.2;
+        });
+        if (!offShips || !boat) return offShips;
+        dir.copy(pos).sub(head); const len = dir.length();
+        this.talkRay.set(head, dir.normalize()); this.talkRay.far = len;
+        const hit = this.talkRay.intersectObject(boat, true).find((x) => (x.object as THREE.Mesh).isMesh && !this.paddles.some((p) => x.object.parent === p));
+        return !hit;
+      };
+      const y = cut.yaw, cands: [number, number][] = [[y, cut.dy], [-y, cut.dy], [y + 0.45, cut.dy], [y - 0.45, cut.dy],
+        [y, cut.dy + 0.4], [-y, cut.dy + 0.4], [y + 0.8, cut.dy + 0.4], [y - 0.8, cut.dy + 0.4], [Math.PI * 0.5, 0.5], [-Math.PI * 0.5, 0.5]];
+      const pick = cands.find(([a, b]) => clear(a, b)) ?? cands[0];
+      tk.yaw = pick[0]; tk.dy = pick[1];
+    }
+    camera.position.copy(head).addScaledVector(fwd, Math.cos(tk.yaw) * d).addScaledVector(left, Math.sin(tk.yaw) * d);
+    camera.position.y += tk.dy ?? cut.dy;
+    // keep clear of the hull: inside the beam, or (the wide high shots) over the gunwale
+    const rb = rafts.list[this.boat];
+    if (rb) {
+      const lp = rb.group.worldToLocal(camera.position.clone());
+      const gunwale = (this.gunwaleY ??= rafts.seats(this.boat).length ? rb.group.worldToLocal(rafts.seats(this.boat)[0].clone()).y + 0.48 : 0.8);
+      if (Math.abs(lp.x) > 0.82 && lp.y < gunwale + 0.3) { lp.y = gunwale + 0.3; camera.position.copy(rb.group.localToWorld(lp)); }
+    }
+    camera.fov = cut.fov;
+    camera.updateProjectionMatrix();
+    camera.lookAt(head);
+    // then turn off the head so it sits where the clip has it: up (fy) and across (fx)
+    const tv = Math.tan(cut.fov * deg / 2);
+    camera.rotateY(Math.atan(cut.fx * tv * camera.aspect));
+    camera.rotateX(-Math.atan(cut.fy * tv));
+  }
+
+  /** The line being cut to and its gesture, for the paddlers (null between lines). */
+  private talkGesture(a: Mob): { g: TalkGesture; hand?: 1 | -1 } | null {
+    const tk = this.talk;
+    if (!tk || (tk.who === 'c' ? this.chen : tk.who === 'r' ? this.roland : null) !== a) return null;
+    const cut = TALK_CUTS[tk.id];
+    if (cut?.gesture === 'gaze') return { g: 'gaze', hand: (tk.yaw ?? cut.yaw) > 0 ? -1 : 1 };   // she looks off away from the lens
+    return cut?.gesture ? { g: cut.gesture, hand: cut.hand } : null;
+  }
+
+  private heads = new WeakMap<THREE.Object3D, THREE.Object3D | null>();
+  private headOf(o: THREE.Object3D) {
+    let h = this.heads.get(o);
+    if (h === undefined) {
+      h = null;
+      o.traverse((b) => { if (!h && (b as THREE.Bone).isBone && /(^|[:|]|mixamorig)Head$/.test(b.name)) h = b; });
+      this.heads.set(o, h);
+    }
+    return h ? h.getWorldPosition(new THREE.Vector3()) : o.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 1.55, 0));
+  }
+
+  /** A paddle laid along the tenma's floorboards, one each side of the keel. */
+  private stowPaddle(p: THREE.Group) {
+    const r = this.c.rafts.list[this.boat];
+    if (!r) { this.c.scene.add(p); p.position.set(0, -500, 0); return; }
+    const i = this.paddles.indexOf(p);
+    r.group.add(p);
+    p.position.set(i ? -0.22 : 0.22, 0.12, 0.4); p.rotation.set(Math.PI / 2, 0, 0);
+  }
+
+  /** The allies sit and paddle while the boat is rowed (and stand again the moment they leave it). */
+  private syncPaddlers(on: boolean) {
+    this.c.allies.forEach((a, i) => {
+      const has = this.paddlers.get(a);
+      if (on && !has && a.scripted && a.object.visible) {
+        // Chen on the port thwart paddles to port, Roland to starboard (raft.ts seats: +x then -x)
+        const pd = seatedPaddler(a.object, this.c.scene, i % 2 ? -1 : 1, this.paddles[i % 2], (p) => this.stowPaddle(p));
+        this.paddlers.set(a, pd);
+        a.postPose = () => pd.apply();
+      } else if (!on && has) {
+        has.dispose(); this.paddlers.delete(a);
+        if (a.postPose) a.postPose = null;
+      }
+    });
   }
 
   private seatAllies() {
@@ -1240,13 +1441,32 @@ export class Naval {
     // Update Chen's silver carp omen swimming beside the tenma boat!
     this.updateSilverFish(dt);
 
-    // Allies seated in the boat when rowing
-    if (this.raidState === 'boat' && rafts.riding === this.boat) {
+    // Allies seated in the boat when rowing: sat on the thwarts, facing the bow, paddling as the boat moves
+    const inBoat = this.raidState === 'boat' && rafts.riding === this.boat;
+    // campaign.ts hides an ally the camera comes within 1.6 m of, and keeps a scripted one hidden after (Roland in the
+    // hold); seated in the boat they are always meant to be seen, so it is undone every frame (a cutaway's camera
+    // passing the bow ally hides him for those frames only)
+    if (inBoat) for (const a of this.c.allies) if (a.scripted) a.object.visible = true;
+    this.syncPaddlers(inBoat);
+    this.rowTalk();
+    if (inBoat) {
       const seats = rafts.seats(this.boat), yaw = rafts.heading(this.boat);
+      const rb = rafts.list[this.boat], sp = rb ? Math.hypot(rb.vel.x, rb.vel.z) : 0;
+      // the stroke: none when she sits still, full at a good rowing pace; the beat quickens a little with speed
+      this.strokeAmp += (THREE.MathUtils.smoothstep(sp, 0.15, 1.4) - this.strokeAmp) * Math.min(1, dt * 2.5);
+      this.strokePh += dt * (2.2 + sp * 0.9) * (this.strokeAmp > 0.02 ? 1 : 0);
       this.c.allies.forEach((a, i) => {
         if (!a.scripted) return;
-        const s = seats[i % seats.length];
-        if (s) { a.object.position.copy(s); a.object.rotation.y = yaw + (i ? 0.3 : -0.2); }
+        const s = seats[i % seats.length], pd = this.paddlers.get(a);
+        if (s) { a.object.position.copy(s); if (pd) a.object.position.y -= pd.seatDrop; a.object.rotation.y = yaw + (i ? 0.08 : -0.08); }
+        if (pd) {
+          pd.amp = this.strokeAmp; pd.phase = this.strokePh + i * 0.4;
+          // the speaker's gesture eases in over a third of a second and out again when the line ends
+          const tg = this.talkGesture(a);
+          if (tg) { pd.gesture = tg.g; if (tg.hand) pd.gestureHand = tg.hand; }
+          pd.gestureW = THREE.MathUtils.clamp(pd.gestureW + (tg ? dt : -dt) * 3, 0, 1);
+          if (!pd.gestureW) pd.gesture = null;
+        }
       });
     }
 

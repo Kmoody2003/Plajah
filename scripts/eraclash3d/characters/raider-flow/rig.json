@@ -1,0 +1,31 @@
+{
+  "look": "era-raider",
+  "kit": [
+    "brigandine",
+    "mailShirt",
+    "belt",
+    "bracers"
+  ],
+  "colors": {
+    "mail": "#5f5f5d",
+    "leather": "#4a3424"
+  },
+  "arms": [
+    0.85,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "backShield",
+      "size": 0.82,
+      "color": "#a8823e",
+      "name": "shield"
+    },
+    {
+      "type": "helmet",
+      "color": "#6d6e70",
+      "name": "helmet"
+    }
+  ],
+  "head": 1.12
+}

@@ -5,9 +5,9 @@
 // The sea is dark and glassy with layered moving ripples, so it mirrors the photographed sky.
 import * as THREE from 'three/webgpu';
 import {
-  texture, positionWorld, normalWorld, vec2, vec3, mix, smoothstep, attribute, time, sin, cos, pow, dot, normalize, cameraPosition, abs, float, normalMap, color, max, exp, sign, uniform,
+  texture, positionWorld, normalWorld, vec2, vec3, vec4, mix, smoothstep, attribute, time, sin, cos, pow, dot, normalize, cameraPosition, abs, float, normalMap, color, max, exp, sign, uniform,
 } from 'three/tsl';
-import { pbr, setReflect } from './core/materials';
+import { pbr, setReflect, detailOn } from './core/materials';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -40,7 +40,37 @@ export function puddleAt(x: number, z: number, wet: number) {
 }
 
 /** The terrain: a heightfield mesh painted by `splatAt`, with collision-ready geometry. */
-export function buildTerrain(opts: { xMin: number; xMax: number; zMin: number; zMax: number; segX: number; segZ: number; heightAt: (x: number, z: number) => number; splatAt: (x: number, z: number) => Splat }) {
+// Keep the continuous grid for physics. Split only the render indices so the
+// camera can reject whole hillsides while sharing the same normals and splats.
+export function tileTerrain(parent: THREE.Group, source: THREE.Mesh<THREE.PlaneGeometry>) {
+  const grid = source.geometry;
+  const { widthSegments: cols, heightSegments: rows } = grid.parameters;
+  const indices = grid.index!.array, pos = grid.attributes.position;
+  const point = new THREE.Vector3();
+  source.visible = false;
+  for (let z = 0; z < rows; z += 80) for (let x = 0; x < cols; x += 80) {
+    const w = Math.min(80, cols-x), h = Math.min(80, rows-z);
+    const tile = new THREE.BufferGeometry(), box = new THREE.Box3();
+    const order = new Uint32Array(w*h*6);
+    for (let row = 0; row <= h; row++) {
+      const start = ((z+row)*cols+x)*6;
+      if (row < h) order.set(indices.subarray(start, start+w*6), row*w*6);
+      for (let col = 0; col <= w; col++) {
+        box.expandByPoint(point.fromBufferAttribute(pos, (z+row)*(cols+1)+x+col));
+      }
+    }
+    for (const [key, attr] of Object.entries(grid.attributes)) tile.setAttribute(key, attr);
+    tile.setIndex(new THREE.BufferAttribute(order, 1));
+    tile.boundingBox = box;
+    tile.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(tile, source.material);
+    mesh.name = 'terrain-' + source.id + '-' + x + '-' + z;
+    mesh.receiveShadow = source.receiveShadow;
+    parent.add(mesh);
+  }
+}
+
+export function buildTerrain(opts: { sharedMaterial?: THREE.MeshStandardNodeMaterial; xMin: number; xMax: number; zMin: number; zMax: number; segX: number; segZ: number; heightAt: (x: number, z: number) => number; splatAt: (x: number, z: number) => Splat }) {
   const { xMin, xMax, zMin, zMax, segX, segZ, heightAt, splatAt } = opts;
   const g = new THREE.PlaneGeometry(xMax - xMin, zMax - zMin, segX, segZ);
   g.translate((xMin + xMax) / 2, 0, 0);
@@ -57,20 +87,51 @@ export function buildTerrain(opts: { xMin: number; xMax: number; zMin: number; z
   g.setAttribute('splat', new THREE.BufferAttribute(sp, 4));
   g.computeVertexNormals();
 
-  const G = pbr('forrest_ground_01'), D = pbr('brown_mud_02'), V = pbr('rocks_ground_05'), S = pbr('coast_sand_01'), C = pbr('coast_sand_rocks_02');
+  // Identical world-space splat graphs for all three tiles. Reuse the first
+  // material so the GPU only needs one terrain program and binding layout.
+  if (opts.sharedMaterial) {
+    const mesh = new THREE.Mesh(g, opts.sharedMaterial);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+  // gravel: Poly Haven gravel_floor_02 (CC0, fetchWorldPbr.mjs), a real yard/road-edge gravel in place of the rock field
+  const G = pbr('forrest_ground_01'), D = pbr('brown_mud_02'), V = pbr('gravel_floor_02'), S = pbr('coast_sand_01'), C = pbr('coast_sand_rocks_02');
   const m = new THREE.MeshStandardNodeMaterial();
-  const w: N = attribute('splat', 'vec4');
+  const DETAIL = detailOn();
+  const wv: N = attribute('splat', 'vec4');
   const uvG = positionWorld.xz.mul(1 / 3.2), uvD = positionWorld.xz.mul(1 / 2.6), uvV = positionWorld.xz.mul(1 / 1.8), uvS = positionWorld.xz.mul(1 / 3.0);
   // cliffs: projected along the walls (they run up the valley, facing ±X), and on the hill (facing −Z)
   const uvC: N = mix(vec2(positionWorld.z, positionWorld.y), vec2(positionWorld.x, positionWorld.y), smoothstep(0.4, 0.7, abs(normalWorld.z))).mul(1 / 5);
   const cliff: N = smoothstep(0.84, 0.66, normalWorld.y);
+  // high/ultra: height-blended splat. Each surface's own relief decides the seam (gravel stones poke through the
+  // earth, grass fills the hollows) instead of a soft cross-fade, the way real ground meets.
+  // Sampler budget: WebGPU allows 16 per fragment stage and this shader is already AT 16 on ultra (11 surfaces +
+  // CSM cascades + environment + lighting): the detail path adds no texture. The gravel's height is its own
+  // brightness (stones light, gaps dark), sand is level, the leaf litter is the mud set at another scale.
+  let w: N = wv;
+  if (DETAIL) {
+    const H: N = vec4(texture(G.ard, uvG).b, texture(D.ard, uvD).b, dotLum(texture(V.diff, uvV).rgb).mul(1.6).clamp(0, 1), float(0.45));
+    const hx: N = wv.add(H.mul(0.6));
+    const top: N = max(max(hx.x, hx.y), max(hx.z, hx.w)).sub(0.2);
+    const b: N = max(hx.sub(top), vec4(0, 0, 0, 0)).mul(smoothstep(0.0, 0.06, wv));
+    w = b.div(b.x.add(b.y).add(b.z).add(b.w).add(1e-4));
+  }
   const base: N = texture(G.diff, uvG).rgb.mul(vec3(0.78, 1.0, 0.62)).mul(w.x)   // the meadow floor, greened under the blades
     .add(texture(D.diff, uvD).rgb.mul(w.y))
-    .add(texture(V.diff, uvV).rgb.mul(w.z))
+    .add(texture(V.diff, uvV).rgb.mul(vec3(0.5, 0.5, 0.52)).mul(w.z))   // the scan is bleached: weathered grey gravel
     .add(texture(S.diff, uvS).rgb.mul(w.w));
   // low-frequency variation so the meadow doesn't read as tiles
   const macro: N = texture(G.diff, positionWorld.xz.mul(1 / 61)).rgb.dot(vec3(0.33, 0.33, 0.33)).mul(0.7).add(0.65);
   let col: N = mix(base.mul(macro), texture(C.diff, uvC).rgb, cliff);
+  if (DETAIL) {
+    // forest floor: dry leaf litter in drifts across the meadow and under the ridge woods; a world-space value shift
+    // so no two metres of ground repeat
+    const v: N = texture(G.diff, positionWorld.xz.mul(1 / 23).add(vec2(17.3, 5.1))).g.sub(0.32).mul(5).clamp(-1, 1);   // ~23 m drift, same sampler
+    const litter: N = smoothstep(0.15, 0.75, texture(G.diff, positionWorld.xz.mul(1 / 37)).g.mul(1.6).sub(0.3).add(smoothstep(14, 26, positionWorld.y).mul(0.6))).mul(w.x).mul(float(1).sub(cliff));
+    const leaf: N = texture(D.diff, positionWorld.xz.mul(1 / 1.7).add(vec2(3.1, 7.7))).rgb;
+    col = mix(col, leaf.mul(vec3(1.18, 0.86, 0.6)).mul(dotLum(leaf).mul(1.4).add(0.55)), litter.mul(0.7));
+    col = col.mul(v.mul(0.09).add(1)).mul(vec3(v.mul(0.03).add(1), 1, v.mul(-0.03).add(1)));
+  }
   // the waterline: sand darkens where the sea has been, and a foam line runs up and back
   const h: N = positionWorld.y;
   const wet: N = smoothstep(0.9, 0.05, h).mul(w.w);
@@ -105,13 +166,16 @@ export function buildTerrain(opts: { xMin: number; xMax: number; zMin: number; z
   col = mix(col, vec3(0.86, 0.88, 0.92), snowK.clamp(0, 1));
   m.colorNode = col;
   // normals from the three dominant reliefs (meadow, road, cliff): 3 fetches instead of 5 on the iGPU
-  const nBlend: N = mix(mix(texture(G.nor, uvG).rgb, texture(D.nor, uvD).rgb, w.y.add(w.z)), texture(C.nor, uvC).rgb, cliff);
+  const nGround: N = mix(texture(G.nor, uvG).rgb, texture(D.nor, uvD).rgb, w.y.add(w.z));
+  const nBlend: N = mix(nGround, texture(C.nor, uvC).rgb, cliff);
   // the ruts tilt it; puddles go flat (and ripple while it rains); snow smooths it
   const ripple: N = texture(RIPPLES, pw.xz.mul(0.7).add(vec2(time.mul(0.05), time.mul(-0.03)))).rgb;
   const nRoad: N = vec3(nBlend.x.add(rutSlope.negate()), nBlend.y, nBlend.z);
   const nWet: N = mix(nRoad, mix(vec3(0.5, 0.5, 1), ripple, gw.rain.mul(0.6)), pud);
   m.normalNode = normalMap(mix(nWet, vec3(0.5, 0.5, 1), snowK.mul(0.7)));
-  const rough: N = mix(texture(G.ard, uvG).g.mul(w.x.add(w.z).add(w.w)).add(texture(D.ard, uvD).g.mul(w.y)), float(0.85), cliff);
+  const rough: N = mix(DETAIL
+    ? texture(G.ard, uvG).g.mul(w.x).add(texture(D.ard, uvD).g.mul(w.y)).add(float(0.8).mul(w.z)).add(float(0.92).mul(w.w))
+    : texture(G.ard, uvG).g.mul(w.x.add(w.z).add(w.w)).add(texture(D.ard, uvD).g.mul(w.y)), float(0.85), cliff);
   // the sea-wet sand as before; rain takes the rest of the ground toward damp
   const rWet: N = mix(rough.mul(float(1).sub(gw.wet.mul(0.22))), float(0.28), wet);
   m.roughnessNode = mix(mix(mix(rWet, float(0.38), mud.mul(gw.wet)), float(0.06), pud), float(0.58), snowK);

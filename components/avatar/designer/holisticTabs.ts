@@ -1,3 +1,5 @@
+import {alignDialogue,dialoguePose} from '../../../playkit/character/dialogueAlignment';
+import {speechAt} from '../../../playkit/character/acousticTrack';
 import {sampleFace,wordPose} from '../../../playkit/character/performanceDrive';
 /**
  * holisticTabs.ts — modular UI controllers for the unified Plajah Character Rigger:
@@ -255,14 +257,33 @@ export class HolisticTabsController {
   secondaryEmotion: EmotionId | '' = '';
   secondaryBlend = 0.35;
   emotionIntensity = 1.0;
-  activeTimelineId = '';
+  private dialogueDrafts=new Map<string,string>();
+  private audio?:HTMLAudioElement;
+  private timeline='';
+  get activeTimelineId(){return this.timeline}
+  set activeTimelineId(id:string){
+    this.audio?.pause();
+    this.audio=undefined;
+    this.timeline=id;
+  }
+  private clipTime(now:number){
+    return this.audio?.currentTime??Math.max(0,now-this.timelineStartedAtSec);
+  }
   previewQuality='Auto';
   private preview?:{line:string;start:number;offset:number;rate:number;end:number};
   performanceChannels(now:number):Record<string,number>{
     const p=this.preview;
     if(p&&now<p.end)return wordPose(p.line,p.offset+(now-p.start)*p.rate*16);
     const clip=this.activeTimelineId&&this.performanceDataset.clips.find(c=>c.id===this.activeTimelineId);
-    return clip?sampleFace(clip.samples,(now-this.timelineStartedAtSec)%Math.max(1.5,clip.durationSec)):{};
+    if(!clip)return {};
+    const t=this.audio?this.audio.currentTime:this.clipTime(now)%Math.max(.01,clip.durationSec);
+    const face=sampleFace(clip.samples,t);
+    if(clip.dialogue?.cues.length){
+      const pose=dialoguePose(clip.dialogue.cues,t);
+      const energy=clip.speech?speechAt(clip.speech,t).jawOpen:0.45;
+      return {...face,...pose,jawOpen:pose.jawOpen*(.65+.6*energy)};
+    }
+    return {...face,...(clip.speech?speechAt(clip.speech,t):{})};
   }
   timelineStartedAtSec = 0;
   activeGaitMetrics: ExtractedGaitMetrics | null = null;
@@ -339,11 +360,11 @@ export class HolisticTabsController {
           id: captured.id,
           name: captured.title,
           description: captured.sourceFile,
-          durationSec: Math.max(1.5, captured.durationSec),
+          durationSec: Math.max(.01, captured.durationSec),
           loop: true,
           beats: captured.beats,
         };
-        return evaluatePerformanceTimeline(tl, nowSec - this.timelineStartedAtSec, {
+        return evaluatePerformanceTimeline(tl, this.clipTime(nowSec), {
           intensityScale: this.emotionIntensity,
           voiceEnergy,
         });
@@ -723,7 +744,12 @@ export class HolisticTabsController {
           </div>
           <div class="ad-chips" style="margin-top:8px">
             <button class="ad-chip" data-h-capture-video="${curVideo.id}" aria-pressed="${this.capturingStudioVideo}">${this.capturingStudioVideo ? 'Extracting Performance…' : 'Capture & Save to Dataset'}</button>
-            ${capturedMatch ? `<button class="ad-chip" data-h-play-captured="${capturedMatch.id}" aria-pressed="${this.activeTimelineId === capturedMatch.id}">Play Captured on 3D Rig</button>` : ''}
+            ${capturedMatch ? `<button class="ad-chip" data-h-play-captured="${capturedMatch.id}" aria-pressed="${this.activeTimelineId === capturedMatch.id}">Play Captured on 3D Rig</button><button class="ad-chip" data-h-audition="${capturedMatch.id}">${this.audio&&this.timeline===capturedMatch.id?'Stop audio':'Preview with audio'}</button>` : ''}
+            ${capturedMatch?.speech ? `<div class="ad-eyebrow">Dialogue timing</div>
+            <textarea aria-label="English dialogue transcript" data-h-dialogue="${esc(capturedMatch.id)}" maxlength="6000" style="width:100%" placeholder="Paste spoken English in order">${esc(this.dialogueDrafts.get(capturedMatch.id)??capturedMatch.dialogue?.text??'')}</textarea>
+            <button class="ad-chip" data-h-align="${esc(capturedMatch.id)}">Align dialogue</button>
+            <button class="ad-chip" data-h-reset-dialogue="${esc(capturedMatch.id)}">Use audio only</button>
+            <div class="ad-note">${capturedMatch.dialogue?.cues.length?capturedMatch.dialogue.cues.length+' estimated mouth cues':'Audio only'}</div>` : ''}
             ${curVideo.hasVoiceAudio ? `<button class="ad-chip" data-h-bind-voice="${curVideo.id}">Use Clip as Voice Clone Ref</button>` : ''}
           </div>
         ` : ''}
@@ -1418,6 +1444,44 @@ export class HolisticTabsController {
       }
       return true;
     }
+    if(ds.hAlign||ds.hResetDialogue){
+      const clip=this.performanceDataset.clips.find(c=>c.id===(ds.hAlign||ds.hResetDialogue));
+      if(!clip?.speech)return true;
+      const text=(this.dialogueDrafts.get(clip.id)??clip.dialogue?.text??'').trim();
+      if(ds.hAlign){
+        const cues=alignDialogue(text,clip.speech);
+        if(!cues.length){this.host.toast('Enter English dialogue for a clip with audible speech.');return true}
+        clip.dialogue={text,cues};
+      }else{
+        delete clip.dialogue;
+        this.dialogueDrafts.delete(clip.id);
+      }
+      this.performanceDataset=upsertCapturedClip(this.performanceDataset,clip);
+      void savePerformanceDataset(this.performanceDataset).then(ok=>this.host.toast(ok?'Dialogue settings saved.':'Applied in this session only. Save unavailable.'));
+      this.host.onChange();
+      return true;
+    }
+    if(ds.hAudition){
+      const clip=this.performanceDataset.clips.find(c=>c.id===ds.hAudition);
+      if(!clip)return true;
+      if(this.audio&&this.timeline===clip.id){this.activeTimelineId='';this.host.onChange();return true}
+      this.activeTimelineId=clip.id;
+      this.preview=undefined;
+      this.emotionEngineActive=true;
+      this.timelineStartedAtSec=performance.now()/1000;
+      const player=this.audio=new Audio('/__rig-refs/'+encodeURIComponent(clip.sourceFile));
+      const stop=(failed:boolean)=>{
+        if(this.audio!==player)return;
+        this.activeTimelineId='';
+        if(failed)this.host.toast('Reference audio unavailable. Use silent playback.');
+        this.host.onChange();
+      };
+      player.onended=()=>stop(false);
+      player.onerror=()=>stop(true);
+      void player.play().catch(()=>stop(true));
+      this.host.onChange();
+      return true;
+    }
     if (ds.hPlayCaptured) {
       const clip = this.performanceDataset.clips.find((c) => c.id === ds.hPlayCaptured);
       if (clip) {
@@ -1619,6 +1683,7 @@ export class HolisticTabsController {
     const ds = el.dataset;
     const d = this.host.doc();
 
+    if(ds.hDialogue){this.dialogueDrafts.set(ds.hDialogue,el.value);return true}
     if (ds.hPromptText !== undefined) {
       this.promptText = el.value;
       return true;

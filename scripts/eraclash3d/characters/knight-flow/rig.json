@@ -1,0 +1,39 @@
+{
+  "look": "era-knight",
+  "kit": [
+    "tabard",
+    "mailShirt",
+    "belt",
+    "bracers"
+  ],
+  "colors": {
+    "tabard": "#8e2a24",
+    "mail": "#6a6a68",
+    "belt": "#5a3a24",
+    "leather": "#5a3a24"
+  },
+  "arms": [
+    0.85,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "kiteShield",
+      "side": "Left",
+      "size": 0.74,
+      "out": 0.05,
+      "color": "#8e2a24",
+      "name": "shield"
+    },
+    {
+      "type": "scabbard",
+      "side": "Left",
+      "length": 0.88,
+      "out": 0.12,
+      "fwd": 0.2,
+      "color": "#5a3422",
+      "name": "scabbard"
+    }
+  ],
+  "head": 1.12
+}

@@ -360,5 +360,5 @@ for yaw in (0.0, -0.7, -1.5708, 0.7):
         cv2.fillConvexPoly(img, pts[k], tuple(float(x) for x in tcol[k]), cv2.LINE_AA, 4)
     tiles.append(img)
 cap.set(cv2.CAP_PROP_POS_FRAMES, lm["frontal"]); ok, bgr = cap.read()
-ref = cv2.resize(bgr[:, :W], (int(640 * W / H), 640)); refp = np.full((640, 640, 3), 30, np.uint8); x0 = (640 - ref.shape[1]) // 2; refp[:, x0:x0 + ref.shape[1]] = ref
+ref = cv2.resize(bgr[:, :W], (int(640 * W / H), 640))[:, :640]; refp = np.full((640, 640, 3), 30, np.uint8); x0 = (640 - ref.shape[1]) // 2; refp[:, x0:x0 + ref.shape[1]] = ref
 cv2.imwrite(os.path.join(HEADS, f"{look}-albedo-check.jpg"), np.vstack([np.hstack([refp, tiles[0], tiles[1]]), np.hstack([cv2.resize(np.clip(filled, 0, 255).astype(np.uint8), (640, 640)), tiles[2], tiles[3]])]), [cv2.IMWRITE_JPEG_QUALITY, 90])

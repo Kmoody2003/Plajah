@@ -1,0 +1,21 @@
+{
+  "look": "era-tf-labourer",
+  "kit": [
+    "obi",
+    "hachimaki"
+  ],
+  "colors": {},
+  "arms": [
+    1.2,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "bucket",
+      "side": "Right",
+      "color": "#8a6a44",
+      "name": "bucket"
+    }
+  ],
+  "head": 1.12
+}

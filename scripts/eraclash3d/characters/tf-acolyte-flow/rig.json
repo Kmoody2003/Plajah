@@ -1,0 +1,21 @@
+{
+  "look": "era-tf-acolyte",
+  "kit": [
+    "obi",
+    "mala"
+  ],
+  "colors": {},
+  "arms": [
+    1.4,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "mallet",
+      "side": "Right",
+      "color": "#7a5a3a",
+      "name": "mallet"
+    }
+  ],
+  "head": 1.12
+}

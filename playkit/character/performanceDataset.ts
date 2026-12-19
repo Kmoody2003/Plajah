@@ -64,6 +64,8 @@ export interface CapturedPerformanceSample {
 }
 
 export interface CapturedPerformanceClip {
+  dialogue?: {text:string;cues:import('./dialogueAlignment').MouthCue[]};
+  speech?: import('./acousticTrack').SpeechTrack;
   id: string;
   sourceFile: string;
   title: string;

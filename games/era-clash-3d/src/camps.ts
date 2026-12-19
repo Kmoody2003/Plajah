@@ -13,7 +13,7 @@ import {
 } from 'three/tsl';
 import { collide } from './core/collision';
 import { Particles } from './core/vfx';
-import { sheetMaterial } from './core/materials';
+import { sheetMaterial, triplanarMaterial } from './core/materials';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -202,12 +202,13 @@ function tentMaterial(i: number) {
   return m;
 }
 const setGlow = (m: THREE.Material, g: number, b: number) => { (m.userData.glow as { value: number }).value = g; (m.userData.burn as { value: number }).value = b; };
-const WOOD = new THREE.MeshStandardNodeMaterial({ color: 0x4a3524, roughness: 0.85 });
+// real surfaces, not flat colour: weathered timber poles (CC0 Poly Haven, world-projected), mossy ring stones, Kenne's straw
+const WOOD = triplanarMaterial('weathered_brown_planks', { metresPerTile: 0.9, tint: 0x8a7a6a });
 const ROPE = sheetMaterial('hemp_rope', [6, 1]);
 const CRATE = sheetMaterial('crate_barrel_wood', [1, 1]);   // loot crates at prop scale (whole tile per face)
-const STONE = new THREE.MeshStandardNodeMaterial({ color: 0x5a5650, roughness: 1 });
+const STONE = triplanarMaterial('mossy_rock', { metresPerTile: 0.7 });
 const CHAR = new THREE.MeshStandardNodeMaterial({ color: 0x1a1512, roughness: 1, emissive: new THREE.Color(1, 0.3, 0.05), emissiveIntensity: 0.4 });
-const STRAW = new THREE.MeshStandardNodeMaterial({ color: 0xb49a62, roughness: 1 });
+const STRAW = sheetMaterial('straw_bundle', [1, 1]);
 const BANNER = new THREE.MeshStandardNodeMaterial({ color: 0x6a1a14, roughness: 0.9, side: THREE.DoubleSide });
 
 function roundTent(mat: THREE.Material) {

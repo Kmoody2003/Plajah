@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB } from './core/character';
+import { castUrl, borrowIdle, roleUrl, ROLE } from './core/castRig';
 import type { Naval } from './naval';
 
 export interface QuestCtx {
@@ -246,15 +247,15 @@ export class Quests {
 
     // the people the quests talk to
     void this.npc('/games/era-clash/3d/assets/characters/fisherman.glb', F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4, 0, Math.cos(F.bridgeYaw) * 4)), F.bridgeYaw + Math.PI, 1.62).then((n) => { this.family = n?.position.clone() ?? null; });
-    void this.npc('/games/era-clash/3d/assets/characters/peasant.glb', F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4.6 + 0.9, 0, Math.cos(F.bridgeYaw) * 4.6 + 0.4)), F.bridgeYaw + Math.PI * 0.8, 1.5);
-    void this.npc('/games/era-clash/3d/assets/characters/peasant.glb', F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4.4 - 0.8, 0, Math.cos(F.bridgeYaw) * 4.4 - 0.5)), F.bridgeYaw + Math.PI * 1.1, 1.1);
-    void this.npc('/games/era-clash/3d/assets/characters/monk.glb', K.abbot, -Math.PI / 2, 1.6);
+    void this.npc(roleUrl('labourer', '/games/era-clash/3d/assets/characters/peasant.glb'), F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4.6 + 0.9, 0, Math.cos(F.bridgeYaw) * 4.6 + 0.4)), F.bridgeYaw + Math.PI * 0.8, 1.5);
+    void this.npc(roleUrl('townswoman', '/games/era-clash/3d/assets/characters/peasant.glb'), F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4.4 - 0.8, 0, Math.cos(F.bridgeYaw) * 4.4 - 0.5)), F.bridgeYaw + Math.PI * 1.1, 1.1);
+    void this.npc(roleUrl('abbot', '/games/era-clash/3d/assets/characters/monk.glb'), K.abbot, -Math.PI / 2, 1.6);
     void this.npc('/games/era-clash/3d/assets/characters/samurai.glb', K.bellHouse.clone().add(new THREE.Vector3(0.9, 0, 1.2)), Math.PI, 1.66).then((n) => { this.sota = n; });
-    void this.npc('/games/era-clash/3d/assets/characters/carpenter.glb', S.magistrate.yard, S.magistrate.facing + Math.PI, 1.66);
-    void this.npc('/games/era-clash/3d/assets/characters/fisherman.glb', S.broker, 0, 1.6);
-    void this.npc('/games/era-clash/3d/assets/characters/peasant.glb', H.mother, Math.PI * 0.85, 1.52);
+    void this.npc(roleUrl('magistrate', '/games/era-clash/3d/assets/characters/carpenter.glb'), S.magistrate.yard, S.magistrate.facing + Math.PI, 1.66);
+    void this.npc(roleUrl('broker', '/games/era-clash/3d/assets/characters/fisherman.glb'), S.broker, 0, 1.6);
+    void this.npc(roleUrl('townswoman', '/games/era-clash/3d/assets/characters/peasant.glb'), H.mother, Math.PI * 0.85, 1.52);
     // the children (stand-ins: the peasant figure at a child's height, crouched in their hiding places)
-    H.hides.forEach((p, i) => { void this.npc('/games/era-clash/3d/assets/characters/peasant.glb', p, i * 2.1, 1.08).then((n) => { this.kids[i] = n; }); });
+    H.hides.forEach((p, i) => { void this.npc(roleUrl('child', '/games/era-clash/3d/assets/characters/peasant.glb'), p, i * 2.1, 1.08).then((n) => { this.kids[i] = n; }); });
     this.strongboxProp(S.strongbox);
     this.list[0].state = 'active';
     this.list[0].def.steps[0].enter?.(this.list[0]);
@@ -284,11 +285,12 @@ export class Quests {
   private sota: THREE.Object3D | null = null;
   private async npc(url: string, at: THREE.Vector3, yaw: number, height: number): Promise<THREE.Object3D | null> {
     try {
-      const f = await loadGLB(url); const node = cloneSkinned(f.scene);
+      const f = await loadGLB(castUrl(url)); const node = cloneSkinned(f.scene);
       const box = new THREE.Box3().setFromObject(f.scene); node.scale.setScalar(height / Math.max(0.3, box.max.y - box.min.y));
       node.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
       node.position.copy(at); node.rotation.y = yaw; this.c.scene.add(node);
-      const mixer = new THREE.AnimationMixer(node); const idle = f.animations.find((a) => a.name === 'idle'); if (idle) mixer.clipAction(idle).play();
+      const mixer = new THREE.AnimationMixer(node); const lender = Object.values(ROLE).find((r) => url.endsWith(`/${r.rig}.glb`))?.from;
+      const idle = f.animations.find((a) => a.name === 'idle') ?? (castUrl(url) !== url ? await borrowIdle(node, url) : lender ? await borrowIdle(node, `/games/era-clash/3d/assets/characters/${lender}.glb`) : undefined); if (idle) mixer.clipAction(idle).play();
       this.npcMixers.push(mixer);
       return node;
     } catch (e) { console.warn('[eraclash3d] quest npc', e); return null; }

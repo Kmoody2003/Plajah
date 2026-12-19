@@ -9,6 +9,7 @@
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB } from './core/character';
+import { CAST_RIG, CROWD, loadCast } from './core/castRig';
 import { rng } from './core/kit';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
@@ -30,8 +31,9 @@ function crowdLod(g: THREE.BufferGeometry, keep = 0.25) {
   return out;
 }
 
-const MODELS = ['fisherman', 'carpenter', 'peasant'].map((id) => `/games/era-clash/3d/assets/characters/${id}.glb`);
-const HEIGHT = [1.62, 1.68, 1.56];
+// the rig cast (default; ?cast=old for the old three): the six Flow townsfolk and the fisherman on the avatar rig (core/castRig.ts)
+const MODELS = CAST_RIG ? CROWD.map((c) => c.url) : ['fisherman', 'carpenter', 'peasant'].map((id) => `/games/era-clash/3d/assets/characters/${id}.glb`);
+const HEIGHT = CAST_RIG ? CROWD.map((c) => c.h) : [1.62, 1.68, 1.56];
 const TINTS = [0xffffff, 0xdfe4f4, 0xf6e4cc, 0xe8e8e0];
 
 type Role = 'street' | 'ring' | 'browse' | 'quay';
@@ -89,7 +91,7 @@ export class Townsfolk {
 
   /** Swap in the painted, rigged figures (each folk keeps its place and role). */
   async dress() {
-    const files = await Promise.all(MODELS.map((u) => loadGLB(u).catch(() => null)));
+    const files = await Promise.all(MODELS.map((u, i) => (CAST_RIG ? loadCast(u, CROWD[i].from) : loadGLB(u)).catch(() => null)));
     await MeshoptSimplifier.ready.catch(() => {});
     const tinted = new Map<string, THREE.Material>();
     this.list.forEach((f, i) => {

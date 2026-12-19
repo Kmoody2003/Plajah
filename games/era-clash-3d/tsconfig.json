@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
-    "skipLibCheck": true, "noEmit": true, "lib": ["ES2022", "DOM"], "types": ["@webgpu/types"]
+    "skipLibCheck": true, "noEmit": true, "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["@webgpu/types", "node"]
   },
   "include": ["src/**/*.ts"]
 }

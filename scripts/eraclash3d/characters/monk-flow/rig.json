@@ -1,0 +1,26 @@
+{
+  "look": "era-monk",
+  "kit": [
+    "sengyi",
+    "kasaya",
+    "mala"
+  ],
+  "colors": {
+    "sengyi": "#6b4a2e",
+    "kasaya": "#8a3a22"
+  },
+  "arms": [
+    1.0,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "staff",
+      "side": "Right",
+      "length": 1.45,
+      "color": "#6a4a2c",
+      "name": "staff"
+    }
+  ],
+  "head": 1.12
+}

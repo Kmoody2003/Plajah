@@ -1,8 +1,8 @@
 // Shared Play surface for the orchestral instrument suite — ARCO (strings), CORNU (brass),
 // and AULOS (woodwinds). Modeled on VelaPanel.tsx + Knob.
 
-import React, { useCallback, useState } from 'react';
-import { Piano, X } from 'lucide-react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Box, Piano, X } from 'lucide-react';
 import type { ArrangeTrack, GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { syncPadWithTrack } from '../../../../services/melos/beats/instrumentFactory';
@@ -43,6 +43,8 @@ import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
 import { InstrumentBandSeat } from './InstrumentBandSeat';
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
+import { Instrument3DViewport } from './3d/Instrument3DViewport';
+import { buildOrchestraCadModel } from '../../../../services/melos/instruments/cad3d/orchestraCadModel';
 
 interface Props {
   doc: GrooveDoc;
@@ -126,11 +128,18 @@ const ORCH_SEAT: Record<'arco' | 'cornu' | 'aulos', { player: string; lore: stri
 
 export const OrchestraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded }) => {
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [show3D, setShow3D] = useState(true);
+  const [strikeNonce, setStrikeNonce] = useState(0);
 
   const family = resolveFamily(track.instrument?.type as string | undefined);
   const identity = FAMILY_IDENTITY[family];
   const bank = presetsForOrchestra(family);
   const patch: OrchestraPatch | null = deserializeOrchestraPatch(family, track.instrument?.patch);
+
+  const cadBuild = useMemo(
+    () => (patch ? buildOrchestraCadModel(family, patch.instrument, patch.params) : null),
+    [family, patch?.instrument, patch?.params?.[AR.MUTE], patch?.params?.[CN.MUTE], patch?.params?.[AR.BOW_POS], patch?.params?.[AR.STRING_SET]],
+  );
 
   const pushPatch = useCallback(
     (p: OrchestraPatch) => {
@@ -249,6 +258,20 @@ export const OrchestraPanel: React.FC<Props> = ({ track, onMutate, onClose, embe
         </button>
         <span className="text-[10px] text-white/35 hidden sm:inline">{identity.subtitle}</span>
         <span className="flex-1" />
+        <button
+          type="button"
+          onClick={() => setShow3D((v) => !v)}
+          className="h-7 px-2.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition"
+          style={
+            show3D
+              ? { borderColor: identity.accent, background: `${identity.accent}22`, color: '#fff' }
+              : { borderColor: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.55)' }
+          }
+          title="Toggle live 3D CAD model"
+        >
+          <Box size={12} />
+          3D
+        </button>
         {!embedded && (
           <button
             onClick={onClose}
@@ -261,6 +284,26 @@ export const OrchestraPanel: React.FC<Props> = ({ track, onMutate, onClose, embe
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-4 [&>*]:shrink-0">
+        {show3D && cadBuild && (
+          <div className="rounded-xl overflow-hidden border border-white/10 bg-[#0b0b0f]">
+            <Instrument3DViewport
+              model={cadBuild.model}
+              spec={cadBuild.spec}
+              trackId={track.id}
+              strikeNonce={strikeNonce}
+              sustained
+              height={210}
+              subtitle={cadBuild.spec.subtitle}
+              kinematicsMeta={{
+                archetype: cadBuild.archetype,
+                excitePos: cadBuild.excitePos,
+                isFlute: cadBuild.isFlute,
+                isSax: cadBuild.isSax,
+              }}
+              onTrigger={() => setStrikeNonce((n) => n + 1)}
+            />
+          </div>
+        )}
         {/* Preset pill strip */}
         <div
           className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-white/8"

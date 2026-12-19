@@ -1,0 +1,22 @@
+{
+  "look": "era-tf-woman",
+  "kit": [
+    "obi",
+    "headcloth"
+  ],
+  "colors": {},
+  "arms": [
+    1.0,
+    0.12
+  ],
+  "props": [
+    {
+      "type": "basket",
+      "side": "Left",
+      "color": "#a8844e",
+      "name": "basket",
+      "out": -0.07
+    }
+  ],
+  "head": 1.12
+}

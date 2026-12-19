@@ -94,8 +94,10 @@ export function buildShoes(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec)
         const y = collarY - 0.03 + (shaftY - collarY + 0.03) * (k / S);
         const tL = (y - ankle.y) / (map.joints[`${side}LowerLeg`].y - ankle.y);
         const c = ankle.clone().lerp(map.joints[`${side}LowerLeg`], Math.max(0, tL));
+        // (only the ankle's own ring of skin: at the collar the foot's top runs out to the toes, and measuring it made
+        //  the lowest shaft ring a 36 cm ellipse, a spike behind the heel — Sayo's tabi in profile)
         let rx = 0.045, rz = 0.05;
-        { let mx = 0, mz = 0, n = 0; for (let i = 0; i < map.count; i++) if ((map.region[i] === REGION.shin || map.region[i] === REGION.foot) && Math.sign(map.pos[i * 3]) === sx && Math.abs(map.pos[i * 3 + 1] - y) < 0.012) { mx = Math.max(mx, Math.abs(map.pos[i * 3] - c.x)); mz = Math.max(mz, Math.abs(map.pos[i * 3 + 2] - c.z)); n++; } if (n) { rx = mx; rz = mz; } }
+        { let mx = 0, mz = 0, n = 0; for (let i = 0; i < map.count; i++) if ((map.region[i] === REGION.shin || map.region[i] === REGION.foot) && Math.sign(map.pos[i * 3]) === sx && Math.abs(map.pos[i * 3 + 1] - y) < 0.012 && Math.abs(map.pos[i * 3 + 2] - c.z) < 0.075) { mx = Math.max(mx, Math.abs(map.pos[i * 3] - c.x)); mz = Math.max(mz, Math.abs(map.pos[i * 3 + 2] - c.z)); n++; } if (n) { rx = mx; rz = mz; } }
         const ring: number[] = [];
         for (let q = 0; q < M; q++) {
           const a = (q / M) * Math.PI * 2;

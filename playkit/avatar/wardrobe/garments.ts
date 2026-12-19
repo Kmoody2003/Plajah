@@ -39,6 +39,8 @@ export interface GarmentTemplate {
   /** extra geometry */
   skirt?: { length: number; flare: number; /** torsoH of the band it hangs from (default the cut's top) */ at?: number; /** down to the ankle bone (length ignored) */ toAnkle?: boolean; /** how far above the ankle the hem stops (m, default 0.015) */ hem?: number; /** ease around the legs (m, default 0.012) */ ease?: number };
   /** kimono sleeves (tamoto): the underside of the sleeve hangs this far below the arm, metres, a bag from shoulder to cuff */
+  /** torsoH band an obi or belt ties flat: the drape and hang are undone there, easing back over 0.06 either side */
+  cinch?: [number, number];
   tamoto?: { depth: number };
   collar?: 'shirt' | 'polo' | 'hood' | 'turtle' | 'blazer' | 'eri';
   /** the eri's width, metres (kimono collar band; default 0.04) */
@@ -98,9 +100,11 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   coverall: { id: 'coverall', slot: 'full', offset: 0.011, cut: { torso: [-1, 1.0], arms: 0.97, legs: [0, 1.0] }, collar: 'shirt' },
   // Sengoku Japan (Era Clash): the white under-kimono whose collar shows in the kosode's V, and the ankle-length kosode
   // with its hanging tamoto sleeves; the obi is an accessory (accessories.ts 'obi'), tabi + zori one feet garment
-  juban: { id: 'juban', slot: 'top', offset: 0.004, cut: { torso: [0.42, 1.0], arms: 0.9, neckline: { kind: 'v', depth: 0.3 } }, collar: 'eri', eriWidth: 0.02 },
+  juban: { id: 'juban', slot: 'top', offset: 0.004, cut: { torso: [0.42, 1.0], arms: 0.9, neckline: { kind: 'v', depth: 0.3 } }, collar: 'eri', eriWidth: 0.02,
+    // cinched with the kosode over it: draped alone it stood out past the cinched kosode above the obi and showed white
+    cinch: [0.44, 0.66] },
   kosode: { id: 'kosode', slot: 'outer', offset: 0.011, cut: { torso: [0.38, 1.0], arms: 0.93, neckline: { kind: 'v', depth: 0.36 } },
-    skirt: { length: 0.8, flare: 0, at: 0.75, toAnkle: true, hem: 0.045, ease: 0.004 }, tamoto: { depth: 0.2 }, collar: 'eri', eriWidth: 0.042 },
+    skirt: { length: 0.8, flare: 0, at: 0.75, toAnkle: true, hem: 0.045, ease: 0.004 }, cinch: [0.44, 0.66], tamoto: { depth: 0.17 }, collar: 'eri', eriWidth: 0.042 },
   // feet / hands
   sneaker: { id: 'sneaker', slot: 'feet', offset: 0.009, cut: { feet: true }, sole: 0.022, soleColor: '#f1f0ec' },
   hightop: { id: 'hightop', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.9 }, sole: 0.022, soleColor: '#f1f0ec' },
@@ -109,7 +113,7 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   loafer: { id: 'loafer', slot: 'feet', offset: 0.007, cut: { feet: true }, sole: 0.014, soleColor: '#2a1c14' },
   heel: { id: 'heel', slot: 'feet', offset: 0.006, cut: { feet: true }, sole: 0.012, soleColor: '#141414' },
   sandal: { id: 'sandal', slot: 'feet', offset: 0.004, cut: { feet: true }, sole: 0.02, soleColor: '#5a4632' },
-  tabi: { id: 'tabi', slot: 'feet', offset: 0.0045, cut: { feet: true, shaft: 0.9 }, sole: 0.02, soleColor: '#c4ad80' },
+  tabi: { id: 'tabi', slot: 'feet', offset: 0.0045, cut: { feet: true, shaft: 0.9 }, sole: 0.014, soleColor: '#c4ad80' },
   raceBoot: { id: 'raceBoot', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.86 }, sole: 0.012, soleColor: '#1a1a1a' },
   gloves: { id: 'gloves', slot: 'hands', offset: 0.004, cut: { hands: true } },
 };
@@ -217,7 +221,22 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
   }
   if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
-  else { drape(pos, tris, n, keep, map, P, N, t); hang(pos, tris, n, keep, map, P, t); if (t.tamoto) tamoto(pos, n, keep, map, P, t.tamoto.depth); }
+  else {
+    const flat = t.cinch ? pos.slice() : null;
+    drape(pos, tris, n, keep, map, P, N, t); hang(pos, tris, n, keep, map, P, t);
+    if (flat && t.cinch) {
+      const [lo, hi] = t.cinch;
+      for (let j = 0; j < n; j++) {
+        const v = keep[j], rg = map.region[v];
+        if (rg !== REGION.torso && rg !== REGION.pelvis) continue;
+        const h = map.torsoH[v], d = h < lo ? lo - h : h > hi ? h - hi : 0;
+        const w = d >= 0.06 ? 0 : 1 - (d / 0.06) * (d / 0.06) * (3 - 2 * d / 0.06);
+        if (w <= 0) continue;
+        for (let k = 0; k < 3; k++) pos[j * 3 + k] += (flat[j * 3 + k] - pos[j * 3 + k]) * w;
+      }
+    }
+    if (t.tamoto) tamoto(pos, n, keep, map, P, t.tamoto.depth);
+  }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   if (t.sole) {
@@ -552,7 +571,7 @@ function hang(pos: Float32Array, tris: number[], n: number, keep: number[], map:
  * keep their skin weights, so the sleeve still bends at the elbow and swings with the arm.
  */
 /** how far below level the arms are in the sheets' A-pose (radians); the poser's relaxArms(TAMOTO_APOSE) */
-export const TAMOTO_APOSE = 1.15;
+export const TAMOTO_APOSE = 1.13;
 function tamoto(pos: Float32Array, n: number, keep: number[], map: BodyMap, P: THREE.BufferAttribute, depth: number): void {
   const axis = (sign: number) => {
     const a = new THREE.Vector3(), b = new THREE.Vector3(); let ka = 0, kb = 0;
@@ -582,7 +601,9 @@ function tamoto(pos: Float32Array, n: number, keep: number[], map: BodyMap, P: T
     // straight down in the A-pose the sheets are drawn in (arms TAMOTO_APOSE below level): in the bind (T-) pose
     // that is partly along the arm and partly below it; the arm's own turn carries it to world down
     const bindDrop = Math.asin(Math.max(-1, Math.min(1, -dir.y)));
-    const turn = TAMOTO_APOSE - bindDrop;
+    // (0.2 rad short of the A-pose: hung for the full 1.13 the bag tipped outward on Sayo, blue past the art's sleeve hems
+    //  front and back and red inside them — the arms as worn sit less steep than the sheet's A-pose)
+    const turn = TAMOTO_APOSE - 0.2 - bindDrop;
     const along2 = Math.sin(turn), across = Math.cos(turn);
     pos[j * 3] += (dir.x * along2 + dn.x * across) * d;
     pos[j * 3 + 1] += (dir.y * along2 + dn.y * across) * d;
@@ -704,9 +725,13 @@ function buildSkirt(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE
   // (hips, seat, thighs), front and back measured apart, so nothing pokes through and the hem doesn't bell out
   const col = t.skirt!.toAnkle ? (() => {
     const out: Array<{ x: number; f: number; b: number }> = [];
-    let mx = rx, mf = hips.z + rz, mb = hips.z - rz;
-    // a robe hangs straight down from the bust: its front starts there, not at the waist it is tied at
-    for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.torso && map.torsoH[i] > waistH * 0.6 && map.torsoH[i] < waistH + 0.1) mf = Math.max(mf, map.pos[i * 3 + 2] + (t.skirt!.ease ?? 0.012) + 0.006);
+    // centred on the body, not the hips joint (which sits behind the trunk's middle: the robe hung 3 cm too far back)
+    let zf0 = -Infinity, zb0 = Infinity;
+    for (let i = 0; i < map.count; i++) if ((map.region[i] === REGION.pelvis || map.region[i] === REGION.torso) && Math.abs(map.torsoH[i] - waistH * 0.6) < 0.04) { zf0 = Math.max(zf0, map.pos[i * 3 + 2]); zb0 = Math.min(zb0, map.pos[i * 3 + 2]); }
+    const zc0 = Number.isFinite(zf0) ? (zf0 + zb0) / 2 : hips.z;
+    let mx = rx, mf = zc0 + rz, mb = zc0 - rz;   // the robe is deeper than the body (the art's falls straight from the obi's depth)
+    // a robe falls straight from its sash: its front starts at the sash band (cinch), not the narrower waist below
+    for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.torso && map.torsoH[i] > waistH * 0.6 && map.torsoH[i] < waistH * 0.88) mf = Math.max(mf, map.pos[i * 3 + 2] + (t.skirt!.ease ?? 0.012) + 0.006);
     for (let r = 0; r <= rows; r++) {
       const y = wy - (r / rows) * L;
       for (let i = 0; i < map.count; i++) {

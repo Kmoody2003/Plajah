@@ -14,6 +14,7 @@ import { Floater, type Surface } from './core/buoyancy';
 import type { Wake } from './core/wake';
 import { hullGeometry, deckGeometry, hullStation, type HullSpec } from './ships';
 import { sheetMaterial } from './core/materials';
+import { flowModel } from './flowAssets';
 
 export type BoatKind = 'raft' | 'tenma';
 interface Dims { len: number; beam: number; deck: number; fast: number; slow: number; turn: number; reach: number }
@@ -112,6 +113,14 @@ export class Rafts {
     ro.add(loom, blade, lash); ro.rotation.x = -0.42;   // the loom rises inboard, the blade dips astern into the water
     for (const m of [hull, floor, fit, loom, blade]) { m.castShadow = true; m.receiveShadow = true; }
     group.add(hull, floor, fit, ro);
+    // Kenne's Flow tenma (flowAssets.ts, lofted on TENMA): replaces the code hull when it loads; its ro rides the
+    // game's ro group (same pin, same rake), so the sculling animation drives it
+    void flowModel('tenma').then((m) => {
+      const fro = m.getObjectByName('ro');
+      if (fro) { fro.removeFromParent(); fro.position.set(0, 0, 0); fro.rotation.set(0, 0, 0); for (const c of [loom, blade, lash]) c.visible = false; ro.add(fro); }
+      for (const c of [hull, floor, fit]) c.visible = false;
+      group.add(m);
+    }, (e) => console.warn('[eraclash3d] tenma kept its code hull', e));
     return ro;
   }
 

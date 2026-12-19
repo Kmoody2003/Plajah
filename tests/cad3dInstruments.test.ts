@@ -2,10 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLyraCadModel,
+  buildOrchestraCadModel,
   buildSomaCadModel,
   buildTonosCadModel,
   resolveTonosCadFamily,
 } from '../services/melos/instruments/cad3d';
+import {
+  AR,
+  ARCO_INSTRUMENTS,
+  AULOS_INSTRUMENTS,
+  CN,
+  CORNU_INSTRUMENTS,
+} from '../services/melos/instruments/orchestra/params';
 import { TONOS_INSTRUMENTS } from '../services/melos/instruments/tonos/catalog';
 import { SOMA_PRESETS, expandSomaMacros } from '../services/melos/instruments/soma/presets';
 import { DRUMS, SOMA_PRESET_DRUM } from '../services/melos/instruments/soma/drumKnowledge';
@@ -90,6 +98,33 @@ test('CAD 3D LYRA: builds all 11 physical instrument models and differentiates g
   const mutedTpt = buildLyraCadModel('trumpet', 2);
   assert.ok(!openTpt.model.meshes.some((m) => m.id === 'mute'));
   assert.ok(mutedTpt.model.meshes.some((m) => m.id === 'mute'));
+});
+
+test('CAD 3D ORCHESTRA: builds valid manifold geometry and live motion targets for all 29 ARCO/CORNU/AULOS models + mutes', () => {
+  for (let i = 0; i < ARCO_INSTRUMENTS.length; i++) {
+    const built = buildOrchestraCadModel('arco', i);
+    assertValidCadModel(built.model, `ARCO[${i}]:${ARCO_INSTRUMENTS[i]}`);
+    assert.ok(built.model.meshes.some((m) => m.id === 'bow'), `${ARCO_INSTRUMENTS[i]} needs bow`);
+    assert.ok(built.model.meshes.some((m) => m.id === 'string_0'), `${ARCO_INSTRUMENTS[i]} needs string_0`);
+    const muted = buildOrchestraCadModel('arco', i, { [AR.MUTE]: 0.8 });
+    assert.ok(muted.model.meshes.some((m) => m.id === 'mute'), `${ARCO_INSTRUMENTS[i]} muted needs mute mesh`);
+  }
+  for (let i = 0; i < CORNU_INSTRUMENTS.length; i++) {
+    const built = buildOrchestraCadModel('cornu', i);
+    assertValidCadModel(built.model, `CORNU[${i}]:${CORNU_INSTRUMENTS[i]}`);
+    const hasActuator = built.model.meshes.some((m) => m.id === 'valve_0' || m.id === 'slide');
+    assert.ok(hasActuator, `${CORNU_INSTRUMENTS[i]} needs valve_0 or slide`);
+  }
+  for (let m = 1; m <= 5; m++) {
+    const mutedTpt = buildOrchestraCadModel('cornu', 0, { [CN.MUTE]: m });
+    assertValidCadModel(mutedTpt.model, `CORNU:trumpet:mute_${m}`);
+    assert.ok(mutedTpt.model.meshes.some((mesh) => mesh.id === 'mute'), `Mute ${m} must emit mute mesh`);
+  }
+  for (let i = 0; i < AULOS_INSTRUMENTS.length; i++) {
+    const built = buildOrchestraCadModel('aulos', i);
+    assertValidCadModel(built.model, `AULOS[${i}]:${AULOS_INSTRUMENTS[i]}`);
+    assert.ok(built.model.meshes.some((m) => m.id === 'key_0'), `${AULOS_INSTRUMENTS[i]} needs key_0`);
+  }
 });
 
 test('deepUtil: scratch pooling, LRU cap, dual-real FFT packing, tail trimming, and duration buckets', () => {

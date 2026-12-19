@@ -22,4 +22,18 @@ export const LOOK_TURNTABLES: Record<string, string> = {
   suit: '5923050e', counsel: '026f3445',
   rhea: 'rheatt01',
   sayo: 'sayott01',                                       // Era Clash: from her Flow sheet by sheetTurntable.py (HEAD_CLIPS=D:/plajah-tmp/sayo-rig/clips)                                       // no clip: made from her turnaround sheet + portrait by scripts/avatar/sheetTurntable.py (run with HEAD_CLIPS at its folder)
+  // Era Clash cast: head clips from each Flow sheet (D:/plajah-tmp/ec-cast/headsheet.py → sheetTurntable.py; HEAD_CLIPS=D:/plajah-tmp/ec-cast/clips)
+  'era-knight': 'eraknt01',
+  'era-monk': 'eramnk01',
+  'era-daimyo': 'eradmy01',
+  'era-fisherman': 'erafsh01',
+  'era-magistrate': 'eramag01',
+  'era-chieftain': 'erachf01',
+  'era-raider': 'erarad01',
+  'era-tf-woman': 'eratfw01',
+  'era-tf-carpenter': 'eratfc01',
+  'era-tf-boy': 'eratfb01',
+  'era-tf-acolyte': 'eratfa01',
+  'era-tf-labourer': 'eratfl01',
+  'era-tf-ashigaru': 'eratfs01',
 };

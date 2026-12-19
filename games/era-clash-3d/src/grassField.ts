@@ -20,9 +20,9 @@ const FAR_CELLS = 3;
 const nearFade = (d: N) => fadeOut(d, 13, 19);
 const farFade = (d: N) => fadeIn(d, 13, 19).mul(fadeOut(d, 48, 58));
 
-function bladeGeometry() {
+function bladeGeometry(segs = 4) {
   // a blade: 4 segments narrowing to a point, slightly curved forward; base at y = 0, height 1
-  const segs = 4, w = 0.05;
+  const w = segs === 2 ? .063 : .05;
   const pos: number[] = [], uvs: number[] = [], idx: number[] = [];
   for (let i = 0; i <= segs; i++) {
     const t = i / segs, hw = w * (1 - t) * (1 - t * 0.15), z = t * t * 0.18;
@@ -45,7 +45,7 @@ export interface GrassField { group: THREE.Group; update(camera: THREE.Vector3):
 
 export function buildGrassField(heightAt: (x: number, z: number) => number, grassAt: (x: number, z: number) => number, perTile = 1600): GrassField {
   const group = new THREE.Group(); group.name = 'grassField';
-  const geo = bladeGeometry();
+  const geo = bladeGeometry(perTile <= 1400 ? 2 : 4);
   const mat = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
   const phase: N = attribute('aPhase', 'float');
   const tint: N = attribute('aTint', 'float');
@@ -119,9 +119,26 @@ export function buildGrassField(heightAt: (x: number, z: number) => number, gras
   let ccx = 1e9, ccz = 1e9, first = true;
   // tiles waiting to be refilled: one per frame (refilling five at once was a 20 ms hitch at every tile edge)
   const queue: Tile[] = [];
-  return {
+  // the field also follows whatever camera renders (the opening's shots: the game loop's world.update doesn't run while
+  // the film plays, so the blades stayed where the world was built and the meadow read as a flat texture). A one-
+  // triangle sentinel, never culled, notes the camera; the refill runs after the frame (no scene changes mid-render).
+  const sentinelGeo = new THREE.BufferGeometry(); sentinelGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, -600, 0, 0, -600, 0, 0, -600, 0], 3));
+  const sentinel = new THREE.Mesh(sentinelGeo, new THREE.MeshBasicNodeMaterial({ colorWrite: false, depthWrite: false }));
+  sentinel.frustumCulled = false; sentinel.name = 'grassField-follow'; group.add(sentinel);
+  // Once it is driving, the caller's update() is ignored: while the film plays, the game loop's camera sits elsewhere,
+  // and two positions alternating every frame emptied every tile (each move recycles the whole ring).
+  const seen = new THREE.Vector3(); let queued = false, driven = false;
+  sentinel.onBeforeRender = (_r, _s, cam) => {
+    if (!(cam as THREE.PerspectiveCamera).isPerspectiveCamera || queued) return;
+    seen.setFromMatrixPosition(cam.matrixWorld); queued = true; driven = true;
+    setTimeout(() => { queued = false; step(seen); }, 0);
+  };
+  const api: GrassField = {
     group, get blades() { return tiles.reduce((a, t) => a + t.mesh.count, 0); },
-    update(cam) {
+    update(cam) { if (!driven) step(cam); },
+  };
+  const step = (cam: THREE.Vector3) => {
+    {
       far.update(cam);
       const qt = queue.shift(); if (qt) fill(qt);
       const cx = Math.floor(cam.x / TILE), cz = Math.floor(cam.z / TILE);
@@ -142,8 +159,9 @@ export function buildGrassField(heightAt: (x: number, z: number) => number, gras
       // the tile underfoot first
       queue.sort((a, b) => Math.hypot(a.cx - cx, a.cz - cz) - Math.hypot(b.cx - cx, b.cz - cz));
       first = false;
-    },
+    }
   };
+  return api;
 }
 
 /** A painted tuft: blades fanning up from a dark base to sunlit tips, the colours of the near blades. */

@@ -1,0 +1,57 @@
+{
+  "id": "chieftain-flow",
+  "name": "Norse chieftain (Flow)",
+  "note": "Norse chieftain (Flow) scored against Kenne's Flow turnaround, keyed by D:/plajah-tmp/ec-cast/prep.py. Scores catalog look 'era-chieftain'.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/chieftain-flow-ref/front.png",
+    "turnaround": "D:/Plajah Runtime/forge/chieftain-flow-ref/sheet.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.9,
+    "build": 1.08,
+    "musculature": 0.7,
+    "weight": 0.2,
+    "age": 35,
+    "sex": 0
+  },
+  "head": {
+    "forward": 0,
+    "up": 0,
+    "scale": 1.0,
+    "width": 1.0,
+    "neck": 1.0
+  },
+  "kit": {
+    "pieces": [
+      "brigandine",
+      "mailShirt",
+      "belt",
+      "bracers",
+      "pauldrons",
+      "furMantle",
+      "quiltedSkirt"
+    ]
+  },
+  "hold": {
+    "Right": "Right:relaxed",
+    "Left": "Left:relaxed"
+  },
+  "out": {
+    "character": "D:/plajah-tmp/ec-cast/chieftain/chieftain-rig.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/chieftain-flow/kit"
+  },
+  "gates": {
+    "overall": 0.98,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "context": {
+    "archetype": "warrior",
+    "tradition": "norse"
+  }
+}

@@ -10,7 +10,8 @@ const PH = '/games/ravencrest/assets/polyhaven/textures';
 // Texture tier: '1k' for browsers / integrated GPUs (¼ the memory + bandwidth), '2k' for the
 // desktop app on a discrete GPU. Set once by main.ts before any material is built.
 let TIER: '1k' | '2k' = '1k';
-export function setTextureTier(t: '1k' | '2k') { TIER = t; }
+let maxAnisotropy = 8;
+export function setTextureTier(t: '1k' | '2k', anisotropy = 8) { TIER = t; maxAnisotropy = anisotropy; }
 export const textureTier = () => TIER;
 const sfx = () => (TIER === '1k' ? '_1k' : '');
 const loader = new THREE.TextureLoader();
@@ -28,7 +29,7 @@ function tex(path: string, srgb: boolean): THREE.Texture {
     t = t0;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.anisotropy = 8;
+    t.anisotropy = maxAnisotropy;
     cache.set(key, t);
   }
   return t;
@@ -51,7 +52,7 @@ export async function preloadKtxSurfaces(ktx: KTX2Loader, onlyIds?: string[]): P
       jobs.push(ktx.loadAsync(jpg.replace(/\.jpg$/, '.ktx2')).then((t) => {
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        t.anisotropy = 8;
+        t.anisotropy = maxAnisotropy;
         cache.set(`${jpg}|${srgb}`, t as unknown as THREE.Texture);
         return 1;
       }, () => 0));
@@ -99,7 +100,7 @@ export function setReflect(mat: THREE.NodeMaterial, reflectivity: THREE.Node | n
   reflectMats.push({ mat, node });
 }
 
-export interface StoneOpts { metresPerTile?: number; tint?: THREE.ColorRepresentation; roughnessScale?: number; wetBase?: number; bump?: number; desat?: number }
+export interface StoneOpts { /** cavity darkening from the set's height, 0…1 (default 1) */ cavity?: number; metresPerTile?: number; tint?: THREE.ColorRepresentation; roughnessScale?: number; wetBase?: number; bump?: number; desat?: number }
 
 /**
  * Bump from an already-evaluated height using screen-space derivatives (Mikkelsen).
@@ -119,6 +120,97 @@ const bumpFromHeight: N = Fn(([h, scale]: N) => {
   const vGrad: N = fDet.sign().mul(dHdxy.x.mul(R1).add(dHdxy.y.mul(R2)));
   return fDet.abs().mul(normalView).sub(vGrad).normalize();
 });
+
+// ── Photoreal surface detail (2026-12-18, world pass against Kenne's Flow refs) ─────────────────────────────────────
+// Three things every world surface gets: (1) cavity: the set's own height darkens its joints, mortar and grain
+// (free: the packed map is already fetched); and on the detail tier (high/ultra on a desktop-class GPU) (2) anti-tiling:
+// a world-space fractal varies colour, value and roughness over metres, so a wall or a street stops reading as one tile
+// repeated; (3) parallax: the height map marched in 6 layers + a linear refinement along the view ray in the surface's
+// own frame (built from screen derivatives, so procedural boxes without tangents work), so ishigaki, cobbles, boarding
+// and roof tiles stand out of the surface instead of being painted on it.
+let surfaceDetail: boolean | null = null;
+/** campaign.ts: detail tier on (high/ultra desktop) or off (low/medium, phones). Default: on with the 2k textures. */
+export function setSurfaceDetail(on: boolean) { surfaceDetail = on; }
+export const detailOn = () => surfaceDetail ?? TIER === '2k';
+
+/** The surface frame (tangent along +u, bitangent along +v, normal) from screen derivatives, in view space. */
+function derivFrame(u: N) {
+  const n: N = (normalView as N).normalize();
+  const p: N = positionView;
+  const dp1: N = dFdx(p), dp2: N = dFdy(p), du1: N = dFdx(u), du2: N = dFdy(u);
+  const dp2perp: N = dp2.cross(n), dp1perp: N = n.cross(dp1);
+  const T: N = dp2perp.mul(du1.x).add(dp1perp.mul(du2.x));
+  const B: N = dp2perp.mul(du1.y).add(dp1perp.mul(du2.y));
+  const inv: N = (T.dot(T) as N).max(B.dot(B)).max(1e-12).inverseSqrt();
+  return { T: T.mul(inv) as N, B: B.mul(inv) as N, n, gx: du1, gy: du2 };
+}
+/** How near parallax runs (m): past it the relief is below a pixel and the 5 extra fetches are skipped. */
+const PARALLAX_NEAR = 30;
+/**
+ * Parallax-occlusion UVs: `height(uv, gx, gy)` 0 (deep) … 1 (proud), sampled with explicit gradients; `depth` how far
+ * the deepest point sinks, in UV units. The derivatives are taken first, in uniform control flow, then the march runs
+ * only inside PARALLAX_NEAR (a branch: explicit-gradient samples are legal there). 4 layers + a linear refinement.
+ */
+function parallaxUv(u: N, height: (uv: N, gx: N, gy: N) => N, depth: number, layers = 4): N {
+  const { T, B, n, gx, gy } = derivFrame(u);
+  const v: N = (positionView as N).negate().normalize();
+  const vz: N = v.dot(n).max(0.3);   // grazing views capped: no smearing at the horizon
+  const dir: N = vec2((v as N).dot(T), (v as N).dot(B)).div(vz).mul(depth).mul(faceDirection as N);
+  const near: N = (positionView as N).z.negate().lessThan(PARALLAX_NEAR);
+  return Fn(() => {
+    const res: N = (u as N).toVar();
+    If(near, () => {
+      let found: N = float(0), out: N = u, prevUv: N = u, prevDiff: N = height(u, gx, gy).sub(1);
+      for (let i = 1; i <= layers; i++) {
+        const d = i / layers;
+        const ui: N = u.sub(dir.mul(d));
+        const diff: N = float(d).sub(float(1).sub(height(ui, gx, gy)));   // ≥ 0 once the ray is below the surface
+        const hit: N = smoothstep(-0.0001, 0.0001, diff).mul(float(1).sub(found));
+        const t: N = prevDiff.negate().div(diff.sub(prevDiff).max(1e-4)).clamp(0, 1);
+        out = mix(out, mix(prevUv, ui, t), hit);
+        found = found.add(hit);
+        prevUv = ui; prevDiff = diff;
+      }
+      res.assign(mix(u.sub(dir), out, found.clamp(0, 1)));   // never hit: the deepest layer
+    });
+    return res;
+  })();
+}
+/** A small tileable value-noise texture (3 octaves baked): the anti-tiling variation is one fetch, not ALU noise. */
+let _macroTex: THREE.DataTexture | null = null;
+function macroTex() {
+  if (_macroTex) return _macroTex;
+  const S = 128, d = new Uint8Array(S * S * 4);
+  const lat = (n: number, seed: number) => { const g = new Float32Array(n * n); let x = seed; for (let i = 0; i < g.length; i++) { x = (x * 1664525 + 1013904223) >>> 0; g[i] = x / 4294967296; } return g; };
+  const oct = [[8, 0.55, 11], [16, 0.3, 23], [32, 0.15, 37]] as const;
+  const grids = oct.map(([n, , sd]) => lat(n, sd));
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let v = 0;
+    oct.forEach(([n, w], k) => {
+      const fx = (x / S) * n, fy = (y / S) * n, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty), g = grids[k];
+      const at = (i: number, j: number) => g[((j + n) % n) * n + ((i + n) % n)];
+      v += w * ((at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy);
+    });
+    const b = Math.round(Math.min(1, Math.max(0, v)) * 255); d.set([b, b, b, 255], (y * S + x) * 4);
+  }
+  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return (_macroTex = t);
+}
+/** Anti-tiling variation in world space: about −1…1 over ~12 m (a wall's or a street's length), one fetch. */
+export const macroVar = (): N => texture(macroTex(), positionWorld.xz.add(vec2(positionWorld.y.mul(0.7), positionWorld.y.mul(-0.4))).mul(1 / 12)).r.sub(0.5).mul(3.2).clamp(-1, 1);
+/** Albedo + roughness through cavity and macro variation. `h` 0…1 (the set's height); `cavity` its strength. */
+function weatherSurface(albedo: N, rough: N, h: N | null, cavity = 1) {
+  let a: N = albedo, r: N = rough;
+  if (h && cavity > 0) a = a.mul(mix(float(1 - 0.32 * cavity), float(1 + 0.04 * cavity), smoothstep(0.08, 0.62, h)));   // joints and grain in shadow
+  if (detailOn()) {
+    const v: N = macroVar();
+    a = a.mul(vec3(v.mul(0.035).add(1), 1, v.mul(-0.035).add(1))).mul(v.mul(0.13).add(1));   // warmer/cooler, lighter/darker
+    r = r.add(v.mul(-0.06)).clamp(0.04, 1);
+  }
+  return { albedo: a, rough: r };
+}
 
 /**
  * World-space triplanar PBR for procedural architecture and terrain.
@@ -143,8 +235,8 @@ function buildTriplanar(id: string, o: StoneOpts): THREE.MeshStandardNodeMateria
   const raw = tri(s.diff).rgb;
   const ard = tri(s.ard);
   // Optional desaturation: several CC0 scans are warmer/yellower than the art's grey stone.
-  const albedo = mix(raw, vec3(luminance(raw)), float(o.desat ?? 0)).mul(color(new THREE.Color(o.tint ?? 0xffffff)));
-  const rough = ard.g.mul(o.roughnessScale ?? 1);
+  const w0 = weatherSurface(mix(raw, vec3(luminance(raw)), float(o.desat ?? 0)).mul(color(new THREE.Color(o.tint ?? 0xffffff))), ard.g.mul(o.roughnessScale ?? 1), ard.b, o.cavity ?? 1);
+  const albedo = w0.albedo, rough = w0.rough;
   m.aoNode = ard.r;
   // No authored UVs/tangents on procedural geometry: relief from the displacement channel.
   m.normalNode = bumpFromHeight(ard.b, float(o.bump ?? 1.2));
@@ -162,15 +254,21 @@ function buildTriplanar(id: string, o: StoneOpts): THREE.MeshStandardNodeMateria
 }
 
 /** UV-mapped PBR (for meshes with authored UVs, e.g. the road strip). */
-export function uvMaterial(id: string, repeat: [number, number], o: StoneOpts = {}): THREE.MeshStandardNodeMaterial {
+export function uvMaterial(id: string, repeat: [number, number], o: StoneOpts & { parallax?: number } = {}): THREE.MeshStandardNodeMaterial {
   const s = pbr(id);
   const m = new THREE.MeshStandardNodeMaterial();
-  const u = uv().mul(vec2(...repeat));
-  m.colorNode = texture(s.diff, u).rgb.mul(color(new THREE.Color(o.tint ?? 0xffffff)));
-  const ard = texture(s.ard, u);
-  m.roughnessNode = ard.g.mul(o.roughnessScale ?? 1);
+  const u0: N = uv().mul(vec2(...repeat));
+  // detail tier: the surface's relief marched in parallax (default 3.5% of a tile deep), sampled with the unshifted
+  // UV's gradients so the hit layer's jump never picks a wrong mip
+  const pd = o.parallax ?? 0.035;
+  const u: N = detailOn() && pd > 0 ? parallaxUv(u0, (q: N, gx: N, gy: N) => texture(s.ard, q).grad(gx, gy).b, pd) : u0;
+  const at = (t: THREE.Texture): N => (u === u0 ? texture(t, u) : texture(t, u).grad(dFdx(u0), dFdy(u0)));
+  const ard: N = at(s.ard);
+  const w = weatherSurface(at(s.diff).rgb.mul(color(new THREE.Color(o.tint ?? 0xffffff))), ard.g.mul(o.roughnessScale ?? 1), ard.b, o.cavity ?? 1);
+  m.colorNode = w.albedo;
+  m.roughnessNode = w.rough;
   m.aoNode = ard.r;
-  m.normalNode = normalMap(texture(s.nor, u));
+  m.normalNode = normalMap(at(s.nor));
   return m;
 }
 
@@ -183,14 +281,25 @@ export function uvMaterial(id: string, repeat: [number, number], o: StoneOpts = 
  * kaya_thatch (tile = 2.0 m), shoji_lattice (one panel = 0.9 x 1.8 m, repeat x for side-by-side
  * panels, never tile vertically), crate_barrel_wood (tile = 0.8 m, prop scale).
  */
-export const SHEET_MATERIALS = ['hull_planks', 'junk_sail', 'dock_stones', 'kawara_roof', 'plaster_timber', 'hemp_rope', 'tent_canvas', 'itabuki_board_roof', 'kaya_thatch', 'shoji_lattice', 'crate_barrel_wood'] as const;
+export const SHEET_MATERIALS = ['hull_planks', 'junk_sail', 'dock_stones', 'kawara_roof', 'plaster_timber', 'hemp_rope', 'tent_canvas', 'itabuki_board_roof', 'kaya_thatch', 'shoji_lattice', 'crate_barrel_wood',
+  // cut from Kenne's harbour sheets with derived height/normal/roughness (scripts/eraclash3d/flowAssets/textures.py --sheets)
+  'weathered_planks', 'red_staves', 'straw_bundle'] as const;
 export function sheetMaterial(name: typeof SHEET_MATERIALS[number], repeat: [number, number], o: StoneOpts = {}): THREE.MeshStandardNodeMaterial {
   const dir = `/games/era-clash/3d/assets/textures/sheets/${name}`;
   const m = new THREE.MeshStandardNodeMaterial();
-  const u = uv().mul(vec2(...repeat));
-  m.colorNode = texture(tex(`${dir}/albedo.jpg`, true), u).rgb.mul(color(new THREE.Color(o.tint ?? 0xffffff)));
-  m.roughnessNode = texture(tex(`${dir}/roughness.jpg`, false), u).r.mul(o.roughnessScale ?? 1);
-  m.normalNode = normalMap(texture(tex(`${dir}/normal.jpg`, false), u));
+  const u0: N = uv().mul(vec2(...repeat));
+  const hTex = tex(`${dir}/height.jpg`, false);
+  // the sheets carry their own height: cavity everywhere, parallax on the detail tier (sails, rope and canvas stay flat)
+  const flat = name === 'junk_sail' || name === 'tent_canvas' || name === 'hemp_rope' || name === 'shoji_lattice';
+  const u: N = detailOn() && !flat ? parallaxUv(u0, (q: N, gx: N, gy: N) => texture(hTex, q).grad(gx, gy).r, 0.03) : u0;
+  const at = (t: THREE.Texture): N => (u === u0 ? texture(t, u) : texture(t, u).grad(dFdx(u0), dFdy(u0)));
+  const h: N = at(hTex).r;
+  const w = weatherSurface(at(tex(`${dir}/albedo.jpg`, true)).rgb.mul(color(new THREE.Color(o.tint ?? 0xffffff))),
+    at(tex(`${dir}/roughness.jpg`, false)).r.mul(o.roughnessScale ?? 1), flat ? null : h);
+  m.colorNode = w.albedo;
+  m.roughnessNode = w.rough;
+  if (!flat) m.aoNode = mix(float(0.55), float(1), smoothstep(0.05, 0.5, h));
+  m.normalNode = normalMap(at(tex(`${dir}/normal.jpg`, false)));
   m.metalness = 0;
   return m;
 }
