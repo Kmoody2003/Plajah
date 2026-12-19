@@ -81,6 +81,8 @@ jobs:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0665118474 }}
           projectId: gen-lang-client-0665118474
           channelId: live
+          # firebase-tools@latest (16.x) now requires Node >=22; this job runs Node 20.
+          firebaseToolsVersion: "14"
 
       # Firestore + Storage rules are deployed by the dedicated `deploy_rules` job
       # below — a HARD-FAILING, verified step. (This used to be a best-effort
