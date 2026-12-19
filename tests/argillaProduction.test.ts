@@ -66,7 +66,7 @@ test('productionAudit synthesizes Sobel normals, packs ORM linear maps, and vali
       prims: [{
         positions: new Float32Array([0, 0, 0, 0.2, 0, 0, 0.1, 0.3, 0]),
         normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
-        uv: new Float32Array([0, 0, 1, 0, 0.5, 1]),
+        uvs: new Float32Array([0, 0, 1, 0, 0.5, 1]),
         joints: new Uint16Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         weights: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
         indices: new Uint32Array([0, 1, 2]),
@@ -83,4 +83,13 @@ test('productionAudit synthesizes Sobel normals, packs ORM linear maps, and vali
   assert.equal(report.metrics.triangles, 1);
   assert.equal(report.metrics.unnormalizedSkinVertices, 0);
   assert.equal(report.metrics.pbrAdvancedMaterials, 1);
+  assert.equal(report.metrics.uvCoverageRatio, 1);
+  const prim = mockChar.skinned[0].prims[0];
+  prim.weights![0] = NaN;
+  prim.joints![4] = 9;
+  prim.weights![8] = -1;
+  prim.weights![9] = 2;
+  const broken = auditForgeCharacter(mockChar);
+  assert.equal(broken.passed, false);
+  assert.equal(broken.metrics.unnormalizedSkinVertices, 3);
 });

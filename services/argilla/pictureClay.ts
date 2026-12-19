@@ -238,26 +238,31 @@ export async function pictureToClay(maps: PictureMaps, options: PictureClayOptio
   // Relief is measured against the subject's own depth range, so backgrounds can't flatten it.
   let rel: Float32Array | null = null;
   if (maps.depth && maps.depthSize) {
-    const values: number[] = [];
+    const values = new Float32Array(M * M);
+    let count = 0;
+    const valid = new Uint8Array(M * M);
     rel = new Float32Array(M * M);
     for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
       if (!inside[i + j * M]) continue;
       const d = sample(maps.depth, maps.depthSize, toU((i + 0.5) * pixel - 1), toV(1 - (j + 0.5) * pixel));
+      if (!Number.isFinite(d)) continue;
+      valid[i + j * M] = 1;
       rel[i + j * M] = d;
-      values.push(d);
+      values[count++] = d;
     }
-    values.sort((a, b) => a - b);
-    const lo = values[Math.floor(values.length * 0.05)], hi = values[Math.floor(values.length * 0.95)];
-    const mid = values[values.length >> 1], span = Math.max(hi - lo, 1e-5);
-    for (let i = 0; i < rel.length; i++) rel[i] = inside[i] ? Math.max(-1.2, Math.min(1.2, (rel[i] - mid) / span)) : 0;
+    values.subarray(0, count).sort();
+    const lo = values[Math.floor(count * 0.05)], hi = values[Math.floor(count * 0.95)];
+    const mid = values[count >> 1], span = Math.max(hi - lo, 1e-5);
+    for (let i = 0; i < rel.length; i++) rel[i] = valid[i] ? Math.max(-1.2, Math.min(1.2, (rel[i] - mid) / span)) : 0;
     // Broad depth would bury a face under the shoulder behind it, so features get their own gain,
     // measured against how strong they are in this picture.
-    const fine = blur(rel, M, 1);
-    const broad = wideBlur(fine, inside, M, 26);
+    // Normalize only over valid samples. Background zeros otherwise create a raised rim.
+    const fine = wideBlur(rel, valid, M, 1);
+    const broad = wideBlur(fine, valid, M, 26);
     let power = 0, n = 0;
-    for (let i = 0; i < rel.length; i++) if (inside[i]) { power += (fine[i] - broad[i]) ** 2; n++; }
-    const gain = 1 / Math.max(Math.sqrt(power / Math.max(n, 1)), 1e-4);
-    for (let i = 0; i < rel.length; i++) rel[i] = broad[i] * 0.5 + (fine[i] - broad[i]) * gain * 0.4;
+    for (let i = 0; i < rel.length; i++) if (valid[i]) { power += (fine[i] - broad[i]) ** 2; n++; }
+    const gain = 1 / Math.max(Math.sqrt(power / Math.max(n, 1)), 0.035);
+    for (let i = 0; i < rel.length; i++) rel[i] = broad[i] * 0.5 + Math.max(-1, Math.min(1, (fine[i] - broad[i]) * gain * 0.4));
   }
 
   // Stored as thickness squared, which runs straight through the rim where thickness itself turns

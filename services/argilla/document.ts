@@ -65,16 +65,18 @@ export async function decodeField(blob: Blob): Promise<ClayFieldSnapshot> {
 
 /** Triangles to a binary glTF, which is what Tela's 3D media and every other tool read. */
 export async function meshToGlb(
-  mesh: { positions: Float32Array; normals: Float32Array; indices: Uint32Array },
+  mesh: { positions: Float32Array; normals: Float32Array; indices: Uint32Array; uvs?: Float32Array },
   name: string,
+  finish?: import('./poly/guidedModeling').Finish,
 ): Promise<Blob> {
   const THREE = await import('three');
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
+  if (mesh.uvs) geo.setAttribute('uv', new THREE.BufferAttribute(mesh.uvs, 2));
   geo.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-  const out = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#b5aea6', roughness: 0.65 }));
+  const out = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(finish ?? { color: '#b5aea6', roughness: 0.65 }));
   out.name = name;
   const result = await new GLTFExporter().parseAsync(out, { binary: true });
   geo.dispose();

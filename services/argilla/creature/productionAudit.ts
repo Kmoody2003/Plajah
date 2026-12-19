@@ -146,7 +146,7 @@ export function auditForgeCharacter(char: ForgeCharacter, tier: BudgetTier = 'xb
 
   const inspectPrim = (prim: ForgeCharacter['skinned'][number]['prims'][number], checkSkin: boolean) => {
     primitives++;
-    if (prim.uv) uvPrimitives++;
+    if (prim.uvs && prim.uvs.length * 3 === prim.positions.length * 2 && prim.uvs.every(Number.isFinite)) uvPrimitives++;
     const pos = prim.positions;
     const vCount = pos.length / 3;
     vertices += vCount;
@@ -156,9 +156,17 @@ export function auditForgeCharacter(char: ForgeCharacter, tier: BudgetTier = 'xb
       if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
       if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
     }
-    if (checkSkin && prim.weights) {
+    if (checkSkin) {
       for (let i = 0; i < vCount; i++) {
-        const s = (prim.weights[i * 4] ?? 0) + (prim.weights[i * 4 + 1] ?? 0) + (prim.weights[i * 4 + 2] ?? 0) + (prim.weights[i * 4 + 3] ?? 0);
+        let s = 0;
+        for (let k = 4 * i; k < 4 * i + 4; k++) {
+          const weight = prim.weights?.[k], joint = prim.joints?.[k];
+          if (weight == null || !Number.isFinite(weight) || weight < 0 || joint == null || joint >= char.bones.length) {
+            s = Infinity;
+            break;
+          }
+          s += weight;
+        }
         if (Math.abs(s - 1) > 0.025) unnormalizedSkinVertices++;
       }
     }
@@ -184,7 +192,7 @@ export function auditForgeCharacter(char: ForgeCharacter, tier: BudgetTier = 'xb
 
   const imageBytes = char.images.reduce((sum, im) => sum + im.byteLength, 0);
   const uvCoverageRatio = primitives > 0 ? uvPrimitives / primitives : 1;
-  const pbrAdvancedMaterials = char.materials.filter((m) => m.clearcoat || m.sheen || m.anisotropy || m.normal || m.occlusion).length;
+  const pbrAdvancedMaterials = char.materials.filter((m) => m.clearcoat || m.sheen || m.anisotropy || m.normalTexture != null || m.ormTexture != null).length;
 
   const warnings: string[] = [];
   const errors: string[] = [];
@@ -195,7 +203,7 @@ export function auditForgeCharacter(char: ForgeCharacter, tier: BudgetTier = 'xb
   if (imageBytes > budget.maxTextureBytes) errors.push(`Embedded texture bytes ${imageBytes} exceeds budget ${budget.maxTextureBytes}`);
   if (char.bones.length > budget.maxBoneCount) warnings.push(`Bone count ${char.bones.length} exceeds ${tier} bone limit ${budget.maxBoneCount}`);
   if (budget.requireNormalizedSkinWeights && unnormalizedSkinVertices > 0) {
-    errors.push(`${unnormalizedSkinVertices} skinned vertices have non-unit bone weight sums`);
+    errors.push(`${unnormalizedSkinVertices} skinned vertices have invalid weights or joint indices`);
   }
   if (uvCoverageRatio < budget.minUvCoverageRatio) {
     warnings.push(`UV coverage ratio ${(uvCoverageRatio * 100).toFixed(0)}% is below ${(budget.minUvCoverageRatio * 100).toFixed(0)}%`);

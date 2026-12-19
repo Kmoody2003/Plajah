@@ -15,6 +15,8 @@ import { importCadFile, CAD_ACCEPT, CAD_FORMATS, detectCadFormat } from '../../s
 import { browserEngines } from '../../services/cad/engines';
 import { drawingToSvg, writeDxf, flatten2D, drawingFrame } from '../../services/cad/dxf';
 import { modelToGroup, isZUp } from '../../services/cad/scene';
+import { AssemblyTools, PairCheck } from './AssemblyTools';
+import { findOverlaps } from '../../services/cad/overlaps';
 import { modelStats, type MeshStats } from '../../services/cad/mesh';
 import { newDrawing, setLayer } from '../../services/cad/draft';
 import DraftView from './DraftView';
@@ -194,6 +196,9 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
   const hasWalls = !!model?.is2D && model.entities.some(e => e.type === 'wall');
   const bim = useMemo(() => view3d && model && hasWalls ? bimTo3D(model) : null, [view3d, model, hasWalls]);
   const in3d = !!bim;
+  const [review, setReview] = useState(false);
+  const spatial = bim ?? model;
+  const overlaps = useMemo(() => review && spatial ? findOverlaps(spatial.meshes) : null, [review, spatial]);
   const selectedEl = (bim ?? model)?.elements.find(e => e.id === selected) ?? null;
   // Schedules and checks follow the model: recomputed on every edit, never typed.
   const hasBim = !!model?.is2D && model.entities.some(e => e.type === 'wall' || e.type === 'insert' || e.type === 'room');
@@ -355,6 +360,21 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
             <Row k="Closed (watertight)" v={stats.watertight ? 'Yes' : `No · ${stats.openEdges.toLocaleString()} open edges`} good={stats.watertight}/>
             <Row k="Surface area" v={fmtArea(stats.area * u2, imperial, large)}/>
             <Row k="Volume" v={stats.watertight ? fmtVol(stats.volume * u3, imperial, large) : 'Needs a closed mesh'}/>
+          </Section>}
+          {!model.is2D && !isBim && model.elements.length > 1 && <Section title="Assembly">
+            <AssemblyTools model={model} moving={selected} commit={commit} undo={undo} redo={redo}/>
+          </Section>}
+          {spatial && spatial.meshes.length > 1 && <Section title="Overlap review">
+            <button className="cad-btn" onClick={() => setReview(!review)}>{review ? 'Close review' : 'Check all parts'}</button>
+            {overlaps && <>
+              <p className="my-2">{overlaps.pairs.length} possible overlaps{overlaps.truncated ? ' (partial scan)' : ''}. Bounding boxes include hidden parts. Verify intersections in section view.</p>
+              {overlaps.pairs.map(({ a, b, depth }, i) => <div key={i} className="py-1 border-t border-white/10">
+                {[a,b].map(part => <button key={part.id} className="block truncate w-full text-left hover:underline" disabled={!part.elementId}
+                  onClick={() => setSelected(part.elementId!)}>{part.name || part.id}</button>)}
+                <PairCheck a={a} b={b}/>
+                <span style={{ color: C.dim }}>{depth.map(n => fmtLen(n * MM_PER_UNIT[spatial.units], imperial, large)).join(' x ')}</span>
+              </div>)}
+            </>}
           </Section>}
           {selectedEl && <Section title="Selected">
             <Row k="Class" v={selectedEl.cls}/>

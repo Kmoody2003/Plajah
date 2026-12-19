@@ -620,7 +620,7 @@ export function beard(face: Vec3[], opts: { headBone: string; columns: number; s
     guides.push({ points: pts, facing, width: width / Math.sqrt(dens), bones: bs });
   };
   const centreZ = (face[234][2] + face[454][2]) / 2;
-  const count = Math.round((opts.style === 'stubble' ? 420 : 300) * dens);
+  const count = Math.round(300 * dens);
   for (let k = 0; k < count; k++) {
     // a point between the cheek line and the jaw, and just under the jaw (the throat side of the beard)
     const u = rand(), v = rand() * 1.25;
@@ -636,7 +636,7 @@ export function beard(face: Vec3[], opts: { headBone: string; columns: number; s
     const fuller = 0.55 + 0.45 * (1 - side) * Math.min(1, v + 0.3);
     strand(root, n0, norm(towardChin), L * fuller * (0.75 + 0.5 * rand()), long || opts.style === 'full' ? 0.012 : 0.007);
   }
-  if (opts.moustache ?? opts.style !== 'stubble') {
+  if (opts.moustache !== false) {
     for (let k = 0; k < Math.round(70 * dens); k++) {
       const u = rand(), top = at(NOSE_BASE, Math.min(1, Math.max(0, (u - 0.1) / 0.8))), lip = at(LIP, u);
       const root = lerp(top, lip, 0.2 + 0.4 * rand());

@@ -11,9 +11,14 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import { ArrowLeft, Download, Redo2, Undo2 } from 'lucide-react';
 import {
-  bevelEdges, deleteFaces, EdgeKey, edgeFaces, edgeKey, extrudeFaces, flipFaces, insetFaces, joinMeshes, loopCut, makeBox,
+  bevelMeshEdges, cleanManifold, fillHoles, solidifyMesh, weld, bevelEdges, deleteFaces, EdgeKey, edgeFaces, edgeKey, extrudeFaces, flipFaces, insetFaces, joinMeshes, loopCut, makeBox,
   makeCylinder, makePlane, makeSphere, mergeVerts, mirrorX, parseEdge, PolyMesh, subdivide, toTriangles,
 } from '../../services/argilla/poly/polyMesh';
+import { atlasMesh, pairQuads, reduceMesh, topologyReport } from '../../services/argilla/poly/production';
+import { buildForm, type FormStep } from '../../services/argilla/poly/formStack';
+import { GuidedTools } from './GuidedTools';
+import { defaultFinish,fitOutline,refineContour,type Outline,type Finish } from '../../services/argilla/poly/guidedModeling';
+import { FormPanel } from './FormPanel';
 import { meshToGlb } from '../../services/argilla/document';
 
 type Mode = 'vertex' | 'edge' | 'face';
@@ -42,6 +47,27 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
   const [gizmo, setGizmo] = useState<Gizmo>('translate');
   const [flat, setFlat] = useState(true);
   const [preview, setPreview] = useState(0);
+  const [steps,setSteps]=useState<FormStep[]>([]);
+  const [compare,setCompare]=useState(false);
+  const [loaded,setLoaded]=useState(false);
+  const [guide,setGuide]=useState<Outline|null>(null);
+  const [axis,setAxis]=useState<0|2>(0);
+  const [strength,setStrength]=useState(0.75);
+  const [finish,paint]=useState<Finish>(defaultFinish);
+  const form=React.useMemo(()=>{
+    try {
+      const base=buildForm(mesh,preview,steps);
+      return {mesh:guide?fitOutline(base,guide,axis,strength):base,problem:''};
+    }
+    catch(e) { return {mesh,problem:e instanceof Error?e.message:String(e)}; }
+  },[mesh,preview,steps,guide,axis,strength]);
+  const showingResult=!compare && form.mesh!==mesh;
+  const shown=compare?mesh:form.mesh;
+  const shaded=flat && !(showingResult && preview);
+  const inspecting=useRef(false);
+  inspecting.current=showingResult;
+  const changeSteps=(values:FormStep[])=>{setSteps(values);setCompare(false);setSelection(NONE);setLast(null);};
+  const applyForm=()=>{if(showingResult){commit(form.mesh);setGuide(null);changeSteps([]);setPreview(0);}};
   const [last, setLast] = useState<LastTool | null>(null);
   const [note, setNote] = useState('');
   const undoStack = useRef<PolyMesh[]>([]);
@@ -91,6 +117,7 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
   const pick = useCallback((clientX: number, clientY: number, extend: boolean) => {
     const t = three.current;
     if (!t) return;
+    if(inspecting.current) { setNote('Show original to edit the base, or apply the result to pick new faces.'); return; }
     const { mesh: m, selection: sel, mode: md } = live.current;
     const rect = t.renderer.domElement.getBoundingClientRect();
     const px = clientX - rect.left, py = clientY - rect.top;
@@ -232,28 +259,26 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
   useEffect(() => {
     const t = three.current;
     if (!t) return;
-    let shown = mesh;
-    for (let i = 0; i < preview; i++) shown = subdivide(shown);
-    const tris = toTriangles(shown, flat && !preview);
+    const tris=toTriangles(shown,shaded);
     t.solid.geometry.dispose();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(tris.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(tris.normals, 3));
     g.setIndex(new THREE.BufferAttribute(tris.indices, 1));
     t.solid.geometry = g;
-    t.triFace = preview ? [] : tris.triFace;
+    t.triFace = showingResult ? [] : tris.triFace;
     const lineOf = (m: PolyMesh, keys: Iterable<EdgeKey>) => {
       const out: number[] = [];
       for (const key of keys) { const [a, b] = parseEdge(key); out.push(...m.verts[a], ...m.verts[b]); }
       return new Float32Array(out);
     };
     t.wire.geometry.dispose();
-    t.wire.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(lineOf(mesh, edgeFaces(mesh).keys()), 3));
+    t.wire.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(lineOf(shown, edgeFaces(shown).keys()), 3));
     t.wire.visible = true;
     t.points.geometry.dispose();
     t.points.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(mesh.verts.flat()), 3));
-    t.points.visible = mode === 'vertex';
-  }, [mesh, preview, flat, mode]);
+    t.points.visible = !showingResult && mode === 'vertex';
+  }, [mesh, shown, showingResult, shaded, mode]);
 
   useEffect(() => {
     const t = three.current;
@@ -290,12 +315,32 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
     }
   }, [mesh, selection, gizmo, selectedVerts]);
 
+  useEffect(()=>{
+    const mat=three.current?.solid.material as THREE.MeshStandardMaterial|undefined;
+    if(mat){mat.color.set(finish.color);mat.roughness=finish.roughness;mat.metalness=finish.metalness;}
+  },[finish]);
+
   // ---- Autosave on this device ----------------------------------------------------------------------
-  useEffect(() => { void idbGet(AUTOSAVE_KEY).then((saved: PolyMesh | undefined) => { if (saved?.faces?.length) setMeshState(saved); }).catch(() => {}); }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => { void idbSet(AUTOSAVE_KEY, mesh).catch(() => {}); }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [mesh]);
+    let active=true;
+    type Draft=PolyMesh & {effects?:FormStep[];smooth?:number;finish?:Finish;guide?:Outline|null;axis?:0|2;strength?:number};
+    void idbGet<Draft>(AUTOSAVE_KEY).then(saved=>{
+      if(!active || !saved?.verts || !saved?.faces)return;
+      setMeshState({verts:saved.verts,faces:saved.faces});
+      paint(saved.finish ?? defaultFinish);setGuide(saved.guide ?? null);
+      setStrength(saved.strength ?? 0.75); setAxis(saved.axis ?? 0);
+      setSteps(saved.effects ?? []);setPreview(saved.smooth ?? 0);
+    }).catch(()=>setNote('Local draft unavailable.')).finally(()=>{if(active)setLoaded(true);});
+    return ()=>{active=false;};
+  },[]);
+  const draft=useRef({mesh,steps,preview,loaded,finish,axis,strength,guide});
+  draft.current={mesh,steps,preview,loaded,finish,axis,strength,guide};
+  const persist=useCallback(()=>{
+    const d=draft.current;
+    if(d.loaded)void idbSet(AUTOSAVE_KEY,{...d.mesh,effects:d.steps,smooth:d.preview,finish:d.finish,guide:d.guide,axis:d.axis,strength:d.strength}).catch(()=>setNote('Could not save local draft.'));
+  },[]);
+  useEffect(()=>{const timer=window.setTimeout(persist,600);return ()=>window.clearTimeout(timer);},[mesh,steps,preview,loaded,persist,finish,axis,strength,guide]);
+  useEffect(()=>()=>persist(),[persist]);
 
   // ---- Tools ------------------------------------------------------------------------------------------
   const adjustable = (label: string, amount: number, min: number, max: number, run: LastTool['run']) => {
@@ -344,9 +389,19 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo]);
 
+  const [atlas,setAtlas] = useState(true);
+  const [padding,setPadding] = useState(0.04);
+  const [reducing,setReducing] = useState(false);
+  const reduce = async () => {
+    setReducing(true);
+    try {
+      const result = await reduceMesh(mesh,0.5);
+      if (live.current.mesh === mesh) commit(result);
+    } catch (err) { setNote(String(err)); }
+    finally { setReducing(false); }
+  };
   const exportGlb = async () => {
-    const tris = toTriangles(mesh, flat);
-    const glb = await meshToGlb(tris, 'Model');
+    const glb=await meshToGlb(atlas ? atlasMesh(shown,shaded,padding) : toTriangles(shown,shaded), 'Model',finish);
     const link = document.createElement('a');
     link.href = URL.createObjectURL(glb);
     link.download = 'model.glb';
@@ -355,16 +410,35 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
   };
 
   const sculpt = () => {
-    let shown = mesh;
-    for (let i = 0; i < preview; i++) shown = subdivide(shown);
     const tris = toTriangles(shown);
     onSculpt?.(tris.positions, tris.indices);
   };
 
   return (
     <div className="absolute inset-0 z-30 flex bg-[#16151b] text-white text-xs" data-testid="modeling-room">
-      <nav className="w-36 shrink-0 p-2 flex flex-col gap-1 border-r border-white/[.07] overflow-y-auto">
+      <nav className="w-44 shrink-0 p-2 flex flex-col gap-1 border-r border-white/[.07] overflow-y-auto">
         <button onClick={onBack} className={`${tool} flex items-center gap-1`}><ArrowLeft size={12}/>Back to clay</button>
+        <GuidedTools finish={finish} paint={paint} guide={guide} axis={axis} setAxis={setAxis} strength={strength} setStrength={setStrength}
+          disabled={!loaded||!!form.problem||compare||!shown.faces.length}
+          add={newSteps=>{if(steps.length+newSteps.length>8)throw Error('Up to eight effects per stack.');changeSteps([...steps,...newSteps]);}}
+          setGuide={v=>{setGuide(v);setCompare(false);setSelection(NONE);setLast(null);}}
+          refine={()=>{
+            const t=three.current;
+            if(!t)return;
+            const v=t.camera.getWorldDirection(new THREE.Vector3()).negate();
+            const refined=refineContour(shown,[v.x,v.y,v.z]);
+            if(refined===shown)throw Error('No contour edges found. Try another angle.');
+            commit(refined);setGuide(null);setPreview(0);changeSteps([]);
+          }}
+          variants={async()=>{
+            const {variantArchive}=await import('../../services/argilla/poly/variantArchive');
+            const blob=await variantArchive(shown,finish,shaded,atlas,padding);
+            const a=document.createElement('a');a.download='Plajah-models.zip';a.href=URL.createObjectURL(blob);a.click();
+            setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+          }}/>
+        {guide && <button className={tool} disabled={compare||!!form.problem} onClick={applyForm}>Apply fitted shape</button>}
+        <FormPanel steps={steps} set={changeSteps} compare={compare} toggle={()=>{setCompare(!compare);setNote('');setSelection(NONE);}} apply={applyForm} problem={form.problem} faces={form.mesh.faces.length} smooth={preview}/>
+        {form.problem && <p role="alert" className="text-amber-200">{form.problem}</p>}
         <div className="mt-2 text-[10px] uppercase tracking-wide text-white/40">Select</div>
         <div className="grid grid-cols-3 gap-1">
           {(['vertex', 'edge', 'face'] as Mode[]).map((m, i) => (
@@ -385,6 +459,19 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
         <button className={tool} onClick={actions.subdivide}>Subdivide <span className="text-white/35">D</span></button>
         <button className={tool} onClick={actions.merge}>Merge <span className="text-white/35">M</span></button>
         <button className={tool} onClick={actions.mirror}>Mirror across X</button>
+        <button className={tool} onClick={() => adjustable('Thickness', 0.025, 0.001, 0.3, d => ({ mesh: solidifyMesh(mesh, d) }))}>Solidify</button>
+        <button className={tool} onClick={() => adjustable('Bevel all', 0.12, 0.02, 0.45, d => ({ mesh: bevelMeshEdges(mesh, d) }))}>Bevel all</button>
+        <button className={tool} onClick={() => adjustable('Weld distance', 0.001, 0.0001, 0.05, d => ({ mesh: weld(mesh, d) }))}>Weld nearby</button>
+        <button className={tool} onClick={() => commit(cleanManifold(mesh))}>Clean mesh</button>
+        <button className={tool} title="Cap all boundary loops, including intentional openings" onClick={() => commit(fillHoles(mesh))}>Cap all holes</button>
+        <button className={tool} onClick={() => commit(pairQuads(mesh))}>Triangles to quads</button>
+        <button className={tool} disabled={reducing} onClick={reduce}>{reducing ? 'Reducing...' : 'Reduce to 50%'}</button>
+        <button className={tool} onClick={() => {
+          const r=topologyReport(shown);
+          setNote(r.open+' boundary edges, '+r.nonManifold+' non-manifold edges, '+r.flipped+' inconsistent edges');
+        }}>Inspect topology</button>
+        <label><input type="checkbox" checked={atlas} onChange={e=>setAtlas(e.target.checked)}/> GLB face atlas</label>
+        {atlas && <label>UV padding {Math.round(padding*100)}%<input className="w-full" type="range" min="0.01" max="0.2" step="0.01" value={padding} onChange={e=>setPadding(+e.target.value)}/></label>}
         <button className={tool} onClick={actions.flip}>Flip faces</button>
         <button className={tool} onClick={actions.remove}>Delete faces <span className="text-white/35">Del</span></button>
         <div className="mt-2 text-[10px] uppercase tracking-wide text-white/40">Add</div>
@@ -396,12 +483,13 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
       </nav>
 
       <main className="relative flex-1 min-w-0">
+        {(compare || showingResult) && <button className="absolute top-14 right-3 z-10 rounded-lg bg-black/70 text-white px-3 py-2" onClick={()=>{setCompare(!compare);setNote('');setSelection(NONE);}}>{compare?'Editing original · Show result':'Preview · Edit original'}</button>}
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full touch-none"/>
         <div className="absolute top-2 right-2 flex items-center gap-1">
           <button onClick={undo} disabled={!undoStack.current.length} aria-label="Undo" className="p-2 rounded-lg bg-black/50 hover:bg-black/70 disabled:opacity-30"><Undo2 size={14}/></button>
           <button onClick={redo} disabled={!redoStack.current.length} aria-label="Redo" className="p-2 rounded-lg bg-black/50 hover:bg-black/70 disabled:opacity-30"><Redo2 size={14}/></button>
-          <button onClick={exportGlb} className="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-black/50 hover:bg-black/70 font-semibold"><Download size={13}/>GLB</button>
-          {onSculpt && <button onClick={sculpt} className="px-3 py-2 rounded-lg font-bold bg-gradient-to-br from-[#6B0099] to-[#D40055]">Sculpt this</button>}
+          <button disabled={!!form.problem || compare} onClick={()=>void exportGlb().catch(err=>setNote(String(err)))} className="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-black/50 hover:bg-black/70 font-semibold"><Download size={13}/>GLB</button>
+          {onSculpt && <button disabled={!!form.problem || compare} onClick={sculpt} className="px-3 py-2 rounded-lg font-bold bg-gradient-to-br from-[#6B0099] to-[#D40055]">Sculpt this</button>}
         </div>
         {last && (
           <label className="absolute top-2 left-2 w-52 p-2 rounded-lg bg-black/65 flex flex-col gap-1 font-semibold">{last.label}
@@ -411,12 +499,12 @@ export default function ModelingRoom({ onBack, onSculpt, onApi }: ModelingRoomPr
         )}
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-3 px-3 py-1.5 rounded-lg bg-black/65">
           <label className="flex items-center gap-1.5">Smooth preview
-            <select aria-label="Smooth preview level" value={preview} onChange={(e) => setPreview(+e.target.value)} className="bg-white/10 rounded px-1 outline-none">
+            <select aria-label="Smooth preview level" value={preview} onChange={(e) => {setPreview(+e.target.value);setCompare(false);setSelection(NONE);}} className="bg-white/10 rounded px-1 outline-none">
               {[0, 1, 2, 3].map((n) => <option key={n} value={n} className="text-black">{n ? `${n}x` : 'Off'}</option>)}
             </select>
           </label>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={flat} onChange={(e) => setFlat(e.target.checked)}/>Flat</label>
-          <span className="text-white/45">{mesh.verts.length} verts · {mesh.faces.length} faces · right drag turns, wheel zooms, Shift adds</span>
+          <span className="text-white/45">{shown.verts.length} verts · {shown.faces.length} faces · right drag turns, wheel zooms, Shift adds</span>
         </div>
         {!!note && <div role="status" className="absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-black/70">{note}</div>}
       </main>
