@@ -177,12 +177,14 @@ export function seawardSide(world: DirectorWorld, x: number, z: number, yaw: num
   if (wy === undefined) return { side: 0, dist: Infinity };
   const lx = Math.cos(yaw), lz = -Math.sin(yaw);
   let best = { side: 0, dist: Infinity };
+  // out to 2.5 km: on the Cliff Raceway the road runs 50-130 m up on the bluff and the lake shore is 1-2 km off (a view, not a beach)
   for (const side of [1, -1]) {
     let wet = 0, first = Infinity;
-    for (const d of [40, 70, 110, 160, 220, 260]) {
+    for (const d of [40, 110, 260, 500, 800, 1200, 1600, 2000, 2500, 3000]) {
       if (world.groundY(x + lx * side * d, z + lz * side * d) < wy + 0.2) { wet++; if (d < first) first = d; }
     }
-    if (wet >= 3 && first < best.dist) best = { side, dist: first };
+    // near water needs two hits (a puddle-sized dip is not a lake); open water far off shows as one deep sample
+    if ((wet >= 2 || first >= 1200) && wet >= 1 && first < best.dist) best = { side, dist: first };
   }
   return best;
 }
@@ -210,10 +212,19 @@ export function vistaFraction(world: DirectorWorld, cam: THREE.Vector3, look: TH
         const px = cam.x + d.x * t, py = cam.y + d.y * t, pz = cam.z + d.z * t;
         const g = world.groundY(px, pz);
         if (py <= Math.max(g, wy)) { res = g < wy + 0.2 ? 1 : 0; break; }
-        if (d.y > 0 && py > g + 400) { res = world.groundY(cam.x + d.x * 900, cam.z + d.z * 900) < wy + 0.2 ? 1 : 0; break; }
+        if (d.y > 0 && py > g + 400) {
+          // sky: it counts when it is the sky over the lake (open water somewhere out along the ray's bearing)
+          const hx = d.x / Math.max(1e-4, Math.hypot(d.x, d.z)), hz = d.z / Math.max(1e-4, Math.hypot(d.x, d.z));
+          res = [600, 1200, 2000, 3000].some((r) => world.groundY(cam.x + hx * r, cam.z + hz * r) < wy + 0.2) ? 1 : 0;
+          break;
+        }
         t += Math.max(3, t * 0.12);
       }
-      if (t >= 2600) res = world.groundY(cam.x + d.x * 2600, cam.z + d.z * 2600) < wy + 0.2 ? 1 : 0;   // the horizon over the lake
+      if (t >= 2600) {
+        // the horizon (or low sky) over the lake: open water along the bearing
+        const hx = d.x / Math.max(1e-4, Math.hypot(d.x, d.z)), hz = d.z / Math.max(1e-4, Math.hypot(d.x, d.z));
+        res = [1200, 2000, 2600, 3200].some((r) => world.groundY(cam.x + hx * r, cam.z + hz * r) < wy + 0.2) ? 1 : 0;
+      }
       hit += res;
     }
   }
@@ -876,10 +887,31 @@ export function cutOnAction(t1: number, minT: number, total: number, sampleAt: (
 
 /** the lake heli's lens (vertical degrees): wide enough that the car is small on the road above the water */
 export const SCENIC_HELI_FOV = 34;
+/** the drone coast reveal's lens (vertical degrees) */
+export const DRONE_REVEAL_FOV = 56;
 /** where the lake heli aims from `cam` so the car (`car`) sits in the upper third of the frame and the water fills the bottom */
 export function scenicHeliAim(cam: THREE.Vector3, car: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
   const d = Math.hypot(car.x - cam.x, car.z - cam.z);
   return out.set(car.x, car.y - d * Math.tan((SCENIC_HELI_FOV * Math.PI) / 180 / 5), car.z);
+}
+
+/**
+ * Aim from `cam` out toward the water (sx, sz = unit vector to the lake) while keeping the car in frame: the bearing turns from the car
+ * toward the lake by as much as the lens allows, and the pitch only drops as far as needed to hold the car 7 deg inside the bottom edge.
+ * The lake and its horizon then take the upper part of the frame. `fov` is vertical degrees, 16:9.
+ */
+export function revealAim(cam: THREE.Vector3, car: THREE.Vector3, sx: number, sz: number, fov: number, out: THREE.Vector3): THREE.Vector3 {
+  const half = (fov * Math.PI) / 360;
+  const hHalf = Math.atan(Math.tan(half) * 1.78);
+  const bc = Math.atan2(car.x - cam.x, car.z - cam.z);
+  const bs = Math.atan2(car.x + sx * 400 - cam.x, car.z + sz * 400 - cam.z);
+  const dB = Math.atan2(Math.sin(bs - bc), Math.cos(bs - bc));
+  const bearing = bc + Math.max(-1, Math.min(1, dB / Math.max(1e-3, Math.abs(dB)))) * Math.min(Math.abs(dB), Math.max(0, hHalf - 0.2));
+  const hd = Math.max(1, Math.hypot(car.x - cam.x, car.z - cam.z));
+  const dep = Math.atan2(cam.y - car.y, hd);                      // the car's angle below the horizontal
+  const pitch = -Math.max(0.05, dep - (half - 0.12));
+  const cp = Math.cos(pitch);
+  return out.set(cam.x + Math.sin(bearing) * cp * 100, cam.y + Math.sin(pitch) * 100, cam.z + Math.cos(bearing) * cp * 100);
 }
 
 /**
@@ -905,10 +937,18 @@ export function solveVistaAnchor(
   const car = new THREE.Vector3(mid.x, mid.y + 0.7, mid.z);
   const box: { best: { start: THREE.Vector3; end: THREE.Vector3; score: number } | null } = { best: null };
   const sees = (p: THREE.Vector3, s: ReplaySample): boolean => isSegmentClear3D(world, p.x, p.y, p.z, s.x, s.y + 0.8, s.z, 1.15);
-  const consider = (start: THREE.Vector3, end: THREE.Vector3, fov: number, minVista: number, lookAt: THREE.Vector3): void => {
+  // rel: the path flies with the car (broadcastReplay carRelative): each sample is checked from the camera point carried along with it
+  const consider = (start: THREE.Vector3, end: THREE.Vector3, fov: number, minVista: number, lookAt: THREE.Vector3, rel = false): void => {
     if (!isPointClear3D(world, start.x, start.y, start.z, 2, 0.9) || !isPointClear3D(world, end.x, end.y, end.z, 2, 0.9)) return;
     let clear = 0;
-    for (const s of samples) if (sees(start.clone().lerp(end, Math.max(0, Math.min(1, (s.t - samples[0].t) / Math.max(0.1, last.t - samples[0].t)))), s)) clear++;
+    for (const s of samples) {
+      const p = start.clone().lerp(end, Math.max(0, Math.min(1, (s.t - samples[0].t) / Math.max(0.1, last.t - samples[0].t))));
+      if (rel) {
+        const dy = s.yaw - mid.yaw, c = Math.cos(dy), sn = Math.sin(dy), dx = p.x - mid.x, dz = p.z - mid.z;
+        p.set(s.x + dx * c + dz * sn, Math.max(p.y - mid.y + s.y, world.groundY(s.x + dx * c + dz * sn, s.z - dx * sn + dz * c) + 5), s.z - dx * sn + dz * c);
+      }
+      if (sees(p, s)) clear++;
+    }
     const ratio = clear / samples.length;
     if (ratio < 0.72) return;
     const v = vistaFraction(world, end.clone().lerp(start, 0.5), lookAt, fov);
@@ -941,6 +981,7 @@ export function solveVistaAnchor(
     for (const off of [150, 110, 200, 260]) {
       for (const ahead of [20, -10, 50]) {
         const px = mid.x + sx * off + fx * ahead, pz = mid.z + sz * off + fz * ahead;
+        if (world.groundY(px, pz) >= wy) continue;                       // only where there is water under it
         const y = Math.max(wy + 8 + seed * 12, maxObstacleTopNear(world, px, pz, 30) + 12, world.groundY(px, pz) + 10);
         const start = new THREE.Vector3(px, y, pz);
         const end = new THREE.Vector3(px + fx * 30 - sx * 10, y + 4, pz + fz * 30 - sz * 10);
@@ -949,18 +990,34 @@ export function solveVistaAnchor(
         if (box.best && box.best.score > 8.5) return box.best;
       }
     }
+    // the lake far below the bluff (the Cliff Raceway): high behind the car on the land side, looking out past it over the drop to the water
+    if (!box.best) {
+      for (const back of [70, 110, 45]) {
+        for (const land of [40, 15, 70]) {
+          const px = mid.x - fx * back - sx * land, pz = mid.z - fz * back - sz * land;
+          const y = Math.max(mid.y + 45 + seed * 25, maxObstacleTopNear(world, px, pz, 30) + 16, world.groundY(px, pz) + 30);
+          const start = new THREE.Vector3(px, y, pz);
+          const end = new THREE.Vector3(px + fx * 40 + sx * 12, y + 6, pz + fz * 40 + sz * 12);
+          const mp = start.clone().lerp(end, 0.5);
+          consider(start, end, SCENIC_HELI_FOV, 0.3, revealAim(mp, car, sx, sz, SCENIC_HELI_FOV, new THREE.Vector3()), true);
+          const got = box.best as { start: THREE.Vector3; end: THREE.Vector3; score: number } | null;
+          if (got && got.score > 8.5) return got;
+        }
+      }
+    }
   } else if (type === 'drone') {
     for (const back of [24, 14, 36]) {
       for (const land of [12, 20, 6]) {
         const px = mid.x - fx * back - sx * land, pz = mid.z - fz * back - sz * land;
         const sy = Math.max(standY(world, px, pz) + 5, mid.y + 4);
         const start = new THREE.Vector3(px, sy, pz);
-        const ex = mid.x + fx * 6 + sx * (30 + seed * 25), ez = mid.z + fz * 6 + sz * (30 + seed * 25);
-        const ey = Math.max(mid.y + 38 + seed * 14, maxObstacleTopNear(world, ex, ez, 26) + 14, wy + 30);
+        // it ends high, still on the land side of the car, so the car is between the lens and the lake as the coast opens up beyond it
+        // (about 25 m off and 16-24 m up: the car sits ~35 deg down, so a 56 deg lens holds it and the horizon together)
+        const ex = mid.x - fx * (16 + seed * 12) - sx * (12 + seed * 8), ez = mid.z - fz * (16 + seed * 12) - sz * (12 + seed * 8);
+        const ey = Math.max(mid.y + 16 + seed * 8, maxObstacleTopNear(world, ex, ez, 26) + 12, wy + 30);
         const end = new THREE.Vector3(ex, ey, ez);
-        // the reveal ends looking out past the car to the water
-        const look = car.clone().addScaledVector(new THREE.Vector3(sx, 0, sz), 60).setY(Math.max(wy, car.y - 20));
-        consider(start, end, 52, 0.35, look);
+        // the reveal ends looking out past the car to the water, the car held inside the bottom of the frame
+        consider(start, end, DRONE_REVEAL_FOV, 0.3, revealAim(end, car, sx, sz, DRONE_REVEAL_FOV, new THREE.Vector3()), true);
         if (box.best && box.best.score > 9) return box.best;
       }
     }

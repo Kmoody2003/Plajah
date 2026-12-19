@@ -164,18 +164,29 @@ export function rollingMill(seed = 1, len = 240, w = 42, h = 18): THREE.Group {
 
 /** a stockpile mound along local x: `len` long, `w` wide at the toe, `h` high, its ends coned; follows a ground under it via `yAt(x, z)` (local, may be null) */
 export function stockPile(len: number, w: number, h: number, color: number, yAt?: (lx: number, lz: number) => number): THREE.Mesh {
-  // the cross-section: a rounded ridge; rows along x, the ends pulled in (a half-cone at each end)
-  const prof = [[-1, 0], [-0.78, 0.32], [-0.45, 0.78], [-0.12, 1], [0.12, 1], [0.45, 0.78], [0.78, 0.32], [1, 0]];
-  const rows = Math.max(6, Math.ceil(len / 10)), pos: number[] = [], idx: number[] = [], pn = prof.length;
-  for (let i = 0; i <= rows; i++) {
-    const t = i / rows, x = -len / 2 + t * len, endT = Math.min(1, Math.min(x + len / 2, len / 2 - x) / (h * 1.4));
-    const sw = (w / 2) * (0.25 + 0.75 * Math.sqrt(endT)), sh = h * Math.sqrt(endT);
-    for (const [u, v] of prof) { const z = u * sw, y0 = yAt ? yAt(x, z) : 0; pos.push(x, y0 + v * sh - (v === 0 ? 0.4 : 0), z); }
+  // a windrow as a stacker builds it: the material at its angle of repose (~36 deg) on both flanks and both hipped ends, a flat ridge along the top,
+  // the surface roughened by noise (lumps, slips, bucket scars); a heightfield over the footprint, one mesh
+  const slope = Math.tan((36 * Math.PI) / 180), H = Math.min(h, (w / 2 - 1.2) * slope);
+  const step = 1.6, nx = Math.max(8, Math.ceil(len / step)), nz = Math.max(6, Math.ceil(w / step));
+  const hash = (a: number, b: number): number => { const v = Math.sin(a * 127.1 + b * 311.7 + color * 0.0001) * 43758.5453; return v - Math.floor(v); };
+  const vnoise = (x: number, z: number): number => {
+    const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+    const a = hash(xi, zi), b = hash(xi + 1, zi), c = hash(xi, zi + 1), d = hash(xi + 1, zi + 1);
+    return (a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz) * 2 - 1;
+  };
+  const pos: number[] = [], idx: number[] = [], uv: number[] = [];
+  for (let i = 0; i <= nx; i++) for (let j = 0; j <= nz; j++) {
+    const x = -len / 2 + (i / nx) * len, z = -w / 2 + (j / nz) * w;
+    const edge = Math.min(len / 2 - Math.abs(x), w / 2 - Math.abs(z));                       // distance in from the toe (the hipped ends fall at the same angle)
+    let y = Math.min(H, edge * slope);
+    if (edge > 0.01) y += (vnoise(x / 7, z / 7) * 0.55 + vnoise(x / 2.6, z / 2.6) * 0.3) * Math.min(1.2, y * 0.25 + 0.15);
+    const y0 = yAt ? yAt(x, z) : 0;
+    pos.push(x, y0 + Math.max(0, y) - (edge <= 0.01 ? 0.4 : 0), z); uv.push(x / 6, z / 6);
   }
-  for (let i = 0; i < rows; i++) for (let j = 0; j < pn - 1; j++) { const a = i * pn + j, b = a + 1, c = a + pn, d = c + 1; idx.push(a, b, c, b, d, c); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const uv: number[] = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] / 6, pos[i + 2] / 6); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  const me = new THREE.Mesh(g, mat(color, 0.97)); me.castShadow = me.receiveShadow = true; me.name = 'stockpile';
+  const row = nz + 1;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) { const a = i * row + j, b = a + 1, c = a + row, d = c + 1; idx.push(a, b, c, b, d, c); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const me = new THREE.Mesh(g, mat(color, 0.98)); me.castShadow = me.receiveShadow = true; me.name = 'stockpile';
   return me;
 }
 

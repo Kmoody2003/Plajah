@@ -21,6 +21,7 @@ test('tunnel wall has no directional light input and has two bright portals',()=
   const g=new T.PlaneGeometry(10,100,2,20);
   const m=tunnelLining(g,3,2,0xffffff);
   assert.ok(m.isMeshBasicMaterial);
-  const c=g.attributes.color;
-  assert.ok(c.getX(0)>c.getX(30) && c.getX(60)>c.getX(30));
+  const tl=g.attributes.tl;
+  assert.ok(tl, 'tunnel lining should carry baked lamp/portal attribute tl');
+  assert.ok(tl.getY(0)>tl.getY(30) && tl.getY(60)>tl.getY(30));
 });

@@ -91,7 +91,7 @@ export function loadPbr1K(file: string, srgb: boolean, fallbackHex = 0x808080, m
   return tex;
 }
 
-export const roadRipples = new RealtimeRippleField(96, 42);
+export const roadRipples = new RealtimeRippleField(64, 42);
 
 export const roadUniforms = {
   tRN: { value: null as THREE.Texture | null },

@@ -23,6 +23,8 @@ import {
   type ReplayShotType,
   SHOT_LABEL,
   SCENIC_HELI_FOV,
+  DRONE_REVEAL_FOV,
+  revealAim,
   scenicHeliAim,
   isSegmentClear3D,
   maxObstacleTopNear,
@@ -104,6 +106,7 @@ export interface ReplayDeps {
 const STYLE_CYCLE: DirectorStyleId[] = ['gt', 'forza', 'auteur'];
 const _carP = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
 
 export class Replay {
   readonly track = new ReplayTrack();
@@ -139,6 +142,7 @@ export class Replay {
   private prevRigWant = new THREE.Vector3();
   private prevRigCar = new THREE.Vector3();
   private prevRigFov = 40;
+  private prevActiveType: ReplayShotType | null = null;
   private haveRig = false;
   private sinceCut = 0;
   /** the battle shot's rival, held for the whole shot (switching to whoever was nearest swung the two-shot and its lens mid-shot) */
@@ -146,6 +150,7 @@ export class Replay {
 
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
+  private fov = 40;
   /** the camera and its aim relative to the car: the rigs ease these, and the car's own (already smooth) motion is added back exactly */
   private camOff = new THREE.Vector3();
   private lookOff = new THREE.Vector3();
@@ -158,6 +163,21 @@ export class Replay {
   private dashUp = new THREE.Vector3(0, 1, 0);
   private dashRough = 0;
   private dashPrevComp = [0, 0, 0, 0];
+  /** Aerodynamic close-pass wake buffeting energy (0..1) when a fast car whizzes past a trackside/low replay camera. */
+  private flybyEnergy = 0;
+  private flybySide = 1;
+  /** the heli's climb over whatever blocks its long lens (m), its target, and when it last changed (replay s) */
+  private heliLift = 0;
+  private heliLiftT = 0;
+  private heliLiftAt = -1e9;
+  /** the heli's swing round the car to a clear bearing (rad) before it climbs, its target, when it last looked, and whether to jump there (a cut) */
+  private heliSwing = 0;
+  private heliSwingT = 0;
+  private heliSwingAt = -1e9;
+  private heliSwingSnap = true;
+  private droneFloorY = 0;
+  private droneFloorInit = false;
+  private frameDt = 0;
   private sheared = false;
   private dashTunnel = false;
   /** the action cam's fisheye (the post pass's barrel amount, 0 = off) and its auto-exposure lag (a multiplier on the frame's exposure) */
@@ -220,7 +240,7 @@ export class Replay {
         <div data-r="reason" style="padding:5px 10px;background:rgba(14,10,24,.64);font:600 11px JetBrains Mono,monospace;letter-spacing:.08em;color:#ffd166;border-radius:3px"></div>
       </div>
       <div data-r="bar" style="position:absolute;left:26px;right:26px;bottom:calc(8vh + 24px);height:5px;background:rgba(255,255,255,.18);border-radius:3px"><div data-r="fill" style="height:100%;width:100%;transform:scaleX(0);transform-origin:0 50%;background:linear-gradient(90deg,#FF8C00,#00DAF3);border-radius:3px"></div></div>
-      <div data-r="rec" style="position:absolute;right:30px;top:calc(8vh + 18px);display:none;font:600 13px JetBrains Mono,monospace;letter-spacing:.08em;color:rgba(255,255,255,.84);text-shadow:0 1px 3px rgba(0,0,0,.7)"><span data-r="recDot" style="color:#ff3b30">&#9679;</span> REC <span data-r="recTime"></span></div>
+      <div data-r="rec" style="position:absolute;right:30px;top:calc(8vh + 64px);display:none;font:600 13px JetBrains Mono,monospace;letter-spacing:.08em;color:rgba(255,255,255,.84);text-shadow:0 1px 3px rgba(0,0,0,.7)"><span data-r="recDot" style="color:#ff3b30">&#9679;</span> REC <span data-r="recTime"></span></div>
       <div data-r="hint" style="position:absolute;left:26px;bottom:calc(8vh + 5px);font:500 11px Inter,sans-serif;opacity:.78;letter-spacing:.05em">Space pause · ← → seek 5s · [ ] speed · G director style · C next cut · 1-9, 0 pick camera · Esc return</div>`;
     document.body.appendChild(root);
     const q = (k: string): HTMLElement => root.querySelector(`[data-r="${k}"]`) as HTMLElement;
@@ -347,6 +367,7 @@ export class Replay {
     this.overrideType = null;
     this.overrideReason = '';
     this.haveRig = false;
+    this.prevActiveType = null;
     this.battleSlot = -1;
     this.baseNear = this.d.camera.near;
     this.baseFov = this.d.camera.fov;
@@ -422,6 +443,7 @@ export class Replay {
     this.lensBarrel = 0;
     this.exposureBias = 1;
     this.sheared = false;
+    this.flybyEnergy = 0;
     this.el.rec.style.display = 'none';
   }
 
@@ -500,18 +522,18 @@ export class Replay {
           const lens = (w: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, (2 * Math.atan(w / (3.56 * Math.max(1, d))) * 180) / Math.PI));
           if (type === 'apex-kerb') {
             look.set(s.x + fx * 0.9, s.y + 0.46, s.z + fz * 0.9);
-            fov = lens(8, 20, 50);
+            fov = lens(10, 22, 48);
           } else if (type === 'crane-jib') {
             look.set(s.x + fx * leadDist * 0.75, s.y + 0.85, s.z + fz * leadDist * 0.75);
-            fov = lens(shot.scenic ? 40 : 22, 14, 44);
+            fov = lens(shot.scenic ? 40 : 24, 18, 42);
           } else if (shot.scenic) {
             // the lake vista: a wider frame (26 m) aimed a little past the car toward the water, so the lake and the horizon fill the background
             look.set(s.x + fx * leadDist * 0.5 + lx * shot.side * 3, s.y + 0.4, s.z + fz * leadDist * 0.5 + lz * shot.side * 3);
-            fov = lens(26, 8, 40);
+            fov = lens(26, 16, 40);
           } else {
             // Classic GT telephoto lens breathing as car streaks past camera: a tight 13 m frame, the car a third of it
             look.set(s.x + fx * leadDist * 0.5, s.y + 0.74, s.z + fz * leadDist * 0.5);
-            fov = lens(13, 6, 36);
+            fov = lens(18, 16, 36);
           }
           follow = 0;
           isStatic = true;
@@ -579,13 +601,21 @@ export class Replay {
         if (shot.scenic && hasAnchor) {
           // over the lake: the camera ship holds station off the cliff (a slow drift), the car small on the road above the water
           const ease = u * u * (3 - 2 * u);
-          want.lerpVectors(anchorStart, anchorEnd, ease);
+          const wy0 = this.world.waterY;
+          const overWater = wy0 !== undefined && this.world.groundY(anchorStart.x, anchorStart.z) < wy0;
+          if (overWater) want.lerpVectors(anchorStart, anchorEnd, ease);
+          else { this.carRelative(anchorStart, shot, s, _v2); this.carRelative(anchorEnd, shot, s, want); want.lerpVectors(_v2, want, ease); }   // the bluff heli flies with the car
           want.x += sway(0) * 1.2; want.y += sway(1.7) * 0.8; want.z += sway(3.1) * 1.2;
-          // the car in the upper third, the water filling the bottom of the frame
-          scenicHeliAim(want, _v.set(s.x + fx * leadDist, s.y + 0.6, s.z + fz * leadDist), look);
+          // over the water: the car in the upper third, the lake filling the bottom of the frame. Over land (the lake far below the
+          // bluff): looking out past the car to the water, the car held inside the bottom edge.
+          _v.set(s.x + fx * leadDist, s.y + 0.6, s.z + fz * leadDist);
+          const wy = this.world.waterY;
+          if (wy !== undefined && this.world.groundY(anchorStart.x, anchorStart.z) < wy) scenicHeliAim(want, _v, look);
+          else revealAim(want, _v, lx * shot.side, lz * shot.side, SCENIC_HELI_FOV, look);
           fov = SCENIC_HELI_FOV;
           follow = 0;
-          isStatic = true;
+          isStatic = overWater;
+          if (!overWater) return { want, look, fov, follow, isStatic };   // flies with the car: no pull-in solver (the solved path is clear)
           break;
         }
         // Broadcast helicopter: high and far on the side or front quarter, a long lens, a slow orbit and a slight sway. It flies to where the
@@ -594,18 +624,50 @@ export class Replay {
         const dYaw = Math.atan2(Math.sin(ahead.yaw - s.yaw), Math.cos(ahead.yaw - s.yaw));
         const heading = s.yaw + dYaw * 0.6;
         const quarter = shot.seed < 0.5 ? 0.6 : 1.25;                 // front quarter or abeam
-        const ang = heading + shot.side * (quarter + 0.35 * u);
+        const baseAng = heading + shot.side * (quarter + 0.35 * u);
         const r = 82 + shot.seed * 26;
         const cx = s.x + (ahead.x - s.x) * 0.35, cz = s.z + (ahead.z - s.z) * 0.35;
-        const rawX = cx + Math.sin(ang) * r;
-        const rawZ = cz + Math.cos(ang) * r;
-        const obstacleTop = maxObstacleTopNear(this.world, rawX, rawZ, 26);
-        const h = Math.max(s.y + 30 + shot.seed * 16, obstacleTop + 16, this.world.groundY(rawX, rawZ) + 24);
-        want.set(rawX + sway(0) * 1.5, h + sway(2.3), rawZ + sway(4.1) * 1.5);
-        const lead = Math.min(12, speed * 0.3);
+        const heliAt = (off: number, out: THREE.Vector3): THREE.Vector3 => {
+          const a = baseAng + off;
+          const x = cx + Math.sin(a) * r, z = cz + Math.cos(a) * r;
+          const top = maxObstacleTopNear(this.world, x, z, 26);
+          return out.set(x, Math.max(s.y + 30 + shot.seed * 16, top + 16, this.world.groundY(x, z) + 24), z);
+        };
+        // a tower or a ridge in the long lens's line: first the ship swings round the car to the nearest clear bearing (downtown a climb
+        // alone never clears a block); only when no bearing is clear does it climb. Looked at every 0.35 s; on a cut it starts there.
+        if (this.heliSwingSnap || this.pt - this.heliSwingAt > 0.35) {
+          this.heliSwingAt = this.pt;
+          const clearAt = (off: number): boolean => {
+            heliAt(off, _v2);
+            return isSegmentClear3D(this.world, _v2.x, _v2.y + this.heliLiftT, _v2.z, s.x, s.y + 0.8, s.z, 3);   // a wide berth: a tower grazing the long lens fills half the frame
+          };
+          if (!clearAt(this.heliSwingT)) {
+            let found = NaN;
+            const sg0 = shot.side || 1;
+            for (const d of [0.45, 0.9, 1.4, 2.0, 2.7]) {
+              for (const sg of [sg0, -sg0]) {
+                const off = this.heliSwingT + sg * d;
+                if (Math.abs(off) <= 3.2 && clearAt(off)) { found = off; break; }
+              }
+              if (!Number.isNaN(found)) break;
+            }
+            if (!Number.isNaN(found)) this.heliSwingT = found;
+            else if (this.pt - this.heliLiftAt > 0.35) { this.heliLiftT = Math.min(80, this.heliLiftT + 20); this.heliLiftAt = this.pt; }
+          } else if (this.pt - this.heliLiftAt > 2.5 && this.heliLiftT > 0) { this.heliLiftT = Math.max(0, this.heliLiftT - 10); this.heliLiftAt = this.pt; }
+        }
+        if (this.heliSwingSnap) { this.heliSwing = this.heliSwingT; this.heliLift = this.heliLiftT; this.heliSwingSnap = false; }
+        else {
+          const step = this.frameDt * 0.75;   // a banking swing at most 0.75 rad/s, never a jump
+          this.heliSwing += Math.max(-step, Math.min(step, this.heliSwingT - this.heliSwing));
+        }
+        heliAt(this.heliSwing, want);
+        want.x += sway(0) * 1.5; want.y += sway(2.3); want.z += sway(4.1) * 1.5;
+        this.heliLift += (this.heliLiftT - this.heliLift) * Math.min(1, this.frameDt * 2.2);
+        want.y += this.heliLift;
+        const lead = Math.min(4, speed * 0.1);   // the frame is only 24 m wide at the car: a bigger lead pushes the car to the edge
         look.set(s.x + fx * lead, s.y + 0.7, s.z + fz * lead);
         // a 24 m frame at the car: long glass from far away
-        fov = Math.max(6, Math.min(30, (2 * Math.atan(24 / (3.56 * Math.max(1, want.distanceTo(look)))) * 180) / Math.PI));
+        fov = Math.max(16, Math.min(30, (2 * Math.atan(26 / (3.56 * Math.max(1, want.distanceTo(look)))) * 180) / Math.PI));
         follow = 1.6;
         break;
       }
@@ -613,17 +675,29 @@ export class Replay {
         if (shot.scenic && hasAnchor) {
           // the coast reveal: low beside the road on the land side, rising out over the cliff edge; the aim slides from the car to the water
           const ease = u * u * (3 - 2 * u);
-          want.lerpVectors(anchorStart, anchorEnd, ease);
-          const sea = new THREE.Vector3(lx * shot.side, 0, lz * shot.side);
-          look.set(s.x, s.y + 0.7, s.z).addScaledVector(sea, 70 * ease);
-          look.y -= 14 * ease;
-          fov = 50;
+          // the reveal flies with the car: the solved path (placed about the shot's middle) is carried along the road
+          this.carRelative(anchorStart, shot, s, _v2);
+          this.carRelative(anchorEnd, shot, s, want);
+          want.lerpVectors(_v2, want, ease);
+          _v.set(s.x, s.y + 0.7, s.z);
+          revealAim(want, _v, lx * shot.side, lz * shot.side, DRONE_REVEAL_FOV, look);
+          // the aim slides from the car to the reveal (unit-length blend of the two directions, so the turn is even)
+          const toCar = _v2.subVectors(_v, want).normalize();
+          look.sub(want).normalize().lerp(toCar, 1 - ease).normalize().multiplyScalar(100).add(want);
+          fov = DRONE_REVEAL_FOV;
           follow = 0;
-          isStatic = true;
-          break;
+          return { want, look, fov, follow, isStatic: false };              // flies with the car: no pull-in solver (the solved path is clear)
         }
         const move = shot.variant ?? 0;
-        const safeY = (x: number, z: number, y: number): number => Math.max(y, maxObstacleTopNear(this.world, x, z, 16) + 10, this.world.groundY(x, z) + 12);
+        const safeY = (x: number, z: number, y: number): number => {
+          const target = Math.max(y, maxObstacleTopNear(this.world, x, z, 24) + 12, this.world.groundY(x, z) + 14);
+          if (!this.droneFloorInit) { this.droneFloorY = target; this.droneFloorInit = true; }
+          else {
+            const k = target > this.droneFloorY ? 1 - Math.exp(-this.frameDt * 2.4) : 1 - Math.exp(-this.frameDt * 0.7);
+            this.droneFloorY += (target - this.droneFloorY) * k;
+          }
+          return Math.max(y, this.droneFloorY);
+        };
         if (move === 0) {
           // top-down: straight over the car, a little ahead, slowly climbing and turning with it
           const h = 34 + u * 14;
@@ -637,9 +711,10 @@ export class Replay {
           const back = 26 - u * 20, h = 14 + u * 22;
           const px = s.x - fx * back + lx * shot.side * 14, pz = s.z - fz * back + lz * shot.side * 14;
           want.set(px, safeY(px, pz, s.y + h), pz);
-          look.set(s.x + fx * (6 + u * 16), s.y + 0.5, s.z + fz * (6 + u * 16));
-          fov = 44;
-          follow = 3;
+          // aimed just ahead of the car (a long lead tipped it out of the bottom of the frame as the drone climbed)
+          look.set(s.x + fx * (2 + u * 5), s.y + 0.5, s.z + fz * (2 + u * 5));
+          fov = 46;
+          follow = 5;
         } else {
           // corner sweep: the drone swings across the corner as the car goes through it, high and wide
           const ang = s.yaw + Math.PI * 0.5 * shot.side + (u - 0.5) * 1.6 * shot.side;
@@ -689,11 +764,24 @@ export class Replay {
       }
     }
 
-    if (!isStatic) {
+    if (!isStatic && type !== 'heli' && type !== 'drone') {
       want.copy(resolveClearMovingCamera(this.world, s.x, s.y, s.z, want, type === 'fender-brake' ? 0.28 : 0.7, inTun));
     }
 
     return { want, look, fov, follow, isStatic };
+  }
+
+  /**
+   * A coast shot's solved camera point (placed about the shot's middle sample) carried with the car: the same offset in the car's frame,
+   * turned with its heading, kept 5 m over the ground.
+   */
+  private carRelative(p: THREE.Vector3, shot: DirectedShot, s: ReplaySample, out: THREE.Vector3): THREE.Vector3 {
+    const m = this.sampleAt((shot.t0 + shot.t1) * 0.5);
+    const dyaw = s.yaw - m.yaw, c = Math.cos(dyaw), sn = Math.sin(dyaw);
+    const dx = p.x - m.x, dz = p.z - m.z;
+    out.set(s.x + dx * c + dz * sn, p.y - m.y + s.y, s.z - dx * sn + dz * c);
+    out.y = Math.max(out.y, this.world.groundY(out.x, out.z) + 5);
+    return out;
   }
 
   /** drives the world's weather / time of day from the recording at the playhead */
@@ -769,7 +857,15 @@ export class Replay {
 
     const cutNow = idx !== this.shotIdx || (this.manualCam !== null && !this.manualShown);
     this.cameraCut = cutNow;
+    this.frameDt = playDt;
     if (cutNow) {
+      this.flybyEnergy = 0;
+      this.heliLift = this.heliLiftT = 0;
+      this.heliLiftAt = -1e9;
+      this.heliSwing = this.heliSwingT = 0;
+      this.heliSwingAt = -1e9;
+      this.heliSwingSnap = true;
+      this.droneFloorInit = false;
       this.shotIdx = idx;
       this.manualShown = this.manualCam !== null;
       this.battleSlot = -1;
@@ -796,8 +892,10 @@ export class Replay {
     }
     if (this.manualCam === null) this.manualShown = false;
 
-    const activeType: ReplayShotType =
+    let activeType: ReplayShotType =
       this.overrideType ?? (this.manualCam !== null ? MANUAL_SHOT_ORDER[this.manualCam] : baseShot.type);
+    // an aerial picked by hand while the car is under the rock would film the hillside: the low chase until it comes out
+    if ((activeType === 'heli' || activeType === 'drone') && ((s.flags & REPLAY_FLAG_TUNNEL) !== 0 || !!this.world.inTunnel?.(s.x, s.z))) activeType = 'tunnel-chase';
     const useManualAnchor = this.manualCam !== null && this.manualAnchorShotIdx === idx;
     const anchorStart = useManualAnchor ? this.manualAnchor : baseShot.anchor;
     const anchorEnd = useManualAnchor ? this.manualAnchorEnd : baseShot.anchorEnd;
@@ -815,7 +913,8 @@ export class Replay {
     const clearNow = isSegmentClear3D(this.world, rig.want.x, rig.want.y, rig.want.z, s.x, s.y + 0.72, s.z, 0.85);
     if (!clearNow) {
       this.occludedTimer += playDt;
-      if (this.occludedTimer > 0.14 && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake' && activeType !== 'dashcam') {
+      // (the heli gets a second to climb over what blocks it before the cut)
+      if (this.occludedTimer > (activeType === 'heli' ? 1.2 : 0.14) && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake' && activeType !== 'dashcam') {
         const inTun = (s.flags & REPLAY_FLAG_TUNNEL) !== 0 || !!this.world.inTunnel?.(s.x, s.z);
         this.overrideType = inTun ? 'tunnel-chase' : 'chase-dolly';
         this.cameraCut = true;
@@ -830,18 +929,27 @@ export class Replay {
       this.occludedTimer = Math.max(0, this.occludedTimer - playDt * 2);
     }
 
+    // Any camera-type change (director cut, manual key, tunnel fallback, LOS recovery) is a hard cut — snap body AND lens.
+    if (this.prevActiveType !== null && activeType !== this.prevActiveType) this.cameraCut = true;
+    this.prevActiveType = activeType;
+
     // A rig whose target jumps inside a shot (the battle rival lost and the two-shot falling back to the hero angle, the clear-camera
     // solver mirroring or pulling in past a facade) is a new camera, not a camera move. Easing toward it swooped
     // the body across the street and ramped the lens at the zoom limit for a second or more: the "zoom" after some cuts. Cut to it.
-    // (Not the heli: it rides over roofs on purpose. At most one such cut per 0.6 s, so a solver flickering at a colonnade can't strobe.)
+    // (Use a short 0.15s debounce so post-cut snaps still fire immediately without strobing at a colonnade; catch large FOV jumps even on heli/dashcam.)
     this.sinceCut += playDt;
-    if (!this.cameraCut && this.haveRig && activeType !== 'heli' && activeType !== 'dashcam' && this.sinceCut > 0.6) {
+    if (!this.cameraCut && this.haveRig && this.sinceCut > 0.15) {
       const adv = playDt * this.rate * this.slow;                       // replay seconds this frame: continuous rigs move with them
-      const cx = rig.isStatic ? 0 : s.x - this.prevRigCar.x;
-      const cy = rig.isStatic ? 0 : s.y - this.prevRigCar.y;
-      const cz = rig.isStatic ? 0 : s.z - this.prevRigCar.z;
-      const jump = Math.hypot(rig.want.x - this.prevRigWant.x - cx, rig.want.y - this.prevRigWant.y - cy, rig.want.z - this.prevRigWant.z - cz);
-      if (jump > 2.5 + 40 * adv || Math.abs(rig.fov - this.prevRigFov) > 6 + 60 * adv) this.cameraCut = true;
+      const fovDelta = Math.abs(rig.fov - this.prevRigFov);
+      if (!rig.isStatic && activeType !== 'heli' && activeType !== 'drone' && fovDelta > 10 + 70 * adv) {
+        this.cameraCut = true;
+      } else if (activeType !== 'heli' && activeType !== 'dashcam') {
+        const cx = rig.isStatic ? 0 : s.x - this.prevRigCar.x;
+        const cy = rig.isStatic ? 0 : s.y - this.prevRigCar.y;
+        const cz = rig.isStatic ? 0 : s.z - this.prevRigCar.z;
+        const jump = Math.hypot(rig.want.x - this.prevRigWant.x - cx, rig.want.y - this.prevRigWant.y - cy, rig.want.z - this.prevRigWant.z - cz);
+        if (jump > 2.5 + 40 * adv || fovDelta > 6 + 60 * adv) this.cameraCut = true;
+      }
     }
     if (this.cameraCut) this.sinceCut = 0;
     this.prevRigWant.copy(rig.want);
@@ -850,6 +958,8 @@ export class Replay {
     this.haveRig = true;
 
     const styleMeta = DIRECTOR_STYLES[this.style];
+    // On choppy frame rates (> 35 ms), cap per-frame camera damping step so panning never lunges or snaps violently
+    const camDt = Math.min(playDt, 0.05);
     const carP = _carP.set(s.x, s.y, s.z);
     if (this.cameraCut) {
       // Snap cleanly on broadcast cuts — never swoop across the city!
@@ -858,26 +968,26 @@ export class Replay {
       this.fov = rig.fov;
     } else if (this.legacySmooth) {
       if (rig.follow === 0) this.camPos.copy(rig.want);
-      else this.camPos.lerp(rig.want, 1 - Math.exp(-playDt * rig.follow));
-      this.camLook.lerp(rig.look, 1 - Math.exp(-playDt * styleMeta.panLag));
-      // Limit zoom velocity between cuts, especially when a subject passes a fixed lens.
-      const lensStep = (rig.fov-this.fov)*(1-Math.exp(-playDt*4));
-      const limit = Math.min(0.65,playDt*9);
-      this.fov += Math.max(-limit,Math.min(limit,lensStep));
+      else this.camPos.lerp(rig.want, Math.min(0.45, 1 - Math.exp(-camDt * rig.follow)));
+      this.camLook.lerp(rig.look, Math.min(0.45, 1 - Math.exp(-camDt * styleMeta.panLag)));
+      // Smooth lens motion between cuts without jarring mid-shot snap zooms; real cuts already snap this.fov above.
+      const lensStep = (rig.fov - this.fov) * (1 - Math.exp(-camDt * 6));
+      const limit = camDt * 24;
+      this.fov += Math.max(-limit, Math.min(limit, lensStep));
     } else {
       // The rigs ease in the car's frame. Easing the world position toward a target running at 50 m/s left the camera metres behind it,
       // and how many metres changed with every frame's length (a 33 ms frame closes more of the gap than a 16 ms one): the car shook in
       // the frame on every uneven frame. Here the car's own motion (already smooth) is carried exactly; only the offset eases.
       if (rig.rigid || rig.follow === 0) this.camOff.subVectors(rig.want, carP);
-      else this.camOff.lerp(_v.subVectors(rig.want, carP), 1 - Math.exp(-playDt * rig.follow));
+      else this.camOff.lerp(_v.subVectors(rig.want, carP), Math.min(0.45, 1 - Math.exp(-camDt * rig.follow)));
       if (rig.rigid) this.lookOff.subVectors(rig.look, carP);
-      else this.lookOff.lerp(_v.subVectors(rig.look, carP), 1 - Math.exp(-playDt * styleMeta.panLag));
+      else this.lookOff.lerp(_v.subVectors(rig.look, carP), Math.min(0.5, 1 - Math.exp(-camDt * styleMeta.panLag)));
       this.camPos.addVectors(carP, this.camOff);
       this.camLook.addVectors(carP, this.lookOff);
-      // the lens: a fixed camera's zoom follows the (smooth) distance to the car closely, a moving rig's eases
+      // the lens: real cuts snap this.fov immediately above; within a shot, track smoothly without jarring mid-shot zoom snaps or yo-yo lag
       const fixed = rig.isStatic || rig.rigid;
-      const lensStep = (rig.fov - this.fov) * (1 - Math.exp(-playDt * (fixed ? 10 : 4)));
-      const limit = playDt * (fixed ? 45 : 9);
+      const lensStep = (rig.fov - this.fov) * (1 - Math.exp(-camDt * (fixed ? 12 : 6)));
+      const limit = camDt * (fixed ? 48 : 22);
       this.fov += Math.max(-limit, Math.min(limit, lensStep));
     }
     if (this.cameraCut || this.legacySmooth) { this.camOff.subVectors(this.camPos, carP); this.lookOff.subVectors(this.camLook, carP); }
@@ -886,6 +996,7 @@ export class Replay {
     cam.position.copy(this.camPos);
     const onboard = activeType === 'dashcam';
     this.lensBarrel = onboard ? 0.3 : 0;
+    const shakeScale = dt > 0.04 ? Math.max(0.15, 1 - (dt - 0.04) * 14) : 1; // suppress high-frequency shake aliasing on choppy frames
     if (onboard) {
       // mount vibration: speed and road roughness (the suspension's own movement), a buzz the frame rate aliases like a real action cam's
       const wc = s.wheelComp;
@@ -893,7 +1004,7 @@ export class Replay {
       if (wc) for (let k = 0; k < 4; k++) this.dashPrevComp[k] = wc[k];
       this.dashRough += (Math.min(0.2, rough + s.hit * 0.1) - this.dashRough) * Math.min(1, playDt * 8);
       const sp = Math.abs(s.speed), tt = this.pt;
-      const amp = (0.0012 + sp * 0.00005) * (1 + this.dashRough * 40) * (this.paused ? 0 : 1);
+      const amp = (0.0012 + sp * 0.00005) * (1 + this.dashRough * 40) * (this.paused ? 0 : 1) * shakeScale;
       cam.position.x += (Math.sin(tt * 97.1) * 0.6 + Math.sin(tt * 151.7 + 1.1) * 0.4) * amp;
       cam.position.y += (Math.sin(tt * 83.3 + 0.4) * 0.6 + Math.sin(tt * 173.9) * 0.4) * amp * 1.4;
       cam.position.z += Math.sin(tt * 119.3 + 2.2) * amp * 0.5;
@@ -909,12 +1020,58 @@ export class Replay {
       this.dashRough = 0;
     }
     if (activeType !== 'heli' && activeType !== 'fender-brake' && !onboard) {
+      // Aerodynamic close-pass wake buffeting: when the player car or any rival blasts close past a trackside,
+      // kerb, jib, or low dolly lens, bow-wave pressure punches the tripod & trails off in turbulent slipstream!
+      const isStaticRig = activeType === 'trackside' || activeType === 'apex-kerb' || activeType === 'crane-jib';
+      const maxWakeD = isStaticRig ? 18 : 11;
+      let peakWake = 0;
+      let peakSide = this.flybySide;
+      const evalWake = (cx: number, cy: number, cz: number, yaw: number, spRaw: number) => {
+        const sp = Math.abs(spRaw);
+        if (sp < 12) return;
+        const rx = this.camPos.x - cx, ry = this.camPos.y - (cy + 0.7), rz = this.camPos.z - cz;
+        const d = Math.hypot(rx, ry * 1.35, rz);
+        if (d > maxWakeD) return;
+        const fxC = Math.sin(yaw) * (spRaw >= 0 ? 1 : -1);
+        const fzC = Math.cos(yaw) * (spRaw >= 0 ? 1 : -1);
+        // Dot along car's travel: <0 means car is approaching, ~0 abeam, >0 trailing wake slamming the camera!
+        const behind = (-rx * fxC - rz * fzC) / Math.max(1.0, d);
+        const wakeEnv = behind < -0.55 ? 0 : behind < 0.0 ? (behind + 0.55) / 0.55 : Math.max(0.25, 1.0 - behind * 0.45);
+        const prox = Math.max(0, 1 - d / maxWakeD);
+        const spK = Math.min(2.0, Math.pow(sp / 42, 1.85));
+        const rigMul = isStaticRig ? 1.35 : 0.72;
+        const w = Math.min(1.0, prox * prox * spK * wakeEnv * rigMul * 1.6);
+        if (w > peakWake) {
+          peakWake = w;
+          peakSide = (rx * fzC - rz * fxC) >= 0 ? 1 : -1;
+        }
+      };
+      if (!this.paused) {
+        evalWake(s.x, s.y, s.z, s.yaw, s.speed);
+        for (const op of opps) evalWake(op.x, op.y, op.z, op.yaw, op.speed);
+      }
+      if (peakWake > this.flybyEnergy) {
+        this.flybyEnergy += (peakWake - this.flybyEnergy) * Math.min(1, playDt * 22);
+        this.flybySide = peakSide;
+      } else {
+        this.flybyEnergy *= Math.exp(-playDt * 5.2);
+        if (this.flybyEnergy < 0.002) this.flybyEnergy = 0;
+      }
+
       // Subtle low-frequency broadcast camera breathing (eliminates 39/53 rad/s high-frequency aliasing jitter!)
       const speed = Math.abs(s.speed);
       const prox = 1 / Math.max(1, this.camPos.distanceTo(this.camLook) * 0.08);
-      const amp = speed * 0.00008 * styleMeta.shakeScale * (activeType === 'apex-kerb' ? 1.8 : 1.0) * (0.4 + prox);
-      cam.position.x += Math.sin(this.t * 3.1) * amp;
-      cam.position.y += Math.sin(this.t * 4.3) * amp;
+      const baseAmp = speed * 0.00008 * styleMeta.shakeScale * shakeScale * (activeType === 'apex-kerb' ? 1.8 : 1.0) * (0.4 + prox);
+      const wakeAmp = this.flybyEnergy * 0.095 * shakeScale * (activeType === 'apex-kerb' ? 1.35 : 1.0);
+      const tt = this.t;
+      cam.position.x += Math.sin(tt * 3.1) * baseAmp + (Math.sin(tt * 37.3) * 0.6 + Math.sin(tt * 61.9 + 1.3) * 0.4) * wakeAmp;
+      cam.position.y += Math.sin(tt * 4.3) * baseAmp + (Math.cos(tt * 43.1 + 0.7) * 0.6 + Math.sin(tt * 71.3) * 0.4) * wakeAmp * 0.85;
+      cam.position.z += Math.sin(tt * 29.7 + 2.1) * wakeAmp * 0.35;
+      // Directional bow-wave tilt jolt as the car punches past abeam
+      const rollTilt = this.flybyEnergy * 0.028 * this.flybySide * shakeScale * (0.45 + 0.55 * Math.sin(tt * 23.7));
+      cam.up.set(rollTilt, 1, 0).normalize();
+    } else if (!onboard) {
+      this.flybyEnergy = 0;
     }
     cam.lookAt(this.camLook);
     const near = onboard ? 0.05 : cam.position.distanceTo(this.camLook) < 5 ? 0.075 : 0.35;

@@ -168,8 +168,12 @@ export function designHiddenRoad(plan: HiddenRoadPlan, ground: (x: number, z: nu
   // tunnels: every run of 60 m or more with real cover over the road (the bored spans, and anywhere else the grade cap left the road deep under a hill)
   const tunnels: { from: number; to: number }[] = [];
   let run = -1;
+  // never through a hairpin: where the road folds back past itself (another stretch of it closer than two tubes' width) the legs' tubes would cut
+  // through each other, so the fold is an open cutting and the tunnels end either side of it
+  const tubeW = 2 * (plan.half + 2.2) + 3;
+  const folds = (i: number): boolean => { for (let j = 0; j < n; j++) if (Math.abs(i - j) >= 6 && Math.hypot(xz[i][0] - xz[j][0], xz[i][1] - xz[j][1]) < tubeW) return true; return false; };
   for (let i = 0; i <= n; i++) {
-    const covered = i < n && g[i] - y[i] >= COVER;
+    const covered = i < n && g[i] - y[i] >= COVER && !folds(i);
     if (covered && run < 0) run = i;
     if (!covered && run >= 0) { if ((i - 1 - run) * STEP >= 60) tunnels.push({ from: run, to: i - 1 }); run = -1; }
   }

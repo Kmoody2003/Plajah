@@ -2689,7 +2689,7 @@ function onDistrictLot(x: number, z: number, m: number): boolean {
 }
 let industrialYs: number[] | undefined;               // its design heights along the path (industrialProfile)
 let industrialLevels: number[] | undefined;
-let industrialRailSpans: ({ x0: number; z0: number; y0: number; x1: number; z1: number; y1: number; half: number } | undefined)[] | undefined;   // the civil pass: the rail bridge runs the girder span replaces
+let industrialRailSpans: ({ pts: [number, number, number][]; half: number } | undefined)[] | undefined;   // the civil pass: the rail bridge runs the girder span replaces
 let industrialCarried: { line: number; from: number; to: number }[] = [];
 let industrialEarthwork: ((x: number, z: number) => boolean) | null = null;   // the civil pass: inside the Ironworks' cuttings and on its embankments (no trees)           // what each grade feature crosses: the rail's / the highway's own height there (the civil pass sets the rail bridge on it)
 let indNear: ((x: number, z: number, r: number) => boolean) | null = null;
@@ -3781,6 +3781,21 @@ async function buildCity(): Promise<void> {
   if (!location.search.includes('plajahindustrial=0')) {
     void fetchPersistentIndustrialPlan(BASE).then((indPlan) => {
       if (!indPlan) return;
+      // the civil pass: no Ironworks building stands on the course's corridor or in its cuttings and on its embankments (they were placed by the old line)
+      const iwEarth = industrialEarthwork;
+      if (IW_POLISH && iwEarth) {
+        const keep = indPlan.buildings.filter((b) => {
+          if (b.district !== 'ironworks') return true;
+          const c = Math.cos(b.rotY), s2 = Math.sin(b.rotY);
+          for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) {
+            const lx = u * b.w, lz = v * b.d, x = b.x + lx * c + lz * s2, z = b.z - lx * s2 + lz * c;
+            if (iwEarth(x, z) || onCourse(x, z, 3, ['ironworks_industrial_circuit'])) return false;
+          }
+          return true;
+        });
+        console.log('ironworks buildings off the earthworks', indPlan.buildings.length - keep.length);
+        indPlan = { ...indPlan, buildings: keep };
+      }
       industrialArch?.dispose();
       industrialArch = null;
       return buildIndustrialArchitectureRuntime({
@@ -7227,7 +7242,7 @@ function buildFurniture(): void {
   }
   if (utilData) {
     // a pylon standing on a race course or any road/highway walks along its line (toward a neighbour) to the nearest clear spot, so the wires still run pylon to pylon
-    const pylonBad = (x: number, z: number): boolean => onCourse(x, z, 9) || (FOOT_KEEP && onRoadFoot(x, z, 6, true));
+    const pylonBad = (x: number, z: number): boolean => onCourse(x, z, 9) || (FOOT_KEEP && onRoadFoot(x, z, 6, true)) || (IW_POLISH && !!industrialEarthwork?.(x, z));   // nor in an Ironworks cutting or on its embankment
     let moved = 0;
     utilData.pylons.forEach((py, i) => {
       if (!pylonBad(py.x, py.z)) return;
@@ -12948,18 +12963,26 @@ async function boot(): Promise<void> {
         (simPlan?.net?.lines ?? []).forEach((l, li) => l.profile.pts.forEach((q, k) => { const d = Math.hypot(q[0] - f.at[0], q[1] - f.at[1]); if (d < 25 && (!best || d < best.d)) best = { li, k, d }; }));
         if (!best) return undefined;
         const { li, k } = best as { li: number; k: number; d: number }, line = simPlan!.net!.lines[li], R = line.profile;
-        const b = R.bridges.find((q) => q.from <= k + 1 && q.to >= k - 1); if (!b || R.cum[b.to] - R.cum[b.from] > 140) return undefined;
-        industrialCarried.push({ line: line.index, from: b.from, to: b.to });
-        return { x0: R.pts[b.from][0], z0: R.pts[b.from][1], y0: R.y[b.from], x1: R.pts[b.to][0], z1: R.pts[b.to][1], y1: R.y[b.to], half: (line.tracks === 2 ? line.trackSpacing + 5.4 : 5.6) / 2 };
+        // the stretch of the line over the open cutting: every rail point within 40 m of the course (the cutting is dug out to its slopes' toes there), so the
+        // span runs from bank to bank; the line's own bridge deck, where it has one, carries on beyond and meets the span's ends
+        const near = (i: number): boolean => pts.some((q) => Math.hypot(q.x - R.pts[i][0], q.z - R.pts[i][1]) < 40);
+        let i0 = k, i1 = k;
+        while (i0 > 0 && near(i0 - 1) && R.mode[i0 - 1] !== 'tunnel' && R.cum[k] - R.cum[i0 - 1] < 55) i0--;
+        while (i1 < R.pts.length - 1 && near(i1 + 1) && R.mode[i1 + 1] !== 'tunnel' && R.cum[i1 + 1] - R.cum[k] < 55) i1++;
+        if (i1 - i0 < 2) return undefined;
+        industrialCarried.push({ line: line.index, from: i0, to: i1 });
+        const sp: [number, number, number][] = []; for (let i = i0; i <= i1; i++) sp.push([R.pts[i][0], R.pts[i][1], R.y[i]]);
+        return { pts: sp, half: (line.tracks === 2 ? line.trackSpacing + 5.4 : 5.6) / 2 };
       });
       // the course's own corridor: no country road surface lies in it below the highway bridge (a sliver of the highway's ribbon draped into the underpass
       // cutting stood 1 m proud of the course, 4.5 m left of centre); roads crossing at grade are covered by the course's pavement there anyway
       if (IW_POLISH) {
-        const ys = industrialYs ?? [], cell = new Map<string, number[]>(), C = 24;
+        const cell = new Map<string, number[]>(), C = 24;   // the design heights are read when asked (they are worked out just below)
         pts.forEach((q, i) => { const key = Math.floor(q.x / C) + ',' + Math.floor(q.z / C); (cell.get(key) ?? cell.set(key, []).get(key)!).push(i); });
         // the earthworks: a cutting or an embankment more than 1.2 m deep, out to its slope's toe (1:2 and the formation's 20 m flat), takes no trees
         const g0 = pts.map((q) => hAt(q.x, q.z));
         industrialEarthwork = (x, z) => {
+          const ys = industrialYs; if (!ys) return false;
           const cx = Math.floor(x / C), cz = Math.floor(z / C);
           for (let a = -3; a <= 3; a++) for (let b2 = -3; b2 <= 3; b2++) for (const i of cell.get((cx + a) + ',' + (cz + b2)) ?? []) {
             const dh = Math.abs(ys[i] + 0.42 - g0[i]); if (dh < 1.2) continue;
@@ -12968,6 +12991,7 @@ async function boot(): Promise<void> {
           return false;
         };
         setCountryRoadClip((x, y, z) => {
+          const ys = industrialYs; if (!ys) return false;
           const cx = Math.floor(x / C), cz = Math.floor(z / C);
           for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) for (const i of cell.get((cx + a) + ',' + (cz + b2)) ?? []) {
             const p0 = pts[i], p1 = pts[(i + 1) % pts.length], dx = p1.x - p0.x, dz = p1.z - p0.z, L2 = dx * dx + dz * dz || 1;
@@ -12978,7 +13002,8 @@ async function boot(): Promise<void> {
           return false;
         });
       }
-      console.log('ironworks rail spans', JSON.stringify(industrialRailSpans.map((r) => r && { len: Math.round(Math.hypot(r.x1 - r.x0, r.z1 - r.z0)), dy: +(r.y1 - r.y0).toFixed(2) })));
+      if (import.meta.env.DEV) Object.assign(window, { apexIwRailSpans: { spans: industrialRailSpans, carried: industrialCarried }, apexIwEarth: industrialEarthwork, apexVegOk: vegOk });
+      console.log('ironworks rail spans', JSON.stringify(industrialRailSpans.map((r) => r && { n: r.pts.length, dy: +(r.pts[r.pts.length - 1][2] - r.pts[0][2]).toFixed(2) })));
       industrialYs = industrialProfile(pts, industrialGrade, (x, z) => hAt(x, z), { polish: IW_POLISH, levels: industrialLevels });
       const ys = industrialYs, n = pts.length;
       for (const r of roads.slice(circuitRoadCount)) {

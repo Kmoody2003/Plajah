@@ -174,8 +174,8 @@
     "bumperRearY": 0.46,
     "skirtY": 0.32,
     "archLipAdd": 0.042,
-    "wingCarbonZ": -9.0,
-    "wingCarbonY": 9.0,
+    "wingCarbonZ": -9,
+    "wingCarbonY": 9,
     "grilleLoY": 0.582,
     "grilleHiY": 0.872,
     "grilleStyle": "truck"
@@ -208,7 +208,11 @@
         "lod2"
       ]
     ],
-    "roughnessScale": 2.2
+    "roughnessScale": 2.2,
+    "align": {
+      "yawDeg": -3.46,
+      "shiftX": 0.082
+    }
   },
   "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.089 profile error)"
 }

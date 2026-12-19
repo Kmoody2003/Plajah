@@ -10,6 +10,14 @@ import { locomotive as libLocomotive, wagon as libWagon, type WagonKind } from '
  * Railways in the world: ballast and rails laid on the carved ground, bridges on piers, tunnel portals, level crossings with flashing lights and gates,
  * platforms, canopies and station buildings, and the trains themselves (a few meshes per train, positioned from the sim every frame).
  */
+/**
+ * Bridges another builder carries instead (the Ironworks circuit's through plate-girder span over its rail underpass): the line's own deck, side walls,
+ * piers, caps and abutments are left out along them, and the ballast, sleepers and rails are laid on the other builder's deck at the profile's height
+ * as everywhere else (so the trains run where they always did). Set before the rail scenes are built (region.ts).
+ */
+let carriedBridges: { line: number; from: number; to: number }[] = [];
+export function setCarriedRailBridges(list: { line: number; from: number; to: number }[]): void { carriedBridges = list; }
+
 interface Acc { pos: number[]; uv: number[]; idx: number[]; v: number }
 const acc = (): Acc => ({ pos: [], uv: [], idx: [], v: 0 });
 function accMesh(a: Acc, mat: THREE.Material, shadow = true): THREE.Mesh | null {
@@ -159,16 +167,70 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     for (let i = 0; i + 1 < n; i++) if (P.mode[i] !== 'tunnel' || P.mode[i + 1] !== 'tunnel') addCorr(P.pts[i][0], P.pts[i][1], P.pts[i + 1][0], P.pts[i + 1][1], dbl ? sp / 2 : 0);
     // bridges and viaducts
     for (const b of P.bridges) {
-      const w = (dbl ? sp + 5.4 : 5.6), a = Math.max(0, b.from), e = Math.min(n - 1, b.to);
-      strip(P, a, e, -w / 2, w / 2, -1.95, A.deck, 4);
-      wall(P, a, e, -w / 2, -1.95, -0.1, A.wall); wall(P, a, e, w / 2, -1.95, -0.1, A.wall);
-      wall(P, a, e, -w / 2, -0.1, 0.55, A.wall); wall(P, a, e, w / 2, -0.1, 0.55, A.wall);                 // ballast retaining walls
+      const w = (dbl ? sp + 5.4 : 5.6);
+      // the run, less any stretch another builder's span carries (its deck meets the span's ends)
+      let runs: [number, number][] = [[Math.max(0, b.from), Math.min(n - 1, b.to)]];
+      for (const c of carriedBridges) if (c.line === line.index) runs = runs.flatMap(([a, e]): [number, number][] => (c.to <= a || c.from >= e ? [[a, e]] : [[a, c.from], [c.to, e]]).filter(([x, y]) => y > x) as [number, number][]);
+      for (const [a, e] of runs) {
+        strip(P, a, e, -w / 2, w / 2, -1.95, A.deck, 4);
+        wall(P, a, e, -w / 2, -1.95, -0.1, A.wall); wall(P, a, e, w / 2, -1.95, -0.1, A.wall);
+        wall(P, a, e, -w / 2, -0.1, 0.55, A.wall); wall(P, a, e, w / 2, -0.1, 0.55, A.wall);               // ballast retaining walls
+      }
     }
+    // Full Continuous Underground Subway Tunnel Architecture on Ironport Metro city tunnels (+ mouth linings on rural tunnels!)
+    // Collect underground station sample ranges so narrow tunnel lining walls stop cleanly at station cavern portals!
+    const subStationSpans: [number, number][] = line.city
+      ? line.stops
+          .filter((st) => st.kind !== 'terminus' && profileModeAt(P, st.s) === 'tunnel')
+          .map((st) => {
+            const si = Math.max(1, Math.min(n - 2, Math.round(st.s / 10)));
+            return [si - 5, si + 5] as [number, number];
+          })
+          .sort((a, b) => a[0] - b[0])
+      : [];
+    const inSubStation = (idx: number): boolean => subStationSpans.some(([s0, s1]) => idx >= s0 && idx <= s1);
     for (const t of P.tunnels) {
-      // a little lining at each mouth
       const ow = dbl ? 6.4 : 3.6, oh = 6.2;
-      for (const [i0, i1] of [[t.from, Math.min(t.to, t.from + 6)], [Math.max(t.from, t.to - 6), t.to]] as [number, number][]) {
-        wall(P, i0, i1, -ow, -0.3, oh, A.lining); wall(P, i0, i1, ow, -0.3, oh, A.lining); strip(P, i0, i1, -ow, ow, oh, A.lining, 6); strip(P, i0, i1, -ow, ow, -0.3, A.lining, 6);
+      if (line.city) {
+        const iStart = Math.max(0, t.from), iEnd = Math.min(n - 1, t.to);
+        // Continuous steel rails & concrete trackbed invert run seamlessly through both tunnels & underground stations
+        strip(P, iStart, iEnd, -ow, ow, -0.32, A.deck, 6);
+        for (const lat of lats) {
+          for (const s of [-0.7175, 0.7175]) {
+            strip(P, iStart, iEnd, s - 0.037, s + 0.037, 0.03, A.steel, 6, lat);
+          }
+        }
+        // Emit vaulted tunnel walls, haunches & emergency walkways ONLY outside the 96 m underground station caverns
+        // so the illuminated white ceramic subway-tile station walls & mosaic friezes remain 100% unobstructed!
+        let cur = iStart;
+        for (const [s0, s1] of subStationSpans) {
+          if (s1 < cur || s0 > iEnd) continue;
+          const segEnd = Math.min(iEnd, s0);
+          if (segEnd > cur) {
+            wall(P, cur, segEnd, -ow, -0.35, oh - 1.1, A.lining);
+            wall(P, cur, segEnd, ow, -0.35, oh - 1.1, A.lining, true);
+            slope(P, cur, segEnd, -ow, oh - 1.1, -ow + 1.4, oh, A.lining, 6);
+            slope(P, cur, segEnd, ow - 1.4, oh, ow, oh - 1.1, A.lining, 6);
+            strip(P, cur, segEnd, -ow + 1.4, ow - 1.4, oh, A.lining, 6);
+            strip(P, cur, segEnd, -ow, -ow + 1.05, 0.95, A.wall, 4);
+            strip(P, cur, segEnd, ow - 1.05, ow, 0.95, A.wall, 4);
+          }
+          cur = Math.max(cur, s1);
+        }
+        if (iEnd > cur) {
+          wall(P, cur, iEnd, -ow, -0.35, oh - 1.1, A.lining);
+          wall(P, cur, iEnd, ow, -0.35, oh - 1.1, A.lining, true);
+          slope(P, cur, iEnd, -ow, oh - 1.1, -ow + 1.4, oh, A.lining, 6);
+          slope(P, cur, iEnd, ow - 1.4, oh, ow, oh - 1.1, A.lining, 6);
+          strip(P, cur, iEnd, -ow + 1.4, ow - 1.4, oh, A.lining, 6);
+          strip(P, cur, iEnd, -ow, -ow + 1.05, 0.95, A.wall, 4);
+          strip(P, cur, iEnd, ow - 1.05, ow, 0.95, A.wall, 4);
+        }
+        void inSubStation;
+      } else {
+        for (const [i0, i1] of [[t.from, Math.min(t.to, t.from + 6)], [Math.max(t.from, t.to - 6), t.to]] as [number, number][]) {
+          wall(P, i0, i1, -ow, -0.3, oh, A.lining); wall(P, i0, i1, ow, -0.3, oh, A.lining); strip(P, i0, i1, -ow, ow, oh, A.lining, 6); strip(P, i0, i1, -ow, ow, -0.3, A.lining, 6);
+        }
       }
     }
   }
@@ -176,9 +238,43 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
 
   // the civil structures: piers, city columns, arch spans, the deep-gorge truss, abutments, tunnel portals with wing walls, road-bridge abutments (structures/railStructures.ts)
   const structPlan = planRailStructures(net);
+  if (carriedBridges.length) {
+    // nothing of the line's own structure where another builder's span carries it: its piers, caps and abutment walls within its deck's reach of the run
+    const pts = carriedBridges.flatMap((c) => { const P = net.lines[c.line]?.profile; return P ? P.pts.slice(c.from, c.to + 1) : []; });
+    const off = (x: number, z: number): boolean => !pts.some((q) => Math.hypot(q[0] - x, q[1] - z) < 9);
+    structPlan.piers = structPlan.piers.filter((q) => off(q.x, q.z)); structPlan.caps = structPlan.caps.filter((q) => off(q.x, q.z)); structPlan.walls = structPlan.walls.filter((q) => off(q.x, q.z));
+    structPlan.beams = structPlan.beams.filter((q) => off((q.a[0] + q.b[0]) / 2, (q.a[2] + q.b[2]) / 2)); structPlan.arches = structPlan.arches.filter((q) => off(q.x, q.z));
+  }
   group.add(buildRailStructures(structPlan, { concrete, steel }));
-  // tunnel portals & stations in a dedicated static group so mergeStaticScenery collapses ~220 boxes into ~15 cell draws!
+  // tunnel portals, tunnel arch ribs/lighting & stations in a dedicated static group so mergeStaticScenery collapses them cleanly!
   const stationsGroup = new THREE.Group(); stationsGroup.name = 'rail-stations'; group.add(stationsGroup);
+
+  // Periodic cast-iron subway tunnel structural arch ribs & recessed warm overhead tunnel LED strips along Ironport Metro city subway tunnels!
+  const tunRibMat = new THREE.MeshStandardMaterial({ color: 0x303942, roughness: 0.65, metalness: 0.55 });
+  const tunLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0c8, toneMapped: false });
+  for (const line of net.lines) {
+    if (!line.city) continue; // Only dress urban Metro subway tunnels (keeps rural mountain tunnels ultra-fast!)
+    const P = line.profile, dbl = line.tracks === 2, ow = dbl ? 6.25 : 3.45, oh = 6.0;
+    const stopIdx = line.stops
+      .filter((st) => st.kind !== 'terminus' && profileModeAt(P, st.s) === 'tunnel')
+      .map((st) => Math.round(st.s / 10));
+    for (const t of P.tunnels) {
+      for (let k = t.from + 1; k < t.to; k += 4) { // every 40 m along the city subway tunnel
+        if (stopIdx.some((si) => Math.abs(k - si) <= 5)) continue; // keep 96 m underground station caverns open!
+        const f = frame(P, k), yaw = Math.atan2(f.tx, f.tz);
+        const RG = new THREE.Group();
+        RG.position.set(P.pts[k][0], P.y[k], P.pts[k][1]);
+        RG.rotation.y = yaw;
+        const lRib = new THREE.Mesh(new THREE.BoxGeometry(0.42, oh, 0.52), tunRibMat); lRib.position.set(-ow + 0.25, oh * 0.5 - 0.2, 0); RG.add(lRib);
+        const rRib = new THREE.Mesh(new THREE.BoxGeometry(0.42, oh, 0.52), tunRibMat); rRib.position.set(ow - 0.25, oh * 0.5 - 0.2, 0); RG.add(rRib);
+        const tRib = new THREE.Mesh(new THREE.BoxGeometry(ow * 2, 0.45, 0.52), tunRibMat); tRib.position.set(0, oh - 0.25, 0); RG.add(tRib);
+        const lt = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 4.2), tunLightMat);
+        lt.position.set(0, oh - 0.48, 0);
+        RG.add(lt);
+        stationsGroup.add(RG);
+      }
+    }
+  }
   // ---- level crossings ----
   const levels = net.crossings.filter((c) => c.level);
   const postGeo = new THREE.BoxGeometry(0.2, 3.4, 0.2), armGeo = new THREE.BoxGeometry(1, 0.13, 0.13); armGeo.translate(0.5, 0, 0);
@@ -290,32 +386,196 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   };
   let boardClock = 0;
   const buildings: RailScenes['buildings'] = [];
+  // Shared subway & NYC Elevated ("El") station architectural materials (hoisted outside loop so mergeStaticScenery batches all stations into ~6 draw calls!)
+  const metroGreen = new THREE.MeshStandardMaterial({ color: 0x1d4d3a, roughness: 0.44, metalness: 0.66 });
+  const subSteel = new THREE.MeshStandardMaterial({ color: 0x225c46, emissive: 0x1a3d2f, emissiveIntensity: 0.48, roughness: 0.42, metalness: 0.58 });
+  const subConcrete = new THREE.MeshStandardMaterial({ map: concreteTex, emissiveMap: concreteTex, emissive: 0xffebd0, emissiveIntensity: 0.30, roughness: 0.88 });
+  const stairDark = new THREE.MeshStandardMaterial({ color: 0x161a1f, roughness: 0.9 });
+  const globeGlow = new THREE.MeshStandardMaterial({ color: 0x52f2b0, emissive: 0x1ee694, emissiveIntensity: 1.6, roughness: 0.15 });
+  const tileTex = canvasTex(128, 64, (tg) => {
+    tg.fillStyle = '#ede9df'; tg.fillRect(0, 0, 128, 64);
+    tg.fillStyle = '#c4bfb4';
+    for (let ty = 0; ty < 64; ty += 8) tg.fillRect(0, ty, 128, 1);
+    for (let tx = 0; tx < 128; tx += 16) tg.fillRect(tx, 0, 1, 64);
+    // Classic NYC glazed green/emerald ceramic mosaic frieze stripe with gold trim
+    tg.fillStyle = '#146b4c'; tg.fillRect(0, 8, 128, 12);
+    tg.fillStyle = '#e6b84c'; tg.fillRect(0, 8, 128, 2); tg.fillRect(0, 18, 128, 2);
+  }, [12, 2]);
+  const tileWhite = new THREE.MeshStandardMaterial({
+    map: tileTex,
+    emissiveMap: tileTex,
+    emissive: 0xfff2dc,
+    emissiveIntensity: 0.56,
+    roughness: 0.32,
+    metalness: 0.05,
+  });
+  const safetyYellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd9a014, emissiveIntensity: 0.32, roughness: 0.65 });
+  const subLightBar = new THREE.MeshBasicMaterial({ color: 0xfff6dc, toneMapped: false });
+  const elGlass = new THREE.MeshStandardMaterial({ color: 0x7cb0d8, roughness: 0.16, metalness: 0.35, transparent: true, opacity: 0.72 });
   for (const line of net.lines) {
     const P = line.profile;
     for (const st of line.stops) {
       if (st.kind === 'terminus') continue;
       const i = Math.max(1, Math.min(P.pts.length - 2, Math.round(st.s / 10))), f = frame(P, i), x = P.pts[i][0], z = P.pts[i][1], y = P.y[i], yaw = Math.atan2(f.tx, f.tz);
-      if (profileModeAt(P, st.s) === 'tunnel') continue;
-      const G = new THREE.Group(); G.position.set(x, y, z); G.rotation.y = yaw; stationsGroup.add(G);   // local +z along the track, +x to the right of travel (north-west of ... mirrors the normal)
+      if (profileModeAt(P, st.s) === 'tunnel') {
+        // 1. STREET-LEVEL NYC / IRONPORT METRO ENTRANCE KIOSK + DESCENDING STAIR SHAFT:
+        const gy = o.surface ? o.surface(x, z) : o.ground(x, z);
+
+        const sideSignSub = 1;
+        const atSub = site(x, z, f.tx, f.tz, 2.2, 4.6, [sideSignSub, -sideSignSub], [9.5, 13.5, 17.5], [0, 18, -18, 36, -36]);
+        if (atSub) {
+          const wp = world(x, z, f.tx, f.tz, atSub.lx, atSub.lz);
+          const sgy = o.surface ? o.surface(wp.x, wp.z) : o.ground(wp.x, wp.z);
+          const SG = new THREE.Group();
+          SG.position.set(wp.x, sgy, wp.z);
+          SG.rotation.y = yaw;
+          stationsGroup.add(SG);
+          const sadd = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number) => {
+            const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = false; m.receiveShadow = true; SG.add(m); return m;
+          };
+          // Granite curb surround & descending stairwell pit + tiled stairwell shaft linking street to underground mezzanine!
+          sadd(new THREE.BoxGeometry(3.6, 0.38, 7.8), concrete, 0, 0.19, 0);
+          sadd(new THREE.BoxGeometry(2.6, 0.12, 6.4), stairDark, 0, 0.34, 0.2);
+          const shaftH = Math.max(5.5, sgy - (y + 3.2));
+          sadd(new THREE.BoxGeometry(3.2, shaftH, 7.2), tileWhite, 0, -shaftH * 0.5, 0);
+          // Classic dark-green wrought-iron railings on 3 sides + overhead entrance sign header + glass rain canopy
+          sadd(new THREE.BoxGeometry(0.14, 1.15, 7.2), metroGreen, -1.55, 0.9, 0);
+          sadd(new THREE.BoxGeometry(0.14, 1.15, 7.2), metroGreen, 1.55, 0.9, 0);
+          sadd(new THREE.BoxGeometry(3.2, 1.15, 0.14), metroGreen, 0, 0.9, -3.55);
+          sadd(new THREE.BoxGeometry(0.18, 3.1, 0.18), metroGreen, -1.55, 1.55, 3.5);
+          sadd(new THREE.BoxGeometry(0.18, 3.1, 0.18), metroGreen, 1.55, 1.55, 3.5);
+          sadd(new THREE.BoxGeometry(0.16, 2.8, 0.16), metroGreen, -1.55, 1.4, -3.5);
+          sadd(new THREE.BoxGeometry(0.16, 2.8, 0.16), metroGreen, 1.55, 1.4, -3.5);
+          sadd(new THREE.BoxGeometry(3.5, 0.18, 7.4), metroGreen, 0, 3.18, 0);
+          sadd(new THREE.BoxGeometry(3.4, 0.65, 0.24), metroGreen, 0, 2.95, 3.5);
+          sadd(new THREE.SphereGeometry(0.24, 10, 8), globeGlow, -1.55, 3.45, 3.5);
+          sadd(new THREE.SphereGeometry(0.24, 10, 8), globeGlow, 1.55, 3.45, 3.5);
+          // Sidewalk subway ventilation grate strip alongside entrance
+          sadd(new THREE.BoxGeometry(1.4, 0.06, 7.0), steel, 2.7, 0.05, 0);
+          const scv = document.createElement('canvas'); scv.width = 512; scv.height = 96;
+          const sg2 = scv.getContext('2d')!;
+          sg2.fillStyle = '#0c2820'; sg2.fillRect(0, 0, 512, 96);
+          sg2.fillStyle = '#2de39a'; sg2.beginPath(); sg2.arc(48, 48, 28, 0, Math.PI * 2); sg2.fill();
+          sg2.fillStyle = '#061510'; sg2.font = '900 34px Outfit, Arial, sans-serif'; sg2.textAlign = 'center'; sg2.fillText('M', 48, 60);
+          sg2.fillStyle = '#ffffff'; sg2.font = '700 32px Outfit, Arial, sans-serif'; sg2.textAlign = 'left';
+          sg2.fillText(`${st.name.toUpperCase()} SUBWAY`, 92, 58);
+          const stx = new THREE.CanvasTexture(scv); stx.colorSpace = THREE.SRGBColorSpace;
+          const sb = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.58), new THREE.MeshBasicMaterial({ map: stx, side: THREE.DoubleSide }));
+          sb.position.set(0, 2.95, 3.64); SG.add(sb);
+          stationShots.push({ name: 'Subway: ' + st.name, cam: [wp.x + 18, sgy + 7, wp.z + 18], at: [wp.x, sgy + 1.8, wp.z] });
+        }
+
+        // 2. FULL ARCHITECTURAL UNDERGROUND SUBWAY STATION HALL AT TRACK ELEVATION (y = P.y[i]):
+        //    96m x 18m vaulted ceramic-tile cavern, twin concrete platforms w/ yellow safety edges, rows of dark-green
+        //    riveted cast-iron columns, overhead transverse steel girders, luminous ceiling light banks & mezzanine bridge!
+        const UG = new THREE.Group();
+        UG.position.set(x, y, z);
+        UG.rotation.y = yaw;
+        stationsGroup.add(UG);
+        const uadd = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number) => {
+          const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.receiveShadow = true; UG.add(m); return m;
+        };
+        const stLen = 96;
+        const trackHalf = (line.tracks === 2 ? line.trackSpacing * 0.5 : 0) + 1.8;
+        const platW = 4.6;
+        const hallHalfW = trackHalf + platW + 0.6;
+        const hallH = 7.4;
+
+        // Trackbed concrete invert slab & vaulted concrete roof deck
+        uadd(new THREE.BoxGeometry(hallHalfW * 2 + 1.2, 0.6, stLen + 4), subConcrete, 0, -0.62, 0);
+        uadd(new THREE.BoxGeometry(hallHalfW * 2 + 1.2, 0.85, stLen + 4), subConcrete, 0, hallH + 0.4, 0);
+        // Classic white glazed ceramic subway-tile side station walls with emerald-gold frieze stripe!
+        for (const sd of [-1, 1]) {
+          uadd(new THREE.BoxGeometry(0.65, hallH, stLen), tileWhite, sd * (hallHalfW + 0.3), hallH * 0.5, 0);
+          // Raised passenger concrete platform + yellow tactile safety strip along track edge
+          const px = sd * (trackHalf + platW * 0.5);
+          uadd(new THREE.BoxGeometry(platW, 1.35, stLen - 2), subConcrete, px, 0.35, 0);
+          uadd(new THREE.BoxGeometry(0.32, 0.06, stLen - 2), safetyYellow, sd * (trackHalf + 0.22), 1.05, 0);
+          // Classic riveted dark-green cast-iron I-beam station columns every 10 m along each platform!
+          for (let kz = -stLen * 0.45; kz <= stLen * 0.45; kz += 10) {
+            uadd(new THREE.BoxGeometry(0.34, hallH - 1.0, 0.34), subSteel, sd * (trackHalf + 1.55), 1.0 + (hallH - 1.0) * 0.5, kz);
+          }
+          // Continuous warm luminous overhead station ceiling light bank running the length of each platform!
+          for (let kz = -stLen * 0.42; kz <= stLen * 0.42; kz += 8) {
+            uadd(new THREE.BoxGeometry(0.55, 0.16, 5.2), subLightBar, px, hallH - 0.18, kz);
+          }
+        }
+        // Overhead transverse riveted steel ceiling girders spanning the cavern every 10 m
+        for (let kz = -stLen * 0.45; kz <= stLen * 0.45; kz += 10) {
+          uadd(new THREE.BoxGeometry(hallHalfW * 2, 0.55, 0.42), subSteel, 0, hallH - 0.35, kz);
+        }
+        // Central Mezzanine Concourse Bridge + Fare-Gate Hall spanning above tracks with twin stair flights to platforms!
+        uadd(new THREE.BoxGeometry(hallHalfW * 2, 0.42, 14), subConcrete, 0, 4.85, 0);
+        uadd(new THREE.BoxGeometry(hallHalfW * 2 - 1.0, 1.05, 0.18), subSteel, 0, 5.55, 6.85);
+        uadd(new THREE.BoxGeometry(hallHalfW * 2 - 1.0, 1.05, 0.18), subSteel, 0, 5.55, -6.85);
+        for (const sd of [-1, 1]) {
+          // Sloped descending stairs from mezzanine bridge down onto each subway platform
+          const stMesh = uadd(new THREE.BoxGeometry(2.4, 0.45, 7.2), subConcrete, sd * (trackHalf + platW * 0.58), 2.95, 10.2);
+          stMesh.rotation.x = 0.52;
+        }
+        // Underground Station Timetable Departure Screen on Platform 1!
+        if (o.sim) {
+          const cvd = document.createElement('canvas'); cvd.width = 512; cvd.height = 288;
+          const txd = new THREE.CanvasTexture(cvd); txd.colorSpace = THREE.SRGBColorSpace;
+          const G2 = new THREE.Group(); G2.position.copy(UG.position); G2.rotation.copy(UG.rotation); depGroup.add(G2);
+          const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.7), new THREE.MeshBasicMaterial({ map: txd, side: THREE.DoubleSide, toneMapped: false }));
+          scr.position.set(trackHalf + platW - 0.2, 3.2, 16); scr.rotation.y = -Math.PI / 2; G2.add(scr);
+          depBoards.push({ id: st.id, name: st.name, x, z, cv: cvd, tx: txd, drawn: -1 });
+        }
+        stationShots.push({ name: 'Underground Hall: ' + st.name, cam: [x + f.tx * 24 + f.nx * 2, y + 3.6, z + f.tz * 24 + f.nz * 2], at: [x, y + 2.4, z] });
+        void gy;
+        continue;
+      }
+      const isElevated = profileModeAt(P, st.s) === 'bridge';
+      const G = new THREE.Group(); G.position.set(x, y, z); G.rotation.y = yaw; stationsGroup.add(G);   // local +z along the track, +x to the right of travel
       const dbl = line.tracks === 2, len = st.kind === 'station' ? 120 : st.kind === 'halt' ? 56 : 0;
-      // the building (and a single line's platform) goes on whichever side has room: never out on a road that runs beside the line
       const rx = Math.cos(yaw), rz = -Math.sin(yaw), bOff = (dbl ? line.trackSpacing / 2 : 0) + 11.5;
       const roomAt = (sd: number): number => { if (!o.roadDist) return 1e9; let m = 1e9; for (let k = -16; k <= 16; k += 8) m = Math.min(m, o.roadDist(x + rx * bOff * sd + f.tx * k, z + rz * bOff * sd + f.tz * k)); return m; };
       const side = roomAt(1) < 14 && roomAt(-1) > roomAt(1) ? -1 : 1;
       const add = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number): THREE.Mesh => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; G.add(m); return m; };
-      // local x of the group (after rotation.y = yaw) points to the right of the tangent: the same side as frame normal's negative; sample it:
-      const sideSign = -1;     // frame.n is -z,x of the tangent; the group's +x is (tz, -tx)·… so the platform side is -n
+      const sideSign = -1;
       const sides = dbl ? [-side, side] : [side];
       if (len) {
+        const elGreen = metroGreen;
+        const elSafety = safetyYellow;
+        const elLamp = subLightBar;
         for (const sd of sides) {
           const px = sd * ((dbl ? line.trackSpacing / 2 : 0) + 1.7 + 2.1);
           add(new THREE.BoxGeometry(4.2, 1.5, len), concrete, px, -0.4, 0);
-          if (st.kind === 'station') {
-            for (let k = -len / 2 + 8; k <= len / 2 - 8; k += 14) add(new THREE.BoxGeometry(0.3, 3.4, 0.3), steel, px + sd * 1.6, 2.0, k);
-            add(new THREE.BoxGeometry(4.4, 0.25, len - 8), roofMat, px, 3.8, 0);
+          add(new THREE.BoxGeometry(0.28, 0.06, len - 2), elSafety, px - sd * 1.92, 0.38, 0);
+          if (st.kind === 'station' || isElevated) {
+            const colMat = isElevated ? elGreen : steel;
+            for (let k = -len / 2 + 8; k <= len / 2 - 8; k += 14) {
+              add(new THREE.BoxGeometry(0.32, 3.5, 0.32), colMat, px + sd * 1.6, 2.05, k);
+              // Warm overhead suspended platform canopy lamp
+              const lm = add(new THREE.BoxGeometry(0.32, 0.14, 2.2), elLamp, px, 3.62, k); lm.castShadow = false;
+            }
+            add(new THREE.BoxGeometry(4.6, 0.28, len - 6), isElevated ? elGreen : roofMat, px, 3.85, 0);
+            if (isElevated) {
+              // Iconic NYC Elevated ("El") riveted green steel windscreen railing along outer platform edge!
+              add(new THREE.BoxGeometry(0.18, 1.45, len - 2), elGreen, px + sd * 2.04, 1.05, 0);
+              add(new THREE.BoxGeometry(0.08, 1.1, len - 12), elGlass, px + sd * 2.06, 2.25, 0);
+            }
           } else add(new THREE.BoxGeometry(2.6, 2.2, 5), roofMat, px + sd * 0.4, 2.0, 0);
         }
-        if (st.kind === 'station') {
+        if (isElevated) {
+          // NYC Elevated ("El") Suspended Mezzanine Control House & Dual Enclosed Stair/Escalator Towers to Sidewalk Grade!
+          const gyEl = o.surface ? o.surface(x, z) : o.ground(x, z);
+          const clearH = Math.max(4.5, y - gyEl);
+          const deckHalfW = (dbl ? line.trackSpacing * 0.5 : 0) + 5.8;
+          // Suspended mezzanine box tucked cleanly under the elevated track deck when height allows, flanked by sidewalk stair towers!
+          if (clearH > 8.2) {
+            add(new THREE.BoxGeometry(deckHalfW * 1.75, 3.1, 14), elGreen, 0, -3.55, 0);
+            add(new THREE.BoxGeometry(deckHalfW * 1.78, 1.35, 11.5), elGlass, 0, -3.35, 0);
+          }
+          for (const sd of sides) {
+            const tx = sd * (deckHalfW + 1.85);
+            const dropH = Math.max(4.0, y - gyEl);
+            add(new THREE.BoxGeometry(2.8, dropH, 6.2), elGreen, tx, -dropH * 0.5 + 0.8, 0);
+            add(new THREE.BoxGeometry(2.9, Math.max(2.0, dropH - 1.6), 4.6), elGlass, tx, -dropH * 0.5 + 0.8, 0);
+            add(new THREE.BoxGeometry(3.4, 0.35, 6.8), elGreen, tx, 1.05, 0);
+          }
+        } else if (st.kind === 'station') {
           const half = dbl ? line.trackSpacing / 2 : 0, home = sides[sides.length - 1];
           const at = site(x, z, f.tx, f.tz, 5.5, 15.6, [home, -home], [half + 11.5, half + 15, half + 19], [0, 24, -24, 44, -44]);
           if (at) {
@@ -407,7 +667,8 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   // before they arrive are rebuilt with them.
   const stock = new Map<string, THREE.Object3D>();
   const STOCK = ['loco', 'boxcar', 'hopper', 'tanker', 'flatcar', 'wellcar', 'autorack', 'caboose', 'cabcar', 'coach'];
-  if (typeof document !== 'undefined') void (async () => {
+  const highTierTrains = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier === 'high';
+  if (typeof document !== 'undefined' && highTierTrains) void (async () => {
     try {
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'); const ld = new GLTFLoader();
       await Promise.all(STOCK.map(async (id) => {
@@ -618,7 +879,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       if (cam) {
         o.sim.place(t, (t.cars * t.carLen) * 0.5, place);
         const dx = place.x - cam.x, dz = place.z - cam.z;
-        const reach = 360 + t.cars * t.carLen * 0.5;
+        const reach = (highTierTrains ? 360 : 280) + t.cars * t.carLen * 0.5;
         if (dx * dx + dz * dz > reach * reach) { rec.g.visible = false; continue; }
       }
       const P = net.lines[t.line].profile;

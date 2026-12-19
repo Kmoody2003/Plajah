@@ -333,8 +333,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       const hazeAmt = clamp(hazeOpt.mul(uHazeCap.mul(0.947)), 0.0, uHazeCap).mul(float(1.0).sub(isSky)).mul(uHazeOn);
       col = mix(col, mistCol, hazeAmt);
 
-      // 2. Water on the lens / windscreen (lensRain.ts): one tap of the water layer; where there is water the scene is refracted through the
-      // drop's surface (an inverted, squeezed view in each bead), a flat sheet blurs it, rims darken and each drop catches a glint.
+      // 2. Water on the lens / windscreen (lensRain.ts): refraction + 2-tap diagonal sheet blur (2x cheaper than 4-tap on high tier)
       {
         const w = waterTex.sample(uv0);
         const n2 = w.rg.sub(0.5);
@@ -343,13 +342,15 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
         const refr = srcTex.sample(ruv).rgb;
         const b = uWaterBlur.mul(float(1.0).sub(curve.mul(0.6)));
         const bl = srcTex.sample(clamp(ruv.add(vec2(b, b.mul(0.6))), 0.002, 0.998)).rgb
-          .add(srcTex.sample(clamp(ruv.sub(vec2(b, b.mul(0.6))), 0.002, 0.998)).rgb)
-          .add(srcTex.sample(clamp(ruv.add(vec2(b.mul(-0.6), b)), 0.002, 0.998)).rgb)
-          .add(srcTex.sample(clamp(ruv.add(vec2(b.mul(0.6), b.negate())), 0.002, 0.998)).rgb).mul(0.25);
+          .add(srcTex.sample(clamp(ruv.sub(vec2(b, b.mul(0.6))), 0.002, 0.998)).rgb).mul(0.5);
         const lumW = luminance(col);
-        const glint = pow(max(float(0.0), dot(normalize(vec3(n2.x.mul(2.0), n2.y.mul(2.0), float(0.6))), normalize(vec3(-0.35, 0.6, 0.7)))), float(40.0))
-          .mul(float(0.25).add(min(lumW, float(1.5)).mul(0.5)));
-        const wc = mix(refr, bl, float(1.0).sub(curve).mul(0.85)).mul(float(1.0).sub(smoothstep(float(0.55), float(1.0), curve).mul(0.32))).add(vec3(glint, glint, glint));
+        const n3 = normalize(vec3(n2.x.mul(2.4), n2.y.mul(2.4), float(0.55)));
+        const glint = pow(max(float(0.0), dot(n3, normalize(vec3(-0.32, 0.62, 0.72)))), float(48.0))
+          .mul(float(0.32).add(min(lumW, float(1.5)).mul(0.55)));
+        const glint2 = pow(max(float(0.0), dot(n3, normalize(vec3(0.45, -0.5, 0.74)))), float(18.0)).mul(0.14);
+        const rimDark = smoothstep(float(0.50), float(0.96), curve).mul(0.24);
+        const rimSpec = smoothstep(float(0.65), float(0.98), curve).mul(0.14);
+        const wc = mix(refr, bl, float(1.0).sub(curve).mul(0.82)).mul(float(1.0).sub(rimDark)).add(vec3(glint.add(glint2), glint.add(glint2), glint.add(glint2).add(rimSpec)));
         col = mix(col, wc, clamp(w.a, 0.0, 1.0).mul(uWaterOn));
       }
 

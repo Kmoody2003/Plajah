@@ -33,6 +33,12 @@ import {
 let asphaltNormalMap: THREE.Texture | null = null;
 export function setApexAsphaltNormalMap(t: unknown): void { asphaltNormalMap = t as THREE.Texture; }
 
+/** look-debug weights for the road's terms (x micro-normal, y Toksvig widening, z grit, w repairs), 1 = on; dev captures switch them live */
+export const apexAsphaltDbg = uniform(new THREE.Vector4(1, 1, 1, 1));
+/** grit diagnostics: x 29 cm cells on/off, y 1.8 m mottle on/off, z/w the cells' fade window in cells-per-pixel */
+export const apexAsphaltDbg2 = uniform(new THREE.Vector4(1, 1, 0.04, 0.16));
+if (typeof window !== 'undefined') Object.assign(window as object, { __apexAsphaltDbg: apexAsphaltDbg, __apexAsphaltDbg2: apexAsphaltDbg2 });
+
 /** `?asphalt=old`: the road shading before the 12-17 asphalt BRDF pass (an A/B for look reviews) */
 export const APEX_ASPHALT_OLD = typeof location !== 'undefined' && /[?&]asphalt=old\b/.test(location.search);
 
@@ -237,6 +243,14 @@ function cityLevel() {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function tslHash2(p: any) {
   return float(fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
+}
+/** sine-free cell hash (Hoskins hash12): the sin() hash above needs the GPU's sin to be exact at arguments in the 1e4..1e6 range, and Intel and
+ *  D3D sin isn't, so runs of neighbouring cells came out equal and the road's grit showed as a checkerboard of metre-size squares */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function tslHashCell(p: any) {
+  const a = fract(vec3(p.x, p.y, p.x).mul(0.1031));
+  const b = a.add(dot(a, a.yzx.add(33.33)));
+  return float(fract(b.x.add(b.y).mul(b.z)));
 }
 
 /** Procedural architectural sky-dome + wispy cloud + canyon + golden sun glint reflection in TSL. */
@@ -757,6 +771,10 @@ export function createApexUsRoadTslMaterial(opts: {
   leanMobile?: boolean;
   /** metres of road per V tile (the 2lane/4lane tiles are laid at 8 m, the passing-zone tiles at 12): the repairs below are spaced in metres */
   tileM?: number;
+  /** Cliff Raceway surfaces (cliffSurfaces.ts): a scanned asphalt (albedo as light-and-shade detail over the tile's own tone, its normal in place of the
+   *  aggregate map, its roughness and occlusion), dust and grit along the edges from the dirt scan, and tyre marks where the ribbon's `cliffBrake`
+   *  attribute marks a braking zone (-1 on the paved shoulders: dusty all across). `width` is the ribbon's width in metres. */
+  surf?: { asphalt: { diff: THREE.Texture; nrm: THREE.Texture; arm: THREE.Texture; meanLum: number }; dirt: { diff: THREE.Texture }; width: number; tile?: number };
 }): THREE.MeshStandardNodeMaterial {
   const po = opts.polygonOffsetFactor ?? -6;
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -786,15 +804,32 @@ export function createApexUsRoadTslMaterial(opts: {
     // Ultra-fast Adreno/TBDR 2D aggregate micro-grit + macro patch breakup (zero 3D simplex loops!)
     const gCell = floor(positionWorld.xz.mul(3.4));
     const mCell = floor(positionWorld.xz.mul(0.085));
-    const gA = tslHash2(gCell);
-    // the 1.8 m layer was hash cells too: square blocks of gloss once the road got wet. Now two crossed sine ridges, no grid
-    const gB = APEX_ASPHALT_OLD
-      ? tslHash2(floor(positionWorld.xz.mul(0.55)).add(vec2(13.7, 5.3)))
-      : sin(positionWorld.x.mul(1.9).add(sin(positionWorld.z.mul(1.3)).mul(1.7))).mul(sin(positionWorld.z.mul(2.1).sub(positionWorld.x.mul(0.7)))).mul(0.5).add(0.5);
-    // the 29 cm grit cells are white noise: once a cell is under ~2 pixels they alias into crawling sparkle, so they fade to their mean (0.5)
+    // 12-18 look review, the checkerboard on the damp road: the grit's sin() hash at cell indices in the thousands (sine arguments ~1e6) is
+    // beyond what GPU sin keeps exact, so neighbouring cells hashed alike in runs and the grit came out as metre-size blocks. Now a sine-free
+    // hash on cells wrapped into 0..289, and the 1.8 m layer (a hash grid, then a product of sines, which is a checkerboard too) is value noise:
+    // four hashes smoothly blended on a lattice turned 31 degrees off the world axes.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const wrap289 = (c: any): any => c.sub(floor(c.div(289.0)).mul(289.0));
+    const gA = APEX_ASPHALT_OLD ? tslHash2(gCell) : tslHashCell(wrap289(gCell));
+    const pw = positionWorld.xz;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let gB: any;
+    if (APEX_ASPHALT_OLD) gB = tslHash2(floor(pw.mul(0.55)).add(vec2(13.7, 5.3)));
+    else {
+      const q = vec2(dot(pw, vec2(0.857, 0.515)), dot(pw, vec2(-0.515, 0.857))).div(1.8);
+      const qi = floor(q), qf = fract(q);
+      const qs = qf.mul(qf).mul(float(3.0).sub(qf.mul(2.0)));
+      const h00 = tslHashCell(wrap289(qi)), h10 = tslHashCell(wrap289(qi.add(vec2(1.0, 0.0))));
+      const h01 = tslHashCell(wrap289(qi.add(vec2(0.0, 1.0)))), h11 = tslHashCell(wrap289(qi.add(vec2(1.0, 1.0))));
+      gB = mix(mix(h00, h10, qs.x), mix(h01, h11, qs.x), qs.y);
+    }
+    // the 29 cm grit cells are white noise: once a cell is under ~2 pixels they alias into crawling sparkle, so they fade to their mean (0.5).
+    // 12-18: fading only between 3 and 1 px per cell left them aliasing into a checkerboard of metre-size squares on the damp road
+    // (switched off one term at a time: only these cells made it), so they now fade out between 25 and 6 px a cell, the first metres ahead
     const gFw = max(fwidth(positionWorld.x), fwidth(positionWorld.z)).mul(3.4);
-    const gFade = smoothstep(float(0.35), float(1.2), gFw);
-    grain = mix(gA, float(0.5), gFade).mul(0.58).add(gB.mul(0.42));
+    const gFade = APEX_ASPHALT_OLD ? smoothstep(float(0.35), float(1.2), gFw) : smoothstep(apexAsphaltDbg2.z, apexAsphaltDbg2.w, gFw);
+    grain = APEX_ASPHALT_OLD ? mix(gA, float(0.5), gFade).mul(0.58).add(gB.mul(0.42))
+      : mix(float(0.5), mix(gA, float(0.5), gFade), apexAsphaltDbg2.x).mul(0.58).add(mix(float(0.5), gB, apexAsphaltDbg2.y).mul(0.42));
     const mWave = sin(positionWorld.x.mul(0.045).add(sin(positionWorld.z.mul(0.038)).mul(1.2))).mul(0.5).add(0.5);
     // (the 11.8 m hash cells here were the puddles' hard-edged rectangles: smooth waves now)
     macro = mWave.mul(0.62).add(APEX_ASPHALT_OLD ? tslHash2(mCell).mul(0.38)
@@ -803,6 +838,7 @@ export function createApexUsRoadTslMaterial(opts: {
     grain = mx_fractal_noise_float(positionWorld.mul(1.85), 2, 2.2, 0.5).mul(0.5).add(0.5);
     macro = mx_fractal_noise_float(positionWorld.mul(0.065), 2, 2.0, 0.5).mul(0.5).add(0.5);
   }
+  if (!APEX_ASPHALT_OLD) grain = mix(float(0.5), grain, apexAsphaltDbg.z);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const puddleMask: any = smoothstep(float(0.52), float(0.68), macro).mul(opts.shared.uPool);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -831,9 +867,52 @@ export function createApexUsRoadTslMaterial(opts: {
   const inLen = smoothstep(float(0.0), float(0.06), sAlong.sub(p0)).mul(smoothstep(float(0.0), float(0.06), p0.add(pLen).sub(sAlong)));
   const inW = smoothstep(laneLo, laneLo.add(0.01), roadUv.x).mul(float(1.0).sub(smoothstep(laneLo.add(0.41), laneLo.add(0.42), roadUv.x)));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const patch: any = inLen.mul(inW).mul(step(q2, float(0.45)));
-  const dryCol = roadTex.mul(float(0.92).add(grain.mul(0.24))).mul(float(1.0).sub(wheelTrack.mul(0.15))).mul(edgeAO)
+  const patch: any = inLen.mul(inW).mul(step(q2, float(0.45))).mul(APEX_ASPHALT_OLD ? float(1.0) : apexAsphaltDbg.w);
+  const dryCol0 = roadTex.mul(float(0.92).add(grain.mul(0.24))).mul(float(1.0).sub(wheelTrack.mul(0.15))).mul(edgeAO)
     .mul(float(1.0).sub(patch.mul(0.22))).mul(float(1.0).sub(crack.mul(0.5)));
+  // the Cliff Raceway's scanned surface (opts.surf; not with ?asphalt=old)
+  const S = APEX_ASPHALT_OLD ? undefined : opts.surf;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let sArm: any = null, sGrit: any = float(0.0), sMark: any = float(0.0), sSeam: any = float(0.0), dryCol: any = dryCol0;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let sUv: any = null;
+  if (S) {
+    const tileA = S.tile ?? 3.2;
+    sUv = positionWorld.xz.div(tileA);
+    const aT = tslTexture(S.asphalt.diff, sUv).rgb;
+    // a second read 3.7x larger and turned 37 degrees breaks the 3 m repeat (not on the lean tier)
+    const aRot = vec2(dot(positionWorld.xz, vec2(0.799, 0.602)), dot(positionWorld.xz, vec2(-0.602, 0.799))).div(tileA * 3.7);
+    const aTex = opts.leanMobile ? aT : mix(aT, tslTexture(S.asphalt.diff, aRot).rgb, 0.35);
+    sArm = tslTexture(S.asphalt.arm, sUv).rgb;
+    // the scan as light and shade over the tile's own tone (its mean is 0.0135 linear: darker than the tile), mostly grey, a little of its warmth
+    const ratio = mix(vec3(luminance(aTex).div(S.asphalt.meanLum)), aTex.div(S.asphalt.meanLum), 0.3);
+    const pMask = smoothstep(float(0.16), float(0.34), luminance(roadTex));
+    const W = float(S.width), xm = roadUv.x.mul(W);
+    const shoulder = step(attribute<'float'>('cliffBrake', 'float'), float(-0.5));
+    const brake = max(attribute<'float'>('cliffBrake', 'float'), 0.0);
+    // dust and grit along the edges: 0.3-1.1 m in from each side, wandering along the road, thinned by the dirt scan's own grain; the shoulders all over
+    const dT = tslTexture(S.dirt.diff, positionWorld.xz.div(1.9)).rgb;
+    const wob = sin(sAlong.mul(0.23).add(sin(sAlong.mul(0.071)).mul(2.0))).mul(0.3).add(sin(sAlong.mul(1.7)).mul(0.08));
+    const edgeM = edgeDist.mul(W);
+    const gritK = float(1.0).sub(smoothstep(float(0.25), float(0.85).add(wob), edgeM)).mul(0.85).add(shoulder.mul(0.55));
+    sGrit = clamp(gritK.mul(smoothstep(float(0.04), float(0.16), luminance(dT)).mul(0.7).add(0.3)), 0.0, 1.0).mul(float(1.0).sub(pMask.mul(0.6)));
+    // tyre marks in the braking zones: dark rubber streaks ~0.25 m wide in pairs across the middle of the road, wandering, broken along their length;
+    // faded where a streak would be under a pixel (fwidth) so they never crawl
+    const hz = sin(sAlong.mul(0.045).add(xm.mul(0.21))).mul(2.2);
+    const streak = smoothstep(float(0.55), float(0.95), sin(xm.mul(3.9).add(hz)).mul(0.5).add(0.5));
+    const runs = smoothstep(float(0.25), float(0.7), sin(sAlong.mul(0.19).add(xm.mul(0.7))).mul(0.5).add(0.5).add(sin(sAlong.mul(0.53)).mul(0.2)));
+    const aliasK = float(1.0).sub(smoothstep(float(0.5), float(1.4), fwidth(xm).mul(3.9)));
+    sMark = brake.mul(streak).mul(runs).mul(smoothstep(float(0.08), float(0.24), edgeDist)).mul(aliasK).mul(float(1.0).sub(pMask));
+    // a sealed paving joint down the middle, here and there (a dark glossy wandering line), near the camera only
+    const jCell = floor(sAlong.div(37.0));
+    const jOn = step(float(0.55), fract(sin(jCell.sub(floor(jCell.div(997.0)).mul(997.0)).mul(12.9898)).mul(43758.5453)));
+    const jWig = sin(sAlong.mul(0.9)).mul(0.04).add(sin(sAlong.mul(3.1)).mul(0.012));
+    sSeam = float(1.0).sub(smoothstep(float(0.012), float(0.035), abs(roadUv.x.sub(0.5).sub(jWig.div(W)).mul(W)))).mul(jOn).mul(near).mul(float(1.0).sub(pMask));
+    const aoK = mix(float(1.0), sArm.r, 0.6);
+    dryCol = dryCol0.mul(mix(ratio, mix(vec3(1.0), ratio, 0.25), pMask)).mul(aoK)
+      .mul(float(1.0).sub(sMark.mul(0.5))).mul(float(1.0).sub(sSeam.mul(0.45)));
+    dryCol = mix(dryCol, dT.mul(0.55), sGrit.mul(0.75));
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let finalCol: any;
   if (APEX_ASPHALT_OLD) {
@@ -852,7 +931,8 @@ export function createApexUsRoadTslMaterial(opts: {
     const paint = smoothstep(float(0.16), float(0.34), luminance(roadTex));
     // aggregate micro-normal: the asphalt normal map at 2.8 m, world frame (the ribbon is near level: u = x, v = z), faded out by 60-220 m
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const nTex: any = asphaltNormalMap ? tslTexture(asphaltNormalMap, positionWorld.xz.div(2.8)).rgb.mul(2.0).sub(1.0) : vec3(0.0, 0.0, 1.0);
+    const nTex: any = S ? mix(tslTexture(S.asphalt.nrm, sUv).rgb.mul(2.0).sub(1.0), vec3(0.0, 0.0, 1.0), sGrit.mul(0.5))
+      : asphaltNormalMap ? tslTexture(asphaltNormalMap, positionWorld.xz.div(2.8)).rgb.mul(2.0).sub(1.0) : vec3(0.0, 0.0, 1.0);
     const nNear = float(1.0).sub(smoothstep(float(60.0), float(220.0), camDist));
     const w = opts.shared.uWet;
     const damp = smoothstep(float(0.0), float(0.4), w);
@@ -870,11 +950,13 @@ export function createApexUsRoadTslMaterial(opts: {
     finalCol = dryCol.mul(mix(mix(float(1.0), float(0.64), damp), mix(float(1.0), float(0.9), damp), paint)).mul(mix(float(1.0), float(0.62), mirror));
     // dry: aggregate 0.80-0.92, the polished racing line 0.66 (was 0.48: plastic), new patches 0.72, crack sealant 0.46, beaded paint 0.58
     const dryR = mix(mix(mix(mix(float(0.80), float(0.92), grain), float(0.66), wheelTrack.mul(0.8)), float(0.72), patch), float(0.46), crack.mul(0.85));
-    const dampR = mix(dryR, float(0.58), paint).mul(float(1.0).sub(damp.mul(0.12)));
+    // the scan's own roughness (0.6-0.95) carries the aggregate; grit is matte, rubber a little polished, the sealed joint glossy
+    const dryRS = S ? mix(mix(mix(mix(dryR, mix(float(0.62), float(0.97), sArm.g), 0.6), float(0.96), sGrit.mul(0.8)), float(0.6), sMark), float(0.44), sSeam) : dryR;
+    const dampR = mix(dryRS, float(0.58), paint).mul(float(1.0).sub(damp.mul(0.12)));
     const filmR = mix(float(0.16).add(grain.mul(0.12)), float(0.2), paint);
     const rWet = mix(dampR, filmR, cover);
     // the micro-normal: softened under the film (it fills the pores), flat in standing water, half on the paint
-    const nK = nNear.mul(mix(float(1.0), float(0.55), cover)).mul(float(1.0).sub(mirror)).mul(mix(float(1.0), float(0.5), paint)).mul(0.9);
+    const nK = nNear.mul(mix(float(1.0), float(0.55), cover)).mul(float(1.0).sub(mirror)).mul(mix(float(1.0), float(0.5), paint)).mul(0.9).mul(apexAsphaltDbg.x);
     const nW = normalize(normalWorldGeometry.add(vec3(nTex.x, float(0.0), nTex.y).mul(nK)));
     mat.normalNode = nW.transformDirection(cameraViewMatrix);
     // Toksvig: the mip-averaged normal is shorter where its texels disagree; that spread, the detail faded out with distance and the normal's change
@@ -882,7 +964,7 @@ export function createApexUsRoadTslMaterial(opts: {
     const nLen = clamp(length(nTex), 0.3, 1.0);
     const dN = fwidth(nW);
     const sVar = clamp(float(1.0).sub(nLen).div(nLen), 0.0, 0.5).mul(nK.mul(nK))
-      .add(float(1.0).sub(nNear).mul(0.02)).add(min(dot(dN, dN).mul(0.5), float(0.18))).mul(float(1.0).sub(mirror));
+      .add(float(1.0).sub(nNear).mul(0.02)).add(min(dot(dN, dN).mul(0.5), float(0.18))).mul(float(1.0).sub(mirror)).mul(apexAsphaltDbg.y);
     const r2 = rWet.mul(rWet);
     const rFiltered = pow(r2.mul(r2).add(sVar), 0.25);
     mat.colorNode = finalCol;

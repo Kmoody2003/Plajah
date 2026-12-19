@@ -8,7 +8,7 @@ import * as THREE_GPU from 'three/webgpu';
 import { cameraPosition, clamp, dot, float, max, mix, normalize, pow, positionWorld, reflect, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
-const G = 128, CELL = 0.25, SPAN = G * CELL, SEG = 40, SNAP = 4;   // the grid moves in 4 m steps (16 cells)
+const G = 64, CELL = 0.5, SPAN = G * CELL, SEG = 32, SNAP = 4;   // 64x64 grid (4x cheaper than 128x128) covering the same 32 m span in 4 m steps
 
 export interface WakeEnv {
   /** ground height at (x, z) */
@@ -27,6 +27,7 @@ export class WaterWake {
   private px = new Uint8Array(G * G * 4);
   private ox = Number.NaN; private oz = Number.NaN;      // world position of grid cell (0, 0)'s corner
   private acc = 0;
+  private uploadAcc = 0;
   private stamps: { x: number; z: number; px: number; pz: number; k: number }[] = [];
   private lastStamp = new Map<string, { x: number; z: number }>();
   private any = false;
@@ -167,17 +168,19 @@ export class WaterWake {
       }
     }
     this.stamps.length = 0;
-    // rain: each drop starts a ring (only the ones landing in water matter)
-    let drops = rain * dt * 900; drops = Math.floor(drops) + (Math.random() < drops % 1 ? 1 : 0);
+    // rain: each drop starts a ring (only the ones landing in water matter; capped so storms stay flat on CPU)
+    let drops = rain * dt * 220; drops = Math.floor(drops) + (Math.random() < drops % 1 ? 1 : 0);
     for (let n = 0; n < drops; n++) {
       const i = 1 + Math.floor(Math.random() * (G - 2)), j = 1 + Math.floor(Math.random() * (G - 2)), c = j * G + i;
-      if (this.mask[c] > 0.05) { const a = 0.008 + Math.random() * 0.01; this.h[c] -= a; this.hp[c] -= a; }
+      if (this.mask[c] > 0.05) { const a = 0.01 + Math.random() * 0.012; this.h[c] -= a; this.hp[c] -= a; }
     }
-    // fixed 90 Hz substeps of the wave equation (speed ~1.1 m/s: ripples on a puddle centimetres deep), damped, held at 0 outside the water
+    // fixed 30 Hz substeps of the wave equation (3x fewer substeps x 4x fewer cells = ~12x cheaper CPU!)
     this.acc += Math.min(dt, 0.05);
-    const STEP = 1 / 90, c2 = Math.pow(1.1 * STEP / CELL, 2), damp = 0.992;
+    const STEP = 1 / 30, c2 = Math.min(0.36, Math.pow(1.6 * STEP / CELL, 2)), damp = 0.968;
+    let stepped = false;
     while (this.acc >= STEP) {
       this.acc -= STEP;
+      stepped = true;
       const h = this.h, hp = this.hp, m = this.mask;
       for (let j = 1; j < G - 1; j++) {
         const row = j * G;
@@ -190,16 +193,19 @@ export class WaterWake {
       }
       this.hp = h; this.h = hp;                                                     // swap: h is now the new state, hp the previous
     }
+    this.uploadAcc += dt;
+    if (!stepped && this.uploadAcc < STEP) return;
+    this.uploadAcc = 0;
     // slopes into the texture: rg = slope x / z, b = water (fades at the puddle's edge), a = how disturbed (for the crest sheen)
     const h = this.h, px = this.px, m = this.mask;
     for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
       const c = j * G + i, o = c * 4;
       const sx = i > 0 && i < G - 1 ? (h[c + 1] - h[c - 1]) / (2 * CELL) : 0;
       const sz = j > 0 && j < G - 1 ? (h[c + G] - h[c - G]) / (2 * CELL) : 0;
-      px[o] = Math.max(0, Math.min(255, 128 + sx * 300));
-      px[o + 1] = Math.max(0, Math.min(255, 128 + sz * 300));
+      px[o] = Math.max(0, Math.min(255, 128 + sx * 380));
+      px[o + 1] = Math.max(0, Math.min(255, 128 + sz * 380));
       px[o + 2] = Math.min(255, m[c] * 420);
-      px[o + 3] = Math.min(255, Math.abs(h[c]) * 4000);
+      px[o + 3] = Math.min(255, Math.abs(h[c]) * 4200);
     }
     this.tex.needsUpdate = true;
   }

@@ -23,7 +23,7 @@
     "doorL": {
       "hinge": [
         0.918,
-        0.0,
+        0,
         0.946
       ],
       "axis": [
@@ -31,12 +31,12 @@
         1,
         0
       ],
-      "open": -1.0
+      "open": -1
     },
     "doorR": {
       "hinge": [
         -0.918,
-        0.0,
+        0,
         0.946
       ],
       "axis": [
@@ -44,11 +44,11 @@
         1,
         0
       ],
-      "open": 1.0
+      "open": 1
     },
     "hood": {
       "hinge": [
-        0.0,
+        0,
         0.888,
         0.997
       ],
@@ -61,7 +61,7 @@
     },
     "trunk": {
       "hinge": [
-        0.0,
+        0,
         0.908,
         -2.083
       ],
@@ -224,11 +224,128 @@
     "bumperRearY": 0.38,
     "skirtY": 0.2,
     "archLipAdd": 0.045,
-    "wingCarbonZ": -9.0,
-    "wingCarbonY": 9.0,
+    "wingCarbonZ": -9,
+    "wingCarbonY": 9,
     "grilleLoY": 0.24,
     "grilleHiY": 0.52,
     "grilleStyle": "ev"
   },
-  "texturedFrom": "generated shell rejected on review (12-13): skewed body and wheels from two sheet views"
+  "texturedFrom": "generated shell rejected on review (12-13): skewed body and wheels from two sheet views",
+  "textured": {
+    "dir": "/games/apex/car/helios_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "solidMaterials": true,
+    "panels": {
+      "doorL": {
+        "hinge": [
+          0.77,
+          0,
+          0.911
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "open": -0.94,
+        "side": 1,
+        "z": [
+          -1.105,
+          0.911
+        ],
+        "y": [
+          0.30600000000000005,
+          1.13
+        ],
+        "beltY": 0.78
+      },
+      "doorR": {
+        "hinge": [
+          -0.77,
+          0,
+          0.911
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "open": 0.94,
+        "side": -1,
+        "z": [
+          -1.105,
+          0.911
+        ],
+        "y": [
+          0.30600000000000005,
+          1.13
+        ],
+        "beltY": 0.78
+      },
+      "hood": {
+        "hinge": [
+          0,
+          0.8662757277488708,
+          1.15
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "open": -0.91,
+        "box": [
+          [
+            -0.535,
+            0.5476995553970336,
+            1.15
+          ],
+          [
+            0.535,
+            1.1062757277488708,
+            2.08
+          ]
+        ]
+      },
+      "trunk": {
+        "hinge": [
+          0,
+          0.9591560959815979,
+          -0.88
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "open": 0.86,
+        "box": [
+          [
+            -0.535,
+            0.5694303359985351,
+            -1.77
+          ],
+          [
+            0.535,
+            1.199156095981598,
+            -0.88
+          ]
+        ]
+      }
+    },
+    "panelDir": "panels/"
+  }
 }

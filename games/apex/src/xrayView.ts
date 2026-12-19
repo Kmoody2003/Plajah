@@ -16,6 +16,8 @@ import * as TG from 'three/webgpu';
 import { abs, dot, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl';
 import { linkMatrix, type CarKit, type KitWheels } from './carKit';
 import type { CarSpec } from './manufacturers';
+import { buildDetailedEngine, type EngineArch } from './engineModels';
+import { stockEngineBay } from './engineAudio';
 
 export type EngineKind = 'i4' | 'i5' | 'i6' | 'v6' | 'v8' | 'v10' | 'v12' | 'flat4' | 'flat6' | 'rotary' | 'ev';
 export type EnginePlace = 'front' | 'mid' | 'rear';
@@ -93,7 +95,7 @@ function heatColor(t: number, out: THREE.Color): THREE.Color { return out.setRGB
  * The X-ray for one car. `root` is the car's group (the meshes to ghost or hide live under it), `kit` its moving-parts kit (frame and arms),
  * `nodes` true under the WebGPU renderer (the ghost is a node material there; WebGL gets a plain additive tint).
  */
-export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nodes: boolean): XrayView {
+export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nodes: boolean, carId = ''): XrayView {
   let on = false, built = false;
   const W: KitWheels = kit.wheels;
   const frame = kit.suspension.group.parent ?? root;               // the kit's own frame (the car frame its wheels and arms are in)
@@ -111,8 +113,8 @@ export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nod
   const makeGhost = (): void => {
     if (nodes) {
       const g = new TG.MeshBasicNodeMaterial();
-      const rim = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(2.2);
-      g.colorNode = vec4(vec3(0.42, 0.72, 1.0).mul(rim.mul(0.85).add(0.025)), 1);
+      const rim = float(1).sub(abs(dot(normalView, positionViewDirection))).pow(3.2);
+      g.colorNode = vec4(vec3(0.42, 0.72, 1.0).mul(rim.mul(0.7)), 1);            // the rim only: no fill over the parts
       ghost = g;
     } else ghost = new THREE.MeshBasicMaterial({ color: 0x2a4a66 });
     Object.assign(ghost, { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide, toneMapped: false });
@@ -137,15 +139,19 @@ export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nod
     const bodyMeshes: THREE.Mesh[] = kit.bodyMeshes;
     keep.clear(); keep.add(kit.suspension.group); keep.add(group);
     root.updateMatrixWorld(true);
-    const walk = (o: THREE.Object3D): void => {
+    // the cabin, its driver and the wheel-well liners go as whole subtrees (their meshes do not carry the name, their groups do)
+    const SKIP = /driver|cabin|interior|liner|seat|cockpit|avatar/i;
+    const walk = (o: THREE.Object3D, force = false): void => {
       if (keep.has(o)) return;
+      force = force || SKIP.test(o.name) || !!o.userData.xrayHide || !!o.userData.cabinLiner;
       const m = o as THREE.Mesh;
-      if (m.isMesh && !body.has(m)) {
+      if (m.isMesh && !body.has(m) && force) { hidden.push({ o, mask: o.layers.mask }); o.layers.set(HIDE_LAYER); }
+      else if (m.isMesh && !body.has(m)) {
         // wheel-well liners, the cabin and its driver are always hidden (other modules flag theirs with userData.xrayHide)
         if (o.userData.__xrayWheel === undefined) o.userData.__xrayWheel = !o.userData.xrayHide && !o.userData.cabinLiner && !/liner|well|arch|interior|driver|seat/i.test(o.name) && wheelish(o);
         if (!o.userData.__xrayWheel) { hidden.push({ o, mask: o.layers.mask }); o.layers.set(HIDE_LAYER); }
       }
-      for (const ch of o.children) walk(ch);
+      for (const ch of o.children) walk(ch, force);
     };
     walk(root);
     for (const m of bodyMeshes) {
@@ -163,10 +169,10 @@ export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nod
   };
   // ---------------------------------------------------------------- parts (built on first use)
   const M = {
-    frame: mat(0x40536b, 0.38, 0.75), alu: mat(0xb9bfc7, 0.3, 0.9), iron: mat(0x34373c, 0.55, 0.7), red: mat(0xa01c1c, 0.35, 0.3),
+    frame: mat(0x7a96b8, 0.35, 0.75), alu: mat(0xb9bfc7, 0.3, 0.9), iron: mat(0x34373c, 0.55, 0.7), red: mat(0xa01c1c, 0.35, 0.3),
     shaft: mat(0x9aa0a8, 0.25, 1), stripe: mat(0xe0b040, 0.5, 0.2), rubber: mat(0x161616, 0.8, 0), bronze: mat(0x8a6a3c, 0.4, 0.8),
     clutch: mat(0xc9a57a, 0.8, 0.1), batt: mat(0x2c3a52, 0.5, 0.4), motor: mat(0x5c6470, 0.35, 0.85),
-    block: mat(0xc0c6cd, 0.3, 0.8, { transparent: true, opacity: 0.3, depthWrite: false }),
+    block: mat(0xc0c6cd, 0.3, 0.8, { transparent: true, opacity: 0.42, depthWrite: false }),
     piston: mat(0xd7dbe0, 0.25, 1),
     header: mat(0x6b5a4e, 0.45, 0.85, { emissive: 0x000000 }), pipe: mat(0x75706a, 0.4, 0.85, { emissive: 0x000000 }),
     flame: new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
@@ -236,6 +242,39 @@ export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nod
     engine = new THREE.Group(); engine.name = 'xray-engine'; group.add(engine);
     const engY = cy + 0.1;
     const engZ = place === 'front' ? fz - (transverse ? 0.05 : 0.62) : place === 'mid' ? rz + 0.95 : rz - 0.35;
+    // Layer sculpted video-referenced engine-bay dress hardware (supercharger / turbos / intake / radiator / patina from the 24 real engine-stand clips)
+    const archMap: Record<EngineKind, EngineArch> = {
+      i4: 'i4-turbo', i5: 'i5-turbo', i6: 'i6-turbo', v6: 'suv-v6', v8: 'sc-v8',
+      v10: 'na-v10', v12: 'v12', flat4: 'i4-turbo', flat6: 'i6-turbo', rotary: 'rotary', ev: 'ev',
+    };
+    const bayCfg = stockEngineBay(carId || spec.id || '', {
+      arch: archMap[kind],
+      texUrl: spec.engine.soundBank ? `/games/apex/tex/engines/${spec.engine.soundBank}.jpg` : undefined,
+    });
+    if (kind !== 'ev' && bayCfg.arch !== 'ev') {
+      try {
+        const dress = buildDetailedEngine({
+          z: 0,
+          arch: bayCfg.arch,
+          layout: place === 'front' ? 'front-v8' : 'mid-v8',
+          texUrl: bayCfg.texUrl,
+        });
+        dress.name = 'xray-engine-video-ref-dress';
+        dress.scale.set(0.68, 0.68, 0.68);
+        dress.position.set(0, -0.34, 0.04);
+        // Keep dress housing translucent so the live animated pistons, cams, belt & glowing headers remain crystal clear inside!
+        dress.traverse((o) => {
+          const me = o as THREE.Mesh;
+          if (!me.isMesh || !me.material) return;
+          const m2 = (Array.isArray(me.material) ? me.material[0] : me.material).clone();
+          m2.transparent = true;
+          m2.opacity = 0.42;
+          m2.depthWrite = false;
+          me.material = m2;
+        });
+        engine.add(dress);
+      } catch { /* fallback to pure animated pistons */ }
+    }
     if (kind === 'ev') {
       // battery slab between the rails, a motor + reduction on each driven axle
       const batt = new THREE.Mesh(new THREE.BoxGeometry(lx * 2 - 0.08, 0.12, (fz - 0.6) - (rz + 0.6)), M.batt);

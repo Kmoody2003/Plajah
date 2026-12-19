@@ -23,7 +23,7 @@
     "doorL": {
       "hinge": [
         0.918,
-        0.0,
+        0,
         1.015
       ],
       "axis": [
@@ -31,12 +31,12 @@
         1,
         0
       ],
-      "open": -1.0
+      "open": -1
     },
     "doorR": {
       "hinge": [
         -0.918,
-        0.0,
+        0,
         1.015
       ],
       "axis": [
@@ -44,11 +44,11 @@
         1,
         0
       ],
-      "open": 1.0
+      "open": 1
     },
     "hood": {
       "hinge": [
-        0.0,
+        0,
         1.077,
         1.666
       ],
@@ -61,7 +61,7 @@
     },
     "trunk": {
       "hinge": [
-        0.0,
+        0,
         1.097,
         -1.88
       ],
@@ -229,8 +229,8 @@
     "bumperRearY": 0.38,
     "skirtY": 0.2,
     "archLipAdd": 0.045,
-    "wingCarbonZ": -9.0,
-    "wingCarbonY": 9.0,
+    "wingCarbonZ": -9,
+    "wingCarbonY": 9,
     "grilleLoY": 0.502,
     "grilleHiY": 0.782,
     "grilleStyle": "sport"
@@ -248,6 +248,7 @@
     "style": "forged"
   },
   "textured": {
+    "racePaint": "racePaint/",
     "dir": "/games/apex/car/ironhide_hy/",
     "lods": [
       [
@@ -263,7 +264,110 @@
         "lod2"
       ]
     ],
-    "roughnessScale": 2.2
+    "roughnessScale": 2.2,
+    "align": {
+      "yawDeg": -0.85,
+      "shiftX": 0.066
+    },
+    "panels": {
+      "doorL": {
+        "hinge": [
+          0.78,
+          0,
+          1.008
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "open": -0.94,
+        "side": 1,
+        "z": [
+          -0.843,
+          1.008
+        ],
+        "y": [
+          0.275,
+          1.29
+        ],
+        "beltY": 1
+      },
+      "doorR": {
+        "hinge": [
+          -0.78,
+          0,
+          1.008
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "open": 0.94,
+        "side": -1,
+        "z": [
+          -0.843,
+          1.008
+        ],
+        "y": [
+          0.275,
+          1.29
+        ],
+        "beltY": 1
+      },
+      "hood": {
+        "hinge": [
+          0,
+          1.0306380987167358,
+          0.77
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "open": -0.91,
+        "box": [
+          [
+            -0.535,
+            0.8453304018974304,
+            0.77
+          ],
+          [
+            0.535,
+            1.2706380987167358,
+            2.01
+          ]
+        ]
+      },
+      "trunk": {
+        "hinge": [
+          0,
+          1.1374430656433105,
+          -1.53
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "open": 0.86,
+        "box": [
+          [
+            -0.535,
+            0.9049110260009765,
+            -2.01
+          ],
+          [
+            0.535,
+            1.3774430656433105,
+            -1.53
+          ]
+        ]
+      }
+    },
+    "panelDir": "panels/"
   },
   "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.034 profile error)"
 }

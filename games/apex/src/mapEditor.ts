@@ -81,6 +81,13 @@ export interface SimInfo {
   zone: (id: string) => { level: number; pop: number; jobs: number; landValue: number; access: number } | null;
 }
 
+export interface ArchitectureCouncilBridge {
+  summary: () => { showcaseTowers: number; totalUniqueTowers: number; constructionSites: number; subterraneanOn: boolean };
+  toggleSubterranean: () => boolean;
+  /** Convene the 6-Director Architecture Council & Urban Planner at world (x, z) and permanently plot a unique Plajah tower. */
+  conveneAndPlotAt: (x: number, z: number) => { id: string; district: string; summary: string } | null;
+}
+
 export interface MapEditorOptions {
   scene: THREE.Scene;
   camera: THREE.Camera;
@@ -94,18 +101,20 @@ export interface MapEditorOptions {
   sim?: () => SimInfo | null;
   /** show or hide the traffic flow overlay in the world */
   toggleFlow?: () => boolean;
+  /** In-game Plajah Architecture Council & Urban Planner hook */
+  architectureCouncil?: ArchitectureCouncilBridge;
 }
 
 const LS = 'apex.userMap';
 
-type Tool = { type: 'select' } | { type: FeatureType; kind: string };
+type Tool = { type: 'select' } | { type: 'council_plot' } | { type: FeatureType; kind: string };
 
 export function createMapEditor(o: MapEditorOptions): { open: () => void; close: () => void; toggle: () => void; isOpen: () => boolean; load: (m: UserMap) => void; map: () => UserMap } {
   let features: Feature[] = [];
   let sel: string | null = null;
   let tool: Tool = { type: 'select' };
   let draft: number[][] = [];
-  let openState = false, showAll = true, flowOn = false;
+  let openState = false, showAll = true, flowOn = false, lastCouncilNote = '';
   const group = new THREE.Group(); group.name = 'map-editor'; group.renderOrder = 999; o.scene.add(group);
   const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
   const uid = (): string => 'f' + Math.random().toString(36).slice(2, 8);
@@ -125,10 +134,22 @@ export function createMapEditor(o: MapEditorOptions): { open: () => void; close:
       <div>Homes ${bar(s.demand.R, '#7bd88f')} &nbsp;Shops ${bar(s.demand.C, '#ffb84d')} &nbsp;Works ${bar(s.demand.I, '#a0a0c8')}</div>
       <div style="opacity:.7">${Math.round(s.pop).toLocaleString()} people · ${Math.round(s.jobs).toLocaleString()} jobs</div></div>`;
   }
+  function councilBlock(): string {
+    const ac = o.architectureCouncil; if (!ac) return '';
+    const st = ac.summary();
+    const plotOn = tool.type === 'council_plot';
+    return `<div style="margin:8px 0;padding:8px;border-radius:10px;background:rgba(176,137,104,.16);border:1px solid rgba(176,137,104,.45)">
+      <div style="font:700 10px Outfit,sans-serif;letter-spacing:.14em;color:#f5c28b">ARCHITECTURE COUNCIL &amp; ZONING</div>
+      <div style="opacity:.82;margin:3px 0 5px;font-size:11px">${st.showcaseTowers} Plajah Towers · ${st.totalUniqueTowers} Unique · ${st.constructionSites} Sites</div>
+      <div>${btn(plotOn ? 'Click map to plot tower…' : 'Plot Council Tower', 'council_plot', plotOn ? '#b08968' : '#5e442f')}${btn(st.subterraneanOn ? 'Foundations X-Ray: ON' : 'Foundations X-Ray', 'sub_xray', st.subterraneanOn ? '#0284c7' : '#334155')}</div>
+      ${lastCouncilNote ? `<div style="margin-top:5px;font-size:10px;color:#bae6fd;line-height:1.35">${esc(lastCouncilNote)}</div>` : ''}
+    </div>`;
+  }
   function render(): void {
     const f = features.find((x) => x.id === sel);
     const zs = f?.type === 'zone' ? o.sim?.()?.zone(f.id) : null;
     panel.innerHTML = `<div style="font:700 11px Outfit,sans-serif;letter-spacing:.2em;color:#FF8C00;margin-bottom:6px">MAP EDIT &nbsp;<span style="opacity:.6;letter-spacing:.05em;font-weight:500">F2 closes</span></div>
+      ${councilBlock()}
       <div><button data-tool="select" style="${toolStyle('select', '', '#d0bcff')}">Select / edit</button></div>
       ${group2('ROADS', 'road', 'click points, double-click to finish')}
       ${group2('RAIL', 'rail', 'lines; level crossings appear where they meet roads')}
@@ -219,7 +240,7 @@ export function createMapEditor(o: MapEditorOptions): { open: () => void; close:
     }
     for (const [x, z, kind] of crossings()) group.add(dot(x, z, kind === 'level' ? 12 : 7, kind === 'level' ? '#ffe600' : '#adb5bd', 10, 1003));
     if (draft.length) {
-      const col = tool.type === 'select' ? '#fff' : STYLES[tool.type][tool.kind].color;
+      const col = tool.type === 'select' || tool.type === 'council_plot' ? '#fff' : STYLES[tool.type][tool.kind].color;
       if (draft.length > 1) group.add(pathLine(draft, '#ffffff', false, 8));
       for (const p of draft) group.add(dot(p[0], p[1], 8, col, 8, 1002));
     }
@@ -241,7 +262,7 @@ export function createMapEditor(o: MapEditorOptions): { open: () => void; close:
   /** points needed to finish the tool's feature */
   const needed = (t: FeatureType, kind: string): number => (POINTS(t) ? 1 : POLYGON(t, kind) ? 3 : 2);
   function finish(): void {
-    if (tool.type === 'select') return;
+    if (tool.type === 'select' || tool.type === 'council_plot') return;
     const need = needed(tool.type, tool.kind);
     if (draft.length < need) { status(`Need at least ${need} point${need > 1 ? 's' : ''}.`); return; }
     const f: Feature = { id: uid(), type: tool.type, kind: tool.kind, name: '', note: '', pts: draft.map((p) => [Math.round(p[0]), Math.round(p[1])]) };
@@ -277,12 +298,19 @@ export function createMapEditor(o: MapEditorOptions): { open: () => void; close:
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
     if (moved > 5 || (e.target as HTMLElement).closest?.('div[style*="z-index:60"]')) return;
     const p = pick(e); if (!p) return;
+    if (tool.type === 'council_plot') {
+      const res = o.architectureCouncil?.conveneAndPlotAt(p.x, p.z);
+      lastCouncilNote = res ? `${res.id} (${res.district}): ${res.summary}` : 'Council plot unavailable here.';
+      tool = { type: 'select' };
+      render();
+      return;
+    }
     if (tool.type === 'select') { selectAt(p); return; }
     draft.push([p.x, p.z]); changed(false);
     // single-point features and runways finish by themselves
     if (POINTS(tool.type) || (tool.type === 'airport' && tool.kind === 'runway' && draft.length === 2)) finish();
   };
-  const onDbl = (e: MouseEvent): void => { if (!openState || tool.type === 'select') return; if (draft.length > 1 && !POINTS(tool.type)) draft.pop(); finish(); e.preventDefault(); };
+  const onDbl = (e: MouseEvent): void => { if (!openState || tool.type === 'select' || tool.type === 'council_plot') return; if (draft.length > 1 && !POINTS(tool.type)) draft.pop(); finish(); e.preventDefault(); };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'F2') { e.preventDefault(); toggle(); return; }
     if (!openState || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
@@ -308,6 +336,8 @@ export function createMapEditor(o: MapEditorOptions): { open: () => void; close:
     else if (act === 'top') o.topView?.();
     else if (act === 'toggle') { showAll = !showAll; changed(false); }
     else if (act === 'flow') { flowOn = o.toggleFlow?.() ?? false; render(); }
+    else if (act === 'council_plot') { tool = tool.type === 'council_plot' ? { type: 'select' } : { type: 'council_plot' }; draft = []; render(); }
+    else if (act === 'sub_xray') { o.architectureCouncil?.toggleSubterranean(); render(); }
     else if (act === 'delete' && f) { features = features.filter((x) => x.id !== f.id); sel = null; changed(); }
     else if (act === 'kind' && f) { const ks = Object.keys(STYLES[f.type]); f.kind = ks[(ks.indexOf(f.kind) + 1) % ks.length]; if (f.type === 'road' && f.kind === 'ramp') f.oneway = true; changed(); }
     else if (act === 'oneway' && f) { f.oneway = !f.oneway; changed(); }

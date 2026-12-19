@@ -39,5 +39,5 @@ export function tunnelLining(g:THREE.BufferGeometry,columns:number,phase:number,
   }
   g.setAttribute('color',new THREE.BufferAttribute(rgb,3));
   g.setAttribute('tl',new THREE.BufferAttribute(tl,2));
-  return tunnelLiningMaterial(map,0.3,1.0);
+  return tunnelLiningMaterial(map,0.14,1.0);
 }

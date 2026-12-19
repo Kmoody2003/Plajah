@@ -6,6 +6,7 @@ import { detailedStand, pitGarage } from '../trackArchitecture';
 import { TRACK_HALF, TUNNEL_CUT, cliffSurface, indexTrack, type TrackDesign } from './cliffTrack';
 import { catmullClosed, cornerSpans, kerbStrip, mergeSpans, type KerbGeo, type KerbSpan } from '../kerbs';
 import { loadTexTwin } from '../texTwin';
+import { cliffSurfaces, cliffConcreteMaterial, cliffRockMaterial, metreUvBox } from '../cliffSurfaces';
 
 export interface CircuitCorner {
   n?: number;
@@ -298,8 +299,13 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
   // Shared weathered PBR materials
   const steelMat = makeWeatheredSteelMat(0xcfd6de, 2);
   const darkSteelMat = makeWeatheredSteelMat(0x525a66, 2);
-  const concreteMat = makeWeatheredConcreteMat(0xd8d6d0, 2);
-  const portalConcreteMat = makeWeatheredConcreteMat(0x9ea4ac, 2);
+  // the scanned surface sets (cliffSurfaces.ts; null with ?cliffsurf=0): cast concrete on the barriers, portals and skirts, with UVs in metres
+  const surf = cliffSurfaces();
+  const portalConcreteMat = makeWeatheredConcreteMat(0x9ea4ac, 2);              // the tunnel lining keeps its own (tunnelLining takes this map)
+  // the scanned concrete keeps the old stained precast map as its colour (aged, streaked) with the scan's pores and roughness under it
+  const weathered = portalConcreteMat.map;
+  const concreteMat = surf ? cliffConcreteMaterial(surf, 0xd8d6d0, { weathered, weatherSpan: 1.5 }) : makeWeatheredConcreteMat(0xd8d6d0, 2);
+  const portalFaceMat = surf ? cliffConcreteMaterial(surf, 0xa8aeb6, { weathered, weatherSpan: 1.6 }) : portalConcreteMat;
 
   // Pit-lane sample range on side -1 near start/finish (gantryAt = 0)
   const pitCount = Math.min(8, Math.max(4, Math.floor(n * 0.08)));
@@ -316,6 +322,20 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
 
   // 1. Coastal raceway asphalt ribbon
   const asphaltGeo = buildRibbonGeometry(P, ROAD_WIDTH, 7.5, ground, ROAD_LIFT, true, inTunnel);
+  if (surf) {
+    // braking zones for the road shader's tyre marks (cliffBrake, per ribbon row): the ~120 m before each corner entry (curvature past a ~220 m radius
+    // after a straighter run), strongest at the turn-in, each corner a little different
+    const brake = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const c0 = Math.abs(P[i].curv ?? 0), c1 = Math.abs(P[(i + 1) % n].curv ?? 0);
+      if (c0 >= 0.0045 || c1 < 0.0045 || inTunnel(i)) continue;
+      const amp = 0.6 + 0.4 * Math.abs(Math.sin(i * 12.9898));
+      for (let k = 0; k < 20; k++) { const j = (i - k + n) % n; brake[j] = Math.max(brake[j], amp * Math.pow(1 - k / 20, 0.8)); }
+    }
+    const rows = asphaltGeo.getAttribute('position').count / COLS, a = new Float32Array(rows * COLS);
+    for (let r = 0; r < rows; r++) a.fill(brake[r % n], r * COLS, r * COLS + COLS);
+    asphaltGeo.setAttribute('cliffBrake', new THREE.Float32BufferAttribute(a, 1));
+  }
   const asphaltMat = opts.roadMaterial ?? new THREE.MeshStandardMaterial({
     map: loadPbrTex('ground_asphalt_dry.png', true),
     normalMap: loadPbrTex('ground_asphalt_dry_normal.png', false),
@@ -368,9 +388,10 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
     // never fight. The barriers stood on that plane 1.35 m out with nothing drawn under them: on an embankment the bench beside the road falls away from the
     // high side, so they floated over a gap, and a wheel off the edge dropped onto the terrain. Now the shoulder is drawn and drivable (handle.shoulders) and the
     // skirt that closes the gap down to the bench hangs from its outer edge, behind the barriers.
-    const skirtMat = new THREE.MeshStandardMaterial({ color: 0x4a4c50, roughness: 0.9, side: THREE.DoubleSide });
+    const skirtMat = surf ? cliffConcreteMaterial(surf, 0x8a8c8e, { side: THREE.DoubleSide, weathered, weatherSpan: 1.6 }) : new THREE.MeshStandardMaterial({ color: 0x4a4c50, roughness: 0.9, side: THREE.DoubleSide });
     for (const sd of [-1, 1]) {
       const g = buildStrip(P, sd * ROAD_HALF, sd * SHOULDER_OUT, ROAD_LIFT - 0.005, 6, (i) => !inTunnel(i));
+      if (surf && g.getAttribute('position')?.count) g.setAttribute('cliffBrake', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(-1), 1));   // -1: the shoulder (dusty all across)
       if (g.getAttribute('position')?.count) { const m = new THREE.Mesh(g, asphaltMat); m.name = 'cliffShoulder'; m.receiveShadow = true; group.add(m); shoulders.push(m); }
       strip(buildStrip(P, sd * SHOULDER_OUT, sd * SHOULDER_OUT, ROAD_LIFT - 0.02, 6, (i) => !inTunnel(i), 1.6), skirtMat, 'cliffSkirt');
       strip(buildStrip(P, sd * ROAD_HALF, sd * ROAD_HALF, ROAD_LIFT - 0.02, 6, inTunnel, 1.6), skirtMat, 'cliffSkirt');      // in the tunnel the road meets its walls
@@ -529,7 +550,8 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
           const fy = new THREE.Vector3().crossVectors(fz, fx).normalize();
           if (fy.y < 0) { fx.negate(); fy.negate(); }
           fx.crossVectors(fy, fz).normalize();
-          m4.makeBasis(fx, fy, fz).setPosition(px + fy.x * 0.42, py + fy.y * 0.42, pz + fy.z * 0.42);
+          // 5 cm into the shoulder: the shoulder is drawn as 6 m chords of the banked plane, up to ~4 cm off it between points on the tightest banked bends
+          m4.makeBasis(fx, fy, fz).setPosition(px + fy.x * 0.37, py + fy.y * 0.37, pz + fy.z * 0.37);
           concreteMatrices.push(m4.clone());
         }
       }
@@ -554,8 +576,29 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
 
   if (concreteMatrices.length > 0) {
     const jerseyGeo = new THREE.BoxGeometry(0.55, 0.84, 2.95);
-    const jerseyInst = new THREE.InstancedMesh(jerseyGeo, concreteMat, concreteMatrices.length);
+    let jerseyMat: THREE.Material = concreteMat;
+    if (surf) {
+      metreUvBox(jerseyGeo, 2.0);
+      // road grime: spray-darkened, browner foot fading up the face (vertex colour), and each precast block its own age (instance colour)
+      const jp = jerseyGeo.getAttribute('position'), jc = new Float32Array(jp.count * 3);
+      for (let i = 0; i < jp.count; i++) {
+        const t = Math.pow(Math.min(1, Math.max(0, (jp.getY(i) + 0.42) / 0.84)), 0.55);
+        jc[i * 3] = 0.6 + 0.4 * t; jc[i * 3 + 1] = 0.56 + 0.44 * t; jc[i * 3 + 2] = 0.5 + 0.5 * t;
+      }
+      jerseyGeo.setAttribute('color', new THREE.BufferAttribute(jc, 3));
+      jerseyMat = concreteMat.clone();
+      (jerseyMat as THREE.MeshStandardMaterial).vertexColors = true;
+    }
+    const jerseyInst = new THREE.InstancedMesh(jerseyGeo, jerseyMat, concreteMatrices.length);
     concreteMatrices.forEach((mm, idx) => jerseyInst.setMatrixAt(idx, mm));
+    if (surf) {
+      const ic = new THREE.Color();
+      for (let idx = 0; idx < concreteMatrices.length; idx++) {
+        const h = Math.sin(idx * 127.1 + 31.7) * 43758.5453, r = h - Math.floor(h);
+        const v = 0.8 + 0.24 * r;
+        jerseyInst.setColorAt(idx, ic.setRGB(v * (1.0 + 0.03 * (r - 0.5)), v, v * (1.0 - 0.05 * (r - 0.5))));
+      }
+    }
     jerseyInst.count = concreteMatrices.length;
     jerseyInst.frustumCulled = false;
     jerseyInst.castShadow = true;
@@ -582,7 +625,7 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
 
   // 5. Tunnel portal lighting strips, overhead LEDs & glowing chevron reflectors for circuit.tunnel
   if (circuit.tunnel && tunnelDenseFrom >= 0 && tunnelDenseTo >= 0) {
-    const portalMat = portalConcreteMat;
+    const portalMat = portalFaceMat;
     const ledStripMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
     const overheadBarMat = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0x00daf3 });
@@ -598,7 +641,7 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
 
       // Portal walls + lintel
       for (const sx of [-1, 1]) {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(1.4, archH, 3.2), portalMat);
+        const wall = new THREE.Mesh(surf ? metreUvBox(new THREE.BoxGeometry(1.4, archH, 3.2), 2.4) : new THREE.BoxGeometry(1.4, archH, 3.2), portalMat);
         wall.position.set(sx * (spanW / 2 - 0.7), archH / 2, 0);
         wall.castShadow = true;
         wall.receiveShadow = true;
@@ -613,7 +656,7 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
         portal.add(vertLedBack);
       }
 
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(spanW, 1.4, 3.2), portalMat);
+      const lintel = new THREE.Mesh(surf ? metreUvBox(new THREE.BoxGeometry(spanW, 1.4, 3.2), 2.4) : new THREE.BoxGeometry(spanW, 1.4, 3.2), portalMat);
       lintel.position.set(0, archH + 0.7, 0);
       lintel.castShadow = true;
       lintel.receiveShadow = true;
@@ -1003,8 +1046,8 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
   // it to the other, and a concrete headwall closes each end round the portal opening
   if (tunnelDenseFrom >= 0 && tunnelDenseTo > tunnelDenseFrom) {
     const CUT = TUNNEL_CUT, L = CUT + 9, N = 14, spanW = ROAD_WIDTH + 3.2, LINTEL = 8.1;
-    const rock = new THREE.MeshStandardMaterial({ color: 0x6e6455, roughness: 1, side: THREE.DoubleSide });
-    const head = portalConcreteMat.clone(); head.side = THREE.DoubleSide;
+    const rock = surf ? cliffRockMaterial(surf, 0xb2aaa0) : new THREE.MeshStandardMaterial({ color: 0x6e6455, roughness: 1, side: THREE.DoubleSide });
+    const head = surf ? cliffConcreteMaterial(surf, 0xa8aeb6, { side: THREE.DoubleSide, weathered, weatherSpan: 1.6 }) : portalConcreteMat.clone(); head.side = THREE.DoubleSide;
     const lidY: number[][] = [];
     const pos: number[] = [], idx: number[] = [];
     for (let i = tunnelDenseFrom; i <= tunnelDenseTo; i++) {
@@ -1021,6 +1064,7 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
     const rows = tunnelDenseTo - tunnelDenseFrom + 1;
     for (let r = 0; r < rows - 1; r++) for (let k = 0; k < N; k++) { const a = r * (N + 1) + k, b = a + N + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lg.setIndex(idx); lg.computeVertexNormals();
+    if (surf) { const uvs: number[] = []; for (let k = 0; k < pos.length; k += 3) uvs.push(pos[k] / 8, pos[k + 2] / 8 + pos[k + 1] / 8); lg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); }   // the rock scan at 8 m, sheared up the slopes
     const lid = new THREE.Mesh(lg, rock); lid.name = 'cliffRacewayTunnelCover'; lid.receiveShadow = true; lid.castShadow = true; group.add(lid);
     // headwalls: from the cover's end section down to just over the lintel across the cutting, and down to the cutting floor beside the portal walls
     for (const [i, r] of [[tunnelDenseFrom, 0], [tunnelDenseTo, rows - 1]] as [number, number][]) {
@@ -1045,6 +1089,7 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
         }
       }
       const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3)); hg.setIndex(hi); hg.computeVertexNormals();
+      if (surf) { const uvs: number[] = []; for (let k = 0; k < hp.length; k += 3) uvs.push(((hp[k] - p.x) * nx + (hp[k + 2] - p.z) * nz) / 2.4, hp[k + 1] / 2.4); hg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); }   // across the wall and up it, in metres
       const hw = new THREE.Mesh(hg, head); hw.name = 'cliffRacewayPortalHeadwall'; hw.receiveShadow = true; hw.castShadow = true; group.add(hw);
     }
   }

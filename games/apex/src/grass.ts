@@ -1,3 +1,4 @@
+import { terrainPixels } from './terrainPixels';
 // Current-gen (Series S/X) continuous curved 3D blade-strand grass system.
 // Uses Plajah's shared Strand/Fur engine (services/realtimeSim/strandFurEngine.ts):
 // - Real 3D tapered, Bezier-arched blade clusters (zero flat crossed X-cards, zero patchy weeds)
@@ -176,14 +177,10 @@ export class GrassField {
       this.group.add(im);
     }
 
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
-      const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0);
-      this.albedo = { d: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
+    void terrainPixels(o.albedoUrl).then(pixels => {
+      this.albedo = pixels;
       this.last.set(1e9, 1e9);
-    };
-    img.src = o.albedoUrl;
+    }).catch(error => console.warn('Grass albedo failed', error));
   }
 
   setWind(w: number): void { this.uWind.value = w; }

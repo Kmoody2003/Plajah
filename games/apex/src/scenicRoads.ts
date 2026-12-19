@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GRID } from './grid';
 import { makeShoulderMaterial } from './shoulderMaterial';
 import { layRailRuns, type InsideRoad, type RailPoint } from './civil/guardrail';
+import { inTunnelTube } from './tunnelKit';
 
 export interface ScenicRoad { name: string; surface: 'paved' | 'gravel'; half: number; speed: number; xz: number[][]; y: number[]; bank: number[] }
 
@@ -184,8 +185,8 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     const road = strip(-r.half, r.half, 0.18, r.surface === 'paved' ? asphaltBase : gravel); road.name = r.name; decks.push(road);
     decks.push(strip(r.half, r.half + SHOULDER, 0.06, gravel), strip(-r.half - SHOULDER, -r.half, 0.06, gravel));
     if (r.surface === 'paved') {
-      strip(r.half - 0.35, r.half - 0.2, 0.20, white); strip(-r.half + 0.2, -r.half + 0.35, 0.20, white);
-      strip(-0.2, -0.08, 0.20, yellow); strip(0.08, 0.2, 0.20, yellow);                  // double yellow: no passing on a pass
+      road.userData.lines = [strip(r.half - 0.35, r.half - 0.2, 0.20, white), strip(-r.half + 0.2, -r.half + 0.35, 0.20, white),
+        strip(-0.2, -0.08, 0.20, yellow), strip(0.08, 0.2, 0.20, yellow)];               // double yellow: no passing on a pass (kept: a tunnel draws its span unlit)
     }
     // Engineered concrete/rock retaining toe-walls along deep uphill mountain cuts (holds back the escarpment slope cleanly!)
     {
@@ -245,8 +246,8 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     // between the posts (it was a 4.1 m beam per post, which on a bend stood out past the next post)
     for (const side of [-1, 1]) {
       const on: boolean[] = new Array<boolean>(n).fill(false);
-      for (const q of rails) if (q.side === side) on[q.i] = true;
       const s0 = side * (r.half + SHOULDER - 0.4);
+      for (const q of rails) if (q.side === side && !inTunnelTube(r.xz[q.i][0] + nx[q.i] * s0, r.xz[q.i][1] + nz[q.i] * s0)) on[q.i] = true;   // none on a tunnel's walkway: its kerb is the edge
       const line = r.xz.map((p, i) => ({ x: p[0] + nx[i] * s0, y: surf(r, i, s0), z: p[1] + nz[i] * s0, ox: nx[i] * side, oz: nz[i] * side }));
       for (const run of layRailRuns(line, on, { inside: opts.inside, self: (opts.idPrefix ?? 's') + self })) {
         railRuns.push({ road: (opts.idPrefix ?? 's') + self, pts: run });

@@ -26,11 +26,11 @@ function lampMaterial(): THREE.Material {
   const isK = (n: number) => step(float(n - 0.5), k).mul(float(1).sub(step(float(n + 0.5), k)));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ud = (n: string): any => userData(n, 'float');
-  const head = ud('lampHead'), tail = ud('lampTail'), brake = ud('lampBrake'), rev = ud('lampRev');
-  const white = vec3(1.0, 0.96, 0.88), red = vec3(1.0, 0.05, 0.025), cool = vec3(0.85, 0.92, 1.0);
+  const head = ud('lampHead'), tail = ud('lampTail'), brake = ud('lampBrake'), rev = ud('lampRev'), redGain = ud('lampRedGain');
+  const white = vec3(1.0, 0.96, 0.88), red = vec3(1.0, 0.018, 0.01), cool = vec3(0.85, 0.92, 1.0);
   const col = white.mul(head.mul(7.5)).mul(isK(0))
-    .add(red.mul(tail.mul(1.5).add(brake.mul(7))).mul(isK(1)))
-    .add(red.mul(brake.mul(7)).mul(isK(2)))
+    .add(red.mul(tail.mul(1.5).add(brake.mul(7))).mul(redGain).mul(isK(1)))
+    .add(red.mul(brake.mul(7)).mul(redGain).mul(isK(2)))
     .add(vec3(1, 1, 1).mul(rev.mul(5)).mul(isK(3)))
     .add(cool.mul(float(1.4).add(head.mul(1.2))).mul(isK(4)));
   const facing = abs(dot(normalView, positionViewDirection));
@@ -66,7 +66,7 @@ export function createLampGlowMesh(anchors: LampAnchor[]): THREE.Mesh | null {
   mesh.renderOrder = 7;
   mesh.castShadow = false; mesh.receiveShadow = false;
   mesh.userData.keep = true;
-  Object.assign(mesh.userData, { lampHead: 0, lampTail: 0, lampBrake: 0, lampRev: 0 });
+  Object.assign(mesh.userData, { lampHead: 0, lampTail: 0, lampBrake: 0, lampRev: 0, lampRedGain: 1 });   // lampRedGain: a car whose own lamp material already glows takes less
   return mesh;
 }
 

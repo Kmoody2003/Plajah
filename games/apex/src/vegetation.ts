@@ -1,3 +1,4 @@
+import { terrainPixels } from './terrainPixels';
 import * as THREE from 'three';
 import { GRID } from './grid';
 import { buildCurvedBladeClusterGeo, STRAND_WIND_TRAMPLE_GLSL } from '../../../services/realtimeSim/strandFurEngine';
@@ -63,7 +64,11 @@ interface Species {
   dirty?: boolean;
 }
 
-function buildLeafyShrubGeo(): THREE.BufferGeometry {
+/** another instanced layer that rides on this system's wind, time, camera and wake uniforms (cliffFoliage.ts): called from every update() */
+export interface VegLayer { vegUpdate(veg: Vegetation, cam: THREE.Vector3, fwdX: number, fwdZ: number, quality: number): void }
+export type VegLayerKind = 'strand' | 'flowers' | 'ferns' | 'shrubs';
+
+export function buildLeafyShrubGeo(): THREE.BufferGeometry {
   // 6 arched organic foliage cards arranged radially in 3D with outward spherical normals -> lush leafy bushes (zero polyhedron blobs!)
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
   const planes: [number, number, number, number, number][] = [
@@ -133,6 +138,8 @@ function getRockPbr(): { map: THREE.Texture; normalMap: THREE.Texture } {
 }
 
 export class Vegetation {
+  /** layers updated with every Vegetation (they share its materials' uniforms) */
+  static readonly layers: VegLayer[] = [];
   readonly group = new THREE.Group();
   readonly stats: VegetationStats = { cells: 0, instances: {}, genMs: 0, drawCalls: 0 };
   private species: Species[] = [];
@@ -203,12 +210,7 @@ export class Vegetation {
   constructor(private o: VegetationOpts) {
     this.group.name = 'vegetation';
     this.group.userData.veg = this;                                                    // review scripts read the live fade bands and stats
-    const load = (url: string): Promise<{ w: number; h: number; d: Uint8ClampedArray }> => new Promise((res, rej) => {
-      const img = new Image();
-      img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0); res({ w: c.width, h: c.height, d: g.getImageData(0, 0, c.width, c.height).data }); };
-      img.onerror = rej; img.src = url;
-    });
-    void Promise.all([load(o.classUrl), load(o.albedoUrl)]).then(([c, a]) => { this.cls = c; this.alb = a; this.dirty = true; }).catch((e) => console.warn('vegetation data failed', e));
+    void Promise.all([terrainPixels(o.classUrl), terrainPixels(o.albedoUrl)]).then(([c, a]) => { this.cls = c; this.alb = a; this.dirty = true; }).catch((e) => console.warn('vegetation data failed', e));
     this.build();
   }
 
@@ -254,6 +256,15 @@ export class Vegetation {
     }
   }
   setEnabled(on: boolean): void { this.enabled = on; this.group.visible = on; }
+
+  /** a material for a VegLayer's instances (aPos/aRS/aCol, + aBlade for strands), on this system's uniforms; `fade` must be the layer's own array (live band) */
+  layerMaterial(kind: VegLayerKind, fade: [number, number, number, number], spread = 1): THREE.MeshStandardMaterial {
+    if (kind === 'strand') return this.strandMaterial({ fade }, 'layer' + spread, spread);
+    if (kind === 'flowers') { const p = getMeadowWildflowerPbr(); return this.material({ fade }, { map: p.map, normalMap: p.normalMap, roughnessMap: p.roughnessMap, alphaTest: 0.38, wind: 0.16, rough: 0.5, isFoliage: true }); }
+    if (kind === 'ferns') { const p = getWoodlandFernPbr(); return this.material({ fade }, { map: p.map, normalMap: p.normalMap, roughnessMap: p.roughnessMap, alphaTest: 0.38, wind: 0.14, rough: 0.48, isFoliage: true }); }
+    const lp = getDerivedLeafPbrMaps('/games/ravencrest/assets/trees/oak_color.png', 2.6);
+    return this.material({ fade }, { map: getShrubLeafTex(), normalMap: lp.normalMap, roughnessMap: lp.roughnessMap, alphaTest: 0.34, wind: 0.08, rough: 0.54, isFoliage: true });
+  }
 
   // ---------- Series S/X curved 3D blade-strand material (Kajiya-Kay sheen + SSS + rolling wind waves + car wake + dithered LOD) ----------
   private strandMaterial(sp: Pick<Species, 'fade'>, keySuffix: string, xzSpread = 1.0): THREE.MeshStandardMaterial {
@@ -455,8 +466,11 @@ export class Vegetation {
       const dryPatch = Math.max(0, Math.min(1, (vnoise(x / 34, z / 34, 43) - 0.42) * 1.9));
       const coastSand = Math.min(1, s.sand * 1.4);
       const dTot = Math.min(1, dry + dryPatch * 0.42);
-      const k = 0.72 + m2 * 0.28;
-      const r = (0.15 + m1 * 0.10 + dTot * 0.26 + coastSand * 0.20) * k;
+      // Carry local ground brightness and seasonal warmth through every turf LOD.
+      const ground = 0.25 * s.r + 0.65 * s.g + 0.10 * s.b;
+      const warmth = Math.max(-0.06, Math.min(0.09, (s.r - s.g) * 0.45));
+      const k = (0.72 + m2 * 0.28) * Math.max(0.84, Math.min(1.12, 0.76 + ground * 0.56));
+      const r = (0.15 + warmth + m1 * 0.10 + dTot * 0.26 + coastSand * 0.20) * k;
       const g = (0.27 + m1 * 0.11 + dTot * 0.14 + coastSand * 0.08) * k;
       const b = (0.07 + m2 * 0.04 + dTot * 0.04 + coastSand * 0.04) * k;
       return [Math.min(1, r), Math.min(1, g), Math.min(1, b)];
@@ -790,6 +804,7 @@ export class Vegetation {
     for (let i = 1; i < 4; i++) {
       if (trails[i].w > 0) trails[i].w = Math.max(0, trails[i].w - dt * 0.85);
     }
+    if (this.enabled) for (const l of Vegetation.layers) l.vegUpdate(this, cam, this.fwdX, this.fwdZ, this.quality);
     if (!this.enabled || !this.cls || !this.alb) return;
     for (const sp of this.species) {                                                  // a band that may grow back out eases there (more plants arrived)
       if (sp.fadeEnd === undefined) continue;
@@ -913,7 +928,11 @@ export class Vegetation {
       for (const c of list) {
         const m = c.data.length / 8;
         if (n + m > effCap && cutD === Infinity) cutD = c.prio;                         // the first cell not drawn in full: the species ends there
-        for (let q = 0; q < m && n < effCap; q++, n++) { const o = n * 8, p = q * 8; arr[o] = c.data[p]; arr[o + 1] = c.data[p + 1]; arr[o + 2] = c.data[p + 2]; arr[o + 3] = c.data[p + 3]; arr[o + 4] = c.data[p + 4]; arr[o + 5] = c.data[p + 5]; arr[o + 6] = c.data[p + 6]; arr[o + 7] = c.data[p + 7]; }
+        const count = Math.min(m, effCap - n);
+        if (!count && m) break;
+        arr.set(count === m ? c.data : c.data.subarray(0, count * 8), n * 8);
+        n += count;
+        if (count < m) break;
       }
       // the species ends at the nearer of its quality-scaled radius and the cap's cut: move the fade-out band in to end there (less a cell's
       // half width), keeping the band's own width, so the edge dissolves; a band only ever shrinks at once and grows back eased (update)
@@ -926,7 +945,12 @@ export class Vegetation {
       if (sp.fadeEnd < lv.w) { lv.w = sp.fadeEnd; lv.z = sp.fadeStart; }
       sp.total = n;
       sp.geoI!.instanceCount = n;
-      sp.buf!.needsUpdate = true;
+      const buffer = sp.buf!;
+      buffer.clearUpdateRanges();
+      if (n) {
+        buffer.addUpdateRange(0, n * 8);
+        buffer.needsUpdate = true;
+      }
       sp.mesh!.visible = n > 0;
       this.stats.instances[sp.name] = n;
       cells += sp.cells.size; if (n > 0) draws++;

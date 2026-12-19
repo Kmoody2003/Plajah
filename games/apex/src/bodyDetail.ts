@@ -31,7 +31,7 @@ export function bodyDetail(spec: ScanSpec, skins: T.BufferGeometry[], origin: T.
       line(side,sill,front-0.004,belt,front-0.004);
       line(side,sill+0.004,rear+0.004,sill+0.004,front-0.004);
     }
-    if (part !== 'body') continue;
+    if (part !== 'body' || textured) continue;
     const start = w.rearZ+w.tyreR+0.04;
     const span = Math.min(0.28,rear-start-0.04);
     if (span < 0.12) continue;

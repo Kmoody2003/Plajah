@@ -160,6 +160,8 @@ async function boot(): Promise<void> {
         const r = await loadScanCarById(def.id);             // the GT-R standard scan model and paint shader the game drives
         if (my !== token) return;
         if (paint) r.paint?.set({ color: new THREE.Color(paint).getHex() });
+        // the fitted cabin's race stand-in driver (a plain helmet the player's avatar replaces in a race) has no place in the showroom
+        r.group.traverse((o) => { if (o.name === 'interior-driver') o.visible = false; });
         rig = r; model = r.group; scene.add(r.group);
         status.textContent = `${def.make} ${def.name} (in-game 3D model)`;
       } catch (e) { status.textContent = `${def.name} failed to load: ` + String(e); }

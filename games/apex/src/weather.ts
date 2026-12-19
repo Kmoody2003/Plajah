@@ -4,7 +4,8 @@
 // and the map previews the worst of it as a forecast.
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
-import { attribute, cameraPosition, float, length, positionWorld, smoothstep, uniform } from 'three/tsl';
+import { attribute, cameraPosition, cos, float, instancedBufferAttribute, length, positionView, positionWorld, sin, smoothstep, texture, uniform, uv, vec2 } from 'three/tsl';
+import { getPlumeTexture } from './spray';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
 export interface WxParams {
@@ -73,6 +74,20 @@ export class WeatherRig {
   private windDir = Math.random() * Math.PI * 2;
   private gustT = 0; private gustPeak = 0; private gustLen = 0; private nextGust = 4;
   private dropVar: Float32Array;
+  private mistCount = 36;
+  private mistPos: Float32Array;
+  private mistSize: Float32Array;
+  private mistAlpha: Float32Array;
+  private mistRot: Float32Array;
+  private mistSeed: Float32Array;
+  private mistObj: THREE.Object3D;
+  private mistPosAttr: THREE.BufferAttribute;
+  private mistSizeAttr: THREE.BufferAttribute;
+  private mistAlphaAttr: THREE.BufferAttribute;
+  private mistRotAttr: THREE.BufferAttribute;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private mistTintU: any = null;
+  private mistInit = false;
 
   constructor(scene: THREE.Scene) {
     this.off = new Float32Array(this.N * 3);
@@ -122,6 +137,84 @@ export class WeatherRig {
     this.rain.renderOrder = 9;
     this.rain.visible = false;
     scene.add(this.rain);
+    // Simulated atmospheric rain-mist sheets drifting with the wind across wet asphalt & between buildings
+    this.mistPos = new Float32Array(this.mistCount * 3);
+    this.mistSize = new Float32Array(this.mistCount);
+    this.mistAlpha = new Float32Array(this.mistCount);
+    this.mistRot = new Float32Array(this.mistCount);
+    this.mistSeed = new Float32Array(this.mistCount * 3);
+    for (let i = 0; i < this.mistCount; i++) {
+      this.mistSeed[i * 3] = Math.random();
+      this.mistSeed[i * 3 + 1] = Math.random();
+      this.mistSeed[i * 3 + 2] = 0.6 + Math.random() * 0.9;
+      this.mistRot[i] = Math.random() * Math.PI * 2;
+    }
+    const mistTex = getPlumeTexture();
+    if (isRegionWebGpuActive()) {
+      this.mistPosAttr = new THREE.InstancedBufferAttribute(this.mistPos, 3).setUsage(THREE.DynamicDrawUsage);
+      this.mistSizeAttr = new THREE.InstancedBufferAttribute(this.mistSize, 1).setUsage(THREE.DynamicDrawUsage);
+      this.mistAlphaAttr = new THREE.InstancedBufferAttribute(this.mistAlpha, 1).setUsage(THREE.DynamicDrawUsage);
+      this.mistRotAttr = new THREE.InstancedBufferAttribute(this.mistRot, 1).setUsage(THREE.DynamicDrawUsage);
+      const uMistTint = uniform(new THREE.Color(0.72, 0.78, 0.86));
+      this.mistTintU = uMistTint;
+      const mMat = new THREE_GPU.SpriteNodeMaterial({ transparent: true, depthWrite: false, fog: true });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const aP: any = instancedBufferAttribute(this.mistPosAttr);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const aS: any = instancedBufferAttribute(this.mistSizeAttr);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const aAl: any = instancedBufferAttribute(this.mistAlphaAttr);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const aR: any = instancedBufferAttribute(this.mistRotAttr);
+      mMat.positionNode = aP;
+      mMat.scaleNode = aS;
+      const u0 = uv().sub(vec2(0.5, 0.5));
+      const cR = cos(aR), sR = sin(aR);
+      const ruv = vec2(u0.x.mul(cR).sub(u0.y.mul(sR)), u0.x.mul(sR).add(u0.y.mul(cR))).add(vec2(0.5, 0.5));
+      const pl = texture(mistTex, ruv);
+      const distV = positionView.z.negate();
+      const fadeD = smoothstep(float(8.0), float(24.0), distV).mul(float(1.0).sub(smoothstep(float(75.0), float(125.0), distV)));
+      mMat.colorNode = uMistTint.mul(pl.r);
+      mMat.opacityNode = pl.a.mul(aAl).mul(fadeD);
+      const ms = new THREE.Sprite(mMat as unknown as THREE.SpriteMaterial);
+      (ms as unknown as { count: number }).count = this.mistCount;
+      ms.frustumCulled = false;
+      ms.renderOrder = 5;
+      ms.visible = false;
+      this.mistObj = ms;
+      scene.add(ms);
+    } else {
+      const mg = new THREE.BufferGeometry();
+      this.mistPosAttr = new THREE.BufferAttribute(this.mistPos, 3).setUsage(THREE.DynamicDrawUsage);
+      this.mistSizeAttr = new THREE.BufferAttribute(this.mistSize, 1).setUsage(THREE.DynamicDrawUsage);
+      this.mistAlphaAttr = new THREE.BufferAttribute(this.mistAlpha, 1).setUsage(THREE.DynamicDrawUsage);
+      this.mistRotAttr = new THREE.BufferAttribute(this.mistRot, 1).setUsage(THREE.DynamicDrawUsage);
+      mg.setAttribute('position', this.mistPosAttr);
+      mg.setAttribute('aSize', this.mistSizeAttr);
+      mg.setAttribute('aAlpha', this.mistAlphaAttr);
+      mg.setAttribute('aRot', this.mistRotAttr);
+      const mMat = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, fog: true,
+        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uCol: { value: new THREE.Color(0.72, 0.78, 0.86) }, uPlume: { value: mistTex } }]),
+        vertexShader: `attribute float aSize; attribute float aAlpha; attribute float aRot; varying float vA; varying float vR;
+          #include <fog_pars_vertex>
+          void main(){ vec4 mvPosition = modelViewMatrix * vec4(position,1.0); float d = -mvPosition.z;
+          vA = aAlpha * smoothstep(8.0,24.0,d) * (1.0 - smoothstep(75.0,125.0,d)); vR = aRot;
+          gl_PointSize = clamp(aSize * 460.0 / max(d,1.0), 4.0, 260.0); gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex> }`,
+        fragmentShader: `uniform vec3 uCol; uniform sampler2D uPlume; varying float vA; varying float vR;
+          #include <fog_pars_fragment>
+          void main(){ vec2 c=gl_PointCoord-0.5; float cs=cos(vR),sn=sin(vR);
+          vec4 pl=texture2D(uPlume, vec2(c.x*cs-c.y*sn, c.x*sn+c.y*cs)+0.5);
+          float a=pl.a*vA; if(a<0.004) discard; gl_FragColor=vec4(uCol*pl.r,a);
+          #include <fog_fragment> }`,
+      });
+      this.mistTintU = mMat.uniforms.uCol;
+      const mp = new THREE.Points(mg, mMat);
+      mp.frustumCulled = false; mp.renderOrder = 5; mp.visible = false;
+      this.mistObj = mp;
+      scene.add(mp);
+    }
     // 2D overlay for the map screen
     const c = document.createElement('canvas');
     c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;display:none';
@@ -257,6 +350,33 @@ export class WeatherRig {
       }
       this.rainInitialized = true;
       (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+    // Simulated drifting rain mist sheets across the road/city during rain & storms
+    const showMist = !mapMode && rain > 0.14;
+    this.mistObj.visible = showMist;
+    if (showMist) {
+      if (this.mistTintU) (this.mistTintU.value as THREE.Color).setRGB(0.68 + this.flash * 0.6, 0.74 + this.flash * 0.65, 0.82 + this.flash * 0.7);
+      const wxM = this.windVec.x * 0.65, wzM = this.windVec.y * 0.65;
+      const mStr = Math.min(1, (rain - 0.14) / 0.75);
+      for (let i = 0; i < this.mistCount; i++) {
+        let mx = this.mistPos[i * 3] + wxM * dt;
+        let my = this.mistPos[i * 3 + 1];
+        let mz = this.mistPos[i * 3 + 2] + wzM * dt;
+        if (!this.mistInit || teleported || Math.abs(mx - cam.x) > 78 || Math.abs(mz - cam.z) > 78 || my < cam.y - 12 || my > cam.y + 30) {
+          mx = cam.x + (Math.random() - 0.5) * 145;
+          mz = cam.z + (Math.random() - 0.5) * 145;
+          my = cam.y + (Math.random() - 0.15) * 14;
+        }
+        this.mistPos[i * 3] = mx; this.mistPos[i * 3 + 1] = my; this.mistPos[i * 3 + 2] = mz;
+        this.mistSize[i] = (20 + this.mistSeed[i * 3] * 24) * (0.75 + 0.45 * mStr);
+        this.mistAlpha[i] = (0.045 + this.mistSeed[i * 3 + 1] * 0.055) * mStr;
+        this.mistRot[i] += dt * (0.04 + this.mistSeed[i * 3 + 2] * 0.05) * (i % 2 === 0 ? 1 : -1);
+      }
+      this.mistInit = true;
+      this.mistPosAttr.needsUpdate = true;
+      this.mistSizeAttr.needsUpdate = true;
+      this.mistAlphaAttr.needsUpdate = true;
+      this.mistRotAttr.needsUpdate = true;
     }
     if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(muted ? 0 : rain * 0.07 * (1 + this.gust * 0.6) * this.level, this.actx.currentTime, 0.3);
     // map overlay

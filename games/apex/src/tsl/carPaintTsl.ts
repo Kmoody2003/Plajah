@@ -14,7 +14,7 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, log2, materialColor, max, min, mix, mod,
+  abs, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, log2, materialColor, materialRoughness, max, min, mix, mod,
   normalView, normalWorld, normalize, positionLocal, positionViewDirection, positionWorld, pow,
   reflect, sign, sin, smoothstep, step, texture as tslTexture, uniform, uv, vec2, vec3, vec4, atan,
 } from 'three/tsl';
@@ -440,12 +440,20 @@ export function shellDelightColorNode(keys: THREE.Vector3[], strength: number, b
 
 /** The shell's trim / unsplit body material on WebGPU: a standard PBR material whose base map is de-lit (shellDelightColorNode). */
 export function createShellTrimTslMaterial(params: { roughness: number; envMapIntensity: number; side: THREE.Side },
-  keys: THREE.Vector3[], strength: number, paint?: ShellPaintSplit): THREE.MeshStandardNodeMaterial {
+  keys: THREE.Vector3[], strength: number, paint?: ShellPaintSplit, residue?: 'yellow' | 'red', pigment?: THREE.Color): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: params.roughness, metalness: 1, envMapIntensity: params.envMapIntensity, side: params.side });
   const delit = shellDelightColorNode(keys, strength);
   // paint texels on trim triangles take the live paint colour (shellPaintMask)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mat.colorNode = paint ? vec4(mix(delit.rgb, uniform(paint.color), shellPaintMask((materialColor as any).rgb, paint).mul(paint.on)), delit.a) : delit;
+  const raw: any = (materialColor as any).rgb;
+  let rgb: any = paint ? mix(delit.rgb, uniform(paint.color), shellPaintMask(raw, paint).mul(paint.on)) : delit.rgb;
+  if (residue && pigment) {
+    const edge = residue === 'red'
+      ? smoothstep(0.012, 0.065, raw.r.sub(max(raw.g,raw.b).mul(1.55))).mul(smoothstep(-1.85,-1.73,positionLocal.z))
+      : smoothstep(0.04,0.17,min(raw.r,raw.g).sub(raw.b.mul(1.6))).mul(smoothstep(-0.22,-0.12,positionLocal.z));
+    rgb = mix(rgb, uniform(pigment), edge);
+  }
+  mat.colorNode = vec4(rgb,delit.a);
   return mat;
 }
 
@@ -482,17 +490,30 @@ export function shellPaintMask(c: any, paint: ShellPaintSplit): any {
 
 /** The split shell's paint on WebGPU: clearcoat physical paint whose non-paint texels (the triangle split's overhang) show the de-lit base map. */
 export function createShellPaintTslMaterial(params: THREE.MeshPhysicalMaterialParameters, keys: THREE.Vector3[], strength: number,
-  paint: ShellPaintSplit): { mat: THREE.MeshPhysicalNodeMaterial; setMap: (t: THREE.Texture) => void } {
+  paint: ShellPaintSplit, flake = 0, cutShell = false): { mat: THREE.MeshPhysicalNodeMaterial; setMap: (t: THREE.Texture) => void } {
   const mat = new THREE.MeshPhysicalNodeMaterial(params);
-  const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
-  blank.colorSpace = THREE.SRGBColorSpace;                          // built with the base map's colour space
-  blank.needsUpdate = true;
-  // the shell maps keep flipY off and flip in the transform (repeat 1,-1 offset 0,1): sample at (u, 1 - v) explicitly
-  const baseTex = tslTexture(blank, vec2(uv().x, float(1).sub(uv().y)));
-  const raw = baseTex.rgb;
-  const delit = shellDelightColorNode(keys, strength, vec4(raw, float(1)));
-  // materialColor here is the paint colour (no map on the paint); with the split off it is the solid paint it always was
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mat.colorNode = vec4((mix as any)((materialColor as any).rgb, delit.rgb, float(1).sub(shellPaintMask(raw, paint)).mul(paint.on)), float(1));
-  return { mat, setMap: (t) => { baseTex.value = t; } };
+  // Cut paint has no atlas input. Only legacy triangle splits sample the scan.
+  let rgb: any = (materialColor as any).rgb;
+  let setMap = (_t: THREE.Texture): void => {};
+  if (!cutShell) {
+    const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+    blank.colorSpace = THREE.SRGBColorSpace;
+    blank.needsUpdate = true;
+    const baseTex = tslTexture(blank, vec2(uv().x, float(1).sub(uv().y)));
+    const raw = baseTex.rgb;
+    const delit = shellDelightColorNode(keys, strength, vec4(raw, float(1)));
+    rgb = (mix as any)(rgb, delit.rgb, float(1).sub(shellPaintMask(raw, paint)).mul(paint.on));
+    setMap = (t) => { baseTex.value = t; };
+  }
+  if (flake > 0) {
+    // metallic flake (the material-zone shells, whose paint has no map): ~0.9 mm cells of slightly brighter / darker, rougher / glossier
+    // pigment under the clear coat, faded out before a cell gets smaller than a pixel (no shimmer at distance); createApexCarPaintTslMaterial's flake
+    const fl = h31Tsl(floor(positionLocal.mul(1100.0)));
+    const vis = microdetailVisibility(positionLocal, 1100).mul(flake);
+    rgb = rgb.mul(float(1).add(fl.sub(0.5).mul(0.42).mul(vis)));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mat.roughnessNode = clamp((materialRoughness as any).add(fl.sub(0.5).mul(0.08).mul(vis)), 0.04, 1.0);
+  }
+  mat.colorNode = vec4(rgb, float(1));
+  return { mat, setMap };
 }

@@ -40,6 +40,7 @@ export interface TunnelSpec {
 // ---------- the registry ----------
 interface Zone { spec: TunnelSpec; s: number[]; len: number; minX: number; maxX: number; minZ: number; maxZ: number; rotors: THREE.InstancedMesh | null; rotorPose: THREE.Matrix4[]; angle: number }
 const zones: Zone[] = [];
+if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && typeof window !== 'undefined') (window as unknown as { apexTunnelZones: unknown }).apexTunnelZones = () => zones.map((z) => ({ id: z.spec.id, len: z.len, rings: z.spec.rings.map((r) => [r.x, r.y, r.z]) }));   // review hook
 
 /** nearest ring (index, lateral offset, along) of a zone, or null when x,z is beyond its bounds */
 function nearRing(z: Zone, x: number, zz: number, pad: number): { i: number; lat: number; along: number } | null {
@@ -95,6 +96,47 @@ function makeZone(spec: TunnelSpec): Zone {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const r of spec.rings) { minX = Math.min(minX, r.x); maxX = Math.max(maxX, r.x); minZ = Math.min(minZ, r.z); maxZ = Math.max(maxZ, r.z); }
   return { spec, s, len: s[s.length - 1], minX, maxX, minZ, maxZ, rotors: null, rotorPose: [], angle: 0 };
+}
+
+/**
+ * The last word on the ground under every tunnel (after every other grading pass, before the terrain is meshed): inside the tube's footprint, and a
+ * terrain triangle or two either side of it, no ground stands over the tube's floor. Any vertex left higher there pulls its triangles down through the
+ * tube (grass on the road, hillside through the walls); the rock lid draws the mountain over it. Heights are raw map units (world y / exag).
+ */
+export function sealTunnelGround(heights: Float32Array, W: number, H: number, mpp: number, ox: number, oz: number, exag: number, margin = Math.max(18, mpp * 4)): number {
+  let lowered = 0;
+  if (tunnelRenderCfg.off) return 0;
+  for (const zn of zones) {
+    const sp = zn.spec, reach = sp.wallHalf + margin;
+    const i0 = Math.max(0, Math.floor((zn.minX - reach - ox) / mpp + W / 2)), i1 = Math.min(W - 1, Math.ceil((zn.maxX + reach - ox) / mpp + W / 2));
+    const j0 = Math.max(0, Math.floor((zn.minZ - reach - oz) / mpp + H / 2)), j1 = Math.min(H - 1, Math.ceil((zn.maxZ + reach - oz) / mpp + H / 2));
+    // every segment of the tube within reach of a cell, not just the nearest ring: where the tube passes near itself (a hairpin under the ridge, its
+    // legs at different heights) the ground goes under the lower leg; the nearest ring alone left it standing in the lower tube
+    // (a terrain triangle's diagonal is ~3 cells: every vertex that could pull one into the tube; and the mouth, 8 m out from each portal)
+    const R = sp.rings, n = R.length, cand: number[] = [];
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = (i - W / 2) * mpp + ox, z = (j - H / 2) * mpp + oz;
+      let floor = Infinity, best = Infinity, bq = -1, bf = 0;
+      cand.length = 0;
+      for (let q = 0; q + 1 < n; q++) {
+        const a = R[q], b = R[q + 1], ex = b.x - a.x, ez = b.z - a.z, L = Math.hypot(ex, ez) || 1;
+        if (Math.abs(x - a.x) > reach + L || Math.abs(z - a.z) > reach + L) continue;
+        const lo = q === 0 ? -8 / L : -0.3, hi = q === n - 2 ? 1 + 8 / L : 1.3;   // (overlapping a little: no wedge left on the outside of a bend)
+        const t = ((x - a.x) * ex + (z - a.z) * ez) / (L * L);
+        if (t < lo || t > hi) continue;
+        const lat = Math.abs((x - a.x) * ez - (z - a.z) * ex) / L;
+        if (lat > reach) continue;
+        const tc = Math.max(0, Math.min(1, t)), f = a.y + (b.y - a.y) * tc - 0.35;
+        if (lat <= sp.wallHalf + 6) cand.push(f);                                      // a leg whose tube passes right by this cell
+        if (lat < best) { best = lat; bq = q; bf = f; }
+      }
+      // the nearest segment's floor, and lower still under any leg whose tube passes within a few metres (the far side of a hairpin)
+      if (bq >= 0) { floor = bf; for (const f of cand) floor = Math.min(floor, f); }
+      const k = j * W + i;
+      if (floor < Infinity && heights[k] > floor / exag) { heights[k] = floor / exag; lowered++; }
+    }
+  }
+  return lowered;
 }
 
 /** the fans' rotors turn while the camera is near the tunnel (a few dozen matrices; nothing at all elsewhere) */
@@ -280,7 +322,7 @@ export function buildTunnelKit(spec: TunnelSpec): TunnelKit {
     }
     along += seg;
   }
-  const linMesh = new THREE.Mesh(bakeClassic(lin.geometry(), 0.34, 1.1), liningMaterial(tiles(), 0.34, 1.1));
+  const linMesh = new THREE.Mesh(bakeClassic(lin.geometry(), 0.15, 1.1), liningMaterial(tiles(), 0.15, 1.1));
   linMesh.name = `tunnel-floor-walls:${spec.id}`; linMesh.receiveShadow = false; linMesh.castShadow = false; group.add(linMesh);
 
   // 2. the fittings (one mesh, unlit): luminaire housings, cable trays, fan housings and hangers, exits, SOS niches, lane-signal housings, plate backing
@@ -405,7 +447,7 @@ export function buildTunnelKit(spec: TunnelSpec): TunnelKit {
     fit.box(c.clone().addScaledVector(face, -0.04), new THREE.Vector3().crossVectors(up, face).normalize(), up, face, Math.min(5.4, W * 0.62) + 0.1, 0.5, 0.04, dark, [1.2, 0]);
     sign(c, face, Math.min(10.8, W * 1.24), 0.86, A.plate, new THREE.Color(0.85, 0.85, 0.85), [1, 0]);
   }
-  const fitMesh = new THREE.Mesh(bakeClassic(fit.geometry(), 0.3, 1.0), liningMaterial(null, 0.3, 1.0));
+  const fitMesh = new THREE.Mesh(bakeClassic(fit.geometry(), 0.15, 1.0), liningMaterial(null, 0.15, 1.0));
   fitMesh.name = `tunnel-fittings:${spec.id}`; group.add(fitMesh);
   // the lit faces: lenses, signs, guidance lights (a plain basic material over 1: they bloom)
   const emiMat = new THREE.MeshBasicMaterial({ map: atlas(spec.name), vertexColors: true, side: THREE.DoubleSide, color: new THREE.Color(2.4, 2.4, 2.4), toneMapped: true });
@@ -466,33 +508,45 @@ function roadVariantMaterial(src: THREE.Material & { emissiveNode?: unknown; col
   const dP = max(min(sAt.sub(s0), float(s1).sub(sAt)), 0.0);
   const pool = pow(cos(sAt.sub(s0).mul((Math.PI * 2) / 12)).mul(0.5).add(0.5), 2.0);
   const edge = abs(uv().x.sub(0.5)).mul(2.0);
-  const lampL = float(0.42).add(pool.mul(0.55)).mul(float(0.8).add(edge.mul(0.35))).mul(exp(dP.negate().div(32)).mul(0.7).add(1.0));
+  const lane = exp(edge.sub(0.5).div(0.28).pow(2).negate());                    // the pools line up along each lane (its centre half way out)
+  const lampL = float(0.42).add(pool.mul(0.55)).mul(float(0.55).add(lane.mul(0.75))).mul(exp(dP.negate().div(32)).mul(0.7).add(1.0));
   const dayL = exp(dP.negate().div(10)).mul(tunnelDaylight).mul(2.4);
   const lampC = vec3(LAMP_LED.r, LAMP_LED.g, LAMP_LED.b);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const own: any = base.mul(lampC.mul(lampL.mul(0.55 * gain)).add(vec3(dayL)));
-  m.emissiveNode = src.emissiveNode ? own.add(src.emissiveNode as never) : own;
+  const own: any = base.mul(lampC.mul(lampL.mul(0.26 * gain)).add(vec3(dayL)));
+  // the car's headlight pool (the source's emissive) kept but weak: in a lit tube dipped beams add little, and at full strength under the exposure
+  // lift they washed the asphalt out brighter than the tiles (the road went near white ahead of the car)
+  m.emissiveNode = src.emissiveNode ? own.add((src.emissiveNode as any).mul(0.18)) : own;
   m.name = (src.name || 'road') + ':tunnel';
   return m as unknown as THREE.Material;
 }
 
 /** a strip mesh (edge lines and the like) inside the tunnel: those triangles drawn unlit and dim instead */
 export function tunnelStripVariant(mesh: THREE.Mesh, first: number, count: number, rgb: number): void {
+  tunnelStripVariants(mesh, [{ first, count }], rgb);
+}
+/** the same for several tunnels along one strip (spans in any order, not overlapping) */
+export function tunnelStripVariants(mesh: THREE.Mesh, spans: { first: number; count: number }[], rgb: number): void {
   const src = mesh.material as THREE.Material;
-  if (tunnelRenderCfg.off || Array.isArray(mesh.material) || !src) return;
+  if (tunnelRenderCfg.off || Array.isArray(mesh.material) || !src || !spans.length) return;
   const m = new THREE.MeshBasicMaterial({ color: rgb, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -36 });
   const g = mesh.geometry, total = g.index ? g.index.count : g.attributes.position.count;
   g.clearGroups();
-  if (first > 0) g.addGroup(0, first, 0);
-  g.addGroup(first, count, 1);
-  if (first + count < total) g.addGroup(first + count, total - first - count, 0);
+  let at = 0;
+  for (const sp of [...spans].sort((a, b) => a.first - b.first)) {
+    const f = Math.min(Math.max(sp.first, at), total), e = Math.min(total, sp.first + sp.count);
+    if (f > at) g.addGroup(at, f - at, 0);
+    if (e > f) g.addGroup(f, e - f, 1);
+    at = Math.max(at, e);
+  }
+  if (at < total) g.addGroup(at, total - at, 0);
   mesh.material = [src, m];
 }
 
 /** the eye in a tunnel: the exposure opens slowly going in (dark adaptation lags) and closes fast coming out; in stops */
 export class TunnelEye {
   private ev = 0;
-  constructor(private readonly maxStops = 1.35) {}
+  constructor(private readonly maxStops = 0.85) {}
   step(dt: number, depth: number, cut = false): number {
     const target = depth * this.maxStops;
     const rate = target > this.ev ? 0.9 : 2.6;

@@ -19,6 +19,7 @@ export class RealtimeRippleField {
   private pixels: Uint8Array;
   private initialized = false;
   private cellSize: number;
+  private stepAcc = 0;
 
   constructor(size = 96, spanMeters = 42) {
     this.size = size;
@@ -109,21 +110,25 @@ export class RealtimeRippleField {
     }
   }
 
-  /** Advance wave PDE and upload RG normal slope + B height to GPU DataTexture */
+  /** Advance wave PDE (throttled to 30 Hz so rain never doubles CPU/upload load) and upload RG normal slope + B height */
   step(dt: number, rainAmt = 0): void {
+    this.stepAcc += Math.max(0, Math.min(dt, 0.05));
+    const STEP = 1 / 30;
+    if (this.stepAcc < STEP) return;
+    this.stepAcc -= STEP;
     const N = this.size;
     // Inject gentle random raindrop impacts inside the active patch
     if (rainAmt > 0.04) {
-      const drops = Math.min(14, Math.ceil(rainAmt * 10));
+      const drops = Math.min(10, Math.ceil(rainAmt * 7));
       for (let d = 0; d < drops; d++) {
         const rx = 3 + Math.floor(Math.random() * (N - 6));
         const ry = 3 + Math.floor(Math.random() * (N - 6));
-        this.hCur[ry * N + rx] = Math.min(1.0, this.hCur[ry * N + rx] + 0.28 * rainAmt);
+        this.hCur[ry * N + rx] = Math.min(1.0, this.hCur[ry * N + rx] + 0.30 * rainAmt);
       }
     }
 
-    const c2 = Math.min(0.42, 0.34 * Math.min(1.3, dt * 60));
-    const damp = 0.948;
+    const c2 = 0.36;
+    const damp = 0.935;
     const cur = this.hCur;
     const prev = this.hPrev;
     const next = this.hNext;

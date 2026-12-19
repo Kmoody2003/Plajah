@@ -12,7 +12,7 @@
     "rearZ": -1.45,
     "frontX": 0.804,
     "rearX": 0.804,
-    "scale": 1.0,
+    "scale": 1,
     "discardR": 0.385,
     "centreY": 0.355,
     "tyreR": 0.355,
@@ -22,7 +22,7 @@
     "doorL": {
       "hinge": [
         0.96,
-        0.0,
+        0,
         0.86
       ],
       "axis": [
@@ -30,12 +30,12 @@
         1,
         0
       ],
-      "open": -1.0
+      "open": -1
     },
     "doorR": {
       "hinge": [
         -0.96,
-        0.0,
+        0,
         0.86
       ],
       "axis": [
@@ -43,11 +43,11 @@
         1,
         0
       ],
-      "open": 1.0
+      "open": 1
     },
     "hood": {
       "hinge": [
-        0.0,
+        0,
         1.08,
         0.86
       ],
@@ -60,7 +60,7 @@
     },
     "trunk": {
       "hinge": [
-        0.0,
+        0,
         1.11,
         -1.78
       ],
@@ -346,7 +346,211 @@
         "lod2"
       ]
     ],
-    "roughnessScale": 2.2
+    "roughnessScale": 2.2,
+    "zones": "zones/",
+    "panels": {
+      "doorL": {
+        "hinge": [
+          0.88,
+          0,
+          0.94
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "open": -0.94,
+        "side": 1,
+        "z": [
+          -0.97,
+          0.94
+        ],
+        "y": [
+          0.31999999999999995,
+          1.32
+        ],
+        "beltY": 1.01
+      },
+      "doorR": {
+        "hinge": [
+          -0.88,
+          0,
+          0.94
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "open": 0.94,
+        "side": -1,
+        "z": [
+          -0.97,
+          0.94
+        ],
+        "y": [
+          0.31999999999999995,
+          1.32
+        ],
+        "beltY": 1.01
+      },
+      "hood": {
+        "hinge": [
+          0,
+          1.0359835624694824,
+          0.83
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "open": -0.91,
+        "box": [
+          [
+            -0.535,
+            0.8335861411094665,
+            0.83
+          ],
+          [
+            0.535,
+            1.2759835624694824,
+            2.06
+          ]
+        ]
+      },
+      "trunk": {
+        "hinge": [
+          0,
+          1.2316781282424927,
+          -1.51
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "open": 0.86,
+        "box": [
+          [
+            -0.535,
+            0.9799042787551879,
+            -2.05
+          ],
+          [
+            0.535,
+            1.4716781282424927,
+            -1.51
+          ]
+        ]
+      }
+    },
+    "panelDir": "panels/"
   },
-  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.033 profile error)"
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.033 profile error)",
+  "zones": {
+    "about": "car_zones.py material zones on the textured shell (car frame boxes; |x| unless absX false). ?carzones=0 falls back to one-atlas split",
+    "glass": {
+      "x": [
+        0,
+        0.92
+      ],
+      "y": [
+        0.98,
+        1.46
+      ],
+      "z": [
+        -1.88,
+        0.94
+      ]
+    },
+    "tail": {
+      "x": [
+        0.22,
+        0.9
+      ],
+      "y": [
+        0.74,
+        0.98
+      ],
+      "z": [
+        -2.52,
+        -2.02
+      ]
+    },
+    "head": {
+      "x": [
+        0.42,
+        0.96
+      ],
+      "y": [
+        0.5,
+        0.74
+      ],
+      "z": [
+        1.82,
+        2.52
+      ]
+    },
+    "chrome": {
+      "tips": [
+        {
+          "x": 0.54,
+          "y": 0.29,
+          "r": [
+            0.028,
+            0.055
+          ],
+          "zMax": -2.05
+        },
+        {
+          "x": 0.38,
+          "y": 0.29,
+          "r": [
+            0.028,
+            0.055
+          ],
+          "zMax": -2.05
+        }
+      ],
+      "badges": [
+        {
+          "x": [
+            0,
+            0.09
+          ],
+          "y": [
+            0.46,
+            0.72
+          ],
+          "z": [
+            2.05,
+            2.52
+          ]
+        },
+        {
+          "x": [
+            0,
+            0.1
+          ],
+          "y": [
+            0.74,
+            1.06
+          ],
+          "z": [
+            -2.52,
+            -2.02
+          ]
+        }
+      ]
+    },
+    "fairPasses": 14,
+    "fairEdge": 0.026,
+    "fieldPasses": 1,
+    "smooth": {
+      "iters": 40,
+      "capM": 0.012
+    }
+  }
 }

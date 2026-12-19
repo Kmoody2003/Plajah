@@ -58,12 +58,56 @@ export function planRailStructures(net: RailNetwork): RailStructurePlan {
         const f = frame(P, i), top = under(i), base = Math.min(P.g[i], top - 3) - 3, h = top - base;
         const yaw = Math.atan2(f.tx, f.tz);
         if (type === 'city') {
-          // a hammerhead: one round column, a cap beam under both tracks
-          out.piers.push({ x: P.pts[i][0], z: P.pts[i][1], yaw, w: 2.2, d: 2.2, y0: base, y1: top - 1.4, steel: false });
-          out.caps.push({ x: P.pts[i][0], y: top - 0.7, z: P.pts[i][1], yaw, w: w - 0.6, h: 1.4, d: 2.4 });
+          // NYC / Ironport Elevated ("El") riveted steel portal bent: twin side steel columns straddling the
+          // boulevard/race carriageway (zero center pillar in traffic!), heavy cross-girder & diagonal knee braces.
+          const legOff = w * 0.5 + 0.65;
+          for (const sd of [-1, 1]) {
+            const lx = P.pts[i][0] + f.nx * sd * legOff;
+            const lz = P.pts[i][1] + f.nz * sd * legOff;
+            out.piers.push({ x: lx, z: lz, yaw, w: 0.92, d: 0.92, y0: base, y1: top - 1.1, steel: true });
+            // Grounded concrete crash-pier footing extending all the way down into the subsurface foundation (never floats over road cuts!)
+            const pedTop = Math.min(P.g[i] + 0.35, top - 5.2);
+            const pedBot = base - 2.2;
+            const pedH = Math.max(2.2, pedTop - pedBot);
+            out.walls.push({ x: lx, y: pedBot + pedH * 0.5, z: lz, yaw, w: 1.45, h: pedH, d: 1.45 });
+            // Diagonal steel knee-brace gusset from column into cross-girder
+            const kneeY = Math.max(base + 3.2, top - 3.0);
+            out.beams.push({
+              a: [lx, kneeY, lz],
+              b: [P.pts[i][0] + f.nx * sd * (legOff - 2.3), top - 0.85, P.pts[i][1] + f.nz * sd * (legOff - 2.3)],
+              t: 0.34,
+            });
+          }
+          // Heavy riveted cross-girder beam spanning cleanly above the street between the twin steel columns
+          out.beams.push({
+            a: [P.pts[i][0] - f.nx * (legOff + 0.35), top - 0.55, P.pts[i][1] - f.nz * (legOff + 0.35)],
+            b: [P.pts[i][0] + f.nx * (legOff + 0.35), top - 0.55, P.pts[i][1] + f.nz * (legOff + 0.35)],
+            t: 1.05,
+          });
         } else {
           // tall piers get thicker along the track (a 1:40 batter each way), so a 150 m tower is not a stick
           out.piers.push({ x: P.pts[i][0], z: P.pts[i][1], yaw, w: type === 'truss' ? w + 1 : w * 0.78, d: Math.max(2.4, h * 0.05), y0: base, y1: top, steel: type === 'truss' });
+        }
+      }
+      // Longitudinal dark-steel plate girders, upper safety parapet truss rails & diagonal lattice struts along NYC-style city elevated viaducts
+      if (type === 'city') {
+        const edgeOff = w * 0.5 + 0.15;
+        const stepG = 2; // every 20 m span
+        for (let k = a; k < e; k += stepG) {
+          const k2 = Math.min(e, k + stepG);
+          const f0 = frame(P, k), f1 = frame(P, k2);
+          const y0 = P.y[k] - DECK_DEPTH * 0.52, y1 = P.y[k2] - DECK_DEPTH * 0.52;
+          const r0 = P.y[k] + 1.15, r1 = P.y[k2] + 1.15;
+          for (const sd of [-1, 1]) {
+            const ax = P.pts[k][0] + f0.nx * sd * edgeOff, az = P.pts[k][1] + f0.nz * sd * edgeOff;
+            const bx = P.pts[k2][0] + f1.nx * sd * edgeOff, bz = P.pts[k2][1] + f1.nz * sd * edgeOff;
+            // Heavy riveted lower plate girder
+            out.beams.push({ a: [ax, y0, az], b: [bx, y1, bz], t: 0.78 });
+            // Upper NYC El handrail top chord & diagonal lattice web truss bracing
+            out.beams.push({ a: [ax, r0, az], b: [bx, r1, bz], t: 0.24 });
+            out.beams.push({ a: [ax, y0 + 0.35, az], b: [bx, r1 - 0.1, bz], t: 0.16 });
+            out.beams.push({ a: [ax, r0 - 0.1, az], b: [bx, y1 + 0.35, bz], t: 0.16 });
+          }
         }
       }
       // abutments at both ends, with wing walls running back along the bank
@@ -134,7 +178,7 @@ function taperedBox(taper: number): THREE.BufferGeometry {
 export function buildRailStructures(plan: RailStructurePlan, mats: { concrete: THREE.Material; steel: THREE.Material }): THREE.Group {
   const G = new THREE.Group(); G.name = 'rail-structures';
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), tp = new THREE.Vector3();
-  const girderSteel = new THREE.MeshStandardMaterial({ color: 0x5b4a3c, metalness: 0.6, roughness: 0.55 });   // weathering steel
+  const girderSteel = new THREE.MeshStandardMaterial({ color: 0x3b444b, metalness: 0.72, roughness: 0.48 });   // weathered NYC dark elevated viaduct steel
   const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, set: (k: number) => void): void => {
     if (!n) return;
     const im = new THREE.InstancedMesh(geo, mat, n);
@@ -207,6 +251,18 @@ export function buildRailStructures(plan: RailStructurePlan, mats: { concrete: T
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, mats.concrete); mesh.castShadow = mesh.receiveShadow = true; mesh.name = 'rail-arches-portals'; G.add(mesh);
+  }
+  // Warm street-underpass soffit lights tucked under NYC city elevated cross-girders (illuminates road overpasses at night!)
+  const cityCaps = plan.beams.filter((b) => Math.abs(b.t - 1.05) < 0.02);
+  if (cityCaps.length) {
+    const soffitMat = new THREE.MeshBasicMaterial({ color: 0xffe4ad, toneMapped: false });
+    inst(new THREE.BoxGeometry(2.6, 0.18, 0.36), soffitMat, cityCaps.length, (k) => {
+      const b = cityCaps[k];
+      dir.set(b.b[0] - b.a[0], 0, b.b[2] - b.a[2]);
+      const L = dir.length() || 1;
+      q.setFromUnitVectors(zAxis, dir.multiplyScalar(1 / L));
+      m4.compose(tp.set((b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2 - 0.62, (b.a[2] + b.b[2]) / 2), q, sc.set(1, 1, 1));
+    });
   }
   return G;
 }

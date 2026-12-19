@@ -23,7 +23,7 @@
     "doorL": {
       "hinge": [
         1.002,
-        0.0,
+        0,
         1.223
       ],
       "axis": [
@@ -31,12 +31,12 @@
         1,
         0
       ],
-      "open": -1.0
+      "open": -1
     },
     "doorR": {
       "hinge": [
         -1.002,
-        0.0,
+        0,
         1.223
       ],
       "axis": [
@@ -44,11 +44,11 @@
         1,
         0
       ],
-      "open": 1.0
+      "open": 1
     },
     "hood": {
       "hinge": [
-        0.0,
+        0,
         1.622,
         1.224
       ],
@@ -216,8 +216,8 @@
     "bumperRearY": 0.52,
     "skirtY": 0.34,
     "archLipAdd": 0.045,
-    "wingCarbonZ": -9.0,
-    "wingCarbonY": 9.0,
+    "wingCarbonZ": -9,
+    "wingCarbonY": 9,
     "grilleLoY": 0.62,
     "grilleHiY": 1.062,
     "grilleStyle": "truck"
@@ -250,7 +250,8 @@
         "lod2"
       ]
     ],
-    "roughnessScale": 2.2
+    "roughnessScale": 2.2,
+    "racePaint": "racePaint/"
   },
   "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.063 profile error)"
 }

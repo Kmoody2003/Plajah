@@ -8,8 +8,8 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (badlands_base.glb, L=5.18m W=2.22m H=2.03m).",
   "wheels": {
-    "frontZ": 1.745,
-    "rearZ": -1.04,
+    "frontZ": 1.73,
+    "rearZ": -1.55,
     "frontX": 0.811,
     "rearX": 0.764,
     "scale": 1.099,
@@ -23,7 +23,7 @@
     "doorL": {
       "hinge": [
         0.999,
-        0.0,
+        0,
         1.417
       ],
       "axis": [
@@ -31,12 +31,12 @@
         1,
         0
       ],
-      "open": -1.0
+      "open": -1
     },
     "doorR": {
       "hinge": [
         -0.999,
-        0.0,
+        0,
         1.417
       ],
       "axis": [
@@ -44,11 +44,11 @@
         1,
         0
       ],
-      "open": 1.0
+      "open": 1
     },
     "hood": {
       "hinge": [
-        0.0,
+        0,
         1.453,
         1.434
       ],
@@ -216,8 +216,8 @@
     "bumperRearY": 0.52,
     "skirtY": 0.34,
     "archLipAdd": 0.045,
-    "wingCarbonZ": -9.0,
-    "wingCarbonY": 9.0,
+    "wingCarbonZ": -9,
+    "wingCarbonY": 9,
     "grilleLoY": 0.62,
     "grilleHiY": 0.98,
     "grilleStyle": "truck"
@@ -250,7 +250,12 @@
         "lod2"
       ]
     ],
-    "roughnessScale": 2.2
+    "roughnessScale": 2.2,
+    "racePaint": "racePaint/",
+    "align": {
+      "yawDeg": -2.77,
+      "shiftX": 0.038
+    }
   },
   "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.052 profile error)"
 }

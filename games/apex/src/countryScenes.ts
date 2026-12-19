@@ -343,6 +343,11 @@ function profileHeights(line: Pt[], prof: Float32Array): { y: number[]; off: num
   return { y, off };
 }
 
+/** road surface another builder's corridor owns (the Ironworks circuit's cutting under the highway bridge): triangles of the country road surfaces whose
+ *  centre it returns true for are left out (a sliver of the highway's ribbon draped into the cutting stood 1 m proud of the course). Set by region.ts. */
+let roadClip: ((x: number, y: number, z: number) => boolean) | null = null;
+export function setCountryRoadClip(fn: ((x: number, y: number, z: number) => boolean) | null): void { roadClip = fn; }
+
 export function buildCountryScenes(o: {
   ground: (x: number, z: number) => number;
   roadMaterial?: THREE.Material;
@@ -864,6 +869,14 @@ export function buildCountryScenes(o: {
     (globalThis as { __apexPassZones?: unknown }).__apexPassZones = { solidM: Math.round(passStats[0]), bothM: Math.round(passStats[1]), bwdM: Math.round(passStats[2]), fwdM: Math.round(passStats[3]), runs: passRuns, delineators: delin.length };
     for (const [kind, mat] of [['paved2', asphalt], ['paved4', asphalt4], ['dirt', dirtMat], ['drive', driveMat], ['pass', passAsphalt], ['pass1', pass1Asphalt]] as const) {
       const a = acc[kind]; if (!a.pos.length) continue;
+      if (roadClip) {
+        const P = a.pos, keep: number[] = [];
+        for (let t = 0; t + 2 < a.idx.length; t += 3) {
+          const i0 = a.idx[t] * 3, i1 = a.idx[t + 1] * 3, i2 = a.idx[t + 2] * 3;
+          if (!roadClip((P[i0] + P[i1] + P[i2]) / 3, (P[i0 + 1] + P[i1 + 1] + P[i2 + 1]) / 3, (P[i0 + 2] + P[i1 + 2] + P[i2 + 2]) / 3)) keep.push(a.idx[t], a.idx[t + 1], a.idx[t + 2]);
+        }
+        a.idx = keep; if (!keep.length) continue;
+      }
       // the passing zones: one cell for the whole map (a mesh per quadrant at most, not one more draw per 900 m cell); their vertices are few
       emitRoadCells(a.pos, a.uv, a.idx, mat, 'country-' + kind, kind === 'pass' || kind === 'pass1' ? 1e7 : 900, true, 0);
     }

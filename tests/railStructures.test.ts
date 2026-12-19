@@ -22,10 +22,24 @@ test('the real network: spans, types, portals and road-bridge abutments', { skip
   assert.ok([...byLine('Superior Scenic'), ...byLine('Finger Lake & Canyon')].some((b) => b.type === 'arch'), 'an arch viaduct');
   assert.ok(byLine('Ironport Crosstown').some((b) => b.type === 'city' && (b.to - b.from) * 10 > 500), 'city viaduct');
   assert.ok(plan.arches.length > 10 && plan.beams.length > 100, `arches ${plan.arches.length}, truss members ${plan.beams.length}`);
-  // spans: no gap between supports longer than the type allows (abutments count as supports)
+  // spans: no gap between supports longer than the type allows (abutments count as supports; NYC 'city' El portal bents straddle the carriageway laterally!)
   for (const b of plan.bridges) {
     const P = net.lines[b.line].profile, lim = b.type === 'truss' ? 75 : b.type === 'city' ? 40 : 52;
-    const sup = [P.cum[b.from], ...plan.piers.filter((p) => P.pts.some((q, i) => i >= b.from && i <= b.to && Math.hypot(q[0] - p.x, q[1] - p.z) < 0.5)).map((p) => P.cum[P.pts.findIndex((q) => Math.hypot(q[0] - p.x, q[1] - p.z) < 0.5)]), P.cum[b.to]].sort((x, y) => x - y);
+    const tol = b.type === 'city' ? 9.0 : 0.5;
+    const sup = [
+      P.cum[b.from],
+      ...plan.piers
+        .map((p) => {
+          let bestI = -1, bestD = tol;
+          for (let i = b.from; i <= b.to; i++) {
+            const d = Math.hypot(P.pts[i][0] - p.x, P.pts[i][1] - p.z);
+            if (d < bestD) { bestD = d; bestI = i; }
+          }
+          return bestI >= 0 ? P.cum[bestI] : -1;
+        })
+        .filter((s) => s >= 0),
+      P.cum[b.to],
+    ].sort((x, y) => x - y);
     for (let k = 1; k < sup.length; k++) assert.ok(sup[k] - sup[k - 1] <= lim, `${net.lines[b.line].name} ${b.type} span ${(sup[k] - sup[k - 1]).toFixed(0)} m`);
     for (const p of plan.piers) assert.ok(p.y1 > p.y0, 'piers stand up');
   }

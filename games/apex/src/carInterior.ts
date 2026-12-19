@@ -22,13 +22,17 @@
 import * as THREE from 'three';
 import { installScreenSizeLod } from './carLodShare';
 
-export type InteriorClass = 'track' | 'gt' | 'muscle' | 'rally' | 'ev' | 'street';
+export type InteriorClass = 'track' | 'gt' | 'muscle' | 'classic' | 'luxury' | 'rally' | 'ev' | 'street';
 
 /** class per textured car (spec ids); anything unlisted is a street car */
 const CLASS_OF: Record<string, InteriorClass> = {
   apex_tcr: 'track', solstice_r: 'track',
-  aurelia: 'gt', kuronuma: 'gt', sidewinder: 'gt', solstice: 'gt', sovereign: 'gt', kestrel: 'gt', vanguard: 'gt', veloce: 'gt', corsair: 'gt', aureon_seraph: 'gt',
-  continental: 'muscle', ironhide: 'muscle', legacy_gtr: 'muscle',
+  aurelia: 'gt', kuronuma: 'gt', sidewinder: 'gt', solstice: 'gt', sovereign: 'gt', kestrel: 'gt', vanguard: 'gt', veloce: 'gt', corsair: 'gt',
+  aureon_seraph: 'luxury', aureon_luxury_suv: 'luxury', aureon_prestige: 'luxury', aureon_lx750: 'luxury',
+  aurelia_monarch: 'luxury', vanguard_pinnacle: 'luxury', vanguard_sovereign_xl: 'luxury', velox_estate: 'luxury',
+  zephyr_majestic_ev: 'luxury', zephyr_titan_ev: 'luxury', kestrel_vantage: 'luxury', vanguard_crest: 'luxury',
+  continental: 'classic', legacy_gtr: 'classic',
+  ironhide: 'muscle',
   dunerunner: 'rally', terracorsa: 'rally', stratos_wrc: 'rally', badlands: 'rally',
   nexis_e03: 'ev', voltstrike: 'ev', zephyr_ecrossover: 'ev', zephyr_emotion: 'ev', zephyr_terra: 'ev', nexis_city: 'ev',
 };
@@ -321,7 +325,9 @@ function themeFor(cls: InteriorClass, accent: number): Theme {
     case 'track': return { seat: 0x151517, seatInsert: 0x2a2a2e, bolster: 0x1b1b1e, dash: 0x141416, dashTop: 0x1c1c1f, door: 0x17181a, carpet: 0x121214, headliner: 0x2c2d30, trim: 0x121315, trimHard: 0x1a1b1e, console: 0x121315, stitch: a, cage: 0x6f7378, harness: a, wood: null, seatKind: 'bucket', shifter: 'seq', screen: false, rearSeats: false };
     case 'rally': return { seat: 0x1a1d24, seatInsert: 0x283246, bolster: 0x1a1d24, dash: 0x1b1c1f, dashTop: 0x232427, door: 0x8a8c90, carpet: 0x3a342c, headliner: 0x9a9b9d, trim: 0x1a1b1e, trimHard: 0x5c5f64, console: 0x1a1b1e, stitch: a, cage: 0xd8d6cc, harness: 0x1f4fbf, wood: null, seatKind: 'bucket', shifter: 'seq', screen: false, rearSeats: false };
     case 'gt': return { seat: 0x3b2116, seatInsert: 0x4a2a1c, bolster: 0x2e1a12, dash: 0x1a1717, dashTop: 0x221d1b, door: 0x2c1912, carpet: 0x141312, headliner: 0x1d1d1f, trim: 0x8e9299, trimHard: 0x131416, console: 0x151618, stitch: a, cage: null, harness: null, wood: null, seatKind: 'sport', shifter: 'paddle', screen: true, rearSeats: false };
-    case 'muscle': return { seat: 0x161515, seatInsert: 0x232120, bolster: 0x161515, dash: 0x171616, dashTop: 0x1e1c1b, door: 0x1a1918, carpet: 0x1c1a19, headliner: 0x8d8a84, trim: 0xc8ccd2, trimHard: 0x101012, console: 0x1a1918, stitch: 0x4a4542, cage: null, harness: null, wood: 0x5a3418, seatKind: 'vintage', shifter: 'stick', screen: false, rearSeats: true };
+    case 'classic': return { seat: 0x3b2618, seatInsert: 0x4f3422, bolster: 0x2c1b10, dash: 0x5c3318, dashTop: 0x1c1714, door: 0x2a1d16, carpet: 0x1e1814, headliner: 0x9c9282, trim: 0xd4d8de, trimHard: 0x171412, console: 0x261c16, stitch: 0xb8864b, cage: null, harness: null, wood: 0x6b3b1a, seatKind: 'vintage', shifter: 'stick', screen: true, rearSeats: true };
+    case 'luxury': return { seat: 0xcab092, seatInsert: 0xdcc6aa, bolster: 0xb89c7c, dash: 0x4d311c, dashTop: 0x251c17, door: 0x8f6b4e, carpet: 0x38281c, headliner: 0xd8cfc2, trim: 0xc8aa74, trimHard: 0x1f1813, console: 0x3b2619, stitch: 0xf4cf84, cage: null, harness: null, wood: 0x54341d, seatKind: 'comfort', shifter: 'auto', screen: true, rearSeats: true };
+    case 'muscle': return { seat: 0x161515, seatInsert: 0x232120, bolster: 0x161515, dash: 0x171616, dashTop: 0x1e1c1b, door: 0x1a1918, carpet: 0x1c1a19, headliner: 0x8d8a84, trim: 0xc8ccd2, trimHard: 0x101012, console: 0x1a1918, stitch: 0x4a4542, cage: null, harness: null, wood: 0x5a3418, seatKind: 'vintage', shifter: 'stick', screen: true, rearSeats: true };
     case 'ev': return { seat: 0xd6d2ca, seatInsert: 0xe4e1da, bolster: 0xc8c4bb, dash: 0x2a2b2e, dashTop: 0x1c1d20, door: 0xcbc6bd, carpet: 0x2b2c2f, headliner: 0xc9c6bf, trim: 0xa8acb2, trimHard: 0x1b1c1f, console: 0xd0ccc4, stitch: 0x9a958c, cage: null, harness: null, wood: 0x6e5236, seatKind: 'comfort', shifter: 'none', screen: true, rearSeats: true };
     default: return { seat: 0x34363a, seatInsert: 0x44474c, bolster: 0x2c2e31, dash: 0x222326, dashTop: 0x1b1c1e, door: 0x2e3033, carpet: 0x1e1f21, headliner: 0xaaa79f, trim: 0x8e9299, trimHard: 0x1c1d20, console: 0x232427, stitch: 0x3a3c40, cage: null, harness: null, wood: null, seatKind: 'comfort', shifter: 'auto', screen: true, rearSeats: true };
   }
@@ -395,7 +401,7 @@ export function fitArch(P: ShellProbe, w: ArchWheel): ArchFit {
 }
 
 /** build the four liner tubs (+ bulkheads) into `bin`; returns the smallest tyre clearance after the shell clamp */
-function buildLiners(bin: Bin, P: ShellProbe, wheels: ArchWheel[]): { fits: ArchFit[]; minClear: number; bumpRoom: number; lipRoom: number } {
+function buildLiners(bin: Bin, P: ShellProbe, wheels: ArchWheel[], sillY = 0): { fits: ArchFit[]; minClear: number; bumpRoom: number; lipRoom: number } {
   const fits: ArchFit[] = [];
   let minClear = Infinity, bumpRoom = Infinity, lipRoom = Infinity;
   const XS = 6;
@@ -405,17 +411,39 @@ function buildLiners(bin: Bin, P: ShellProbe, wheels: ArchWheel[]): { fits: Arch
     const pt = (i: number, xr: number, row: number): THREE.Vector3 => {
       const th = f.theta[i];
       // row 0 meets the skin's lip; the rest run in at the tub radius
-      const x = row === 0 ? f.lipX[i] - 0.006 : f.lipX[i] - 0.02 + ((f.xIn) - (f.lipX[i] - 0.02)) * xr;
+      let x = row === 0 ? f.lipX[i] - 0.018 : f.lipX[i] - 0.05 + (f.xIn - (f.lipX[i] - 0.05)) * xr;
       let rr = row === 0 ? f.lip[i] + 0.004 : f.r[i];
       let y = w.hubY + rr * Math.sin(th), z = w.z + rr * Math.cos(th);
-      // stay under the shell's own top (bonnet, wing, boot floor): pull in along the ray (a top under the tyre is a hole in the scan, not a panel)
-      const tp = topAt(P, z, x);
-      if (tp === tp && tp > w.hubY + w.R + 0.03 && y > tp - 0.025 && Math.sin(th) > 0.05) { rr = Math.max(w.R * 0.9, (tp - 0.025 - w.hubY) / Math.sin(th)); y = w.hubY + rr * Math.sin(th); z = w.z + rr * Math.cos(th); }
+      // Refine along the ray since shrinking the tub also moves z.
+      // An outer lip radius can exceed the height of the inboard bonnet.
+      for (let pass = 0; pass < 3; pass++) {
+        const width = hwAt(P, z, y);
+        if (width > f.xIn) x = Math.max(f.xIn, Math.min(x, width - 0.035));
+        if (Math.sin(th) <= 0.05) break;
+        let ceiling = Infinity;
+        for (const dz of [-P.dz, 0, P.dz]) {
+          for (const ax of [x, x - P.dax]) {
+            const top = topAt(P, z + dz, ax);
+            if (top > w.hubY + 0.4 * w.R) ceiling = Math.min(ceiling, top - 0.035);
+          }
+        }
+        if (y <= ceiling) break;
+        const limit = (ceiling - w.hubY) / Math.sin(th);
+        // Keep the tyre envelope free. When the bonnet drops below the
+        // tyre, terminate the liner beside the tread instead of through it.
+        if (row && limit < f.lip[i] + 0.004) {
+          x = Math.min(x, Math.max(f.xIn, Math.abs(w.x) - w.halfW - (w.front ? 0.075 : 0.025)));
+        }
+        rr = Math.max(w.R * 0.98, limit);
+        y = w.hubY + rr * Math.sin(th);
+        z = w.z + rr * Math.cos(th);
+      }
       if (row > 0) minClear = Math.min(minClear, rr - travelClearRadius(th, reff) + CLEAR);
       // how far the wheel can rise before its tyre (steered: reff) first touches this point; row 0 is the shell's own lip
       const zr = z - w.z, yr = y - w.hubY;
-      if (Math.abs(zr) < w.R && yr > 0) { const d = yr - Math.sqrt(w.R * w.R - zr * zr); if (row > 0) { if (d < bumpRoom) bumpRoom = d; } else lipRoom = Math.min(lipRoom, d); }
-      return new THREE.Vector3(sx * x, y, z);
+      // (only points the tread, or a steered front, can reach)
+      if (Math.abs(zr) < w.R && yr > 0 && Math.abs(x - Math.abs(w.x)) < w.halfW + (w.front ? 0.06 : 0.01)) { const d = yr - Math.sqrt(w.R * w.R - zr * zr); if (row > 0) { if (d < bumpRoom) { bumpRoom = d; } } else lipRoom = Math.min(lipRoom, d); }
+      return new THREE.Vector3(sx * x, Math.max(sillY, y), z);
     };
     const rows = XS + 1;
     bin.grid(rows, ARCH_N, (r, c) => {
@@ -431,7 +459,7 @@ function buildLiners(bin: Bin, P: ShellProbe, wheels: ArchWheel[]): { fits: Arch
     // inner bulkhead at xIn: the tub's inner edge, closed down to the lower arm's level
     const ring: THREE.Vector3[] = [];
     for (let i = 0; i < ARCH_N; i++) ring.push(pt(i, 1, 1));
-    const yBot = Math.max(0.1, w.hubY - w.R * 0.8);
+    const yBot = Math.max(sillY, 0.1, w.hubY - w.R * 0.8);
     ring.push(new THREE.Vector3(sx * f.xIn, yBot, ring[ring.length - 1].z), new THREE.Vector3(sx * f.xIn, yBot, ring[0].z), ring[0].clone());
     for (const q of ring) q.x = sx * f.xIn;
     bin.fan(new THREE.Vector3(sx * f.xIn, w.hubY, w.z), ring, 0x121315, new THREE.Vector3(sx, 0, 0), [FIBRE.u0 + 0.1, FIBRE.v0 + 0.1], false);
@@ -451,6 +479,7 @@ export interface InteriorInput {
   accent: number;
   /** skip the cabin (the car brings its own: panel cars' buildCabin) */
   noCabin?: boolean;
+  movingCards?: boolean;
   lean?: boolean;
 }
 
@@ -476,7 +505,7 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
   const wheels: ArchWheel[] = [];
   for (const front of [true, false]) for (const left of [true, false]) wheels.push({ front, left, x: (left ? 1 : -1) * (front ? W.frontX : W.rearX), z: front ? W.frontZ : W.rearZ, hubY: W.centreY, R, halfW: tw(front) });
   const lin = new Bin();
-  const liners = buildLiners(lin, P, wheels);
+  const liners = buildLiners(lin, P, wheels, I.id === 'legacy_gtr' ? 0.232 : 0);
   soft.append(lin); fill.append(lin);                                      // the mid level keeps the liners too
 
   const yOff = I.cabin?.yOffset ?? 0, zOff = I.cabin?.zOffset ?? 0;
@@ -484,7 +513,7 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
   const dp = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(D.x + x, D.y + y, D.z + z);
   const height = P.yMax;
   const cowlZ = I.cabin?.cowlZ ?? 0.9, cowlY = I.cabin?.cowlY ?? 0;
-  const belt = I.belt ?? (cowlY > 0.55 ? cowlY - 0.03 : height * 0.71);
+  const belt = I.belt ?? (I.id === 'terracorsa' ? 0.82 : cowlY > 0.55 ? cowlY - 0.03 : height * 0.71);
   const floorY = Math.max(D.y + 0.3, 0.16);
   const pelvis = dp(0.4, 0.53, -0.22);
   const wheelPos = dp(0.4, 0.9, 0.38), wheelTilt = -0.36;
@@ -504,11 +533,20 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
   // the cabin's side limit: the skin, and inboard of a wheel tub where one rises into the cabin (a short car's rear tubs sit beside the seats)
   const tubs = liners.fits.map((f, i) => ({ z: wheels[i].z, y: wheels[i].hubY, r: Math.max(...f.r) + 0.02, x: f.xIn - 0.025 }));
   const limitHW = (z: number, y: number): number => {
+    // Take the tightest body width across z ± 0.12 m above the beltline so a wing mirror stub never inflates cabin/dash width past the fender or A-pillar.
     let h = hwAt(P, z, y);
+    if (y > 0.78 && z > 0.25 && z < 1.05) {
+      for (const dz of [-0.12, -0.06, 0.06, 0.12]) {
+        const b = hwAt(P, z + dz, y);
+        if (b === b) h = h === h ? Math.min(h, b) : b;
+      }
+      const hi = hwAt(P, z, y + 0.08);
+      if (hi === hi && y > 0.86) h = h === h ? Math.min(h, hi + 0.04) : hi + 0.04;
+    }
     for (const t of tubs) { const dz = z - t.z; if (Math.abs(dz) < t.r && y < t.y + Math.sqrt(t.r * t.r - dz * dz) && y > t.y - t.r) h = h === h ? Math.min(h, t.x) : t.x; }
     return h;
   };
-  const innerHW = (z: number, y: number, inset = 0.045): number => { const h = limitHW(z, y); return (h === h ? h : 0.75) - inset; };
+  const innerHW = (z: number, y: number, inset = 0.055): number => { const h = limitHW(z, y); return Math.max(0.2, (h === h ? h : 0.72) - inset); };
 
   // --- floor, tunnel, firewall, back wall
   const floorHW = (z: number): number => Math.min(innerHW(z, floorY + 0.12), 0.85);
@@ -516,22 +554,23 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
   soft.add(roundBox(0.26, 0.17, Math.max(0.3, dashFront - pelvis.z - 0.05), 0.05), M(0, floorY + 0.07, (dashFront + pelvis.z + 0.05) / 2), T.carpet);
   soft.grid(2, 2, (r, c) => { const w = floorHW(dashFront); return [(c ? -1 : 1) * w, r ? belt - 0.1 : floorY, dashFront + (r ? 0.05 : 0), 0x101012, ...UV_WHITE]; }, true, false);
   // back wall (behind the last row): floor to the roof (or the parcel shelf under a sloping rear glass)
-  const wallTop = Math.min(topAt(P, backWallZ, 0) - 0.04, rearSeats ? belt + 0.08 : maxTop - 0.04);
+  const rearSkin = topAt(P, backWallZ, 0);
+  const wallTop = Math.min((Number.isFinite(rearSkin) ? rearSkin : belt) - 0.04, I.id === 'legacy_gtr' ? 0.965 : rearSeats ? belt + 0.08 : maxTop - 0.04);
   soft.grid(2, 2, (r, c) => { const y = r ? wallTop : floorY, w = innerHW(backWallZ, Math.min(y, belt)); return [(c ? 1 : -1) * w, y, backWallZ, T.door, ...UV_WHITE]; }, true, false);
-  if (rearSeats || zRearG < backWallZ - 0.2) {
+  if (I.id === 'legacy_gtr' || rearSeats || zRearG < backWallZ - 0.2) {
     // parcel shelf / boot cover from the wall back to the rear glass base
-    const zEnd = Math.max(zRearG - 0.25, backWallZ - 0.6);
-    soft.grid(2, 2, (r, c) => { const z = r ? zEnd : backWallZ; return [(c ? -1 : 1) * innerHW(z, belt), belt + 0.06, z, 0x111113, ...UV_WHITE]; }, true, true);
+    const zEnd = I.id === 'legacy_gtr' ? -1.762 : Math.max(zRearG - 0.25, backWallZ - 0.6);
+    soft.grid(2, 2, (r, c) => { const z = r ? zEnd : backWallZ; return [(c ? -1 : 1) * innerHW(z, belt), I.id === 'legacy_gtr' ? 0.965 - 0.045 * r : belt + 0.06, z, 0x111113, ...UV_WHITE]; }, true, true);
   }
 
   // --- door cards: follow the skin from the dash back to the wall, floor to the belt; armrest, pull, sill trim
-  for (const s of [1, -1]) {
+  if (!I.movingCards) for (const s of [1, -1]) {
     const z0 = dashFront - 0.05, z1 = backWallZ + 0.02, rowsY = 5, colsZ = 12;
     soft.grid(rowsY, colsZ, (r, c) => {
       const y = floorY + (belt - floorY) * (r / (rowsY - 1)), z = z0 + (z1 - z0) * (c / (colsZ - 1));
       const col = r === rowsY - 1 ? T.dashTop : r >= 2 ? T.door : T.carpet;
       return [s * innerHW(z, y, 0.04), y, z, col, ...UV_WHITE];
-    }, false, s > 0);
+    }, true, s > 0);
     const armZ = pelvis.z + 0.12, armY = pelvis.y + 0.16;
     soft.add(roundBox(0.07, 0.05, 0.42, 0.02), M(s * (innerHW(armZ, armY) - 0.04), armY, armZ), T.bolster);
     hard.add(roundBox(0.02, 0.025, 0.14, 0.008), M(s * (innerHW(armZ + 0.32, armY + 0.12) - 0.03), armY + 0.12, armZ + 0.32), T.trim);
@@ -539,28 +578,30 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
     if (T.wood) soft.add(new THREE.BoxGeometry(0.012, 0.035, 0.5), M(s * (innerHW(armZ + 0.1, belt - 0.08) - 0.035), belt - 0.08, armZ + 0.1), T.wood);
   }
 
-  // --- dashboard: a swept profile across the cabin, clamped under the windscreen
+  // --- dashboard: a swept profile across the cabin, clamped strictly inside the windscreen / A-pillar skin
   {
-    const prof: [number, number][] = [[dashFront + 0.02, belt - 0.02], [dashFront - 0.05, belt + 0.03], [dashRear + 0.12, belt + 0.035], [dashRear + 0.02, belt + 0.01], [dashRear - 0.01, belt - 0.05],
-      [dashRear + 0.01, belt - 0.22], [dashRear + 0.1, Math.max(floorY + 0.3, belt - 0.36)], [dashFront, Math.max(floorY + 0.22, belt - 0.4)]];
+    const beltD = belt - 0.04;
+    const prof: [number, number][] = [[dashFront + 0.01, beltD - 0.02], [dashFront - 0.05, beltD + 0.015], [dashRear + 0.12, beltD + 0.02], [dashRear + 0.02, beltD], [dashRear - 0.01, beltD - 0.05],
+      [dashRear + 0.01, beltD - 0.22], [dashRear + 0.1, Math.max(floorY + 0.3, beltD - 0.36)], [dashFront, Math.max(floorY + 0.22, beltD - 0.4)]];
     const xs = 13;
-    const dashHW = Math.min(innerHW(dashRear + 0.1, belt - 0.05, 0.03), 0.9);
+    const dashHW = Math.min(innerHW(dashFront, beltD - 0.04, 0.075), innerHW(dashRear + 0.1, beltD - 0.04, 0.075), 0.72);
     soft.grid(prof.length, xs, (r, c) => {
       const x = -dashHW + 2 * dashHW * (c / (xs - 1)), [z, y] = prof[r];
-      return [x * Math.min(1, innerHW(z, y, 0.03) / dashHW), y, z, r <= 2 ? T.dashTop : r <= 4 ? T.dash : T.trimHard, ...UV_WHITE];
+      return [x * Math.min(1, innerHW(z, y, 0.075) / Math.max(0.2, dashHW)), y, z, r <= 2 ? T.dashTop : r <= 4 ? T.dash : T.trimHard, ...UV_WHITE];
     }, true, true);
-    for (const s of [1, -1]) {                                              // end caps against the doors
-      const ring = prof.map(([z, y]) => new THREE.Vector3(s * Math.min(dashHW, innerHW(z, y, 0.03)), y, z));
+    for (const s of [1, -1]) {                                              // end caps strictly inside the door / A-pillar skin
+      const ring = prof.map(([z, y]) => new THREE.Vector3(s * Math.min(dashHW, innerHW(z, y, 0.075)), y, z));
       const cz = ring.reduce((a, q) => a + q.z, 0) / ring.length, cy = ring.reduce((a, q) => a + q.y, 0) / ring.length;
-      soft.fan(new THREE.Vector3(s * dashHW, cy, cz), [...ring, ring[0].clone()], T.dash, new THREE.Vector3(s, 0, 0));
+      const cx = Math.min(dashHW, innerHW(cz, cy, 0.075));
+      soft.fan(new THREE.Vector3(s * cx, cy, cz), [...ring, ring[0].clone()], T.dash, new THREE.Vector3(s, 0, 0));
     }
     // accent stitch line + trim inlay across the fascia
-    hard.add(new THREE.BoxGeometry(dashHW * 2 - 0.1, 0.022, 0.012), M(0, belt - 0.07, dashRear - 0.012), T.wood ?? T.trim);
-    soft.add(new THREE.BoxGeometry(dashHW * 2 - 0.12, 0.004, 0.004), M(0, belt - 0.045, dashRear - 0.016), T.stitch);
+    hard.add(new THREE.BoxGeometry(dashHW * 2 - 0.1, 0.022, 0.012), M(0, beltD - 0.07, dashRear - 0.012), T.wood ?? T.trim);
+    soft.add(new THREE.BoxGeometry(dashHW * 2 - 0.12, 0.004, 0.004), M(0, beltD - 0.045, dashRear - 0.016), T.stitch);
     // vents
-    for (const vx of [-dashHW + 0.12, -0.12, 0.12, dashHW - 0.12]) hard.add(roundBox(0.1, 0.035, 0.02, 0.008), M(vx, belt - 0.11, dashRear - 0.012), 0x2a2b2e, UV_WHITE, true, 0.8);
-    // binnacle over the dials, facing the driver
-    const bz = dashRear + 0.07, by = belt + 0.04;
+    for (const vx of [-dashHW + 0.12, -0.12, 0.12, dashHW - 0.12]) hard.add(roundBox(0.1, 0.035, 0.02, 0.008), M(vx, beltD - 0.11, dashRear - 0.012), 0x2a2b2e, UV_WHITE, true, 0.8);
+    // binnacle over the dials, tucked low enough to stay clear of the driver's chin and side glass
+    const bz = dashRear + 0.07, by = beltD + 0.015;
     soft.add(roundBox(0.38, 0.09, 0.16, 0.035), M(wheelPos.x, by, bz, -0.12), T.dashTop);
     const dialG = new THREE.PlaneGeometry(0.13, 0.13);
     for (let d = 0; d < 2; d++) {
@@ -670,7 +711,7 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
         const x = (-1 + 2 * (r / (rows - 1))) * Math.max(0.2, ax - 0.06);
         const y = (topAt(P, z, x) || maxTop) - 0.035;
         return [x, y, z, T.headliner, ...UV_WHITE];
-      }, false, true);
+      }, true, true);
       // rear-view mirror under the header
       soft.add(roundBox(0.22, 0.06, 0.03, 0.015), M(0, (topAt(P, zf, 0) || maxTop) - 0.1, zf - 0.03, 0.1), 0x111112);
     }
@@ -745,9 +786,9 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
 
   // --- the mid level: a dark low cabin (floor, dash block, seat blocks, back wall) so the tinted glass never shows straight through
   {
-    const hw = Math.min(innerHW(pelvis.z, belt - 0.1), 0.85);
+    const hw = Math.min(innerHW(pelvis.z, belt - 0.12, 0.07), innerHW(dashFront, belt - 0.12, 0.08), 0.72);
     fill.add(new THREE.BoxGeometry(hw * 2, 0.05, dashFront - backWallZ), M(0, floorY, (dashFront + backWallZ) / 2), 0x161618);
-    fill.add(new THREE.BoxGeometry(hw * 2, Math.max(0.12, belt - floorY - 0.2), Math.max(0.2, dashFront - dashRear)), M(0, (belt + floorY + 0.2) / 2, (dashFront + dashRear) / 2), 0x18191b);
+    fill.add(new THREE.BoxGeometry(hw * 2, Math.max(0.12, belt - floorY - 0.24), Math.max(0.2, dashFront - dashRear)), M(0, (belt - 0.04 + floorY + 0.2) / 2, (dashFront + dashRear) / 2), 0x18191b);
     for (const s of [1, -1]) {
       fill.add(new THREE.BoxGeometry(0.48, 0.12, 0.5), M(s * 0.4 + D.x, pelvis.y - 0.08, pelvis.z + 0.12), T.seat);
       fill.add(new THREE.BoxGeometry(0.46, 0.7, 0.12), M(s * 0.4 + D.x, pelvis.y + 0.3, pelvis.z - 0.2, -0.3), T.seat);
@@ -795,9 +836,13 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
       const x = b.pos[i * 3], y = b.pos[i * 3 + 1], z = b.pos[i * 3 + 2];
       const hw = limitHW(z, y);
       let nx = x, ny = y;
-      if (hw === hw && Math.abs(x) > hw - 0.03) nx = Math.sign(x) * Math.max(0, hw - 0.03);
+      const sport = cls === 'gt' || cls === 'track' || I.id === 'ironhide' || I.id === 'terracorsa';
+      const sideMargin = sport ? 0.095 : y > 0.72 ? 0.065 : 0.045;
+      // Door scoops and side intakes can sit well inside the widest skin.
+      if (sport) nx = Math.sign(x) * Math.min(Math.abs(x), I.id === 'terracorsa' ? 0.53 : I.id === 'ironhide' ? 0.57 : 0.69);
+      if (hw === hw && Math.abs(nx) > hw - sideMargin) nx = Math.sign(x) * Math.max(0, hw - sideMargin);
       const tp = topAt(P, z, nx);
-      if (tp === tp && tp > belt - 0.25 && ny > tp - 0.025) ny = tp - 0.025;              // (lower tops are holes in the scan's skin)
+      if (tp === tp && tp > belt - 0.25 && ny > tp - 0.035) ny = tp - 0.035;              // (lower tops are holes in the scan's skin)
       b.pos[i * 3] = nx; b.pos[i * 3 + 1] = ny;
     }
   };

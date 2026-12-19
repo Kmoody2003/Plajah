@@ -1,0 +1,10 @@
+@import "tailwindcss" source(none);
+@source "./main.tsx";
+@source "../../components/architecture/ArchitectureCouncilPanel.tsx";
+
+html, body {
+  margin: 0;
+  background: #0a0d14;
+  color: #f1f5f9;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}

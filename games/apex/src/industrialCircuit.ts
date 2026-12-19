@@ -500,7 +500,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
   polish?: boolean; levels?: number[];
   /** with the civil pass, per grade feature: the railway's own bridge run over the underpass (its abutments' points and rail-head heights, and the deck's
    *  half width); the girder span is laid along it, end to end, and the line's own deck is left out (railScenes setCarriedRailBridges) */
-  railSpans?: ({ x0: number; z0: number; y0: number; x1: number; z1: number; y1: number; half: number } | undefined)[] }): IndustrialCircuit {
+  railSpans?: ({ pts: [number, number, number][]; half: number } | undefined)[] }): IndustrialCircuit {
   const P = o.path, n = P.length;
   const group = new THREE.Group(); group.name = 'industrial-circuit';
   const event = new THREE.Group(), publicRails = new THREE.Group();
@@ -839,38 +839,44 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; span.add(me); };
       const SPAN = 64;                                                                            // across the whole open cutting
       const rs = o.polish ? o.railSpans?.[jf] : undefined;
-      if (rs) {
-        // a through plate-girder span along the railway's own alignment, abutment to abutment; the line's ballast, sleepers and rails lie on its deck plate
-        // (top 0.62 m under the rail head, where the ballast's shoulders reach) at the heights the trains run at
-        const L = Math.hypot(rs.x1 - rs.x0, rs.z1 - rs.z0), ax = (rs.x1 - rs.x0) / L, az = (rs.z1 - rs.z0) / L, cx = (rs.x0 + rs.x1) / 2, cz = (rs.z0 + rs.z1) / 2, cy = (rs.y0 + rs.y1) / 2;
-        const g2 = new THREE.Group(); g2.name = 'industrial-rail-bridge'; g2.position.set(cx, cy, cz);
-        g2.rotation.set(0, Math.atan2(-az, ax), Math.atan2(rs.y1 - rs.y0, L), 'YXZ');
-        const put = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; g2.add(me); };
-        const paint = steelM, W = rs.half + 0.15, SP = L + 1.0;
-        const many = (geo: THREE.BufferGeometry, m: THREE.Material, at: number[][], name: string): void => { const im = new THREE.InstancedMesh(geo, m, at.length); const mm = new THREE.Matrix4(); at.forEach((q, k) => im.setMatrixAt(k, mm.makeTranslation(q[0], q[1], q[2]))); im.name = name; im.castShadow = im.receiveShadow = true; g2.add(im); };
-        for (const sz of [-W, W]) {
-          put(new THREE.BoxGeometry(SP, 2.6, 0.05), paint, 0, 0.1, sz);                                 // web
-          for (const fy of [-1.2, 1.4]) put(new THREE.BoxGeometry(SP, 0.06, 0.7), paint, 0, fy, sz);    // flanges
+      if (rs && rs.pts.length >= 2) {
+        // a through plate-girder span along the railway's own alignment, bank to bank, one straight girder piece per rail sample (the line curves); the
+        // line's ballast, sleepers and rails lie on its deck plate (top 0.62 m under the rail head, where the ballast's shoulders reach) where the trains run
+        const W = rs.half + 0.15, paint = steelM, R = rs.pts;
+        const bridge = new THREE.Group(); bridge.name = 'industrial-rail-bridge';
+        const segs = new THREE.Group(); segs.name = 'rail-bridge-girders'; bridge.add(segs);
+        const stiffAt: THREE.Matrix4[] = [], crossAt: THREE.Matrix4[] = [];
+        const webGeo = new THREE.BoxGeometry(1, 2.6, 0.05), flangeGeo2 = new THREE.BoxGeometry(1, 0.06, 0.7), plateGeo = new THREE.BoxGeometry(1, 0.12, 2 * W - 0.1);
+        for (let k = 0; k + 1 < R.length; k++) {
+          const [x0, z0, y0] = R[k], [x1, z1, y1] = R[k + 1], L = Math.hypot(x1 - x0, z1 - z0), ax = (x1 - x0) / L, az = (z1 - z0) / L;
+          const g3 = new THREE.Group(); g3.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); g3.rotation.set(0, Math.atan2(-az, ax), Math.atan2(y1 - y0, L), 'YXZ');
+          const put = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, sx: number): void => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.scale.x = sx; me.castShadow = me.receiveShadow = true; g3.add(me); };
+          const SP = L + 0.35;                                                                   // the pieces overlap a little at the joints (the line bends there)
+          for (const sz of [-W, W]) { put(webGeo, paint, 0, 0.1, sz, SP); for (const fy of [-1.2, 1.4]) put(flangeGeo2, paint, 0, fy, sz, SP); }
+          put(plateGeo, paint, 0, -0.68, 0, SP);
+          g3.updateMatrixWorld();
+          for (let x = -L / 2 + 1; x <= L / 2 - 0.5; x += 2) for (const sz of [-W - 0.15, W + 0.15]) stiffAt.push(g3.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(x, 0.1, sz)));
+          for (let x = -L / 2 + 1.25; x < L / 2; x += 2.5) crossAt.push(g3.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(x, -0.98, 0)));
+          segs.add(g3);
         }
-        const stiff: number[][] = [], cross: number[][] = [];
-        for (let x = -SP / 2 + 1; x <= SP / 2 - 1; x += 2) for (const sz of [-W - 0.15, W + 0.15]) stiff.push([x, 0.1, sz]);
-        for (let x = -SP / 2 + 1.25; x < SP / 2; x += 2.5) cross.push([x, -0.98, 0]);
-        many(new THREE.BoxGeometry(0.04, 2.5, 0.24), paint, stiff, 'rail-bridge-stiffeners');
-        many(new THREE.BoxGeometry(0.28, 0.44, 2 * W - 0.1), paint, cross, 'rail-bridge-cross-girders');
-        put(new THREE.BoxGeometry(SP, 0.12, 2 * W - 0.1), paint, 0, -0.68, 0);                        // deck plate, top at -0.62
-        // supports: a wall abutment at each end, and hammerhead piers where they stand clear of the course (9 m from its centreline, any leg)
-        const clearOfCourse = (x: number, z: number): boolean => !P.some((q) => Math.hypot(q.x - x, q.z - z) < 9.5);
-        const sinX = Math.abs(ax * tz - az * tx), tc = (p.x - cx) * ax + (p.z - cz) * az;
-        const at = [-L / 2 + 1.2, L / 2 - 1.2];
-        for (const sgn of [-1, 1]) { const d = tc + sgn * 11 / Math.max(0.35, sinX); if (Math.abs(d) < L / 2 - 6) at.push(d); }
-        for (const d of at) {
-          const wx = cx + ax * d, wz = cz + az * d; if (!clearOfCourse(wx, wz)) continue;
-          const ly = d * (rs.y1 - rs.y0) / L, top = -1.23, base = o.ground(wx, wz) - cy - ly - 0.4, end = Math.abs(d) > L / 2 - 2;
-          if (top - base < 0.3) continue;
-          if (end) put(new THREE.BoxGeometry(2.4, top - base, 2 * W + 2), conc, d, base + (top - base) / 2, 0);
-          else { put(new THREE.BoxGeometry(1.6, 1.1, 2 * W + 1.2), conc, d, top - 0.55, 0); const hc = top - 1.1 - base; if (hc > 0.3) put(new THREE.BoxGeometry(1.3, hc, 3.0), conc, d, base + hc / 2, 0); }
+        const many2 = (geo: THREE.BufferGeometry, at: THREE.Matrix4[], name: string): void => { const im = new THREE.InstancedMesh(geo, paint, at.length); at.forEach((m, k) => im.setMatrixAt(k, m)); im.name = name; im.castShadow = im.receiveShadow = true; bridge.add(im); };
+        many2(new THREE.BoxGeometry(0.04, 2.5, 0.24), stiffAt, 'rail-bridge-stiffeners');
+        many2(new THREE.BoxGeometry(0.28, 0.44, 2 * W - 0.1), crossAt, 'rail-bridge-cross-girders');
+        // supports at the joints: wall abutments at both ends, and a hammerhead pier at the joint nearest the course on each side that stands 10 m clear of it
+        const dCourse = (x: number, z: number): number => { let d = 1e9; for (const q of P) d = Math.min(d, Math.hypot(q.x - x, q.z - z)); return d; };
+        const dj = R.map((q) => dCourse(q[0], q[1])), kMid = dj.indexOf(Math.min(...dj));
+        const sup: [number, boolean][] = [[0, true], [R.length - 1, true]];
+        for (const dir of [-1, 1]) for (let k = kMid + dir; k > 0 && k < R.length - 1; k += dir) if (dj[k] >= 10) { sup.push([k, false]); break; }
+        for (const [k, end] of sup) {
+          const [x, z, y] = R[k], a = R[Math.max(0, k - 1)], b = R[Math.min(R.length - 1, k + 1)], yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
+          const top = y - 1.23, base = o.ground(x, z) - 0.4; if (top - base < 0.3) continue;
+          const sp2 = new THREE.Group(); sp2.position.set(x, 0, z); sp2.rotation.y = yaw;
+          const putS = (geo: THREE.BufferGeometry, yy: number): void => { const me = new THREE.Mesh(geo, conc); me.position.y = yy; me.castShadow = me.receiveShadow = true; sp2.add(me); };
+          if (end) putS(new THREE.BoxGeometry(2.4, top - base, 2 * W + 2), base + (top - base) / 2);
+          else { putS(new THREE.BoxGeometry(1.6, 1.1, 2 * W + 1.2), top - 0.55); const hc = top - 1.1 - base; if (hc > 0.3) putS(new THREE.BoxGeometry(1.3, hc, 3.0), base + hc / 2); }
+          bridge.add(sp2);
         }
-        g2.updateMatrixWorld(); group.add(g2);
+        bridge.updateMatrixWorld(true); group.add(bridge);
         continue;
       }
       if (o.polish) {

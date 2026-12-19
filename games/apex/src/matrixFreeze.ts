@@ -43,6 +43,7 @@ export class MatrixFreezer {
       const keep: Entry[] = [];
       for (const e of this.entries) { let p: THREE.Object3D | null = e.o; while (p && p !== this.root) p = p.parent; if (p || e.o === this.root) keep.push(e); else { if (e.frozen) e.o.matrixAutoUpdate = true; this.known.delete(e.o); } }
       this.entries = keep;
+      if (this.cursor >= keep.length) this.cursor = 0;
     }
     this.frozen = this.entries.reduce((n, e) => n + (e.frozen ? 1 : 0), 0);
     this.lastScan = now;
@@ -54,9 +55,11 @@ export class MatrixFreezer {
     const n = this.entries.length;
     if (!n) return;
     const slice = Math.min(n, this.opts.slice ?? 600), stable = this.opts.stableMs ?? 3000;
+    if (this.cursor >= n) this.cursor = 0;
     for (let k = 0; k < slice; k++) {
       const e = this.entries[this.cursor];
       this.cursor = (this.cursor + 1) % n;
+      if (!e) continue;
       if (e.frozen) {
         if (!same(e.o, e.snap)) { e.frozen = false; e.o.matrixAutoUpdate = true; snapOf(e.o, e.snap); e.seenAt = now; this.frozen--; }
       } else if (!same(e.o, e.snap)) { snapOf(e.o, e.snap); e.seenAt = now; }

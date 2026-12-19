@@ -51,8 +51,8 @@ export const NO_ASSISTS: DynAssists = { abs: false, tcs: false, steerLimit: fals
 const ROLL_SHIFT = { arcade: 0.3, simulation: 0.18 };
 const FRONT_BITE = { arcade: 1.16, simulation: 1.12 };
 export const DRIVE_PRESETS = {
-  arcade: { abs: true, tcs: true, steerLimit: true, stm: false, counterSteer: 0.50, yawAssist: 1, driftAngle: (32 * Math.PI) / 180, gripBoost: 1.18, frontBite: FRONT_BITE.arcade, tcsSlack: 0.32, brakeStab: 0.7, rollShift: ROLL_SHIFT.arcade },
-  simulation: { abs: true, tcs: true, steerLimit: true, stm: true, counterSteer: 0, yawAssist: 0, gripBoost: 1.10, frontBite: FRONT_BITE.simulation, tcsSlack: 0.12, brakeStab: 0.7, rollShift: ROLL_SHIFT.simulation },
+  arcade: { abs: true, tcs: true, steerLimit: true, stm: false, counterSteer: 0.50, yawAssist: 1, driftAngle: (32 * Math.PI) / 180, gripBoost: 1.18, frontBite: FRONT_BITE.arcade, tcsSlack: 0.32, brakeStab: 0.35, rollShift: ROLL_SHIFT.arcade },
+  simulation: { abs: true, tcs: true, steerLimit: true, stm: true, counterSteer: 0, yawAssist: 0, gripBoost: 1.10, frontBite: FRONT_BITE.simulation, tcsSlack: 0.12, brakeStab: 0.32, rollShift: ROLL_SHIFT.simulation },
 } satisfies Record<string, DynAssists>;
 
 const G = 9.81;
@@ -387,7 +387,7 @@ export function stepCarDynamics(
     // comes back onto the rear tyres and they catch the slide; Arcade lets go sooner than Simulation
     const bStab = assists.brakeStab ?? 0;
     const tailOut = r * beta < 0 ? Math.abs(beta) : 0;
-    const brakeHeld = bStab > 0 && !rev ? brake * (1 - bStab * Math.min(1, Math.max(0, (tailOut - (0.16 - 0.1 * bStab)) / 0.1))) : brake;
+    const brakeHeld = bStab > 0 && !rev ? brake * (1 - bStab * Math.min(0.65, Math.max(0, (tailOut - (0.22 - 0.1 * bStab)) / 0.14))) : brake;
     // STM: true sport stability control — never falsely triggers in normal fast corners (where r*beta < 0 naturally).
     // Intervenes smoothly only when yaw rate genuinely overshoots rRef or sideslip exceeds real slide thresholds,
     // and gently stabilizes rear rotation during heavy braking + turning without cutting cornering authority.
@@ -597,7 +597,7 @@ export function stepCarDynamics(
       let TbDriver = brakeHeld * c.brakeTotal * effBrakeShare * cbcTrim;
       // trail-brake stability: the rear brakes ease off as the car turns or its tail starts to step out, so the rear tyres keep the side grip
       // that holds the line (the fronts still do most of the stopping, as weight moves onto them)
-      if (i >= 2 && (assists.brakeStab ?? 0) > 0) TbDriver *= 1 - (assists.brakeStab ?? 0) * Math.min(1, steerFrac * 0.22 + Math.abs(beta) / 0.25);
+      if (i >= 2 && (assists.brakeStab ?? 0) > 0) TbDriver *= 1 - (assists.brakeStab ?? 0) * Math.min(0.65, steerFrac * 0.15 + Math.abs(beta) / 0.30);
       const TbHand = input.handbrake && i >= 2 ? c.handbrakeT : 0;
       let TbEsc = escBrake[i];
       // Proportional ABS + Cornering Brake Control (CBC): holds peak stopping force straight ahead and proactively reserves
@@ -605,7 +605,7 @@ export function stepCarDynamics(
       if (assists.abs && Math.abs(Vx) > 1.5 && !(input.handbrake && i >= 2)) {
         const latLoad = Math.min(1, Math.max(Math.abs(wh.alpha) / c.alphaP, steerFrac * 0.85));
         const stab = assists.brakeStab ?? 0;
-        const cbcDrop = i < 2 ? (isOutsideWheel ? 0.19 + 0.66 * stab : 0.08 + 0.53 * stab) : (isOutsideWheel ? 0.10 + 0.32 * stab : 0.05 + 0.32 * stab);
+        const cbcDrop = i < 2 ? (isOutsideWheel ? 0.14 + 0.22 * stab : 0.06 + 0.14 * stab) : (isOutsideWheel ? 0.08 + 0.15 * stab : 0.04 + 0.12 * stab);
         const kTarget = c.kappaP * (1.04 - cbcDrop * latLoad);
         const brakeSlip = -wh.kappa * Math.sign(Vx);
         const totalBrake = TbDriver + TbEsc;

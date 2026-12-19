@@ -20,7 +20,7 @@ interface Drop {
   stretch: number;               // 1 round .. 2.5 drawn out by its own speed
 }
 
-const SPRITE = 64;
+const SPRITE = 96;
 
 /** a drop's normal + coverage as a sprite: rg = normal (flat = 0.5), a = coverage with a soft rim */
 function dropSprite(soft: number): HTMLCanvasElement {
@@ -30,13 +30,15 @@ function dropSprite(soft: number): HTMLCanvasElement {
   for (let j = 0; j < SPRITE; j++) {
     for (let i = 0; i < SPRITE; i++) {
       const px = (i + 0.5) / SPRITE * 2 - 1, py = (j + 0.5) / SPRITE * 2 - 1;
-      // a sessile drop is flatter than a sphere and heavier at the bottom
-      const qy = py < 0 ? py * 1.08 : py * 0.94;
-      const rr = px * px + qy * qy;
+      // Realistic sessile teardrop meniscus: slightly tapered upper crown, gravity-bulged lower bulb
+      const taper = py < 0 ? 1.0 + Math.abs(py) * 0.24 : 1.0 - py * 0.08;
+      const qx = px * taper;
+      const qy = py < 0 ? py * 1.12 : py * 0.90;
+      const rr = qx * qx + qy * qy;
       const o = (j * SPRITE + i) * 4;
       if (rr >= 1) { img.data[o + 3] = 0; continue; }
       const h = Math.sqrt(1 - rr);
-      const nx = px / Math.max(0.25, h) * 0.55, ny = qy / Math.max(0.25, h) * 0.55;
+      const nx = qx / Math.max(0.22, h) * 0.62, ny = qy / Math.max(0.22, h) * 0.62;
       const len = Math.hypot(nx, ny), k = len > 1 ? 1 / len : 1;
       // stored in uv orientation (y up): the canvas texture is flipped on upload
       img.data[o] = Math.round((0.5 + nx * k * 0.5) * 255);
@@ -103,16 +105,18 @@ export class LensRain {
   private pendingMist = 0;
 
   constructor(private random: () => number = Math.random, tier: 'low' | 'mid' | 'high' = 'mid') {
-    this.W = tier === 'high' ? 448 : tier === 'mid' ? 352 : 256; this.H = Math.round(this.W * 9 / 16);
-    this.maxDrops = tier === 'high' ? 170 : tier === 'mid' ? 120 : 70;
+    this.W = tier === 'high' ? 768 : tier === 'mid' ? 512 : 384; this.H = Math.round(this.W * 9 / 16);
+    this.maxDrops = tier === 'high' ? 130 : tier === 'mid' ? 72 : 40;
     this.canvas = document.createElement('canvas'); this.canvas.width = this.W; this.canvas.height = this.H;
     this.ctx = this.canvas.getContext('2d')!;
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'high';
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.NoColorSpace;
     this.texture.minFilter = THREE.LinearFilter; this.texture.magFilter = THREE.LinearFilter; this.texture.generateMipmaps = false;
     this.texture.flipY = false;                                                   // row 0 = top of the screen: TSL screen uv is top-left; the WebGL pass flips v itself
     this.uniforms.tLensWater.value = this.texture;
-    this.sprite = dropSprite(0.14); this.spriteSoft = dropSprite(0.55); this.film = filmSprite();
+    this.sprite = dropSprite(0.22); this.spriteSoft = dropSprite(0.52); this.film = filmSprite();
   }
 
   /** a puddle splash or a wall of spray hitting the glass: strength 0..1, side -1 left .. 1 right (0 = all over) */
@@ -224,20 +228,22 @@ export class LensRain {
         if (d.trail > d.r * 2.2) { d.trail = 0; d.r *= 0.985; if (this.drops.length < this.maxDrops) this.drops.push({ x: d.x - d.vx * 0.02, y: d.y - d.vy * 0.02, r: d.r * (0.18 + R() * 0.15), vx: 0, vy: 0, age: 0, life: 2.5 + R() * 5, trail: 0, stretch: 1 }); }
       }
     }
-    // merging: touching drops become one (area adds up), which is what sets the big ones running
-    const n = this.drops.length;
-    for (let i = 0; i < n; i++) {
-      const a = this.drops[i]; if (a.r <= 0) continue;
-      for (let j = i + 1; j < n; j++) {
-        const b = this.drops[j]; if (b.r <= 0) continue;
-        const dx = (a.x - b.x) * aspect, dy = a.y - b.y, rr = (a.r + b.r) * 0.85 * aspect;
-        if (dx * dx + dy * dy < rr * rr * 0.36) {
-          const big = a.r >= b.r ? a : b, sm = big === a ? b : a;
-          const A = big.r * big.r, B = sm.r * sm.r, T = A + B;
-          big.x = (big.x * A + sm.x * B) / T; big.y = (big.y * A + sm.y * B) / T;
-          big.vx = (big.vx * A + sm.vx * B) / T; big.vy = (big.vy * A + sm.vy * B) / T;
-          big.r = Math.min(0.03, Math.sqrt(T)); big.life = Math.max(big.life, sm.life); big.age = Math.min(big.age, 0.3);
-          sm.r = 0;
+    // merging: run inside the 20 Hz repaint window (eliminates O(n^2) checks on skipped frames)
+    if (this.redraw <= dt) {
+      const n = this.drops.length;
+      for (let i = 0; i < n; i++) {
+        const a = this.drops[i]; if (a.r <= 0) continue;
+        for (let j = i + 1; j < n; j++) {
+          const b = this.drops[j]; if (b.r <= 0) continue;
+          const dx = (a.x - b.x) * aspect, dy = a.y - b.y, rr = (a.r + b.r) * 0.85 * aspect;
+          if (dx * dx + dy * dy < rr * rr * 0.36) {
+            const big = a.r >= b.r ? a : b, sm = big === a ? b : a;
+            const A = big.r * big.r, B = sm.r * sm.r, T = A + B;
+            big.x = (big.x * A + sm.x * B) / T; big.y = (big.y * A + sm.y * B) / T;
+            big.vx = (big.vx * A + sm.vx * B) / T; big.vy = (big.vy * A + sm.vy * B) / T;
+            big.r = Math.min(0.03, Math.sqrt(T)); big.life = Math.max(big.life, sm.life); big.age = Math.min(big.age, 0.3);
+            sm.r = 0;
+          }
         }
       }
     }
@@ -245,10 +251,12 @@ export class LensRain {
     // sheets drain down (or are blown off) and thin out
     for (const fl of this.films) { fl.y += (fl.vy + (ws ? -air * 0.3 : air * 0.05)) * dt; fl.a -= dt * (0.35 + air * 0.6); fl.r += dt * 0.04; }
     this.films = this.films.filter((fl) => fl.a > 0.01);
+    const hadWater = this.amount > 0;
     this.amount = this.drops.length || this.films.length ? 1 : 0;
     this.uniforms.uLensWaterOn.value = this.amount;
+    if (this.amount === 0 && !hadWater) return;
     this.redraw -= dt;
-    if (this.redraw <= 0) { this.paint(); this.redraw = 1 / 30; }
+    if (this.redraw <= 0) { this.paint(); this.redraw = 1 / 20; }
   }
 
   private paint(): void {
@@ -265,7 +273,7 @@ export class LensRain {
         const fade = Math.min(1, d.age / 0.06, (d.life - d.age) / 0.8);
         if (fade <= 0) continue;
         x.globalAlpha = fade;
-        const s = Math.max(1.5, d.r * W * 2);
+        const s = Math.max(4.5, d.r * W * 2.15);
         if (d.stretch > 1.05) {
           const ang = Math.atan2(d.vy, d.vx * 1.7);
           x.save(); x.translate(d.x * W, d.y * H); x.rotate(ang); x.scale(d.stretch, 1 / Math.sqrt(d.stretch));

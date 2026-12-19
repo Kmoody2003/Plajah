@@ -14,6 +14,14 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  cockpitThemeFor,
+  drawClusterCanvas,
+  drawInfotainmentCanvas,
+  type CockpitTheme,
+  type InfotainmentSnapshot,
+} from './cockpitInfotainment';
+import { getInteriorPbrSet, type InteriorTexKind } from './interiorPbrTextures';
 
 export interface KitWheels { frontZ: number; rearZ: number; frontX: number; rearX: number; centreY: number; tyreR?: number }
 
@@ -411,15 +419,19 @@ export interface CockpitDims {
   driverX: number;
   accent: number;
   redlineRpm: number; maxRpm: number; maxMph: number;
+  carId?: string;
+  archetype?: string;
 }
 
 export interface Cockpit {
   group: THREE.Group;
-  update: (o: { steer: number; rpm: number; speedMps: number; gear: number; throttle?: number }) => void;
+  theme: CockpitTheme;
+  update: (o: { steer: number; rpm: number; speedMps: number; gear: number; throttle?: number; brake?: number; info?: InfotainmentSnapshot }) => void;
   /** the driver's steering wheel turns this many times the road-wheel angle */
   ratio: number;
   /** re-scale the dials for this car's engine (redraws the dial face once) */
-  configure: (o: { redlineRpm?: number; maxRpm?: number; maxMph?: number }) => void;
+  configure: (o: { redlineRpm?: number; maxRpm?: number; maxMph?: number; carId?: string; archetype?: string }) => void;
+  setAmbientHex: (hex: string) => void;
   steeringWheel: THREE.Object3D;
 }
 
@@ -455,13 +467,79 @@ export function needleAngle(x: number, max: number): number {
 export function buildCockpit(d: CockpitDims): Cockpit {
   const group = new THREE.Group();
   group.name = 'kit-cockpit';
-  const leather = std(0x19191b, 0.72, 0.05);
-  const alcantara = std(0x232326, 0.96, 0.0);
-  const carbon = std(0x141517, 0.34, 0.35);
-  const alu = std(0xa2a7ae, 0.28, 0.92);
-  const accent = std(d.accent, 0.5, 0.25);
-  const black = std(0x0b0b0c, 0.6, 0.2);
-  const screen = std(0x0a0d12, 0.25, 0.1, { emissive: new THREE.Color(0x2a4a6a), emissiveIntensity: 0.35 });
+  const theme = cockpitThemeFor(d.carId ?? 'sovereign', d.accent, d.archetype);
+  const pbr = (
+    color: number,
+    texKind: InteriorTexKind,
+    rough: number,
+    metal: number,
+    rx = 2,
+    ry = 2,
+    extra: THREE.MeshPhysicalMaterialParameters = {},
+  ): THREE.MeshPhysicalMaterial => {
+    const maps = getInteriorPbrSet(texKind, rx, ry);
+    return new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: rough,
+      metalness: metal,
+      ...(maps ? { map: maps.map, normalMap: maps.normalMap, roughnessMap: maps.roughnessMap, normalScale: new THREE.Vector2(1.15, 1.15) } : {}),
+      ...extra,
+    });
+  };
+  const fasciaKind: InteriorTexKind = theme.wood !== null
+    ? 'walnut'
+    : (theme.style === 'classic' || d.carId === 'veloce' || d.carId === 'ironhide')
+      ? 'brushed'
+      : 'carbon';
+  const dashTopMat = pbr(
+    theme.dashTop,
+    theme.style === 'motorsport' || theme.style === 'digital' ? 'alcantara' : 'nappa',
+    theme.leatherRough,
+    0.04,
+    3,
+    2,
+    { sheen: theme.style === 'motorsport' ? 0.25 : 0.42, sheenRoughness: 0.65 },
+  );
+  const fasciaMat = pbr(
+    theme.fascia,
+    fasciaKind,
+    fasciaKind === 'walnut' ? 0.22 : fasciaKind === 'brushed' ? 0.28 : 0.26,
+    fasciaKind === 'brushed' ? 0.88 : fasciaKind === 'carbon' ? 0.35 : 0.08,
+    fasciaKind === 'carbon' ? 4 : 2,
+    fasciaKind === 'carbon' ? 2 : 1,
+    fasciaKind === 'walnut'
+      ? { clearcoat: 0.92, clearcoatRoughness: 0.07 }
+      : fasciaKind === 'carbon'
+        ? { clearcoat: 0.78, clearcoatRoughness: 0.12 }
+        : {},
+  );
+  const lowerMat = pbr(theme.lowerTrim, 'nappa', theme.leatherRough, 0.03, 3, 2, { sheen: 0.32, sheenRoughness: 0.7 });
+  const consoleMat = pbr(
+    theme.console,
+    theme.wood !== null ? 'walnut' : 'carbon',
+    0.26,
+    theme.wood !== null ? 0.08 : 0.32,
+    3,
+    2,
+    { clearcoat: 0.68, clearcoatRoughness: 0.14 },
+  );
+  const seatKind: InteriorTexKind = theme.plush ? 'quilted' : theme.style === 'motorsport' ? 'alcantara' : 'nappa';
+  const seatMat = pbr(theme.seatBase, 'nappa', theme.leatherRough, 0.04, 2, 2, { sheen: 0.45, sheenRoughness: 0.62 });
+  const seatInsertMat = pbr(theme.seatInsert, seatKind, theme.plush ? 0.48 : theme.leatherRough + 0.05, 0.03, 2, 2, { sheen: 0.55, sheenRoughness: 0.56 });
+  const doorMat = pbr(theme.doorCard, theme.plush ? 'quilted' : 'nappa', theme.leatherRough, 0.04, 2, 2, { sheen: 0.38, sheenRoughness: 0.66 });
+  const headlinerMat = pbr(theme.headliner, 'alcantara', 0.94, 0.0, 3, 3, { sheen: 0.25, sheenRoughness: 0.85 });
+  const metalMat = pbr(theme.metal, 'brushed', 0.22, 0.94, 2, 1);
+  const carpetMat = pbr(0x141416, 'carpet', 0.96, 0.0, 5, 5);
+  const accent = std(theme.accent, 0.42, 0.32);
+  const black = pbr(0x0b0b0e, 'nappa', 0.55, 0.12, 2, 2);
+  const ambientColor = new THREE.Color(theme.ambientDefault);
+  const ambientLedMat = new THREE.MeshStandardMaterial({
+    color: ambientColor,
+    emissive: ambientColor.clone(),
+    emissiveIntensity: theme.ambientIntensity,
+    roughness: 0.25,
+    metalness: 0.1,
+  });
   // static parts are collected per material and merged: one draw per material
   const bins = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const put = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void => {
@@ -477,47 +555,95 @@ export function buildCockpit(d: CockpitDims): Cockpit {
   };
   const W = d.halfW, belt = d.belt, roof = d.roof, zB = d.screenBaseZ, zT = d.screenTopZ, dx = d.driverX;
   const floorY = 0.27, seatZ = -0.42;
-  // floor, transmission tunnel, firewall
-  box(W * 2, 0.02, 1.9, black, 0, floorY, -0.25);
-  box(0.26, 0.2, 1.3, carbon, 0, floorY + 0.1, -0.05);
-  box(W * 2, 0.5, 0.04, black, 0, floorY + 0.3, zB - 0.22, -0.5);
-  // dash: top pad running from the screen base back to the cluster, fascia below it, knee panel
-  // the dash sits just under the belt line: the Dash camera (1.03 m) and the driver's eyes (1.1 m) both look over it
+  // floor (plush automotive loop-pile carpet), transmission tunnel, firewall
+  box(W * 2, 0.02, 1.9, carpetMat, 0, floorY, -0.25);
+  box(0.26, 0.2, 1.3, consoleMat, 0, floorY + 0.1, -0.05);
+  box(W * 2, 0.5, 0.04, carpetMat, 0, floorY + 0.3, zB - 0.22, -0.5);
+  // dash: top pad running from the screen base back to the cluster, fascia below it (lacquered walnut / twill carbon / brushed alloy)
   const dashTop = belt - 0.02;
-  box(W * 2 - 0.04, 0.04, zB - 0.4, alcantara, 0, dashTop, (zB + 0.4) / 2);
-  box(W * 2 - 0.04, 0.34, 0.05, leather, 0, dashTop - 0.18, 0.41, 0.18);
-  box(W * 2 - 0.06, 0.006, 0.006, accent, 0, dashTop - 0.1, 0.383, 0.18);        // accent stitch line across the dash
-  // low visor over the cluster (a tall binnacle hid the dials from the Dash camera)
-  box(0.4, 0.018, 0.07, alcantara, dx, dashTop + 0.004, 0.39);
-  // centre stack + screen, console, shifter, handbrake
-  box(0.28, 0.36, 0.06, carbon, 0, dashTop - 0.2, 0.42, 0.28);
-  box(0.22, 0.13, 0.01, screen, 0, dashTop - 0.13, 0.395, 0.28);
-  box(0.24, 0.16, 0.85, carbon, 0, floorY + 0.3, -0.02);
-  box(0.2, 0.012, 0.6, alu, 0, floorY + 0.385, -0.05);
-  put(new THREE.CylinderGeometry(0.008, 0.01, 0.12, 8), alu, 0, floorY + 0.44, 0.08, -0.2);
-  put(new THREE.SphereGeometry(0.028, 12, 10), leather, 0, floorY + 0.51, 0.095);
-  // door cards with armrest and pull, window sill
+  box(W * 2 - 0.04, 0.044, zB - 0.4, dashTopMat, 0, dashTop, (zB + 0.4) / 2);
+  box(W * 2 - 0.04, 0.34, 0.058, fasciaMat, 0, dashTop - 0.18, 0.41, 0.18);
+  box(W * 2 - 0.06, 0.012, 0.014, metalMat, 0, dashTop - 0.092, 0.380, 0.18);      // brushed chrome / brass / alloy inlay trim
+  // Sculpted upper center speaker grille (luxury & digital get brushed metal bezel)
+  box(0.22, 0.008, 0.09, metalMat, 0, dashTop + 0.024, 0.56);
+  box(0.19, 0.009, 0.072, carpetMat, 0, dashTop + 0.025, 0.56);
+  // Ambient LED contour lighting strip running across dash (subtle champagne in luxury, crisp car-unique accent in digital!)
+  box(W * 2 - 0.10, 0.006, 0.009, ambientLedMat, 0, dashTop - 0.108, 0.374, 0.18);
+  // Lower sculpted leather knee panel
+  box(W * 2 - 0.06, 0.16, 0.052, lowerMat, 0, dashTop - 0.30, 0.44, 0.22);
+  // 4 sculpted AC air vents with metallic bezels & louvers across the fascia
+  for (const vx of [-W + 0.14, -0.22, 0.22, W - 0.14]) {
+    box(0.098, 0.036, 0.020, metalMat, vx, dashTop - 0.145, 0.392, 0.18);
+    box(0.086, 0.024, 0.022, black, vx, dashTop - 0.145, 0.390, 0.18);
+    box(0.082, 0.004, 0.024, metalMat, vx, dashTop - 0.145, 0.388, 0.18);
+  }
+  // low sculpted visor hood over the cluster (frames live cluster cleanly without blocking gauges)
+  box(theme.clusterSize[0] + 0.06, 0.018, theme.style === 'classic' ? 0.095 : 0.065, dashTopMat, dx, dashTop + 0.007, 0.39);
+  for (const sx of [-1, 1]) {
+    box(0.018, 0.09, 0.06, dashTopMat, dx + sx * (theme.clusterSize[0] * 0.5 + 0.022), dashTop - 0.036, 0.395, 0.18);
+  }
+  // Classic cars get tactile brushed chrome toggle switches; modern/luxury get twin rotary climate knobs
+  if (theme.style === 'classic') {
+    for (let i = 0; i < 6; i++) {
+      put(new THREE.CylinderGeometry(0.009, 0.011, 0.024, 8), metalMat, -0.075 + i * 0.03, dashTop - 0.245, 0.386, Math.PI / 2);
+    }
+  } else {
+    for (const kx of [-0.075, 0.075]) {
+      put(new THREE.CylinderGeometry(0.018, 0.020, 0.020, 16), metalMat, kx, dashTop - 0.205, 0.392, Math.PI / 2);
+      put(new THREE.CylinderGeometry(0.012, 0.012, 0.022, 16), black, kx, dashTop - 0.205, 0.390, Math.PI / 2);
+    }
+  }
+  // Centre stack bezel + live touchscreen infotainment display mesh (real 768x480 CanvasTexture below!)
+  const [scrW, scrH] = theme.screenAspect;
+  const scrY = dashTop + theme.screenOffsetY;
+  const scrZ = 0.385;
+  box(scrW + 0.028, scrH + 0.028, 0.035, theme.style === 'classic' ? metalMat : consoleMat, 0, scrY, scrZ + 0.016, 0.24);
+  // Centre console, plush armrest, inlay trim & shifter
+  box(0.25, 0.16, 0.88, consoleMat, 0, floorY + 0.3, -0.02);
+  box(0.21, 0.012, 0.62, metalMat, 0, floorY + 0.385, -0.05);
+  box(0.21, 0.045, 0.28, seatMat, 0, floorY + 0.415, -0.26); // padded armrest lid
+  if (theme.style === 'classic' || theme.style === 'motorsport') {
+    put(new THREE.CylinderGeometry(0.008, 0.01, 0.13, 8), metalMat, 0, floorY + 0.445, 0.08, -0.2);
+    put(new THREE.SphereGeometry(0.028, 12, 10), theme.style === 'classic' ? fasciaMat : seatMat, 0, floorY + 0.515, 0.095);
+  } else if (theme.style === 'luxury') {
+    // Crystal rotary selector dial
+    put(new THREE.CylinderGeometry(0.024, 0.026, 0.022, 16), metalMat, 0, floorY + 0.40, 0.08);
+  } else {
+    // Sleek toggle switch blade
+    box(0.038, 0.024, 0.068, metalMat, 0, floorY + 0.40, 0.08);
+  }
+  // Door cards with plush armrest, ambient light strip, handle & sill trim
   for (const sx of [1, -1]) {
     const x = sx * (W - 0.01);
-    box(0.03, belt - floorY - 0.02, 1.45, leather, x, (belt + floorY) / 2, 0.05);
-    box(0.09, 0.05, 0.6, alcantara, x - sx * 0.05, 0.68, 0.0);
-    box(0.015, 0.018, 0.12, carbon, x - sx * 0.025, 0.8, 0.2);
-    box(0.08, 0.025, 1.45, carbon, x - sx * 0.02, belt, 0.05);
+    box(0.03, belt - floorY - 0.02, 1.45, doorMat, x, (belt + floorY) / 2, 0.05);
+    box(0.095, theme.plush ? 0.065 : 0.048, 0.62, seatMat, x - sx * 0.052, 0.68, 0.0);
+    box(0.016, 0.018, 0.13, metalMat, x - sx * 0.026, 0.80, 0.2);
+    box(0.08, 0.024, 1.45, theme.wood !== null ? fasciaMat : consoleMat, x - sx * 0.02, belt, 0.05);
+    box(0.008, 0.007, 1.25, ambientLedMat, x - sx * 0.035, belt - 0.045, 0.05);
+    // Lower door speaker grille ring (premium metallic trim)
+    put(new THREE.CylinderGeometry(0.072, 0.072, 0.014, 18), metalMat, x - sx * 0.018, floorY + 0.20, 0.32, 0, 0, Math.PI / 2);
+    put(new THREE.CylinderGeometry(0.058, 0.058, 0.018, 18), black, x - sx * 0.018, floorY + 0.20, 0.32, 0, 0, Math.PI / 2);
     // A-pillar: screen base corner up to the header
-    strut(v(sx * (W - 0.02), belt + 0.01, zB - 0.02), v(sx * W * 0.72, roof - 0.02, zT), 0.07, 0.05, alcantara);   // the greenhouse narrows a lot toward the roof
-    // seats: cushion, back, side bolsters, headrest, accent stripe
+    strut(v(sx * (W - 0.02), belt + 0.01, zB - 0.02), v(sx * W * 0.72, roof - 0.02, zT), 0.07, 0.05, headlinerMat);
+    // Seats: plush quilted inserts for luxury/classic, deep side bolsters for motorsport/digital
     const sxs = sx * Math.abs(dx);
-    box(0.5, 0.11, 0.5, leather, sxs, 0.42, seatZ + 0.02, -0.08);
-    box(0.5, 0.66, 0.11, leather, sxs, 0.78, seatZ - 0.27, -0.2);
-    for (const b of [1, -1]) box(0.07, 0.5, 0.14, leather, sxs + b * 0.23, 0.74, seatZ - 0.23, -0.2);
-    box(0.09, 0.5, 0.012, accent, sxs, 0.78, seatZ - 0.212, -0.2);
-    box(0.26, 0.14, 0.1, leather, sxs, 1.16, seatZ - 0.37, -0.12);
+    box(0.51, theme.plush ? 0.13 : 0.11, 0.52, seatInsertMat, sxs, 0.42, seatZ + 0.02, -0.08);
+    box(0.50, 0.66, theme.plush ? 0.13 : 0.11, seatInsertMat, sxs, 0.78, seatZ - 0.27, -0.2);
+    if (theme.plush) {
+      // Subtle quilted horizontal stitch ribs on luxury/classic seat backs
+      for (const qy of [0.56, 0.66, 0.76, 0.86, 0.96]) {
+        box(0.38, 0.008, 0.012, seatMat, sxs, qy, seatZ - 0.205, -0.2);
+      }
+    }
+    for (const b of [1, -1]) box(0.075, 0.52, 0.145, seatMat, sxs + b * 0.23, 0.74, seatZ - 0.23, -0.2);
+    if (!theme.plush) box(0.08, 0.5, 0.012, accent, sxs, 0.78, seatZ - 0.212, -0.2);
+    box(theme.plush ? 0.30 : 0.25, 0.15, 0.11, seatMat, sxs, 1.16, seatZ - 0.37, -0.12);
   }
   // header, roof liner sloping down to the rear screen, rear bulkhead with parcel shelf
-  box(W * 1.46, 0.05, 0.12, alcantara, 0, roof - 0.02, zT - 0.04);
-  box(W * 1.46, 0.02, 1.2, alcantara, 0, roof - 0.05, zT - 0.64, -0.06);    // falls toward the rear screen
+  box(W * 1.46, 0.05, 0.12, headlinerMat, 0, roof - 0.02, zT - 0.04);
+  box(W * 1.46, 0.02, 1.2, headlinerMat, 0, roof - 0.05, zT - 0.64, -0.06);
   box(W * 2, 0.75, 0.04, black, 0, floorY + 0.4, -0.95);
-  box(W * 2, 0.02, 0.5, carbon, 0, belt + 0.02, -1.18, -0.08);
+  box(W * 2, 0.02, 0.5, fasciaMat, 0, belt + 0.02, -1.18, -0.08);
   // rear-view mirror on its stalk
   box(0.2, 0.05, 0.015, black, 0, roof - 0.1, zT + 0.04, 0.1);
   strut(v(0, roof - 0.03, zT + 0.06), v(0, roof - 0.08, zT + 0.04), 0.012, 0.012, black);
@@ -529,109 +655,156 @@ export function buildCockpit(d: CockpitDims): Cockpit {
     group.add(m);
   }
 
-  // steering wheel: rim, three spokes, boss, top-centre marker. Column tilted so the rim faces the driver.
+  // steering wheel: wood-grain + slotted alloy for classic, satin brass + dark leather for luxury, racing stripe for motorsport/digital
   const wheelPos = v(dx, 0.82, 0.13);
   const column = new THREE.Group();
   column.position.copy(wheelPos);
-  column.rotation.x = -0.38;                                    // top of the wheel leans back toward the driver
+  column.rotation.x = -0.38;
   group.add(column);
   const sw = new THREE.Group();
   column.add(sw);
-  const R = 0.175;
-  const swGeos: THREE.BufferGeometry[] = [];
-  const rim = new THREE.TorusGeometry(R, 0.017, 10, 40);       // torus lies in the xy plane, facing ±z: the driver looks down +z
-  swGeos.push(rim);
+  const R = theme.style === 'classic' ? 0.185 : 0.175;
+  const swRimMat = std(theme.wheelRim, theme.style === 'classic' ? 0.25 : 0.72, theme.style === 'classic' ? 0.08 : 0.05);
+  const swSpokeMat = std(theme.wheelSpoke, 0.28, theme.style === 'motorsport' ? 0.35 : 0.88);
+  const rim = new THREE.TorusGeometry(R, theme.style === 'classic' ? 0.014 : 0.017, 10, 40);
+  sw.add(new THREE.Mesh(rim, swRimMat));
+  const spokeGeos: THREE.BufferGeometry[] = [];
   for (const a of [Math.PI * 0.5 + Math.PI, Math.PI * 0.5 + Math.PI * 0.62, Math.PI * 0.5 - Math.PI * 0.62 + Math.PI * 2]) {
-    const sp = new THREE.BoxGeometry(R * 0.95, 0.03, 0.012);
+    const sp = new THREE.BoxGeometry(R * 0.95, theme.style === 'classic' ? 0.024 : 0.032, 0.012);
     sp.translate(R * 0.48, 0, 0);
     sp.rotateZ(a);
-    swGeos.push(sp);
+    spokeGeos.push(sp.index ? sp.toNonIndexed() : sp);
   }
-  const boss = new THREE.CylinderGeometry(0.055, 0.06, 0.05, 16); boss.rotateX(Math.PI / 2); swGeos.push(boss);
-  sw.add(new THREE.Mesh(mergeGeometries(swGeos.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => { g.deleteAttribute('uv'); return g; }), false)!, leather));
-  const marker = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.036, 0.022), accent);
-  marker.position.set(0, R, 0);
-  sw.add(marker);
-  const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.3, 10), black);
-  colMesh.rotation.x = Math.PI / 2; colMesh.position.set(0, 0, 0.17);
-  column.add(colMesh);
-
-  // gauge cluster: one canvas texture (tach, speedo) drawn once; needles are meshes; the gear digit redraws on change only
-  const cluster = new THREE.Group();
-  cluster.position.set(dx, dashTop - 0.05, 0.37);
-  cluster.rotation.y = Math.PI;                                 // face the driver (looking down +z)
-  cluster.rotation.x = 0.35;                                    // and tip back toward the driver's eyes
-  group.add(cluster);
-  const cw = 0.36, ch = 0.12;
-  let gearTex: THREE.CanvasTexture | null = null;
-  let gearCtx: CanvasRenderingContext2D | null = null;
-  let dialCtx: CanvasRenderingContext2D | null = null;
-  let dialTex: THREE.CanvasTexture | null = null;
-  const range = { redlineRpm: d.redlineRpm, maxRpm: d.maxRpm, maxMph: d.maxMph };
-  const drawDials = (): void => {
-    if (!dialCtx || !dialTex) return;
-    dialCtx.fillStyle = '#050506'; dialCtx.fillRect(0, 0, 768, 256);
-    drawDial(dialCtx, 170, 128, 118, range.maxRpm, 1000, range.redlineRpm, 'RPM x1000');
-    drawDial(dialCtx, 598, 128, 118, range.maxMph, 40, range.maxMph + 1, 'MPH');
-    dialTex.needsUpdate = true;
-  };
-  if (typeof document !== 'undefined') {
-    const cv = document.createElement('canvas'); cv.width = 768; cv.height = 256;
-    dialCtx = cv.getContext('2d');
-    if (dialCtx) {
-      dialTex = new THREE.CanvasTexture(cv); dialTex.colorSpace = THREE.SRGBColorSpace; dialTex.anisotropy = 4;
-      drawDials();
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(cw, ch), new THREE.MeshStandardMaterial({ map: dialTex, emissiveMap: dialTex, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.35, metalness: 0 }));
-      cluster.add(face);
-      const gc = document.createElement('canvas'); gc.width = 64; gc.height = 64;
-      gearCtx = gc.getContext('2d');
-      gearTex = new THREE.CanvasTexture(gc); gearTex.colorSpace = THREE.SRGBColorSpace;
-      const gear = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.04), new THREE.MeshBasicMaterial({ map: gearTex, toneMapped: false }));
-      gear.position.set(0, 0, 0.002);
-      cluster.add(gear);
+  const boss = new THREE.CylinderGeometry(0.055, 0.06, 0.048, 18); boss.rotateX(Math.PI / 2);
+  sw.add(new THREE.Mesh(mergeGeometries(spokeGeos, false)!, swSpokeMat));
+  sw.add(new THREE.Mesh(boss, theme.style === 'classic' ? metalMat : seatMat));
+  // Emblem ring on the wheel horn boss
+  const hubRing = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.0035, 8, 24), metalMat);
+  hubRing.position.z = -0.025;
+  sw.add(hubRing);
+  // Paddle shifters on digital / luxury / motorsport wheels
+  if (theme.style !== 'classic') {
+    for (const sx of [-1, 1]) {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.072, 0.006), metalMat);
+      pad.position.set(sx * 0.088, 0.01, 0.028);
+      pad.rotation.z = sx * -0.14;
+      sw.add(pad);
     }
   }
-  const needleMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f, toneMapped: false });
-  const mkNeedle = (cx: number): THREE.Group => {
-    const pivot = new THREE.Group(); pivot.position.set(cx, 0, 0.003);
-    const ng = new THREE.BoxGeometry(0.046, 0.0028, 0.001); ng.translate(0.02, 0, 0);
-    pivot.add(new THREE.Mesh(ng, needleMat));
-    const cap = new THREE.Mesh(new THREE.CircleGeometry(0.006, 12), black); cap.position.z = 0.001; pivot.add(cap);
-    cluster.add(pivot);
-    return pivot;
-  };
-  // canvas x 170 / 598 of 768 across cw; the plane is turned to face the driver, so its +x is the car's -x and the canvas reads unmirrored
-  const tach = mkNeedle(-cw / 2 + (170 / 768) * cw);
-  const speedo = mkNeedle(-cw / 2 + (598 / 768) * cw);
-  let lastGear = NaN;
+  // Twin column stalks (turn signal + wipers)
+  for (const sx of [-1, 1]) {
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.11, 8), black);
+    stalk.rotation.z = sx * (Math.PI / 2 - 0.12);
+    stalk.position.set(sx * 0.095, -0.006, 0.065);
+    column.add(stalk);
+  }
+  if (theme.style !== 'classic') {
+    const marker = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.036, 0.022), accent);
+    marker.position.set(0, R, 0);
+    sw.add(marker);
+  }
+  const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.22, 10), black);
+  colMesh.rotation.x = Math.PI / 2; colMesh.position.set(0, -0.022, 0.16);
+  column.add(colMesh);
+
+  // Live 3D Instrument Cluster (1024x320 CanvasTexture styled by theme: analog / luxury / MoTeC / digital!)
+  const cluster = new THREE.Group();
+  cluster.position.set(dx, dashTop - 0.048, 0.372);
+  cluster.rotation.y = Math.PI;
+  cluster.rotation.x = 0.34;
+  group.add(cluster);
+  const [cw, ch] = theme.clusterSize;
+  let clusterCtx: CanvasRenderingContext2D | null = null;
+  let clusterTex: THREE.CanvasTexture | null = null;
+  let infoCtx: CanvasRenderingContext2D | null = null;
+  let infoTex: THREE.CanvasTexture | null = null;
+  const range = { redlineRpm: d.redlineRpm, maxRpm: d.maxRpm, maxMph: d.maxMph };
+  let ambientHex = '#' + (theme.ambientDefault & 0xffffff).toString(16).padStart(6, '0');
+  let lastDrawMs = 0;
+
+  const fallbackSnap = (rpm: number, speedMps: number, gear: number, throttle: number, brake: number): InfotainmentSnapshot => ({
+    tab: 'nav',
+    ambientHex,
+    nav: { routeName: 'Ironport Circuit', routePts: [], playerX: 0, playerZ: 0, playerYaw: 0, rivals: [] },
+    media: {
+      source: 'soundtrack', playing: false, title: 'Plajah Music', artist: 'Chora Collective',
+      subtitle: 'Press [I] for Touchscreen', progress01: 0, durationSec: 0, currentSec: 0,
+      musicVol: 1, engineVol: 0.75, stationName: 'Plajah FM', stationIdx: 0, stationCount: 1,
+      trackIdx: 0, trackCount: 1, radioHostOn: true, accentHex: ambientHex,
+    },
+    car: {
+      carName: d.carId ?? 'Apex GT', rpm, redlineRpm: range.redlineRpm, maxRpm: range.maxRpm,
+      speedMph: Math.abs(speedMps) * 2.23694, maxMph: range.maxMph, gear, throttle, brake,
+      hp: 0, drivetrain: '', isEv: false, headlightsOn: false,
+    },
+  });
+
+  if (typeof document !== 'undefined') {
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 320;
+    clusterCtx = cv.getContext('2d');
+    if (clusterCtx) {
+      clusterTex = new THREE.CanvasTexture(cv); clusterTex.colorSpace = THREE.SRGBColorSpace; clusterTex.anisotropy = 4;
+      drawClusterCanvas(clusterCtx, 1024, 320, theme, fallbackSnap(900, 0, 1, 0, 0));
+      cluster.add(new THREE.Mesh(
+        new THREE.PlaneGeometry(cw, ch),
+        new THREE.MeshStandardMaterial({ map: clusterTex, emissiveMap: clusterTex, emissive: 0xffffff, emissiveIntensity: 0.92, roughness: 0.22, metalness: 0.05 }),
+      ));
+    }
+    // Live 3D Center Infotainment Touchscreen (768x480 CanvasTexture: Nav map · Plajah Music · Media · Car!)
+    const ic = document.createElement('canvas'); ic.width = 768; ic.height = 480;
+    infoCtx = ic.getContext('2d');
+    if (infoCtx) {
+      infoTex = new THREE.CanvasTexture(ic); infoTex.colorSpace = THREE.SRGBColorSpace; infoTex.anisotropy = 4;
+      drawInfotainmentCanvas(infoCtx, 768, 480, theme, fallbackSnap(900, 0, 1, 0, 0));
+      const scrMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(scrW, scrH),
+        new THREE.MeshStandardMaterial({ map: infoTex, emissiveMap: infoTex, emissive: 0xffffff, emissiveIntensity: 0.95, roughness: 0.16, metalness: 0.06 }),
+      );
+      scrMesh.name = 'kit-infotainment-screen';
+      scrMesh.position.set(0, scrY, scrZ - 0.004);
+      scrMesh.rotation.y = Math.PI;
+      scrMesh.rotation.x = 0.24;
+      group.add(scrMesh);
+    }
+  }
+
   const ratio = 14;
   let rpmShown = 0, mphShown = 0;
+  const setAmbientHex = (hex: string): void => {
+    ambientHex = hex;
+    ambientLedMat.color.set(hex);
+    ambientLedMat.emissive.set(hex);
+  };
   return {
     group,
+    theme,
     ratio,
+    setAmbientHex,
     configure(o) {
       const next = { ...range, ...o };
       if (next.maxRpm < next.redlineRpm) next.maxRpm = Math.ceil((next.redlineRpm + 500) / 1000) * 1000;
-      if (next.redlineRpm === range.redlineRpm && next.maxRpm === range.maxRpm && next.maxMph === range.maxMph) return;
       Object.assign(range, next);
-      drawDials();
     },
     steeringWheel: sw,
-    update({ steer, rpm, speedMps, gear }) {
-      // steer > 0 turns left (+x); the driver sees that as counter-clockwise, which is clockwise seen from the nose (-z rotation)
+    update({ steer, rpm, speedMps, gear, throttle = 0, brake = 0, info }) {
       sw.rotation.z = -Math.max(-2.6, Math.min(2.6, steer * ratio));
       rpmShown += (rpm - rpmShown) * 0.35;
       const mph = Math.abs(speedMps) * 2.23694;
       mphShown += (mph - mphShown) * 0.35;
-      tach.rotation.z = needleAngle(rpmShown, range.maxRpm);
-      speedo.rotation.z = needleAngle(mphShown, range.maxMph);
-      if (gear !== lastGear && gearCtx && gearTex) {
-        lastGear = gear;
-        gearCtx.fillStyle = '#050506'; gearCtx.fillRect(0, 0, 64, 64);
-        gearCtx.fillStyle = '#f2f4f7';
-        gearCtx.font = '700 52px Outfit, system-ui, sans-serif'; gearCtx.textAlign = 'center'; gearCtx.textBaseline = 'middle';
-        gearCtx.fillText(gear < 0 ? 'R' : gear === 0 ? 'N' : String(gear), 32, 35);
-        gearTex.needsUpdate = true;
+      const now = performance.now();
+      if (now - lastDrawMs < 75) return; // ~13 Hz live cockpit redraw: silky smooth, negligible CPU/GPU cost!
+      lastDrawMs = now;
+      const snap = info ? {
+        ...info,
+        car: { ...info.car, rpm: rpmShown, speedMph: mphShown, gear, throttle, brake },
+      } : fallbackSnap(rpmShown, mphShown / 2.23694, gear, throttle, brake);
+      if (clusterCtx && clusterTex) {
+        drawClusterCanvas(clusterCtx, 1024, 320, theme, snap);
+        clusterTex.needsUpdate = true;
+      }
+      if (infoCtx && infoTex) {
+        drawInfotainmentCanvas(infoCtx, 768, 480, theme, snap);
+        infoTex.needsUpdate = true;
       }
     },
   };
@@ -660,6 +833,8 @@ export interface KitOptions {
   belt?: number;
   /** per-car overrides of the measured interior (spec.json "kit") */
   cockpit?: Partial<CockpitDims> | false;
+  carId?: string;
+  archetype?: string;
 }
 
 /**
@@ -687,6 +862,8 @@ export function attachCarKit(g: THREE.Group, o: KitOptions): CarKit {
       driverX: 0.4,
       accent: o.accent,
       redlineRpm: 7500, maxRpm: 9000, maxMph: 220,
+      carId: o.carId,
+      archetype: o.archetype,
       ...(o.cockpit ?? {}),
     });
     cockpit.group.visible = false;

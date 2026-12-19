@@ -263,6 +263,8 @@ export async function bootShowroomWebGpu(): Promise<void> {
     const pick = document.querySelector<HTMLElement>(`[data-act="pick-def"][data-id="${qCar}"]`);
     if (pick) pick.click();
     else void show(CAR_BY_ID[qCar], null);
+  } else if (qCar && hasScanCar(qCar)) {
+    void show({ id: qCar, make: '', name: qCar, sheetUrl: '' } as CarDef, null);
   } else {
     void show(cur.def, cur.car);
   }
@@ -318,6 +320,18 @@ export async function bootShowroomWebGpu(): Promise<void> {
     backend: backendLabel,
     passes: post?.activePasses ?? [],
     ssr: useSsr,
+    showById: (id: string) => show(CAR_BY_ID[id] ?? ({ id, make: '', name: id, sheetUrl: '' } as CarDef), null),
+    setSpin: (v: boolean) => { spin = v; btnSpinEl.classList.toggle('on', v); if (!v && model) model.rotation.y = 0; },
+    setCam: (p: [number, number, number], t: [number, number, number]) => {
+      camTween2 = null;
+      spin = false;
+      btnSpinEl.classList.remove('on');
+      if (model) model.rotation.y = 0;
+      camera.position.set(...p);
+      controls.target.set(...t);
+      controls.update();
+    },
+    getStatus: () => status.textContent ?? '',
   };
 
   const focusOrigin = new THREE.Vector3(0, 0.8, 0);

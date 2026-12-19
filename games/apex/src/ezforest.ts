@@ -249,9 +249,9 @@ export class EzTreeField {
             .replace('#include <clipping_planes_fragment>', ditherClip)
             .replace('#include <color_fragment>', `#include <color_fragment>
             // Natural botanical variation per tree (warm sunlit olive vs deep forest emerald) + interior crown depth shading
-            vec3 warmTint = vec3(1.10, 1.04, 0.84);
-            vec3 coolTint = vec3(0.84, 1.02, 0.90);
-            diffuseColor.rgb *= mix(coolTint, warmTint, vTreeRand) * mix(0.74, 1.12, smoothstep(0.18, 0.95, vCrownAO * 0.65 + vTreeH * 0.35));`)
+            vec3 warmTint = vec3(1.06, 1.00, 0.80);
+            vec3 coolTint = vec3(0.80, 0.96, 0.84);
+            diffuseColor.rgb *= mix(coolTint, warmTint, vTreeRand) * mix(0.46, 0.82, smoothstep(0.18, 0.95, vCrownAO * 0.65 + vTreeH * 0.35));`)
             .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             // The vertex normal here is the smoothed crown-out field, not the card's own facing, so a back face must NOT flip it: DOUBLE_SIDED
             // turned every card seen from its back (half of them, and most of them looking up from below) inward, into black slabs.
@@ -268,14 +268,13 @@ export class EzTreeField {
             {
               vec3 lDir = directionalLights[0].direction;
               float backRaw = clamp(dot(normalize(vViewPosition), -lDir), 0.0, 1.0);
-              float back = backRaw * backRaw * backRaw;
+              float back = backRaw * backRaw * backRaw * backRaw;
               float topMask = 0.38 + 0.62 * vTreeH;
-              vec3 sssTint = diffuseColor.rgb * vec3(1.32, 1.24, 0.62);
-              reflectedLight.directDiffuse += sssTint * directionalLights[0].color * (0.08 + 0.56 * back) * topMask * aoCrown;
-              // diffuse transmission through the leaf: the side facing away from the sun (the crown's underside seen from the road) glows
-              // yellow-green with light passed through, plus a small daylight floor, so no leaf goes near-black
+              vec3 sssTint = diffuseColor.rgb * vec3(1.08, 1.12, 0.50);
+              reflectedLight.directDiffuse += sssTint * directionalLights[0].color * (0.09 * back) * topMask * aoCrown;
+              // Restrained underside transmission so shadows stay rich natural green without glowing under clear daylight sun
               float transK = clamp(dot(-normal, lDir), 0.0, 1.0);
-              reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.95, 1.12, 0.52) * directionalLights[0].color * (0.03 + 0.12 * transK);
+              reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.86, 1.00, 0.46) * directionalLights[0].color * (0.015 * transK);
             }
             #endif`);
         } else {
@@ -287,7 +286,7 @@ export class EzTreeField {
             diffuseColor.rgb *= mix(0.56, 1.0, smoothstep(0.0, 0.14, vTreeH));`);
         }
       };
-      m.customProgramCacheKey = () => 'ezsway-' + key + '-v6';
+      m.customProgramCacheKey = () => 'ezsway-' + key + '-v7';
     };
     const tslCtx = getRegionTslContext();
     if (tslCtx) {
@@ -351,7 +350,7 @@ export class EzTreeField {
               normalMap: botPbr.normalMap as unknown as THREE.Texture,
               roughnessMap: botPbr.roughnessMap as unknown as THREE.Texture,
               colorHex: LEAF_GREEN[v.leafType] ?? 0xd2e0bc,
-              roughness: 0.58,
+              roughness: 0.84,
               alphaTest: 0.35,
               hasVertexAo: !!v.hasVertexAo,
               uTime: this.tslU.uTime,
@@ -370,9 +369,9 @@ export class EzTreeField {
               roughnessMap: leafPbr.roughnessMap,
               alphaTest: 0.38,
               side: THREE.DoubleSide,
-              roughness: 0.58,
+              roughness: 0.84,
               metalness: 0,
-              color: new THREE.Color(LEAF_GREEN[v.leafType] ?? 0x426234).multiplyScalar(1.45),
+              color: new THREE.Color(LEAF_GREEN[v.leafType] ?? 0x426234).multiplyScalar(0.82),
             });
             sway(wlm, 'leaf');
             lm = wlm;
