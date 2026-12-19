@@ -528,6 +528,8 @@ const GLSL_GLASS_FRAG = /* glsl */ `
     vec3 wn = normalize(vPjWorldNrm);
     vec3 viewDirW = normalize(cameraPosition - wp);
     float wallMask = clamp(1.0 - abs(wn.y), 0.0, 1.0);
+    // Only apply horizontal office-floor bands & window-room patchwork on near-vertical curtain walls (keeps curved vaults/domes silky!)
+    float verticalWall = smoothstep(0.45, 0.85, wallMask);
 
     // 1. World-space architectural glazing bays (2.3 m x 3.7 m) + per-building personality hash
     float floorH = 3.7;
@@ -552,13 +554,15 @@ const GLSL_GLASS_FRAG = /* glsl */ `
     float isFlr = 1.0 - smoothstep(0.05, 0.18, parY);
     float blindCut = 0.38 + h3 * 0.44;
     float hasBlind = smoothstep(0.62, 0.70, h2) * smoothstep(blindCut, blindCut + 0.06, localY);
-    float slabBand = smoothstep(0.0, 0.08, localY) * (1.0 - smoothstep(0.91, 1.0, localY));
+    float slabBand = mix(1.0, smoothstep(0.0, 0.08, localY) * (1.0 - smoothstep(0.91, 1.0, localY)), verticalWall);
 
-    vec3 darkOffice = mix(vec3(0.08, 0.11, 0.16), vec3(0.19, 0.16, 0.13), pow(h, 2.0));
-    vec3 roomCol = mix(darkOffice, darkOffice * 0.50, isFlr) + vec3(0.16, 0.19, 0.23) * isCeil * 0.42;
-    roomCol = mix(roomCol, vec3(0.54, 0.52, 0.48), hasBlind * 0.48);
+    vec3 darkOffice = mix(vec3(0.11, 0.15, 0.21), vec3(0.19, 0.18, 0.16), h);
+    vec3 roomCol = mix(darkOffice, darkOffice * 0.72, isFlr) + vec3(0.14, 0.17, 0.22) * isCeil * 0.24;
+    roomCol = mix(roomCol, vec3(0.46, 0.46, 0.44), hasBlind * 0.24);
 
-    diffuseColor.rgb = mix(diffuseColor.rgb * 0.64, diffuseColor.rgb * 0.78 + roomCol * 0.36, slabBand);
+    // Subtle soft curved glass sheen on domes/vaults instead of blocky floor-grid patches
+    float softVaultGrad = 0.88 + 0.12 * sin(wp.x * 0.45 + wp.z * 0.35);
+    diffuseColor.rgb = mix(diffuseColor.rgb * softVaultGrad, mix(diffuseColor.rgb * 0.76, diffuseColor.rgb * 0.86 + roomCol * 0.18, slabBand), verticalWall);
 
     // 3. Per-pane architectural glass micro-waviness + color-calibrated dielectric Fresnel sky shimmer
     float ndv = clamp(1.0 - abs(dot(wn, viewDirW)), 0.0, 1.0);

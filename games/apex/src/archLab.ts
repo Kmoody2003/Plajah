@@ -189,8 +189,8 @@ function fitCamera(bounds: { min: [number, number, number]; max: [number, number
   const hMin = xray ? Math.min(0, bounds.min[1]) : 0;
   const sy = Math.max(8, hMax - hMin);
   const radius = Math.max(sx, sz, sy) * 0.62;
-  const dist = Math.max(24, radius * 2.35);
-  const yMid = (hMax + hMin) * 0.45;
+  const dist = Math.max(28, radius * 2.95);
+  const yMid = (hMax + hMin) * 0.46;
   camera.position.set(dist * 0.72, yMid + dist * 0.28, dist * 0.78);
   camera.near = Math.max(0.2, dist * 0.005);
   camera.far = Math.max(2000, dist * 16);
