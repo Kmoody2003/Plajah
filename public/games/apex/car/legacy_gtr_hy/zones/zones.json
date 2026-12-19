@@ -1,0 +1,76 @@
+{
+ "smooth": {
+  "lod0": {
+   "free": 0.543,
+   "dispMmP50": 0.49,
+   "dispMmP95": 3.02
+  },
+  "lod1": {
+   "free": 0.429,
+   "dispMmP50": 1.37,
+   "dispMmP95": 6.09
+  },
+  "lod2": {
+   "free": 0.297,
+   "dispMmP50": 3.07,
+   "dispMmP95": 11.08
+  }
+ },
+ "lod0": {
+  "faces": 173195,
+  "zones": {
+   "glass": 6676,
+   "tail": 577,
+   "head": 2827,
+   "chrome": 506,
+   "paint": 105314,
+   "trim": 57295
+  },
+  "prims": {
+   "glass": 6676,
+   "tail": 577,
+   "head": 2827,
+   "chrome": 506,
+   "paint": 105314,
+   "trim": 57295
+  }
+ },
+ "lod1": {
+  "faces": 49097,
+  "zones": {
+   "glass": 1658,
+   "tail": 144,
+   "head": 1000,
+   "chrome": 132,
+   "paint": 29146,
+   "trim": 17017
+  },
+  "prims": {
+   "glass": 1658,
+   "tail": 144,
+   "head": 1000,
+   "chrome": 132,
+   "paint": 29146,
+   "trim": 17017
+  }
+ },
+ "lod2": {
+  "faces": 15293,
+  "zones": {
+   "glass": 336,
+   "tail": 5,
+   "head": 400,
+   "chrome": 10,
+   "paint": 8571,
+   "trim": 5971
+  },
+  "prims": {
+   "glass": 336,
+   "tail": 5,
+   "head": 400,
+   "chrome": 10,
+   "paint": 8571,
+   "trim": 5971
+  }
+ }
+}

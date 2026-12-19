@@ -1,0 +1,108 @@
+{
+ "smooth": {
+  "lod0": {
+   "free": 0.5,
+   "dispMmP50": 0.62,
+   "dispMmP95": 3.4
+  },
+  "lod1": {
+   "free": 0.442,
+   "dispMmP50": 1.43,
+   "dispMmP95": 7.48
+  },
+  "lod2": {
+   "free": 0.344,
+   "dispMmP50": 2.01,
+   "dispMmP95": 11.26
+  }
+ },
+ "lod0": {
+  "faces": 176536,
+  "zones": {
+   "glass": 18681,
+   "tail": 1672,
+   "head": 1990,
+   "chrome": 1004,
+   "paint": 84623,
+   "trim": 68566
+  },
+  "prims": {
+   "glass": 14054,
+   "tail": 1304,
+   "head": 1990,
+   "chrome": 1004,
+   "paint": 57594,
+   "trim": 66038,
+   "doorL_glass": 2285,
+   "doorL_paint": 6232,
+   "doorL_trim": 440,
+   "doorR_glass": 2342,
+   "doorR_paint": 7099,
+   "doorR_trim": 929,
+   "hood_paint": 7770,
+   "hood_trim": 1120,
+   "trunk_tail": 368,
+   "trunk_paint": 5928,
+   "trunk_trim": 39
+  }
+ },
+ "lod1": {
+  "faces": 53620,
+  "zones": {
+   "glass": 5921,
+   "tail": 601,
+   "head": 709,
+   "chrome": 306,
+   "paint": 25225,
+   "trim": 20858
+  },
+  "prims": {
+   "glass": 4483,
+   "tail": 447,
+   "head": 709,
+   "chrome": 306,
+   "paint": 17953,
+   "trim": 19938,
+   "doorL_glass": 722,
+   "doorL_paint": 1496,
+   "doorL_trim": 182,
+   "doorR_glass": 716,
+   "doorR_paint": 1808,
+   "doorR_trim": 375,
+   "hood_paint": 2079,
+   "hood_trim": 346,
+   "trunk_tail": 154,
+   "trunk_paint": 1889,
+   "trunk_trim": 17
+  }
+ },
+ "lod2": {
+  "faces": 18450,
+  "zones": {
+   "glass": 2072,
+   "tail": 257,
+   "head": 266,
+   "chrome": 14,
+   "paint": 8306,
+   "trim": 7535
+  },
+  "prims": {
+   "glass": 1585,
+   "tail": 186,
+   "head": 266,
+   "chrome": 14,
+   "paint": 6141,
+   "trim": 7261,
+   "doorL_glass": 243,
+   "doorL_paint": 453,
+   "doorL_trim": 83,
+   "doorR_glass": 244,
+   "doorR_paint": 544,
+   "doorR_trim": 102,
+   "hood_paint": 613,
+   "hood_trim": 89,
+   "trunk_tail": 71,
+   "trunk_paint": 555
+  }
+ }
+}

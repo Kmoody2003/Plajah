@@ -1,0 +1,72 @@
+{
+ "smooth": {
+  "lod0": {
+   "free": 0.455,
+   "dispMmP50": 0.66,
+   "dispMmP95": 3.17
+  },
+  "lod1": {
+   "free": 0.363,
+   "dispMmP50": 1.62,
+   "dispMmP95": 7.63
+  },
+  "lod2": {
+   "free": 0.234,
+   "dispMmP50": 3.73,
+   "dispMmP95": 12.0
+  }
+ },
+ "lod0": {
+  "faces": 168782,
+  "zones": {
+   "glass": 14261,
+   "tail": 512,
+   "head": 1197,
+   "chrome": 0,
+   "paint": 81255,
+   "trim": 71557
+  },
+  "prims": {
+   "glass": 14261,
+   "tail": 512,
+   "head": 1197,
+   "paint": 81255,
+   "trim": 71557
+  }
+ },
+ "lod1": {
+  "faces": 48192,
+  "zones": {
+   "glass": 3993,
+   "tail": 91,
+   "head": 363,
+   "chrome": 0,
+   "paint": 22689,
+   "trim": 21056
+  },
+  "prims": {
+   "glass": 3993,
+   "tail": 91,
+   "head": 363,
+   "paint": 22689,
+   "trim": 21056
+  }
+ },
+ "lod2": {
+  "faces": 15602,
+  "zones": {
+   "glass": 1121,
+   "tail": 0,
+   "head": 117,
+   "chrome": 0,
+   "paint": 6983,
+   "trim": 7381
+  },
+  "prims": {
+   "glass": 1121,
+   "head": 117,
+   "paint": 6983,
+   "trim": 7381
+  }
+ }
+}
