@@ -1,3 +1,4 @@
+import {preset,renderAir} from '../motion/broadcast';
 // telaMotionTemplate — the pure renderer behind Tela's MOTION_TEMPLATE object.
 //
 // "Both": the designers stay CODE (Ambo slide templates + scripture looks) and a
@@ -51,6 +52,7 @@ export { SLIDE_TEMPLATES, SLIDE_THEMES, SCRIPTURE_LAYOUTS, SCRIPTURE_TRANSITIONS
 
 /** The editable fields for a spec (slide: the template's schema; scripture: verse text). */
 export function motionTemplateFields(spec: TelaMotionTemplateSpec): FieldDef[] {
+  if(preset(spec))return [{key:'title',label:'Title',default:'AFTERLIGHT'},{key:'subtitle',label:'Subtitle',default:'A PLAJAH ORIGINAL'}];
   if (spec.kind === 'scripture') return [
     { key: 'text', label: 'Verse', default: SAMPLE_SCRIPTURE.text, multiline: true },
     { key: 'reference', label: 'Reference', default: SAMPLE_SCRIPTURE.reference },
@@ -157,6 +159,7 @@ export function drawMotionBackdrop(ctx: CanvasRenderingContext2D, w: number, h: 
 
 /** True when the look composites over whatever is behind it. */
 export function motionTemplateIsTransparent(spec: TelaMotionTemplateSpec): boolean {
+  if(preset(spec))return true;
   if (spec.kind === 'scripture') return scriptureLayoutById(spec.layoutId).background === 'transparent';
   return spec.fields?.__ground === 'translucent';
 }
@@ -178,7 +181,8 @@ export function renderMotionTemplateAt(ctx: CanvasRenderingContext2D, spec: Tela
     const transparent = motionTemplateIsTransparent(spec);
     if (opts.backdrop && transparent) drawMotionBackdrop(ctx, w, h);
     if (fr.phase === 'post' || (fr.phase === 'pre' && !opts.backdrop)) { ctx.restore(); return fr; }
-    if (spec.kind === 'scripture') {
+    if(preset(spec))renderAir(ctx,spec,w,h,fr.local,fr.enterP,fr.exitP);
+    else if (spec.kind === 'scripture') {
       const f = spec.fields || {};
       renderScripture(ctx, spec.layoutId, {
         w, h, t: fr.local, mt: fr.local,
@@ -221,6 +225,7 @@ const fontReady = new Map<string, Promise<void>>();
 const SCRIPTURE_FACES = ['400 32px "Noto Serif"', 'italic 400 32px "Noto Serif"', '600 32px "Inter"', '600 32px "Outfit"', '500 32px "Space Grotesk"', '500 32px "JetBrains Mono"'];
 /** Load the faces a spec draws with; resolves once canvas text will measure correctly. */
 export function ensureMotionTemplateFonts(spec: TelaMotionTemplateSpec): Promise<void> {
+  if(preset(spec))return Promise.resolve();
   if (typeof document === 'undefined') return Promise.resolve();
   const key = spec.kind === 'scripture' ? 'scripture' : `${spec.templateId}|${spec.theme}|${spec.overrides ? JSON.stringify(spec.overrides) : ''}`;
   let p = fontReady.get(key);
@@ -275,6 +280,7 @@ export const motionPrefersReduced = prefersReducedMotion;
 
 /** Default copy for a slide template (for inspectors). */
 export function motionTemplateDefaults(spec: TelaMotionTemplateSpec): Record<string, string> {
+  if(preset(spec))return {title:'AFTERLIGHT',subtitle:'A PLAJAH ORIGINAL'};
   if (spec.kind === 'scripture') return { text: SAMPLE_SCRIPTURE.text, reference: SAMPLE_SCRIPTURE.reference, translation: SAMPLE_SCRIPTURE.translation, copyright: '' };
   const t = templateById(spec.templateId || '');
   return t ? defaultFields(t) : {};

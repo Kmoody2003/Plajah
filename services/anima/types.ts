@@ -1,3 +1,4 @@
+import type {TelaMotionTemplateSpec as AirSpec} from '../../types';
 /**
  * services/anima/types.ts
  *
@@ -189,6 +190,7 @@ export type AnimaRigId =
   | 'sailor_swagger';
 
 export interface AnimaLayer {
+  airSpec?: AirSpec;
   id: string;
   name: string;
   type: 'vector' | 'cel' | 'bone' | 'group' | 'camera' | 'audio' | 'stop_motion' | 'character' | 'plate' | 'effect';

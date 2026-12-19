@@ -1,3 +1,4 @@
+import {AirPicker} from '../motion/AirPicker';
 /**
  * TelaMotionTemplate — React surfaces for MOTION_TEMPLATE vector objects: an Ambo
  * slide template or scripture look placed on a Tela artboard, drawn LIVE from the
@@ -203,11 +204,12 @@ export const TelaMotionTemplateInspector: React.FC<{ object: TelaVectorObject; o
       </div>
 
       <div className="flex items-center gap-1.5" style={{ marginBottom: 8 }}>
-        <button onClick={() => { if (spec.kind !== 'slide') commit({ ...defaultMotionSpec('slide', 'welcome'), timing: spec.timing }); }} style={chip(spec.kind === 'slide')}>Slide</button>
+        <AirPicker value={spec.templateId?.startsWith('air-')?spec:undefined} useSpec={s=>commit(s)}/>
+        <button onClick={() => { if (spec.kind !== 'slide'||spec.templateId?.startsWith('air-')) commit({ ...defaultMotionSpec('slide', 'welcome'), timing: spec.timing }); }} style={chip(spec.kind === 'slide')}>Slide</button>
         <button onClick={() => { if (spec.kind !== 'scripture') commit({ ...defaultMotionSpec('scripture', 'sanctuary'), timing: spec.timing }); }} style={chip(spec.kind === 'scripture')}>Scripture</button>
       </div>
 
-      {spec.kind === 'slide' ? (
+      {spec.templateId?.startsWith('air-') ? <div>{spec.name}</div> : spec.kind === 'slide' ? (
         <div className="flex items-end gap-1.5" style={{ marginBottom: 8 }}>
           <div style={{ flex: 1, minWidth: 0 }}><div style={lbl}>Template</div>
             <select aria-label="Template" value={spec.templateId || ''} onChange={e => set({ templateId: e.target.value, name: undefined })} style={{ ...field, width: '100%' }}>

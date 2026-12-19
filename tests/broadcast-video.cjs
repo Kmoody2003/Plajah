@@ -1,0 +1,7 @@
+const {chromium}=require('playwright'); (async()=>{const bundle=await require('esbuild').build({stdin:{contents:`import {library,broadcastSpec,renderAir} from './services/motion/broadcast';window.run=async()=>{
+const canvas=document.createElement('canvas');canvas.width=960;canvas.height=540;
+const c=canvas.getContext('2d'),src=canvas.cloneNode(),v=document.createElement('video'),a=src.getContext('2d');
+v.srcObject=src.captureStream(30);v.muted=true;setInterval(()=>{a.fillStyle='#204060';a.fillRect(0,0,960,540)},33);await v.play();
+let times=[],prev=0;
+for(let i=0;i<50;i++){await new Promise(requestAnimationFrame);const start=performance.now();c.drawImage(v,0,0);renderAir(c,broadcastSpec(library[i<20?i*20:0].id,{quality:'Speed'}),960,540,1+i/30,1,0);if(i<20){let d=c.getImageData(0,0,960,540).data;if(d[0]>60||!d.some((x,j)=>j%4===0&&x>200))throw Error('composite '+i);}if(i>=20)times.push(start-prev);prev=start}
+return [library.length,new Set(library.map(x=>x.id)).size,times.sort((a,b)=>a-b)[15],times[28]]}`,resolveDir:process.cwd()},bundle:true,write:false,platform:'browser'});const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});try{const page=await browser.newPage();page.on('console',m=>console.log(m.text().slice(0,150)));await page.addScriptTag({content:bundle.outputFiles[0].text});console.log(await page.evaluate(()=>window.run()))}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1})

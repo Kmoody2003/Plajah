@@ -1,3 +1,4 @@
+import {renderAir} from '../motion/broadcast';
 /**
  * services/anima/render.ts — draws one frame of an Anima project to a 2D canvas.
  *
@@ -455,7 +456,10 @@ export function renderAnimaFrame(ctx: CanvasRenderingContext2D, project: AnimaPr
     ctx.setTransform(...mul(base, layerMatrix(layer, st)));
     ctx.globalAlpha = st.opacity;
 
-    if (layer.type === 'character' && layer.rigId) {
+    if(layer.airSpec){
+      const age=frame/project.fps;
+      renderAir(ctx,layer.airSpec,W,H,age,Math.min(1,age/(layer.airSpec.timing?.enterSec||1.1)),Math.max(0,Math.min(1,1-(project.durationFrames-1-frame)/project.fps/.7)));
+    } else if (layer.type === 'character' && layer.rigId) {
       const rig = layer.rigId === 'rello' || layer.rigId === 'chora' ? PLAJAH_MASCOTS[layer.rigId] : CLASSIC_CHARACTERS[layer.rigId]?.rig;
       const k = layer.rigId === 'rello' || layer.rigId === 'chora' ? 1.3 : 1.1;
       rig?.drawRoutine(ctx, t * (RIG_TIME_SCALE[layer.rigId] ?? 0.8), frame, k);

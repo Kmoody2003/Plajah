@@ -1,3 +1,5 @@
+import {AirPicker} from '../../motion/AirPicker';
+import {makeLayer as airLayer} from '../../../services/anima/templates';
 /**
  * components/Fabula/anima/AnimaStudio.tsx — Anima, Fabula's motion studio.
  *
@@ -490,6 +492,10 @@ export const AnimaStudio: React.FC<{ onBackToEdit?: () => void; fabula?: AnimaFa
         </main>
 
         <aside className="min-h-0" style={{ background: panelBg, borderLeft: '1px solid rgba(255,255,255,0.08)' }}>
+          <AirPicker useSpec={airSpec=>{
+            const layer=airLayer('effect',airSpec.name || '3D title',{airSpec});
+            dispatch({type:'addLayer',layer});setSelectedLayerId(layer.id);
+          }}/>
           <AnimaInspector
             project={project}
             fabulaMedia={fabula?.media}

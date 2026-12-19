@@ -1,3 +1,4 @@
+import {AirPicker} from '../motion/AirPicker';
 import { clipsToCues, cuesToClipFields, sendTo, subscribeHandoffs } from "../../services/crossover/handoff";
 import { readCaptions } from "../../services/crossover/captions";
 import { openShowStudio } from "../../services/slideshow/showStudioBus";
@@ -4825,7 +4826,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   // `mGraphic` — the same spec a Tela MOTION_TEMPLATE object holds. Monitor + export
   // draw it with renderMotionClipFrame; the clip duration drives entrance/exit.
   const addMotionTemplateClip = (item) => {
-    const spec = motionSpecFromItem(item); if (!spec) return;
+    const spec = item.airSpec || motionSpecFromItem(item); if (!spec) return;
     const sid = titleTrackId(playhead);
     const d = motionTemplateDurations(spec);
     const dur = Math.max(2, Math.round((d.enter + 4 + d.exit) * 10) / 10);
@@ -6187,7 +6188,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     const binHue = (b) => b === "all" ? "var(--org)" : BIN_HUES[[...b].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % BIN_HUES.length];
     return (
 <aside className="pool glass-dark" style={{ width: poolW, minWidth: poolW }}>
-                    <div className="paneltitle"><MonitorPlay size={12} /> MEDIA POOL
+                    <div className="paneltitle"><MonitorPlay size={12} /> MEDIA POOL <AirPicker useSpec={airSpec=>addMotionTemplateClip({airSpec})}/>
                       <button className="minibtn" style={{ marginLeft: "auto", fontSize: 8, color: fxLibOpen ? "#FF8C00" : undefined }} title="Effects Library — filters, generators, Lottie"
                         onClick={() => { const nv = !fxLibOpen; setFxLibOpen(nv); try { localStorage.setItem("fabula:fxlib", nv ? "1" : "0"); } catch { /* */ } }}>⚡FX</button>
                       <button className="minibtn" style={{ fontSize: 8, color: ulOpen ? "#D0BCFF" : undefined }} title="Universal Library — presets, effects, templates and your assets"

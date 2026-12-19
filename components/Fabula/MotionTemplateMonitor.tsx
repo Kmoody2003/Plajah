@@ -1,3 +1,4 @@
+import {AirPicker} from '../motion/AirPicker';
 // MotionTemplateMonitor — an Ambo slide template / scripture look placed on Fabula's
 // timeline as a title clip carrying `mGraphic` (a TelaMotionTemplateSpec). The
 // monitor and the offline export both call renderMotionTemplateAt with the clip's
@@ -40,7 +41,7 @@ export const MotionTemplateClipFields: React.FC<{ spec: TelaMotionTemplateSpec; 
   const dflt = motionTemplateDefaults(spec);
   return (
     <>
-      <div className="lbl">MOTION TEMPLATE · {motionTemplateName(spec)}</div>
+      <AirPicker value={spec} useSpec={onChange}/><div className="lbl">MOTION TEMPLATE · {motionTemplateName(spec)}</div>
       {defs.map((f) => (
         <div key={f.key} style={{ marginTop: 5 }}>
           <div className="dim small">{f.label}</div>
