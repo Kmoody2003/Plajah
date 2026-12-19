@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { bulkWarehouse, containerBlock, controlTower, customsBuilding, distillationTower, flareStack, hortonSphere, locomotive, logisticsCentre, manufacturingHall, pipeRack, quayCrane, railTrack, relayHut, signalGantry, storageTank, wagon, type WagonKind } from './library/industrial';
 import { mat, PAL, seeded } from './library/kit';
 import { piece } from './library/modelled';
+import { concreteStructMat } from './industrialCircuit';
 
 /**
  * The districts round the new Ironworks Industrial Circuit (Kenne's North Harbor Circuit II), dressed from the library pieces in src/library/industrial.ts by
@@ -29,7 +30,7 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
   /** every placed lot as a turned rectangle (centre, half sizes with the yard round it, turn) */
   const placed: { x: number; z: number; hw: number; hd: number; c: number; s: number }[] = [];
   const solids: DistrictSolid[] = [];
-  const padMat = mat(PAL.darkConcrete, 0.92);
+  const padMat = concreteStructMat(false);
   /** a piece's own footprint, unturned (its box at the origin) */
   const footprint = (obj: THREE.Object3D): THREE.Box3 => { obj.rotation.set(0, 0, 0); obj.position.set(0, 0, 0); obj.updateMatrixWorld(true); return new THREE.Box3().setFromObject(obj); };
   /** the lot's corners and edge points in world space, every ~6 m over the rectangle grown by `m` (the yard round the building) */

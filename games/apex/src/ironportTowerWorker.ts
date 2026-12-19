@@ -1,0 +1,37 @@
+// games/apex/src/ironportTowerWorker.ts
+//
+// Dedicated off-main-thread Web Worker for building Ironport's 650 unique Plajah buildings
+// without stealing a single millisecond from Apex's boot, terrain, shaders, or 60 FPS frame loop.
+// Transfers pre-merged indexed Float32/Uint32 ArrayBuffers back to the main thread with zero copy.
+
+import { buildIronportTowerWave, type TowerLodProfile } from './ironportTowerMeshBuilder';
+import type { GpuTier } from '../../../playkit/parts/types';
+import type { PersistentTowerEntry } from './ironportTowerRuntime';
+
+export interface TowerWorkerRequest {
+  id: number;
+  entries: PersistentTowerEntry[];
+  groundYs: number[];
+  partTier: GpuTier;
+  lodProfile: TowerLodProfile;
+  cellSize: number;
+  suffix: string;
+}
+
+self.onmessage = (ev: MessageEvent<TowerWorkerRequest>) => {
+  const req = ev.data;
+  try {
+    const result = buildIronportTowerWave(req);
+    const transfers: Transferable[] = [];
+    for (const c of result.chunks) {
+      transfers.push(c.positions.buffer, c.normals.buffer, c.uvs.buffer, c.indices.buffer);
+    }
+    (self as unknown as Worker).postMessage({ id: req.id, ok: true, result }, transfers);
+  } catch (err) {
+    (self as unknown as Worker).postMessage({
+      id: req.id,
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+};

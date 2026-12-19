@@ -1,0 +1,2336 @@
+{
+  "version": 1,
+  "persistent": true,
+  "stats": {
+    "totalBuildings": 80,
+    "unplaced": 0,
+    "bySector": {
+      "opera_marina": 21,
+      "amphitheatre_beach": 17,
+      "museum_gardens": 27,
+      "parklands": 15
+    }
+  },
+  "buildings": [
+    {
+      "id": "CUL-001",
+      "slug": "cul-001-grand-riverfront-lyric-opera",
+      "sector": "opera_marina",
+      "name": "Grand Riverfront Lyric Opera",
+      "archetype": "opera_glass_vault",
+      "x": 6433.34,
+      "z": -2272.7,
+      "rotY": -2.3722,
+      "w": 38,
+      "d": 28,
+      "h": 17,
+      "circuitDist": 471,
+      "recipe": {
+        "family": "cultural",
+        "seed": 798359,
+        "params": {
+          "archetype": "opera_glass_vault",
+          "wall": "limestone",
+          "trim": "bronze",
+          "glass": "glass_cerulean",
+          "roof": "titanium",
+          "w": 38,
+          "d": 28,
+          "h": 17,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-002",
+      "slug": "cul-002-ironport-philharmonic-glass-hall",
+      "sector": "opera_marina",
+      "name": "Ironport Philharmonic Glass Hall",
+      "archetype": "opera_glass_vault",
+      "x": 6121.36,
+      "z": -1973.52,
+      "rotY": -2.3417,
+      "w": 46,
+      "d": 34,
+      "h": 20,
+      "circuitDist": 83.9,
+      "recipe": {
+        "family": "cultural",
+        "seed": 663574,
+        "params": {
+          "archetype": "opera_glass_vault",
+          "wall": "travertine",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 46,
+          "d": 34,
+          "h": 20,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-003",
+      "slug": "cul-003-harbor-ballet-chamber-palace",
+      "sector": "opera_marina",
+      "name": "Harbor Ballet & Chamber Palace",
+      "archetype": "opera_glass_vault",
+      "x": 6354.24,
+      "z": -2148.04,
+      "rotY": -2.377,
+      "w": 54,
+      "d": 28,
+      "h": 23,
+      "circuitDist": 323.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 837848,
+        "params": {
+          "archetype": "opera_glass_vault",
+          "wall": "marble",
+          "trim": "copper_patina",
+          "glass": "glass_warm",
+          "roof": "marble",
+          "w": 54,
+          "d": 28,
+          "h": 23,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-004",
+      "slug": "cul-004-great-lakes-choral-pavilion",
+      "sector": "opera_marina",
+      "name": "Great Lakes Choral Pavilion",
+      "archetype": "opera_glass_vault",
+      "x": 6560.17,
+      "z": -2347.5,
+      "rotY": -2.3879,
+      "w": 38,
+      "d": 34,
+      "h": 17,
+      "circuitDist": 605,
+      "recipe": {
+        "family": "cultural",
+        "seed": 294186,
+        "params": {
+          "archetype": "opera_glass_vault",
+          "wall": "limestone",
+          "trim": "bronze",
+          "glass": "glass_cerulean",
+          "roof": "titanium",
+          "w": 38,
+          "d": 34,
+          "h": 17,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-005",
+      "slug": "cul-005-waterside-symphony-conservatory",
+      "sector": "amphitheatre_beach",
+      "name": "Waterside Symphony Conservatory",
+      "archetype": "opera_glass_vault",
+      "x": 5287.61,
+      "z": -442.17,
+      "rotY": -2.1134,
+      "w": 46,
+      "d": 28,
+      "h": 20,
+      "circuitDist": 63.7,
+      "recipe": {
+        "family": "cultural",
+        "seed": 268519,
+        "params": {
+          "archetype": "opera_glass_vault",
+          "wall": "travertine",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 46,
+          "d": 28,
+          "h": 20,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-006",
+      "slug": "cul-006-belle-isle-recital-hall",
+      "sector": "amphitheatre_beach",
+      "name": "Belle Isle Recital Hall",
+      "archetype": "opera_glass_vault",
+      "x": 5234.34,
+      "z": -285.4,
+      "rotY": -1.7015,
+      "w": 54,
+      "d": 34,
+      "h": 23,
+      "circuitDist": 54.6,
+      "recipe": {
+        "family": "cultural",
+        "seed": 226315,
+        "params": {
+          "archetype": "opera_glass_vault",
+          "wall": "marble",
+          "trim": "copper_patina",
+          "glass": "glass_warm",
+          "roof": "marble",
+          "w": 54,
+          "d": 34,
+          "h": 23,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-007",
+      "slug": "cul-007-riverwalk-museum-of-glass-art",
+      "sector": "museum_gardens",
+      "name": "Riverwalk Museum of Glass Art",
+      "archetype": "sculpted_glass_museum",
+      "x": 5937.12,
+      "z": -1465.38,
+      "rotY": -1.885,
+      "w": 28,
+      "d": 20,
+      "h": 13,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 446596,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "limestone",
+          "trim": "champagne_metal",
+          "glass": "glass_cerulean",
+          "roof": "titanium",
+          "w": 28,
+          "d": 20,
+          "h": 13,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-008",
+      "slug": "cul-008-contemporary-light-pavilion",
+      "sector": "museum_gardens",
+      "name": "Contemporary Light Pavilion",
+      "archetype": "sculpted_glass_museum",
+      "x": 5996.74,
+      "z": -1659.8,
+      "rotY": -1.9379,
+      "w": 34,
+      "d": 24,
+      "h": 15.5,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 38709,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "marble",
+          "trim": "bronze",
+          "glass": "glass_silver",
+          "roof": "titanium",
+          "w": 34,
+          "d": 24,
+          "h": 15.5,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-009",
+      "slug": "cul-009-modern-kinetic-sculpture-hall",
+      "sector": "museum_gardens",
+      "name": "Modern Kinetic Sculpture Hall",
+      "archetype": "sculpted_glass_museum",
+      "x": 5761.21,
+      "z": -1048.8,
+      "rotY": -2.0456,
+      "w": 40,
+      "d": 28,
+      "h": 18,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 643001,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "travertine",
+          "trim": "aged_granite",
+          "glass": "glass_emerald",
+          "roof": "titanium",
+          "w": 40,
+          "d": 28,
+          "h": 18,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-010",
+      "slug": "cul-010-lakefront-digital-arts-institute",
+      "sector": "museum_gardens",
+      "name": "Lakefront Digital Arts Institute",
+      "archetype": "sculpted_glass_museum",
+      "x": 5967.34,
+      "z": -1567.03,
+      "rotY": -1.8696,
+      "w": 46,
+      "d": 20,
+      "h": 20.5,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 411989,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "limestone",
+          "trim": "champagne_metal",
+          "glass": "glass_blue",
+          "roof": "titanium",
+          "w": 46,
+          "d": 20,
+          "h": 20.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-011",
+      "slug": "cul-011-aurora-design-architecture-center",
+      "sector": "museum_gardens",
+      "name": "Aurora Design & Architecture Center",
+      "archetype": "sculpted_glass_museum",
+      "x": 5980.86,
+      "z": -1451.16,
+      "rotY": -1.885,
+      "w": 28,
+      "d": 24,
+      "h": 13,
+      "circuitDist": 110,
+      "recipe": {
+        "family": "cultural",
+        "seed": 971994,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "marble",
+          "trim": "bronze",
+          "glass": "glass_cerulean",
+          "roof": "titanium",
+          "w": 28,
+          "d": 24,
+          "h": 13,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-012",
+      "slug": "cul-012-foundry-glassworks-gallery",
+      "sector": "museum_gardens",
+      "name": "Foundry Glassworks Gallery",
+      "archetype": "sculpted_glass_museum",
+      "x": 6039.67,
+      "z": -1643.3,
+      "rotY": -1.9379,
+      "w": 34,
+      "d": 28,
+      "h": 15.5,
+      "circuitDist": 109.8,
+      "recipe": {
+        "family": "cultural",
+        "seed": 997653,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "travertine",
+          "trim": "aged_granite",
+          "glass": "glass_silver",
+          "roof": "titanium",
+          "w": 34,
+          "d": 28,
+          "h": 15.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-013",
+      "slug": "cul-013-new-horizon-media-art-museum",
+      "sector": "museum_gardens",
+      "name": "New Horizon Media Art Museum",
+      "archetype": "sculpted_glass_museum",
+      "x": 6011.3,
+      "z": -1553.49,
+      "rotY": -1.8696,
+      "w": 40,
+      "d": 20,
+      "h": 18,
+      "circuitDist": 110,
+      "recipe": {
+        "family": "cultural",
+        "seed": 499478,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "limestone",
+          "trim": "champagne_metal",
+          "glass": "glass_emerald",
+          "roof": "titanium",
+          "w": 40,
+          "d": 20,
+          "h": 18,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-014",
+      "slug": "cul-014-crystal-basin-photography-wing",
+      "sector": "opera_marina",
+      "name": "Crystal Basin Photography Wing",
+      "archetype": "sculpted_glass_museum",
+      "x": 6248.02,
+      "z": -2047.83,
+      "rotY": -2.3813,
+      "w": 46,
+      "d": 24,
+      "h": 20.5,
+      "circuitDist": 185.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 940597,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "marble",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "titanium",
+          "w": 46,
+          "d": 24,
+          "h": 20.5,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-015",
+      "slug": "cul-015-harbor-reflections-art-cube",
+      "sector": "opera_marina",
+      "name": "Harbor Reflections Art Cube",
+      "archetype": "sculpted_glass_museum",
+      "x": 6174.43,
+      "z": -1921.96,
+      "rotY": -2.3417,
+      "w": 28,
+      "d": 28,
+      "h": 13,
+      "circuitDist": 41.7,
+      "recipe": {
+        "family": "cultural",
+        "seed": 392091,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "travertine",
+          "trim": "aged_granite",
+          "glass": "glass_cerulean",
+          "roof": "titanium",
+          "w": 28,
+          "d": 28,
+          "h": 13,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-016",
+      "slug": "cul-016-great-lakes-maritime-tech-pavilion",
+      "sector": "opera_marina",
+      "name": "Great Lakes Maritime Tech Pavilion",
+      "archetype": "sculpted_glass_museum",
+      "x": 6034.94,
+      "z": -1745.31,
+      "rotY": -2.0809,
+      "w": 34,
+      "d": 20,
+      "h": 15.5,
+      "circuitDist": 63.8,
+      "recipe": {
+        "family": "cultural",
+        "seed": 639455,
+        "params": {
+          "archetype": "sculpted_glass_museum",
+          "wall": "limestone",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "titanium",
+          "w": 34,
+          "d": 20,
+          "h": 15.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-017",
+      "slug": "cul-017-ironport-museum-of-fine-arts",
+      "sector": "museum_gardens",
+      "name": "Ironport Museum of Fine Arts",
+      "archetype": "beaux_arts_museum",
+      "x": 5802.12,
+      "z": -1027.77,
+      "rotY": -2.0456,
+      "w": 30,
+      "d": 22,
+      "h": 14,
+      "circuitDist": 110,
+      "recipe": {
+        "family": "cultural",
+        "seed": 677317,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "limestone",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "copper_patina",
+          "w": 30,
+          "d": 22,
+          "h": 14,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-018",
+      "slug": "cul-018-civic-academy-of-sciences",
+      "sector": "museum_gardens",
+      "name": "Civic Academy of Sciences",
+      "archetype": "beaux_arts_museum",
+      "x": 6088.21,
+      "z": -1624.63,
+      "rotY": -1.9379,
+      "w": 37,
+      "d": 27,
+      "h": 16.5,
+      "circuitDist": 90.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 157442,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "travertine",
+          "trim": "marble",
+          "glass": "glass_silver",
+          "roof": "slate",
+          "w": 37,
+          "d": 27,
+          "h": 16.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-019",
+      "slug": "cul-019-great-lakes-natural-history-hall",
+      "sector": "museum_gardens",
+      "name": "Great Lakes Natural History Hall",
+      "archetype": "beaux_arts_museum",
+      "x": 5848.37,
+      "z": -1004,
+      "rotY": -2.0456,
+      "w": 44,
+      "d": 32,
+      "h": 19,
+      "circuitDist": 89.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 850509,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "sandstone",
+          "trim": "travertine",
+          "glass": "glass_blue",
+          "roof": "marble",
+          "w": 44,
+          "d": 32,
+          "h": 19,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-020",
+      "slug": "cul-020-riverfront-heritage-library",
+      "sector": "museum_gardens",
+      "name": "Riverfront Heritage Library",
+      "archetype": "beaux_arts_museum",
+      "x": 6030.32,
+      "z": -1435.09,
+      "rotY": -1.885,
+      "w": 51,
+      "d": 22,
+      "h": 14,
+      "circuitDist": 78.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 384073,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "marble",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "copper_patina",
+          "w": 51,
+          "d": 22,
+          "h": 14,
+          "bays": 8
+        }
+      }
+    },
+    {
+      "id": "CUL-021",
+      "slug": "cul-021-institute-of-classical-antiquity",
+      "sector": "museum_gardens",
+      "name": "Institute of Classical Antiquity",
+      "archetype": "beaux_arts_museum",
+      "x": 6061,
+      "z": -1538.19,
+      "rotY": -1.8696,
+      "w": 30,
+      "d": 27,
+      "h": 16.5,
+      "circuitDist": 89.1,
+      "recipe": {
+        "family": "cultural",
+        "seed": 182360,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "limestone",
+          "trim": "marble",
+          "glass": "glass_silver",
+          "roof": "slate",
+          "w": 30,
+          "d": 27,
+          "h": 16.5,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-022",
+      "slug": "cul-022-north-coast-maritime-museum",
+      "sector": "museum_gardens",
+      "name": "North Coast Maritime Museum",
+      "archetype": "beaux_arts_museum",
+      "x": 6237.8,
+      "z": -1483.73,
+      "rotY": -1.8696,
+      "w": 37,
+      "d": 32,
+      "h": 19,
+      "circuitDist": 96,
+      "recipe": {
+        "family": "cultural",
+        "seed": 605821,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "travertine",
+          "trim": "travertine",
+          "glass": "glass_blue",
+          "roof": "marble",
+          "w": 37,
+          "d": 32,
+          "h": 19,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-023",
+      "slug": "cul-023-municipal-arts-sculpture-archive",
+      "sector": "parklands",
+      "name": "Municipal Arts & Sculpture Archive",
+      "archetype": "beaux_arts_museum",
+      "x": 5067.86,
+      "z": 805.75,
+      "rotY": -1.7226,
+      "w": 44,
+      "d": 22,
+      "h": 14,
+      "circuitDist": 489,
+      "recipe": {
+        "family": "cultural",
+        "seed": 153571,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "sandstone",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "copper_patina",
+          "w": 44,
+          "d": 22,
+          "h": 14,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-024",
+      "slug": "cul-024-founders-memorial-gallery",
+      "sector": "parklands",
+      "name": "Founders Memorial Gallery",
+      "archetype": "beaux_arts_museum",
+      "x": 5150.78,
+      "z": 378.71,
+      "rotY": -1.2706,
+      "w": 51,
+      "d": 27,
+      "h": 16.5,
+      "circuitDist": 54.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 467946,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "marble",
+          "trim": "marble",
+          "glass": "glass_silver",
+          "roof": "slate",
+          "w": 51,
+          "d": 27,
+          "h": 16.5,
+          "bays": 8
+        }
+      }
+    },
+    {
+      "id": "CUL-025",
+      "slug": "cul-025-michigan-conservatory-of-letters",
+      "sector": "parklands",
+      "name": "Michigan Conservatory of Letters",
+      "archetype": "beaux_arts_museum",
+      "x": 5214.74,
+      "z": 496.47,
+      "rotY": -1.5393,
+      "w": 30,
+      "d": 32,
+      "h": 19,
+      "circuitDist": 181.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 942179,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "limestone",
+          "trim": "travertine",
+          "glass": "glass_blue",
+          "roof": "marble",
+          "w": 30,
+          "d": 32,
+          "h": 19,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-026",
+      "slug": "cul-026-grand-esplanade-civic-rotunda",
+      "sector": "parklands",
+      "name": "Grand Esplanade Civic Rotunda",
+      "archetype": "beaux_arts_museum",
+      "x": 5101.47,
+      "z": 810.89,
+      "rotY": -1.7226,
+      "w": 37,
+      "d": 22,
+      "h": 14,
+      "circuitDist": 489.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 744580,
+        "params": {
+          "archetype": "beaux_arts_museum",
+          "wall": "travertine",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "copper_patina",
+          "w": 37,
+          "d": 22,
+          "h": 14,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-027",
+      "slug": "cul-027-showcase-botanical-glasshouse",
+      "sector": "museum_gardens",
+      "name": "Showcase Botanical Glasshouse",
+      "archetype": "botanical_pavilion",
+      "x": 5899.96,
+      "z": -977.48,
+      "rotY": -2.0456,
+      "w": 28,
+      "d": 22,
+      "h": 12,
+      "circuitDist": 31.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 963204,
+        "params": {
+          "archetype": "botanical_pavilion",
+          "wall": "travertine",
+          "trim": "copper_patina",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 28,
+          "d": 22,
+          "h": 12,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-028",
+      "slug": "cul-028-orchid-palm-conservatory",
+      "sector": "museum_gardens",
+      "name": "Orchid & Palm Conservatory",
+      "archetype": "botanical_pavilion",
+      "x": 6144.44,
+      "z": -1398,
+      "rotY": -1.885,
+      "w": 36,
+      "d": 30,
+      "h": 14,
+      "circuitDist": 34.7,
+      "recipe": {
+        "family": "cultural",
+        "seed": 331072,
+        "params": {
+          "archetype": "botanical_pavilion",
+          "wall": "limestone",
+          "trim": "champagne_metal",
+          "glass": "glass_cerulean",
+          "roof": "copper_patina",
+          "w": 36,
+          "d": 30,
+          "h": 14,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-029",
+      "slug": "cul-029-alpine-flora-dome-pavilion",
+      "sector": "museum_gardens",
+      "name": "Alpine Flora Dome Pavilion",
+      "archetype": "botanical_pavilion",
+      "x": 6175.68,
+      "z": -1502.86,
+      "rotY": -1.8696,
+      "w": 44,
+      "d": 22,
+      "h": 16,
+      "circuitDist": 31,
+      "recipe": {
+        "family": "cultural",
+        "seed": 4060,
+        "params": {
+          "archetype": "botanical_pavilion",
+          "wall": "marble",
+          "trim": "bronze",
+          "glass": "glass_emerald",
+          "roof": "copper_patina",
+          "w": 44,
+          "d": 22,
+          "h": 16,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-030",
+      "slug": "cul-030-riverfront-fern-lotus-house",
+      "sector": "museum_gardens",
+      "name": "Riverfront Fern & Lotus House",
+      "archetype": "botanical_pavilion",
+      "x": 6260.89,
+      "z": -1558.24,
+      "rotY": -1.9379,
+      "w": 28,
+      "d": 30,
+      "h": 12,
+      "circuitDist": 94.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 458763,
+        "params": {
+          "archetype": "botanical_pavilion",
+          "wall": "travertine",
+          "trim": "copper_patina",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 28,
+          "d": 30,
+          "h": 12,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-031",
+      "slug": "cul-031-great-lakes-prairie-seed-vault",
+      "sector": "parklands",
+      "name": "Great Lakes Prairie Seed Vault",
+      "archetype": "botanical_pavilion",
+      "x": 5162.57,
+      "z": 731.19,
+      "rotY": -1.8531,
+      "w": 36,
+      "d": 22,
+      "h": 14,
+      "circuitDist": 406.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 468127,
+        "params": {
+          "archetype": "botanical_pavilion",
+          "wall": "limestone",
+          "trim": "champagne_metal",
+          "glass": "glass_cerulean",
+          "roof": "copper_patina",
+          "w": 36,
+          "d": 22,
+          "h": 14,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-032",
+      "slug": "cul-032-mediterranean-citrus-orangery",
+      "sector": "parklands",
+      "name": "Mediterranean Citrus Orangery",
+      "archetype": "botanical_pavilion",
+      "x": 5207.52,
+      "z": -70.4,
+      "rotY": -1.8382,
+      "w": 44,
+      "d": 30,
+      "h": 16,
+      "circuitDist": 58.1,
+      "recipe": {
+        "family": "cultural",
+        "seed": 934604,
+        "params": {
+          "archetype": "botanical_pavilion",
+          "wall": "marble",
+          "trim": "bronze",
+          "glass": "glass_emerald",
+          "roof": "copper_patina",
+          "w": 44,
+          "d": 30,
+          "h": 16,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-033",
+      "slug": "cul-033-marina-boardwalk-timber-pavilion",
+      "sector": "opera_marina",
+      "name": "Marina Boardwalk Timber Pavilion",
+      "archetype": "waterfront_timber_pier",
+      "x": 6330.71,
+      "z": -2172.58,
+      "rotY": -2.377,
+      "w": 20,
+      "d": 14,
+      "h": 10,
+      "circuitDist": 333.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 43752,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "timber_louver",
+          "w": 20,
+          "d": 14,
+          "h": 10,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-034",
+      "slug": "cul-034-yacht-club-overlook-deck-house",
+      "sector": "amphitheatre_beach",
+      "name": "Yacht Club Overlook Deck House",
+      "archetype": "waterfront_timber_pier",
+      "x": 5433.21,
+      "z": -625.7,
+      "rotY": -2.2961,
+      "w": 25,
+      "d": 17,
+      "h": 11.5,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 172809,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "timber_louver",
+          "w": 25,
+          "d": 17,
+          "h": 11.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-035",
+      "slug": "cul-035-pier-cafe-oyster-terrace",
+      "sector": "opera_marina",
+      "name": "Pier Cafe & Oyster Terrace",
+      "archetype": "waterfront_timber_pier",
+      "x": 6275.58,
+      "z": -2018.84,
+      "rotY": -2.3813,
+      "w": 30,
+      "d": 20,
+      "h": 10,
+      "circuitDist": 172.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 894095,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "timber_louver",
+          "w": 30,
+          "d": 20,
+          "h": 10,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-036",
+      "slug": "cul-036-riverwalk-sunset-ferry-terminal",
+      "sector": "amphitheatre_beach",
+      "name": "Riverwalk Sunset Ferry Terminal",
+      "archetype": "waterfront_timber_pier",
+      "x": 5494.56,
+      "z": -751.66,
+      "rotY": -2.3069,
+      "w": 35,
+      "d": 14,
+      "h": 11.5,
+      "circuitDist": 24,
+      "recipe": {
+        "family": "cultural",
+        "seed": 100834,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "timber_louver",
+          "w": 35,
+          "d": 14,
+          "h": 11.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-037",
+      "slug": "cul-037-east-quay-kayak-arts-boathouse",
+      "sector": "opera_marina",
+      "name": "East Quay Kayak & Arts Boathouse",
+      "archetype": "waterfront_timber_pier",
+      "x": 6092.22,
+      "z": -1830.87,
+      "rotY": -2.236,
+      "w": 20,
+      "d": 17,
+      "h": 10,
+      "circuitDist": 51.9,
+      "recipe": {
+        "family": "cultural",
+        "seed": 20923,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "timber_louver",
+          "w": 20,
+          "d": 17,
+          "h": 10,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-038",
+      "slug": "cul-038-beach-promenade-gelato-pavilion",
+      "sector": "amphitheatre_beach",
+      "name": "Beach Promenade Gelato Pavilion",
+      "archetype": "waterfront_timber_pier",
+      "x": 5524.2,
+      "z": -724.8,
+      "rotY": -2.3069,
+      "w": 25,
+      "d": 20,
+      "h": 11.5,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 418154,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "timber_louver",
+          "w": 25,
+          "d": 20,
+          "h": 11.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-039",
+      "slug": "cul-039-harbor-point-sail-loft-bistro",
+      "sector": "opera_marina",
+      "name": "Harbor Point Sail Loft & Bistro",
+      "archetype": "waterfront_timber_pier",
+      "x": 6456.99,
+      "z": -2248.28,
+      "rotY": -2.3722,
+      "w": 30,
+      "d": 14,
+      "h": 10,
+      "circuitDist": 464.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 121459,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "timber_louver",
+          "w": 30,
+          "d": 14,
+          "h": 10,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-040",
+      "slug": "cul-040-twilight-jazz-boardwalk-lounge",
+      "sector": "amphitheatre_beach",
+      "name": "Twilight Jazz Boardwalk Lounge",
+      "archetype": "waterfront_timber_pier",
+      "x": 5228.22,
+      "z": -186.77,
+      "rotY": -1.6892,
+      "w": 35,
+      "d": 17,
+      "h": 11.5,
+      "circuitDist": 58.7,
+      "recipe": {
+        "family": "cultural",
+        "seed": 947776,
+        "params": {
+          "archetype": "waterfront_timber_pier",
+          "wall": "timber_louver",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "timber_louver",
+          "w": 35,
+          "d": 17,
+          "h": 11.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-041",
+      "slug": "cul-041-starlight-cinema-film-center",
+      "sector": "amphitheatre_beach",
+      "name": "Starlight Cinema & Film Center",
+      "archetype": "art_cinema_theater",
+      "x": 5351.85,
+      "z": -530.65,
+      "rotY": -2.2385,
+      "w": 24,
+      "d": 18,
+      "h": 13,
+      "circuitDist": 64,
+      "recipe": {
+        "family": "cultural",
+        "seed": 65085,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "travertine",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "slate",
+          "w": 24,
+          "d": 18,
+          "h": 13,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-042",
+      "slug": "cul-042-riverfront-repertory-playhouse",
+      "sector": "amphitheatre_beach",
+      "name": "Riverfront Repertory Playhouse",
+      "archetype": "art_cinema_theater",
+      "x": 5558.29,
+      "z": -693.92,
+      "rotY": -2.3069,
+      "w": 29,
+      "d": 21,
+      "h": 15.5,
+      "circuitDist": 110,
+      "recipe": {
+        "family": "cultural",
+        "seed": 189919,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "sandstone",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "timber_louver",
+          "w": 29,
+          "d": 21,
+          "h": 15.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-043",
+      "slug": "cul-043-canal-street-jazz-blues-club",
+      "sector": "amphitheatre_beach",
+      "name": "Canal Street Jazz & Blues Club",
+      "archetype": "art_cinema_theater",
+      "x": 5251.88,
+      "z": -58.25,
+      "rotY": -1.8382,
+      "w": 34,
+      "d": 24,
+      "h": 18,
+      "circuitDist": 47.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 888043,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "limestone",
+          "trim": "timber_louver",
+          "glass": "glass_blue",
+          "roof": "terracotta_red",
+          "w": 34,
+          "d": 24,
+          "h": 18,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-044",
+      "slug": "cul-044-ironport-dance-fringe-studio",
+      "sector": "amphitheatre_beach",
+      "name": "Ironport Dance & Fringe Studio",
+      "archetype": "art_cinema_theater",
+      "x": 5467.63,
+      "z": -595.19,
+      "rotY": -2.2961,
+      "w": 39,
+      "d": 18,
+      "h": 13,
+      "circuitDist": 110,
+      "recipe": {
+        "family": "cultural",
+        "seed": 21311,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "stucco",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "slate",
+          "w": 39,
+          "d": 18,
+          "h": 13,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-045",
+      "slug": "cul-045-grand-marquee-screening-house",
+      "sector": "amphitheatre_beach",
+      "name": "Grand Marquee Screening House",
+      "archetype": "art_cinema_theater",
+      "x": 5327,
+      "z": -418.41,
+      "rotY": -2.1134,
+      "w": 24,
+      "d": 21,
+      "h": 15.5,
+      "circuitDist": 90.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 663679,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "travertine",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "timber_louver",
+          "w": 24,
+          "d": 21,
+          "h": 15.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-046",
+      "slug": "cul-046-civic-amphitheater-green-room",
+      "sector": "amphitheatre_beach",
+      "name": "Civic Amphitheater Green Room",
+      "archetype": "art_cinema_theater",
+      "x": 5387.97,
+      "z": -502.17,
+      "rotY": -2.2385,
+      "w": 29,
+      "d": 24,
+      "h": 18,
+      "circuitDist": 110,
+      "recipe": {
+        "family": "cultural",
+        "seed": 870962,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "sandstone",
+          "trim": "timber_louver",
+          "glass": "glass_blue",
+          "roof": "terracotta_red",
+          "w": 29,
+          "d": 24,
+          "h": 18,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-047",
+      "slug": "cul-047-lakeview-acoustic-listening-room",
+      "sector": "opera_marina",
+      "name": "Lakeview Acoustic Listening Room",
+      "archetype": "art_cinema_theater",
+      "x": 6484.82,
+      "z": -2219.55,
+      "rotY": -2.3722,
+      "w": 34,
+      "d": 18,
+      "h": 13,
+      "circuitDist": 457.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 241795,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "limestone",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "slate",
+          "w": 34,
+          "d": 18,
+          "h": 13,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-048",
+      "slug": "cul-048-waterside-comedy-cabaret-hall",
+      "sector": "opera_marina",
+      "name": "Waterside Comedy & Cabaret Hall",
+      "archetype": "art_cinema_theater",
+      "x": 6381.93,
+      "z": -2119.17,
+      "rotY": -2.377,
+      "w": 39,
+      "d": 21,
+      "h": 15.5,
+      "circuitDist": 315.6,
+      "recipe": {
+        "family": "cultural",
+        "seed": 487189,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "stucco",
+          "trim": "champagne_metal",
+          "glass": "glass_silver",
+          "roof": "timber_louver",
+          "w": 39,
+          "d": 21,
+          "h": 15.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-049",
+      "slug": "cul-049-festival-media-broadcast-hub",
+      "sector": "opera_marina",
+      "name": "Festival Media & Broadcast Hub",
+      "archetype": "art_cinema_theater",
+      "x": 6307.28,
+      "z": -1985.51,
+      "rotY": -2.3813,
+      "w": 24,
+      "d": 24,
+      "h": 18,
+      "circuitDist": 163.6,
+      "recipe": {
+        "family": "cultural",
+        "seed": 878339,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "travertine",
+          "trim": "timber_louver",
+          "glass": "glass_blue",
+          "roof": "terracotta_red",
+          "w": 24,
+          "d": 24,
+          "h": 18,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-050",
+      "slug": "cul-050-boulevard-independent-cinema",
+      "sector": "opera_marina",
+      "name": "Boulevard Independent Cinema",
+      "archetype": "art_cinema_theater",
+      "x": 6587.55,
+      "z": -2318.33,
+      "rotY": -2.3879,
+      "w": 29,
+      "d": 18,
+      "h": 13,
+      "circuitDist": 598.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 898534,
+        "params": {
+          "archetype": "art_cinema_theater",
+          "wall": "sandstone",
+          "trim": "bronze",
+          "glass": "glass_warm",
+          "roof": "slate",
+          "w": 29,
+          "d": 18,
+          "h": 13,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-051",
+      "slug": "cul-051-terraced-fountain-belvedere",
+      "sector": "parklands",
+      "name": "Terraced Fountain Belvedere",
+      "archetype": "sculpture_garden_pergola",
+      "x": 5167.02,
+      "z": 39.46,
+      "rotY": -1.9309,
+      "w": 18,
+      "d": 14,
+      "h": 7.5,
+      "circuitDist": 56.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 80062,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "travertine",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 18,
+          "d": 14,
+          "h": 7.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-052",
+      "slug": "cul-052-limestone-sculpture-garden-court",
+      "sector": "parklands",
+      "name": "Limestone Sculpture Garden Court",
+      "archetype": "sculpture_garden_pergola",
+      "x": 5141.01,
+      "z": 816.94,
+      "rotY": -1.7226,
+      "w": 23,
+      "d": 18,
+      "h": 9,
+      "circuitDist": 492.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 744056,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "limestone",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 23,
+          "d": 18,
+          "h": 9,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-053",
+      "slug": "cul-053-bougainvillea-promenade-pergola",
+      "sector": "parklands",
+      "name": "Bougainvillea Promenade Pergola",
+      "archetype": "sculpture_garden_pergola",
+      "x": 5125.81,
+      "z": 190.68,
+      "rotY": -1.4875,
+      "w": 28,
+      "d": 22,
+      "h": 7.5,
+      "circuitDist": 38.9,
+      "recipe": {
+        "family": "cultural",
+        "seed": 72798,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "sandstone",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 28,
+          "d": 22,
+          "h": 7.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-054",
+      "slug": "cul-054-marina-rose-garden-pavilion",
+      "sector": "parklands",
+      "name": "Marina Rose Garden Pavilion",
+      "archetype": "sculpture_garden_pergola",
+      "x": 5197.23,
+      "z": 626.03,
+      "rotY": -1.8054,
+      "w": 18,
+      "d": 14,
+      "h": 9,
+      "circuitDist": 304,
+      "recipe": {
+        "family": "cultural",
+        "seed": 166374,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "travertine",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 18,
+          "d": 14,
+          "h": 9,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-055",
+      "slug": "cul-055-riverfront-cypress-reflection-court",
+      "sector": "museum_gardens",
+      "name": "Riverfront Cypress Reflection Court",
+      "archetype": "sculpture_garden_pergola",
+      "x": 5955.1,
+      "z": -949.14,
+      "rotY": -2.0456,
+      "w": 23,
+      "d": 18,
+      "h": 7.5,
+      "circuitDist": 30.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 457977,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "limestone",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 23,
+          "d": 18,
+          "h": 7.5,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-056",
+      "slug": "cul-056-civic-overlook-balustrade-plaza",
+      "sector": "museum_gardens",
+      "name": "Civic Overlook Balustrade Plaza",
+      "archetype": "sculpture_garden_pergola",
+      "x": 6012.91,
+      "z": -919.43,
+      "rotY": -2.0456,
+      "w": 28,
+      "d": 22,
+      "h": 9,
+      "circuitDist": 95.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 833729,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "sandstone",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 28,
+          "d": 22,
+          "h": 9,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-057",
+      "slug": "cul-057-bronze-ribbon-sculpture-terrace",
+      "sector": "museum_gardens",
+      "name": "Bronze Ribbon Sculpture Terrace",
+      "archetype": "sculpture_garden_pergola",
+      "x": 5725.64,
+      "z": -1067.09,
+      "rotY": -2.0456,
+      "w": 18,
+      "d": 14,
+      "h": 7.5,
+      "circuitDist": 24,
+      "recipe": {
+        "family": "cultural",
+        "seed": 600842,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "travertine",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 18,
+          "d": 14,
+          "h": 7.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-058",
+      "slug": "cul-058-east-bank-botanical-pergola-walk",
+      "sector": "museum_gardens",
+      "name": "East Bank Botanical Pergola Walk",
+      "archetype": "sculpture_garden_pergola",
+      "x": 6200.22,
+      "z": -1581.57,
+      "rotY": -1.9379,
+      "w": 23,
+      "d": 18,
+      "h": 9,
+      "circuitDist": 29.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 368740,
+        "params": {
+          "archetype": "sculpture_garden_pergola",
+          "wall": "limestone",
+          "trim": "timber_louver",
+          "glass": "glass_cerulean",
+          "roof": "terracotta_red",
+          "w": 23,
+          "d": 18,
+          "h": 9,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-059",
+      "slug": "cul-059-villa-belvedere-art-gallery",
+      "sector": "opera_marina",
+      "name": "Villa Belvedere Art Gallery",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6413.77,
+      "z": -2085.98,
+      "rotY": -2.377,
+      "w": 18,
+      "d": 14,
+      "h": 13,
+      "circuitDist": 308.9,
+      "recipe": {
+        "family": "cultural",
+        "seed": 652701,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "sandstone",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 18,
+          "d": 14,
+          "h": 13,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-060",
+      "slug": "cul-060-maison-lumiere-bistro-loft",
+      "sector": "museum_gardens",
+      "name": "Maison Lumiere Bistro & Loft",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6206.26,
+      "z": -1377.91,
+      "rotY": -1.885,
+      "w": 22,
+      "d": 17,
+      "h": 15.5,
+      "circuitDist": 98.7,
+      "recipe": {
+        "family": "cultural",
+        "seed": 572190,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "stucco",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 22,
+          "d": 17,
+          "h": 15.5,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-061",
+      "slug": "cul-061-palazzo-riviera-design-studio",
+      "sector": "amphitheatre_beach",
+      "name": "Palazzo Riviera Design Studio",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5273.89,
+      "z": -181.33,
+      "rotY": -1.6892,
+      "w": 26,
+      "d": 20,
+      "h": 18,
+      "circuitDist": 39.8,
+      "recipe": {
+        "family": "cultural",
+        "seed": 480952,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "travertine",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 26,
+          "d": 20,
+          "h": 18,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-062",
+      "slug": "cul-062-promenade-atelier-print-shop",
+      "sector": "parklands",
+      "name": "Promenade Atelier & Print Shop",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5188.99,
+      "z": 366.89,
+      "rotY": -1.2706,
+      "w": 30,
+      "d": 14,
+      "h": 20.5,
+      "circuitDist": 50.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 171773,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "terracotta",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 30,
+          "d": 14,
+          "h": 20.5,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-063",
+      "slug": "cul-063-terrace-courtyard-bookshop",
+      "sector": "opera_marina",
+      "name": "Terrace Courtyard Bookshop",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6516.82,
+      "z": -2186.51,
+      "rotY": -2.3722,
+      "w": 34,
+      "d": 17,
+      "h": 23,
+      "circuitDist": 452.6,
+      "recipe": {
+        "family": "cultural",
+        "seed": 445433,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "limestone",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 34,
+          "d": 17,
+          "h": 23,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-064",
+      "slug": "cul-064-grand-boulevard-opera-hotel",
+      "sector": "museum_gardens",
+      "name": "Grand Boulevard Opera Hotel",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6326.22,
+      "z": -1533.12,
+      "rotY": -1.9379,
+      "w": 18,
+      "d": 20,
+      "h": 13,
+      "circuitDist": 164.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 500668,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "sandstone",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 18,
+          "d": 20,
+          "h": 13,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-065",
+      "slug": "cul-065-riverwalk-ceramic-clay-guild",
+      "sector": "amphitheatre_beach",
+      "name": "Riverwalk Ceramic & Clay Guild",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5279.95,
+      "z": -279.4,
+      "rotY": -1.7015,
+      "w": 22,
+      "d": 14,
+      "h": 15.5,
+      "circuitDist": 32,
+      "recipe": {
+        "family": "cultural",
+        "seed": 419039,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "stucco",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 22,
+          "d": 14,
+          "h": 15.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-066",
+      "slug": "cul-066-sunlit-conservatory-tea-room",
+      "sector": "parklands",
+      "name": "Sunlit Conservatory Tea Room",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5171.65,
+      "z": 186.85,
+      "rotY": -1.4875,
+      "w": 26,
+      "d": 17,
+      "h": 18,
+      "circuitDist": 44.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 548756,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "travertine",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 26,
+          "d": 17,
+          "h": 18,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-067",
+      "slug": "cul-067-marina-watchtower-residences",
+      "sector": "opera_marina",
+      "name": "Marina Watchtower Residences",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6075.09,
+      "z": -1722.85,
+      "rotY": -2.0809,
+      "w": 30,
+      "d": 20,
+      "h": 20.5,
+      "circuitDist": 109.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 86323,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "terracotta",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 30,
+          "d": 20,
+          "h": 20.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-068",
+      "slug": "cul-068-artisan-violin-luthier-house",
+      "sector": "museum_gardens",
+      "name": "Artisan Violin & Luthier House",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6272.83,
+      "z": -1356.27,
+      "rotY": -1.885,
+      "w": 34,
+      "d": 14,
+      "h": 23,
+      "circuitDist": 168.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 614778,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "limestone",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 34,
+          "d": 14,
+          "h": 23,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-069",
+      "slug": "cul-069-cypress-court-writers-guild",
+      "sector": "amphitheatre_beach",
+      "name": "Cypress Court Writers Guild",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5506.54,
+      "z": -560.69,
+      "rotY": -2.2961,
+      "w": 18,
+      "d": 17,
+      "h": 13,
+      "circuitDist": 85.5,
+      "recipe": {
+        "family": "cultural",
+        "seed": 639607,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "sandstone",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 18,
+          "d": 17,
+          "h": 13,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-070",
+      "slug": "cul-070-esplanade-pastry-espresso",
+      "sector": "parklands",
+      "name": "Esplanade Pastry & Espresso",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5206.75,
+      "z": 744.01,
+      "rotY": -1.8531,
+      "w": 22,
+      "d": 20,
+      "h": 15.5,
+      "circuitDist": 422.2,
+      "recipe": {
+        "family": "cultural",
+        "seed": 843105,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "stucco",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 22,
+          "d": 20,
+          "h": 15.5,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-071",
+      "slug": "cul-071-villa-solare-architecture-firm",
+      "sector": "opera_marina",
+      "name": "Villa Solare Architecture Firm",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6128.41,
+      "z": -1802.48,
+      "rotY": -2.236,
+      "w": 26,
+      "d": 14,
+      "h": 18,
+      "circuitDist": 85.7,
+      "recipe": {
+        "family": "cultural",
+        "seed": 304686,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "travertine",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 26,
+          "d": 14,
+          "h": 18,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-072",
+      "slug": "cul-072-harborview-textile-fashion-loft",
+      "sector": "museum_gardens",
+      "name": "Harborview Textile & Fashion Loft",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6075.17,
+      "z": -887.43,
+      "rotY": -2.0456,
+      "w": 30,
+      "d": 17,
+      "h": 20.5,
+      "circuitDist": 165.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 660970,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "terracotta",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 30,
+          "d": 17,
+          "h": 20.5,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-073",
+      "slug": "cul-073-lakeside-antique-rare-books",
+      "sector": "amphitheatre_beach",
+      "name": "Lakeside Antique & Rare Books",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5428.8,
+      "z": -469.97,
+      "rotY": -2.2385,
+      "w": 34,
+      "d": 20,
+      "h": 23,
+      "circuitDist": 90.6,
+      "recipe": {
+        "family": "cultural",
+        "seed": 9607,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "limestone",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 34,
+          "d": 20,
+          "h": 23,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-074",
+      "slug": "cul-074-colonnade-music-school-annex",
+      "sector": "parklands",
+      "name": "Colonnade Music School Annex",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5177.84,
+      "z": 136.87,
+      "rotY": -1.8063,
+      "w": 18,
+      "d": 14,
+      "h": 13,
+      "circuitDist": 48.1,
+      "recipe": {
+        "family": "cultural",
+        "seed": 808705,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "sandstone",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 18,
+          "d": 14,
+          "h": 13,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-075",
+      "slug": "cul-075-palm-terrace-boutique-suites",
+      "sector": "opera_marina",
+      "name": "Palm Terrace Boutique Suites",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6619.03,
+      "z": -2284.79,
+      "rotY": -2.3879,
+      "w": 22,
+      "d": 17,
+      "h": 15.5,
+      "circuitDist": 594.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 52809,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "stucco",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 22,
+          "d": 17,
+          "h": 15.5,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-076",
+      "slug": "cul-076-riviera-film-production-office",
+      "sector": "museum_gardens",
+      "name": "Riviera Film Production Office",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6304.7,
+      "z": -1463.13,
+      "rotY": -1.8696,
+      "w": 26,
+      "d": 20,
+      "h": 18,
+      "circuitDist": 166,
+      "recipe": {
+        "family": "cultural",
+        "seed": 70217,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "travertine",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 26,
+          "d": 20,
+          "h": 18,
+          "bays": 5
+        }
+      }
+    },
+    {
+      "id": "CUL-077",
+      "slug": "cul-077-marble-arch-chamber-ensemble",
+      "sector": "amphitheatre_beach",
+      "name": "Marble Arch Chamber Ensemble",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5403.28,
+      "z": -652.24,
+      "rotY": -2.2961,
+      "w": 30,
+      "d": 14,
+      "h": 20.5,
+      "circuitDist": 24,
+      "recipe": {
+        "family": "cultural",
+        "seed": 759149,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "terracotta",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 30,
+          "d": 14,
+          "h": 20.5,
+          "bays": 6
+        }
+      }
+    },
+    {
+      "id": "CUL-078",
+      "slug": "cul-078-promenade-photography-studio",
+      "sector": "parklands",
+      "name": "Promenade Photography Studio",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5210.07,
+      "z": 55.67,
+      "rotY": -1.9309,
+      "w": 34,
+      "d": 17,
+      "h": 23,
+      "circuitDist": 50.4,
+      "recipe": {
+        "family": "cultural",
+        "seed": 336233,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "limestone",
+          "trim": "bronze",
+          "glass": "glass_blue",
+          "roof": "slate",
+          "w": 34,
+          "d": 17,
+          "h": 23,
+          "bays": 7
+        }
+      }
+    },
+    {
+      "id": "CUL-079",
+      "slug": "cul-079-civic-plaza-cultural-center",
+      "sector": "opera_marina",
+      "name": "Civic Plaza Cultural Center",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 6244.72,
+      "z": -1853.67,
+      "rotY": -2.3417,
+      "w": 18,
+      "d": 20,
+      "h": 13,
+      "circuitDist": 27.3,
+      "recipe": {
+        "family": "cultural",
+        "seed": 243743,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "sandstone",
+          "trim": "timber_louver",
+          "glass": "glass_silver",
+          "roof": "copper_patina",
+          "w": 18,
+          "d": 20,
+          "h": 13,
+          "bays": 4
+        }
+      }
+    },
+    {
+      "id": "CUL-080",
+      "slug": "cul-080-waterside-culinary-arts-house",
+      "sector": "museum_gardens",
+      "name": "Waterside Culinary Arts House",
+      "archetype": "mediterranean_terrace_villa",
+      "x": 5929.11,
+      "z": -1578.81,
+      "rotY": -1.8696,
+      "w": 22,
+      "d": 14,
+      "h": 15.5,
+      "circuitDist": 24,
+      "recipe": {
+        "family": "cultural",
+        "seed": 762146,
+        "params": {
+          "archetype": "mediterranean_terrace_villa",
+          "wall": "stucco",
+          "trim": "travertine",
+          "glass": "glass_warm",
+          "roof": "terracotta_red",
+          "w": 22,
+          "d": 14,
+          "h": 15.5,
+          "bays": 5
+        }
+      }
+    }
+  ]
+}

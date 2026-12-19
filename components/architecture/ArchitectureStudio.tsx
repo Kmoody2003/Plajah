@@ -1,6 +1,6 @@
 import React, { useState, useMemo, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Calculator, Box, Waves, Loader2 } from 'lucide-react';
+import { Calculator, Box, Waves, Loader2, Building2 } from 'lucide-react';
 import {
   kN,
   GPa,
@@ -25,13 +25,15 @@ import {
 // Heavy 3D viewer is lazy so the calculators render instantly.
 const ModelViewer = lazy(() => import('./ModelViewer'));
 const SimulationEngines = lazy(() => import('./SimulationEngines'));
+const ArchitectureCouncilPanel = lazy(() => import('./ArchitectureCouncilPanel'));
 
-type Tab = 'calc' | 'viewer' | 'engines';
+type Tab = 'council' | 'calc' | 'viewer' | 'engines';
 
 export default function ArchitectureStudio({ accent = '#B08968' }: { accent?: string }) {
-  const [tab, setTab] = useState<Tab>('calc');
+  const [tab, setTab] = useState<Tab>('council');
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
+    { id: 'council', label: 'Architecture Council & 605 Models', icon: <Building2 className="h-3.5 w-3.5" /> },
     { id: 'calc', label: 'Structural Calculators', icon: <Calculator className="h-3.5 w-3.5" /> },
     { id: 'viewer', label: 'Model Viewer', icon: <Box className="h-3.5 w-3.5" /> },
     { id: 'engines', label: 'Simulation Engines', icon: <Waves className="h-3.5 w-3.5" /> },
@@ -78,6 +80,11 @@ export default function ArchitectureStudio({ accent = '#B08968' }: { accent?: st
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.18 }}
         >
+          {tab === 'council' && (
+            <Suspense fallback={<Loader accent={accent} label="Loading Architecture Council & 605-Model Foundry…" />}>
+              <ArchitectureCouncilPanel accent={accent} />
+            </Suspense>
+          )}
           {tab === 'calc' && <Calculators accent={accent} />}
           {tab === 'viewer' && (
             <Suspense fallback={<Loader accent={accent} label="Loading 3D viewer…" />}>

@@ -7,6 +7,7 @@ import {
   createApexWorldTriplanarPbrMaterial, createApexTslSharedUniforms,
 } from '../src/tsl/apexMaterialsTsl';
 import { createDirectionalBounce, enhanceMaterialWithPlaykitGi } from '../../../playkit/render/liveLighting';
+import { createPhotorealWebGPUArchMaterial, updatePhotorealWebGPUAtmosphere } from '../../../playkit/parts/photorealArchMaterials';
 
 // Generate WGSL without requiring a GPU device. Device validation and timings still require a browser.
 function shader(material: T.MeshStandardNodeMaterial) {
@@ -60,4 +61,26 @@ test('directional bounce remains opt-in without extra texture reads', () => {
   const base = compile(false), enhanced = compile(true);
   assert.ok(enhanced.length > base.length);
   assert.equal(enhanced.match(/textureSample/g)?.length ?? 0, base.match(/textureSample/g)?.length ?? 0);
+});
+
+test('photoreal Ironport tower materials (opaque, glass, stained) generate WGSL with TBN and weather', () => {
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
+    createElement: () => ({ width: 1, height: 1, getContext: () => ({ fillStyle: '', fillRect() {} }) }),
+  };
+  try {
+    updatePhotorealWebGPUAtmosphere(0.1, new T.DirectionalLight(0xffe0b0, 2.5), {
+      wet: 0.75,
+      overcast: 0.4,
+      sunDir: new T.Vector3(0.4, 0.5, 0.7).normalize(),
+      sunCol: new T.Color(1.0, 0.85, 0.65),
+    });
+    for (const matId of ['b_limestone', 'b_glass_blue', 'b_bronze', 'b_stained_glass']) {
+      const src = shader(createPhotorealWebGPUArchMaterial(matId));
+      assert.ok(src.length > 200, matId);
+    }
+  } finally {
+    (globalThis as { document?: unknown }).document = prevDoc;
+  }
 });

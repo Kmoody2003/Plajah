@@ -407,7 +407,8 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
 
   const swell1 = dot(wp, curDir).mul(0.19).sub(uTime.mul(float(1.55).add(curSpd.mul(0.55))));
   const swell2 = dot(wp, uWindDir).mul(0.11).sub(uTime.mul(float(1.25).add(uWind.mul(1.15))));
-  const dirWave = curDir.mul(cos(swell1).mul(0.11)).add(uWindDir.mul(cos(swell2).mul(0.085)));
+  const openLakeMask = smoothstep(float(2.2), float(9.0), dep);
+  const dirWave = curDir.mul(cos(swell1).mul(0.024)).add(uWindDir.mul(cos(swell2).mul(0.018))).mul(openLakeMask);
 
   const toCam = cameraPosition.sub(positionWorld);
   const dist = length(toCam);
@@ -653,7 +654,7 @@ export function createApexTreeTslMaterial(
   mat.colorNode = vertexColor().rgb;
 
   if (gi) {
-    enhanceMaterialWithPlaykitGi(mat, gi, { detailStrength: 0, giBounceStrength: 0.22 });
+    enhanceMaterialWithPlaykitGi(mat, gi, { detailStrength: 0, giBounceStrength: 0.06 });
   }
   return mat;
 }
@@ -666,7 +667,7 @@ export function createApexTreeCardLodTslMaterial(
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     map,
-    roughness: 0.62,
+    roughness: 0.88,
     metalness: 0,
     side: THREE.DoubleSide,
     alphaTest: 0.50,
@@ -678,25 +679,25 @@ export function createApexTreeCardLodTslMaterial(
   const ditherKeep = cardFade.greaterThan(0.995).select(float(1.0), ign.greaterThanEqual(float(1.0).sub(cardFade)).select(float(1.0), float(0.0)));
   const fLum = luminance(texS.rgb);
   const cardH = clamp(uv().y, 0.0, 1.0);
-  const crownDepth = mix(float(0.46), float(1.05), smoothstep(float(0.08), float(0.88), cardH));
-  const col = mix(vec3(fLum, fLum, fLum), texS.rgb, 1.14).mul(vec3(0.46, 0.58, 0.36)).mul(crownDepth).mul(float(1.0).sub(fU.uWet.mul(0.22)));
+  const crownDepth = mix(float(0.36), float(0.84), smoothstep(float(0.08), float(0.88), cardH));
+  const col = mix(vec3(fLum, fLum, fLum), texS.rgb, 1.12).mul(vec3(0.40, 0.52, 0.32)).mul(crownDepth).mul(float(1.0).sub(fU.uWet.mul(0.22)));
 
-  // Physical backlit canopy SSS (day-gated, restrained so distant hills stay rich & contrasty, never milky)
+  // Restrained, strictly backlit canopy SSS (no front-lit clear-sky glow)
   const viewW = normalize(cameraPosition.sub(positionWorld));
   const sunDirW = fU.uSunDir;
-  const dayK = clamp(sunDirW.y.mul(4.5), 0.0, 1.0);
+  const dayK = clamp(sunDirW.y.mul(4.5), 0.0, 1.0).mul(float(1.0).sub(fU.uWet.mul(0.35)));
   const backRaw = clamp(dot(viewW, sunDirW.negate()), 0.0, 1.0);
-  const sss = col.mul(vec3(1.12, 1.24, 0.42)).mul(fU.uSunCol).mul(backRaw.mul(backRaw).mul(backRaw).mul(0.22)).mul(float(0.25).add(cardH.mul(0.75))).mul(dayK);
+  const backPow4 = backRaw.mul(backRaw).mul(backRaw).mul(backRaw);
+  const sss = col.mul(vec3(1.05, 1.14, 0.42)).mul(fU.uSunCol).mul(backPow4.mul(0.06)).mul(float(0.25).add(cardH.mul(0.75))).mul(dayK);
 
   mat.colorNode = col;
-  // like the WebGL card (patchTreeCard): the crossed card's face normal, turned to the viewer and leant hard toward the sky, so a card whose
-  // face points away from the sun reads as a lit crown rather than a dark slab
-  mat.normalNode = normalize(mix(normalView, cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.65));
-  mat.roughnessNode = mix(float(0.72), float(0.50), cardH).mul(float(1.0).sub(fU.uWet.mul(0.42)));
-  mat.emissiveNode = sss;
+  // Balanced upward normal bias so distant cards stay naturally lit under clear zenith sun instead of overexposing
+  mat.normalNode = normalize(mix(normalView, cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.42));
+  mat.roughnessNode = mix(float(0.92), float(0.80), cardH).mul(float(1.0).sub(fU.uWet.mul(0.35)));
+  mat.emissiveNode = clamp(sss, vec3(0.0, 0.0, 0.0), vec3(0.25, 0.25, 0.25));
   mat.opacityNode = step(float(0.70), texS.a).mul(ditherKeep).mul(step(float(0.005), cardFade));
   if (gi) {
-    enhanceMaterialWithPlaykitGi(mat, gi, { detailStrength: 0, giBounceStrength: 0.08 });
+    enhanceMaterialWithPlaykitGi(mat, gi, { detailStrength: 0, giBounceStrength: 0.03 });
   }
   return mat;
 }
@@ -796,39 +797,38 @@ export function createApexEzTreeTslMaterial(opts: {
     const satLeaf = mix(vec3(leafLum, leafLum, leafLum), texS.rgb, float(1.08));
     const leafThick = clamp(leafLum.mul(1.35), 0.28, 1.0);
     const shaded = satLeaf.mul(baseC).mul(tint)
-      .mul(mix(float(0.46), float(1.08), cavity))
+      .mul(mix(float(0.32), float(0.76), cavity))
       .mul(float(1.0).sub(opts.fU.uWet.mul(0.22)));
 
-    // Strictly sun-gated directional backlit SSS + thin-leaf canopy translucency so bough undersides read
-    // as rich deep emerald-pine instead of charcoal-black while preserving crisp sunlit-vs-shadowed contrast!
-    const dayK = clamp(sunDirW.y.mul(4.5), 0.0, 1.0);
-    const backRaw = clamp(dot(viewW, sunDirW.negate().add(nW.mul(0.30))), 0.0, 1.0);
-    const backSss = backRaw.mul(backRaw).mul(backRaw);
-    const wrapSun = clamp(dot(nW, sunDirW).mul(0.5).add(0.5), 0.0, 1.0);
-    const sssGlow = shaded.mul(vec3(1.12, 1.24, 0.44)).mul(opts.fU.uSunCol)
-      .mul(backSss.mul(0.48).add(wrapSun.mul(0.14))).mul(leafThick).mul(cavity).mul(dayK);
+    // Strictly sun-backlit SSS + tiny underside transmission (zero unshadowed front-lit emissive glow in clear daylight!)
+    const dayK = clamp(sunDirW.y.mul(4.5), 0.0, 1.0).mul(float(1.0).sub(opts.fU.uWet.mul(0.35)));
+    const backRaw = clamp(dot(viewW, sunDirW.negate().add(nW.mul(0.25))), 0.0, 1.0);
+    const back2 = backRaw.mul(backRaw);
+    const backSss = back2.mul(back2);
+    const sssGlow = shaded.mul(vec3(1.04, 1.14, 0.42)).mul(opts.fU.uSunCol)
+      .mul(backSss.mul(0.16)).mul(leafThick).mul(cavity).mul(dayK);
 
-    // Subtle waxy leaf cuticle specular at grazing sun angles
+    // Subtle waxy leaf cuticle specular at grazing sun angles (mostly visible when wet)
     const omN = float(1.0).sub(clamp(abs(dot(nW, viewW)), 0.01, 1.0));
     const omN2 = omN.mul(omN);
-    const fres = omN2.mul(omN2).mul(float(0.025).add(opts.fU.uWet.mul(0.12))).mul(cavity);
-    const cutSpec = mix(shaded.mul(1.15), opts.fU.uSunCol, 0.4).mul(fres).mul(dayK);
+    const fres = omN2.mul(omN2).mul(float(0.008).add(opts.fU.uWet.mul(0.09))).mul(cavity);
+    const cutSpec = mix(shaded.mul(1.05), opts.fU.uSunCol, 0.35).mul(fres).mul(dayK);
 
-    // Directional thin-leaf transmission on sun-backlit undersides (prevents pitch-black DoubleSide undersides)
+    // Restrained underside transmission so shaded leaves keep depth without glowing lime-green
     const sunV = cameraViewMatrix.mul(vec4(sunDirW, 0.0)).xyz;
     const faceV = faceToViewer(normalViewGeometry);
     const transK = clamp(dot(faceV.negate(), sunV).mul(0.65).add(0.35), 0.0, 1.0);
-    const transmit = shaded.mul(vec3(0.94, 1.10, 0.50)).mul(opts.fU.uSunCol)
-      .mul(transK.mul(0.28)).mul(float(0.40).add(leafThick.mul(0.60))).mul(cavity).mul(dayK);
+    const transmit = shaded.mul(vec3(0.88, 1.02, 0.48)).mul(opts.fU.uSunCol)
+      .mul(transK.mul(0.045)).mul(float(0.40).add(leafThick.mul(0.60))).mul(cavity).mul(dayK);
 
     mat.colorNode = shaded;
     if (opts.roughnessMap) {
       const rSamp = tslTexture(opts.roughnessMap, uv()).r;
-      mat.roughnessNode = clamp(rSamp.mul(float(0.90)).mul(float(1.0).sub(opts.fU.uWet.mul(0.48))), 0.24, 0.92);
+      mat.roughnessNode = clamp(mix(float(0.72), float(0.95), rSamp).mul(float(1.0).sub(opts.fU.uWet.mul(0.42))), 0.32, 0.96);
     } else {
-      mat.roughnessNode = clamp(mix(float(0.68), float(0.46), leafThick).mul(float(1.0).sub(opts.fU.uWet.mul(0.48))), 0.24, 0.88);
+      mat.roughnessNode = clamp(mix(float(0.88), float(0.74), leafThick).mul(float(1.0).sub(opts.fU.uWet.mul(0.42))), 0.32, 0.94);
     }
-    mat.emissiveNode = clamp(sssGlow.add(cutSpec).add(transmit), vec3(0.0, 0.0, 0.0), vec3(2.5, 2.5, 2.5));
+    mat.emissiveNode = clamp(sssGlow.add(cutSpec).add(transmit), vec3(0.0, 0.0, 0.0), vec3(0.38, 0.38, 0.38));
     mat.opacityNode = texS.a.mul(fadeKeep).mul(step(float(0.005), treeFade));
   } else {
     // Rich furrowed bark with grounded root collar AO + damp moss on lower trunks (zero milky lift!)
@@ -838,12 +838,12 @@ export function createApexEzTreeTslMaterial(opts: {
       .mul(rootAO).mul(float(1.0).sub(opts.fU.uWet.mul(0.28)));
     mat.colorNode = barkCol;
     mat.roughnessNode = clamp(float(opts.roughness).mul(float(1.0).sub(opts.fU.uWet.mul(0.48))), 0.28, 0.96);
-    mat.emissiveNode = barkCol.mul(vec3(0.05, 0.05, 0.04)).mul(float(1.0).sub(skyUp));
+    mat.emissiveNode = barkCol.mul(vec3(0.04, 0.04, 0.03)).mul(float(1.0).sub(skyUp));
     mat.opacityNode = fadeKeep.mul(step(float(0.005), treeFade));
   }
 
   if (opts.gi) {
-    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: isLeaf ? 0.07 : 0.10 });
+    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: isLeaf ? 0.025 : 0.06 });
   }
   return mat;
 }
@@ -1194,6 +1194,86 @@ export interface ApexIronportTerrainTslOptions {
   /** hero tex (north-star.md section 7, full shader only): streets and sidewalks at real-world scale (asphalt 2 m, 4 slabs of 1.7 m)
    *  with their own normal and roughness maps. Omit for the old colour-only tiling. */
   heroGround?: { asphaltNormal: THREE.Texture; asphaltRough: THREE.Texture; paveNormal: THREE.Texture; paveRough: THREE.Texture };
+  /** Cliff Raceway ground (cliffSurfaces.ts): scanned grass / dirt / rock blended by slope and land class, triplanar rock on the steep faces, inside `zone`
+   *  (min x, min z, max x, max z in world metres) and fading to the plain terrain over `fade` m past it. Only the tiles near the raceway use this variant. */
+  /** `meadow`: the map's own grass map (already bound), the colour base; the `grass` scan adds near-field blade detail over it */
+  cliffSurf?: { grass: THREE.Texture; meadow?: THREE.Texture; grassMeanLum: number; dirt: THREE.Texture; rock: THREE.Texture; groundNrm: THREE.Texture; rockNrma: THREE.Texture; rockMeanLum: number; zone: THREE.Vector4; fade: number };
+  /** share another handle's weather / map-fade uniforms (the Cliff variant follows the main terrain's) */
+  reuseUniforms?: { uWet: unknown; uPool: unknown; uMapFade: unknown };
+}
+
+/**
+ * The Cliff Raceway ground layer: grass on the flat, soil on the cut banks and in drifts, bleached gravel where the land class is beach, and the scanned cliff
+ * rock projected three ways on anything steeper than ~42 degrees. Two scales of each ground scan (the second turned 37 degrees) and 230 m / 70 m / 19 m value
+ * noise for colour drift, so no repeat lines up across a hillside. Returns the zone weight `k`, the colour, roughness and a world-space normal offset.
+ * Five textures (the albedos, grass+dirt normals packed in one, rock normal+roughness+occlusion in one): WebGPU allows 16 a stage.
+ * `lean`: one scale per scan and no rock roughness/occlusion (the iGPU tiers).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function cliffGroundLayer(cs: NonNullable<ApexIronportTerrainTslOptions['cliffSurf']>, wp: any, smoothN: any, camD: any, fSand: any, rockTint: any, lean: boolean): { k: any; col: any; rough: any; pert: any } {
+  const uZone = uniform(cs.zone);
+  const ox = max(max(uZone.x.sub(wp.x), wp.x.sub(uZone.z)), 0.0);
+  const oz = max(max(uZone.y.sub(wp.z), wp.z.sub(uZone.w)), 0.0);
+  const k = float(1.0).sub(smoothstep(float(0.0), float(cs.fade), length(vec2(ox, oz))));
+  const xz = wp.xz;
+  const big = tslNoise2(xz.div(230.0)).mul(0.6).add(tslNoise2(xz.div(70.0)).mul(0.4));
+  const mid = tslNoise2(xz.div(19.0));
+  const slope = float(1.0).sub(smoothN.y);
+  // rock from ~42 degrees, soil on the 22-38 degree banks and in drifts on the flat, gravel where the land class is beach
+  const rockW = smoothstep(float(0.24), float(0.40), slope.add(mid.sub(0.5).mul(0.12)));
+  const bankW = smoothstep(float(0.07), float(0.20), slope.add(big.sub(0.5).mul(0.08)));
+  const patchW = smoothstep(float(0.64), float(0.84), mid.mul(0.6).add(big.mul(0.4)));
+  const dirtW = clamp(max(bankW, patchW.mul(0.7)), 0.0, 1.0).mul(float(1.0).sub(rockW));
+  const sandW = clamp(fSand.mul(1.4), 0.0, 1.0).mul(float(1.0).sub(rockW));
+  const rot = vec2(dot(xz, vec2(0.799, 0.602)), dot(xz, vec2(-0.602, 0.799)));
+  const gUv = xz.div(2.6), dUv = xz.div(3.1);
+  const g1 = tslTexture(cs.grass, gUv).rgb;
+  // a second, rotated read at another scale on every tier (one fetch): it breaks the 2.6 m repeat that reads as a lawn from the road
+  const gScan = mix(g1, tslTexture(cs.grass, rot.div(9.3)).rgb, smoothstep(float(0.3), float(0.7), mid).mul(0.6));
+  // the lawn scan alone reads as a mown verge: its light and shade (and a quarter of its hue) ride over the map's own meadow grass,
+  // which keeps the dry stalks and clover of the rest of the region; the meadow map is already bound, so this is one fetch, no new binding
+  const gCol = cs.meadow
+    ? mix(tslTexture(cs.meadow, xz.div(5.6)).rgb.mul(clamp(luminance(gScan).div(cs.grassMeanLum), 0.35, 2.2)), gScan, 0.25)
+    : gScan;
+  const d1 = tslTexture(cs.dirt, dUv).rgb;
+  const dCol = lean ? d1 : mix(d1, tslTexture(cs.dirt, rot.div(11.0).add(0.37)).rgb, 0.4);
+  // the grass scan is a lush lawn: the macro noise dries and browns it in drifts, like a lakeside verge in late summer
+  const dryW = smoothstep(float(0.45), float(0.8), big.mul(0.55).add(mid.mul(0.45)));
+  const grassC = mix(gCol.mul(mix(vec3(0.66, 0.80, 0.74), vec3(0.98, 0.95, 0.70), big)),
+    vec3(luminance(gCol)).mul(vec3(1.55, 1.32, 0.72)), dryW.mul(0.3)).mul(float(0.78).add(mid.mul(0.4)));
+  const dirtC = dCol.mul(mix(vec3(0.82, 0.84, 0.88), vec3(1.05, 0.98, 0.90), big));
+  const sandC = mix(vec3(luminance(dCol)), dCol, 0.45).mul(vec3(2.0, 1.92, 1.78));
+  // rock: the scan's light and shade over the painted basalt tint, part of the scan's own sandstone hue (Pictured Rocks) let through
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const t0: any = abs(smoothN), t1: any = t0.mul(t0).mul(t0).mul(t0);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const triN: any = t1.div(max(float(1e-4), t1.x.add(t1.y).add(t1.z)));
+  const RS = 1 / 7.5;
+  const uvX = wp.zy.mul(RS), uvY = xz.mul(RS).add(0.21), uvZ = wp.xy.mul(RS).add(0.53);
+  const rTex = tslTexture(cs.rock, uvX).rgb.mul(triN.x).add(tslTexture(cs.rock, uvY).rgb.mul(triN.y)).add(tslTexture(cs.rock, uvZ).rgb.mul(triN.z));
+  const rockC = mix(rockTint.mul(luminance(rTex).div(cs.rockMeanLum)).mul(1.1), rTex.mul(0.8), 0.4);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let col: any = mix(mix(grassC, dirtC, dirtW), sandC, sandW);
+  col = mix(col, rockC, rockW);
+  // normals: planar on the ground, triplanar on the rock (whiteout-style offsets in world space), faded out with distance where they would only alias
+  const near = float(1.0).sub(smoothstep(float(90.0), float(420.0), camD));
+  const gN = tslTexture(cs.groundNrm, gUv).xy.mul(2.0).sub(1.0);
+  const dN = tslTexture(cs.groundNrm, dUv).zw.mul(2.0).sub(1.0);
+  const groundN = mix(gN, dN, max(dirtW, sandW));
+  const rX = tslTexture(cs.rockNrma, uvX), rY = tslTexture(cs.rockNrma, uvY), rZ = tslTexture(cs.rockNrma, uvZ);
+  const nX = rX.xy.mul(2.0).sub(1.0), nY = rY.xy.mul(2.0).sub(1.0), nZ = rZ.xy.mul(2.0).sub(1.0);
+  const rockP = vec3(0.0, nX.y, nX.x).mul(triN.x).add(vec3(nY.x, 0.0, nY.y).mul(triN.y)).add(vec3(nZ.x, nZ.y, 0.0).mul(triN.z));
+  const pert = mix(vec3(groundN.x, 0.0, groundN.y).mul(0.9), rockP.mul(1.25), rockW).mul(near).mul(k);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let rough: any = mix(float(0.93), float(0.96), dirtW);
+  if (lean) rough = mix(rough, float(0.86), rockW);
+  else {
+    // the packed rock map's roughness (B) and occlusion (A), from the same three reads as its normal
+    const rRA = rX.zw.mul(triN.x).add(rY.zw.mul(triN.y)).add(rZ.zw.mul(triN.z));
+    rough = mix(rough, rRA.x, rockW);
+    col = col.mul(mix(float(1.0), rRA.y, rockW.mul(0.8)));
+  }
+  return { k, col, rough, pert };
 }
 
 export interface ApexIronportTerrainTslHandle {
@@ -1221,9 +1301,12 @@ function makeFallbackMaskTex(): THREE.DataTexture {
 export function createApexIronportTerrainTslMaterial(
   opts: ApexIronportTerrainTslOptions,
 ): ApexIronportTerrainTslHandle {
-  const uWet = uniform(0);
-  const uPool = uniform(0);
-  const uMapFade = uniform(0);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ru = opts.reuseUniforms as any;
+  const uWet0 = uniform(0), uPool0 = uniform(0), uMapFade0 = uniform(0);
+  const uWet = (ru?.uWet ?? uWet0) as typeof uWet0;
+  const uPool = (ru?.uPool ?? uPool0) as typeof uPool0;
+  const uMapFade = (ru?.uMapFade ?? uMapFade0) as typeof uMapFade0;
   // Keep direct Vector references so async city_mask.json & terrain meta updates flow straight to GPU!
   const uMask = uniform(opts.maskVec);
   const uTerr = uniform(opts.terrSize);
@@ -1302,10 +1385,20 @@ export function createApexIronportTerrainTslMaterial(
     const sandC = mix(vec3(0.58, 0.50, 0.35), vec3(0.72, 0.64, 0.46), micro).mul(float(0.88).add(turfFine.mul(0.20).mul(nearDetail)));
     const meadowC = grassPbr;
     const biomeBase = mix(mix(mix(meadowC, farmC, clamp(fField.mul(1.25), 0.0, 1.0)), forestC, clamp(fForest.mul(1.25), 0.0, 1.0)), sandC, clamp(fSand.mul(1.35), 0.0, 1.0));
+    // Weathered Great Lakes industrial grass & gravel/cinder scrub breakup inside Ironworks & Harbor Districts (0 extra texture taps!)
+    const indBox1 = smoothstep(float(2320.0), float(2560.0), wp.x).mul(float(1.0).sub(smoothstep(float(4260.0), float(4480.0), wp.x)))
+      .mul(smoothstep(float(-450.0), float(-210.0), wp.z)).mul(float(1.0).sub(smoothstep(float(1100.0), float(1320.0), wp.z)));
+    const indBox2 = smoothstep(float(6620.0), float(6860.0), wp.x).mul(float(1.0).sub(smoothstep(float(7950.0), float(8180.0), wp.x)))
+      .mul(smoothstep(float(-4040.0), float(-3810.0), wp.z)).mul(float(1.0).sub(smoothstep(float(-2160.0), float(-1930.0), wp.z)));
+    const indZone = clamp(max(indBox1, indBox2), 0.0, 1.0);
+    const indGrass = grassPbr.mul(vec3(0.84, 0.78, 0.56)).mul(float(0.84).add(micro.mul(0.26)));
+    const indGrit = mix(vec3(0.18, 0.17, 0.155), vec3(0.29, 0.27, 0.24), micro).mul(float(0.84).add(turfFine.mul(0.32).mul(nearDetail)));
+    const indScrub = mix(indGrass, indGrit, smoothstep(float(0.50), float(0.78), macro.mul(0.62).add(micro.mul(0.38))));
+    const biomeInd = mix(biomeBase, indScrub, indZone.mul(0.86));
     const satLift = satCol.mul(float(1.0).add(macro.sub(0.5).mul(0.26).mul(fade)));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // the satellite photo shows the canopy tops (near-black green) where the land class is forest: let less of it onto the forest floor
-    let col: any = mix(biomeBase, satLift, float(0.18).mul(float(1.0).sub(clamp(fForest.mul(1.25), 0.0, 1.0).mul(0.5))).add(uMapFade.mul(0.26)));
+    let col: any = mix(biomeInd, satLift, float(0.18).mul(float(1.0).sub(clamp(fForest.mul(1.25), 0.0, 1.0).mul(0.5))).add(uMapFade.mul(0.26)));
 
     // Steep coastal basalt cliffs + alpine snow (reusing macro/micro + 1 strata noise)
     const slopeRaw = float(1.0).sub(smoothN.y);
@@ -1318,6 +1411,8 @@ export function createApexIronportTerrainTslMaterial(
     const rockC = photoRock(mix(vec3(0.09, 0.095, 0.105), vec3(0.23, 0.22, 0.20), strata.mul(0.65).add(micro.mul(0.35)))
       .mul(clamp(lumB.div(0.32), 0.65, 1.05)));
     col = mix(col, rockC, rockAmt);
+    const cliffL = opts.cliffSurf ? cliffGroundLayer(opts.cliffSurf, wp, smoothN, camD, fSand, rockC, true) : null;
+    if (cliffL) col = mix(col, cliffL.col, cliffL.k.mul(float(1.0).sub(road)).mul(float(1.0).sub(snowMask)));
 
     // City sidewalks, curbs & asphalt roads (reusing single asphaltMap fetch + paveMap fetch)
     const paveTile = tslTexture(opts.paveMap, wp.xz.div(2.2)).rgb.mul(float(0.86).add(micro.mul(0.20)));
@@ -1333,6 +1428,7 @@ export function createApexIronportTerrainTslMaterial(
     col = col.mul(float(1.0).sub(gWet.mul(0.26))).mul(float(1.0).sub(gPud.mul(0.30))).mul(float(1.0).sub(uWet.mul(0.14)));
 
     let rough = mix(float(0.94), float(0.72), rockAmt);
+    if (cliffL) rough = mix(rough, cliffL.rough, cliffL.k);
     rough = mix(rough, float(0.45), snowMask);
     rough = mix(rough, float(0.84), road);
     if (APEX_ASPHALT_OLD) rough = mix(rough, float(0.42), gWet);
@@ -1357,6 +1453,7 @@ export function createApexIronportTerrainTslMaterial(
     col = mix(vec3(0.031, 0.067, 0.110), col, edgeFade);
 
     void modelWorldMatrix; void positionView;
+    if (cliffL) mat.normalNode = normalize(normalWorldGeometry.add(cliffL.pert.mul(float(1.0).sub(road)))).transformDirection(cameraViewMatrix);
     mat.colorNode = col;
     mat.roughnessNode = clamp(rough, 0.04, 0.98);
     mat.metalnessNode = mix(float(0.0), float(0.06), gPud);
@@ -1401,10 +1498,18 @@ export function createApexIronportTerrainTslMaterial(
   const sandC = mix(vec3(0.62, 0.54, 0.38), vec3(0.74, 0.66, 0.48), micro);
   const meadowC = grassPbrHi;
   const biomeBase = mix(mix(mix(meadowC, farmC, clamp(fField.mul(1.25), 0.0, 1.0)), forestC, clamp(fForest.mul(1.25), 0.0, 1.0)), sandC, clamp(fSand.mul(1.35), 0.0, 1.0));
+  const indBox1Hi = smoothstep(float(2320.0), float(2560.0), wp.x).mul(float(1.0).sub(smoothstep(float(4260.0), float(4480.0), wp.x)))
+    .mul(smoothstep(float(-450.0), float(-210.0), wp.z)).mul(float(1.0).sub(smoothstep(float(1100.0), float(1320.0), wp.z)));
+  const indBox2Hi = smoothstep(float(6620.0), float(6860.0), wp.x).mul(float(1.0).sub(smoothstep(float(7950.0), float(8180.0), wp.x)))
+    .mul(smoothstep(float(-4040.0), float(-3810.0), wp.z)).mul(float(1.0).sub(smoothstep(float(-2160.0), float(-1930.0), wp.z)));
+  const indZoneHi = clamp(max(indBox1Hi, indBox2Hi), 0.0, 1.0);
+  const indGrassHi = grassPbrHi.mul(vec3(0.84, 0.78, 0.56)).mul(float(0.84).add(micro.mul(0.26)));
+  const indGritHi = mix(vec3(0.18, 0.17, 0.155), vec3(0.29, 0.27, 0.24), micro);
+  const biomeIndHi = mix(biomeBase, mix(indGrassHi, indGritHi, smoothstep(float(0.50), float(0.78), macro.mul(0.62).add(micro.mul(0.38)))), indZoneHi.mul(0.86));
   const satLift = satCol.mul(float(1.0).add(macro.sub(0.5).mul(0.28).mul(fade)));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   // the satellite photo shows the canopy tops (near-black green) where the land class is forest: let less of it onto the forest floor
-  let col: any = mix(biomeBase, satLift, float(0.18).mul(float(1.0).sub(clamp(fForest.mul(1.25), 0.0, 1.0).mul(0.5))).add(uMapFade.mul(0.26)));
+  let col: any = mix(biomeIndHi, satLift, float(0.18).mul(float(1.0).sub(clamp(fForest.mul(1.25), 0.0, 1.0).mul(0.5))).add(uMapFade.mul(0.26)));
 
   // Wine Country tulip flower rows
   const chroma = max(satCol.r, max(satCol.g, satCol.b)).sub(min(satCol.r, min(satCol.g, satCol.b)));
@@ -1446,6 +1551,8 @@ export function createApexIronportTerrainTslMaterial(
     .mul(float(1.0).sub(smoothstep(float(10.0), float(4.0), wp.y)));
   rockC = mix(photoRock(rockC), vec3(0.06, 0.10, 0.045), mossK.mul(0.55));
   col = mix(col, rockC, rockAmt);
+  const cliffF = opts.cliffSurf ? cliffGroundLayer(opts.cliffSurf, wp, smoothN, camD, fSand, rockC, false) : null;
+  if (cliffF) col = mix(col, cliffF.col, cliffF.k.mul(float(1.0).sub(road)).mul(float(1.0).sub(snowMask)));
 
   // City streets, concrete sidewalks, curbs & urban parcels/plazas/lawns beyond the track
   const urbanParcelMask = inMask.select(
@@ -1504,7 +1611,10 @@ export function createApexIronportTerrainTslMaterial(
 
   const rockR = mix(float(0.94), float(0.56), fissure.mul(float(0.35).add(blot.mul(0.65)))).mul(float(1.0).sub(uWet.mul(0.52)));
   let rough = mix(float(0.94), rockR, rockAmt);
+  if (cliffF) rough = mix(rough, cliffF.rough, cliffF.k);
   rough = mix(rough, float(0.45), snowMask);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let heroNW: any = null;
   if (HG) {
     // hero tex: roughness from the maps (asphalt 0.72-0.95, concrete 0.8-0.95) and a world-frame normal on streets and sidewalks (flat ground: u = x, v = z)
     rough = mix(rough, mix(float(0.70), float(0.96), tslTexture(HG.paveRough, paveUv).r), walk);
@@ -1516,8 +1626,14 @@ export function createApexIronportTerrainTslMaterial(
     const nG = normalWorldGeometry;
     const nW = normalize(nG.add(vec3(tn.x, float(0.0), tn.y).mul(k)));
     mat.normalNode = nW.transformDirection(cameraViewMatrix);
+    heroNW = nW;
   } else {
     rough = mix(rough, float(0.84), road);
+  }
+  if (cliffF) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const baseN: any = heroNW ?? normalWorldGeometry, cliffNW: any = normalize(baseN.add(cliffF.pert.mul(float(1.0).sub(road))));
+    mat.normalNode = cliffNW.transformDirection(cameraViewMatrix);
   }
   if (APEX_ASPHALT_OLD) rough = mix(rough, float(0.42), gWet);
   else {

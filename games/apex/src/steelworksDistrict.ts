@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bufferStop, distillationTower, flareStack, hortonSphere, manufacturingHall, railTrack, relayHut, signalGantry, wagon, bulkWarehouse } from './library/industrial';
+import { bufferStop, distillationTower, flareStack, hortonSphere, manufacturingHall, railTrack, relayHut, signalGantry, storageTank, wagon, bulkWarehouse } from './library/industrial';
 import { floodMast } from './library/port';
 import { Kit, mat, PAL, seeded } from './library/kit';
 import {
@@ -8,6 +8,14 @@ import {
   transformerYard, waterTower, weighbridge, worksOffice,
 } from './library/steelworks';
 import type { WorksEnd, WorksItem, WorksLine, WorksLot, WorksManifest } from './ironworksAudit';
+import { concreteStructMat } from './industrialCircuit';
+const _loadAsph = (f: string, srgb: boolean): THREE.Texture => {
+  const tx = new THREE.TextureLoader().load(`/games/apex/tex/bld/${f}`);
+  tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+  tx.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tx.anisotropy = 4;
+  return tx;
+};
 /** a solid for the world's collision (region.ts adds them to worldPhys) */
 export interface DistrictSolid { x: number; z: number; hw: number; hd: number; rot: number; kind: 'building' | 'pillar' | 'car' }
 
@@ -86,7 +94,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
   const manifest: WorksManifest = { items: [], lines: [], lots: [] };
   const fenceRuns: { x: number; y: number; z: number }[][] = [];
   const rnd = seeded(5813);
-  const padMat = mat(PAL.darkConcrete, 0.92);
+  const padMat = concreteStructMat(false);
   const count = (k: string, x: number, z: number): void => { counts[k] = (counts[k] ?? 0) + 1; (at[k] ??= []).push([Math.round(x), Math.round(z)]); };
   const P = o.course, n = P.length;
   // ---- the course: nearest point and distance (12 m hash) ----
@@ -254,6 +262,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
       const bs = bufferStop(); bs.position.set(p[0], p[1] + 0.33, p[2]); bs.rotation.y = Math.atan2(q[0] - p[0], q[2] - p[2]) + Math.PI; group.add(bs); count('buffer stop', p[0], p[2]);
     });
     const ln: WorksLine = { id, kind: 'rail', pts: P3.map((p) => [p[0], p[1] + 0.33, p[2]] as V3), ends: e, through, supports: [] };
+    for (let i = 0; i < P3.length - 1; i++) { const a = P3[i], b = P3[i + 1], ry = Math.atan2(b[0] - a[0], b[2] - a[2]); keepOuts.push({ x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, hw: 3.5, hd: Math.hypot(b[0] - a[0], b[2] - a[2]) / 2 + 1, c: Math.cos(ry), s: Math.sin(ry) }); }   // nothing is built on the track
     manifest.lines.push(ln); count('works railway', P3[0][0], P3[0][2]);
     return ln;
   };
@@ -268,7 +277,14 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
     return false;
   };
   const lineLen = (ln: WorksLine): number => { let L = 0; for (let i = 0; i < ln.pts.length - 1; i++) L += Math.hypot(ln.pts[i + 1][0] - ln.pts[i][0], ln.pts[i + 1][2] - ln.pts[i][2]); return L; };
-  const asphalt = mat(PAL.asphalt, 0.9), paintW = mat(0xe8e6de, 0.7), paintY = mat(PAL.safetyYellow, 0.6);
+  const asphalt = new THREE.MeshStandardMaterial({
+    color: 0x9ea0a2,
+    map: _loadAsph('ground_asphalt_dry_base.jpg', true),
+    normalMap: _loadAsph('ground_asphalt_dry_nrm.jpg', false),
+    roughnessMap: _loadAsph('ground_asphalt_dry_rgh.jpg', false),
+    roughness: 0.90,
+    metalness: 0.04,
+  }), paintW = mat(0xe8e6de, 0.7), paintY = mat(PAL.safetyYellow, 0.6);
   /** an access road (7 m) on the ground through (x, z) points: the surface a hand's breadth over the yard, a dashed centre line */
   const road = (id: string, xz: number[][], ends: [WorksEnd, WorksEnd], w = 7): WorksLine => {
     const pos: number[] = [], idx: number[] = [], dense: number[][] = [];
@@ -393,7 +409,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
   {
     const pz0 = piers[0]?.z ?? 330, xq = (piers[0]?.x ?? 4110) - 10;
     const runZ = [pz0, pz0 + 92];
-    const pileKinds: [string, number][] = [['iron ore', 0x7a3a22], ['iron ore pellets', 0x5e3a2c], ['coking coal', 0x1d1d1f], ['limestone', 0xbab4a4]];
+    const pileKinds: [string, number][] = [['iron ore', 0x7c3f26], ['iron ore pellets', 0x5c5049], ['coking coal', 0x161616], ['limestone', 0xb9b6ae]];
     runZ.forEach((rz, ri) => {
       // the runway: from 12 m inside the quay west as far as the ground stays clear (the esses beyond)
       let xw = xq - 12;
@@ -423,8 +439,9 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
         void what;
       }
       // the stacker-reclaimer, partway along
-      const sx = xw + len * (0.35 + 0.3 * ri), sr = stackerReclaimer(ri + 1);
-      sr.position.set(sx, o.ground(sx, rz), rz); sr.rotation.y = ri ? Math.PI : 0; group.add(sr); count('stacker-reclaimer', sx, rz);
+      // the stacker-reclaimer parked near one end of its runway, its boom slewed out over the end of a pile with the bucket wheel resting in it
+      const sx = ri ? xe - 16 : xw + 16, sr = stackerReclaimer(ri + 1), dx = ri ? -0.85 : 0.85, dz = ri ? 0.5 : -0.5;
+      sr.position.set(sx, o.ground(sx, rz), rz); sr.rotation.y = Math.atan2(-dz, dx); group.add(sr); count('stacker-reclaimer', sx, rz);
       manifest.items.push({ id: `stacker-${ri}`, kind: 'stacker', x: sx, z: rz, hw: 4.5, hd: 5.5, rot: 0, y: o.ground(sx, rz), gLo: o.ground(sx, rz), gHi: o.ground(sx, rz), rails: runway.id, over: ['kind:stockpile'] });
       solids.push({ x: sx, z: rz, hw: 4.5, hd: 5.5, rot: 0, kind: 'pillar' });
     });
@@ -438,11 +455,14 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
   }
 
   // ================= 3. ironmaking and steelmaking =================
-  const bf = find(() => blastFurnace(3), 3790, 612, 0, 'blast furnace', { radius: 60, yard: 3, door: 9, front: true });
-  const bof = find(() => bofShop(2), 3652, 598, 0, 'BOF shop', { radius: 50, yard: 3, door: 14, front: true });
+  // true scale (the library pieces are modelled small): a blast furnace stands ~90 m to its top, a BOF shop's converter aisle ~60 m
+  const BF_S = 1.6, BOF_S = 1.4;
+  const scaled = (g: THREE.Group, k: number): THREE.Group => { g.scale.setScalar(k); return g; };
+  const bf = find(() => scaled(blastFurnace(3), BF_S), 3800, 610, 0, 'blast furnace', { radius: 60, yard: 3, door: 9 * BF_S, front: true });
+  const bof = find(() => scaled(bofShop(2), BOF_S), 3650, 600, 0, 'BOF shop', { radius: 50, yard: 3, door: 14 * BOF_S, front: true });
   // the stockyard's charging conveyor over the course to the furnace top
   if (bf && yard.runways.length) {
-    const ch = bf.obj.userData.charge as V3, bx = bf.obj.position.x + ch[0], by = bf.obj.position.y + ch[1], bz = bf.obj.position.z + ch[2];
+    const ch = bf.obj.userData.charge as V3, bx = bf.obj.position.x + ch[0] * BF_S, by = bf.obj.position.y + ch[1] * BF_S, bz = bf.obj.position.z + ch[2] * BF_S;
     const yb = yard.belts[yard.belts.length - 1], west = yb.pts[1];
     // a junction tower at the yard belt's tail, the gallery south over the course (where the esses run out onto the diagonal) and up to the top
     const jx = west[0], jz = west[2];
@@ -459,7 +479,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
   // the hot-metal line in front of the cast house and the BOF's ladle doors: torpedo cars, slag pots, the switcher
   let hotLine: WorksLine | null = null;
   if (bf) {
-    const zl = bf.obj.position.z + 44, xa = (bof ? bof.obj.position.x - 36 : bf.obj.position.x - 120), xb = bf.obj.position.x + 58;
+    const zl = bf.it.z + bf.it.hd + 8, xa = (bof ? bof.it.x - bof.it.hw + 6 : bf.obj.position.x - 120), xb = bf.it.x + bf.it.hw + 6;
     hotLine = railLine('hot-metal-line', [[xa, zl], [xb, zl]], [{ t: 'buffer' }, { t: 'buffer' }]);
     if (hotLine) {
       const L = lineLen(hotLine), xbf = bf.obj.position.x - hotLine.pts[0][0];
@@ -470,12 +490,13 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
     }
   }
   // the slab yard between the BOF and the mill's furnace end
-  const mill = find(() => rollingMill(4, 200, 42, 17), 3712, 735, 0, 'hot strip mill', { radius: 40, yard: 3, door: 7, front: true });
-  const slabYard = bof ? find(() => { const g = new THREE.Group(); g.name = 'slab-yard'; const sl: number[][] = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) sl.push([-15 + c * 10.5, 0, -4 + r * 4, 0]); g.add(coilStock([], sl)); return g; }, mill ? mill.obj.position.x - 70 : bof.obj.position.x, mill ? mill.obj.position.z - 40 : bof.obj.position.z + 80, 0, 'slab yard', { radius: 30, yard: 2, solid: null }) : null;
+  const MILL_LEN = 250, hotZ = hotLine ? hotLine.pts[0][2] : (bf ? bf.it.z + bf.it.hd + 8 : 700);
+  const mill = find(() => rollingMill(4, MILL_LEN, 50, 30), 3725, hotZ + 42, 0, 'hot strip mill', { radius: 40, yard: 3, door: 7, front: true });
+  const slabYard = bof ? find(() => { const g = new THREE.Group(); g.name = 'slab-yard'; const sl: number[][] = []; for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) sl.push([-15 + c * 10.5, 0, -4 + r * 4, 0]); g.add(coilStock([], sl)); return g; }, mill ? mill.obj.position.x - MILL_LEN / 2 + 40 : bof.obj.position.x, mill ? mill.it.z + mill.it.hd + 18 : bof.obj.position.z + 80, 0, 'slab yard', { radius: 30, yard: 2, solid: null }) : null;
   // the coil yard at the mill's run-out end: coils in rows under two gantry cranes on their runway, the dispatch siding through it
   let coilYard: { it: WorksItem; obj: THREE.Object3D } | null = null;
   if (mill) {
-    const ex = mill.obj.position.x + 100 + 40, ez = mill.obj.position.z;
+    const ex = mill.obj.position.x + MILL_LEN / 2 + 42, ez = mill.obj.position.z;
     coilYard = find(() => { const g = new THREE.Group(); g.name = 'coil-yard'; const k = new Kit('coil-yard-floor'); k.slab(0, 0, 0, 72, 0.15, 44, mat(PAL.darkConcrete, 0.9)); g.add(k.g); const coils: number[][] = []; for (let row = 0; row < 4; row++) for (let c = 0; c < 22; c++) { if ((row * 7 + c * 3) % 9 === 0) continue; const x = -31 + c * 2.95, z = -15 + row * 7 + (row > 1 ? 5 : 0); coils.push([x, 0.15, z, 0]); if (c % 2 && row % 2) coils.push([x + 1.47, 1.75, z, 0]); } g.add(coilStock(coils, [])); return g; }, ex, ez, 0, 'coil yard', { radius: 40, yard: 2, solid: 'building' });
     if (coilYard) {
       const cy = coilYard.obj.position, gY = o.ground(cy.x, cy.z);
@@ -505,7 +526,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
   const diag = (o.sectors.container_port ?? [16, 20])[0];
   const da = o.route[diag % o.route.length], db = o.route[(diag + 1) % o.route.length], dL = Math.hypot(db[0] - da[0], db[1] - da[1]) || 1;
   const dux = (db[0] - da[0]) / dL, duz = (db[1] - da[1]) / dL, dRy = Math.atan2(-duz, dux);   // a piece's local x along the diagonal
-  const coke = find(() => cokeOvenBattery(5, 96), 3985, 848, dRy, 'coke ovens', { radius: 70, yard: 3, turns: [dRy, dRy + Math.PI] });
+  const coke = find(() => cokeOvenBattery(5, 130), 3985, 848, dRy, 'coke ovens', { radius: 70, yard: 3, turns: [dRy, dRy + Math.PI] });
   if (coke) {
     const p = coke.obj.position, ry = coke.obj.rotation.y, c = Math.cos(ry), s = Math.sin(ry);
     const w = (lx: number, lz: number): number[] => [p.x + lx * c + lz * s, p.z - lx * s + lz * c];
@@ -516,12 +537,12 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
     const coalBelt = yard.belts[1] ?? yard.belts[0];
     if (coalBelt) { const sx = coalBelt.pts[0][0] - 6, sz = coalBelt.pts[0][2]; conveyor('coal-conveyor', [[sx, deckY + 14, sz], [sx, deckY + 22, (sz + ct[1]) / 2], [ct[0], p.y + 36, ct[1]]], [{ t: 'line', id: coalBelt.id }, { t: 'item', id: coke.it.id }], { towers: [true, false] }); }
   }
-  const gh = find(() => gasHolder(16, 40), 4078, 930, 0, 'gas holder', { radius: 50, yard: 3 });
+  const gh = find(() => gasHolder(20, 62), 4078, 930, 0, 'gas holder', { radius: 50, yard: 3 });
   const flare = find(() => flareStack(42), gh ? gh.obj.position.x - 40 : 4040, gh ? gh.obj.position.z + 10 : 960, 0, 'BF gas flare', { radius: 40, yard: 2, solid: 'pillar' });
   // the power plant in the terminal's south corner: turbine hall, chimney, cooling tower; the BF gas main to it over the diagonal
-  const ct = find(() => coolingTower(44, 17), 4050, 610, 0, 'cooling tower', { radius: 60, yard: 2 });
-  const hall = find(() => bulkWarehouse(77, 26, 44, 16), ct ? ct.obj.position.x - 52 : 3990, ct ? ct.obj.position.z - 10 : 590, Math.PI / 2, 'power house', { radius: 50, yard: 3, front: true, door: 7, turns: [Math.PI / 2, 0] });
-  const stack = find(() => chimney(84, 3.4), hall ? hall.obj.position.x : 3990, hall ? hall.obj.position.z + 36 : 630, 0, 'chimney', { radius: 40, yard: 2, solid: 'pillar' });
+  const ct = find(() => coolingTower(76, 30), 4045, 610, 0, 'cooling tower', { radius: 60, yard: 2 });
+  const hall = find(() => bulkWarehouse(77, 30, 60, 24), ct ? ct.obj.position.x - 66 : 3980, ct ? ct.obj.position.z - 10 : 590, Math.PI / 2, 'power house', { radius: 50, yard: 3, front: true, door: 7, turns: [Math.PI / 2, 0] });
+  const stack = find(() => chimney(112, 4.2), hall ? hall.obj.position.x : 3990, hall ? hall.obj.position.z + 36 : 630, 0, 'chimney', { radius: 40, yard: 2, solid: 'pillar' });
   if (bf && hall) {
     const bp = bf.obj.position, hp = hall.obj.position;
     pipeRun('bf-gas-main', [[bp.x + 33, bp.y + 14, bp.z - 12], [bp.x + 60, bp.y + 14, bp.z - 12], [hp.x - 26, bp.y + 14, hp.z - 4], [hp.x - 16, bp.y + 14, hp.z]], [{ t: 'item', id: bf.it.id }, { t: 'item', id: hall.it.id }]);
@@ -666,6 +687,45 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
     for (const s of [-110, 90]) { const x = rx + ux * s + vx * 16, z = rz + uz * s + vz * 16; if (clearOfCourse(x, z, 4) && !o.water(x, z) && !o.blocked(x, z, 2)) { const h = relayHut(); h.position.set(x, o.ground(x, z), z); h.rotation.y = Math.atan2(ux, uz); group.add(h); count('relay hut', x, z); } }
   }
 
+  // ================= 6b. infill: the works crowd the course =================
+  // a real works is dense: along the whole lap, sheds, fabrication halls, process tanks, slab and coil stacks and scrap fill the ground behind the barriers
+  // in up to two rows, long sides to the track, fronts (doors) to it; every one on a level pad, clear of everything (siteRect)
+  {
+    const kinds = [
+      (k: number) => ({ obj: bulkWarehouse(600 + k, 28 + Math.floor(rnd() * 26), 18 + Math.floor(rnd() * 10), 12 + Math.floor(rnd() * 8)), kind: 'works shed', door: 5, front: true }),
+      (k: number) => ({ obj: manufacturingHall(700 + k, 36 + Math.floor(rnd() * 24), 24 + Math.floor(rnd() * 10), 10 + Math.floor(rnd() * 5), 3), kind: 'fabrication hall', door: 4.6, front: true }),
+      (k: number) => { const g = new THREE.Group(); g.name = 'process-tanks'; for (let i = 0; i < 3; i++) { const t = storageTank(800 + k * 3 + i, 6 + rnd() * 3, 10 + rnd() * 8, rnd() < 0.6, false); t.position.set(-18 + i * 18, 0, 0); g.add(t); } return { obj: g, kind: 'process tanks', door: undefined, front: false }; },
+      (k: number) => { const g = new THREE.Group(); g.name = 'stock-stacks'; const sl: number[][] = [], co: number[][] = []; for (let c = 0; c < 4; c++) for (let r = 0; r < 2; r++) { if (k % 2) for (let l = 0; l < 3; l++) sl.push([-16 + c * 10.5, l * 0.25, -3 + r * 5, 0]); else co.push([-16 + c * 3, 0, -3 + r * 5, 0], [-4 + c * 3, 0, -3 + r * 5, 0], [8 + c * 3, 0, -3 + r * 5, 0]); } g.add(coilStock(co, sl)); return { obj: g, kind: k % 2 ? 'slab stack' : 'coil stack', door: undefined, front: false }; },
+      () => { const g = new THREE.Group(); g.name = 'scrap-bay'; const pl = stockPile(34, 16, 6 + rnd() * 3, 0x4e3b2e); g.add(pl); const k2 = new Kit('scrap-bay-walls'); for (const sx of [-19, 19]) k2.slab(sx, 0, 0, 1, 4, 18, mat(PAL.concrete, 0.9)); k2.slab(0, 0, -9.5, 39, 4, 1, mat(PAL.concrete, 0.9)); g.add(k2.g); return { obj: g, kind: 'scrap bay', door: undefined, front: false }; },
+    ];
+    const weights = [0.3, 0.27, 0.13, 0.15, 0.15];
+    const pick = (): number => { let u = rnd(), i = 0; while (i < weights.length - 1 && u > weights[i]) { u -= weights[i]; i++; } return i; };
+    let acc = 0, k = 0;
+    for (let i = 0; i < n; i++) {
+      const a = P[i], b = P[(i + 1) % n]; acc += Math.hypot(b.x - a.x, b.z - a.z);
+      if (acc < 34) continue;
+      acc = 0;
+      const [tx, tz] = tanAt(i);
+      for (const side of [1, -1]) {
+        const nx = -tz * side, nz = tx * side, ry = Math.atan2(-nx, -nz);          // front to the course, long side along it
+        let d = 16, rows = 0;
+        while (d < 90 && rows < 2) {
+          const f = kinds[pick()](k), bb = footprint(f.obj), depth = bb.max.z - bb.min.z;
+          let placedHere = false;
+          for (let tries = 0; tries < 3 && !placedHere; tries++, d += 4) {
+            const dc = d + depth / 2 + 2, x = a.x + nx * dc, z = a.z + nz * dc;
+            if (nearCourse(x, z, 120).d < dc - 4) continue;                         // another stretch of the course is nearer: not this one's frontage
+            const r = lotRect(bb, x, z, ry, 2.5), g = siteRect(r);
+            if (!g) continue;
+            put(f.obj, bb, x, z, ry, g, f.kind, { yard: 2.5, front: f.front, door: f.door, solid: 'building' });
+            placedHere = true; rows++; k++; d = dc + depth / 2 + 10;
+          }
+          if (!placedHere) d += 10;
+        }
+      }
+    }
+  }
+
   // ================= 7. yard dressing: light towers, forklifts, signs, bollards, puddles and oil =================
   for (const it of manifest.items.filter((i) => /blast furnace|BOF|coil yard|hot strip|coke|stockpile|grandstand/.test(i.kind))) {
     const c = Math.cos(it.rot), s = Math.sin(it.rot);
@@ -716,12 +776,69 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
     const u = obj.userData as { plume?: number[]; quench?: number[] };
     const hook = u.plume ?? u.quench;
     if (!hook) continue;
-    const c = Math.cos(obj.rotation.y), s = Math.sin(obj.rotation.y);
-    plumes.push([obj.position.x + hook[0] * c + hook[2] * s, obj.position.y + hook[1], obj.position.z - hook[0] * s + hook[2] * c, hook[3] ?? 3]);
+    const c = Math.cos(obj.rotation.y), s = Math.sin(obj.rotation.y), k = obj.scale.x;
+    plumes.push([obj.position.x + (hook[0] * c + hook[2] * s) * k, obj.position.y + hook[1] * k, obj.position.z + (-hook[0] * s + hook[2] * c) * k, (hook[3] ?? 3) * k]);
   }
-  if (bf) { const p = bf.obj.position; plumes.push([p.x, p.y + 49, p.z, 1.6]); }
-  if (bof) { const p = bof.obj.position; plumes.push([p.x + 18, p.y + 72, p.z - 26, 1.8]); }
+  if (bf) { const p = bf.obj.position; plumes.push([p.x, p.y + 49 * BF_S, p.z, 1.6 * BF_S]); }
+  if (bof) { const p = bof.obj.position; plumes.push([p.x + 18 * BOF_S, p.y + 72 * BOF_S, p.z - 26 * BOF_S, 1.8 * BOF_S]); }
   const pm = buildPlumes(plumes); if (pm) { group.add(pm); counts.plume = plumes.length; }
+
+  // ---- the works floor: hardstanding, compacted gravel and slag in place of lawn, black and red with coal and ore dust by the stockyards, furnace and
+  // ovens (one draped mesh, vertex coloured, one draw); the strip by the barriers stays verge ----
+  {
+    const C = 8, cells = new Set<number>(), key = (i: number, j: number): number => i * 65536 + j;
+    const mark = (r: Rect, grow: number): void => {
+      const R = Math.hypot(r.hw + grow, r.hd + grow), g2 = { ...r, hw: r.hw + grow, hd: r.hd + grow };
+      for (let i = Math.floor((r.x - R) / C); i <= Math.floor((r.x + R) / C); i++) for (let j = Math.floor((r.z - R) / C); j <= Math.floor((r.z + R) / C); j++) if (inRect(g2, (i + 0.5) * C, (j + 0.5) * C)) cells.add(key(i, j));
+    };
+    for (const it of manifest.items) if (!/grandstand|marshal|light/.test(it.kind)) mark({ x: it.x, z: it.z, hw: it.hw, hd: it.hd, c: Math.cos(it.rot), s: Math.sin(it.rot) }, /stockpile|blast|BOF|mill|coke|coil yard|slab|scrap/.test(it.kind) ? 26 : 12);
+    for (const ln of manifest.lines) if (ln.kind !== 'fence') for (let q = 0; q < ln.pts.length - 1; q++) { const a = ln.pts[q], b = ln.pts[q + 1], L = Math.hypot(b[0] - a[0], b[2] - a[2]), ry = Math.atan2(b[0] - a[0], b[2] - a[2]); mark({ x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, hw: 6, hd: L / 2, c: Math.cos(ry), s: Math.sin(ry) }, 2); }
+    for (const poly of STEEL_CLEAR) { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const [x, z] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); } for (let i = Math.floor(x0 / C); i <= Math.floor(x1 / C); i++) for (let j = Math.floor(z0 / C); j <= Math.floor(z1 / C); j++) if (inPolygon(poly, (i + 0.5) * C, (j + 0.5) * C)) cells.add(key(i, j)); }
+    const dusty = manifest.items.filter((it) => /stockpile|blast|coke|scrap|slag/.test(it.kind)).map((it) => ({ x: it.x, z: it.z, r: Math.max(it.hw, it.hd) + 30, col: /pile-2|coke/.test(it.id + ' ' + it.kind) ? [0.137, 0.15, 0.12] : /pile-0|pile-1|blast|scrap/.test(it.id + ' ' + it.kind) ? [0.378, 0.283, 0.178] : [0.326, 0.335, 0.24] }));
+    const pos: number[] = [], col: number[] = [], idx: number[] = [], vid = new Map<number, number>(), nr = seeded(4242);
+    const vert = (i: number, j: number): number => {
+      const k = key(i, j); let v = vid.get(k); if (v !== undefined) return v;
+      const x = i * C, z = j * C; v = pos.length / 3; vid.set(k, v); pos.push(x, o.ground(x, z) + 0.09, z);
+      const n0 = 0.88 + nr() * 0.2, f = Math.sin(x * 0.013 + z * 0.007) * Math.sin(z * 0.011 - x * 0.005);
+      // warm concrete hardstanding (~0.45 linear), darker compacted gravel bands and oil-dark tarmac patches. Standard materials here pick up a magenta lift
+      // from the scene lighting/grade (green comes out ~13% low against red and blue; the terrain's own TSL material doesn't), so the albedo carries extra
+      // green and less blue to land on dusty warm grey on screen, matching the dirt around the works
+      const base = f > 0.35 ? [0.234, 0.252, 0.199] : f < -0.3 ? [0.326, 0.346, 0.26] : [0.447, 0.48, 0.363];
+      for (let q = 0; q < 3; q++) base[q] *= n0;
+      let w = 0, dc = [0, 0, 0];
+      for (const d of dusty) { const t = 1 - Math.hypot(d.x - x, d.z - z) / d.r; if (t > w) { w = t; dc = d.col; } }
+      w = Math.min(0.8, Math.max(0, w) * 1.3);
+      col.push(base[0] * (1 - w) + dc[0] * w, base[1] * (1 - w) + dc[1] * w, base[2] * (1 - w) + dc[2] * w);
+      return v;
+    };
+    for (const k of cells) {
+      const i = Math.floor(k / 65536), j = k - i * 65536, cx = (i + 0.5) * C, cz = (j + 0.5) * C;
+      if (o.water(cx, cz) || nearCourse(cx, cz, 30).d < 10 || o.blocked(cx, cz, -7.9)) continue;   // (blocked at r -7.9: streets and the world's buildings, not the course's own margin)
+      const a = vert(i, j), b = vert(i + 1, j), c = vert(i + 1, j + 1), d = vert(i, j + 1);
+      idx.push(a, d, c, a, c, b);
+    }
+    if (idx.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+      const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+      floor.name = 'steelworks-floor'; floor.receiveShadow = true; floor.castShadow = false; floor.userData.keep = true; group.add(floor);
+      counts['floor m2'] = (idx.length / 6) * C * C;
+    }
+  }
+  // ---- shadows: only the big pieces cast them (the iGPU budget); small kit, rolling stock, vehicles, signs, fences, pipes and pads do not ----
+  {
+    const small = /bollard|sign|forklift|wagon|car|truck|torpedo|slag-pot|loco|switcher|flood|mast|fence|marshal|crowd|rail-track|buffer|relay|pad|road|puddle|oil|weighbridge|steel-coils|steel-slabs/i;
+    const box = new THREE.Box3(), size = new THREE.Vector3();
+    for (const root of [group, raceDress]) {
+      root.updateMatrixWorld(true);
+      root.traverse((m) => {
+        const me = m as THREE.Mesh; if (!me.isMesh || !me.castShadow) return;
+        let named = false; for (let q: THREE.Object3D | null = me; q && q !== root; q = q.parent) if (small.test(q.name)) { named = true; break; }
+        if (!me.geometry.boundingBox) me.geometry.computeBoundingBox();
+        box.copy(me.geometry.boundingBox!).applyMatrix4(me.matrixWorld).getSize(size);
+        if (named || size.y < 3 || Math.max(size.x, size.z) < 2.5 || (me as unknown as THREE.InstancedMesh).isInstancedMesh) me.castShadow = false;
+      });
+    }
+  }
   return { group, raceDress, fenceRuns, counts, at, solids, lots: placed, manifest };
 }
 

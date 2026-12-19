@@ -1,6 +1,78 @@
 import * as THREE from 'three';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { createApexBarrierTslMaterial } from './tsl/apexMaterialsTsl';
+import { polishedProfile } from './courseProfile';
+
+const _structTexCache = new Map<string, THREE.Texture>();
+function loadStructTex(file: string, srgb: boolean, repeat = 1): THREE.Texture {
+  const key = `${file}|${srgb ? 1 : 0}|${repeat}`;
+  const hit = _structTexCache.get(key);
+  if (hit) return hit;
+  const tl = new THREE.TextureLoader();
+  const tx = tl.load(`/games/apex/tex/bld/${file}`);
+  tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+  tx.repeat.set(repeat, repeat);
+  tx.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tx.anisotropy = 4;
+  _structTexCache.set(key, tx);
+  return tx;
+}
+
+const _structMatCache = new Map<string, THREE.Material>();
+/** Photo-scanned weathered cast-concrete material for industrial overpasses, retaining walls, piers & caps. */
+export function concreteStructMat(doubleSide = false): THREE.Material {
+  const k = `conc:${doubleSide ? 2 : 1}`;
+  const hit = _structMatCache.get(k);
+  if (hit) return hit;
+  const m = new THREE.MeshStandardMaterial({
+    color: 0xaead9e,
+    map: loadStructTex('tex-shared-16-concrete-weathered_base.jpg', true, 1),
+    normalMap: loadStructTex('tex-shared-16-concrete-weathered_nrm.jpg', false, 1),
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: loadStructTex('tex-shared-16-concrete-weathered_rgh.jpg', false, 1),
+    roughness: 0.92,
+    metalness: 0.04,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  _structMatCache.set(k, m);
+  return m;
+}
+
+/** Photo-scanned weathered riveted structural steel for overpass girders, flanges, railings & rail bridges. */
+export function girderSteelMat(): THREE.Material {
+  const k = 'steel:girder';
+  const hit = _structMatCache.get(k);
+  if (hit) return hit;
+  const m = new THREE.MeshStandardMaterial({
+    color: 0x4f565a,
+    map: loadStructTex('tex-shared-14-steel-panel_base.jpg', true, 1),
+    normalMap: loadStructTex('tex-shared-14-steel-panel_nrm.jpg', false, 1),
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: loadStructTex('tex-shared-14-steel-panel_rgh.jpg', false, 1),
+    roughness: 0.62,
+    metalness: 0.72,
+  });
+  _structMatCache.set(k, m);
+  return m;
+}
+
+/** Photo-scanned crushed track ballast / slag gravel for industrial rail bridges. */
+export function ballastStructMat(): THREE.Material {
+  const k = 'slag:ballast';
+  const hit = _structMatCache.get(k);
+  if (hit) return hit;
+  const m = new THREE.MeshStandardMaterial({
+    color: 0x5d5750,
+    map: loadStructTex('tex-shared-24-stone-rubble_base.jpg', true, 2),
+    normalMap: loadStructTex('tex-shared-24-stone-rubble_nrm.jpg', false, 2),
+    normalScale: new THREE.Vector2(1.5, 1.5),
+    roughnessMap: loadStructTex('tex-shared-24-stone-rubble_rgh.jpg', false, 2),
+    roughness: 0.98,
+    metalness: 0.02,
+  });
+  _structMatCache.set(k, m);
+  return m;
+}
 
 type BarrierScan = { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement; tile: number };
 let _barrierScan: Promise<BarrierScan | null> | null = null;
@@ -288,7 +360,8 @@ export interface GradeFeature { kind: 'bridge' | 'underpass'; at: number[]; clea
  * height - clearance - the rail bridge's depth), each held level for 18 m either side of the crossing and eased back to the ground over `ramp` metres
  * (a cosine ease: the grade is steepest mid-ramp, about 9 % for a 7.5 m rise over 120 m). Worked out once from the ground as it is before any cutting.
  */
-export function industrialProfile(P: { x: number; z: number }[], grade: GradeFeature[], ground: (x: number, z: number) => number): number[] {
+export function industrialProfile(P: { x: number; z: number }[], grade: GradeFeature[], ground: (x: number, z: number) => number, opts: { polish?: boolean; levels?: (number | undefined)[] } = {}): number[] {
+  if (opts.polish) return polishedProfile(P, grade, ground, { levels: opts.levels }).ys;
   const n = P.length, cum = [0];
   for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z));
   const total = cum[n - 1] + Math.hypot(P[0].x - P[n - 1].x, P[0].z - P[n - 1].z);
@@ -340,8 +413,34 @@ export function industrialProfile(P: { x: number; z: number }[], grade: GradeFea
 /** cut the ground down under the road where it runs below it (the underpass and its ramps). The height map is a 12 m grid and the drawn terrain coarser
  *  still, so a narrow cut with vertical sides cannot exist in it (the ground would close over the road): it is an open cutting, at road level for 26 m
  *  either side of the centre line and easing back up to the ground by 52 m; the rail crosses it on a long span (buildIndustrialCircuit) */
-export function carveIndustrialCutting(heights: Float32Array, W: number, H: number, mpp: number, ox: number, oz: number, P: { x: number; z: number }[], ys: number[], ground: (x: number, z: number) => number): number {
+export function carveIndustrialCutting(heights: Float32Array, W: number, H: number, mpp: number, ox: number, oz: number, P: { x: number; z: number }[], ys: number[], ground: (x: number, z: number) => number,
+  /** the civil pass: each cell is cut to the formation of the course point nearest it, so a cutting's deep floor never digs out from under the
+   *  ramp climbing out of it (it left the road 2.5 m over a hole on the underpass approaches) */
+  opts: { nearest?: boolean } = {}): number {
   let cells = 0;
+  if (opts.nearest) {
+    const R0 = 26, R = 52, near = new Map<number, [number, number]>();
+    P.forEach((p, i) => {
+      if (ys[i] > ground(p.x, p.z) - 0.4) return;
+      const ci = Math.round((p.x - ox) / mpp + W / 2), cj = Math.round((p.z - oz) / mpp + H / 2), rc = Math.ceil(R / mpp);
+      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let ii = Math.max(0, ci - rc); ii <= Math.min(W - 1, ci + rc); ii++) near.set(j * W + ii, [1e9, -1]);
+    });
+    // the nearest course point (any point, in the cutting or out of it) to every cell the cutting can reach
+    P.forEach((p, i) => {
+      const ci = Math.round((p.x - ox) / mpp + W / 2), cj = Math.round((p.z - oz) / mpp + H / 2), rc = Math.ceil(R / mpp);
+      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let ii = Math.max(0, ci - rc); ii <= Math.min(W - 1, ci + rc); ii++) {
+        const k = j * W + ii, e = near.get(k); if (!e) continue;
+        const d = Math.hypot(((ii - W / 2) * mpp) + ox - p.x, ((j - H / 2) * mpp) + oz - p.z); if (d < e[0]) { e[0] = d; e[1] = i; }
+      }
+    });
+    for (const [k, [d, i]] of near) {
+      if (i < 0 || d > R) continue;
+      const w = d <= R0 ? 1 : 1 - ((d - R0) / (R - R0)) ** 2 * (3 - 2 * (d - R0) / (R - R0));
+      const nh = heights[k] + (ys[i] - 0.3 - heights[k]) * w;
+      if (nh < heights[k]) { heights[k] = nh; cells++; }
+    }
+    return cells;
+  }
   P.forEach((p, i) => {
     const g = ground(p.x, p.z); if (ys[i] > g - 0.4) return;
     const R0 = 26, R = 52, ci = Math.round((p.x - ox) / mpp + W / 2), cj = Math.round((p.z - oz) / mpp + H / 2), rc = Math.ceil(R / mpp);
@@ -362,7 +461,10 @@ export function carveIndustrialCutting(heights: Float32Array, W: number, H: numb
  * above only digs where the course runs below ground; on a hillside the 12 m terrain grid otherwise rose through the pavement on the uphill edge.
  * Fill first, cut second, so where two legs meet (the bridge over the underpass) the lower leg's cutting wins; no fill under a deck (> 4 m up) or into the water (piers stand out over it).
  */
-export function carveCourseFormation(heights: Float32Array, W: number, H: number, mpp: number, ox: number, oz: number, P: { x: number; z: number }[], ys: number[]): { cut: number; filled: number } {
+export function carveCourseFormation(heights: Float32Array, W: number, H: number, mpp: number, ox: number, oz: number, P: { x: number; z: number }[], ys: number[],
+  /** the civil pass (Ironworks): the formation's level under the road surface (-0.3 m: 0.72 m under the pavement), the highest fill (an embankment up to the
+   *  abutments instead of a low deck over a 2 m gap), and where no fill may go (under the bridges over the rail and the highway) */
+  opts: { level?: number; fillMax?: number; noFill?: (x: number, z: number) => boolean } = {}): { cut: number; filled: number } {
   const FLAT = 20, CUT_R = 52, FILL_R = 44, n = H * W;
   const ease = (t: number): number => 1 - t * t * (3 - 2 * t);
   const each = (R: number, fn: (k: number, d: number, i: number) => void): void => P.forEach((p, i) => {
@@ -373,24 +475,32 @@ export function carveCourseFormation(heights: Float32Array, W: number, H: number
   });
   // fill: the nearest course point sets the level (an embankment), raise only
   const best = new Float32Array(n).fill(1e9), lvl = new Float32Array(n);
-  each(FILL_R, (k, d, i) => { if (d < best[k]) { best[k] = d; lvl[k] = ys[i] - 0.3; } });
+  const LV = opts.level ?? -0.3, FMAX = opts.fillMax ?? 4;
+  each(FILL_R, (k, d, i) => { if (d < best[k]) { best[k] = d; lvl[k] = ys[i] + LV; } });
   let filled = 0, cut = 0;
   for (let k = 0; k < n; k++) {
     if (best[k] > FILL_R) continue;
-    const t = lvl[k], h = heights[k]; if (t <= h || t - h > 4 || h < 2.5) continue;   // and never fill the water under a pier or a wharf
+    const t = lvl[k], h = heights[k]; if (t <= h || t - h > FMAX || h < 2.5) continue;   // and never fill the water under a pier or a wharf
+    if (opts.noFill) { const j = Math.floor(k / W), i = k - j * W; if (opts.noFill((i - W / 2) * mpp + ox, (j - H / 2) * mpp + oz)) continue; }
     const w = best[k] <= FLAT ? 1 : ease((best[k] - FLAT) / (FILL_R - FLAT));
     heights[k] = h + (t - h) * w; filled++;
   }
   // cut: every course point digs down to its level, lower only (the lowest leg wins)
   each(CUT_R, (k, d, i) => {
-    const t = ys[i] - 0.3, h = heights[k]; if (t >= h) return;
+    const t = ys[i] + LV, h = heights[k]; if (t >= h) return;
     const w = d <= FLAT ? 1 : ease((d - FLAT) / (CUT_R - FLAT)), nh = h + (t - h) * w;
     if (nh < h) { heights[k] = nh; cut++; }
   });
   return { cut, filled };
 }
 
-export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; pitOpening?: (x:number,z:number)=>boolean; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[]; pierClear?: (x: number, z: number) => boolean }): IndustrialCircuit {
+export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; pitOpening?: (x:number,z:number)=>boolean; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[]; pierClear?: (x: number, z: number) => boolean;
+  /** the civil pass (?iwpolish=0 turns it off): the road laid every 2 m on its profile's curve (not 6 m chords), a paved shoulder out past the barriers so
+   *  they stand flush on it, a concrete edge down to the land, open steel rail bridges; `levels` = each grade feature's rail/road height (polishedProfile) */
+  polish?: boolean; levels?: number[];
+  /** with the civil pass, per grade feature: the railway's own bridge run over the underpass (its abutments' points and rail-head heights, and the deck's
+   *  half width); the girder span is laid along it, end to end, and the line's own deck is left out (railScenes setCarriedRailBridges) */
+  railSpans?: ({ x0: number; z0: number; y0: number; x1: number; z1: number; y1: number; half: number } | undefined)[] }): IndustrialCircuit {
   const P = o.path, n = P.length;
   const group = new THREE.Group(); group.name = 'industrial-circuit';
   const event = new THREE.Group(), publicRails = new THREE.Group();
@@ -403,20 +513,71 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
   const yAt = (i: number): number => (o.ys ? o.ys[i] : o.ground(P[i].x, P[i].z)) + LIFT;
   const tan = (i: number): { tx: number; tz: number } => { const a = P[(i - 1 + n) % n], b = P[(i + 1) % n]; const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { tx: dx / l, tz: dz / l }; };
 
-  const strip = (half: number, off: number, lift: number, mat: THREE.Material, uvLen: number, closed = true): THREE.Mesh => {
-    const pos: number[] = [], uv: number[] = [], idx: number[] = []; let dist = 0;
-    const m = closed ? n + 1 : n;
-    for (let k = 0; k < m; k++) {
-      const i = k % n, { tx, tz } = tan(i), nx = -tz, nz = tx, p = P[i];
-      if (k > 0) dist += Math.hypot(p.x - P[(k - 1) % n].x, p.z - P[(k - 1) % n].z);
-      const y = yAt(i) + lift;
-      pos.push(p.x + nx * (off + half), y, p.z + nz * (off + half), p.x + nx * (off - half), y, p.z + nz * (off - half)); uv.push(0, dist / uvLen, 1, dist / uvLen);
+  // the stations the road is laid on: the path's points, and with the civil pass every ~2 m between them, the height on a cubic (Hermite) curve through
+  // the profile (its grade continuous: a 6 m chord put a grade break at every point) and the cross direction turned smoothly between the points' own
+  const segLen = (i: number): number => Math.hypot(P[(i + 1) % n].x - P[i].x, P[(i + 1) % n].z - P[i].z) || 1;
+  const slopeAt = (i: number): number => { const a = (i - 1 + n) % n, b = (i + 1) % n; return (yAt(b) - yAt(a)) / (segLen(a) + segLen(i)); };
+  const stations: { x: number; z: number; nx: number; nz: number; y: number; i: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, L = segLen(i), m = o.polish ? Math.max(1, Math.ceil(L / 2)) : 1, t0 = tan(i), t1 = tan(j), y0 = yAt(i), y1 = yAt(j), m0 = slopeAt(i) * L, m1 = slopeAt(j) * L;
+    for (let s = 0; s < m; s++) {
+      const t = s / m, t2 = t * t, t3 = t2 * t;
+      let tx = t0.tx + (t1.tx - t0.tx) * t, tz = t0.tz + (t1.tz - t0.tz) * t; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      const y = (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * m1;
+      stations.push({ x: P[i].x + (P[j].x - P[i].x) * t, z: P[i].z + (P[j].z - P[i].z) * t, nx: -tz, nz: tx, y, i });
     }
-    for (let k = 0; k < m - 1; k++) { const q = k * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
+  }
+  const ns = stations.length;
+  /** a ribbon across the stations between lateral offsets `cols` (each with its u), `lift` over the road */
+  const ribbon = (cols: [number | ((k: number) => number), number][], lift: number, mat: THREE.Material, uvLen: number, closed = true): THREE.Mesh => {
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [], nc = cols.length; let dist = 0;
+    const m = closed ? ns + 1 : ns;
+    for (let k = 0; k < m; k++) {
+      const s = stations[k % ns];
+      if (k > 0) { const q = stations[(k - 1) % ns]; dist += Math.hypot(s.x - q.x, s.z - q.z); }
+      for (const [c, u] of cols) { const off = typeof c === 'number' ? c : c(k % ns); pos.push(s.x + s.nx * off, s.y + lift, s.z + s.nz * off); uv.push(u, dist / uvLen); }
+    }
+    for (let k = 0; k < m - 1; k++) for (let c = 0; c < nc - 1; c++) { const q = k * nc + c, r = q + nc; idx.push(q, r, q + 1, q + 1, r, r + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; return mesh;
   };
-  const road = strip(6.2, 0, 0, asphalt, 8); road.name = 'industrial-circuit-road'; group.add(road);
+  const strip = (half: number, off: number, lift: number, mat: THREE.Material, uvLen: number, closed = true): THREE.Mesh => ribbon([[off + half, 0], [off - half, 1]], lift, mat, uvLen, closed);
+  // with the civil pass the pavement runs on past the white lines to a shoulder 7.7 m out (the barrier's foot stands on it, 6.6 to 7.2 m), the
+  // texture's dark edge band stretched over it; it narrows to the road's own edge where another leg of the course comes that close
+  const SHOULDER = 7.7;
+  const otherLegNear = (x: number, z: number, i: number, r: number): boolean => { for (let j = 0; j < n; j++) { const di = Math.min(Math.abs(j - i), n - Math.abs(j - i)); if (di >= 8 && Math.abs(P[j].x - x) < r && Math.abs(P[j].z - z) < r && Math.hypot(P[j].x - x, P[j].z - z) < r) return true; } return false; };
+  const shoulderOut = (side: number): Float32Array => {
+    const w = new Float32Array(ns);
+    stations.forEach((s, k) => { w[k] = otherLegNear(s.x + s.nx * side * SHOULDER, s.z + s.nz * side * SHOULDER, s.i, SHOULDER) ? 6.2 : SHOULDER; });
+    return w;
+  };
+  const shL = o.polish ? shoulderOut(1) : null, shR = o.polish ? shoulderOut(-1) : null;
+  const road = o.polish ? ribbon([[(k) => shL![k], -0.035], [6.2, 0], [-6.2, 1], [(k) => -shR![k], 1.035]], 0, asphalt, 8) : strip(6.2, 0, 0, asphalt, 8);
+  road.name = 'industrial-circuit-road'; group.add(road);
+  if (o.polish) {
+    // the shoulder's concrete edge: from the pavement's edge down into the land (0.3 m under it), or a 1.3 m fascia where the road stands higher (a
+    // deck, a fill): the pavement no longer ends in a lip over the verge, and nothing shows under the barrier's foot
+    const pos: number[] = [], idx: number[] = [];
+    for (const [side, w] of [[1, shL!], [-1, shR!]] as [number, Float32Array][]) {
+      let prev = -1;
+      for (let k = 0; k <= ns; k++) {
+        const s = stations[k % ns], off = w[k % ns], x = s.x + s.nx * side * off, z = s.z + s.nz * side * off;
+        const g = o.ground(s.x + s.nx * side * (off + 0.6), s.z + s.nz * side * (off + 0.6));
+        if (off < SHOULDER || g > s.y - 0.05) { prev = -1; continue; }                   // no shoulder here (another leg), or the land is up at the road (a cut)
+        const yb = Math.max(g - 0.3, s.y - 1.3), v = pos.length / 3;
+        pos.push(x, s.y + 0.005, z, x + s.nx * side * 0.08, yb, z + s.nz * side * 0.08);
+        if (prev >= 0) idx.push(prev, v, prev + 1, prev + 1, v, v + 1);
+        prev = v;
+      }
+    }
+    if (idx.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+      const uvArr = new Float32Array((pos.length / 3) * 2);
+      for (let vi = 0; vi < pos.length / 3; vi++) { uvArr[vi * 2] = (pos[vi * 3] + pos[vi * 3 + 2]) * 0.22; uvArr[vi * 2 + 1] = pos[vi * 3 + 1] * 0.35; }
+      g.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+      const edge = new THREE.Mesh(g, concreteStructMat(true)); edge.name = 'industrial-shoulder-edge'; edge.receiveShadow = true; group.add(edge);
+    }
+  }
   const paint = (c: number): THREE.Material => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   group.add(strip(0.09, -5.7, 0.03, paint(0xeeeeea), 8), strip(0.09, 5.7, 0.03, paint(0xeeeeea), 8));
 
@@ -546,71 +707,201 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         if (k >= 3000) break;
         const off = 8.0 + row * 0.75, x = P[i].x + nx * side * off, z = P[i].z + nz * side * off;
         if (onOtherLeg(x, z, i) || inCrossing(x, z)) continue;
-        tp.set(x, (o.ys ? o.ys[i] : o.ground(x, z)) + 0.2 + h * 0.34, z); im.setMatrixAt(k++, m4.compose(tp, q, sc));
+        // with the civil pass they stand on the land behind the shoulder (they hung 0.3 m over it), and none off the edge of a deck or a high fill
+        const gg = o.ground(x, z); if (o.polish && yAt(i) - gg > 1.2) continue;
+        tp.set(x, (o.polish ? gg + 0.17 : (o.ys ? o.ys[i] : o.ground(x, z)) + 0.2) + h * 0.34, z); im.setMatrixAt(k++, m4.compose(tp, q, sc));
       }
     }
     im.count = k; im.castShadow = true; event.add(im);
   }
-  // ---- the bridge and the underpass: structure where the road leaves the ground ----
+  // ---- the bridge and the underpass: weathered concrete & riveted steel girder overpasses ----
   if (o.ys) {
-    const conc = new THREE.MeshStandardMaterial({ color: 0x9c9a94, roughness: 0.88 }), steelM = new THREE.MeshStandardMaterial({ color: 0x5d6368, roughness: 0.55, metalness: 0.5 });
-    const deckPos: number[] = [], deckIdx: number[] = [], wallPos: number[] = [], wallIdx: number[] = [];
-    const pierGeo = new THREE.BoxGeometry(2.2, 1, 2.2), capGeo = new THREE.BoxGeometry(15.5, 1.1, 2.6);
-    const piers: THREE.Matrix4[] = [], caps: THREE.Matrix4[] = [];
+    const conc = concreteStructMat(false);
+    const steelM = girderSteelMat();
+    const deckPos: number[] = [], deckUv: number[] = [], deckIdx: number[] = [];
+    const wallPos: number[] = [], wallUv: number[] = [], wallIdx: number[] = [];
+    const pierGeo = new THREE.BoxGeometry(2.05, 1, 2.05);
+    { const pp = pierGeo.getAttribute('position') as THREE.BufferAttribute; for (let vi = 0; vi < pp.count; vi++) if (pp.getY(vi) > 0) { pp.setX(vi, pp.getX(vi) * 0.84); pp.setZ(vi, pp.getZ(vi) * 0.84); } pierGeo.computeVertexNormals(); }
+    const footingGeo = new THREE.BoxGeometry(3.2, 0.9, 3.2);
+    const capGeo = new THREE.BoxGeometry(15.6, 1.15, 2.55);
+    const girderGeo = new THREE.BoxGeometry(0.32, 1.18, 1);
+    const flangeGeo = new THREE.BoxGeometry(0.56, 0.14, 1);
+    const railPostGeo = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+    const railBarGeo = new THREE.BoxGeometry(0.10, 0.10, 1);
+    const scupperGeo = new THREE.BoxGeometry(0.36, 0.18, 0.36);
+    const jointGeo = new THREE.BoxGeometry(0.34, 1.38, 0.28);
+    const piers: THREE.Matrix4[] = [], footings: THREE.Matrix4[] = [], caps: THREE.Matrix4[] = [];
+    const girders: THREE.Matrix4[] = [], flanges: THREE.Matrix4[] = [], posts: THREE.Matrix4[] = [], bars: THREE.Matrix4[] = [];
+    const scuppers: THREE.Matrix4[] = [], joints: THREE.Matrix4[] = [];
     const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    let lastPier = -1e9, dist = 0;
+    let lastPier = -1e9, lastJoint = -1e9, dist = 0;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, { tx, tz } = tan(i), nx = -tz, nz = tx, p = P[i], q = P[j], { tx: tx2, tz: tz2 } = tan(j), nx2 = -tz2, nz2 = tx2;
+      const segLen = Math.hypot(q.x - p.x, q.z - p.z);
       if (i) dist += Math.hypot(p.x - P[i - 1].x, p.z - P[i - 1].z);
       const y = yAt(i), y2 = yAt(j), g = o.ground(p.x, p.z), g2 = o.ground(q.x, q.z);
-      // deck: a 1.2 m slab under the road wherever it stands clear of the ground, its edges dropped to show the deck's depth
+      const dPrev = dist - segLen;
       if (y - g > 1.6 || y2 - g2 > 1.6) {
         const b = deckPos.length / 3, W2 = 7.6;
-        for (const [px, pz, yy, ax, az] of [[p.x, p.z, y, nx, nz], [q.x, q.z, y2, nx2, nz2]] as number[][]) deckPos.push(px + ax * W2, yy - 0.06, pz + az * W2, px - ax * W2, yy - 0.06, pz - az * W2, px + ax * W2, yy - 1.3, pz + az * W2, px - ax * W2, yy - 1.3, pz - az * W2);
-        // top, bottom, both sides (vertex order: 0 L-top, 1 R-top, 2 L-bot, 3 R-bot for this point; +4 for the next)
+        // the civil pass: a low approach (under 5.5 m, away from the bridges over the rail and the highway) is a retained fill, not a deck on stub piers 2 m
+        // over the dirt: its faces run down into the ground as concrete retaining walls, and nothing hangs under it
+        const drop: number[] = [];
+        const walled = !!o.polish && Math.max(y - g, y2 - g2) < 5.5 && !(o.grade ?? []).some((f) => f.kind === 'bridge' && Math.hypot(p.x - f.at[0], p.z - f.at[1]) < 45);
+        for (const [px, pz, yy, ax, az] of [[p.x, p.z, y, nx, nz], [q.x, q.z, y2, nx2, nz2]] as number[][]) {
+          const bl = walled ? Math.min(yy - 1.3, o.ground(px + ax * W2, pz + az * W2) - 0.4) : yy - 1.3, br = walled ? Math.min(yy - 1.3, o.ground(px - ax * W2, pz - az * W2) - 0.4) : yy - 1.3;
+          deckPos.push(px + ax * W2, yy - 0.06, pz + az * W2, px - ax * W2, yy - 0.06, pz - az * W2, px + ax * W2, bl, pz + az * W2, px - ax * W2, br, pz - az * W2);
+          drop.push((yy - 0.06 - bl) / 1.24 * 0.35, (yy - 0.06 - br) / 1.24 * 0.35);                    // the face's texture keeps its scale down a wall
+        }
+        const u0 = dPrev * 0.18, u1 = dist * 0.18;
+        deckUv.push(u0, 0, u0, 1.5, u0, drop[0], u0, 1.5 + drop[1], u1, 0, u1, 1.5, u1, drop[2], u1, 1.5 + drop[3]);
         deckIdx.push(b, b + 4, b + 1, b + 1, b + 4, b + 5, b + 2, b + 3, b + 6, b + 3, b + 7, b + 6, b, b + 2, b + 4, b + 2, b + 6, b + 4, b + 1, b + 5, b + 3, b + 3, b + 5, b + 7);
-        if (y - g > 2 && dist - lastPier > 26) {
+        const yawS = Math.atan2(q.x - p.x, q.z - p.z);
+        const slopeS = -Math.atan2(y2 - y, segLen || 1);
+        qq.setFromEuler(new THREE.Euler(slopeS, yawS, 0, 'YXZ'));
+        const mx = (p.x + q.x) * 0.5, mz = (p.z + q.z) * 0.5, my = (y + y2) * 0.5;
+        const mnx = (nx + nx2) * 0.5, mnz = (nz + nz2) * 0.5;
+        const ml = Math.hypot(mnx, mnz) || 1;
+        const ex = mnx / ml, ez = mnz / ml;
+        for (const side of [-1, 1]) {
+          const ox = mx + ex * side * (W2 + 0.08), oz = mz + ez * side * (W2 + 0.08);
+          posts.push(m4.compose(new THREE.Vector3(p.x + nx * side * (W2 + 0.08), y + 0.55, p.z + nz * side * (W2 + 0.08)), qq, new THREE.Vector3(1, 1, 1)).clone());
+          bars.push(m4.compose(new THREE.Vector3(ox, my + 1.05, oz), qq, new THREE.Vector3(1, 1, segLen + 0.2)).clone());
+          bars.push(m4.compose(new THREE.Vector3(ox, my + 0.62, oz), qq, new THREE.Vector3(1, 1, segLen + 0.2)).clone());
+          if (walled) continue;                                                                    // a wall: no girders or drains on its face
+          girders.push(m4.compose(new THREE.Vector3(ox, my - 0.68, oz), qq, new THREE.Vector3(1, 1, segLen + 0.25)).clone());
+          flanges.push(m4.compose(new THREE.Vector3(ox, my - 0.12, oz), qq, new THREE.Vector3(1, 1, segLen + 0.25)).clone());
+          flanges.push(m4.compose(new THREE.Vector3(ox, my - 1.24, oz), qq, new THREE.Vector3(1, 1, segLen + 0.25)).clone());
+          if (i % 2 === 0) scuppers.push(m4.compose(new THREE.Vector3(ox + ex * side * 0.14, my - 1.18, oz + ez * side * 0.14), qq, new THREE.Vector3(1, 1, 1)).clone());
+        }
+        if (!walled && dist - lastJoint > 26) {
+          lastJoint = dist;
+          for (const side of [-1, 1]) joints.push(m4.compose(new THREE.Vector3(p.x + nx * side * (W2 + 0.12), y - 0.68, p.z + nz * side * (W2 + 0.12)), qq, new THREE.Vector3(1, 1, 1)).clone());
+        }
+        if (!walled && y - g > 2 && dist - lastPier > 26) {
           // Keep bridge piers off any highway/railway passing underneath the overpass!
           const nearCrossing = (o.grade ?? []).some((f) => f.kind === 'bridge' && Math.hypot(p.x - f.at[0], p.z - f.at[1]) < 18);
           const blockedPier = nearCrossing || (o.pierClear && (!o.pierClear(p.x + nx * 4.2, p.z + nz * 4.2) || !o.pierClear(p.x - nx * 4.2, p.z - nz * 4.2)));
           if (!blockedPier) {
             lastPier = dist; const h = y - 1.3 - (g - 0.5);
-            qq.setFromAxisAngle(up, Math.atan2(tx, tz));
-            for (const off of [-4.2, 4.2]) piers.push(m4.compose(new THREE.Vector3(p.x + nx * off, g - 0.5 + h / 2, p.z + nz * off), qq, new THREE.Vector3(1, h, 1)).clone());
-            caps.push(m4.compose(new THREE.Vector3(p.x, y - 1.3 - 0.55, p.z), qq, new THREE.Vector3(1, 1, 1)).clone());
+            const pierQ = new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(tx, tz));
+            for (const off of [-4.2, 4.2]) {
+              piers.push(m4.compose(new THREE.Vector3(p.x + nx * off, g - 0.5 + h / 2, p.z + nz * off), pierQ, new THREE.Vector3(1, h, 1)).clone());
+              footings.push(m4.compose(new THREE.Vector3(p.x + nx * off, g - 0.05, p.z + nz * off), pierQ, new THREE.Vector3(1, 1, 1)).clone());
+            }
+            caps.push(m4.compose(new THREE.Vector3(p.x, y - 1.3 - 0.58, p.z), pierQ, new THREE.Vector3(1, 1, 1)).clone());
           }
         }
       }
-      // retaining walls: in the cutting, from the road up to the ground beside it, both sides
+      // retaining walls: in the cutting, from the road up to the ground beside it, both sides (metric UVs!)
       for (const side of [-1, 1]) {
-        const off = 8.4, ax = p.x + nx * side * off, az = p.z + nz * side * off, bx = q.x + nx2 * side * off, bz = q.z + nz2 * side * off;
+        const off = o.polish ? SHOULDER + 0.05 : 8.4, ax = p.x + nx * side * off, az = p.z + nz * side * off, bx = q.x + nx2 * side * off, bz = q.z + nz2 * side * off;
         const ga = o.ground(ax, az), gb = o.ground(bx, bz);
         if (ga - y < 0.8 && gb - y2 < 0.8) continue;
-        if (inCrossing(ax, az) || inCrossing(bx, bz)) continue;                                   // a road crossing the course runs through here
+        if (inCrossing(ax, az) || inCrossing(bx, bz)) continue;
         const b = wallPos.length / 3;
-        wallPos.push(ax, y - 0.3, az, ax, Math.max(y, ga) + 0.9, az, bx, y2 - 0.3, bz, bx, Math.max(y2, gb) + 0.9, bz);
+        const topA = Math.max(y, ga) + 0.9, topB = Math.max(y2, gb) + 0.9;
+        wallPos.push(ax, y - 0.3, az, ax, topA, az, bx, y2 - 0.3, bz, bx, topB, bz);
+        const wLen = Math.hypot(bx - ax, bz - az) * 0.19;
+        wallUv.push(0, 0, 0, (topA - (y - 0.3)) * 0.19, wLen, 0, wLen, (topB - (y2 - 0.3)) * 0.19);
         wallIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
       }
     }
-    const mk = (pos: number[], idx: number[], m: THREE.Material, name: string): void => {
+    const mk = (pos: number[], uvArr: number[], idx: number[], m: THREE.Material, name: string): void => {
       if (!idx.length) return;
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      g.setIndex(idx); g.computeVertexNormals();
       const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
     };
-    const dm = conc.clone(); dm.side = THREE.DoubleSide;
-    mk(deckPos, deckIdx, dm, 'industrial-bridge-deck');
-    mk(wallPos, wallIdx, dm, 'industrial-retaining-walls');
+    const dm = concreteStructMat(true);
+    mk(deckPos, deckUv, deckIdx, dm, 'industrial-bridge-deck');
+    mk(wallPos, wallUv, wallIdx, dm, 'industrial-retaining-walls');
     const inst = (geo: THREE.BufferGeometry, list: THREE.Matrix4[], m: THREE.Material, name: string): void => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, m, list.length); list.forEach((x, k) => im.setMatrixAt(k, x)); im.name = name; im.castShadow = im.receiveShadow = true; group.add(im); };
-    inst(pierGeo, piers, conc, 'industrial-bridge-piers'); inst(capGeo, caps, conc, 'industrial-bridge-pier-caps');
-    // the rail bridge over the underpass: where the road is deepest below the ground, a steel girder span carrying the railway across the cutting
+    inst(pierGeo, piers, conc, 'industrial-bridge-piers');
+    inst(footingGeo, footings, conc, 'industrial-bridge-footings');
+    inst(capGeo, caps, conc, 'industrial-bridge-pier-caps');
+    inst(girderGeo, girders, steelM, 'industrial-bridge-steel-girders');
+    inst(flangeGeo, flanges, steelM, 'industrial-bridge-steel-flanges');
+    inst(railPostGeo, posts, steelM, 'industrial-bridge-rail-posts');
+    inst(railBarGeo, bars, steelM, 'industrial-bridge-rail-bars');
+    inst(scupperGeo, scuppers, steelM, 'industrial-bridge-scuppers');
+    inst(jointGeo, joints, steelM, 'industrial-bridge-expansion-joints');
+    // the rail bridge over the underpass: where the road is deepest below the ground, a weathered steel girder span carrying the railway across the cutting
     // (highway underpasses marked `road: true` are spanned by the highway's own concrete overpass bridge in countryScenes)
     for (const f of (o.grade ?? []).filter((g) => g.kind === 'underpass' && !g.road)) {
       let deep = 0, bd = 1e18; P.forEach((p, i) => { const d = (p.x - f.at[0]) ** 2 + (p.z - f.at[1]) ** 2; if (d < bd) { bd = d; deep = i; } });
-      const { tx, tz } = tan(deep), p = P[deep], yr = o.ys[deep] + f.clear + 1.4;               // the rail's own height (the ground there is cut away)
+      const jf = (o.grade ?? []).indexOf(f), lv = o.levels?.[jf];
+      // the rail's own height (the ground there is cut away); with the civil pass the rail's surveyed level (the floor under it may sit deeper than the clearance asks)
+      const { tx, tz } = tan(deep), p = P[deep], yr = o.polish && lv !== undefined ? lv : o.ys[deep] + f.clear + 1.4;
       const span = new THREE.Group(); span.name = 'industrial-rail-bridge'; span.position.set(p.x, yr, p.z); span.rotation.y = Math.atan2(tx, tz);
       // local z along the road; the span runs across it (local x)
       const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; span.add(me); };
       const SPAN = 64;                                                                            // across the whole open cutting
+      const rs = o.polish ? o.railSpans?.[jf] : undefined;
+      if (rs) {
+        // a through plate-girder span along the railway's own alignment, abutment to abutment; the line's ballast, sleepers and rails lie on its deck plate
+        // (top 0.62 m under the rail head, where the ballast's shoulders reach) at the heights the trains run at
+        const L = Math.hypot(rs.x1 - rs.x0, rs.z1 - rs.z0), ax = (rs.x1 - rs.x0) / L, az = (rs.z1 - rs.z0) / L, cx = (rs.x0 + rs.x1) / 2, cz = (rs.z0 + rs.z1) / 2, cy = (rs.y0 + rs.y1) / 2;
+        const g2 = new THREE.Group(); g2.name = 'industrial-rail-bridge'; g2.position.set(cx, cy, cz);
+        g2.rotation.set(0, Math.atan2(-az, ax), Math.atan2(rs.y1 - rs.y0, L), 'YXZ');
+        const put = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => { const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; g2.add(me); };
+        const paint = steelM, W = rs.half + 0.15, SP = L + 1.0;
+        const many = (geo: THREE.BufferGeometry, m: THREE.Material, at: number[][], name: string): void => { const im = new THREE.InstancedMesh(geo, m, at.length); const mm = new THREE.Matrix4(); at.forEach((q, k) => im.setMatrixAt(k, mm.makeTranslation(q[0], q[1], q[2]))); im.name = name; im.castShadow = im.receiveShadow = true; g2.add(im); };
+        for (const sz of [-W, W]) {
+          put(new THREE.BoxGeometry(SP, 2.6, 0.05), paint, 0, 0.1, sz);                                 // web
+          for (const fy of [-1.2, 1.4]) put(new THREE.BoxGeometry(SP, 0.06, 0.7), paint, 0, fy, sz);    // flanges
+        }
+        const stiff: number[][] = [], cross: number[][] = [];
+        for (let x = -SP / 2 + 1; x <= SP / 2 - 1; x += 2) for (const sz of [-W - 0.15, W + 0.15]) stiff.push([x, 0.1, sz]);
+        for (let x = -SP / 2 + 1.25; x < SP / 2; x += 2.5) cross.push([x, -0.98, 0]);
+        many(new THREE.BoxGeometry(0.04, 2.5, 0.24), paint, stiff, 'rail-bridge-stiffeners');
+        many(new THREE.BoxGeometry(0.28, 0.44, 2 * W - 0.1), paint, cross, 'rail-bridge-cross-girders');
+        put(new THREE.BoxGeometry(SP, 0.12, 2 * W - 0.1), paint, 0, -0.68, 0);                        // deck plate, top at -0.62
+        // supports: a wall abutment at each end, and hammerhead piers where they stand clear of the course (9 m from its centreline, any leg)
+        const clearOfCourse = (x: number, z: number): boolean => !P.some((q) => Math.hypot(q.x - x, q.z - z) < 9.5);
+        const sinX = Math.abs(ax * tz - az * tx), tc = (p.x - cx) * ax + (p.z - cz) * az;
+        const at = [-L / 2 + 1.2, L / 2 - 1.2];
+        for (const sgn of [-1, 1]) { const d = tc + sgn * 11 / Math.max(0.35, sinX); if (Math.abs(d) < L / 2 - 6) at.push(d); }
+        for (const d of at) {
+          const wx = cx + ax * d, wz = cz + az * d; if (!clearOfCourse(wx, wz)) continue;
+          const ly = d * (rs.y1 - rs.y0) / L, top = -1.23, base = o.ground(wx, wz) - cy - ly - 0.4, end = Math.abs(d) > L / 2 - 2;
+          if (top - base < 0.3) continue;
+          if (end) put(new THREE.BoxGeometry(2.4, top - base, 2 * W + 2), conc, d, base + (top - base) / 2, 0);
+          else { put(new THREE.BoxGeometry(1.6, 1.1, 2 * W + 1.2), conc, d, top - 0.55, 0); const hc = top - 1.1 - base; if (hc > 0.3) put(new THREE.BoxGeometry(1.3, hc, 3.0), conc, d, base + hc / 2, 0); }
+        }
+        g2.updateMatrixWorld(); group.add(g2);
+        continue;
+      }
+      if (o.polish) {
+        const paint = steelM, ballast = ballastStructMat();
+        const railM = new THREE.MeshStandardMaterial({ color: 0x5c534a, roughness: 0.36, metalness: 0.85 }), sleeperM = concreteStructMat(false);
+        const many = (geo: THREE.BufferGeometry, m: THREE.Material, at: number[][], name: string): void => { const im = new THREE.InstancedMesh(geo, m, at.length); const mm = new THREE.Matrix4(); at.forEach((q, k) => im.setMatrixAt(k, mm.makeTranslation(q[0], q[1], q[2]))); im.name = name; im.castShadow = im.receiveShadow = true; span.add(im); };
+        for (const sz of [-2.9, 2.9]) {
+          add(new THREE.BoxGeometry(SPAN, 2.6, 0.05), paint, 0, 0.3, sz);                             // web
+          for (const fy of [-1.0, 1.6]) add(new THREE.BoxGeometry(SPAN, 0.06, 0.7), paint, 0, fy, sz);  // flanges
+        }
+        const stiff: number[][] = [], cross: number[][] = [], sleepers: number[][] = [];
+        for (let x = -SPAN / 2 + 1; x <= SPAN / 2 - 1; x += 2) for (const sz of [-3.05, 3.05]) stiff.push([x, 0.3, sz]);
+        for (let x = -SPAN / 2 + 1.25; x < SPAN / 2; x += 2.5) cross.push([x, -0.66, 0]);
+        for (let x = -SPAN / 2 + 0.4; x < SPAN / 2; x += 0.65) sleepers.push([x, -0.02, 0]);
+        many(new THREE.BoxGeometry(0.04, 2.5, 0.24), paint, stiff, 'rail-bridge-stiffeners');
+        many(new THREE.BoxGeometry(0.28, 0.62, 5.75), paint, cross, 'rail-bridge-cross-girders');
+        add(new THREE.BoxGeometry(SPAN, 0.12, 5.6), paint, 0, -0.3, 0);                              // deck plate
+        add(new THREE.BoxGeometry(SPAN, 0.24, 4.4), ballast, 0, -0.12, 0);                           // ballast
+        many(new THREE.BoxGeometry(0.24, 0.14, 2.6), sleeperM, sleepers, 'rail-bridge-sleepers');
+        for (const sz of [-0.72, 0.72]) add(new THREE.BoxGeometry(SPAN, 0.15, 0.07), railM, 0, 0.12, sz);
+        // piers on the cutting floor: hammerheads clear of the road and its shoulders (11 m out), walls where the cutting's sides rise (30 m out)
+        const floor = yAt(deep) - 0.42 - 0.3 - yr + 0.2, capY = -1.03 - 0.55;
+        for (const sx of [-11, 11]) {
+          add(new THREE.BoxGeometry(1.6, 1.1, 7.4), conc, sx, capY, 0);
+          const hc = capY - 0.55 - floor; if (hc > 0.3) add(new THREE.BoxGeometry(1.3, hc, 3.0), conc, sx, floor + hc / 2, 0);
+        }
+        for (const sx of [-30, 30]) { const hw = -1.03 - floor; if (hw > 0.3) add(new THREE.BoxGeometry(2.4, hw, 7.6), conc, sx, floor + hw / 2, 0); }
+        span.position.y -= 0.2;                                                                   // yr is the rail head: the rails' tops at it
+        span.updateMatrixWorld(); group.add(span);
+        continue;
+      }
       add(new THREE.BoxGeometry(SPAN, 1.1, 7), conc, 0, -0.75, 0);                               // deck slab
       for (const sz of [-3.3, 3.3]) add(new THREE.BoxGeometry(SPAN, 1.9, 0.5), steelM, 0, -1.6, sz); // girders
       for (const sz of [-3.5, 3.5]) add(new THREE.BoxGeometry(SPAN, 1.1, 0.25), steelM, 0, 0.55, sz); // parapets

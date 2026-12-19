@@ -20,6 +20,8 @@ export interface PartMaterial {
   look?: Look;
   /** A tiled PBR set from playkit/materials (texgen MaterialId) and its edge size in px. `color` tints it. */
   texture?: { set: string; size: number };
+  /** Multiply the scanned/generated texture albedo by `color` so rich architectural finishes reuse shared 500 px/m scans. */
+  tinted?: boolean;
   /** Its UVs pick a cell of an atlas (signs, posters): never folded into, since other pieces' metre UVs would read the atlas. */
   atlas?: boolean;
 }
@@ -82,6 +84,57 @@ function ARCH(): PartMaterial[] {
     T('b_canvas_navy', 'Awning canvas, navy', 0x22304a, 0.9, 0, 'canvas', 512),
     T('b_canvas_charcoal', 'Awning canvas, charcoal', 0x34363a, 0.9, 0, 'canvas', 512),
     T('b_canvas_tan', 'Awning canvas, tan', 0xb59a72, 0.9, 0, 'canvas', 512),
+    // Ironport / Global Skyscraper architectural palette (Detroit x NYC x Singapore/China x London/Europe/Art Deco)
+    T('b_granite', 'Honed dark granite plinth', 0x525760, 0.50, 0.05, 'limestone', 2048, { tinted: true }),
+    T('b_aged_granite', 'Soot-weathered cathedral granite', 0x767470, 0.72, 0.03, 'concrete', 2048, { tinted: true }),
+    T('b_carved_limestone', 'Sculpted Gothic carved limestone', 0xdcd2be, 0.80, 0, 'limestone', 2048, { tinted: true }),
+    T('b_gothic_stone', 'Weathered European cathedral dressed stone', 0xc8bfb0, 0.86, 0, 'cast_stone', 2048, { tinted: true }),
+    T('b_travertine', 'Warm Roman Vatican travertine stone', 0xe8d9be, 0.74, 0, 'limestone', 2048, { tinted: true }),
+    T('b_marble', 'Veined European Portland / Carrara marble', 0xeee9e0, 0.42, 0.02, 'limestone', 2048, { tinted: true }),
+    T('b_sandstone', 'Warm European Bath / Parisian sandstone', 0xe2c494, 0.72, 0, 'limestone', 2048, { tinted: true }),
+    T('b_terracotta', 'Architectural terracotta', 0xc97e56, 0.68, 0, 'cast_stone', 1024, { tinted: true }),
+    T('b_terracotta_red', 'Singapore Oasia crimson terracotta mesh', 0xb84632, 0.64, 0.08, 'cast_stone', 1024, { tinted: true }),
+    T('b_timber_louver', 'Architectural cedar / teak sun-louvers', 0xb88252, 0.74, 0, 'wood_paint', 512, { tinted: true }),
+    T('b_precast', 'Architectural precast concrete', 0xc8c3b8, 0.78, 0, 'concrete', 1024, { tinted: true }),
+    T('b_boardformed', 'Board-formed architectural concrete', 0xbab6ae, 0.82, 0, 'concrete', 1024, { tinted: true }),
+    T('b_bronze', 'Weathered architectural bronze', 0x9b7246, 0.36, 0.84, 'metal_dark', 512, { tinted: true }),
+    T('b_champagne_metal', 'Anodized champagne-gold cladding', 0xdcc088, 0.30, 0.86, 'metal_alu', 512, { tinted: true }),
+    T('b_copper_bright', 'Burnished architectural copper', 0xc47044, 0.34, 0.86, 'metal_dark', 512, { tinted: true }),
+    T('b_gold_trim', 'Art Deco gilded brass / bronze', 0xe4b958, 0.26, 0.90, 'metal_alu', 512, { tinted: true }),
+    T('b_copper_patina', 'Verdigris patinated copper', 0x529682, 0.52, 0.60, 'metal_dark', 512, { tinted: true }),
+    T('b_gunmetal', 'Brushed dark anthracite gunmetal', 0x3b424c, 0.38, 0.84, 'metal_dark', 512, { tinted: true }),
+    T('b_steel_frame', 'Structural weathered steel', 0x6c7582, 0.40, 0.84, 'metal_dark', 512, { tinted: true }),
+    T('b_titanium', 'Brushed stainless / titanium', 0xe0e6ee, 0.24, 0.92, 'metal_alu', 512, { tinted: true }),
+    T('b_glass_blue', 'Curtain glass, sky-blue low-E', 0x35648f, 0.05, 0, 'glass', 512, { tinted: true }),
+    T('b_glass_cerulean', 'Curtain glass, Singapore/Shanghai crystal aqua', 0x2b8ca6, 0.04, 0, 'glass', 512, { tinted: true }),
+    T('b_glass_emerald', 'Curtain glass, tropical jade-emerald low-E', 0x1e6b54, 0.04, 0, 'glass', 512, { tinted: true }),
+    T('b_glass_teal', 'Curtain glass, deep marine teal', 0x1b5666, 0.04, 0, 'glass', 512, { tinted: true }),
+    T('b_glass_warm', 'Curtain glass, warm champagne-bronze low-E', 0x7c5c38, 0.05, 0, 'glass', 512, { tinted: true }),
+    T('b_glass_silver', 'Curtain glass, ultra-clear silver low-iron', 0x8ea0b2, 0.04, 0, 'glass', 512, { tinted: true }),
+    T('b_glass_obsidian', 'Curtain glass, smoked charcoal obsidian', 0x222832, 0.04, 0, 'glass', 512, { tinted: true }),
+    T('b_stained_glass', 'Cathedral polychrome leaded stained glass', 0x2a457c, 0.16, 0.05, 'glass', 512, { tinted: true, emissive: 0x3b5ea8, emissiveIntensity: 0.45 }),
+    T('b_foundation', 'Subterranean structural concrete', 0x73706a, 0.92, 0, 'concrete', 1024, { tinted: true }),
+    T('b_greenery', 'Sky-terrace architectural foliage', 0x34753b, 0.86, 0, 'stucco', 1024, { tinted: true }),
+    M('b_beacon', 'Crown architectural beacon', 0xffe4b8, 0.25, 0.2, { emissive: 0xffcf88, emissiveIntensity: 0.95 }),
+    // Industrial, Steelworks, Refinery, Warehouse, Logistics, Port & Rail palette
+    T('b_corrugated_steel', 'Galvanized corrugated steel siding', 0xb6bec4, 0.56, 0.58, 'metal_alu', 1024, { tinted: true }),
+    T('b_corrugated_rust', 'Rust-weathered corrugated siding', 0x8d6852, 0.78, 0.34, 'metal_dark', 1024, { tinted: true }),
+    T('b_corrugated_blue', 'Slate-blue profiled steel cladding', 0x627788, 0.62, 0.42, 'metal_dark', 1024, { tinted: true }),
+    T('b_corrugated_green', 'Dockyard olive-green metal cladding', 0x5c6f62, 0.66, 0.36, 'metal_dark', 1024, { tinted: true }),
+    T('b_corrugated_cream', 'Weathered cream insulated metal panel', 0xc9c3b6, 0.70, 0.22, 'metal_alu', 1024, { tinted: true }),
+    T('b_corten_rust', 'Oxidized Corten heavy weathering steel', 0x7b4730, 0.82, 0.38, 'metal_dark', 1024, { tinted: true }),
+    T('b_painted_steel_red', 'Oxide-red structural gantry steel', 0x8f3328, 0.56, 0.48, 'metal_dark', 1024, { tinted: true }),
+    T('b_painted_steel_navy', 'Harbor navy crane & truss steel', 0x2c435c, 0.52, 0.52, 'metal_dark', 1024, { tinted: true }),
+    T('b_painted_steel_yellow', 'Safety-ochre industrial steel', 0xc4952b, 0.56, 0.34, 'metal_dark', 1024, { tinted: true }),
+    T('b_tank_white', 'Sun-bleached storage tank enamel', 0xd6d3cb, 0.58, 0.26, 'metal_alu', 1024, { tinted: true }),
+    T('b_tank_silver', 'Galvanized aluminum silo & tank steel', 0xbcc2c8, 0.38, 0.76, 'metal_alu', 1024, { tinted: true }),
+    T('b_soot_brick', 'Foundry soot-stained masonry brick', 0x744b3e, 0.90, 0, 'brick_brown', 1024, { tinted: true }),
+    T('b_industrial_concrete', 'Stained industrial concrete & silos', 0xa6a198, 0.88, 0, 'concrete', 1024, { tinted: true }),
+    T('b_dock_door', 'Dark charcoal roll-up freight bay door', 0x3b4046, 0.60, 0.52, 'metal_dark', 1024, { tinted: true }),
+    T('b_slag_dark', 'Dark tar, gravel & coal-dust roofing', 0x3a3936, 0.95, 0.04, 'roof_membrane', 1024, { tinted: true }),
+    T('b_skylight_glass', 'Industrial frosted clerestory glazing', 0x627a88, 0.24, 0.16, 'glass', 512, { tinted: true }),
+    T('b_steam_pipe', 'Insulated galvanized process pipe', 0xaeb4b8, 0.44, 0.68, 'metal_alu', 512, { tinted: true }),
+    M('b_hazard_amber', 'Industrial sodium & obstruction beacon', 0xffaa44, 0.30, 0.10, { emissive: 0xff8c28, emissiveIntensity: 1.25 }),
   ];
 }
 export const MATERIALS: Record<string, PartMaterial> = Object.fromEntries(LIBRARY.map(m => [m.id, m]));

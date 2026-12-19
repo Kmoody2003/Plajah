@@ -28,6 +28,7 @@ import { setHeadBeamDarkness } from './tsl/headBeamTsl';
 import { ApexSocialHud } from './apexSocialHud';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GpuTextureLoader, getKtx2Diagnostics, initKTX2, ktxReadyPromise } from './ktx2';
+import { cliffSurfaces, cliffSurfacesReady } from './cliffSurfaces';
 import { findPackage, installResolver, makeResolver, type ActivePackage } from '../../../services/gamePackages/assetResolver';
 import {
   applyMobilePerfMode,
@@ -67,6 +68,24 @@ import { CITY_SEED_LEVELS, CITY_SEED_STEP, CityBatches, CityCellBatches, type Ci
 import { ASSET_BLOCK, buildProceduralBlock, pickProceduralItems, type ProceduralBlock } from './proceduralBlock';
 import { CityBroadcastLights, type BroadcastLeaderEntry } from './cityBroadcastLights';
 import { IronportSignatureTowers } from './ironportSignatureTowers';
+import {
+  buildIronportArchitectureRuntime,
+  fetchPersistentIronportPlan,
+  type IronportArchitectureRuntime,
+  type PersistentTowerEntry,
+} from './ironportTowerRuntime';
+import {
+  buildIndustrialArchitectureRuntime,
+  fetchPersistentIndustrialPlan,
+  type IndustrialArchitectureRuntime,
+} from './industrialArchRuntime';
+import {
+  buildCulturalArchitectureRuntime,
+  fetchPersistentCulturalPlan,
+  type CulturalArchitectureRuntime,
+} from './culturalArchRuntime';
+import { classifyIronportDistrict } from '../../../services/architecture/ironportZoning';
+import { deliberateTowerSite } from '../../../services/architecture/architectureCouncil';
 import { patchFacadeMasonry, patchGlassInterior, patchPunchedInterior, type FacadeV4Maps } from './buildingShaders';
 import { makeSovereign, discLight } from './car';
 import { createXray, type XrayView } from './xrayView';
@@ -86,6 +105,7 @@ import { PhotoMode } from './photo';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { hasScanCar, loadScanCarById, loadScanOpponentCar, prebuildRaceOpponents, RACE_OPPONENT_SCAN_IDS, TRAFFIC_SCAN_IDS } from './scancar';
 import { createDebris, type CarKit, type Debris } from './carKit';
+import { InfotainmentOverlay, cockpitThemeFor, type InfotainmentSnapshot, type InfotainmentTab } from './cockpitInfotainment';
 import { Sparks, simCrashFor, simCrashPeek, repairCar, hitEnergy, type CrashMode } from './crashFx';
 import {
   Replay,
@@ -108,8 +128,10 @@ import { DriveInput } from './inputs';
 import { TrackKit } from './trackkit';
 import { buildPinewoodRallyCircuit } from './circuits/pinewoodRally';
 import { buildCliffRacewayCircuit } from './circuits/cliffRaceway';
+import { buildCliffFoliage } from './cliffFoliage';
 import { carveCliffRaceway, designCliffTrack, indexTrack, cliffSurface, TRACK_HALF, TUNNEL_CUT, type TrackDesign, type TrackIndex } from './circuits/cliffTrack';
 import { alignCountryRoads, auditRoads, profileNear } from './countryRoadDesign';
+import { setCountryRoadClip } from './countryScenes';
 import { buildCountryScenes, carveCreek, creekLine, CREEK_WATER_HALF, type CountryScenes, type RoadNetwork, type Shoreline, carveShoreline } from './countryScenes';
 import { buildRuralOpenWorldDetail } from './ruralDetail';
 import { activateRuralOmniTextures } from './library/kit';
@@ -180,7 +202,7 @@ import { carveHiddenRoads, planHiddenRoads, type HiddenRoad } from './secrets/hi
 import { HiddenRoads } from './secrets/hiddenRoadsFx';
 import { SaltMine } from './mine/mineFx';
 import { DEPTH as MINE_DEPTH } from './mine/saltMine';
-import { tunnelRenderCfg, tunnelDaylight, tunnelDepth, inTunnelCut, inTunnelTube, updateTunnels, TunnelEye, tunnelRoadVariants, registerTunnelFootprint } from './tunnelKit';
+import { tunnelRenderCfg, tunnelDaylight, tunnelDepth, inTunnelCut, inTunnelTube, updateTunnels, TunnelEye, tunnelRoadVariants, tunnelStripVariants, registerTunnelFootprint, sealTunnelGround } from './tunnelKit';
 import type { Habitat as HuntHabitat } from './hunting/hunt';
 import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
@@ -208,6 +230,8 @@ import { auditIronworks } from './ironworksAudit';
 import { catchFence } from './catchFence';
 /** the Ironworks steelworks (src/steelworksDistrict.ts); `?ironworks=old` brings back the generic district for an A/B look */
 const STEEL_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('ironworks') !== 'old';
+/** the Ironworks civil pass (src/courseProfile.ts, buildIndustrialCircuit `polish`): smoothing-spline profile, paved shoulders under the barriers, open rail bridge, embankments; `?iwpolish=0` for the A/B */
+const IW_POLISH = typeof location === 'undefined' || new URLSearchParams(location.search).get('iwpolish') !== '0';
 import { preloadModelledPieces } from './library/modelled';
 import { sharedPbrTex } from './library/kit';
 import { buildCivicRiverfront, type CivicPlan } from './civicDistrict';
@@ -220,6 +244,7 @@ import { buildParkingLots } from './parkingLots';
 import { buildUtilities, type UtilitiesData } from './utilities';
 import { mergeByMaterial, mergeStaticScenery } from './carBatch';
 import { SimLayer, carveSim, planSim, type SimPlan } from './simLayer';
+import { setCarriedRailBridges } from './railScenes';
 import { REF_SCENES, autumnLeaf, buildReferenceDressing, type RefDressing } from './referenceScenes';
 import { buildTownSidewalks } from './townStreets';
 import { buildParkedCars } from './parkedCars';
@@ -536,6 +561,9 @@ let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage
 let webgpuPost: PlaykitPostHandle | null = null;
 let webgpuReady = !USE_WEBGPU;
 let webgpuTerrainHandle: ApexIronportTerrainTslHandle | null = null;
+/** the Cliff Raceway's ground variant of the terrain material (cliffSurfaces.ts), on the tiles near the raceway only (applyCliffTerrainTiles) */
+let cliffTerrainHandle: ApexIronportTerrainTslHandle | null = null;
+const cliffZone = new THREE.Vector4(), CLIFF_ZONE_FADE = 280;
 let webgpuActiveLens: GameLens = 'none';
 // the default look (Kenne's pick, 2026-12-02): ARRI LogC to Rec709 at 55%, a filmic realism lift. A player's own choice, "none" included, wins.
 const DEFAULT_LUT = 'arri_logc_rec709', DEFAULT_LUT_AMT = 0.55;
@@ -875,6 +903,8 @@ let waterSurface: WaterSurface | null = null;
 // Era Clash's water physics (waterPhysics.ts, playkit/water): waves on the lake and river, cars that float and sink, swimming, splash and wake
 let apexWater: ApexWater | null = null;
 let mapMode = false;
+/** Always render the real live 3D Ironport world beneath the menu & glowing circuit traces (no stylized proxy map swap; ?proxymap=1 restores legacy proxy). */
+const LIVE_MAP_MENU = !location.search.includes('proxymap=1');
 let refLookExposure = 0;                                                                // a reference scene's locked exposure (applyRefLook); 0 in normal play
 let todKey = 'golden';
 let todMode: 'preset' | 'dynamic' | 'realtime' = 'preset';
@@ -1144,6 +1174,7 @@ fetch('/games/apex/region/city_mask.json').then((r) => r.json()).then((m) => {
     } catch { roadMask = null; }
     loadedCityMaskTex = t;
     webgpuTerrainHandle?.setMaskTexture(t);
+    cliffTerrainHandle?.setMaskTexture(t);
     maskTex.image = t.image; maskTex.flipY = false; maskTex.colorSpace = THREE.NoColorSpace; maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
     maskTex.minFilter = THREE.LinearMipmapLinearFilter; maskTex.magFilter = THREE.LinearFilter; maskTex.generateMipmaps = true; maskTex.anisotropy = IS_PHONE ? 2 : 8; maskTex.needsUpdate = true;
   });
@@ -1836,6 +1867,21 @@ function meshH(xw: number, zw: number): number {
   return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
 }
 
+/** the terrain tiles round the Cliff Raceway draw with its ground variant (cliffTerrainHandle); every other tile keeps the plain terrain material */
+function applyCliffTerrainTiles(): void {
+  if (!cliffTerrainHandle || !terrain) return;
+  const z = cliffZone, pad = CLIFF_ZONE_FADE + 60, box = new THREE.Box3();
+  let tiles = 0;
+  terrain.updateMatrixWorld(true);
+  terrain.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld);
+    if (box.max.x > z.x - pad && box.min.x < z.z + pad && box.max.z > z.y - pad && box.min.z < z.w + pad) { m.material = cliffTerrainHandle!.material as unknown as THREE.Material; tiles++; }
+  });
+  console.log('[cliffsurf] terrain meshes on the cliff ground variant', tiles);
+}
 const TERRAIN_LOD = !location.search.includes('terrainlod=0');               // distance LOD for the terrain tiles (enginePerf.populateTerrainLOD)
 function buildTerrain(): void {
   const stride = 2;
@@ -1879,6 +1925,7 @@ function buildTerrain(): void {
     const lodD = (USE_WEBGPU && perfTier !== 'high') ? [0, 2650, 4400, 7000] : [0, 1700, 3200, 5800];
     populateTerrainLOD(terrain, terrainMat, nx, ny, pos, uv, nor, tv, lodD);
   } else populateTiledTerrain(terrain, terrainMat, nx, ny, pos, uv, nor, 8, 6);
+    applyCliffTerrainTiles();
     return;
   }
   terrV.value.set(meta.width * meta.mpp, meta.height * meta.mpp); terrO.value.set(GRID.ox, GRID.oz);
@@ -1888,7 +1935,7 @@ function buildTerrain(): void {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = IS_PHONE ? 2 : 4;
   if (USE_WEBGPU && tslRegionCtx) {
-    webgpuTerrainHandle = createApexIronportTerrainTslMaterial({
+    const terrOpts: Parameters<typeof createApexIronportTerrainTslMaterial>[0] = {
       albedoMap: tex,
       maskMap: loadedCityMaskTex ?? maskTex,
       classMap: classTex,
@@ -1909,8 +1956,24 @@ function buildTerrain(): void {
         asphaltNormal: loadPbr1K('ground_asphalt_dry_normal.png', false, 0x8080ff, 1024), asphaltRough: loadPbr1K('ground_asphalt_dry_roughness.png', false, 0xb8b8b8, 512),
         paveNormal: loadPbr1K('ground_concrete_sidewalk_normal.png', false, 0x8080ff, 1024), paveRough: loadPbr1K('ground_concrete_sidewalk_roughness.png', false, 0xc8c8c8, 512),
       } : undefined,
-    });
+    };
+    webgpuTerrainHandle = createApexIronportTerrainTslMaterial(terrOpts);
     terrainMat = webgpuTerrainHandle.material as unknown as THREE.MeshStandardMaterial;
+    // the Cliff Raceway's ground: scanned grass / dirt / rock round the raceway (its bounding box + 40 m, fading out over CLIFF_ZONE_FADE m), on its own
+    // copy of the material so the rest of the map pays nothing for it
+    const cs = cliffSurfaces();
+    if (cs && cliffDesign) {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const q of cliffDesign.pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
+      cliffZone.set(x0 - 40, z0 - 40, x1 + 40, z1 + 40);
+      // the raceway is far west of the city mask (x 4494..8235), so its streets and sidewalks are never drawn there: their maps point at the dirt scan
+      // (one texture binding, not three) and the hero street maps are left off, which keeps the variant inside WebGPU's 16 textures a stage
+      cliffTerrainHandle = createApexIronportTerrainTslMaterial({
+        ...terrOpts, asphaltMap: cs.dirt.diff, paveMap: cs.dirt.diff, heroGround: undefined,
+        cliffSurf: { grass: cs.grass.diff, meadow: terrOpts.grassMap, grassMeanLum: cs.grass.meanLum, dirt: cs.dirt.diff, rock: cs.rock.diff, groundNrm: cs.groundNrm, rockNrma: cs.rockNrma, rockMeanLum: cs.rock.meanLum, zone: cliffZone, fade: CLIFF_ZONE_FADE },
+        reuseUniforms: webgpuTerrainHandle.uniforms,
+      });
+    }
   } else {
     terrainMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0, transparent: false });
     applyTerrainDetail(terrainMat);
@@ -1923,6 +1986,7 @@ function buildTerrain(): void {
     const lodD = (USE_WEBGPU && perfTier !== 'high') ? [0, 2650, 4400, 7000] : [0, 1700, 3200, 5800];
     populateTerrainLOD(terrain, terrainMat, nx, ny, pos, uv, nor, tv, lodD);
   } else populateTiledTerrain(terrain, terrainMat, nx, ny, pos, uv, nor, 8, 6);
+  applyCliffTerrainTiles();
   scene.add(terrain);
   // water: region footprint, extended far to the west so the Great Lake runs to the horizon
   const rw = meta.width * meta.mpp, rh = meta.height * meta.mpp, ext = 60000;
@@ -2068,7 +2132,7 @@ function buildHarbor(): void {
   const gy = (x: number, z: number): number => Math.max(hAt(x, z), 1.6) * exag;
   // the new circuits run through the old harbour plan (the Ironworks across its container port): nothing of it stands on a course, and nothing solid
   // to a car (a crane's legs, a tank) is left across the track while the AI, which follows the line, drives through it
-  const offC = (x: number, z: number, r: number): boolean => !onCourse(x, z, r, [IND, HARB, CIV]) && !(FOOT_KEEP && onRoadFoot(x, z, r, true));
+  const offC = (x: number, z: number, r: number): boolean => !onCourse(x, z, r, [IND, HARB, CIV, CIV_SHORT]) && !(FOOT_KEEP && onRoadFoot(x, z, r, true));
   const land = (x: number, z: number): boolean => hAt(x, z) >= 1.3 && offC(x, z, 2);
   const at = (cx: number, cz: number, lx: number, lz: number): [number, number] => [cx + ex[0] * lx + ey[0] * lz, cz + ex[1] * lx + ey[1] * lz];
   const put = (g: THREE.Group, x: number, y: number, z: number, rot = 0): THREE.Group => { g.position.set(x, y, z); g.rotation.y = rot; harborGroup.add(g); return g; };
@@ -2298,7 +2362,7 @@ function buildTownExtras(): void {
     parked = buildParkedCars({
       streets: streetRuns, drives: countryNet?.roads ?? [], ground: (x, z) => meshH(x, z), downtown: dense, mouths: countryScenes.driveMouths,
       // never on the new street circuits' courses (they run along town streets, and a parked car is solid): downtown's are as they were
-      skip: (x, z) => roadDist(x, z) < 9 || hAt(x, z) < 2.5 || insideBuilding(x, z, 0.8) || !!(simLayer?.junctions.near(x, z, 3)) || onCourse(x, z, 1, [IND, HARB, CIV]),
+      skip: (x, z) => roadDist(x, z) < 9 || hAt(x, z) < 2.5 || insideBuilding(x, z, 0.8) || !!(simLayer?.junctions.near(x, z, 3)) || onCourse(x, z, 1, [IND, HARB, CIV, CIV_SHORT]),
       onLoaded: () => scheduleCullerReindex(),
     });
     furnitureGroup.add(parked.group);
@@ -2527,22 +2591,23 @@ function patchTreeCard(mat: THREE.MeshStandardMaterial, lod: boolean): void {
         // Counter dark matte edge bleed + match distant sprite foliage hue & depth to close 3D EzTreeField conifers
         if (diffuseColor.a < 0.96) diffuseColor.rgb = min(vec3(1.0), diffuseColor.rgb / max(diffuseColor.a, 0.78));
         float fLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(vec3(fLum), diffuseColor.rgb, 1.48) * vec3(0.46, 0.62, 0.40) * mix(0.68, 1.04, vCardH);`)
+        diffuseColor.rgb = mix(vec3(fLum), diffuseColor.rgb, 1.22) * vec3(0.40, 0.54, 0.34) * mix(0.50, 0.84, vCardH);`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-        // Never let DoubleSide flip tree canopy normal into the ground; bias smoothly toward sky for soft volumetric canopy lighting
+        // Never let DoubleSide flip tree canopy normal into the ground; moderate sky bias avoids midday zenith overexposure
         vec3 upView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
         if (dot(normal, upView) < 0.0) normal = -normal;
-        normal = normalize(mix(normal, upView, 0.72));`)
+        normal = normalize(mix(normal, upView, 0.48));`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        // Sunlit backlit leaf subsurface scattering (SSS) for photographic forest glow
+        // Subtle backlit leaf subsurface scattering (SSS) without clear-sky glow
         #if NUM_DIR_LIGHTS > 0
         {
-          float back = pow(clamp(dot(normalize(vViewPosition), -directionalLights[0].direction), 0.0, 1.0), 3.0);
-          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * back * (0.35 + 0.65 * vCardH) * 0.42;
+          float backRaw = clamp(dot(normalize(vViewPosition), -directionalLights[0].direction), 0.0, 1.0);
+          float back = backRaw * backRaw * backRaw * backRaw;
+          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * back * (0.35 + 0.65 * vCardH) * 0.07;
         }
         #endif`);
   };
-  mat.customProgramCacheKey = () => (lod ? 'treecard-lod-v3' : 'treecard-v3');
+  mat.customProgramCacheKey = () => (lod ? 'treecard-lod-v4' : 'treecard-v4');
 }
 function addTreeCards(parent: THREE.Object3D, list: { x: number; z: number; def: SpriteDef; h: number }[], lod = false): void {
   const by = new Map<SpriteDef, typeof list>();
@@ -2598,6 +2663,10 @@ const CIV = 'civic_riverfront_circuit';                    // the street course 
 let civicPath: { x: number; z: number }[] = [];
 let civicNear: ((x: number, z: number, r: number) => boolean) | null = null;
 let civicYs: number[] | undefined;
+const CIV_SHORT = 'riverwalk_arts_short_course';             // short Riverwalk boardwalk & Civic Parklands arts district sprint (1.53 km)
+let civicShortPath: { x: number; z: number }[] = [];
+let civicShortNear: ((x: number, z: number, r: number) => boolean) | null = null;
+let civicShortYs: number[] | undefined;
 const HARB = 'harbor_district_circuit';                    // the street course on the north coast's docks and piers (Harbor District Street Circuit)
 let harborPath: { x: number; z: number }[] = [];
 let harborNear: ((x: number, z: number, r: number) => boolean) | null = null;
@@ -2619,6 +2688,10 @@ function onDistrictLot(x: number, z: number, m: number): boolean {
   return a.some((l) => { const dx = x - l.x, dz = z - l.z; return Math.abs(dx * l.c - dz * l.s) < l.hw + m && Math.abs(dx * l.s + dz * l.c) < l.hd + m; });
 }
 let industrialYs: number[] | undefined;               // its design heights along the path (industrialProfile)
+let industrialLevels: number[] | undefined;
+let industrialRailSpans: ({ x0: number; z0: number; y0: number; x1: number; z1: number; y1: number; half: number } | undefined)[] | undefined;   // the civil pass: the rail bridge runs the girder span replaces
+let industrialCarried: { line: number; from: number; to: number }[] = [];
+let industrialEarthwork: ((x: number, z: number) => boolean) | null = null;   // the civil pass: inside the Ironworks' cuttings and on its embankments (no trees)           // what each grade feature crosses: the rail's / the highway's own height there (the civil pass sets the rail bridge on it)
 let indNear: ((x: number, z: number, r: number) => boolean) | null = null;
 let simPlan: SimPlan | null = null;                 // road graph, rails and airfield from the map editor (src/simLayer.ts)
 let simLayer: SimLayer | null = null;
@@ -2743,7 +2816,7 @@ function ensureRoadFoot(): NonNullable<typeof roadFoot> {
   }
   for (const [id, c] of Object.entries(meta.circuits)) {
     if (c?.xz?.length > 1) {
-      const hw = id === 'pinewood_rally_stage' ? 4 : (id === IND || id === HARB || id === CIV) ? 7.5 : id === 'great_lakes_cliff_raceway' ? 7 : 6;
+      const hw = id === 'pinewood_rally_stage' ? 4 : (id === IND || id === HARB || id === CIV || id === CIV_SHORT) ? 7.5 : id === 'great_lakes_cliff_raceway' ? 7 : 6;
       line(c.xz, hw + 1.6, CLOSED_CIRCUITS.has(id));
     }
   }
@@ -2886,9 +2959,11 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.6 + extra) || countryScenes.dirtNear(x, z, 0.9 + extra))) return false;
   if (bridgeNear && bridgeNear(x, z, 13 + extra)) return false;
   if (indNear && indNear(x, z, 10 + extra)) return false;
+  if (industrialEarthwork && industrialEarthwork(x, z)) return false;                  // nor in the Ironworks' cuttings or on its embankments
   if (harborNear && harborNear(x, z, 10 + extra)) return false;
   if (onDistrictLot(x, z, 2 + extra)) return false;                                     // nor on an industrial lot's pad
   if (civicNear && civicNear(x, z, 10 + extra)) return false;
+  if (civicShortNear && civicShortNear(x, z, 10 + extra)) return false;
   if (portData && inPort(portData, x, z, 14 + extra)) return false;
   if (utilData && inPort({ platform: utilData.platform } as PortData, x, z, 14 + extra)) return false;
   if (inSubstation(x, z, 6 + extra)) return false;
@@ -2920,6 +2995,7 @@ function grassOk(x: number, z: number): boolean {
   if (harborNear && harborNear(x, z, 6.5)) return false;
   if (onDistrictLot(x, z, 0.5)) return false;
   if (civicNear && civicNear(x, z, 6.5)) return false;
+  if (civicShortNear && civicShortNear(x, z, 6.5)) return false;
   if (portData && inPort(portData, x, z, 10)) return false;
   if (utilData && inPort({ platform: utilData.platform } as PortData, x, z, 10)) return false;
   if (inSubstation(x, z, 0)) return false;
@@ -3325,6 +3401,12 @@ let cityBatches: CityBatches | null = null;
 let cityCellBatches: CityCellBatches | null = null;
 let cityBroadcastLights: CityBroadcastLights | null = null;
 let signatureTowers: IronportSignatureTowers | null = null;
+let ironportArch: IronportArchitectureRuntime | null = null;
+let industrialArch: IndustrialArchitectureRuntime | null = null;
+let culturalArch: CulturalArchitectureRuntime | null = null;
+let ironportSubXrayOn = false;
+let resolveIronportArch: (() => void) | null = null;
+const ironportArchReadyPromise = new Promise<void>((res) => { resolveIronportArch = res; });
 let cityCoreReady = false;
 let resolveCityCore: (() => void) | null = null;
 const cityCorePromise = new Promise<void>((res) => { resolveCityCore = res; });
@@ -3423,7 +3505,7 @@ function rebuildMapRoads(): void {
   emitRoad(spinePos, spineIdx, 0xe8b956, 'map-highway-center');
   emitRoad(pavedPos, pavedIdx, 0x353b46, 'map-paved-roads');
   emitRoad(dirtPos, dirtIdx, 0xa89270, 'map-dirt-roads');
-  mapRoadsGroup.visible = mapMode;
+  mapRoadsGroup.visible = !LIVE_MAP_MENU && mapMode;
 }
 function buildMapSkyline(items: CityItem[]): void {
   mapSkylineGroup.clear();
@@ -3542,6 +3624,7 @@ function civicRoadNear(x: number, z: number): { x: number; z: number; half: numb
   };
   for (const r of finalRoads ?? []) if (!['freeway', 'ramp', 'highway', 'drive'].includes(r.cls)) seg(r.pts, r.half ?? ROAD_HALF[r.cls] ?? 3.6);
   const cv = (meta.circuits[CIV] as { xz?: number[][] } | undefined)?.xz; if (cv) seg(cv, 7.5);
+  const cvs = (meta.circuits[CIV_SHORT] as { xz?: number[][] } | undefined)?.xz; if (cvs) seg(cvs, 7.5);
   return best;
 }
 async function buildCivic(): Promise<void> {
@@ -3573,11 +3656,19 @@ const cityJson = (): Promise<{ items: CityItem[] } | null> => regionJson<{ items
 async function buildCity(): Promise<void> {
   const cityData = await cityJson();
   if (!cityData) return;
+  // Fetch the persistent Ironport Plajah Architecture Plan (100 bespoke Plajah towers + 240 non-repeating
+  // Council-persisted towers + 4 active Grand Circuit construction sites) so legacy repetitive boxes on those
+  // lots are cleanly replaced without overlap or z-fighting.
+  const archPlan = !location.search.includes('plajahtowers=0')
+    ? await fetchPersistentIronportPlan(BASE)
+    : null;
+  const archReplaced = new Set<number>(archPlan?.replacedCityIndices ?? []);
   // the new Ironworks runs through the old yards: a building whose footprint (w x d, the world footprint) touches its course is left out (downtown and the
   // other circuits are not touched)
   const indLine = (meta.circuits[IND] as { xz?: number[][] } | undefined)?.xz ?? [];
   const nearInd = (x: number, z: number, r: number): boolean => indLine.some((q) => (q[0] - x) ** 2 + (q[1] - z) ** 2 < r * r);   // onCourse only sees ~24 m round a point
-  cityItems = cityData.items.filter((it) => {
+  cityItems = cityData.items.filter((it, origIdx) => {
+    if (archReplaced.has(origIdx)) return false;
     if (venues?.data.arena.replacesSlug && it.slug === venues.data.arena.replacesSlug) return false;   // Ironport Arena is now the enterable venue (venues/arena.ts)
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, c = Math.cos(it.rotY), sn = Math.sin(it.rotY);
     if (airfieldBlocked(cx, cz, Math.hypot(it.w, it.d) / 2, it.h)) return false;       // nothing on the airfield or up into its approach (the hotel and farm by the runway)
@@ -3586,7 +3677,7 @@ async function buildCity(): Promise<void> {
       const lx = (ix / nx - 0.5) * it.w, lz = (iz / nz - 0.5) * it.d;
       const px = cx + lx * c + lz * sn, pz = cz - lx * sn + lz * c;
       if (railBlocked(px, pz)) return false;      // nor across the railway (its bed, a viaduct's piers, a cut-and-cover box's trench)
-      if (onCourse(px, pz, 1.5, [IND, HARB, CIV])) return false;
+      if (onCourse(px, pz, 1.5, [IND, HARB, CIV, CIV_SHORT])) return false;
     }
     // No building stands in the middle of a road, highway, freeway, arterial, trench, or bridge (historic hero ruins may abut a local city side-street terminus, never a highway/freeway)
     if (FOOT_KEEP) {
@@ -3608,9 +3699,14 @@ async function buildCity(): Promise<void> {
   // Build bespoke sculpted architectural landmarks across Downtown Ironport, Grand Circuit & Civic Riverfront Promenade,
   // clearing only generic filler boxes under their footprints while preserving every historic Detroit hero landmark!
   if (signatureTowers) { scene.remove(signatureTowers.group); signatureTowers = null; }
-  const heroAvoid = cityItems
-    .filter((it) => it.kind === 'hero' && it.h >= 50)
-    .map((it) => ({ x: it.bx ?? it.x, z: it.bz ?? it.z, r: Math.max(it.w, it.d) * 0.55 + 12 }));
+  const heroAvoid = [
+    ...cityItems
+      .filter((it) => it.kind === 'hero' && it.h >= 50)
+      .map((it) => ({ x: it.bx ?? it.x, z: it.bz ?? it.z, r: Math.max(it.w, it.d) * 0.55 + 12 })),
+    ...(archPlan?.towers ?? [])
+      .filter((t) => t.collection === 'catholic_cathedrals' || t.circuitDist < 180)
+      .map((t) => ({ x: t.x, z: t.z, r: Math.max(t.w, t.d) * 0.62 + 12 })),
+  ];
   signatureTowers = new IronportSignatureTowers({
     groundAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
     isWater: (x, z) => hAt(x, z) < 2.0,
@@ -3631,7 +3727,7 @@ async function buildCity(): Promise<void> {
     for (const p of sigPlaced) {
       worldPhys.addSolidCylinder(p.x, p.z, Math.max(10, p.radius * 0.50), 'pillar');
     }
-    signatureTowers.group.visible = !mapMode && (document.getElementById('tBld') as HTMLInputElement).checked;
+    signatureTowers.group.visible = (LIVE_MAP_MENU || !mapMode) && (document.getElementById('tBld') as HTMLInputElement).checked;
     scene.add(signatureTowers.group);
     console.log('ironport signature towers placed:', sigPlaced.length, sigPlaced.map((p) => p.id + '@(' + Math.round(p.x) + ',' + Math.round(p.z) + ')').join(', '));
   }
@@ -3643,6 +3739,92 @@ async function buildCity(): Promise<void> {
   }
   buildCollision();
   buildCivic().catch((e) => console.error('civic riverfront failed', e));
+  // Stream Plajah's persistent 325-Model Architectural Library (300 Towers + 25 Catholic Cathedrals) + Council infill + 4 Grand Circuit construction sites!
+  if (archPlan) {
+    ironportArch?.dispose();
+    ironportArch = null;
+    void buildIronportArchitectureRuntime({
+      plan: archPlan,
+      useWebGpu: USE_WEBGPU,
+      tier: perfTier === 'high' ? 'high' : 'low',
+      perfTier: IS_PHONE ? 'low' : perfTier,
+      maxTexSize: IS_PHONE ? 512 : perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048,
+      anisotropy: IS_PHONE ? 1 : perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4,
+      groundAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
+      maxTowers: IS_PHONE ? 260 : perfTier === 'low' ? 480 : archPlan.towers.length,
+      onCollisionBox: (x, z, hw, hd, rotY) => worldPhys.addSolidBox(x, z, hw, hd, rotY, 'building'),
+      onWaveComplete: () => {
+        scheduleCullerReindex();
+        resolveIronportArch?.();
+        resolveIronportArch = null;
+      },
+    }).then((rt) => {
+      ironportArch = rt;
+      rt.group.visible = (LIVE_MAP_MENU || !mapMode) && (document.getElementById('tBld') as HTMLInputElement).checked;
+      rt.setSubterraneanVisible(ironportSubXrayOn);
+      scene.add(rt.group);
+      scheduleCullerReindex();
+      if (rt.stats.towersBuilt >= archPlan.towers.length) {
+        resolveIronportArch?.();
+        resolveIronportArch = null;
+      }
+    }).catch((e) => {
+      console.error('[Ironport Plajah Architecture] failed', e);
+      resolveIronportArch?.();
+      resolveIronportArch = null;
+    });
+  } else {
+    resolveIronportArch?.();
+    resolveIronportArch = null;
+  }
+  // Stream Plajah's 200-building Industrial, Warehouse, Logistics, Port & Rail Library around Ironworks & Harbor!
+  if (!location.search.includes('plajahindustrial=0')) {
+    void fetchPersistentIndustrialPlan(BASE).then((indPlan) => {
+      if (!indPlan) return;
+      industrialArch?.dispose();
+      industrialArch = null;
+      return buildIndustrialArchitectureRuntime({
+        plan: indPlan,
+        useWebGpu: USE_WEBGPU,
+        tier: perfTier === 'high' ? 'high' : 'low',
+        perfTier: IS_PHONE ? 'low' : perfTier,
+        maxTexSize: IS_PHONE ? 512 : perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048,
+        anisotropy: IS_PHONE ? 1 : perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4,
+        groundAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
+        onCollisionBox: (x, z, hw, hd, rotY) => worldPhys.addSolidBox(x, z, hw, hd, rotY, 'building'),
+        onReady: () => { scheduleCullerReindex(); },
+      }).then((rt) => {
+        industrialArch = rt;
+        rt.group.visible = (LIVE_MAP_MENU || !mapMode) && (document.getElementById('tBld') as HTMLInputElement).checked;
+        scene.add(rt.group);
+        scheduleCullerReindex();
+      });
+    }).catch((e) => console.error('[Industrial Plajah Architecture] failed', e));
+  }
+  // Stream Plajah's 80-building Arts, Culture, Entertainment & Waterfront Riverfront Library!
+  if (!location.search.includes('plajahcultural=0')) {
+    void fetchPersistentCulturalPlan(BASE).then((culPlan) => {
+      if (!culPlan) return;
+      culturalArch?.dispose();
+      culturalArch = null;
+      return buildCulturalArchitectureRuntime({
+        plan: culPlan,
+        useWebGpu: USE_WEBGPU,
+        tier: perfTier === 'high' ? 'high' : 'low',
+        perfTier: IS_PHONE ? 'low' : perfTier,
+        maxTexSize: IS_PHONE ? 512 : perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048,
+        anisotropy: IS_PHONE ? 1 : perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4,
+        groundAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
+        onCollisionBox: (x, z, hw, hd, rotY) => worldPhys.addSolidBox(x, z, hw, hd, rotY, 'building'),
+        onReady: () => { scheduleCullerReindex(); },
+      }).then((rt) => {
+        culturalArch = rt;
+        rt.group.visible = (LIVE_MAP_MENU || !mapMode) && (document.getElementById('tBld') as HTMLInputElement).checked;
+        scene.add(rt.group);
+        scheduleCullerReindex();
+      });
+    }).catch((e) => console.error('[Cultural Riverfront Architecture] failed', e));
+  }
   // Check optional Colab GPU v4 upgrade manifest (models-v4 / textures-v4 with 2K neural PBR + ORM + height + baked vertex AO).
   interface V4Manifest { version?: number; models?: string[]; textures?: string[]; ruralTextures?: string[]; hasOrm?: boolean; hasHeight?: boolean }
   const v4Man = await fetch('/games/apex/ironport/v4-manifest.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) as V4Manifest | null;
@@ -4030,7 +4212,7 @@ async function buildCity(): Promise<void> {
   buildMapSkyline(cityItems);
   const showBuildings = (document.getElementById('tBld') as HTMLInputElement).checked;
   cityGroup.visible = !mapMode && showBuildings;
-  mapSkylineGroup.visible = mapMode && showBuildings;
+  mapSkylineGroup.visible = !LIVE_MAP_MENU && mapMode && showBuildings;
   cityVisibility.batches = [];
   cityBatches?.dispose(); cityBatches = null;
   cityCellBatches?.dispose(); cityCellBatches = null;
@@ -4156,7 +4338,7 @@ async function buildCity(): Promise<void> {
         // 12-17 perf: on lean tiers a race away from the city (cliff, rally, mountains) does not upgrade city textures mid-lap: a swap that
         // falls back to needsUpdate rebuilds the material's shader on the frame it lands (~30 ms on an iGPU CPU); the city circuits keep streaming
         while (USE_WEBGPU && (fastHigh || perfTier !== 'high') && driving && driving.lock <= 0 && driving.circuitId !== 'free' &&
-          driving.circuitId !== 'ironport_grand_circuit' && driving.circuitId !== IND && driving.circuitId !== CIV && driving.circuitId !== HARB) await new Promise<void>((r) => setTimeout(r, 1000));
+          driving.circuitId !== 'ironport_grand_circuit' && driving.circuitId !== IND && driving.circuitId !== CIV && driving.circuitId !== CIV_SHORT && driving.circuitId !== HARB) await new Promise<void>((r) => setTimeout(r, 1000));
         const batch = [...deferredTexQueue.entries()].sort((a, b) => {
           // Priority 0: shared & hero _base albedos FIRST so buildings look photoreal right away; _nrm Marigold normals SECOND
           if (a[1].isBase !== b[1].isBase) return a[1].isBase ? -1 : 1;
@@ -4609,10 +4791,12 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
   let o = { dofStrength: 0, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
   if (wantDof) {
     if (replay.active) {
-      // Keep the whole car sharp. Long lenses isolate it against the distant scenery.
-      const tele = THREE.MathUtils.smoothstep(60 - camera.fov, 0, 40);
-      o = { dofStrength: 0.24 + 0.19 * tele, dofFarStart: camToCar + Math.max(5, camToCar * (0.8 - 0.52 * tele)),
-        dofNear: Math.max(0, Math.min(camToCar - 3, camToCar * (0.32 + 0.23 * tele))), dofNearStrength: 0.45, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };
+      // Keep the whole car sharp; skip multi-tap DOF on iGPU/non-high tiers so hero replays run smoothly without jitter.
+      if (perfTier === 'high' && !IS_INTEL_IGPU) {
+        const tele = THREE.MathUtils.smoothstep(60 - camera.fov, 0, 40);
+        o = { dofStrength: 0.24 + 0.19 * tele, dofFarStart: camToCar + Math.max(5, camToCar * (0.8 - 0.52 * tele)),
+          dofNear: Math.max(0, Math.min(camToCar - 3, camToCar * (0.32 + 0.23 * tele))), dofNearStrength: 0.45, dofMaxPx: 5 };
+      }
     }
     else if (cineOn) o = { dofStrength: 0.3, dofFarStart: 140, dofNear: 0, dofNearStrength: 0, dofMaxPx: 4 };
     else if (bIntro?.focus) o = { dofStrength: 0.42, dofFarStart: bIntro.focus * 2.2 + 2, dofNear: 0, dofNearStrength: 0, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };   // broadcast intro: the anchor sharp, the track soft behind her
@@ -4620,7 +4804,7 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
     else if (driving) o = { dofStrength: 0.16 + 0.06 * fx, dofFarStart: 75 - 20 * fx, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
     else o = { dofStrength: 0.12, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
   }
-  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused ? 0 : 0.4) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
+  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused || IS_INTEL_IGPU || perfTier !== 'high' ? 0 : 0.4) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
   return { ...o, camera, carMatrix: carVisible ? car!.matrixWorld : null, motion, cut: postCut };
 }
 /** in a replay the physics is not running: the replayed car's tyres throw spray from its recorded motion */
@@ -4697,6 +4881,7 @@ const WEATHER_PLAN: Record<string, { t: number; w: string }[]> = {
   rally: [{ t: 0, w: 'partly' }, { t: 60, w: 'overcast' }, { t: 150, w: 'rain' }],
   ind: [{ t: 0, w: 'partly' }, { t: 110, w: 'overcast' }, { t: 240, w: 'rain' }],
   civ: [{ t: 0, w: 'clear' }, { t: 180, w: 'partly' }, { t: 330, w: 'clear' }],        // a fine evening on the riverfront
+  civ_short: [{ t: 0, w: 'clear' }, { t: 120, w: 'clear' }, { t: 240, w: 'partly' }],
   harb: [{ t: 0, w: 'partly' }, { t: 120, w: 'overcast' }, { t: 260, w: 'rain' }],       // sea weather rolling in over the harbour
   superior: [{ t: 0, w: 'clear' }, { t: 420, w: 'fog' }, { t: 720, w: 'partly' }],         // clear on the coast, cloud on the pass, sun again in the forest
   escarpment: [{ t: 0, w: 'partly' }, { t: 150, w: 'clear' }, { t: 330, w: 'overcast' }],    // broken cloud by the lake, clear on the crest, cloud coming in for the descent
@@ -4813,8 +4998,9 @@ function stepWeather(dt: number): void {
   }
   roadUniforms.uRainR.value = w.rain; roadUniforms.uTimeR.value += dt;
   spray.setTint(skyFog, 1.12);
-  if (driving && !mapMode && w.rain > 0.1) {                        // rain bouncing off the road around the camera
-    let n = w.rain * dt * 260; n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+  if (driving && !mapMode && w.rain > 0.1 && perfTier !== 'low') { // rain bouncing off the road (scaled by tier to protect FPS)
+    const bounceRate = perfTier === 'high' ? 190 : 75;
+    let n = w.rain * dt * bounceRate; n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.283, r = 2 + Math.random() * 17, x = camera.position.x + Math.cos(a) * r, z = camera.position.z + Math.sin(a) * r;
       spray.emit(x, groundH(x, z) + 0.03, z, (Math.random() - 0.5) * 0.6, 0.9 + Math.random() * 1.5, (Math.random() - 0.5) * 0.6, 0.04, 0.2 + Math.random() * 0.15, 0.4, 14);
@@ -4825,7 +5011,7 @@ function stepWeather(dt: number): void {
     wakeSky.horizon.copy(scene.fog instanceof THREE.Fog ? scene.fog.color : skyFog);
     wakeSky.top.copy(wakeSky.horizon).multiplyScalar(0.72).lerp(new THREE.Color(0.32, 0.45, 0.66), 0.3 * (1 - w.cloudDark));
     wakeSky.sunDir.copy(sunDir); wakeSky.sunCol.copy(sun.color).multiplyScalar(Math.max(0, 1 - w.cloudDark * 1.2) * sun.intensity * 0.3);
-    waterWake.update(dt, driving && !mapMode && !walker.active ? driving.car.position : null, w.rain, poolLevel, wakeSky);
+    waterWake.update(dt, perfTier !== 'low' && driving && !mapMode && !walker.active ? driving.car.position : null, w.rain, poolLevel, wakeSky);
   }
   {
     // the dust is the ground's ochre, lit by the day: bright in sun, a grey brown under cloud and in the evening
@@ -4836,6 +5022,7 @@ function stepWeather(dt: number): void {
     dust.update(dt);
     tyreSmoke.setTint(new THREE.Color(0.86, 0.86, 0.88).multiplyScalar(0.3 + 0.7 * Math.min(1, lum * 1.3)));   // white-grey, lit by the day
     tyreSmoke.wind.copy(dust.wind);
+    tyreSmoke.setCarFocus(driving && !mapMode && !walker.active ? driving.car.position : null, camera.position);
     tyreSmoke.update(dt);
     if (sfxRig) {
       const R = sfxRig;
@@ -4960,8 +5147,219 @@ function fadeTo(a: HTMLAudioElement, target: number, ms: number, done?: () => vo
   };
   tick();
 }
-let musicLists: { menu: { file: string }[]; drive: { file: string }[] } = { menu: [{ file: 'menu0.mp3' }], drive: [{ file: 'drive0.mp3' }] };
+let musicLists: { menu: { file: string; title?: string }[]; drive: { file: string; title?: string }[] } = { menu: [{ file: 'menu0.mp3', title: 'Apex Elohim' }], drive: [{ file: 'drive0.mp3', title: 'High-Speed Ritual' }] };
 let musicInFlight = false;
+let curDriveTrackIdx = 0;
+let infTab: InfotainmentTab = 'nav';
+let infSource: 'soundtrack' | 'chora-radio' = 'soundtrack';
+let infAmbientHex = '#00daf3';
+let headlightsManual: boolean | null = null;
+let infRadioBreaksOn = true;
+let customStreamEl: HTMLAudioElement | null = null;
+let cachedNavId = '';
+let cachedNavPts: { x: number; z: number }[] = [];
+let cachedNavClosed = true;
+
+function playDriveTrackAt(idx: number): void {
+  const list = musicLists.drive;
+  if (!list.length) return;
+  curDriveTrackIdx = ((idx % list.length) + list.length) % list.length;
+  const entry = list[curDriveTrackIdx];
+  musicUnlocked = true;
+  musicWanted = 'drive';
+  infSource = 'soundtrack';
+  if (customStreamEl) { customStreamEl.pause(); }
+  gameAudio.setMusic(false);
+  const next = new Audio(MUSIC_BASE + entry.file);
+  next.dataset.kind = 'drive';
+  next.dataset.file = entry.file;
+  next.volume = 0;
+  next.loop = false;
+  next.onended = () => { if (curAudio === next && musicWanted === 'drive') playDriveTrackAt(curDriveTrackIdx + 1); };
+  next.play().then(() => {
+    try { localStorage.setItem('apex.lastRaceTrack', entry.file); } catch { /* private mode */ }
+    const prev = curAudio;
+    curAudio = next;
+    syncBootAudioPill('playing');
+    fadeTo(next, musicVol * musicDuck, 700);
+    if (prev && prev !== next) fadeTo(prev, 0, 500, () => { prev.pause(); });
+  }).catch(() => {});
+}
+
+const infotainment = new InfotainmentOverlay({
+  setTab: (t) => { infTab = t; },
+  togglePlay: () => {
+    if (infSource === 'chora-radio') {
+      const playing = customStreamEl && !customStreamEl.paused;
+      if (playing) customStreamEl!.pause();
+      else {
+        const st = gameAudio.currentStation;
+        if (st.streamUrl) {
+          if (!customStreamEl) customStreamEl = new Audio();
+          customStreamEl.src = st.streamUrl;
+          customStreamEl.volume = musicVol * musicDuck;
+          void customStreamEl.play().catch(() => {});
+        } else {
+          gameAudio.setMusic(true);
+        }
+      }
+      return;
+    }
+    if (!curAudio) { playDriveTrackAt(curDriveTrackIdx); return; }
+    if (curAudio.paused) { void curAudio.play().catch(() => {}); syncBootAudioPill('playing'); }
+    else curAudio.pause();
+  },
+  prevTrack: () => {
+    if (infSource === 'chora-radio') { gameAudio.cycleStation(-1); return; }
+    playDriveTrackAt(curDriveTrackIdx - 1);
+  },
+  nextTrack: () => {
+    if (infSource === 'chora-radio') { gameAudio.cycleStation(1); return; }
+    playDriveTrackAt(curDriveTrackIdx + 1);
+  },
+  cycleStation: (dir) => {
+    infSource = 'chora-radio';
+    const st = gameAudio.cycleStation(dir);
+    if (curAudio) curAudio.pause();
+    if (st.streamUrl) {
+      if (!customStreamEl) customStreamEl = new Audio();
+      customStreamEl.src = st.streamUrl;
+      customStreamEl.volume = musicVol * musicDuck;
+      void customStreamEl.play().catch(() => {});
+    } else if (customStreamEl) customStreamEl.pause();
+  },
+  toggleSource: () => {
+    if (infSource === 'soundtrack') {
+      infSource = 'chora-radio';
+      if (curAudio) curAudio.pause();
+      const st = gameAudio.currentStation;
+      if (st.streamUrl) {
+        if (!customStreamEl) customStreamEl = new Audio();
+        customStreamEl.src = st.streamUrl;
+        customStreamEl.volume = musicVol * musicDuck;
+        void customStreamEl.play().catch(() => {});
+      }
+    } else {
+      infSource = 'soundtrack';
+      if (customStreamEl) customStreamEl.pause();
+      playDriveTrackAt(curDriveTrackIdx);
+    }
+  },
+  setMusicVol: (v) => setMusicVolume(v),
+  setEngineVol: (v) => gameAudio.setEngineLevel(v),
+  setAmbientHex: (hex) => {
+    infAmbientHex = hex;
+    const ck = (driving?.car.userData.kit as CarKit | undefined)?.cockpit;
+    ck?.setAmbientHex(hex);
+  },
+  toggleHeadlights: () => { headlightsManual = !(headlightsManual ?? (curTod.nightK > 0.25)); },
+  toggleRadioBreaks: () => { infRadioBreaksOn = !infRadioBreaksOn; },
+  openReplay: () => { if (replay.start()) { clearVictoryCine(); driveHud.style.display = 'none'; policeControlsEl.style.display = 'none'; countEl.style.display = 'none'; gameAudio.setPaused(false); } },
+  openPhoto: () => { if (driving && !replay.active) photo.enter(); },
+  toggleXray: () => {
+    xrayWanted = !xrayWanted;
+    if (!xrayWanted) xrayCam = 0;
+    syncXray();
+  },
+  cycleXrayCam: () => {
+    if (!xrayWanted) { xrayWanted = true; syncXray(); }
+    if (xray?.on) xrayCam = (xrayCam + 1) % (XRAY_CAMS.length + 1);
+  },
+  openCustomStream: (url, name) => {
+    infSource = 'chora-radio';
+    if (curAudio) curAudio.pause();
+    try {
+      const existing = JSON.parse(localStorage.getItem('plajah_favorite_stations') || '[]');
+      const arr = Array.isArray(existing) ? existing : [];
+      arr.unshift({ name, streamUrl: url, genre: 'Custom Stream', accent: '#00daf3' });
+      localStorage.setItem('plajah_favorite_stations', JSON.stringify(arr.slice(0, 12)));
+    } catch { /* ok */ }
+    if (!customStreamEl) customStreamEl = new Audio();
+    customStreamEl.crossOrigin = 'anonymous';
+    customStreamEl.src = url;
+    customStreamEl.volume = musicVol * musicDuck;
+    void customStreamEl.play().catch(() => {});
+  },
+});
+
+function buildInfotainmentSnapshot(s: NonNullable<typeof driving>, ps: CarState, headlightsOn: boolean): InfotainmentSnapshot {
+  const cid = s.circuitId || '';
+  if (cid !== cachedNavId) {
+    cachedNavId = cid;
+    if (cid && cid !== 'free') {
+      const course = circuitCoursePath(cid);
+      const stride = course.pts.length > 260 ? Math.ceil(course.pts.length / 260) : 1;
+      cachedNavPts = [];
+      for (let i = 0; i < course.pts.length; i += stride) cachedNavPts.push({ x: course.pts[i].x, z: course.pts[i].z });
+      cachedNavClosed = course.closed;
+    } else {
+      cachedNavPts = [];
+      cachedNavClosed = false;
+    }
+  }
+  const st = gameAudio.currentStation;
+  const presets = gameAudio.allStations;
+  const curFile = curAudio?.dataset.file ?? musicLists.drive[curDriveTrackIdx]?.file ?? '';
+  const foundIdx = musicLists.drive.findIndex((t) => t.file === curFile);
+  if (foundIdx >= 0) curDriveTrackIdx = foundIdx;
+  const trackObj = musicLists.drive[curDriveTrackIdx];
+  const carId = String(s.car.userData.carId ?? activeCarId());
+  const def = CAR_BY_ID[carId];
+  const spec = (def && carId !== activeCarId()) ? stockSpec(def) : activeSpec();
+  const pr = competition?.racers.find((r) => r.isPlayer);
+  const rivals = competition ? competition.racers.filter((r) => !r.isPlayer).map((r) => ({ x: r.state.pos.x, z: r.state.pos.z })) : [];
+  const durationSec = curAudio && Number.isFinite(curAudio.duration) ? curAudio.duration : 0;
+  const currentSec = curAudio && Number.isFinite(curAudio.currentTime) ? curAudio.currentTime : 0;
+  return {
+    tab: infTab,
+    ambientHex: infAmbientHex,
+    nav: {
+      routeName: cid && cid !== 'free' ? (RUN_NAMES[cid] ?? meta.circuits[cid]?.name ?? cid) : 'Ironport Free Roam',
+      routePts: cachedNavPts,
+      playerX: s.pos.x,
+      playerZ: s.pos.z,
+      playerYaw: s.yaw,
+      rivals,
+      closed: cachedNavClosed,
+      posText: pr ? `P${pr.position}/${competition!.racers.length}` : undefined,
+      lapText: pr ? `LAP ${Math.max(1, pr.lap)}/${competition!.totalLaps}` : undefined,
+    },
+    media: {
+      source: infSource,
+      playing: infSource === 'chora-radio' ? Boolean(customStreamEl && !customStreamEl.paused) || !curAudio?.paused : Boolean(curAudio && !curAudio.paused),
+      title: infSource === 'chora-radio' ? st.name : (trackObj?.title ?? curFile.replace('.mp3', '') ?? 'Apex Soundtrack'),
+      artist: infSource === 'chora-radio' ? st.artist : 'Plajah Music · Chora',
+      subtitle: infSource === 'chora-radio' ? st.hostName : (st.album || 'Ironport Racing Soundtrack'),
+      progress01: durationSec > 0 ? currentSec / durationSec : 0,
+      durationSec,
+      currentSec,
+      musicVol,
+      engineVol: 0.75,
+      stationName: st.name,
+      stationIdx: Math.max(0, presets.indexOf(st)),
+      stationCount: presets.length,
+      trackIdx: curDriveTrackIdx,
+      trackCount: musicLists.drive.length,
+      radioHostOn: infRadioBreaksOn,
+      accentHex: st.accent || infAmbientHex,
+    },
+    car: {
+      carName: def ? `${def.make} ${def.name}` : (SOV_SPEC.name ?? carId),
+      rpm: ps.rpm,
+      redlineRpm: spec.engine.redlineRpm,
+      maxRpm: Math.ceil((spec.engine.redlineRpm + 800) / 1000) * 1000,
+      speedMph: Math.abs(ps.forwardSpeed) * 2.23694,
+      maxMph: 220,
+      gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear,
+      throttle: 0,
+      brake: 0,
+      hp: def?.hp ?? 760,
+      drivetrain: def?.drivetrain ?? 'RWD',
+      isEv: spec.engine.aspiration === 'Electric',
+      headlightsOn,
+    },
+  };
+}
 function syncBootAudioPill(state: 'playing' | 'tap'): void {
   const btn = document.getElementById('bootAudioBtn');
   const lbl = document.getElementById('bootAudioLabel');
@@ -5043,7 +5441,7 @@ fetch(MUSIC_BASE + 'music.json', {cache:'no-cache'})
 // ---------- map screen (game menu feel) ----------
 const MAP_BG = 0x070b12;
 const vignette = document.createElement('div');
-vignette.style.cssText = 'position:fixed;inset:0;pointer-events:none;display:none;background:radial-gradient(ellipse at 60% 50%,rgba(0,0,0,0) 40%,rgba(10,0,16,.6) 100%),linear-gradient(0deg,rgba(26,0,38,.88) 0%,rgba(26,0,38,0) 38%),linear-gradient(180deg,rgba(26,0,38,.7) 0%,rgba(26,0,38,0) 24%)';
+vignette.style.cssText = 'position:fixed;inset:0;pointer-events:none;display:none;background:radial-gradient(ellipse at 62% 48%,rgba(0,0,0,0) 56%,rgba(10,0,16,.34) 100%),linear-gradient(0deg,rgba(18,0,28,.48) 0%,rgba(18,0,28,0) 26%),linear-gradient(90deg,rgba(18,0,28,.42) 0%,rgba(18,0,28,0) 30%)';
 document.body.appendChild(vignette);
 // a small tag that stays on screen the whole time: this build is a pre-alpha
 {
@@ -5092,6 +5490,7 @@ const MAP_EVENTS: { id: string; tag: string; name: string; sub: string; color: s
   { id: 'ind', tag: 'STREET COURSE', name: 'Ironworks Industrial Circuit', sub: '5.3 km · rail-yard bridge · harbour hairpin', color: '#9bb0c8', act: () => openBrief('ind') },
   { id: 'harb', tag: 'STREET COURSE', name: 'Harbor District Street Circuit', sub: '5.4 km · piers · container yards', color: '#6fb7d8', act: () => openBrief('harb') },
   { id: 'civ', tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', sub: '5.4 km · riverwalk · opera to the beach', color: '#e8b04a', act: () => openBrief('civ') },
+  { id: 'civ_short', tag: 'STREET COURSE', name: 'Riverwalk Arts Short Course', sub: '1.5 km · boardwalk · parklands arts sprint', color: '#f5cb70', act: () => openBrief('civ_short') },
   { id: 'free', tag: 'FREE ROAM', name: 'Explore the region', sub: 'Port Halcyon · dunes · harbor · freeway', color: '#D0BCFF', act: () => openBrief('free') },
 ];
 /** where a circuit card points the map: the circuit's middle (free roam: the coastal highway start) */
@@ -5725,9 +6124,10 @@ function stepCine(dt: number, now: number): void {
   if (!cineOn) {
     const cityReady = ((window as unknown as { cityCount?: number }).cityCount ?? 0) > 0;
     const idleOnMenu = cityReady && bootDismissed && mapMode && menuEl.style.display === 'block' && briefEl.style.display === 'none' && settingsEl.style.display !== 'block' && !mapEditor?.isOpen() && !driving;
-    // 12 s idle on the menu: compile the showcase's views while the map turns, so the film that starts at 25 s cuts without stalls
-    if (idleOnMenu && now - lastInput > 12000 && !cineWarmJob && cineWarmed.size === 0) void warmCine(buildCineShots());
-    if (idleOnMenu && now - lastInput > 25000) startCine();
+    // Live-map menu already keeps the real world loaded & visible, so never stall idle browsing with warmCine recompiles;
+    // gently allow the attract reel only after 45 s of inactivity.
+    if (!LIVE_MAP_MENU && idleOnMenu && now - lastInput > 12000 && !cineWarmJob && cineWarmed.size === 0) void warmCine(buildCineShots());
+    if (idleOnMenu && now - lastInput > 45000) startCine();
     return;
   }
   const s = cineShots[cineIdx];
@@ -5772,23 +6172,72 @@ function setMapMode(on: boolean): void {
   backBtn.style.display = on ? 'none' : 'inline-flex';
   cineBtn.style.display = on ? 'inline-flex' : 'none';
   controls.autoRotate = on;
-  controls.autoRotateSpeed = 0.35;
+  controls.autoRotateSpeed = LIVE_MAP_MENU ? 0.22 : 0.35;
   applyMapOffset();
+  if (on) playMusic('menu');
+  const showBuildings = (document.getElementById('tBld') as HTMLInputElement).checked;
+  const showScape = (document.getElementById('tScape') as HTMLInputElement).checked;
+  const showStr = (document.getElementById('tStr') as HTMLInputElement).checked;
+  const showHar = (document.getElementById('tHar') as HTMLInputElement).checked;
+  const showCirc = (document.getElementById('tCirc') as HTMLInputElement).checked;
+
+  // LIVE REAL 3D MAP MENU (default): keep the real terrain, water, sky, clouds, 650-building Ironport skyline,
+  // signature towers & glowing course highlight traces LIVE with ZERO stylized proxy swap, ZERO fog swap & ZERO
+  // terrain shader recompile! Only hide < 0.5 px street-level micro-detail (forest overdraw, legacy house cells,
+  // bollards, roofs, curbs, parked cars) while orbiting at 4.9 km overview altitude so Intel Arc holds 60 FPS.
+  if (LIVE_MAP_MENU) {
+    mapFadeU.value = 0;
+    if (webgpuTerrainHandle) webgpuTerrainHandle.uniforms.uMapFade.value = 0;
+    mapSkylineGroup.visible = false;
+    mapWorldProxyGroup.visible = false;
+    mapRoadsGroup.visible = false;
+    cityGroup.visible = !on && showBuildings;
+    roofGroup.visible = !on && showBuildings;
+    if (cityBroadcastLights) cityBroadcastLights.group.visible = !on && showBuildings;
+    if (signatureTowers) signatureTowers.group.visible = showBuildings;
+    if (ironportArch) ironportArch.group.visible = showBuildings;
+    if (industrialArch) industrialArch.group.visible = showBuildings;
+    if (culturalArch) culturalArch.group.visible = showBuildings;
+    forestGroup.visible = !on;
+    scapeGroup.visible = !on && showScape;
+    streetGroup.visible = !on && showStr;
+    harborGroup.visible = !on && showHar;
+    furnitureGroup.visible = !on;
+    zoneGroup.visible = !on;
+    worldPhys.group.visible = !on;
+    for (const l of cloudLayers) l.mesh.visible = true;
+    sky.setVisible(true);
+    if (parked) parked.group.visible = !on;
+    if (townWalks) townWalks.group.visible = !on;
+    if (refDress) refDress.group.visible = !on;
+    if (parkingLots) parkingLots.group.visible = !on;
+    if (wildlifeWorld) wildlifeWorld.group.visible = !on;
+    if (aoPass) aoPass.aoOn = !on && tierCfg.aoEnabled;
+    if (simLayer) simLayer.setMapOverview(false);
+    renderer.shadowMap.autoUpdate = false;
+    sun.shadow.autoUpdate = false;
+    if (!on) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); }
+    circuitGroup.visible = on || showCirc;
+    placeNext = 0;
+    if (!on) {
+      for (const tf of treeFields) tf.update(0.016, camera.position);
+    }
+    return;
+  }
+
+  // Legacy stylized proxy map (?proxymap=1 escape hatch)
   mapFadeU.value = on ? 1 : 0;
   if (webgpuTerrainHandle) webgpuTerrainHandle.uniforms.uMapFade.value = on ? 1 : 0;
-  if (on) playMusic('menu');
-  // Keep WebGPU terrain strictly opaque (border fades smoothly into mapBackdrop color in TSL) — avoids transparent sorting glitches & shader recompiles!
   if (terrainMat && !USE_WEBGPU) { terrainMat.transparent = on; terrainMat.needsUpdate = true; }
-  // 60 FPS Map Overview Mode: swap 95M-tri full city for 2-draw-call skyline proxy, disable shadow passes & sub-pixel close-up micro-props
-  // (restored instantaneously when flying down into a circuit, entering hero showcase, or starting a race!)
-  const showBuildings = (document.getElementById('tBld') as HTMLInputElement).checked;
   cityGroup.visible = !on && showBuildings;
   if (cityBroadcastLights) cityBroadcastLights.group.visible = !on && showBuildings;
   if (signatureTowers) signatureTowers.group.visible = !on && showBuildings;
+  if (ironportArch) ironportArch.group.visible = !on && showBuildings;
+  if (industrialArch) industrialArch.group.visible = !on && showBuildings;
+  if (culturalArch) culturalArch.group.visible = !on && showBuildings;
   mapSkylineGroup.visible = on && showBuildings;
   mapWorldProxyGroup.visible = on && showBuildings;
   mapRoadsGroup.visible = on;
-  // Never turn autoUpdate back on in WebGPU/WebGL driving mode — spatialCuller throttles shadow redraws every shadowStride frames!
   renderer.shadowMap.autoUpdate = false;
   sun.shadow.autoUpdate = false;
   if (!on) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); }
@@ -5815,10 +6264,10 @@ function setMapMode(on: boolean): void {
     placeNext = 0;                                         // immediately cull close-up hardware on entering map mode
   } else {
     forestGroup.visible = true;
-    scapeGroup.visible = (document.getElementById('tScape') as HTMLInputElement).checked;
-    streetGroup.visible = (document.getElementById('tStr') as HTMLInputElement).checked;
+    scapeGroup.visible = showScape;
+    streetGroup.visible = showStr;
     roofGroup.visible = showBuildings;
-    harborGroup.visible = (document.getElementById('tHar') as HTMLInputElement).checked;
+    harborGroup.visible = showHar;
     furnitureGroup.visible = true;
     zoneGroup.visible = true;
     worldPhys.group.visible = true;
@@ -5831,7 +6280,7 @@ function setMapMode(on: boolean): void {
     if (simLayer) simLayer.setMapOverview(false);
     renderer.shadowMap.needsUpdate = true;
     setTimeOfDay(todKey);
-    circuitGroup.visible = (document.getElementById('tCirc') as HTMLInputElement).checked;
+    circuitGroup.visible = showCirc;
     placeNext = 0;
     for (const tf of treeFields) tf.update(0.016, camera.position);
   }
@@ -5844,6 +6293,7 @@ const BRIEFS: Record<string, { view: string; drive: string; tag: string; name: s
   rally: { view: 'rally', drive: 'pinewood_rally_stage', tag: 'RALLY STAGE', name: 'Pinewood Rally Stage', color: '#D40055', lines: ['11 km  ·  gravel and forest trail', 'Service park at Otter Creek', 'Creek ford, lighthouse point and a cut forest trail'], blurb: 'Loose surface through the pines. Short on grip, long on speed.' },
   ind: { view: 'industrial', drive: IND, tag: 'STREET COURSE', name: 'Ironworks Industrial Circuit', color: '#9bb0c8', lines: ['5.3 km  ·  20 turns  ·  clockwise', 'Warehouse district, container port and the harbour hairpin on the river', 'Through the refinery, over the freight yard, under the railway'], blurb: 'Concrete either side the whole way. The bridge over the rail yard and the dive under the railway decide the lap.' },
   civ: { view: 'civic', drive: CIV, tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', color: '#e8b04a', lines: ['5.4 km  ·  clockwise', 'South along the riverwalk past the marina, the museums, the amphitheatre and the beach', 'Back up the boulevard, a chicane by the museum and one by the amphitheatre'], blurb: 'The promenade on one side, the river beyond the palms. Two hairpins and two chicanes: brake late and keep it off the walls.' },
+  civ_short: { view: 'civic_short', drive: CIV_SHORT, tag: 'STREET COURSE', name: 'Riverwalk Arts Short Course', color: '#f5cb70', lines: ['1.5 km  ·  fast street sprint', 'Boardwalk waterside straight past the Civic Parklands pergolas & sculptures', 'Tight sweeping hairpin into the inland Mediterranean arts boulevard'], blurb: 'High-tempo short loop through the heart of the Arts & Culture waterfront. Clip the stone bollards cleanly and keep momentum out of the parklands hairpin.' },
   harb: { view: 'harbor', drive: HARB, tag: 'STREET COURSE', name: 'Harbor District Street Circuit', color: '#6fb7d8', lines: ['5.4 km  ·  20 turns  ·  clockwise', 'Out along the east pier and back, round the wharf on the quay', 'Container yards, cranes and ships the whole lap'], blurb: 'Two piers and a wharf: the long DRS runs are out over the water. Brake for the pier hairpin before the cranes.' },
   superior: { view: 'superior', drive: 'superior_range_circuit', tag: 'MOUNTAIN CIRCUIT', name: 'Superior Range Circuit', color: '#7FD1FF', lines: ['23 km  ·  one lap  ·  clockwise', 'North along the cliff highway and over the three fjord bridges', 'Back over Glacier Pass: hairpins to 430 m between the glaciers, down through the giant forest'], blurb: 'Fast and open on the coast, tight and steep on the pass. Save the brakes for the descent.' },
   escarpment: { view: 'escarpment', drive: 'escarpment_circuit', tag: 'MOUNTAIN CIRCUIT', name: 'Escarpment Circuit', color: '#FFB86B', lines: ['10.4 km  ·  one lap', 'Over the finger lake head bridge, then up the Stair: six legs and five hairpins on the cliff face', 'East along the crest, a 120 m viaduct over the notch, down the eastern gap to the lake'], blurb: 'Climb hard, then hold your nerve on the skyline. The descent is long, fast and downhill all the way to the lake.' },
@@ -5992,7 +6442,7 @@ function openBrief(id: string): void {
   focusCircuitLoad(b.drive);  // start loading this circuit's start line now, not at START
   const circ = id === 'free' ? null : meta.circuits[b.drive];
   const cc = id === 'free' ? new THREE.Vector3(-4600, 0, 1800) : (circ ? centroid(circ) : new THREE.Vector3(3800, 0, 300));
-  const hh = id === 'city' ? 1500 : id === 'ind' || id === 'harb' || id === 'civ' ? 1300 : id === 'cliff' ? 5200 : id === 'rally' ? 6200 : id === 'superior' ? 9000 : id === 'escarpment' ? 5200 : 6800;
+  const hh = id === 'city' ? 1500 : id === 'civ_short' ? 860 : id === 'ind' || id === 'harb' || id === 'civ' ? 1300 : id === 'cliff' ? 5200 : id === 'rally' ? 6200 : id === 'superior' ? 9000 : id === 'escarpment' ? 5200 : 6800;
   look(new THREE.Vector3(cc.x - hh * 0.3, hh, cc.z + hh * 0.62), cc);   // steep, so no horizon shows
   briefEl.style.borderColor = b.color + '88';
   briefEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${b.color};box-shadow:0 0 10px ${b.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${b.color}">${b.tag}</span></div>
@@ -6071,6 +6521,7 @@ function preset(name: string, keepMap = false): void {
   if (name === 'street' && city.y) { const k = 20, p = city.xz[k], q = city.xz[k + 4]; look(new THREE.Vector3(p[0], city.y[k] + 9, p[1]), new THREE.Vector3(q[0], city.y[k] + 25, q[1])); }
   if (name === 'harbor' && harbor && harbor.terminals.length) { const t = harbor.terminals[0]; look(new THREE.Vector3(t.c[0] - 700, 260, t.c[1] - 500), new THREE.Vector3(t.c[0], 8, t.c[1] + 120)); }
   if (name === 'civic' && meta.circuits[CIV]) { const c = centroid(meta.circuits[CIV]); look(new THREE.Vector3(c.x - 900, 900, c.z + 700), new THREE.Vector3(c.x, 10, c.z)); }
+  if (name === 'civic_short' && meta.circuits[CIV_SHORT]) { const c = centroid(meta.circuits[CIV_SHORT]); look(new THREE.Vector3(c.x - 520, 480, c.z + 420), new THREE.Vector3(c.x, 8, c.z)); }
   if (name === 'harbor' && meta.circuits[HARB]) { const c = centroid(meta.circuits[HARB]); look(new THREE.Vector3(c.x - 700, 1000, c.z + 900), new THREE.Vector3(c.x, 10, c.z)); }
   if (name === 'industrial' && meta.circuits[IND]) { const c = centroid(meta.circuits[IND]); look(new THREE.Vector3(c.x - 600, 900, c.z + 900), new THREE.Vector3(c.x, 10, c.z)); }
   if (name === 'superior' && meta.circuits.superior_range_circuit) { const c = centroid(meta.circuits.superior_range_circuit); look(new THREE.Vector3(c.x + 4200, 3600, c.z + 5200), new THREE.Vector3(c.x - 200, 200, c.z)); }
@@ -6135,6 +6586,7 @@ function stepStaticFreeze(now: number): void {
 }
 let cityRoadMat: THREE.Material | null = null;                  // US MUTCD 2-lane asphalt (double-yellow center, white outer fog lines, wet-road PBR)
 let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-lane highway/freeway asphalt (double-yellow divider + dashed white lanes)
+let cliffRoadMat: THREE.Material | null = null;                     // the Cliff Raceway's asphalt with its scanned surface set (cliffSurfaces.ts), WebGPU
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
 let usRoadMatPass: THREE.Material | null = null;                // a two-lane road's passing zone both ways (broken yellow), and one way (solid + broken)
 let usRoadMatPass1: THREE.Material | null = null;
@@ -6557,7 +7009,12 @@ function buildFurniture(): void {
       ground: (x, z) => meshH(x, z),
       exag,
       // a closed race track has no centre line: the unmarked asphalt (its own white edge lines and kerbs are laid on it), not the street's double yellow
-      roadMaterial: usRoadMatPlain ?? cityRoadMat ?? undefined,
+      roadMaterial: (() => {
+        // the scanned asphalt, edge grit and braking-zone tyre marks (the ribbon is 2 x TRACK_HALF wide, its V tile 7.5 m); ?cliffsurf=0 keeps the plain one
+        const cs = cliffSurfaces();
+        if (!cliffRoadMat && cs && USE_WEBGPU && tslRegionCtx) cliffRoadMat = createApexUsRoadTslMaterial({ map: createUsRoadTexture('plain'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -6, roughness: 0.82, leanMobile: perfTier !== 'high' || mobileProfile.isMobile, tileM: 7.5, surf: { asphalt: cs.asphalt, dirt: cs.dirt, width: TRACK_HALF * 2, tile: 3.2 } }) as unknown as THREE.Material;
+        return cliffRoadMat ?? usRoadMatPlain ?? cityRoadMat ?? undefined;
+      })(),
       design: cliffDesign!,
     });
     furnitureGroup.add(builtCliff.group);
@@ -6566,6 +7023,7 @@ function buildFurniture(): void {
     cliffNear = makeCorridor(builtCliff.path);
     cliffPathPts = builtCliff.path;
     cliffTunnelNear = builtCliff.tunnelPath.length ? makeCorridor(builtCliff.tunnelPath) : null;
+    buildCliffFoliage({ design: cliffDesign, exag, ground: (x, z) => meshH(x, z), ok: grassOk, treeOk: (x, z) => growable(x, z, 9, 6, true) && vegOk(x, z, 4), avoid: builtCliff.group, tier: () => perfTier, addTrees: (pts) => void mkTrees(pts, hAt, () => exag).then((tf) => { if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.58 : 0.76); forestGroup.add(tf.group); treeFields.push(tf); for (const p of pts) worldPhys.addSolidCylinder(p[0], p[1], Math.max(0.44, Math.min(0.76, 0.48 * p[4])), 'tree'); }) });   // ground cover + tree clusters along the cliff (src/cliffFoliage.ts, ?clifffoliage=0)
   }
   if (venues) {
     // the venues: their surfaces ride like roads, their circuits (now with heights) replace the stubs
@@ -6650,6 +7108,7 @@ function buildFurniture(): void {
       ys: industrialYs,
       grade: industrialGrade,
       crossings: indCrossings,
+      polish: IW_POLISH, levels: industrialLevels, railSpans: industrialRailSpans,
       pierClear: (x, z) => !(countryScenes && countryScenes.pavedNear(x, z, 3.0)) && !paintedRoad(x, z, 2.5),
     });
     streetCourses.set(IND, ic);
@@ -6687,12 +7146,13 @@ function buildFurniture(): void {
         course: P, courseY: (i) => ys[i] + 0.42, piers: portData?.piers, deckY: portData?.platform.y,
       }) : null;
       const d = sw ?? buildIronworksDistrict({ route: industrialRaw.xz, sectors: industrialRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, rail, blocked: iwBlocked });
-      if (sw) { fuseInstances(sw.raceDress, 400); mergeByMaterial(sw.raceDress, 400); ic.event.add(sw.raceDress); if (sw.fenceRuns.length) ic.event.add(catchFence(sw.fenceRuns)); }     // stands, marshal posts and catch fences: race day only
-      fuseInstances(d.group, 400);
+      if (sw) { fuseInstances(sw.raceDress, 3000); mergeByMaterial(sw.raceDress, 3000); ic.event.add(sw.raceDress); if (sw.fenceRuns.length) ic.event.add(catchFence(sw.fenceRuns)); }     // stands, marshal posts and catch fences: race day only
+      const iwCell = sw ? 1200 : 400;                                                  // the steelworks (~290k tris, ~60 materials): ~160 draws, ~60 shadow casters
+      fuseInstances(d.group, iwCell);
       if (sw) { const man = sw.manifest; (window as unknown as { ironworksAudit: unknown }).ironworksAudit = () => auditIronworks(man, { onCourse: (x, z, r) => onCourse(x, z, r), courseY: (x, z) => { let k = 0, bd = 1e18; for (let i = 0; i < P.length; i++) { const q = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (q < bd) { bd = q; k = i; } } return bd < 400 ? ys[k] + 0.42 : null; }, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5 }); }
       for (const sol of d.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);   // the halls, tanks and stacks are solid (cars drove through them)
       addDistrictLots(d.lots);
-      mergeByMaterial(d.group, 400);
+      mergeByMaterial(d.group, iwCell);
       furnitureGroup.add(d.group);
       console.log('ironworks district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), ironworks: d.at };
     }
@@ -6720,6 +7180,15 @@ function buildFurniture(): void {
     civicPath = cc.path;
     civicNear = makeCorridor(cc.path);
   }
+  if (meta.circuits[CIV_SHORT]) {
+    const cs = buildIndustrialCircuit({ pitOpening: (x,z) => pitOpening(CIV_SHORT,x,z), path: meta.circuits[CIV_SHORT].xz.map((q) => ({ x: q[0], z: q[1] })), ground: (x, z) => meshH(x, z), roadMaterial: cityRoadMat ?? undefined, ys: civicShortYs });
+    streetCourses.set(CIV_SHORT, cs); cs.group.name = 'civic-short-circuit';
+    furnitureGroup.add(cs.group);
+    driveSurfaces.push(cs.road);
+    surfGrid = null;
+    civicShortPath = cs.path;
+    civicShortNear = makeCorridor(cs.path);
+  }
 
   if (simPlan && (simPlan.net || simPlan.L || simPlan.data.zones.length)) {
     // no signal pole or stop sign on a painted street or inside the city circuit's barriers (they stand 1.4 m past its 5.5 m half width)
@@ -6730,7 +7199,7 @@ function buildFurniture(): void {
     // after rail planning. Supply design elevations so underpasses stay separate.
     const publicRoads: RoadInput[] = [];
     for (const [id,course] of streetCourses) {
-      const ys = id===IND ? industrialYs : id===HARB ? harborYs : civicYs;
+      const ys = id===IND ? industrialYs : id===HARB ? harborYs : id===CIV_SHORT ? civicShortYs : civicYs;
       if (!ys || ys.length!==course.path.length || !ys.length) continue;
       const pts = course.path.map(p => [p.x,p.z] as [number,number]);
       const levels = ys.map(y=>y+0.42);
@@ -6744,6 +7213,7 @@ function buildFurniture(): void {
       return {...r,ys:r.pts.map(([x,z])=>meshH(x,z))};
     });
     const trafficPlan = {...simPlan,data:{...simPlan.data,roads:roads.concat(publicRoads)}};
+    setCarriedRailBridges(IW_POLISH ? industrialCarried : []);                     // the Ironworks girder span carries the Port Branch over its underpass
     simLayer = new SimLayer(trafficPlan, { streetHeight: (id,x,z) => streetCourses.has(id) ? circuitTrackY(id,x,z) : null, ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6) || onCourse(x, z, 1), buildingKeepOut: FOOT_KEEP ? (x, z) => onRoadFoot(x, z, 1.5, true) || paintedRoad(x, z, 1) || onCourse(x, z, 2) : undefined , roadDist,
       // crosswalks only where people walk: the city's painted streets (with their footways) and the rural towns, never on or beside a race course
       crosswalkOk: (x, z) => (paintedRoad(x, z, 1.5, true) || nearRuralTown(x, z, 0)) && !onCourse(x, z, 1) });
@@ -6910,7 +7380,7 @@ function buildFurniture(): void {
     scene.add(wildlifeWorld.group);
     console.log('wildlife', JSON.stringify(wildlifeWorld.counts));
   }
-  mapWorldProxyGroup.visible = mapMode && (document.getElementById('tBld') as HTMLInputElement).checked;
+  mapWorldProxyGroup.visible = !LIVE_MAP_MENU && mapMode && (document.getElementById('tBld') as HTMLInputElement).checked;
   rebuildMapRoads();
 
   // Suburbs, Industrial Zone & Cross-River City District
@@ -6942,6 +7412,9 @@ function buildFurniture(): void {
           const deck = hr.decks[k * 3]; if (!deck || !r.tunnels.length || r.surface !== 'paved') return;
           const S = [0]; for (let i = 1; i < r.xz.length; i++) S.push(S[i - 1] + Math.hypot(r.xz[i][0] - r.xz[i - 1][0], r.xz[i][1] - r.xz[i - 1][1]));
           tunnelRoadVariants(deck, r.tunnels.map((t) => ({ first: t.from * 6, count: (t.to - t.from) * 6, s0: S[t.from], s1: S[t.to] })), 8, 0.9);
+          // its painted lines through each tunnel: out of the sun, dim like the cliff tunnel's (a quad per sample, undashed)
+          const lineSpans = r.tunnels.map((t) => ({ first: t.from * 6, count: (t.to - t.from) * 6 }));
+          ((deck.userData.lines ?? []) as THREE.Mesh[]).forEach((ln, q) => tunnelStripVariants(ln, lineSpans, q < 2 ? 0x4a4a46 : 0x5a4614));
         });
         scenicRailRuns.push(...hr.railRuns);
         hiddenRails = hr.rails;
@@ -7152,7 +7625,7 @@ assist.deadzone = Math.max(0.04, Math.min(0.20, Number.isFinite(assist.deadzone)
 let racingLine: RacingLine | null = null, chevrons: ChevronLine | null = null, lineMesh: THREE.Mesh | null = null, assistBrakeShown = 0;
 /** height-aware ground lookup on a circuit (so cars & racing line underneath an overpass/bridge stay on the circuit deck, never snapping up to the bridge above) */
 function circuitTrackY(id: string, x: number, z: number): number | null {
-  const ys = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : null;
+  const ys = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : id === CIV_SHORT ? civicShortYs : null;
   const xz = (meta?.circuits?.[id] as { xz?: number[][] } | undefined)?.xz;
   if (!ys || !xz || xz.length !== ys.length || !xz.length) return null;
   let best = 1e18, bi = 0;
@@ -7201,6 +7674,14 @@ function circuitCoursePath(id: string): { pts: { x: number; y: number; z: number
   if (id === CIV && civicPath.length >= 8) {
     return {
       pts: civicPath.map((p, i) => ({ x: p.x, y: civicYs?.[i] ?? hAt(p.x, p.z), z: p.z })),
+      halfWidth: 6.2,
+      barrierFace: BARRIER_FACE,
+      closed: true,
+    };
+  }
+  if (id === CIV_SHORT && civicShortPath.length >= 8) {
+    return {
+      pts: civicShortPath.map((p, i) => ({ x: p.x, y: civicShortYs?.[i] ?? hAt(p.x, p.z), z: p.z })),
       halfWidth: 6.2,
       barrierFace: BARRIER_FACE,
       closed: true,
@@ -7431,9 +7912,9 @@ function makeCorridor(pts: { x: number; z: number }[]): (x: number, z: number, r
 }
 /** on a race course or inside its barriers: every circuit's line (densified to 2 m) with its own clearance (half width + barriers + a margin). Built on first use, after
  *  the circuits are loaded; site plans, yards, hedges and utilities ask it before they stand anything on the ground */
-const COURSE_R: Record<string, number> = { ironport_grand_circuit: 8.0, ironworks_industrial_circuit: 8.0, harbor_district_circuit: 8.0, civic_riverfront_circuit: 8.0, great_lakes_cliff_raceway: 8.5, pinewood_rally_stage: 6.5 };
+const COURSE_R: Record<string, number> = { ironport_grand_circuit: 8.0, ironworks_industrial_circuit: 8.0, harbor_district_circuit: 8.0, civic_riverfront_circuit: 8.0, riverwalk_arts_short_course: 8.0, great_lakes_cliff_raceway: 8.5, pinewood_rally_stage: 6.5 };
 let courseTests: { id: string; near: (x: number, z: number, r: number) => boolean; r: number }[] | null = null;
-const TARMAC_CIRCUITS = ['ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'great_lakes_cliff_raceway'];
+const TARMAC_CIRCUITS = ['ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'riverwalk_arts_short_course', 'great_lakes_cliff_raceway'];
 function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
   if (!courseTests) {
     if (!meta?.circuits) return false;
@@ -7537,7 +8018,7 @@ function railRoadIndex(forAudit = false): InsideRoad {
         circuitLines.push({ id: 'circuit:' + id, pts, ys, half: 8.2 });
         continue;
       }
-      const rawYs = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : undefined;
+      const rawYs = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : id === CIV_SHORT ? civicShortYs : undefined;
       const closed = CLOSED_CIRCUITS.has(id);
       const pts = closed ? [...c.xz, c.xz[0]] : c.xz;
       const ys = rawYs && rawYs.length === c.xz.length
@@ -7630,6 +8111,7 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
   if (indNear && indNear(x, z, 7.2)) return 'asphalt';
   if (harborNear && harborNear(x, z, 7.2)) return 'asphalt';
   if (civicNear && civicNear(x, z, 7.2)) return 'asphalt';
+  if (civicShortNear && civicShortNear(x, z, 7.2)) return 'asphalt';
   if (portData && inPort(portData, x, z)) return 'asphalt';
   if (countryScenes) { if (countryScenes.pavedNear(x, z, 0.8)) return 'asphalt'; if (countryScenes.dirtNear(x, z, 0.8)) return 'gravel'; }
   return hAt(x, z) < 3 ? 'sand' : 'grass';
@@ -7765,7 +8247,13 @@ function syncXray(): void {
   const kit = (driving?.car.userData.kit as CarKit | undefined) ?? null;
   if (kit !== xrayKit) { xray?.dispose(); xray = null; xrayKit = null; }
   if (!xrayWanted || !kit || !driving) { xray?.setOn(false); return; }
-  if (!xray) { xray = createXray(driving.car, kit, SOV_SPEC, USE_WEBGPU); xrayKit = kit; }
+  if (!xray) {
+    const xId = String(driving.car.userData.carId ?? activeCarId());
+    const xDef = CAR_BY_ID[xId];
+    const xSpec = (xDef && xId !== activeCarId()) ? stockSpec(xDef) : activeSpec();
+    xray = createXray(driving.car, kit, xSpec, USE_WEBGPU, xId);
+    xrayKit = kit;
+  }
   xray.setOn(true);
 }
 /** the replay's own recording drives the X-ray while it plays (rpm, gear, throttle, brake, steer, each wheel's speed, the backfire flag) */
@@ -7892,7 +8380,7 @@ function replayBarrier(): BarrierQuery | null {
   const cid = driving?.circuitId;
   if (!cid) return null;
   const cliff = cid === 'great_lakes_cliff_raceway';
-  const P = cliff ? cliffPathPts : cid === IND ? industrialPath : cid === HARB ? harborPath : cid === CIV ? civicPath : cid === 'ironport_grand_circuit' ? cityPath : null;
+  const P = cliff ? cliffPathPts : cid === IND ? industrialPath : cid === HARB ? harborPath : cid === CIV ? civicPath : cid === CIV_SHORT ? civicShortPath : cid === 'ironport_grand_circuit' ? cityPath : null;
   if (!P || P.length < 8) return null;
   const key = `${cid}:${P.length}`;
   let q = barrierQueries.get(key);
@@ -7950,11 +8438,12 @@ const AI_WHEEL_P = new THREE.Vector3();
 /** replay: the player's car pins its best mesh (lod0, 2048 maps), and lean-tier opponents swap up to the hero build for as long as the replay plays */
 function setReplayHeroCars(on: boolean): void {
   // Player shot quality is independent of the opponent budget (intros only promote the player).
+  let loadIdx = 0;
   for (const m of aiMeshes) {
     const ud = m.userData as { opp?: { id: string; paint: number; quality: string }; hero?: THREE.Object3D; heroLoading?: boolean; low?: THREE.Object3D; lowUpdate?: unknown; update?: unknown };
     if (!ud.opp || ud.opp.quality !== 'traffic') continue;
     const swapIn = (): void => {
-      if (!ud.hero || ud.hero.parent === m && ud.hero.visible) return;
+      if (!ud.hero || (ud.hero.parent === m && ud.hero.visible)) return;
       ud.low = m.children.find((c) => c !== ud.hero);
       if (!ud.low) return;
       ud.low.visible = false;
@@ -7965,12 +8454,25 @@ function setReplayHeroCars(on: boolean): void {
       carProbe?.apply(m, 0.85);
     };
     if (on) {
-      if (ud.hero) swapIn();
+      if (ud.hero) { swapIn(); ud.hero.userData.setHero?.(true); }
       else if (!ud.heroLoading) {
         ud.heroLoading = true;
-        void loadScanOpponentCar(ud.opp.id, ud.opp.paint, 'hero').then((h) => { ud.hero = h; if (replay.active && m.parent) swapIn(); }).catch(() => { /* keep the lean build */ });
+        // Stagger hero upgrades so entering replay never stalls or crashes the iGPU with simultaneous shader/GLB compiles
+        const delayMs = loadIdx++ * 180;
+        const oppRef = ud.opp;
+        setTimeout(() => {
+          if (!replay.active || !m.parent) { ud.heroLoading = false; return; }
+          void loadScanOpponentCar(oppRef.id, oppRef.paint, 'hero').then((h) => {
+            ud.hero = h;
+            if (replay.active && m.parent) {
+              swapIn();
+              h.userData.setHero?.(true);
+            }
+          }).catch(() => { ud.heroLoading = false; /* keep the lean build */ });
+        }, delayMs);
       }
     } else if (ud.hero?.visible && ud.low) {
+      ud.hero.userData.setHero?.(false);
       ud.hero.visible = false;
       ud.low.visible = true;
       ud.update = ud.lowUpdate;
@@ -8134,7 +8636,13 @@ function makeCar(carId?: string): THREE.Group {
     const kit = r.group.userData.kit as CarKit | undefined;
     if (kit) {
       holder.userData.kit = kit;
-      kit.cockpit?.configure({ redlineRpm: SOV_SPEC.engine.redlineRpm, maxRpm: Math.ceil((SOV_SPEC.engine.redlineRpm + 800) / 1000) * 1000 });
+      kit.cockpit?.configure({ redlineRpm: SOV_SPEC.engine.redlineRpm, maxRpm: Math.ceil((SOV_SPEC.engine.redlineRpm + 800) / 1000) * 1000, carId: id, archetype: CAR_BY_ID[id]?.archetype });
+      if (kit.cockpit) {
+        const th = cockpitThemeFor(id, Number(CAR_BY_ID[id] ? (SOV_SPEC.accent ?? 0x00daf3) : 0x00daf3), CAR_BY_ID[id]?.archetype);
+        infAmbientHex = '#' + (th.ambientDefault & 0xffffff).toString(16).padStart(6, '0');
+        infotainment.setTheme(th);
+        kit.cockpit.setAmbientHex(infAmbientHex);
+      }
       (window as unknown as { apexKit?: CarKit }).apexKit = kit;
     }
     // the stand-in is finished: stop drawing it and free its geometry
@@ -8216,7 +8724,7 @@ function corridorAt(P: { x: number; z: number }[], n: number, bi: number, x: num
 }
 function barrierCollide(s: DriveState): boolean {
   const cliff = s.circuitId === 'great_lakes_cliff_raceway';
-  const P = cliff ? cliffPathPts : s.circuitId === IND ? industrialPath : s.circuitId === HARB ? harborPath : s.circuitId === CIV ? civicPath : cityPath, n = P.length;
+  const P = cliff ? cliffPathPts : s.circuitId === IND ? industrialPath : s.circuitId === HARB ? harborPath : s.circuitId === CIV ? civicPath : s.circuitId === CIV_SHORT ? civicShortPath : cityPath, n = P.length;
   if (!n) return false;
   // nearest path point near the last one (the path is a closed loop; search a window, fall back to a full scan)
   let best = 1e18, bi = barrierIdx;
@@ -8263,7 +8771,7 @@ function barrierCollide(s: DriveState): boolean {
 const freeBarrierIdx: Record<string, number> = {};
 function freeRoamBarrierHit(s: DriveState): boolean {
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
-  for (const [id, P] of [[IND, industrialPath], [HARB, harborPath], [CIV, civicPath], ['ironport_grand_circuit', cityPath]] as [string, { x: number; z: number }[]][]) {
+  for (const [id, P] of [[IND, industrialPath], [HARB, harborPath], [CIV, civicPath], [CIV_SHORT, civicShortPath], ['ironport_grand_circuit', cityPath]] as [string, { x: number; z: number }[]][]) {
     const n = P.length; if (n < 8) continue;
     let best = 1e18, bi = freeBarrierIdx[id] ?? 0;
     for (let k = -20; k <= 20; k++) { const i = ((bi + k) % n + n) % n, d = (P[i].x - s.pos.x) ** 2 + (P[i].z - s.pos.z) ** 2; if (d < best) { best = d; bi = i; } }
@@ -8289,7 +8797,7 @@ function freeRoamBarrierHit(s: DriveState): boolean {
         const a=P[(bi+n-1)%n], b=P[(bi+1)%n];
         const bit = -(b.z-a.z)*ox + (b.x-a.x)*oz < 0 ? 1 : 2;
         if (!(course.railMask[bi] & bit)) continue;
-        const deck = id===IND ? industrialYs : id===HARB ? harborYs : civicYs;
+        const deck = id===IND ? industrialYs : id===HARB ? harborYs : id===CIV_SHORT ? civicShortYs : civicYs;
         if (deck && Math.abs(s.ps.pos.y-deck[bi])>3) continue;
       }
       // a gap Ironworks left (another leg of the course within 7.6 m of where the block would stand)
@@ -8386,6 +8894,7 @@ async function buildVerges(): Promise<void> {
     for (let i = 0; i + 1 < run.secs.length; i++) {
       const a = run.secs[i], b = run.secs[i + 1];
       if (Math.hypot(b.e[0] - a.e[0], b.e[2] - a.e[2]) > 6) continue;        // a gap in the run (a junction mouth between): no quad across it
+      if (inTunnelTube(a.e[0], a.e[2]) || inTunnelTube(b.e[0], b.e[2])) continue;   // inside a tunnel the kit's walkway is the verge
       const key = Math.floor(a.e[0] / T) * 65536 + Math.floor(a.e[2] / T);
       let tl = tiles.get(key); if (!tl) { tl = { g: [], s: [] }; tiles.set(key, tl); }
       // wound so the faces point up on either side of the road
@@ -8420,9 +8929,9 @@ async function buildVerges(): Promise<void> {
   for (const R of plan.rails) {
     // the street circuits stand behind their own concrete barriers (6.9 m out, held by the course's corridor physics, so the planner can't see them): a
     // W-beam inside them is a second wall, and it ran straight across every road that crosses the course
-    if (R.road === 'circuit:' + IND || R.road === 'circuit:' + HARB || R.road === 'circuit:' + CIV) continue;
+    if (R.road === 'circuit:' + IND || R.road === 'circuit:' + HARB || R.road === 'circuit:' + CIV || R.road === 'circuit:' + CIV_SHORT) continue;
     const line = R.pts.map(([x, y, z], i) => ({ x: x + R.out[i][0] * 0.45, y, z: z + R.out[i][1] * 0.45, ox: R.out[i][0], oz: R.out[i][1] }));
-    for (const run of layRailRuns(line, line.map(() => true), { inside: rInside, self: R.road, minPts: 4 })) {
+    for (const run of layRailRuns(line, line.map((p) => !inTunnelTube(p.x, p.z)), { inside: rInside, self: R.road, minPts: 4 })) {   // none in a tunnel
       vergeRailRuns.push({ road: R.road, pts: run });
       for (let i = 0; i + 1 < run.length; i++) {
         const a = run[i], b = run[i + 1], hm = Math.min(a.h, b.h), L = Math.hypot(b.x - a.x, b.z - a.z);
@@ -8494,7 +9003,7 @@ function buildCurveSigns(): void {
   for (const c of sharpCurves) {
     const r = byId.get(c.road)!;
     // the same rule as the audit: a bend whose outside drops away over a fifth of it, held over less than 70% of the drops
-    const drop = c.outside.map((q) => curveDrop(r, q.x, q.z, q.nx, q.nz) > CURVE_DROP), held = c.outside.map((q, k) => drop[k] && curveHeld(r, q.x, q.z, q.nx, q.nz));
+    const drop = c.outside.map((q) => curveDrop(r, q.x, q.z, q.nx, q.nz) > CURVE_DROP && !inTunnelTube(q.x, q.z)), held = c.outside.map((q, k) => drop[k] && curveHeld(r, q.x, q.z, q.nx, q.nz));
     const nd = drop.filter(Boolean).length;
     if (nd < Math.max(2, c.outside.length * 0.2) || held.filter(Boolean).length >= nd * 0.7) continue;
     // the rail along every unheld drop, run on two posts past each end (its terminal) and over gaps of two posts or less (one rail, not a dotted one)
@@ -8554,7 +9063,7 @@ function buildCurveSigns(): void {
   } : null;
   // the signs, on the ground where they stand, and knocked down by a car
   const placed: PlacedSign[] = [];
-  for (const c of sharpCurves) for (const sg of c.signs) placed.push({ ...sg, y: groundH(sg.x, sg.z) });
+  for (const c of sharpCurves) for (const sg of c.signs) if (!inTunnelTube(sg.x, sg.z)) placed.push({ ...sg, y: groundH(sg.x, sg.z) });   // none on a tunnel's walkway
   if (placed.length) {
     const sm = curveSignMeshes(placed);
     group.add(sm.group);
@@ -8631,6 +9140,7 @@ const CLOSED_CIRCUITS = new Set([
   'ironworks_industrial_circuit',
   'harbor_district_circuit',
   'civic_riverfront_circuit',
+  'riverwalk_arts_short_course',
   'great_lakes_cliff_raceway',
   'superior_range_circuit',
   'escarpment_circuit',
@@ -8642,6 +9152,7 @@ const RUN_NAMES: Record<string, string> = {
   ironworks_industrial_circuit: 'Ironworks Industrial Circuit',
   harbor_district_circuit: 'Harbor District Circuit',
   civic_riverfront_circuit: 'Civic Riverfront Circuit',
+  riverwalk_arts_short_course: 'Riverwalk Arts Short Course',
   superior_range_circuit: 'Superior Range Circuit',
   escarpment_circuit: 'Escarpment Circuit',
 };
@@ -9611,6 +10122,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
     // Streamlined GT-R scan opponents ('traffic' on iGPUs = ~12 draws/car instead of ~85 draws/car, cutting 1,017 AI draws -> ~72 draws!)
     const oppQuality = leanAiGrid ? 'traffic' : 'hero';
     m.userData.opp = { id: oppCarId, paint: r.paintHex, quality: oppQuality };        // a replay swaps lean opponents up to the hero build (setReplayHeroCars)
+    const delay = idx < 3 ? 0 : (idx - 2) * 110;
     setTimeout(() => {
       if (gen !== runGen || !m.parent) return;
       void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality).then((realOpp) => {
@@ -9620,7 +10132,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
         m.userData.update = realOpp.userData.update;
         carProbe?.apply(m, 0.85);
       }).catch(() => { /* keep sculpted fallback */ });
-    }, 40 + idx * 140);
+    }, delay);
   }
   // Only open point-to-point stages (like Pinewood Rally) use single-pass PathProgress; all closed circuits use multi-lap competition tracking!
   stagePath = isClosed ? null : new PathProgress(pts);
@@ -9770,7 +10282,7 @@ function driverName(): string { return resolveDriverName(garage.save.driverName,
 function introRaceReady(): boolean {
   const s = driving;
   if (!s) return true;
-  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === HARB || s.circuitId === IND;
+  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === HARB || s.circuitId === IND;
   const extra = (window as unknown as { __apexRaceReady?: () => boolean }).__apexRaceReady;
   const elapsed = performance.now() - s.readyStartedAt;
   return (!!s.car.userData.scanReady || elapsed > 2200) && (!needCity || elapsed > 1200 || cityGridReady(s.circuitId)) && (!extra || extra());
@@ -9794,7 +10306,7 @@ function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near:
 function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
 let pitRoad: PitRoad | null = null;
 /** circuits that get a pit road, and where their start/finish line is along their route (m) */
-const PIT_CIRCUITS: Record<string, number> = { ironport_grand_circuit: 90, ironworks_industrial_circuit: 0, harbor_district_circuit: 0, civic_riverfront_circuit: 0, great_lakes_cliff_raceway: 0, superior_range_circuit: 0, escarpment_circuit: 0 };
+const PIT_CIRCUITS: Record<string, number> = { ironport_grand_circuit: 90, ironworks_industrial_circuit: 0, harbor_district_circuit: 0, civic_riverfront_circuit: 0, riverwalk_arts_short_course: 0, great_lakes_cliff_raceway: 0, superior_range_circuit: 0, escarpment_circuit: 0 };
 let pitSites: Map<string, { plan: PitPlan; near: (x: number, z: number, pad: number) => boolean }> | null = null;
 let pitPlanning = false, pitRetryAt = 0;
 /** each circuit's pit road site, planned once from the circuit data (the start/finish straight, the inside first, clear of the track, water, buildings and
@@ -10039,7 +10551,7 @@ function compileDriveView(cam: THREE.Camera, pass: 'critical' | 'rest' | 'start'
   } finally {
     for (const t of touched) { t.o.layers.mask = t.mask; t.o.frustumCulled = t.culled; t.o.visible = t.visible; }
     show.forEach((o, i) => { o.visible = was[i]; });
-    if (mapMode) simLayer?.setMapOverview(true);
+    if (mapMode && !LIVE_MAP_MENU) simLayer?.setMapOverview(true);
     else if (pass !== 'start') simLayer?.setMapOverview(false);
     console.log('[apex] drive view compile (' + pass + '):', seen.size, 'shader keys in', lanes, 'lanes:', perGroup.join(', '));
   }
@@ -10246,7 +10758,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   // asphalt stayed stuck in it, nose down
   const y = Math.max((free ? hAt(p[0], p[1]) : city && cn > 8 ? cp[cn - 8].y : c!.y ? c!.y[0] : hAt(p[0], p[1])) * exag, groundH(p[0], p[1]) + 0.05);
   const scanReadyNow = !!car.userData.scanReady;
-  const needCityAtGrid = id === 'ironport_grand_circuit' || id === CIV || id === HARB || id === IND;
+  const needCityAtGrid = id === 'ironport_grand_circuit' || id === CIV || id === CIV_SHORT || id === HARB || id === IND;
   focusCircuitLoad(id);                                                // a race started without its briefing (restart, quick-race buttons): its start line jumps the city queue
 
   // Seamless curved aerial drone fly-in from the live Map Overview / briefing camera straight into the rear chase camera behind the player's car!
@@ -10288,7 +10800,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     vegetation.setQuality(id === 'ironport_grand_circuit' ? 0.16 : (perfTier === 'low' ? 0.38 : 0.50), false);
   }
   {
-    const key = id === 'ironport_grand_circuit' ? 'city' : id === 'great_lakes_cliff_raceway' ? 'cliff' : id === 'pinewood_rally_stage' ? 'rally' : id === IND ? 'ind' : id === HARB ? 'harb' : id === CIV ? 'civ' : id === 'superior_range_circuit' ? 'superior' : id === 'escarpment_circuit' ? 'escarpment' : 'free';
+    const key = id === 'ironport_grand_circuit' ? 'city' : id === 'great_lakes_cliff_raceway' ? 'cliff' : id === 'pinewood_rally_stage' ? 'rally' : id === IND ? 'ind' : id === HARB ? 'harb' : id === CIV ? 'civ' : id === CIV_SHORT ? 'civ_short' : id === 'superior_range_circuit' ? 'superior' : id === 'escarpment_circuit' ? 'escarpment' : 'free';
     wxPlan = WEATHER_PLAN[key]; wxPlanT = 0; wxPlanI = 0;
     const startWx = wxOverride === 'auto' ? wxPlan[0].w : wxOverride;
     wx.setWeather(startWx, true, true);
@@ -10602,7 +11114,7 @@ function stepDrive(dt: number): void {
   const s = driving;
   const inVictory = !!victoryCine?.active;
   if (inVictory && victoryCine) victoryCine.elapsed += dt;
-  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === HARB || s.circuitId === IND;
+  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === HARB || s.circuitId === IND;
   const readyElapsed = (performance.now() - s.readyStartedAt) * 0.001;
   const introFlying = !!(bIntro?.active || driveIntro?.active);
   if (gridCuts && s.lock > 0 && s.car.userData.scanReady && (introFlying || s.readyHold > 0)) {
@@ -10724,8 +11236,8 @@ function stepDrive(dt: number): void {
   const analogBrk = pad.analogPedals && pad.brake >= kBrk && pad.brake >= assistBrake && pad.brake > 0;
   const thrRate = thrWant > pedalT ? (ps.speedMps < 7 ? 6 : analogThr ? 18 : 5.2) : (analogThr ? 24 : 10);
   const brkRate = brkWant > pedalB
-    ? (assistBrake > 0 && brkWant === assistBrake ? 2.6 : analogBrk ? 20 : 10.5)
-    : (pad.analogSteer ? 42 : 14);
+    ? (assistBrake > 0 && brkWant === assistBrake ? 4.5 : analogBrk ? 42 : 28)
+    : (analogBrk || pad.analogSteer ? 55 : 26);
   pedalT += (thrWant - pedalT) * (1 - Math.exp(-dt * thrRate));
   if (!brkWant && pad.analogSteer) pedalB = 0;
   pedalB += (brkWant - pedalB) * (1 - Math.exp(-dt * brkRate));
@@ -11134,8 +11646,8 @@ function stepDrive(dt: number): void {
     bumped = true;
   }
   for (const f of cityJerseyFill) f.visible = s.circuitId === 'ironport_grand_circuit';      // the barrier's openings at the cross streets close for the race
-  if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
-  else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
+  if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
+  else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== CIV_SHORT && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
   else if (venueWallHit(s)) { s.hit = 0.4; bumped = true; }
   if (bumped) {
@@ -11200,7 +11712,7 @@ function stepDrive(dt: number): void {
   const brakeAmt = Math.max(input.brake, hand ? 0.85 : 0);
   const duskAmt = Math.max(0, Math.min(1, (0.24 - sunDir.y) * 2.6));
   const wetNightAmt = Math.min(1, Math.max(curTod.nightK * 1.15, duskAmt * 0.85, wx.cur.wet * 0.85, wx.cur.cloudDark * 0.45));
-  const headlightsOn = wetNightAmt > 0.16 || apexLighting.controller.fogMod.interiorMix > 0.25 || tunnelDepth(s.pos.x, s.pos.y, s.pos.z) > 0.2;
+  const headlightsOn = headlightsManual ?? (wetNightAmt > 0.16 || apexLighting.controller.fogMod.interiorMix > 0.25 || tunnelDepth(s.pos.x, s.pos.y, s.pos.z) > 0.2);
   (s.car.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly [number, number, number, number], wheelSpeed?: readonly number[], brakeHeat?: readonly number[]) => void) | undefined)?.(
     s.sp, ps.steerAngle, dt, headlightsOn, brakeAmt, wetNightAmt, playerTravel as unknown as readonly [number, number, number, number], playerWheelSpeed(hand, input.throttle), ps.brakeTemp
   );
@@ -11294,6 +11806,10 @@ function stepDrive(dt: number): void {
     const fovWant = 42;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 3.5); camera.updateProjectionMatrix(); }
     return;
+  }
+  // Keep live infotainment touchscreen updating even during broadcast intro / fly-in
+  if (infotainment.isOpen()) {
+    infotainment.update(buildInfotainmentSnapshot(s, s.ps, headlightsManual ?? curTod.nightK > 0.25));
   }
   // broadcast intro: the show owns the camera; on its hand-off the fly-in below starts from its clouds, and the clouds part over the fly-in
   if (bIntro?.active) {
@@ -11411,9 +11927,17 @@ function stepDrive(dt: number): void {
     driverObj.visible = updatePlayerDriver(driverObj, view === 4 && shot === 'race', cockpit?.steeringWheel, dt);
     gridDriverFace(driverObj, seconds > 1 && seconds < 2.12, gridFace);
   }
+  const infPillOk = !mapMode && !walker.active && !replay.active && !photo.active && !victoryCine?.active && !inVictory;
+  infotainment.setPillVisible(infPillOk);
+  const infSnap = (cockpit?.group.visible || infotainment.isOpen()) ? buildInfotainmentSnapshot(s, ps, headlightsOn) : undefined;
+  if (infSnap) {
+    infSnap.car.throttle = input.throttle;
+    infSnap.car.brake = brakeAmt;
+    infotainment.update(infSnap);
+  }
   if (cockpit) {
-    cockpit.group.visible = shot === 'driver' || (view === 4 && shot === 'race');                          // Driver view (the Dash camera sits where the dash is); the opaque generated glass hides it from outside
-    if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear });
+    cockpit.group.visible = shot === 'driver' || (view === 4 && shot === 'race');                          // Driver view (full interior + live gauges + Plajah touchscreen); opaque glass hides it outside
+    if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, throttle: input.throttle, brake: brakeAmt, info: infSnap });
   }
   // the sense of speed (speedFeel.ts, one row per view in SPEED_VIEWS): the view widens with speed and kicks wider while the car pulls, the
   // chase camera tucks in and drops toward the road, falls back on the throttle and comes in on the brakes, and the road shakes it from ~45 mph
@@ -11577,13 +12101,14 @@ addEventListener('keydown', (e) => {
   if (!driving) return;
   // on foot the car's own keys do nothing (they used to cycle the parked car's camera, reset it to the start, start a replay)
   if (walker.active && (['KeyP', 'KeyR', 'KeyB', 'KeyL', 'KeyC'].includes(e.code) || /^Digit[1-6]$/.test(e.code))) return;
+  if (e.code === 'KeyI') { e.preventDefault(); infotainment.toggle(); return; }
   if (e.code === 'KeyP') { if (replay.start()) { clearVictoryCine(); driveHud.style.display = 'none'; policeControlsEl.style.display = 'none'; countEl.style.display = 'none'; gameAudio.setPaused(false); } return; }
   if (e.code === 'KeyG' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.toggleSiren(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyT' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.cycleSirenMode(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
-  if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
+  if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (infotainment.isOpen()) { infotainment.setOpen(false); return; } if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { const kit = driving.car.userData.kit as CarKit | undefined; repairCar(kit);
     if (kit) raceDamage.add(replayClock, kit, () => repairCar(kit), () => repairCar(kit)); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-6]$/.test(e.code)) {
@@ -11750,6 +12275,7 @@ async function boot(): Promise<void> {
   const preIndP = regionJson<{ name: string; kind: string; xz: number[][]; grade?: GradeFeature[] }>(BASE + 'industrial_circuit.json');
   const preHarbP = regionJson<{ name: string; kind: string; xz: number[][]; sectors?: Record<string, number[]> }>(BASE + 'harbor_circuit.json');
   const preCvcP = regionJson<{ name: string; kind: string; xz: number[][] }>(BASE + 'civic_circuit.json');
+  const preCvcShortP = regionJson<{ name: string; kind: string; xz: number[][] }>(BASE + 'civic_short_circuit.json');
   const preVenuesP = regionJson<VenueData>(BASE + 'venues.json');
   const preCityStreetsP = regionJson<{ c: string; n?: string; p: number[][] }[]>(BASE + 'city_streets.json');
   const preScenicP = regionJson<{ roads: ScenicRoad[] }>(BASE + 'scenic_roads.json');
@@ -11988,9 +12514,9 @@ async function boot(): Promise<void> {
     if (silBadge) silBadge.textContent = `${mobileProfile.label} · WebGL2`;
   }
   setBootProgress(12, 'LOADING IRONPORT ELEVATION & CIRCUITS');
-  const [m, h2Meta, h2U16, preCountryNet, fbFarbank, fbUserStreets, preUserMap, ind, hb, cvc, vd, preCityRuns, preScenic, td, af] = await Promise.all([
+  const [m, h2Meta, h2U16, preCountryNet, fbFarbank, fbUserStreets, preUserMap, ind, hb, cvc, cvcShort, vd, preCityRuns, preScenic, td, af] = await Promise.all([
     preRegionMetaP, preHeight2MetaP, preHeight2GridP, preCountryNetP, preFarbankP, preUserStreetsP,
-    preUserMapP, preIndP, preHarbP, preCvcP, preVenuesP, preCityStreetsP, preScenicP, preTrailsP, preAirfieldP,
+    preUserMapP, preIndP, preHarbP, preCvcP, preCvcShortP, preVenuesP, preCityStreetsP, preScenicP, preTrailsP, preAirfieldP,
   ]);
   meta = m;
   countryNet = preCountryNet;
@@ -12030,6 +12556,7 @@ async function boot(): Promise<void> {
     if (hb && hb.xz.length > 6) { const sm = smoothClosedPath(hb.xz, undefined, 16, 6); meta.circuits[HARB] = { name: hb.name, kind: 'road_course', xz: sm.xz } as typeof meta.circuits[string]; if (hb.sectors) harborRaw = { xz: hb.xz, sectors: hb.sectors }; }
     // the Civic Riverfront Street Circuit along the east bank (tools/plan_civic_circuit.py)
     if (cvc && cvc.xz.length > 6) { const sm = smoothClosedPath(cvc.xz, undefined, 18, 6); meta.circuits[CIV] = { name: cvc.name, kind: 'road_course', xz: sm.xz } as typeof meta.circuits[string]; }
+    if (cvcShort && cvcShort.xz.length > 6) { const sm = smoothClosedPath(cvcShort.xz, undefined, 14, 6); meta.circuits[CIV_SHORT] = { name: cvcShort.name, kind: 'road_course', xz: sm.xz } as typeof meta.circuits[string]; }
     pitSites = null; // The district routes have now joined the base region.
     courseTests = null;                                                   // ensure onCourse() includes IND, HARB, and CIV even if queried earlier
   }
@@ -12313,7 +12840,7 @@ async function boot(): Promise<void> {
       // each secret tunnel's cutting under its rock lid: nothing grows there (vegOk / grassOk / growable ask inTunnelCut)
       for (const r of hiddenData) for (const t of r.tunnels) {
         const rings: { x: number; y: number; z: number; nx: number; nz: number }[] = [];
-        for (let i = t.from; i <= t.to; i++) { const a = r.xz[Math.max(0, i - 1)], b = r.xz[Math.min(r.xz.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; rings.push({ x: r.xz[i][0], y: r.y[i], z: r.xz[i][1], nx: -(b[1] - a[1]) / l, nz: (b[0] - a[0]) / l }); }
+        for (let i = t.from; i <= t.to; i++) { const a = r.xz[Math.max(0, i - 1)], b = r.xz[Math.min(r.xz.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; rings.push({ x: r.xz[i][0], get y() { return r.y[i]; }, z: r.xz[i][1], nx: -(b[1] - a[1]) / l, nz: (b[0] - a[0]) / l }); }   // y read live: the grade passes re-profile the road after this
         if (rings.length > 1) registerTunnelFootprint({ id: `${r.id}:${t.from}`, rings, footHalf: 36, wallHalf: r.half + 2.2, wallH: 4.6, rise: 2.6 });
       }
       console.log('hidden roads', hiddenData.map((r) => `${r.name} ${Math.round(r.length)} m${r.tunnels.length ? ' tunnel ' + r.tunnels.map((t) => (t.to - t.from) * 4).join('+') + ' m' : ''}`).join(' | '));
@@ -12367,6 +12894,8 @@ async function boot(): Promise<void> {
     if (gh?.xz && gh.xz.length > 3) roads.push({ xz: [...gh.xz, gh.xz[0]], half: 7.5, cls: 'highway' });
     const gcv = meta.circuits[CIV] as { xz?: number[][] } | undefined;
     if (gcv?.xz && gcv.xz.length > 3) roads.push({ xz: [...gcv.xz, gcv.xz[0]], half: 7.5, cls: 'highway' });
+    const gcvs = meta.circuits[CIV_SHORT] as { xz?: number[][] } | undefined;
+    if (gcvs?.xz && gcvs.xz.length > 3) roads.push({ xz: [...gcvs.xz, gcvs.xz[0]], half: 7.5, cls: 'highway' });
     // the Pinewood Rally Stage as a gravel lane (12 % at most): graded after the paved roads, it eases into their beds where it crosses them instead of dropping
     // into the cutting (a 0.76 m dip at 33 % where it crossed the paved road at -1117, -3571) and takes the steepest pitches off the hillsides it runs over
     const gr = meta.circuits.pinewood_rally_stage as { xz?: number[][] } | undefined;
@@ -12402,7 +12931,55 @@ async function boot(): Promise<void> {
     indCrossings = [];
     if (gi?.xz && industrialGrade.length) {
       const pts = gi.xz.map((q) => ({ x: q[0], z: q[1] }));
-      industrialYs = industrialProfile(pts, industrialGrade, (x, z) => hAt(x, z));
+      if (import.meta.env.DEV) Object.assign(window, { apexIwProfileIn: { pts, g: pts.map((p) => hAt(p.x, p.z)), grade: industrialGrade, fg: industrialGrade.map((f) => hAt(f.at[0], f.at[1])) } });   // the profile's inputs (offline profile design, D:/plajah-tmp/iwpolish)
+      // what each grade feature crosses: with the civil pass a rail crossing takes the railway's own rail-head height (its planned profile, within 25 m),
+      // so the deck over it and the floor under it are measured from the rails, not from the ground the line happens to stand on
+      const railHead = (x: number, z: number): number | undefined => {
+        let bd = 25 * 25, y: number | undefined;
+        for (const l of simPlan?.net?.lines ?? []) { const R = l.profile; for (let i = 0; i < R.pts.length; i++) { const d = (R.pts[i][0] - x) ** 2 + (R.pts[i][1] - z) ** 2; if (d < bd) { bd = d; y = R.y[i]; } } }
+        return y !== undefined && Math.abs(y - hAt(x, z)) < 6 ? y : undefined;
+      };
+      industrialLevels = industrialGrade.map((f) => (IW_POLISH && !f.road ? railHead(f.at[0], f.at[1]) : undefined) ?? hAt(f.at[0], f.at[1]));
+      // the railway's own bridge over each rail underpass (abutment to abutment, under 140 m): the girder span is laid along it and the line's deck left out
+      industrialCarried = [];
+      industrialRailSpans = industrialGrade.map((f) => {
+        if (!IW_POLISH || f.kind !== 'underpass' || f.road) return undefined;
+        let best: { li: number; k: number; d: number } | null = null;
+        (simPlan?.net?.lines ?? []).forEach((l, li) => l.profile.pts.forEach((q, k) => { const d = Math.hypot(q[0] - f.at[0], q[1] - f.at[1]); if (d < 25 && (!best || d < best.d)) best = { li, k, d }; }));
+        if (!best) return undefined;
+        const { li, k } = best as { li: number; k: number; d: number }, line = simPlan!.net!.lines[li], R = line.profile;
+        const b = R.bridges.find((q) => q.from <= k + 1 && q.to >= k - 1); if (!b || R.cum[b.to] - R.cum[b.from] > 140) return undefined;
+        industrialCarried.push({ line: line.index, from: b.from, to: b.to });
+        return { x0: R.pts[b.from][0], z0: R.pts[b.from][1], y0: R.y[b.from], x1: R.pts[b.to][0], z1: R.pts[b.to][1], y1: R.y[b.to], half: (line.tracks === 2 ? line.trackSpacing + 5.4 : 5.6) / 2 };
+      });
+      // the course's own corridor: no country road surface lies in it below the highway bridge (a sliver of the highway's ribbon draped into the underpass
+      // cutting stood 1 m proud of the course, 4.5 m left of centre); roads crossing at grade are covered by the course's pavement there anyway
+      if (IW_POLISH) {
+        const ys = industrialYs ?? [], cell = new Map<string, number[]>(), C = 24;
+        pts.forEach((q, i) => { const key = Math.floor(q.x / C) + ',' + Math.floor(q.z / C); (cell.get(key) ?? cell.set(key, []).get(key)!).push(i); });
+        // the earthworks: a cutting or an embankment more than 1.2 m deep, out to its slope's toe (1:2 and the formation's 20 m flat), takes no trees
+        const g0 = pts.map((q) => hAt(q.x, q.z));
+        industrialEarthwork = (x, z) => {
+          const cx = Math.floor(x / C), cz = Math.floor(z / C);
+          for (let a = -3; a <= 3; a++) for (let b2 = -3; b2 <= 3; b2++) for (const i of cell.get((cx + a) + ',' + (cz + b2)) ?? []) {
+            const dh = Math.abs(ys[i] + 0.42 - g0[i]); if (dh < 1.2) continue;
+            if (Math.hypot(x - pts[i].x, z - pts[i].z) < Math.min(60, 12 + 2.2 * dh)) return true;
+          }
+          return false;
+        };
+        setCountryRoadClip((x, y, z) => {
+          const cx = Math.floor(x / C), cz = Math.floor(z / C);
+          for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) for (const i of cell.get((cx + a) + ',' + (cz + b2)) ?? []) {
+            const p0 = pts[i], p1 = pts[(i + 1) % pts.length], dx = p1.x - p0.x, dz = p1.z - p0.z, L2 = dx * dx + dz * dz || 1;
+            const t = Math.max(0, Math.min(1, ((x - p0.x) * dx + (z - p0.z) * dz) / L2)), d = Math.hypot(x - p0.x - dx * t, z - p0.z - dz * t);
+            const cy = ys[i] + (ys[(i + 1) % ys.length] - ys[i]) * t + 0.42;
+            if (d < 7.4 && y < cy + 4 && y > cy - 3) return true;
+          }
+          return false;
+        });
+      }
+      console.log('ironworks rail spans', JSON.stringify(industrialRailSpans.map((r) => r && { len: Math.round(Math.hypot(r.x1 - r.x0, r.z1 - r.z0)), dy: +(r.y1 - r.y0).toFixed(2) })));
+      industrialYs = industrialProfile(pts, industrialGrade, (x, z) => hAt(x, z), { polish: IW_POLISH, levels: industrialLevels });
       const ys = industrialYs, n = pts.length;
       for (const r of roads.slice(circuitRoadCount)) {
         if (r.cls === 'drive') continue;                                  // residential driveways stop outside the course barriers — never punch gaps or grade onto the track
@@ -12439,14 +13016,18 @@ async function boot(): Promise<void> {
     // the cutting is dug (the rail keeps the height it was planned at and crosses on its own bridge)
     if (gi?.xz && industrialGrade.length && industrialYs) {
       const pts = gi.xz.map((q) => ({ x: q[0], z: q[1] }));
-      console.log('ironworks cutting cells', carveIndustrialCutting(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, pts, industrialYs, (x, z) => hAt(x, z)));
+      console.log('ironworks cutting cells', carveIndustrialCutting(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, pts, industrialYs, (x, z) => hAt(x, z), { nearest: IW_POLISH }));
     }
     // the harbour circuit's piers and wharf stand out over the water: its road never goes below 3.6 m (a deck on piers there) and no grade passes 10 %
     if (gh?.xz) harborYs = industrialProfile(gh.xz.map((q) => ({ x: q[0], z: q[1] })), [], (x, z) => hAt(x, z));
     if (gcv?.xz) civicYs = industrialProfile(gcv.xz.map((q) => ({ x: q[0], z: q[1] })), [], (x, z) => hAt(x, z));
+    if (gcvs?.xz) civicShortYs = industrialProfile(gcvs.xz.map((q) => ({ x: q[0], z: q[1] })), [], (x, z) => hAt(x, z));
     // each new circuit sits on a formation: the land cut and filled flat across the course to its design height, eased back into the hillside
-    for (const [nm, c, ys] of [['ironworks', gi, industrialYs], ['harbor', gh, harborYs], ['civic', gcv, civicYs]] as const) {
-      if (c?.xz && ys) console.log(nm + ' formation', JSON.stringify(carveCourseFormation(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, c.xz.map((q) => ({ x: q[0], z: q[1] })), ys)));
+    for (const [nm, c, ys] of [['ironworks', gi, industrialYs], ['harbor', gh, harborYs], ['civic', gcv, civicYs], ['civic_short', gcvs, civicShortYs]] as const) {
+      // the Ironworks' civil pass: embankments up to 7 m (the shoulder's concrete edge drops to the formation, 0.72 m under the pavement; a higher formation lifted
+      // the crossing roads' ribbons 0.2 m proud of the course), none under its bridges over the rail and the highway
+      const fo = nm === 'ironworks' && IW_POLISH ? { fillMax: 7, noFill: (x: number, z: number) => industrialGrade.some((f) => f.kind === 'bridge' && Math.hypot(f.at[0] - x, f.at[1] - z) < 75) || railBlocked(x, z) } : {};
+      if (c?.xz && ys) console.log(nm + ' formation', JSON.stringify(carveCourseFormation(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, c.xz.map((q) => ({ x: q[0], z: q[1] })), ys, fo)));
     }
     console.log('road grade pass', st);
     // the network as built (graded profiles and all): the minimap draws it and the planning commission's audit checks it (civil/networkAudit.ts)
@@ -12481,8 +13062,11 @@ async function boot(): Promise<void> {
   if (venues) console.log('venues carve', JSON.stringify(venues.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
   if (wild) console.log('marsh carve', JSON.stringify(wild.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
   if (air) air.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, hAt(air.spec.x, air.spec.z));
+  // last: no ground inside any tunnel's tube (or a terrain triangle either side of it); the rock lids draw the mountain over them
+  console.log('tunnel ground sealed', sealTunnelGround(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, exag), 'cells');
   setBootProgress(52, 'SCULPTING TERRAIN, WATER & ATMOSPHERE');
   await yieldToBrowser();
+  await cliffSurfacesReady();                                                  // the Cliff Raceway's scanned surfaces (loading since the KTX2 setup)
   buildTerrain();
   if (IS_PHONE) THREE.Cache.clear();
   apexLighting.populateRegion(meta, hAt);
@@ -12581,6 +13165,22 @@ async function boot(): Promise<void> {
     };
     racingHud.configureEnvironment(buildMinimapCanvas(), { ox: GRID.ox, oz: GRID.oz, w: meta.width * meta.mpp, h: meta.height * meta.mpp }, lm);
   }
+  // Register ALL 200 industrial/warehouse & 80 cultural riverfront building lots into districtLots BEFORE
+  // vegetation & forest scatter so zero trees or grass blades grow inside concrete aprons or plazas!
+  {
+    const [preIndLots, preCulLots] = await Promise.all([
+      !location.search.includes('plajahindustrial=0') ? fetchPersistentIndustrialPlan(BASE) : Promise.resolve(null),
+      !location.search.includes('plajahcultural=0') ? fetchPersistentCulturalPlan(BASE) : Promise.resolve(null),
+    ]);
+    const lotBoxes: Array<{ x: number; z: number; hw: number; hd: number; c: number; s: number }> = [];
+    for (const e of preIndLots?.buildings ?? []) {
+      lotBoxes.push({ x: e.x, z: e.z, hw: e.w * 0.5 + 5.0, hd: e.d * 0.5 + 6.0, c: Math.cos(e.rotY), s: Math.sin(e.rotY) });
+    }
+    for (const e of preCulLots?.buildings ?? []) {
+      lotBoxes.push({ x: e.x, z: e.z, hw: e.w * 0.5 + 6.0, hd: e.d * 0.5 + 7.0, c: Math.cos(e.rotY), s: Math.sin(e.rotY) });
+    }
+    if (lotBoxes.length) addDistrictLots(lotBoxes);
+  }
   // Spin up curved 3D blade-strand grass, roadside wildflowers, farm crops & PBR rocks right away (lightweight: ~1 MB, instant on frame 1!)
   if (!location.search.includes('veg=old') && !vegetation) {
     vegetation = new Vegetation({ rw: meta.width * meta.mpp, rh: meta.height * meta.mpp, classUrl: BASE + 'landclass.png', albedoUrl: BASE + 'albedo.jpg', ground: meshH, ok: (x, z) => grassOk(x, z) });
@@ -12599,14 +13199,27 @@ async function boot(): Promise<void> {
       resolveCityCore?.();
       resolveCityCore = null;
     });
-  // Distant blocks can stay queued for an entire race. Ground detail needs only the core.
-  void cityCorePromise.then(() => {
-    loadGroundArrays().catch((e) => console.error('ground materials failed', e));
-  });
-  // Reveal the interactive Map Overview menu as soon as downtown Wave-0, streets, and trench are ready —
-  // forest & harbor finish seamlessly behind the map before the player enters a race!
-  const slowNote = setTimeout(() => { const st = document.getElementById('bootStage'); if (st) st.textContent = 'STREAMING DOWNTOWN — ALMOST THERE'; }, IS_PHONE ? 14000 : 9500);
-  void Promise.allSettled([fastHigh ? Promise.race([firstGrid, cityCorePromise]) : cityCorePromise, streetsP, trenchP]).then(() => {
+  // Load the FULL real 3D world & shaders ONCE behind the boot splash so the menu is the actual live map
+  // with glowing course traces, and clicking Race is purely smooth camera movement (zero per-click loading!).
+  const slowNote = setTimeout(() => { const st = document.getElementById('bootStage'); if (st) st.textContent = 'LOADING REAL IRONPORT WORLD — ALMOST READY'; }, IS_PHONE ? 14000 : 9500);
+  const groundArraysP = cityCorePromise
+    .then(() => Promise.race([loadGroundArrays().catch((e) => console.error('ground materials failed', e)), new Promise<void>((r) => setTimeout(r, 4000))]));
+  preloadHeroCar();
+  const coreReadyP = Promise.allSettled([
+    fastHigh ? Promise.race([firstGrid, cityCorePromise]) : cityCorePromise,
+    streetsP,
+    trenchP,
+  ]).then(() => { setBootProgress(68, 'LOADING 650 BUILDINGS, FOREST & HARBOR'); });
+  const fullWorldReadyP = LIVE_MAP_MENU
+    ? Promise.allSettled([
+        coreReadyP,
+        Promise.race([ironportArchReadyPromise, new Promise<void>((r) => setTimeout(r, 12000))]),
+        Promise.race([forestP, new Promise<void>((r) => setTimeout(r, 9000))]),
+        Promise.race([harborP, new Promise<void>((r) => setTimeout(r, 9000))]),
+        groundArraysP,
+      ])
+    : coreReadyP;
+  void fullWorldReadyP.then(async () => {
     clearTimeout(slowNote);
     if (USE_WEBGPU) {
       sanitizeObjectForWebGPU(scene);
@@ -12615,12 +13228,12 @@ async function boot(): Promise<void> {
         grassField?.setQuality(mobileProfile.isMobile ? mobileProfile.memory.grassQuality : (perfTier === 'low' ? 0.55 : 0.72));
       }
     }
+    setBootProgress(90, 'WARMING SHADERS FOR 60 FPS');
+    await Promise.race([warmShaders().catch(() => undefined), new Promise<void>((r) => setTimeout(r, 4500))]);
     setBootProgress(96, 'FINALIZING MENU & LIGHTING');
     lastInput = performance.now();
     dismissBootSplash();
     void PlajahAndroidRuntimeBridge.setLoadingState(false, !!driving);
-    // Defer hero car GLB & cycle skies briefly so the initial menu reveal + first interactions stay locked 60 FPS!
-    setTimeout(() => preloadHeroCar(), 700);
     if (!mobileProfile.memory.lazySkyPanoramas) {
       setTimeout(() => sky.preloadCycleSkies(), 4500);
     }
@@ -12637,6 +13250,67 @@ async function boot(): Promise<void> {
   mapEditor = createMapEditor({
     scene, camera, dom: renderer.domElement, terrain: () => terrain, ground: (x, z) => meshH(x, z),
     topView: () => { const t = controls.target; look(new THREE.Vector3(t.x, Math.max(2500, camera.position.distanceTo(t)), t.z + 1), t.clone()); },
+    architectureCouncil: {
+      summary: () => ({
+        showcaseTowers: ironportArch?.plan.stats.showcaseTowers ?? 325,
+        totalUniqueTowers: ironportArch?.stats.towersBuilt ?? 0,
+        constructionSites: ironportArch?.plan.stats.constructionSites ?? 4,
+        subterraneanOn: ironportSubXrayOn,
+      }),
+      toggleSubterranean: () => {
+        ironportSubXrayOn = !ironportSubXrayOn;
+        ironportArch?.setSubterraneanVisible(ironportSubXrayOn);
+        terrainMat.transparent = ironportSubXrayOn;
+        terrainMat.opacity = ironportSubXrayOn ? 0.35 : 1;
+        terrainMat.needsUpdate = true;
+        return ironportSubXrayOn;
+      },
+      conveneAndPlotAt: (x: number, z: number) => {
+        if (!ironportArch) return null;
+        let minCircuitD = 999;
+        for (const p of cityPath) {
+          const d = Math.hypot(p.x - x, p.z - z);
+          if (d < minCircuitD) minCircuitD = d;
+        }
+        const district = classifyIronportDistrict(x, z, minCircuitD);
+        const id = `IP-LIVE-${Math.floor(100 + Math.random() * 899)}`;
+        const nearby = ironportArch.plan.towers.filter((t) => Math.hypot(t.x - x, t.z - z) < 160);
+        const delib = deliberateTowerSite({
+          brief: { parcelId: id, district, lotWidthM: 32, lotDepthM: 28, circuitDistM: minCircuitD, transitDistM: 180, worldX: x, worldZ: z },
+          nearbyStyles: nearby.map((t) => t.style),
+          nearbyCrowns: nearby.map((t) => t.crown),
+          seed: Math.round(Math.abs(x * 31 + z * 17)) + Date.now() % 997,
+        });
+        const entry: PersistentTowerEntry = {
+          kind: 'procedural_persisted',
+          id,
+          slug: id.toLowerCase(),
+          name: `Council Permit ${id}`,
+          era: 'Council Live Permit',
+          district,
+          style: String(delib.recipe.params.style),
+          crown: String(delib.recipe.params.crown),
+          cityIndex: -1,
+          x,
+          z,
+          rotY: 0,
+          w: Number(delib.recipe.params.width),
+          d: Number(delib.recipe.params.depth),
+          floors: Number(delib.recipe.params.floors),
+          heightM: delib.structuralReport.totalHeightM + Number(delib.recipe.params.spireH || 0),
+          basementLevels: Number(delib.recipe.params.basementLevels),
+          caissonDepthM: Number(delib.recipe.params.caissonDepth),
+          subwayLink: Boolean(delib.recipe.params.subwayLink),
+          circuitDist: minCircuitD,
+          lodBias: 0,
+          recipe: delib.recipe,
+          floorPlanStatus: delib.floorPlan.interiorPhaseStatus,
+          councilSummary: delib.synthesisSummary,
+        };
+        ironportArch.addLiveTower(entry, Math.max(hAt(x, z) * exag, meshH(x, z)));
+        return { id, district, summary: delib.synthesisSummary };
+      },
+    },
   });
   mapEditor.load(userMap ?? { version: 1, features: [] });
   (window as any).refScenes = REF_SCENES;
@@ -12647,7 +13321,7 @@ async function boot(): Promise<void> {
   (window as any).heroScenes = () => HERO_SCENES.map((h) => {
     const sp = h.spot;
     if ('course' in sp) {
-      const paths = { ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath } as Record<string, { x: number; z: number }[]>;
+      const paths = { ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath, riverwalk_arts_short_course: civicShortPath } as Record<string, { x: number; z: number }[]>;
       const P = paths[sp.course]; if (!P?.length) return { id: h.id, files: h.files, what: h.what, cam: null, at: null };
       let k = 0, bd = 1e18; P.forEach((q, i) => { const d = (q.x - sp.near[0]) ** 2 + (q.z - sp.near[1]) ** 2; if (d < bd) { bd = d; k = i; } });
       const n = P.length, a = P[((k + sp.ahead) % n + n) % n], b = P[((k + sp.ahead + sp.look) % n + n) % n];
@@ -12659,13 +13333,13 @@ async function boot(): Promise<void> {
     const cx = L[0] + ux * sp.back - uz * side, cz = L[2] + uz * sp.back + ux * side;
     return { id: h.id, files: h.files, what: h.what, cam: [cx, Math.max(groundH(cx, cz), 1.5) + sp.h, cz], at: [L[0], L[1] + 8, L[2]] };
   });
-  (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
+  (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath, riverwalk_arts_short_course: civicShortPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); if (cineOn) cineCutTo(i % cineShots.length, performance.now()); };
   (window as any).apexCine = () => ({ on: cineOn, idx: cineIdx, title: cineShots[cineIdx]?.title ?? '', phase: cinePhase, t: +cineT.toFixed(2), warmed: [...cineWarmed], warming: !!cineWarmJob });   // capture scripts / console
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -12888,10 +13562,15 @@ if (dofCbEl) {
   cityGroup.visible = roofGroup.visible = vis;
   if (cityBroadcastLights) cityBroadcastLights.group.visible = !mapMode && vis;
   if (signatureTowers) signatureTowers.group.visible = !mapMode && vis;
+  if (ironportArch) ironportArch.group.visible = !mapMode && vis;
+  if (industrialArch) industrialArch.group.visible = !mapMode && vis;
+  if (culturalArch) culturalArch.group.visible = !mapMode && vis;
 });
 (document.getElementById('tLab') as HTMLInputElement).addEventListener('change', (e) => { labelGroup.visible = (e.target as HTMLInputElement).checked; });
 (document.getElementById('tXray') as HTMLInputElement).addEventListener('change', (e) => {
   const on = (e.target as HTMLInputElement).checked;
+  ironportSubXrayOn = on;
+  ironportArch?.setSubterraneanVisible(on);
   terrainMat.transparent = on; terrainMat.opacity = on ? 0.35 : 1; terrainMat.needsUpdate = true;
 });
 (document.getElementById('exag') as HTMLInputElement).addEventListener('input', (e) => {
@@ -12948,7 +13627,7 @@ const IS_INTEL_IGPU = (() => {
 let perfTier: PerfTier = TIER_PINNED ? detectInitialTier(renderer, TV_MODE) : (IS_PHONE ? mobileProfile.perfTier : detectInitialTier(renderer, TV_MODE));
 let tierCfg = tierConfigForProfile(perfTier, mobileProfile);
 /** rain drops simulated (CPU) and drawn per tier at full storm: the streak buffer is rebuilt and uploaded every frame it rains */
-const RAIN_BUDGET: Record<PerfTier, number> = { low: 2400, mid: 5000, high: 9000 };
+const RAIN_BUDGET: Record<PerfTier, number> = { low: 1800, mid: 3600, high: 7500 };
 wx.setBudget(RAIN_BUDGET[perfTier] ?? 5000);
 const TARGET_MS = TV_MODE ? 1000 / 30 : 1000 / 60;
 // On mobile OLEDs & integrated Intel GPUs, cap canvas DPR cleanly by silicon pixel budget so 60 FPS holds sustainably!
@@ -12969,7 +13648,11 @@ function applyPerfTier(next: PerfTier): void {
 }
 let lastCanvasPr = -1, lastCanvasW = -1, lastCanvasH = -1;
 function applyRenderScale(): void {
-  const minScale = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMin : webgpuPost ? raceBudget.minScale : 0.75;
+  const minScale = mobileProfile.isMobile
+    ? mobileProfile.gpu.internalScaleMin
+    : (USE_WEBGPU && webgpuPost && mobileProfile.siliconClass === 'desktop-igpu' && !explicitScale)
+      ? 1.0
+      : webgpuPost ? raceBudget.minScale : 0.75;
   const maxScale = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMax : 1.0;
   const effectiveScale = USE_WEBGPU ? Math.max(minScale, Math.min(maxScale, renderScale)) : renderScale;
   const budgetedBasePr = mobileProfile.isMobile
@@ -13490,7 +14173,7 @@ function frame(now: number): void {
   if (tslRegionCtx) {
     (tslRegionCtx.foliage.uCam.value as THREE.Vector3).copy(camera.position);
   }
-  let shadowStride = mapMode ? 6 : sun.intensity < 0.08 ? 90 : tierCfg.shadowStride;
+  let shadowStride = mapMode ? (LIVE_MAP_MENU ? 12 : 6) : sun.intensity < 0.08 ? 90 : tierCfg.shadowStride;
   {
     const ft = driving ? driving.pos : (dbgCam ? dbgCam.pos : controls.target);
     const groundCam = !mapMode && (!!driving || !!dbgCam || camera.position.distanceToSquared(ft) < 320 * 320);
@@ -13600,7 +14283,7 @@ function frame(now: number): void {
     }
     const duskK = Math.max(0, Math.min(1, (0.24 - sunDir.y) * 2.6));
     const hlStrength = recorded ? Math.max(0.2, recorded.wetNight, interior)
-      : Math.min(1, Math.max(nk * 1.15, duskK * 0.85, wx.cur.wet * 0.72, interior, tunnelEye.stops / 1.35));
+      : Math.min(1, Math.max(nk * 1.15, duskK * 0.85, wx.cur.wet * 0.72, interior, tunnelEye.stops / 2.4));
     const hlOn = !!driving && !mapMode && (recorded
       ? !!(recorded.flags & REPLAY_FLAG_HEADLIGHTS) || recorded.wetNight > 0.25
       : hlStrength > 0.12);
@@ -13758,7 +14441,7 @@ function frame(now: number): void {
   if (replay.active !== replayHeroOn) { replayHeroOn = replay.active; setReplayHeroCars(replayHeroOn); }
   // WebGPU: the probe's pipelines compile in the background while driving (mid/high; re-warmed every ~20 s as districts stream in), and a replay
   // uses the probe once they are ready; low tier (iGPUs) keeps the sky environment in replays too
-  const gpuProbeTier = !USE_WEBGPU || (perfTier !== 'low' && (!fastHigh || liveProbeForce));
+  const gpuProbeTier = !USE_WEBGPU || (perfTier !== 'low' && !IS_INTEL_IGPU && (!fastHigh || liveProbeForce));
   // live driving on the high tier (a discrete GPU with proven 60 FPS headroom, not an iGPU or TV):
   // the car reflects where it is, not a fixed sky — gated on govAvgMs in browsers so an extra scene render never drags FPS down!
   const hasSecondaryPassHeadroom = liveProbeForce || govAvgMs <= 16.5;
@@ -13817,6 +14500,30 @@ function frame(now: number): void {
   // Update Downtown architectural building lighting waves, live LED marquee banners & live 3D race broadcast video walls!
   if (signatureTowers && !mapMode && signatureTowers.group.visible) {
     signatureTowers.update(curTod.nightK);
+  }
+  if (ironportArch && !mapMode && ironportArch.group.visible) {
+    ironportArch.update(now * 0.001, curTod.nightK, sun, camera.position, {
+      wet: wx.cur.wet,
+      overcast: THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1),
+      sunDir,
+      sunCol: sun.color,
+    });
+  }
+  if (industrialArch && !mapMode && industrialArch.group.visible) {
+    industrialArch.update(now * 0.001, curTod.nightK, camera.position, {
+      wet: wx.cur.wet,
+      overcast: THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1),
+      sunDir,
+      sunCol: sun.color,
+    });
+  }
+  if (culturalArch && !mapMode && culturalArch.group.visible) {
+    culturalArch.update(now * 0.001, curTod.nightK, camera.position, {
+      wet: wx.cur.wet,
+      overcast: THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1),
+      sunDir,
+      sunCol: sun.color,
+    });
   }
   if (cityBroadcastLights && !mapMode && cityBroadcastLights.group.visible) {
     const nearDowntown = (driving?.circuitId === 'ironport_grand_circuit')

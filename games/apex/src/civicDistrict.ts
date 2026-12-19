@@ -4,6 +4,48 @@ import { seeded } from './library/kit';
 import { piece } from './library/modelled';
 import { VenueDresser, type VenueOpts } from './civicVenues';
 
+const _civTexCache = new Map<string, THREE.Texture>();
+function civTex(file: string, srgb: boolean, rx = 1, ry = 1): THREE.Texture {
+  const k = `${file}|${srgb ? 1 : 0}|${rx}|${ry}`;
+  const hit = _civTexCache.get(k);
+  if (hit) return hit;
+  const tx = new THREE.TextureLoader().load(`/games/apex/tex/bld/${file}`);
+  tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+  tx.repeat.set(rx, ry);
+  tx.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tx.anisotropy = 4;
+  _civTexCache.set(k, tx);
+  return tx;
+}
+function limestonePaveMat(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: 0xe6dcc8,
+    map: civTex('tex-shared-04-limestone_base.jpg', true, 1, 1),
+    normalMap: civTex('tex-shared-04-limestone_nrm.jpg', false, 1, 1),
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: civTex('tex-shared-04-limestone_rgh.jpg', false, 1, 1),
+    roughness: 0.86,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+}
+function timberBoardwalkMat(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: 0xa97e54,
+    map: civTex('tex-shared-18-timber-siding_base.jpg', true, 1, 1),
+    normalMap: civTex('tex-shared-18-timber-siding_nrm.jpg', false, 1, 1),
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: civTex('tex-shared-18-timber-siding_rgh.jpg', false, 1, 1),
+    roughness: 0.78,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+}
+
 /**
  * The civic riverfront on the east bank (region/civic_riverfront.json, tools/plan_civic_riverfront.py; Kenne's civic riverfront maps and sheets):
  *  - the whole bank: a stone-paved promenade with a stone embankment at the water, lamps, palms and benches (downtown's frontage gets only this);
@@ -59,21 +101,45 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     return false;
   };
 
-  // ---- the promenade, the whole bank: paving, the embankment at the water, lamps, palms, benches ----
+  // ---- the promenade, the whole bank: limestone paving, timber boardwalk edge, limestone balustrades, embankment, lamps, palms, benches ----
   {
-    const pave: number[] = [], idx: number[] = [];
-    let acc = 0, lampAcc = 0, palmAcc = 0, benchAcc = 0;
+    const pave: number[] = [], paveUv: number[] = [], idx: number[] = [];
+    const bwPos: number[] = [], bwUv: number[] = [], bwIdx: number[] = [];
+    const railPos: number[] = [], railIdx: number[] = [];
+    let acc = 0, lampAcc = 0, palmAcc = 0, benchAcc = 0, runDist = 0;
+    const addRailBox = (cx: number, cy: number, cz: number, ax: number, az: number, nx: number, nz: number, hl: number, hh: number, ht: number): void => {
+      const b0 = railPos.length / 3;
+      const pushV = (sl: number, sn: number, sy: number) => railPos.push(cx + ax * sl + nx * sn, cy + sy, cz + az * sl + nz * sn);
+      pushV(-hl, -ht, -hh); pushV(hl, -ht, -hh); pushV(hl, ht, -hh); pushV(-hl, ht, -hh);
+      pushV(-hl, -ht, hh); pushV(hl, -ht, hh); pushV(hl, ht, hh); pushV(-hl, ht, hh);
+      railIdx.push(b0, b0 + 1, b0 + 5, b0, b0 + 5, b0 + 4, b0 + 2, b0 + 3, b0 + 7, b0 + 2, b0 + 7, b0 + 6, b0 + 4, b0 + 5, b0 + 6, b0 + 4, b0 + 6, b0 + 7, b0 + 1, b0 + 2, b0 + 6, b0 + 1, b0 + 6, b0 + 5, b0 + 3, b0, b0 + 4, b0 + 3, b0 + 4, b0 + 7);
+    };
     for (let i = 0; i < n - 1; i++) {
       const A = frame[i], B = frame[i + 1], L = Math.hypot(B.x - A.x, B.z - A.z);
       for (let s = 0; s < L; s += 10) {
         const t = s / L, x = A.x + (B.x - A.x) * t, z = A.z + (B.z - A.z) * t, nx = A.nx + (B.nx - A.nx) * t, nz = A.nz + (B.nz - A.nz) * t, tx = A.tx, tz = A.tz;
-        acc += 10; lampAcc += 10; palmAcc += 10; benchAcc += 10;
+        acc += 10; lampAcc += 10; palmAcc += 10; benchAcc += 10; runDist += 10;
         const px = x + nx * 9, pz = z + nz * 9;                                                     // promenade centre, 9 m in from the water's edge
         if (o.blocked(px, pz, 6) || o.water(px, pz)) continue;
-        // a 14 m strip of paving, 10 m long
+        // a 14 m strip of Mediterranean limestone paving, 10 m long with metric UVs
         const b0 = pave.length / 3;
-        for (const [u, v] of [[-5, -7], [5, -7], [-5, 7], [5, 7]]) { const qx = px + tx * u + nx * v, qz = pz + tz * u + nz * v; pave.push(qx, o.ground(qx, qz) + 0.07, qz); }
+        for (const [u, v] of [[-5, -7], [5, -7], [-5, 7], [5, 7]]) { const qx = px + tx * u + nx * v, qz = pz + tz * u + nz * v; pave.push(qx, o.ground(qx, qz) + 0.07, qz); paveUv.push((runDist + u) / 6.0, (v + 7) / 6.0); }
         idx.push(b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3);
+        // timber waterfront boardwalk ribbon (3.6 m wide along the water edge) + classical limestone coping/balustrade on park/opera/museum sectors
+        if (z < 850 && !o.blocked(x + nx * 2.2, z + nz * 2.2, 1.5) && !o.water(x + nx * 2.2, z + nz * 2.2)) {
+          const bw0 = bwPos.length / 3;
+          for (const [u, v] of [[-5.1, 0.4], [5.1, 0.4], [-5.1, 4.0], [5.1, 4.0]]) {
+            const qx = x + tx * u + nx * v, qz = z + tz * u + nz * v;
+            bwPos.push(qx, o.ground(qx, qz) + 0.13, qz);
+            bwUv.push((runDist + u) / 3.4, v / 3.4);
+          }
+          bwIdx.push(bw0, bw0 + 2, bw0 + 1, bw0 + 1, bw0 + 2, bw0 + 3);
+          const gyR = o.ground(x + nx * 0.75, z + nz * 0.75);
+          // low coping plinth + top rail + periodic stone piers
+          addRailBox(x + nx * 0.75, gyR + 0.34, z + nz * 0.75, tx, tz, nx, nz, 5.05, 0.22, 0.22);
+          addRailBox(x + nx * 0.75, gyR + 1.04, z + nz * 0.75, tx, tz, nx, nz, 5.05, 0.08, 0.18);
+          addRailBox(x + nx * 0.75, gyR + 0.70, z + nz * 0.75, tx, tz, nx, nz, 0.34, 0.42, 0.26);
+        }
         if (acc >= 40) { acc = 0; const ex = x + nx * 1.5, ez = z + nz * 1.5; if ([-20, -10, 0, 10, 20].some((t) => o.blocked(ex + nz * t, ez - nx * t, 2))) continue; /* the whole 40 m length clear: its ends swung onto the course where the shore bends */ const e = stoneEmbankment(40, 4); put(e, ex, ez, Math.atan2(-nx, -nz), 0, 'embankment', o.ground(ex, ez)); }
         if (lampAcc >= 30) { lampAcc = 0; const lx = x + nx * 3, lz = z + nz * 3; if (!o.water(lx, lz) && !o.blocked(lx, lz, 1)) put(promenadeLamp(), lx, lz, 0, 0, 'lamp'); }
         if (palmAcc >= 20) { palmAcc = 0; const lx = x + nx * 15, lz = z + nz * 15; if (!o.blocked(lx, lz, 2) && !o.water(lx, lz)) put(palmTree(Math.floor(rnd() * 999), 9 + rnd() * 4), lx, lz, 0, 0, 'palm'); }
@@ -81,8 +147,16 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
       }
     }
     if (idx.length) {
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pave, 3)); g.setIndex(idx); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xd8ccb2, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); m.receiveShadow = true; m.name = 'promenade-paving'; group.add(m);
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pave, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(paveUv, 2)); g.setIndex(idx); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, limestonePaveMat()); m.receiveShadow = true; m.name = 'promenade-paving'; group.add(m);
+    }
+    if (bwIdx.length) {
+      const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(bwPos, 3)); bg.setAttribute('uv', new THREE.Float32BufferAttribute(bwUv, 2)); bg.setIndex(bwIdx); bg.computeVertexNormals();
+      const bm = new THREE.Mesh(bg, timberBoardwalkMat()); bm.receiveShadow = true; bm.name = 'promenade-boardwalk'; group.add(bm);
+    }
+    if (railIdx.length) {
+      const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(railPos, 3)); rg.setIndex(railIdx); rg.computeVertexNormals();
+      const rm = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.82, metalness: 0.02 })); rm.castShadow = true; rm.receiveShadow = true; rm.name = 'promenade-balustrade'; group.add(rm);
     }
   }
 

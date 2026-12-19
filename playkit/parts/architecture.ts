@@ -48,37 +48,74 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       return mat;
     }
     const glassy = set === 'glass';
+    const isMetal = set!.startsWith('metal');
+    const useTint = NEUTRAL.has(set!) || Boolean(m.tinted);
     const mat = tiledMaterial(mm, {
-      tint: NEUTRAL.has(set!) ? m.color : 0xffffff,
-      macro: glassy || set!.startsWith('metal') ? 0 : 0.3,
+      tint: useTint ? m.color : 0xffffff,
+      macro: glassy ? 0 : isMetal ? 0.14 : 0.34,
       roughness: glassy ? 1 : m.roughness / 0.85,
       envMapIntensity: o.envMapIntensity,
     });
-    if (WEATHERED.has(set!) && WEATHER) weather(mat);
+    if (isMetal && m.metalness > 0) {
+      mat.metalnessNode = float(m.metalness);
+    }
+    if ((WEATHERED.has(set!) || m.id === 'b_bronze' || m.id === 'b_copper_patina' || m.id === 'b_steel_frame') && WEATHER) {
+      weather(mat, isMetal ? 0.55 : 1.0);
+    }
     if (glassy) {
-      // what is behind the glass: each window cell (about a bay by a storey) gets its own room — dark office, lit
-      // room, pale blinds — so a facade in daylight reads as many windows, not one black sheet. The sky and street
-      // still reflect on top (smooth dielectric, Fresnel from the environment).
-      const cell: N = floor(positionWorld.div(vec3(1.7, 3.6, 1.7)));
-      const h: N = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
-      const h2: N = fract(h.mul(7.31));
-      const room: N = mix(color(0x1a2329), color(0x34322d), pow(h, float(2.6)));
-      const blinds: N = mix(room, color(0x7d786e), smoothstep(float(0.93), float(0.97), h2).mul(smoothstep(float(0.35), float(0.55), fract(positionWorld.y.div(3.6)))));
-      mat.colorNode = blinds.mul((mat.colorNode as N).mul(6).clamp(0.6, 1.2));
-      // about one office in twenty has its lights on (reads by day through the reflection, and at night)
-      const lit: N = smoothstep(float(0.93), float(0.95), fract(h.mul(3.71)));
-      // coated office glass mirrors the sky: ~20% head-on rising to most of it at grazing angles. Done in the shader
-      // (view ray reflected off the pane, sky gradient above the horizon, street below) so it holds in any scene, with
-      // or without an environment map (three's envMapIntensity does not scale the scene environment).
+      // Upgraded 3D interior room parallax & dry-daylight sky reflection for skyscrapers and mid-rises:
+      // each window cell hashes to floor/ceiling/back-wall depth, blinds, and warm/cool office illumination,
+      // overlaid with dielectric Fresnel sky gradient, horizon canyon reflection, and crisp sun specular glint.
       const V: N = positionWorld.sub(cameraPosition).normalize();
-      const Rv: N = V.sub(normalWorld.mul(V.dot(normalWorld).mul(2)));
-      const ndv: N = float(1).sub(V.dot(normalWorld).abs()).clamp(0, 1);
-      const fres: N = float(0.2).add(pow(ndv, float(4)).mul(0.7));
-      const sky: N = mix(color(0xc4d2dc), color(0x5f88c4), smoothstep(float(0), float(0.6), Rv.y));
-      const refl: N = mix(color(0x4b4842), sky, smoothstep(float(-0.08), float(0.04), Rv.y));
-      mat.emissiveNode = color(0xfff1d6).mul(lit.mul(0.12)).add(refl.mul(fres).mul(GLASS_SKY));
-      mat.roughnessNode = float(0.06);
-      mat.metalnessNode = float(0);
+      const Nrm: N = normalWorld.normalize();
+      const floorH = float(3.7);
+      const bayW = float(2.2);
+      const cellXZ: N = floor(positionWorld.xz.div(bayW));
+      const cellY: N = floor(positionWorld.y.div(floorH));
+      const cell: N = vec3(cellXZ.x, cellY, cellXZ.y);
+      const h: N = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
+      const h2: N = fract(h.mul(7.31).add(0.19));
+      const h3: N = fract(h.mul(17.13).add(0.41));
+
+      // Parallax depth cue inside each window cell: shift vertical sample by view ray slope so rooms show recessed depth
+      const localY: N = fract(positionWorld.y.div(floorH));
+      const parY: N = localY.sub(V.y.mul(0.28)).clamp(0, 1);
+      const isCeiling: N = smoothstep(float(0.76), float(0.88), parY);
+      const isFloor: N = float(1).sub(smoothstep(float(0.06), float(0.16), parY));
+      const blindCut: N = float(0.42).add(h3.mul(0.42));
+      const hasBlind: N = smoothstep(float(0.68), float(0.74), h2).mul(smoothstep(blindCut, blindCut.add(0.06), localY));
+
+      // Interior room palette tinted by glass type (blue low-E, warm bronze, obsidian, clear architectural)
+      const tintCol: N = color(m.color);
+      const darkRoom: N = mix(color(0x111920), color(0x282520), pow(h, float(2.1)));
+      const roomTone: N = mix(darkRoom, tintCol.mul(1.65), float(0.35));
+      const roomDepth: N = mix(roomTone, roomTone.mul(0.55), isFloor).add(color(0x2a2f36).mul(isCeiling.mul(0.22)));
+      const withBlinds: N = mix(roomDepth, color(0x888378), hasBlind.mul(0.62));
+      // Subtle slab edge shadow band at floor joints
+      const slabEdge: N = smoothstep(float(0.0), float(0.08), localY).mul(float(1).sub(smoothstep(float(0.92), float(1.0), localY)));
+      mat.colorNode = withBlinds.mul(float(0.48).add(slabEdge.mul(0.52)));
+
+      // ~14% of offices carry interior ceiling light strips (subtle in dry daylight, warm glow at dusk/night)
+      const litMask: N = smoothstep(float(0.84), float(0.89), fract(h.mul(3.71)));
+      const warmOffice: N = mix(color(0xffe9c2), color(0xdbeeff), smoothstep(float(0.65), float(0.95), h3));
+      const interiorGlow: N = warmOffice.mul(litMask).mul(float(0.10).add(isCeiling.mul(0.22))).mul(slabEdge);
+
+      // Dielectric Fresnel sky gradient + cloud/horizon ribbon + crisp dry sun glint
+      const Rv: N = V.sub(Nrm.mul(V.dot(Nrm).mul(2)));
+      const ndv: N = float(1).sub(V.dot(Nrm).abs()).clamp(0, 1);
+      const fres: N = float(0.18).add(pow(ndv, float(4.2)).mul(0.74));
+      const cloudBand: N = sin(Rv.x.mul(6.5).add(Rv.z.mul(4.2))).mul(sin(Rv.y.mul(11.0).sub(Rv.x.mul(3.1)))).mul(0.5).add(0.5);
+      const zenith: N = color(0x4a77ba);
+      const horizon: N = color(0xc9d8e4);
+      const skyBase: N = mix(horizon, zenith, smoothstep(float(0.0), float(0.55), Rv.y));
+      const skyClouds: N = mix(skyBase, color(0xeef3f8), cloudBand.mul(smoothstep(float(0.06), float(0.32), Rv.y)).mul(0.24));
+      const canyonRefl: N = mix(color(0x2d3036), color(0x524c44), smoothstep(float(-0.4), float(0.0), Rv.y));
+      const refl: N = mix(canyonRefl, skyClouds, smoothstep(float(-0.06), float(0.05), Rv.y));
+      const sunGlint: N = pow(Rv.dot(GLASS_SUN).clamp(0, 1), float(48)).mul(0.85);
+      const glassReflectTint: N = mix(color(0xffffff), tintCol.mul(2.8).clamp(0.45, 1.15), float(0.32));
+      mat.emissiveNode = interiorGlow.add(refl.mul(glassReflectTint).mul(fres).add(color(0xfff2dc).mul(sunGlint)).mul(GLASS_SKY));
+      mat.roughnessNode = float(0.055);
+      mat.metalnessNode = float(0.06);
     }
     mat.name = m.id;
     return mat;
@@ -87,33 +124,53 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
 
 /** Brightness of the sky the glass mirrors (scene-linear; a daylight sky sits around 0.6–0.9). Games with a day
  * cycle turn it down toward night with setGlassSky, or the glass keeps mirroring a noon sky. */
-const GLASS_SKY = uniform(0.65);
+const GLASS_SKY = uniform(0.68);
+const GLASS_SUN = uniform(new THREE.Vector3(-0.62, 0.52, 0.58).normalize());
 export const setGlassSky = (v: number): void => { GLASS_SKY.value = v; };
-/** Walls that collect city grime. */
-const WEATHERED = new Set(['brick_red', 'brick_buff', 'brick_brown', 'limestone', 'stucco', 'concrete', 'cast_stone']);
+export const setGlassSun = (x: number, y: number, z: number): void => { GLASS_SUN.value.set(x, y, z).normalize(); };
+/** Walls that collect city grime, cornice rain-streaks, canyon soot, and aged mineral weathering. */
+const WEATHERED = new Set(['brick_red', 'brick_buff', 'brick_brown', 'limestone', 'stucco', 'concrete', 'cast_stone', 'slate']);
 const WEATHER = !(typeof location !== 'undefined' && /[?&]weather=0/.test(location.search));
 /**
- * Weathering over any wall material (scanned or code-made), in world space so it never repeats with the tile:
- * - rain streaks: narrow vertical runs of darker, slightly rougher wall, each column its own length and strength;
- * - soot and damp: large soft patches (10–30 m) a few percent darker.
- * Walls only (fades out on horizontal faces).
+ * Photoreal multi-layer city weathering over any wall or architectural metal material, purely in world space so
+ * nothing ever repeats across tiles or neighboring buildings:
+ *  1. Cornice & sill rain streaks: vertical runoff drips with organic column width/length darkening and roughening wall.
+ *  2. Street-canyon grime & road-salt splash: darkened lower 0..14 m zone grounding towers firmly to the sidewalk.
+ *  3. Macro soot, damp & mortar efflorescence: dual-scale 12–36 m tonal warmth/coolness variation across huge facades.
  */
-function weather(mat: THREE.MeshStandardNodeMaterial) {
+function weather(mat: THREE.MeshStandardNodeMaterial, strength = 1.0) {
   const p: N = positionWorld;
   const wall: N = float(1).sub(abs(normalWorld.y)).clamp(0, 1);
-  // columns ~0.35 m wide along the wall (x + z covers walls facing either axis; diagonal walls still get columns)
-  const col: N = floor(p.x.add(p.z).mul(2.9));
+  // 1. Vertical rain runoff streaks along both cardinal & diagonal faces
+  const col: N = floor(p.x.add(p.z).mul(2.6));
   const h1: N = fract(sin(col.mul(12.9898)).mul(43758.5453));
   const h2: N = fract(h1.mul(7.13).add(0.37));
-  // each streak runs down from a ledge-ish height and fades: a sawtooth in y with a per-column period and phase
-  const run: N = fract(p.y.div(float(3.2).add(h2.mul(4))).add(h1));
-  const streak: N = smoothstep(float(0.72), float(0.95), h1).mul(pow(run, float(1.6))).mul(wall);
-  // big soft soot/damp patches
-  const q: N = p.mul(0.045);
-  const patch: N = sin(q.x.mul(1.7).add(sin(q.z.mul(1.3)))).mul(sin(q.z.mul(1.9).add(q.y.mul(0.6)))).mul(0.5).add(0.5);
-  const dark: N = float(1).sub(streak.mul(0.22)).sub(smoothstep(float(0.55), float(1), patch).mul(0.07));
-  mat.colorNode = (mat.colorNode as N).mul(dark);
-  if (mat.roughnessNode) mat.roughnessNode = (mat.roughnessNode as N).add(streak.mul(0.06)).clamp(0.02, 1);
+  const run: N = fract(p.y.div(float(3.6).add(h2.mul(5.2))).add(h1));
+  const streak: N = smoothstep(float(0.68), float(0.95), h1).mul(pow(run, float(1.75))).mul(wall);
+  // Secondary finer sill-drip streaks
+  const col2: N = floor(p.x.sub(p.z).mul(5.1));
+  const h3: N = fract(sin(col2.mul(27.143)).mul(19283.421));
+  const drip: N = smoothstep(float(0.76), float(0.97), h3).mul(pow(fract(p.y.div(3.7).add(h3)), float(2.2))).mul(wall);
+  // 2. Street-canyon grime & splash zone (darkest at base, cleaning up above 14 m)
+  const baseGrime: N = float(1).sub(smoothstep(float(0.0), float(14.0), p.y)).mul(0.18).mul(wall);
+  // 3. Macro urban soot, mineral age & warmth shift (breaks up tall skyscraper shafts cleanly)
+  const q: N = p.mul(0.038);
+  const patch: N = sin(q.x.mul(1.7).add(sin(q.z.mul(1.3)))).mul(sin(q.z.mul(1.9).add(q.y.mul(0.55)))).mul(0.5).add(0.5);
+  const efflor: N = sin(p.x.mul(0.11).sub(p.z.mul(0.09))).mul(sin(p.y.mul(0.16).add(p.x.mul(0.07)))).mul(0.5).add(0.5);
+  const dark: N = float(1)
+    .sub(streak.mul(0.24 * strength))
+    .sub(drip.mul(0.11 * strength))
+    .sub(baseGrime.mul(strength))
+    .sub(smoothstep(float(0.50), float(1.0), patch).mul(0.11 * strength));
+  const warmTint: N = mix(vec3(0.96, 0.98, 1.02), vec3(1.04, 1.00, 0.94), efflor);
+  mat.colorNode = (mat.colorNode as N).mul(dark).mul(warmTint);
+  if (mat.roughnessNode) {
+    mat.roughnessNode = (mat.roughnessNode as N)
+      .add(streak.mul(0.09 * strength))
+      .add(baseGrime.mul(0.15 * strength))
+      .add(smoothstep(float(0.55), float(1.0), patch).mul(0.06 * strength))
+      .clamp(0.03, 0.98);
+  }
 }
 
 /** The signage atlas (shop signs, posters), drawn once per page and shared by every block. */

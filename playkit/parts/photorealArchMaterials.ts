@@ -1,0 +1,1075 @@
+// playkit/parts/photorealArchMaterials.ts
+//
+// Photoreal v4 Architectural Material Engine for Plajah Ironport (WebGL + WebGPU TSL):
+//   - Real 2K photographic PBR texture sets from Apex (/games/apex/tex/bld/tex-shared-*)
+//   - TRUE World-Space Metric Triplanar 2K Sampling (zero UV stretching on domes, spires, chamfers, gables & gargoyles!)
+//   - Authentic multi-scale architectural weathering: cornice drop-shadow AO, rain-runoff streaks,
+//     ashlar stone-block mineral variance, coal-soot street splash, mottled verdigris patina & weathered rooftop ballast
+//   - Weathering-driven PBR roughness modulation (matte soot vs rain-washed satin granite/marble/bronze)
+//   - 3-Tier City Architectural Night Lighting (O(1) GPU cost, zero extra lights!):
+//       * Historic Masonry, 1920s-40s Art Deco, Gothic & Cathedrals: selective warm 2750K tungsten facade uplighting
+//       * ~28% Signature Modern Glass/Steel Towers: tasteful architectural LED crown/fin/setback accent strips
+//       * ~42% Conservative Corporate Towers: warm-white crown wash + realistic scattered office floors + lit lobbies
+//       * ~30% Quiet Residential / Dark-Sky Towers: cozy sparse warm apartment windows & restrained silhouettes
+//       * Cathedral Stained Glass: deep dark leaded antique glass by day -> warm candlelit ruby/amber/sapphire by night
+
+import * as THREE from 'three';
+import * as THREE_GPU from 'three/webgpu';
+import {
+  abs,
+  cameraPosition,
+  cameraViewMatrix,
+  clamp,
+  color,
+  dot,
+  float,
+  floor,
+  fract,
+  materialReference,
+  max,
+  mix,
+  normalWorld,
+  normalize,
+  positionWorld,
+  pow,
+  sin,
+  smoothstep,
+  texture,
+  uniform,
+  vec2,
+  vec3,
+} from 'three/tsl';
+import type { PartMaterial } from './types';
+
+export type ArchLightRole = 'heritage' | 'patina' | 'modern_metal' | 'glass' | 'stained' | 'roof_organic' | 'beacon';
+
+export interface PhotorealTexSpec {
+  /** Base filename prefix under /games/apex/tex/bld/ (appends _base.jpg, _nrm.jpg, _rgh.jpg) */
+  file: string;
+  /** Real-world tile span in meters [U, V] */
+  tileM: [number, number];
+  /** Subtle material tint (sRGB hex) preserving architectural fidelity */
+  tint: number;
+  roughness: number;
+  metalness: number;
+  normalScale: number;
+  /** Glass mode enables 3D interior room parallax, venetian blinds, per-pane waviness & night offices */
+  isGlass?: boolean;
+  /** Cathedral stained glass mode enables deep dark leaded lancets & warm candlelit dusk/night glow */
+  isStainedGlass?: boolean;
+  /** Optional custom Fresnel reflection tint for glass (prevents blue wash on emerald/gold/obsidian glass!) */
+  glassReflectTint?: number;
+  /** Weathering / rain-streak / street-grime intensity (0..1.25) */
+  weatherStrength: number;
+  /** Architectural night-lighting & rooftop role */
+  role: ArchLightRole;
+  /** Skip flat dark rooftop ballast overlay (for pitched slate, terracotta, copper patina, greenery) */
+  keepTopColor?: boolean;
+  /** Env-map reflection intensity */
+  envIntensity: number;
+  emissive?: number;
+  emissiveIntensity?: number;
+}
+
+const ARCH_TEX_MAP: Record<string, PhotorealTexSpec> = {
+  // ── Photographic Masonry, Carved Stonework, Timber & Concrete ──
+  b_limestone:       { file: 'tex-shared-04-limestone',            tileM: [5.6, 5.6],   tint: 0xf0e7d6, roughness: 0.80, metalness: 0.00, normalScale: 1.25, weatherStrength: 0.96, role: 'heritage', envIntensity: 0.72 },
+  b_carved_limestone:{ file: 'tex-shared-04-limestone',            tileM: [4.4, 4.4],   tint: 0xe6dac2, roughness: 0.84, metalness: 0.00, normalScale: 1.55, weatherStrength: 1.12, role: 'heritage', envIntensity: 0.68 },
+  b_gothic_stone:    { file: 'tex-shared-24-stone-rubble',         tileM: [3.4, 3.4],   tint: 0xdad0be, roughness: 0.86, metalness: 0.00, normalScale: 1.45, weatherStrength: 1.05, role: 'heritage', envIntensity: 0.66 },
+  b_travertine:      { file: 'tex-shared-04-limestone',            tileM: [4.8, 4.8],   tint: 0xeee0c4, roughness: 0.76, metalness: 0.00, normalScale: 1.35, weatherStrength: 0.86, role: 'heritage', envIntensity: 0.78 },
+  b_aged_granite:    { file: 'tex-shared-06-granite',              tileM: [4.2, 4.2],   tint: 0x82807c, roughness: 0.72, metalness: 0.04, normalScale: 1.45, weatherStrength: 1.08, role: 'heritage', envIntensity: 0.76 },
+  b_cast_stone:      { file: 'tex-shared-04-limestone',            tileM: [4.8, 4.8],   tint: 0xe9dfd0, roughness: 0.82, metalness: 0.00, normalScale: 1.15, weatherStrength: 0.90, role: 'heritage', envIntensity: 0.70 },
+  b_marble:          { file: 'tex-shared-05-white-marble',         tileM: [5.4, 5.4],   tint: 0xf4efe6, roughness: 0.44, metalness: 0.03, normalScale: 0.92, weatherStrength: 0.46, role: 'heritage', envIntensity: 1.10 },
+  b_sandstone:       { file: 'tex-shared-04-limestone',            tileM: [5.0, 5.0],   tint: 0xe2c496, roughness: 0.78, metalness: 0.00, normalScale: 1.25, weatherStrength: 0.86, role: 'heritage', envIntensity: 0.72 },
+  b_granite:         { file: 'tex-shared-06-granite',              tileM: [4.4, 4.4],   tint: 0x8e95a0, roughness: 0.50, metalness: 0.06, normalScale: 1.12, weatherStrength: 0.62, role: 'heritage', envIntensity: 0.96 },
+  b_terracotta:      { file: 'tex-shared-10-terracotta',           tileM: [3.8, 3.8],   tint: 0xecd2be, roughness: 0.68, metalness: 0.00, normalScale: 1.32, weatherStrength: 0.84, role: 'heritage', keepTopColor: true, envIntensity: 0.76 },
+  b_terracotta_red:  { file: 'tex-shared-10-terracotta',           tileM: [3.5, 3.5],   tint: 0xcf5d44, roughness: 0.62, metalness: 0.05, normalScale: 1.35, weatherStrength: 0.66, role: 'heritage', keepTopColor: true, envIntensity: 0.82 },
+  b_tank_wood:       { file: 'tex-shared-18-timber-siding',        tileM: [2.8, 3.4],   tint: 0xb59a80, roughness: 0.86, metalness: 0.00, normalScale: 1.15, weatherStrength: 0.82, role: 'roof_organic', keepTopColor: true, envIntensity: 0.54 },
+  b_timber_louver:   { file: 'tex-shared-18-timber-siding',        tileM: [3.4, 3.4],   tint: 0xcc9b6a, roughness: 0.76, metalness: 0.00, normalScale: 1.35, weatherStrength: 0.54, role: 'modern_metal', envIntensity: 0.64 },
+  b_brick_red:       { file: 'tex-shared-01-red-brick',            tileM: [3.2, 3.2],   tint: 0xebd8d0, roughness: 0.88, metalness: 0.00, normalScale: 1.45, weatherStrength: 1.06, role: 'heritage', envIntensity: 0.64 },
+  b_brick_buff:      { file: 'tex-shared-03-orange-brick',         tileM: [3.2, 3.2],   tint: 0xe6d2b6, roughness: 0.86, metalness: 0.00, normalScale: 1.35, weatherStrength: 0.98, role: 'heritage', envIntensity: 0.66 },
+  b_brick_brown:     { file: 'tex-shared-02-weathered-brick',      tileM: [3.2, 3.2],   tint: 0xdcd2ca, roughness: 0.88, metalness: 0.00, normalScale: 1.42, weatherStrength: 1.06, role: 'heritage', envIntensity: 0.64 },
+  b_precast:         { file: 'tex-shared-15-concrete-boardformed', tileM: [5.0, 5.0],   tint: 0xe2dcd2, roughness: 0.82, metalness: 0.00, normalScale: 1.18, weatherStrength: 0.86, role: 'heritage', envIntensity: 0.70 },
+  b_boardformed:     { file: 'tex-shared-15-concrete-boardformed', tileM: [4.8, 4.8],   tint: 0xd4d0c6, roughness: 0.85, metalness: 0.00, normalScale: 1.25, weatherStrength: 0.94, role: 'heritage', envIntensity: 0.68 },
+  b_concrete:        { file: 'tex-shared-16-concrete-weathered',   tileM: [5.6, 5.6],   tint: 0xdad6ce, roughness: 0.88, metalness: 0.00, normalScale: 1.28, weatherStrength: 1.02, role: 'heritage', envIntensity: 0.66 },
+  b_foundation:      { file: 'tex-shared-16-concrete-weathered',   tileM: [5.0, 5.0],   tint: 0xbcb8b0, roughness: 0.92, metalness: 0.00, normalScale: 1.15, weatherStrength: 0.75, role: 'roof_organic', envIntensity: 0.55 },
+  b_stucco:          { file: 'tex-shared-17-white-stucco',         tileM: [4.6, 4.6],   tint: 0xefe9de, roughness: 0.86, metalness: 0.00, normalScale: 1.05, weatherStrength: 0.76, role: 'heritage', envIntensity: 0.74 },
+  b_slate:           { file: 'tex-shared-23-slate-roof',           tileM: [4.2, 4.2],   tint: 0xbac4d0, roughness: 0.70, metalness: 0.05, normalScale: 1.35, weatherStrength: 0.78, role: 'roof_organic', keepTopColor: true, envIntensity: 0.82 },
+  b_roof:            { file: 'tex-shared-23-slate-roof',           tileM: [5.2, 5.2],   tint: 0x868c94, roughness: 0.88, metalness: 0.02, normalScale: 0.95, weatherStrength: 0.85, role: 'roof_organic', keepTopColor: true, envIntensity: 0.64 },
+
+  // ── Photographic Architectural Metals & Patinas ──
+  b_bronze:          { file: 'tex-shared-12-bronze-metal',         tileM: [3.8, 3.8],   tint: 0xdfc09a, roughness: 0.36, metalness: 0.82, normalScale: 1.05, weatherStrength: 0.48, role: 'heritage', envIntensity: 1.45 },
+  b_champagne_metal: { file: 'tex-shared-14-steel-panel',          tileM: [4.6, 4.6],   tint: 0xe2c794, roughness: 0.30, metalness: 0.86, normalScale: 0.85, weatherStrength: 0.28, role: 'modern_metal', envIntensity: 1.65 },
+  b_copper_bright:   { file: 'tex-shared-12-bronze-metal',         tileM: [3.8, 3.8],   tint: 0xec9e70, roughness: 0.34, metalness: 0.86, normalScale: 0.95, weatherStrength: 0.38, role: 'modern_metal', keepTopColor: true, envIntensity: 1.55 },
+  b_gold_trim:       { file: 'tex-shared-12-bronze-metal',         tileM: [3.8, 3.8],   tint: 0xf4cf76, roughness: 0.28, metalness: 0.88, normalScale: 0.75, weatherStrength: 0.24, role: 'heritage', keepTopColor: true, envIntensity: 1.75 },
+  b_copper_patina:   { file: 'tex-shared-04-limestone',            tileM: [5.0, 5.0],   tint: 0x5c9080, roughness: 0.62, metalness: 0.26, normalScale: 1.15, weatherStrength: 0.92, role: 'patina', keepTopColor: true, envIntensity: 0.92 },
+  b_gunmetal:        { file: 'tex-shared-14-steel-panel',          tileM: [4.4, 4.4],   tint: 0x56606e, roughness: 0.38, metalness: 0.82, normalScale: 1.00, weatherStrength: 0.44, role: 'modern_metal', envIntensity: 1.35 },
+  b_steel_frame:     { file: 'tex-shared-14-steel-panel',          tileM: [4.4, 4.4],   tint: 0xaeb8c6, roughness: 0.40, metalness: 0.82, normalScale: 1.00, weatherStrength: 0.50, role: 'modern_metal', envIntensity: 1.42 },
+  b_metal_panel:     { file: 'tex-shared-14-steel-panel',          tileM: [4.8, 4.8],   tint: 0xbac4d0, roughness: 0.38, metalness: 0.78, normalScale: 0.95, weatherStrength: 0.44, role: 'modern_metal', envIntensity: 1.42 },
+  b_metal_dark:      { file: 'tex-shared-14-steel-panel',          tileM: [4.4, 4.4],   tint: 0x3b424c, roughness: 0.46, metalness: 0.72, normalScale: 1.00, weatherStrength: 0.52, role: 'roof_organic', envIntensity: 1.15 },
+  b_spandrel:        { file: 'tex-shared-14-steel-panel',          tileM: [4.4, 4.4],   tint: 0x8694a4, roughness: 0.36, metalness: 0.74, normalScale: 0.85, weatherStrength: 0.36, role: 'modern_metal', envIntensity: 1.38 },
+  b_titanium:        { file: 'tex-shared-14-steel-panel',          tileM: [4.6, 4.6],   tint: 0xe8eef6, roughness: 0.25, metalness: 0.88, normalScale: 0.75, weatherStrength: 0.20, role: 'modern_metal', keepTopColor: true, envIntensity: 1.78 },
+  b_alu:             { file: 'tex-shared-14-steel-panel',          tileM: [4.4, 4.4],   tint: 0xe0e8f0, roughness: 0.28, metalness: 0.86, normalScale: 0.78, weatherStrength: 0.24, role: 'modern_metal', envIntensity: 1.68 },
+
+  // ── 8 Distinct Photographic Curtain-Wall Glazings + Cathedral Antique Stained Glass ──
+  b_glass:           { file: 'tex-shared-07-glass-curtain-blue',     tileM: [12.0, 11.1], tint: 0xaec4d4, glassReflectTint: 0xa2bcd4, roughness: 0.14, metalness: 0.42, normalScale: 0.90, isGlass: true, weatherStrength: 0.10, role: 'glass', envIntensity: 1.80 },
+  b_glass_blue:      { file: 'tex-shared-07-glass-curtain-blue',     tileM: [12.0, 11.1], tint: 0x86c0f0, glassReflectTint: 0x82bcf4, roughness: 0.12, metalness: 0.46, normalScale: 0.90, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.95 },
+  b_glass_cerulean:  { file: 'tex-shared-08-glass-curtain-cerulean', tileM: [11.2, 11.1], tint: 0x5cd0e8, glassReflectTint: 0x6cd6ee, roughness: 0.10, metalness: 0.48, normalScale: 0.85, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 2.05 },
+  b_glass_emerald:   { file: 'tex-shared-08-glass-curtain-cerulean', tileM: [11.4, 11.1], tint: 0x46c89a, glassReflectTint: 0x58d0a4, roughness: 0.10, metalness: 0.44, normalScale: 0.85, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.90 },
+  b_glass_teal:      { file: 'tex-shared-07-glass-curtain-blue',     tileM: [11.0, 11.1], tint: 0x38a2b4, glassReflectTint: 0x46aebc, roughness: 0.10, metalness: 0.46, normalScale: 0.88, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.95 },
+  b_glass_warm:      { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [11.8, 11.1], tint: 0xebc086, glassReflectTint: 0xf0c68e, roughness: 0.12, metalness: 0.46, normalScale: 0.90, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.90 },
+  b_glass_silver:    { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [10.4, 11.1], tint: 0xe0e8f0, glassReflectTint: 0xeaf2fa, roughness: 0.09, metalness: 0.56, normalScale: 0.80, isGlass: true, weatherStrength: 0.04, role: 'glass', envIntensity: 2.22 },
+  b_glass_obsidian:  { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [12.4, 11.1], tint: 0x46505e, glassReflectTint: 0x606e82, roughness: 0.09, metalness: 0.50, normalScale: 0.88, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.65 },
+  b_stained_glass:   { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [6.0, 8.0],   tint: 0x221b18, glassReflectTint: 0x887864, roughness: 0.14, metalness: 0.14, normalScale: 0.55, isStainedGlass: true, weatherStrength: 0.10, role: 'stained', envIntensity: 1.45 },
+
+  // ── Biophilic Sky-Gardens & Illuminated Accents ──
+  b_greenery:        { file: 'tex-shared-24-stone-rubble',         tileM: [2.4, 2.4],   tint: 0x367d3d, roughness: 0.88, metalness: 0.00, normalScale: 1.65, weatherStrength: 0.25, role: 'roof_organic', keepTopColor: true, envIntensity: 0.58 },
+  b_shop_interior:   { file: 'tex-shared-09-glass-curtain-bronze', tileM: [8.0, 5.5],   tint: 0xffe0b2, roughness: 0.52, metalness: 0.10, normalScale: 0.40, weatherStrength: 0.00, role: 'beacon', keepTopColor: true, envIntensity: 0.80, emissive: 0xffc87e, emissiveIntensity: 0.65 },
+  b_beacon:          { file: 'tex-shared-17-white-stucco',         tileM: [4.0, 4.0],   tint: 0xf4e4c8, roughness: 0.28, metalness: 0.18, normalScale: 0.22, weatherStrength: 0.00, role: 'beacon', keepTopColor: true, envIntensity: 1.15, emissive: 0xffc870, emissiveIntensity: 0.45 },
+
+  // ── Industrial, Steelworks, Refinery, Warehouse, Logistics, Port & Rail Photoreal PBR ──
+  // Reuses existing real 2K texture triplets on disk (only `tex-shared-21-corrugated-steel` adds 1 shared pipeline!).
+  b_corrugated_steel:    { file: 'tex-shared-21-corrugated-steel', tileM: [4.2, 4.2], tint: 0xbac2c8, roughness: 0.58, metalness: 0.58, normalScale: 1.55, weatherStrength: 1.15, role: 'roof_organic', keepTopColor: true, envIntensity: 1.18 },
+  b_corrugated_rust:     { file: 'tex-shared-21-corrugated-steel', tileM: [4.0, 4.0], tint: 0x9b6d52, roughness: 0.80, metalness: 0.34, normalScale: 1.65, weatherStrength: 1.25, role: 'roof_organic', keepTopColor: true, envIntensity: 0.78 },
+  b_corrugated_blue:     { file: 'tex-shared-21-corrugated-steel', tileM: [4.4, 4.4], tint: 0x627c92, roughness: 0.62, metalness: 0.42, normalScale: 1.50, weatherStrength: 1.05, role: 'roof_organic', keepTopColor: true, envIntensity: 1.05 },
+  b_corrugated_green:    { file: 'tex-shared-21-corrugated-steel', tileM: [4.4, 4.4], tint: 0x5c7364, roughness: 0.66, metalness: 0.36, normalScale: 1.50, weatherStrength: 1.08, role: 'roof_organic', keepTopColor: true, envIntensity: 0.96 },
+  b_corrugated_cream:    { file: 'tex-shared-21-corrugated-steel', tileM: [4.6, 4.6], tint: 0xd0c9ba, roughness: 0.72, metalness: 0.22, normalScale: 1.40, weatherStrength: 1.00, role: 'roof_organic', keepTopColor: true, envIntensity: 0.86 },
+  b_corten_rust:         { file: 'tex-shared-14-steel-panel',      tileM: [3.8, 3.8], tint: 0x7e4830, roughness: 0.84, metalness: 0.38, normalScale: 1.42, weatherStrength: 1.25, role: 'roof_organic', keepTopColor: true, envIntensity: 0.74 },
+  b_painted_steel_red:   { file: 'tex-shared-14-steel-panel',      tileM: [3.8, 3.8], tint: 0x9b362a, roughness: 0.56, metalness: 0.48, normalScale: 1.15, weatherStrength: 0.96, role: 'roof_organic', keepTopColor: true, envIntensity: 1.08 },
+  b_painted_steel_navy:  { file: 'tex-shared-14-steel-panel',      tileM: [3.8, 3.8], tint: 0x304a64, roughness: 0.54, metalness: 0.52, normalScale: 1.15, weatherStrength: 0.96, role: 'roof_organic', keepTopColor: true, envIntensity: 1.12 },
+  b_painted_steel_yellow:{ file: 'tex-shared-14-steel-panel',      tileM: [3.6, 3.6], tint: 0xd19f2e, roughness: 0.56, metalness: 0.34, normalScale: 1.10, weatherStrength: 0.92, role: 'roof_organic', keepTopColor: true, envIntensity: 1.00 },
+  b_tank_white:          { file: 'tex-shared-14-steel-panel',      tileM: [5.4, 4.8], tint: 0xd8d5cc, roughness: 0.58, metalness: 0.24, normalScale: 0.95, weatherStrength: 1.18, role: 'roof_organic', keepTopColor: true, envIntensity: 0.96 },
+  b_tank_silver:         { file: 'tex-shared-14-steel-panel',      tileM: [5.0, 4.4], tint: 0xc4cbd2, roughness: 0.38, metalness: 0.74, normalScale: 0.95, weatherStrength: 0.94, role: 'roof_organic', keepTopColor: true, envIntensity: 1.48 },
+  b_soot_brick:          { file: 'tex-shared-02-weathered-brick',  tileM: [3.0, 3.0], tint: 0x926856, roughness: 0.92, metalness: 0.00, normalScale: 1.55, weatherStrength: 1.25, role: 'roof_organic', envIntensity: 0.56 },
+  b_industrial_concrete: { file: 'tex-shared-16-concrete-weathered', tileM: [5.4, 5.4], tint: 0xb6b0a6, roughness: 0.90, metalness: 0.00, normalScale: 1.42, weatherStrength: 1.24, role: 'roof_organic', envIntensity: 0.62 },
+  b_dock_door:           { file: 'tex-shared-21-corrugated-steel', tileM: [2.4, 2.4], tint: 0x454b52, roughness: 0.60, metalness: 0.52, normalScale: 1.65, weatherStrength: 0.95, role: 'roof_organic', keepTopColor: true, envIntensity: 1.00 },
+  b_slag_dark:           { file: 'tex-shared-24-stone-rubble',     tileM: [4.6, 4.6], tint: 0x464440, roughness: 0.96, metalness: 0.04, normalScale: 1.48, weatherStrength: 1.15, role: 'roof_organic', keepTopColor: true, envIntensity: 0.46 },
+  b_skylight_glass:      { file: 'tex-shared-07-glass-curtain-blue', tileM: [6.4, 4.2], tint: 0x7e96a6, glassReflectTint: 0x8ea4b4, roughness: 0.22, metalness: 0.22, normalScale: 0.85, isGlass: true, weatherStrength: 0.35, role: 'glass', envIntensity: 1.38 },
+  b_steam_pipe:          { file: 'tex-shared-14-steel-panel',      tileM: [2.8, 2.8], tint: 0xb6bcc2, roughness: 0.44, metalness: 0.68, normalScale: 0.90, weatherStrength: 0.82, role: 'roof_organic', keepTopColor: true, envIntensity: 1.36 },
+  b_hazard_amber:        { file: 'tex-shared-17-white-stucco',     tileM: [2.0, 2.0], tint: 0xffb347, roughness: 0.28, metalness: 0.08, normalScale: 0.20, weatherStrength: 0.00, role: 'beacon', keepTopColor: true, envIntensity: 1.00, emissive: 0xff8a22, emissiveIntensity: 1.45 },
+};
+
+const FALLBACK_SPEC: PhotorealTexSpec = ARCH_TEX_MAP.b_limestone;
+
+export function getPhotorealTexSpec(matId: string): PhotorealTexSpec {
+  return ARCH_TEX_MAP[matId] ?? FALLBACK_SPEC;
+}
+
+interface LoadedTriplet {
+  base: THREE.Texture;
+  nrm: THREE.Texture;
+  rgh: THREE.Texture;
+}
+
+const tripletCache = new Map<string, LoadedTriplet>();
+let sharedLoader: THREE.TextureLoader | null = null;
+const placeholderCanvases = new Map<string, HTMLCanvasElement>();
+
+function getLoader(): THREE.TextureLoader {
+  if (!sharedLoader) sharedLoader = new THREE.TextureLoader();
+  return sharedLoader;
+}
+
+function getPlaceholderCanvas(fill: string): HTMLCanvasElement {
+  let c = placeholderCanvases.get(fill);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = 1;
+    c.height = 1;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    placeholderCanvases.set(fill, c);
+  }
+  return c;
+}
+
+function loadTex(
+  url: string,
+  kind: 'base' | 'nrm' | 'rgh',
+  maxTexSize = 2048,
+  anisotropy = 2,
+): THREE.Texture {
+  const isColor = kind === 'base';
+  // Fast downscaled ImageBitmap decode for integrated Arc / mobile (cuts 2K VRAM by 4–16× with zero main-thread resize jank!)
+  if (maxTexSize < 2048 && typeof fetch === 'function' && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    const placeholder = getPlaceholderCanvas(kind === 'nrm' ? '#8080ff' : kind === 'rgh' ? '#c8c8c8' : '#808080');
+    const tx = new THREE.Texture(placeholder);
+    tx.wrapS = THREE.RepeatWrapping;
+    tx.wrapT = THREE.RepeatWrapping;
+    tx.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tx.anisotropy = anisotropy;
+    tx.generateMipmaps = true;
+    tx.minFilter = THREE.LinearMipmapLinearFilter;
+    tx.magFilter = THREE.LinearFilter;
+    tx.needsUpdate = true;
+
+    void fetch(url)
+      .then((res) => (res.ok ? res.blob() : null))
+      .then(async (blob) => {
+        if (!blob) throw new Error('Missing architecture map');
+        // ImageBitmap ignores Texture.flipY. Match the full-resolution TextureLoader orientation.
+        const raw = await createImageBitmap(blob, { imageOrientation: 'flipY' });
+        if (raw.width > maxTexSize || raw.height > maxTexSize) {
+          const scale = maxTexSize / Math.max(raw.width, raw.height);
+          const rw = Math.max(1, Math.round(raw.width * scale));
+          const rh = Math.max(1, Math.round(raw.height * scale));
+          const resized = await createImageBitmap(raw, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' });
+          raw.close();
+          tx.image = resized;
+        } else {
+          tx.image = raw;
+        }
+        tx.needsUpdate = true;
+      })
+      .catch(error => {
+        console.warn('Retrying architecture texture via image loader', url, error);
+        new THREE.ImageLoader().load(url, image => {
+          tx.image = image;
+          tx.needsUpdate = true;
+        }, undefined, () => console.error('Architecture map unavailable', url));
+      });
+    return tx;
+  }
+
+  const tx = getLoader().load(url);
+  tx.wrapS = THREE.RepeatWrapping;
+  tx.wrapT = THREE.RepeatWrapping;
+  tx.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tx.anisotropy = anisotropy;
+  tx.generateMipmaps = true;
+  tx.minFilter = THREE.LinearMipmapLinearFilter;
+  tx.magFilter = THREE.LinearFilter;
+  return tx;
+}
+
+/**
+ * Shared GPU texture cache keyed strictly by `basePath|file|maxTexSize` (NOT `tileM`, because our shaders
+ * divide world coordinates by `uPjTileM` / `uInvTile` — sharing eliminates >65 duplicate 2K/1K GPU textures!).
+ */
+function getTriplet(
+  file: string,
+  basePath: string,
+  maxTexSize = 2048,
+  anisotropy = 2,
+): LoadedTriplet {
+  const key = `${basePath}|${file}|${maxTexSize}`;
+  let tr = tripletCache.get(key);
+  if (!tr) {
+    tr = {
+      base: loadTex(`${basePath}${file}_base.jpg`, 'base', maxTexSize, anisotropy),
+      nrm: loadTex(`${basePath}${file}_nrm.jpg`, 'nrm', maxTexSize, anisotropy),
+      rgh: loadTex(`${basePath}${file}_rgh.jpg`, 'rgh', maxTexSize, anisotropy),
+    };
+    tripletCache.set(key, tr);
+  }
+  return tr;
+}
+
+/**
+ * Load Apex's real equirectangular photographic skybox (`sky2_clear.jpg` or `sky2_golden.jpg`)
+ * into BOTH a PMREM environment texture (for realistic glass/steel reflections) and a sky background!
+ */
+export function loadPhotorealSkyEnv(
+  renderer: THREE.WebGLRenderer,
+  goldenHour: boolean,
+  texBase = '/games/apex/tex/',
+  nightMode = false,
+): Promise<{ envMap: THREE.Texture; bgTex: THREE.Texture; dispose: () => void }> {
+  return new Promise((resolve) => {
+    if (nightMode) {
+      // Rich deep twilight-midnight urban sky dome + warm city-horizon glow for PMREM glass/metal reflections!
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const cv = document.createElement('canvas');
+      cv.width = 512; cv.height = 256;
+      const g = cv.getContext('2d')!;
+      const grad = g.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0.0, '#040814');
+      grad.addColorStop(0.38, '#09142a');
+      grad.addColorStop(0.50, '#1a2744');
+      grad.addColorStop(0.56, '#362e34');
+      grad.addColorStop(0.68, '#161820');
+      grad.addColorStop(1.0, '#080a0f');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 512, 256);
+      // Subtle crisp starfield in upper sky
+      g.fillStyle = 'rgba(220,235,255,0.65)';
+      for (let i = 0; i < 90; i++) {
+        const sx = ((i * 197.3) % 512);
+        const sy = ((i * 73.1) % 108);
+        g.fillRect(sx, sy, (i % 3 === 0) ? 2 : 1, (i % 3 === 0) ? 2 : 1);
+      }
+      const nightTex = new THREE.CanvasTexture(cv);
+      nightTex.mapping = THREE.EquirectangularReflectionMapping;
+      nightTex.colorSpace = THREE.SRGBColorSpace;
+      pmrem.compileEquirectangularShader();
+      const rt = pmrem.fromEquirectangular(nightTex);
+      pmrem.dispose();
+      void envScene;
+      resolve({
+        envMap: rt.texture,
+        bgTex: nightTex,
+        dispose: () => { rt.dispose(); nightTex.dispose(); },
+      });
+      return;
+    }
+
+    const file = goldenHour ? 'sky2_golden.jpg' : 'sky2_clear.jpg';
+    const loader = getLoader();
+    loader.load(
+      `${texBase}${file}`,
+      (skyTex) => {
+        skyTex.mapping = THREE.EquirectangularReflectionMapping;
+        skyTex.colorSpace = THREE.SRGBColorSpace;
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+        const rt = pmrem.fromEquirectangular(skyTex);
+        pmrem.dispose();
+        resolve({
+          envMap: rt.texture,
+          bgTex: skyTex,
+          dispose: () => {
+            rt.dispose();
+            skyTex.dispose();
+          },
+        });
+      },
+      undefined,
+      () => {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envScene = new THREE.Scene();
+        const g = new THREE.SphereGeometry(80, 20, 12);
+        const m = new THREE.MeshBasicMaterial({ color: goldenHour ? 0x6f87aa : 0x82b4e6, side: THREE.BackSide });
+        envScene.add(new THREE.Mesh(g, m));
+        const rt = pmrem.fromScene(envScene, 0.02);
+        g.dispose();
+        m.dispose();
+        pmrem.dispose();
+        resolve({
+          envMap: rt.texture,
+          bgTex: rt.texture,
+          dispose: () => rt.dispose(),
+        });
+      },
+    );
+  });
+}
+
+// ── WebGL Photoreal v4 Shaders (World-Space Triplanar 2K + Weathering + AO + 3-Tier City Night Lighting) ──
+
+const GLSL_ARCH_COMMON = /* glsl */ `
+varying vec3 vPjWorldPos;
+varying vec3 vPjWorldNrm;
+uniform float uPjWeatherStr;
+uniform float uPjNightK;
+uniform float uPjWet;
+uniform float uPjOvercast;
+uniform float uPjRole;        // 0=heritage, 1=patina, 2=modern_metal, 3=glass, 4=stained, 5=roof_organic, 6=beacon
+uniform float uPjKeepTop;     // 1.0 = keep material on horizontal top surfaces (slate/terracotta/patina/greenery)
+uniform vec2 uPjTileM;        // real-world metric tile size [U, V] for world-space triplanar sampling!
+uniform vec3 uPjGlassReflTint;
+
+float pjHash21(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+`;
+
+// Dominant-Plane World-Space Metric 2K Albedo Sampling (matches WebGPU TSL: 3× fewer texture taps than 3-axis blend, zero UV stretch!)
+const GLSL_TRIPLANAR_MAP_FRAG = /* glsl */ `
+vec2 uvDom;
+#ifdef USE_MAP
+  {
+    vec3 wnT = abs(vPjWorldNrm);
+    uvDom = wnT.y > 0.62 ? (vPjWorldPos.xz / uPjTileM)
+               : wnT.x > wnT.z ? (vPjWorldPos.zy / uPjTileM)
+               : (vPjWorldPos.xy / uPjTileM);
+    vec4 sampledDiffuseColor = texture2D( map, uvDom );
+    diffuseColor *= sampledDiffuseColor;
+  }
+#endif
+`;
+
+// Dominant-Plane World-Space Roughness + Weathering Grime/Satin Modulation (injected right after #include <roughnessmap_fragment>)
+const GLSL_TRIPLANAR_ROUGH_FRAG = /* glsl */ `
+  {
+#ifdef USE_ROUGHNESSMAP
+    vec3 wnR = abs(vPjWorldNrm);
+    vec2 uvDomR = wnR.y > 0.62 ? (vPjWorldPos.xz / uPjTileM)
+                : wnR.x > wnR.z ? (vPjWorldPos.zy / uPjTileM)
+                : (vPjWorldPos.xy / uPjTileM);
+    roughnessFactor = roughness * texture2D( roughnessMap, uvDomR ).g;
+#endif
+    // Macro weathering breaks up uniform CG gloss: grime/soot turns matte while rain-washed ribs & active rain stay satin/glossy!
+    float rNoise = sin(vPjWorldPos.x * 0.14 + vPjWorldPos.z * 0.11) * sin(vPjWorldPos.y * 0.19 - vPjWorldPos.x * 0.07) * 0.5 + 0.5;
+    float baseSplash = (1.0 - smoothstep(0.0, 12.0, vPjWorldPos.y)) * 0.14 * uPjWeatherStr;
+    float topMaskR = smoothstep(0.68, 0.90, normalize(vPjWorldNrm).y);
+    float wallWetR = uPjWet * (0.48 + 0.34 * rNoise + 0.18 * (1.0 - smoothstep(0.0, 12.0, vPjWorldPos.y)));
+    float surfWetR = mix(wallWetR, uPjWet, topMaskR);
+    roughnessFactor = clamp(roughnessFactor + (rNoise - 0.42) * 0.18 * uPjWeatherStr + baseSplash, 0.16, 0.96);
+    roughnessFactor = mix(roughnessFactor, max(0.14, roughnessFactor * 0.34), surfWetR);
+  }
+`;
+
+// Multi-Scale Photoreal Weathering + Cornice AO + Rooftop Ballast + Patina + 3-Tier City Architectural Night Lighting!
+const GLSL_WEATHER_AND_NIGHT_OPAQUE = /* glsl */ `
+  {
+    vec3 wp = vPjWorldPos;
+    vec3 wn = normalize(vPjWorldNrm);
+    float wallMask = clamp(1.0 - abs(wn.y), 0.0, 1.0);
+    float topMask = smoothstep(0.68, 0.90, wn.y);
+    // Distance anti-aliasing: smoothly fade sub-pixel masonry courses, ledges & rain streaks to eliminate moire/jaggies!
+    float camDist = length(cameraPosition - wp);
+    float aaNear = 1.0 - smoothstep(140.0, 480.0, camDist);
+
+    // 1. Per-ashlar-block mineral variance (2.4m x 1.2m courses) + micro-mortar contrast
+    float horizCoord = abs(wn.x) > 0.5 ? wp.z : wp.x;
+    vec2 blkId = floor(vec2(horizCoord / 2.4, wp.y / 1.2));
+    float blkH = pjHash21(blkId);
+    float blkVar = 1.0 + (blkH - 0.5) * 0.09 * uPjWeatherStr * wallMask * aaNear;
+
+    // 2. Story-ledge & cornice under-drip AO (every 3.7m floor band casts realistic ambient shadow!)
+    float storyF = fract(wp.y / 3.7);
+    float underLedgeAO = 1.0 - (1.0 - smoothstep(0.0, 0.24, 1.0 - storyF)) * 0.16 * uPjWeatherStr * wallMask * aaNear;
+
+    // 3. Vertical rain-runoff streaks + coal-soot macro mottling + street-canyon splash grime (0..14m)
+    float col1 = floor((wp.x + wp.z) * 2.15);
+    float h1 = fract(sin(col1 * 12.9898) * 43758.5453);
+    float h2 = fract(h1 * 7.13 + 0.37);
+    float run1 = fract(wp.y / (4.2 + h2 * 5.8) + h1);
+    float streak1 = smoothstep(0.64, 0.96, h1) * pow(run1, 1.85) * wallMask * aaNear;
+    float baseGrime = (1.0 - smoothstep(0.0, 14.0, wp.y)) * 0.24 * wallMask;
+    float mossSplash = (1.0 - smoothstep(0.0, 4.5, wp.y)) * 0.09 * uPjWeatherStr * wallMask;
+    vec3 q = wp * 0.032;
+    float macro1 = (sin(q.x * 1.7 + sin(q.z * 1.3)) * sin(q.z * 1.9 + q.y * 0.48)) * 0.5 + 0.5;
+    float macro2 = (sin(wp.x * 0.11 - wp.z * 0.09) * sin(wp.y * 0.15 + wp.x * 0.06)) * 0.5 + 0.5;
+
+    float ws = uPjWeatherStr;
+    float dark = 1.0 - (streak1 * 0.18 + baseGrime + macro1 * 0.12) * ws;
+    float warmShift = (macro2 - 0.5) * 0.075 * ws;
+    diffuseColor.rgb *= blkVar * underLedgeAO * clamp(dark, 0.54, 1.08);
+    diffuseColor.rgb *= vec3(1.0 + warmShift - mossSplash * 0.4, 1.0 + warmShift * 0.3 + mossSplash * 0.15, 1.0 - warmShift * 0.65 - mossSplash * 0.5);
+    float surfWetC = mix(uPjWet * (0.48 + 0.34 * streak1 + 0.18 * (1.0 - smoothstep(0.0, 12.0, wp.y))), uPjWet, topMask);
+    diffuseColor.rgb *= 1.0 - surfWetC * 0.28 * (1.0 - metalnessFactor);
+
+    // 4. Aged Verdigris Copper Patina (uPjRole == 1): sage-teal mottled with dark oxidized bronze drainage streaks!
+    if (uPjRole > 0.5 && uPjRole < 1.5) {
+      float patStreak = smoothstep(0.32, 0.78, macro1 * 0.65 + streak1 * 0.7);
+      vec3 verdigrisBright = vec3(0.34, 0.58, 0.50);
+      vec3 oxidizedBronze  = vec3(0.19, 0.16, 0.12);
+      diffuseColor.rgb = mix(diffuseColor.rgb * 0.85 + verdigrisBright * 0.22, oxidizedBronze, patStreak * 0.48);
+    }
+
+    // 5. Realistic Flat Rooftop & Setback Gravel-Ballast Membrane (eliminates bright cardboard roofs!)
+    if (uPjKeepTop < 0.5 && topMask > 0.01) {
+      float grav = pjHash21(floor(wp.xz * 2.2));
+      vec3 ballast = mix(vec3(0.18, 0.19, 0.20), vec3(0.28, 0.27, 0.25), grav * 0.65 + macro2 * 0.35);
+      diffuseColor.rgb = mix(diffuseColor.rgb, ballast, topMask * 0.78);
+    }
+
+    // 6. GORGEOUS CITY NIGHT ARCHITECTURAL LIGHTING (Zero extra lights, per-building identity via bHash!)
+    float nK = smoothstep(0.12, 0.92, uPjNightK);
+    if (nK > 0.001) {
+      vec2 bCell = floor(wp.xz / 44.0);
+      float bHash = pjHash21(bCell);
+      float bHash2 = pjHash21(bCell + vec2(17.3, 41.9));
+
+      if (uPjRole < 1.5) {
+        // HERITAGE MASONRY, 1920s-40s ART DECO, NEO-GOTHIC & CATHOLIC CATHEDRALS:
+        // Selective warm 2750K tungsten architectural facade uplighting grazing upward from setbacks & ledges!
+        float hasUplight = smoothstep(0.34, 0.42, bHash); // ~62% of heritage towers & cathedrals have facade uplights
+        float tierCycle = fract(wp.y / 16.0);
+        // Grazing upward spotlight cone every 8.5m along the stone facade, brightest at bottom of each setback tier!
+        float coneRaw = max(0.0, cos(horizCoord * 0.74 + bHash * 6.283));
+        float cone2 = coneRaw * coneRaw;
+        float coneX = cone2 * cone2;
+        float verticalBeam = (1.0 - smoothstep(0.0, 0.88, tierCycle)) * smoothstep(0.0, 0.06, tierCycle);
+        float crownWash = smoothstep(32.0, 88.0, wp.y) * (0.45 + 0.55 * coneX);
+        float streetPortalGlow = (1.0 - smoothstep(1.5, 16.0, wp.y)) * smoothstep(0.2, 2.5, wp.y) * coneX * 0.65;
+        float upIntensity = hasUplight * wallMask * (verticalBeam * coneX * 0.72 + crownWash * 0.68 + streetPortalGlow);
+        vec3 tungstenWarm = mix(vec3(1.00, 0.74, 0.40), vec3(1.00, 0.84, 0.58), bHash2);
+        totalEmissiveRadiance += diffuseColor.rgb * tungstenWarm * upIntensity * 1.15 * nK;
+      } else if (uPjRole > 1.5 && uPjRole < 2.5) {
+        // MODERN GLASS & STEEL ARCHITECTURAL METALS (3-Tier City Lighting Distribution!):
+        //   ~28% Signature Accent Modern Towers (bHash > 0.72): refined architectural LED crown & fin lines!
+        //   ~42% Conservative Corporate Towers (0.30..0.72): crisp warm-white crown parapet wash!
+        //   ~30% Quiet / Dark-Sky Towers (< 0.30): restrained ambient reflections only!
+        float highCrown = smoothstep(42.0, 125.0, wp.y);
+        float parapetLine = smoothstep(0.90, 0.985, fract(wp.y / 14.8)) * wallMask;
+        float vertFinLine = smoothstep(0.92, 0.99, abs(sin(horizCoord * 0.24 + bHash * 3.14))) * highCrown * wallMask;
+        if (bHash > 0.72) {
+          // Signature modern architectural LED accent palette (tasteful champagne, ice-cyan, emerald jade, sapphire, amber gold)
+          vec3 accCol = bHash2 < 0.26 ? vec3(0.98, 0.90, 0.72)
+                      : bHash2 < 0.52 ? vec3(0.42, 0.82, 1.00)
+                      : bHash2 < 0.72 ? vec3(0.26, 0.88, 0.68)
+                      : bHash2 < 0.88 ? vec3(0.44, 0.64, 1.00)
+                      : vec3(1.00, 0.72, 0.32);
+          float accentMask = clamp(parapetLine * (0.45 + 0.55 * highCrown) + vertFinLine * 0.65, 0.0, 1.0);
+          totalEmissiveRadiance += accCol * accentMask * 1.45 * nK;
+        } else if (bHash > 0.30) {
+          // Conservative corporate warm-white parapet & mechanical crown wash
+          float consMask = parapetLine * highCrown * 0.70;
+          totalEmissiveRadiance += vec3(0.96, 0.88, 0.74) * consMask * 0.75 * nK;
+        }
+      } else if (uPjRole > 5.5) {
+        // Beacons / shop interiors scale gracefully from subtle daytime to warm nighttime glow
+        totalEmissiveRadiance *= mix(0.25, 1.35, nK);
+      }
+    }
+  }
+`;
+
+// Photoreal Glass (3D Room Parallax + Per-Pane Oil-Canning Waviness + 3-Tier City Night Windows & Lobbies!)
+const GLSL_GLASS_FRAG = /* glsl */ `
+  {
+    vec3 wp = vPjWorldPos;
+    vec3 wn = normalize(vPjWorldNrm);
+    vec3 viewDirW = normalize(cameraPosition - wp);
+    float wallMask = clamp(1.0 - abs(wn.y), 0.0, 1.0);
+
+    // 1. World-space architectural glazing bays (2.3 m x 3.7 m) + per-building personality hash
+    float floorH = 3.7;
+    float bayW = 2.3;
+    vec2 cellXZ = floor(wp.xz / bayW);
+    float cellY = floor(wp.y / floorH);
+    vec3 cell = vec3(cellXZ.x, cellY, cellXZ.y);
+    float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    float h2 = fract(h * 7.31 + 0.19);
+    float h3 = fract(h * 17.13 + 0.41);
+
+    vec2 bCell = floor(wp.xz / 44.0);
+    float bHash = pjHash21(bCell);
+    float bHash2 = pjHash21(bCell + vec2(17.3, 41.9));
+    // Floor-band occupancy clustering (realistic office floors lit in clusters, dark empty floors!)
+    float floorCluster = pjHash21(vec2(bHash * 19.3 + cellY * 0.37, floor(cellY * 0.5)));
+
+    // 2. 3D Interior Room Parallax (ceiling light strips, floor shadows, recessed walls, venetian blinds)
+    float localY = fract(wp.y / floorH);
+    float parY = clamp(localY + viewDirW.y * 0.30, 0.0, 1.0);
+    float isCeil = smoothstep(0.75, 0.90, parY);
+    float isFlr = 1.0 - smoothstep(0.05, 0.18, parY);
+    float blindCut = 0.38 + h3 * 0.44;
+    float hasBlind = smoothstep(0.62, 0.70, h2) * smoothstep(blindCut, blindCut + 0.06, localY);
+    float slabBand = smoothstep(0.0, 0.08, localY) * (1.0 - smoothstep(0.91, 1.0, localY));
+
+    vec3 darkOffice = mix(vec3(0.08, 0.11, 0.16), vec3(0.19, 0.16, 0.13), pow(h, 2.0));
+    vec3 roomCol = mix(darkOffice, darkOffice * 0.50, isFlr) + vec3(0.16, 0.19, 0.23) * isCeil * 0.42;
+    roomCol = mix(roomCol, vec3(0.54, 0.52, 0.48), hasBlind * 0.48);
+
+    diffuseColor.rgb = mix(diffuseColor.rgb * 0.64, diffuseColor.rgb * 0.78 + roomCol * 0.36, slabBand);
+
+    // 3. Per-pane architectural glass micro-waviness + color-calibrated dielectric Fresnel sky shimmer
+    float ndv = clamp(1.0 - abs(dot(wn, viewDirW)), 0.0, 1.0);
+    float paneVar = (h2 - 0.5) * 0.16;
+    float fres = clamp(0.10 + pow(ndv, 3.8) * 0.72 + paneVar * 0.20, 0.04, 0.92);
+
+    // 4. 3-Tier City Night Window Illumination + Glowing Street-Level Lobbies + Signature Crown Bands!
+    // Active financial towers (~45% lit), conservative corporate (~30%), quiet residential (~18%)
+    float occThreshold = bHash > 0.68 ? 0.52 : bHash > 0.30 ? 0.66 : 0.78;
+    float roomLit = smoothstep(occThreshold, occThreshold + 0.10, mix(h, floorCluster, 0.48));
+    // Ground-floor double-height retail/hotel lobbies glow warmly along avenues!
+    float lobbyGlow = (1.0 - smoothstep(6.0, 13.5, wp.y)) * smoothstep(0.8, 2.5, wp.y) * smoothstep(0.25, 0.65, h2);
+    vec3 officeCol = bHash < 0.30
+      ? vec3(1.00, 0.78, 0.48) // warm cozy residential amber
+      : mix(vec3(1.00, 0.84, 0.58), vec3(0.84, 0.92, 1.00), smoothstep(0.58, 0.92, h3));
+    float nightGain = mix(0.10, 1.38, smoothstep(0.08, 0.95, uPjNightK));
+    totalEmissiveRadiance += officeCol * (roomLit * (0.18 + isCeil * 0.42) + lobbyGlow * 0.68) * slabBand * wallMask * nightGain;
+
+    // Signature Modern Glass Towers (~28%) get subtle refined architectural crown-band & skybridge glow at night!
+    if (bHash > 0.72 && uPjNightK > 0.15) {
+      float crownGlow = smoothstep(65.0, 140.0, wp.y) * smoothstep(0.88, 0.98, fract(wp.y / 14.8)) * wallMask;
+      vec3 accCol = bHash2 < 0.33 ? vec3(0.98, 0.88, 0.68)
+                  : bHash2 < 0.66 ? vec3(0.46, 0.84, 1.00)
+                  : vec3(0.32, 0.88, 0.70);
+      totalEmissiveRadiance += accCol * crownGlow * 0.95 * smoothstep(0.15, 0.90, uPjNightK);
+    }
+
+    vec3 sheenTint = mix(uPjGlassReflTint, uPjGlassReflTint * vec3(1.16, 0.94, 0.74), clamp(uPjNightK * 1.2, 0.0, 0.65));
+    sheenTint = mix(sheenTint, vec3(0.46, 0.50, 0.56), uPjOvercast * 0.68);
+    totalEmissiveRadiance += sheenTint * fres * (0.09 + abs(paneVar) * 0.24) * (1.0 - uPjNightK * 0.62) * (1.0 - uPjOvercast * 0.32) * slabBand;
+  }
+`;
+
+// Authentic Cathedral Antique Leaded Stained Glass (deep dark reflective leaded glass by day -> warm candlelit sanctuary by night!)
+const GLSL_STAINED_GLASS_FRAG = /* glsl */ `
+  {
+    vec3 wp = vPjWorldPos;
+    vec3 wn = normalize(vPjWorldNrm);
+    vec3 viewDirW = normalize(cameraPosition - wp);
+
+    float uCoord = abs(wn.x) > 0.5 ? wp.z : wp.x;
+    float vCoord = wp.y;
+    // Heavy charcoal Gothic iron saddle-bars + vertical lancet mullions + fine leaded diamond quarries
+    float mullX = smoothstep(0.06, 0.14, abs(fract(uCoord / 1.15) - 0.5));
+    float barY  = smoothstep(0.04, 0.09, abs(fract(vCoord / 1.45) - 0.5));
+    vec2 qUV = vec2(uCoord * 2.8 + vCoord * 1.5, uCoord * 2.8 - vCoord * 1.5);
+    vec2 qCell = floor(qUV);
+    vec2 qF = fract(qUV);
+    float qLead = smoothstep(0.08, 0.16, qF.x) * (1.0 - smoothstep(0.84, 0.92, qF.x))
+                * smoothstep(0.08, 0.16, qF.y) * (1.0 - smoothstep(0.84, 0.92, qF.y));
+    float glassMask = mullX * barY * qLead;
+
+    // Warm sanctuary palette: amber gold + oxblood crimson + deep midnight sapphire + antique emerald
+    vec2 medCell = floor(vec2(uCoord * 0.9, vCoord * 0.7));
+    float h = pjHash21(medCell);
+    float h2 = pjHash21(qCell + vec2(7.3, 19.1));
+    vec3 cAmber  = vec3(0.68, 0.42, 0.10);
+    vec3 cRuby   = vec3(0.46, 0.09, 0.08);
+    vec3 cCobalt = vec3(0.09, 0.16, 0.34);
+    vec3 cEmer   = vec3(0.08, 0.24, 0.14);
+    vec3 jewel = h < 0.42 ? cAmber : (h < 0.70 ? cRuby : (h < 0.88 ? cCobalt : cEmer));
+    jewel *= (0.62 + 0.52 * h2);
+
+    float ndv = clamp(1.0 - abs(dot(wn, viewDirW)), 0.0, 1.0);
+    float fres = pow(ndv, 3.0) * 0.26;
+    vec3 leadCol = vec3(0.045, 0.045, 0.05);
+    // Exterior daylight = dark leaded smoked cathedral glass; Golden Hour/Night = warm candlelit stained-glass glow!
+    diffuseColor.rgb = mix(leadCol, jewel * 0.34, glassMask);
+    float sanctuaryGlow = mix(0.03, 1.25, smoothstep(0.18, 0.92, uPjNightK));
+    // Blend warm candlelit gold over all quarries at night so cathedrals glow warm & sacred, NEVER neon electric blue!
+    vec3 litJewel = mix(jewel, vec3(0.95, 0.62, 0.22), 0.38);
+    totalEmissiveRadiance += litJewel * glassMask * sanctuaryGlow + vec3(0.16, 0.20, 0.25) * fres * glassMask * (1.0 - uPjNightK * 0.65);
+  }
+`;
+
+export interface PhotorealWebGLMaterialSet {
+  getMaterial(matId: string, pm?: PartMaterial): THREE.MeshStandardMaterial;
+  setNight(nightK: number): void;
+  setAtmosphere?(nightK: number, wet: number, overcast: number): void;
+  setXrayFade(xrayOn: boolean): void;
+  dispose(): void;
+}
+
+function roleToNum(role: ArchLightRole): number {
+  switch (role) {
+    case 'heritage': return 0;
+    case 'patina': return 1;
+    case 'modern_metal': return 2;
+    case 'glass': return 3;
+    case 'stained': return 4;
+    case 'roof_organic': return 5;
+    case 'beacon': return 6;
+  }
+}
+
+/**
+ * Create a cached, shared-material WebGL photoreal architectural material library using Apex's real
+ * 2K `_base`, `_nrm`, `_rgh` texture sets + world-space triplanar sampling, weathering & city night lighting.
+ */
+export function createPhotorealWebGLArchMaterials(opts: {
+  texBase?: string;
+  nightK?: number;
+  envScale?: number;
+  maxTexSize?: number;
+  anisotropy?: number;
+} = {}): PhotorealWebGLMaterialSet {
+  const texBase = opts.texBase ?? '/games/apex/tex/bld/';
+  const envScale = opts.envScale ?? 1.0;
+  const maxTexSize = opts.maxTexSize ?? 2048;
+  const anisotropy = opts.anisotropy ?? 4;
+  const nightUniform = { value: opts.nightK ?? 0.0 };
+  const wetUniform = { value: 0.0 };
+  const overcastUniform = { value: 0.0 };
+  const cache = new Map<string, THREE.MeshStandardMaterial>();
+  let xrayActive = false;
+
+  const getMaterial = (matId: string, pm?: PartMaterial): THREE.MeshStandardMaterial => {
+    let mat = cache.get(matId);
+    if (mat) return mat;
+
+    const spec = getPhotorealTexSpec(matId);
+    const tr = getTriplet(spec.file, texBase, maxTexSize, anisotropy);
+
+    mat = new THREE.MeshStandardMaterial({
+      name: `photoreal-${matId}`,
+      color: spec.tint,
+      map: tr.base,
+      normalMap: tr.nrm,
+      normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
+      roughnessMap: tr.rgh,
+      roughness: spec.roughness,
+      metalness: spec.metalness,
+      envMapIntensity: spec.envIntensity * envScale,
+      emissive: spec.emissive ?? pm?.emissive ?? 0x000000,
+      emissiveIntensity: spec.emissiveIntensity ?? pm?.emissiveIntensity ?? 0,
+      transparent: xrayActive,
+      opacity: xrayActive ? 0.52 : 1.0,
+    });
+
+    const isGlass = Boolean(spec.isGlass);
+    const isStained = Boolean(spec.isStainedGlass);
+    const isOpaqueArch = !isGlass && !isStained;
+    const weatherStr = spec.weatherStrength;
+    const roleNum = roleToNum(spec.role);
+    const keepTop = spec.keepTopColor ? 1.0 : 0.0;
+    const tileVec = new THREE.Vector2(spec.tileM[0], spec.tileM[1]);
+    const reflTintColor = new THREE.Color(spec.glassReflectTint ?? spec.tint);
+
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPjWeatherStr = { value: weatherStr };
+      shader.uniforms.uPjNightK = nightUniform;
+      shader.uniforms.uPjWet = wetUniform;
+      shader.uniforms.uPjOvercast = overcastUniform;
+      shader.uniforms.uPjRole = { value: roleNum };
+      shader.uniforms.uPjKeepTop = { value: keepTop };
+      shader.uniforms.uPjTileM = { value: tileVec };
+      shader.uniforms.uPjGlassReflTint = { value: reflTintColor };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vPjWorldPos;
+varying vec3 vPjWorldNrm;`,
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+vec4 pjWp = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  pjWp = instanceMatrix * pjWp;
+#endif
+pjWp = modelMatrix * pjWp;
+vPjWorldPos = pjWp.xyz;
+vPjWorldNrm = normalize(mat3(modelMatrix) * objectNormal);`,
+        );
+
+      const fragHook = isStained ? GLSL_STAINED_GLASS_FRAG : isGlass ? GLSL_GLASS_FRAG : GLSL_WEATHER_AND_NIGHT_OPAQUE;
+      let fs = shader.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_ARCH_COMMON}`);
+      if (isOpaqueArch) {
+        fs = fs
+          .replace('#include <map_fragment>', GLSL_TRIPLANAR_MAP_FRAG)
+          .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness;\n' + GLSL_TRIPLANAR_ROUGH_FRAG)
+          // Both the derivative tangent frame and normal sample need the projected UV.
+          .replace('#include <normal_fragment_begin>', '#define vNormalMapUv uvDom\n#include <normal_fragment_begin>')
+          .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#undef vNormalMapUv');
+      }
+      fs = fs.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${fragHook}`);
+      shader.fragmentShader = fs;
+    };
+    mat.customProgramCacheKey = () => `pj-arch-v4-${isStained ? 'stained' : isGlass ? 'glass' : 'opaque'}`;
+
+    cache.set(matId, mat);
+    return mat;
+  };
+
+  return {
+    getMaterial,
+    setNight(nightK: number) {
+      nightUniform.value = Math.max(0, Math.min(1, nightK));
+    },
+    setAtmosphere(nightK: number, wet: number, overcast: number) {
+      nightUniform.value = Math.max(0, Math.min(1, nightK));
+      wetUniform.value = Math.max(0, Math.min(1, wet));
+      overcastUniform.value = Math.max(0, Math.min(1, overcast));
+    },
+    setXrayFade(xrayOn: boolean) {
+      xrayActive = xrayOn;
+      for (const m of cache.values()) {
+        m.transparent = xrayOn;
+        m.opacity = xrayOn ? 0.52 : 1.0;
+        m.needsUpdate = true;
+      }
+    },
+    dispose() {
+      for (const m of cache.values()) m.dispose();
+      cache.clear();
+    },
+  };
+}
+
+// ── WebGPU TSL Photoreal v4 Architectural Material Maker (Live Desktop/Mobile WebGPU Apex!) ──
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any;
+
+export interface PhotorealAtmosphereState {
+  wet?: number;
+  overcast?: number;
+  sunDir?: THREE.Vector3;
+  sunCol?: THREE.Color;
+}
+
+const WEBGPU_GLASS_SKY = uniform(0.75);
+const WEBGPU_GLASS_NIGHT = uniform(0.0);
+const WEBGPU_GLASS_SUN = uniform(new THREE.Vector3(-0.62, 0.52, 0.58).normalize());
+const WEBGPU_GLASS_SUN_COL = uniform(new THREE.Color(1.0, 0.95, 0.86));
+const WEBGPU_ARCH_WET = uniform(0.0);
+const WEBGPU_ARCH_OVERCAST = uniform(0.0);
+
+export function updatePhotorealWebGPUAtmosphere(nightK: number, sun?: THREE.DirectionalLight, atm?: PhotorealAtmosphereState): void {
+  const nk = Math.max(0, Math.min(1, nightK));
+  const ov = Math.max(0, Math.min(1, atm?.overcast ?? 0));
+  const wt = Math.max(0, Math.min(1, atm?.wet ?? 0));
+  WEBGPU_GLASS_NIGHT.value = nk;
+  WEBGPU_ARCH_OVERCAST.value = ov;
+  WEBGPU_ARCH_WET.value = wt;
+  WEBGPU_GLASS_SKY.value = Math.max(0.14, 0.82 * (1 - nk * 0.78) * (1 - ov * 0.28));
+  if (atm?.sunDir) {
+    WEBGPU_GLASS_SUN.value.copy(atm.sunDir).normalize();
+  } else if (sun) {
+    WEBGPU_GLASS_SUN.value.copy(sun.position).normalize();
+  }
+  if (atm?.sunCol) {
+    WEBGPU_GLASS_SUN_COL.value.copy(atm.sunCol);
+  } else if (sun) {
+    WEBGPU_GLASS_SUN_COL.value.copy(sun.color);
+  }
+}
+
+export function createPhotorealWebGPUArchMaterial(
+  matId: string,
+  pm?: PartMaterial,
+  opts: { texBase?: string; envScale?: number; maxTexSize?: number; anisotropy?: number; disableCrownLed?: boolean } = {},
+): THREE_GPU.MeshStandardNodeMaterial {
+  const texBase = opts.texBase ?? '/games/apex/tex/bld/';
+  const envScale = opts.envScale ?? 1.0;
+  const maxTexSize = opts.maxTexSize ?? 2048;
+  const anisotropy = opts.anisotropy ?? 4;
+  const spec = getPhotorealTexSpec(matId);
+  const tr = getTriplet(spec.file, texBase, maxTexSize, anisotropy);
+
+  const mat = new THREE_GPU.MeshStandardNodeMaterial();
+  mat.name = `photoreal-gpu-${matId}`;
+  mat.envMapIntensity = spec.envIntensity * envScale;
+  // Bind real per-material textures & scalar properties onto the material object and read them via
+  // `materialReference(...)` (exact Three.js pattern for displacementMap/matcap/gradientMap!).
+  // Result: ALL ~45 materials keep 100% unique textures, tints, roughness, metalness, patina & tile
+  // scales while compiling into ONLY 3 shared WebGPU WGSL pipelines (opaque / glass / stained)!
+  mat.map = tr.base;
+  mat.normalMap = tr.nrm;
+  mat.roughnessMap = tr.rgh;
+  mat.color.setHex(spec.tint);
+  mat.normalScale.set(spec.normalScale, spec.normalScale);
+  // Keep built-in scalar keys uniform across the shared pipeline; actual physical values live in pjPhys!
+  mat.roughness = 0.5;
+  mat.metalness = 0.0;
+  const baseEmHex = spec.emissive ?? pm?.emissive ?? 0x000000;
+  const baseEmInt = baseEmHex ? (spec.emissiveIntensity ?? pm?.emissiveIntensity ?? 0.5) : 0.0;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mAny = mat as any;
+  mAny.pjInvTile = new THREE.Vector2(1 / spec.tileM[0], 1 / spec.tileM[1]);
+  mAny.pjPhys = new THREE.Vector4(spec.roughness, spec.metalness, spec.weatherStrength, spec.role === 'patina' ? 1.0 : 0.0);
+  mAny.pjFlags = new THREE.Vector4(
+    spec.keepTopColor ? 0.0 : 1.0,
+    spec.role === 'heritage' || spec.role === 'patina' ? 1.0 : 0.0,
+    !opts.disableCrownLed && spec.role === 'modern_metal' ? 1.0 : 0.0,
+    0.0,
+  );
+  mAny.pjBaseEm = new THREE.Color(baseEmHex).multiplyScalar(baseEmInt);
+  mAny.pjReflTint = new THREE.Color(spec.glassReflectTint ?? spec.tint);
+
+  // Bind `mat` explicitly so Three.js WebGPU ShadowMaterial passes (which copy `colorNode.a` onto `overrideMaterial`)
+  // NEVER resolve `pjInvTile`/`pjBaseEm`/`color`/`normalScale` against `ShadowMaterial` (where they are undefined!).
+  const uInvTile: N = materialReference('pjInvTile', 'vec2', mat);
+  const uTint: N = materialReference('color', 'color', mat);
+  const uNormalScale: N = materialReference('normalScale', 'vec2', mat);
+  const uPhys: N = materialReference('pjPhys', 'vec4', mat); // x=rough, y=metal, z=weatherStr, w=isPatina
+  const uFlags: N = materialReference('pjFlags', 'vec4', mat); // x=addBallast, y=isHeritage, z=isModernMetal
+  const uRough: N = uPhys.x;
+  const uMetal: N = uPhys.y;
+  const uWs: N = uPhys.z;
+  const uIsPatina: N = uPhys.w;
+  const uAddBallast: N = uFlags.x;
+  const uIsHeritage: N = uFlags.y;
+  const uIsModernMetal: N = uFlags.z;
+  const uBaseEmCol: N = materialReference('pjBaseEm', 'color', mat);
+  const uReflTint: N = materialReference('pjReflTint', 'color', mat);
+
+  const p: N = positionWorld;
+  const Nrm: N = normalWorld.normalize();
+  const wallMask: N = float(1.0).sub(Nrm.y.abs()).clamp(0, 1);
+  const topMask: N = smoothstep(float(0.68), float(0.90), Nrm.y);
+  const bCell: N = floor(p.xz.div(44.0));
+  const bHash: N = fract(sin(dot(bCell, vec2(127.1, 311.7))).mul(43758.5453));
+  const bHash2: N = fract(sin(dot(bCell.add(vec2(17.3, 41.9)), vec2(127.1, 311.7))).mul(43758.5453));
+  const nightSmooth: N = smoothstep(float(0.12), float(0.92), WEBGPU_GLASS_NIGHT);
+  const horizC: N = Nrm.x.abs().greaterThan(float(0.5)).select(p.z, p.x);
+
+  const uvX: N = vec2(p.z, p.y).mul(uInvTile);
+  const uvY: N = vec2(p.x, p.z).mul(uInvTile);
+  const uvZ: N = vec2(p.x, p.y).mul(uInvTile);
+  const isXDom: N = abs(Nrm.x).greaterThan(abs(Nrm.z));
+  const isYDom: N = abs(Nrm.y).greaterThan(float(0.62));
+  const dominantWallUv: N = isXDom.select(uvX, uvZ);
+  const dominantAnyUv: N = isYDom.select(uvY, dominantWallUv);
+  // Exact analytical world-space tangent basis matching the dominant world-projected UV (fixes broken UV-derivative normalMap()!)
+  const wallT: N = isXDom.select(vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0));
+  const wallB: N = vec3(0.0, 1.0, 0.0);
+  const anyT: N = isYDom.select(vec3(1.0, 0.0, 0.0), wallT);
+  const anyB: N = isYDom.select(vec3(0.0, 0.0, 1.0), wallB);
+
+  if (spec.isStainedGlass) {
+    // WebGPU TSL Antique Leaded Cathedral Stained Glass (0 extra texture fetches; dark antique leaded glass by day -> candlelit sanctuary glow by night!)
+    const mullX: N = smoothstep(float(0.06), float(0.14), fract(horizC.div(1.15)).sub(0.5).abs());
+    const barY: N = smoothstep(float(0.04), float(0.09), fract(p.y.div(1.45)).sub(0.5).abs());
+    const qF: N = fract(vec2(horizC.mul(2.8).add(p.y.mul(1.5)), horizC.mul(2.8).sub(p.y.mul(1.5))));
+    const qLead: N = smoothstep(float(0.08), float(0.16), qF.x)
+      .mul(float(1).sub(smoothstep(float(0.84), float(0.92), qF.x)))
+      .mul(smoothstep(float(0.08), float(0.16), qF.y))
+      .mul(float(1).sub(smoothstep(float(0.84), float(0.92), qF.y)));
+    const glassMask: N = mullX.mul(barY).mul(qLead);
+    const medCell: N = floor(vec2(horizC.mul(0.9), p.y.mul(0.7)));
+    const h: N = fract(sin(dot(medCell, vec2(127.1, 311.7))).mul(43758.5453));
+    const c1: N = mix(color(0xad6b1a), color(0x751714), smoothstep(float(0.38), float(0.52), h));
+    const jewel: N = mix(c1, color(0x182957), smoothstep(float(0.68), float(0.84), h));
+    mat.colorNode = mix(color(0x0c0c0e), jewel.mul(0.34), glassMask);
+    const litJewel: N = mix(jewel, color(0xf29e38), float(0.38));
+    mat.emissiveNode = litJewel.mul(glassMask).mul(mix(float(0.03), float(1.25), smoothstep(float(0.18), float(0.92), WEBGPU_GLASS_NIGHT)));
+    mat.roughnessNode = float(0.15);
+    mat.metalnessNode = float(0.14);
+    mat.customProgramCacheKey = () => 'pj-arch-tsl-v6-stained';
+  } else if (spec.isGlass) {
+    // Single-tap world-space wall UV + analytical world-space TBN for glass curtain walls
+    const baseTex: N = texture(tr.base, dominantWallUv);
+    const rghTex: N = texture(tr.rgh, dominantWallUv);
+    const nrmTex: N = texture(tr.nrm, dominantWallUv);
+    const tnG: N = nrmTex.rgb.mul(2.0).sub(1.0);
+    const nWG: N = normalize(wallT.mul(tnG.x.mul(uNormalScale.x)).add(wallB.mul(tnG.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.12), tnG.z))));
+    mat.normalNode = nWG.transformDirection(cameraViewMatrix);
+
+    const V: N = p.sub(cameraPosition).normalize();
+    const floorH = float(3.7);
+    const bayW = float(2.3);
+    const cellXZ: N = floor(p.xz.div(bayW));
+    const cellY: N = floor(p.y.div(floorH));
+    const cell: N = vec3(cellXZ.x, cellY, cellXZ.y);
+    const h: N = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
+    const h2: N = fract(h.mul(7.31).add(0.19));
+    const h3: N = fract(h.mul(17.13).add(0.41));
+
+    const localY: N = fract(p.y.div(floorH));
+    const parY: N = localY.sub(V.y.mul(0.30)).clamp(0, 1);
+    const isCeil: N = smoothstep(float(0.75), float(0.90), parY);
+    const isFlr: N = float(1).sub(smoothstep(float(0.05), float(0.18), parY));
+    const blindCut: N = float(0.38).add(h3.mul(0.44));
+    const hasBlind: N = smoothstep(float(0.62), float(0.70), h2).mul(smoothstep(blindCut, blindCut.add(0.06), localY));
+    const slabBand: N = smoothstep(float(0.0), float(0.08), localY).mul(float(1).sub(smoothstep(float(0.91), float(1.0), localY)));
+
+    const darkRoom: N = mix(color(0x141d26), color(0x2c2721), pow(h, float(2.0)));
+    const roomDepth: N = mix(darkRoom, darkRoom.mul(0.50), isFlr).add(color(0x2b3139).mul(isCeil.mul(0.36)));
+    const withBlinds: N = mix(roomDepth, color(0x8a857c), hasBlind.mul(0.50));
+    const rawGlassBase: N = baseTex.rgb.mul(uTint);
+    const glassLuma: N = dot(rawGlassBase, vec3(0.299, 0.587, 0.114));
+    const glassBase: N = mix(rawGlassBase, vec3(glassLuma, glassLuma, glassLuma).mul(0.82), WEBGPU_ARCH_OVERCAST.mul(0.70));
+    mat.colorNode = mix(glassBase.mul(0.58), glassBase.mul(0.65).add(withBlinds.mul(0.54)), slabBand);
+
+    const paneTilt: N = vec3(h2.sub(0.5).mul(0.055), h3.sub(0.5).mul(0.04), h.sub(0.5).mul(0.055));
+    const paneNrm: N = Nrm.add(paneTilt).normalize();
+    const Rv: N = V.sub(paneNrm.mul(V.dot(paneNrm).mul(2)));
+    const ndv: N = float(1).sub(V.dot(paneNrm).abs()).clamp(0, 1);
+    const fres: N = float(0.16).add(pow(ndv, float(3.8)).mul(0.76));
+
+    const sunElevG: N = clamp(WEBGPU_GLASS_SUN.y.mul(1.7), 0.0, 1.0);
+    const goldAmtG: N = smoothstep(float(0.02), float(0.14), WEBGPU_GLASS_SUN.y).mul(float(1.0).sub(smoothstep(float(0.24), float(0.48), WEBGPU_GLASS_SUN.y)));
+    const cloudBand: N = sin(Rv.x.mul(6.5).add(Rv.z.mul(4.2))).mul(sin(Rv.y.mul(11.0).sub(Rv.x.mul(3.1)))).mul(0.5).add(0.5);
+    const horizClear: N = mix(color(0x9fb8d4), color(0xbfd4e8), sunElevG);
+    const horizSky: N = mix(horizClear, color(0xd98f55), goldAmtG.mul(0.72));
+    const zenithClear: N = mix(color(0x284d8a), color(0x1f52a0), sunElevG);
+    const zenithSky: N = mix(zenithClear, color(0x243b6d), goldAmtG.mul(0.58));
+    const skyBase: N = mix(horizSky, zenithSky, smoothstep(float(0.0), float(0.55), Rv.y));
+    const skyClouds: N = mix(skyBase, mix(color(0xf5c898), color(0xf2f6fa), sunElevG), cloudBand.mul(smoothstep(float(0.05), float(0.34), Rv.y)).mul(0.34));
+    const overcastSky: N = mix(color(0x6e7884), color(0x363e49), smoothstep(float(0.0), float(0.62), Rv.y));
+    const skyWx: N = mix(skyClouds, overcastSky, WEBGPU_ARCH_OVERCAST);
+    const canyonRefl: N = mix(color(0x1a1e26), color(0x3a3632), smoothstep(float(-0.4), float(0.0), Rv.y));
+    const refl: N = mix(canyonRefl, skyWx, smoothstep(float(-0.06), float(0.05), Rv.y));
+    const sunVisG: N = float(1.0).sub(WEBGPU_ARCH_OVERCAST).mul(smoothstep(float(-0.02), float(0.08), WEBGPU_GLASS_SUN.y));
+    const sunGlint: N = pow(Rv.dot(WEBGPU_GLASS_SUN).clamp(0, 1), float(48)).mul(1.15).mul(sunVisG);
+
+    // 3-Tier City Night Office/Residential Occupancy + Street-Level Warm Lobbies + Signature Crown Bands
+    const floorClust: N = fract(sin(dot(vec2(bHash.mul(19.3).add(cellY.mul(0.37)), floor(cellY.mul(0.5))), vec2(127.1, 311.7))).mul(43758.5453));
+    const occCut: N = bHash.greaterThan(float(0.68)).select(float(0.52), bHash.greaterThan(float(0.30)).select(float(0.66), float(0.78)));
+    const roomLit: N = smoothstep(occCut, occCut.add(0.10), mix(h, floorClust, float(0.48)));
+    const lobbyGlow: N = float(1).sub(smoothstep(float(6.0), float(13.5), p.y)).mul(smoothstep(float(0.8), float(2.5), p.y)).mul(smoothstep(float(0.25), float(0.65), h2));
+    const officeCol: N = mix(color(0xffd694), color(0xd6ecff), smoothstep(float(0.58), float(0.92), h3));
+    const lightGain: N = mix(float(0.10), float(1.38), nightSmooth);
+    const interiorGlow: N = officeCol.mul(roomLit.mul(float(0.18).add(isCeil.mul(0.42))).add(lobbyGlow.mul(0.68))).mul(slabBand).mul(wallMask).mul(lightGain);
+
+    // Signature modern glass crown accent (~28% of towers)
+    const isSigMod: N = smoothstep(float(0.71), float(0.73), bHash);
+    const crownBand: N = smoothstep(float(65.0), float(140.0), p.y).mul(smoothstep(float(0.88), float(0.98), fract(p.y.div(14.8)))).mul(wallMask);
+    const sigCol: N = mix(color(0xf8e0ad), color(0x6cd6ff), smoothstep(float(0.35), float(0.65), bHash2));
+    const sigGlow: N = sigCol.mul(isSigMod).mul(crownBand).mul(nightSmooth).mul(0.95);
+
+    const reflWeight: N = mix(float(0.88), float(0.60), WEBGPU_ARCH_OVERCAST);
+    mat.emissiveNode = interiorGlow.add(sigGlow).add(refl.mul(mix(uReflTint, color(0xbec6cf), WEBGPU_ARCH_OVERCAST.mul(0.55))).mul(fres).mul(reflWeight).add(WEBGPU_GLASS_SUN_COL.mul(sunGlint)).mul(WEBGPU_GLASS_SKY).mul(slabBand));
+    mat.roughnessNode = mix(rghTex.g.mul(uRough.mul(1.25)).clamp(0.04, 0.30), float(0.04), WEBGPU_ARCH_WET.mul(0.65));
+    mat.metalnessNode = uMetal.mul(0.35);
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v7-glass-${spec.file}`;
+  } else {
+    // Opaque Photoreal Masonry, Stone, Patina & Architectural Metals — keyed per texture triplet so every material samples its real maps!
+    // Dominant-plane world-space metric sampling (zero UV stretch on domes/spires/buttresses, 3× fewer texture taps than 3-axis blend!)
+    const baseTex: N = texture(tr.base, dominantAnyUv);
+    const rghTex: N = texture(tr.rgh, dominantAnyUv);
+    const nrmTex: N = texture(tr.nrm, dominantAnyUv);
+    // Exact analytical world-space tangent-frame normal mapping (every stone course, flute, mortar joint & steel seam catches real sunlight!)
+    const tnO: N = nrmTex.rgb.mul(2.0).sub(1.0);
+    const nWO: N = normalize(anyT.mul(tnO.x.mul(uNormalScale.x)).add(anyB.mul(tnO.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.08), tnO.z))));
+    mat.normalNode = nWO.transformDirection(cameraViewMatrix);
+
+    const blkId: N = floor(vec2(horizC.div(2.4), p.y.div(1.2)));
+    const blkH: N = fract(sin(dot(blkId, vec2(127.1, 311.7))).mul(43758.5453));
+    // Distance anti-aliasing: smoothly fade sub-pixel masonry courses, ledges & streaks on distant skyscrapers (zero moire/shimmer!)
+    const camDist: N = p.sub(cameraPosition).length();
+    const aaNear: N = float(1.0).sub(smoothstep(float(140.0), float(480.0), camDist));
+    const blkVar: N = float(1.0).add(blkH.sub(0.5).mul(0.09).mul(uWs).mul(wallMask).mul(aaNear));
+
+    const storyF: N = fract(p.y.div(3.7));
+    const underLedgeAO: N = float(1.0).sub(float(1.0).sub(smoothstep(float(0.0), float(0.24), float(1.0).sub(storyF))).mul(0.16).mul(uWs).mul(wallMask).mul(aaNear));
+
+    const col1: N = floor(p.x.add(p.z).mul(2.15));
+    const h1: N = fract(sin(col1.mul(12.9898)).mul(43758.5453));
+    const h2: N = fract(h1.mul(7.13).add(0.37));
+    const run1: N = fract(p.y.div(float(4.2).add(h2.mul(5.8))).add(h1));
+    const streak1: N = smoothstep(float(0.64), float(0.96), h1).mul(pow(run1, float(1.85))).mul(wallMask).mul(aaNear);
+    const baseGrime: N = float(1.0).sub(smoothstep(float(0.0), float(14.0), p.y)).mul(0.24).mul(wallMask);
+    const macro1: N = sin(p.x.mul(0.055).add(sin(p.z.mul(0.042)))).mul(sin(p.z.mul(0.06).add(p.y.mul(0.015)))).mul(0.5).add(0.5);
+    const dark: N = float(1.0).sub(streak1.mul(0.18).add(baseGrime).add(macro1.mul(0.12)).mul(uWs)).clamp(0.54, 1.08);
+
+    const rawCol: N = baseTex.rgb.mul(uTint).mul(blkVar).mul(underLedgeAO).mul(dark);
+    const patS: N = smoothstep(float(0.32), float(0.78), macro1.mul(0.65).add(streak1.mul(0.7)));
+    const patCol: N = mix(rawCol.mul(0.85).add(color(0x569480).mul(0.22)), color(0x30281e), patS.mul(0.48));
+    const patBlended: N = mix(rawCol, patCol, uIsPatina);
+
+    const ballast: N = mix(color(0x2e3033), color(0x474540), macro1);
+    const baseCol: N = mix(patBlended, ballast, topMask.mul(0.78).mul(uAddBallast));
+    // Live rain wetness: porous stone/brick/concrete darken naturally and pick up rain-slick sheen streaks along vertical ribs & pooled flat ledges!
+    const wallWet: N = WEBGPU_ARCH_WET.mul(float(0.48).add(streak1.mul(0.34)).add(float(1.0).sub(smoothstep(float(0.0), float(12.0), p.y)).mul(0.18)));
+    const surfWet: N = mix(wallWet, WEBGPU_ARCH_WET, topMask).clamp(0, 1);
+    const colNode: N = baseCol.mul(float(1.0).sub(surfWet.mul(0.28).mul(float(1.0).sub(uMetal))));
+    const dryRough: N = rghTex.g.mul(uRough).add(macro1.sub(0.45).mul(0.16).mul(uWs)).add(baseGrime.mul(0.5)).clamp(0.16, 0.96);
+    mat.colorNode = colNode;
+    mat.roughnessNode = mix(dryRough, max(float(0.14), dryRough.mul(0.34)), surfWet);
+    mat.metalnessNode = uMetal;
+
+    // Unified Branchless Night Architectural Lighting (Heritage 2750K Tungsten Uplights + 3-Tier Modern Metal Accents + Beacons)
+    const hasUp: N = smoothstep(float(0.34), float(0.42), bHash);
+    const tierCyc: N = fract(p.y.div(16.0));
+    const coneRaw: N = sin(horizC.mul(0.74).add(bHash.mul(6.283))).max(0.0);
+    const cone2: N = coneRaw.mul(coneRaw);
+    const coneX: N = cone2.mul(cone2);
+    const vBeam: N = float(1.0).sub(smoothstep(float(0.0), float(0.88), tierCyc)).mul(smoothstep(float(0.0), float(0.06), tierCyc));
+    const crnWash: N = smoothstep(float(32.0), float(88.0), p.y).mul(float(0.45).add(coneX.mul(0.55)));
+    const upAmt: N = hasUp.mul(wallMask).mul(vBeam.mul(coneX).mul(0.72).add(crnWash.mul(0.68)));
+    const tungCol: N = mix(color(0xffbd66), color(0xffd694), bHash2);
+    const heritageEm: N = colNode.mul(tungCol).mul(upAmt).mul(nightSmooth).mul(1.15).mul(uIsHeritage);
+
+    const highC: N = smoothstep(float(42.0), float(125.0), p.y);
+    const paraL: N = smoothstep(float(0.90), float(0.985), fract(p.y.div(14.8))).mul(wallMask);
+    const finL: N = smoothstep(float(0.92), float(0.99), sin(horizC.mul(0.24).add(bHash.mul(3.14))).abs()).mul(highC).mul(wallMask);
+    const isSig: N = smoothstep(float(0.71), float(0.73), bHash);
+    const isCons: N = smoothstep(float(0.29), float(0.31), bHash).mul(float(1.0).sub(isSig));
+    const sigHue: N = mix(color(0xfce6b8), mix(color(0x6bd1ff), color(0x42e0ad), smoothstep(float(0.50), float(0.72), bHash2)), smoothstep(float(0.25), float(0.50), bHash2));
+    const sigEm: N = sigHue.mul(paraL.mul(float(0.45).add(highC.mul(0.55))).add(finL.mul(0.65)).clamp(0, 1)).mul(isSig).mul(1.45);
+    const consEm: N = color(0xf5e0bc).mul(paraL.mul(highC).mul(0.70)).mul(isCons).mul(0.75);
+    const metalEm: N = sigEm.add(consEm).mul(nightSmooth).mul(uIsModernMetal);
+
+    const beaconEm: N = uBaseEmCol.mul(mix(float(0.25), float(1.35), nightSmooth));
+    mat.emissiveNode = heritageEm.add(metalEm).add(beaconEm);
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v7-opaque-${spec.file}`;
+  }
+
+  return mat;
+}

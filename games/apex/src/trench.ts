@@ -19,17 +19,52 @@ export interface TrenchSolid { x: number; z: number; hw: number; hd: number; rot
 export interface Trench { group: THREE.Group; surfaces: THREE.Mesh[]; overpasses: number; piers: number; solids: TrenchSolid[] }
 
 const TEX = '/games/apex/tex/';
-function concrete(color: number): THREE.MeshStandardMaterial {
+function weatheredConcrete(color: number): THREE.MeshStandardMaterial {
   const tl = new THREE.TextureLoader();
-  const t = (f: string, srgb: boolean): THREE.Texture => { const x = loadTexTwin(tl, TEX + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
-  return new THREE.MeshStandardMaterial({ color, map: t('ground_concrete_sidewalk.png', true), normalMap: t('ground_concrete_sidewalk_normal.png', false), roughness: 0.92, side: THREE.DoubleSide });
+  const t = (f: string, srgb: boolean): THREE.Texture => {
+    const x = loadTexTwin(tl, TEX + f);
+    x.wrapS = x.wrapT = THREE.RepeatWrapping;
+    x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    x.anisotropy = 4;
+    return x;
+  };
+  return new THREE.MeshStandardMaterial({
+    color,
+    map: t('bld/tex-shared-16-concrete-weathered_base.jpg', true),
+    normalMap: t('bld/tex-shared-16-concrete-weathered_nrm.jpg', false),
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughnessMap: t('bld/tex-shared-16-concrete-weathered_rgh.jpg', false),
+    roughness: 0.92,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+}
+function weatheredGirderSteel(): THREE.MeshStandardMaterial {
+  const tl = new THREE.TextureLoader();
+  const t = (f: string, srgb: boolean): THREE.Texture => {
+    const x = loadTexTwin(tl, TEX + f);
+    x.wrapS = x.wrapT = THREE.RepeatWrapping;
+    x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    x.anisotropy = 4;
+    return x;
+  };
+  return new THREE.MeshStandardMaterial({
+    color: 0x4c5256,
+    map: t('bld/tex-shared-14-steel-panel_base.jpg', true),
+    normalMap: t('bld/tex-shared-14-steel-panel_nrm.jpg', false),
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: t('bld/tex-shared-14-steel-panel_rgh.jpg', false),
+    roughness: 0.64,
+    metalness: 0.72,
+    side: THREE.DoubleSide,
+  });
 }
 
 export function buildTrench(o: TrenchOpts): Trench {
   const group = new THREE.Group(); group.name = 'freeway-trench';
   const surfaces: THREE.Mesh[] = [];
   const asphalt = o.roadMaterial ?? new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.85 });
-  const wallMat = concrete(0xb8b4ac), barrierMat = concrete(0xd0ccc4);
+  const wallMat = weatheredConcrete(0xb2aea4), barrierMat = weatheredConcrete(0xc8c3b8), girderMat = weatheredGirderSteel();
   const deck = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
   const wall = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
   const barrierLst = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
@@ -116,12 +151,12 @@ export function buildTrench(o: TrenchOpts): Trench {
   const deckMesh = mesh(deck, asphalt, 'trench-bed'); if (deckMesh) surfaces.push(deckMesh);
   const wm = mesh(wall, wallMat, 'trench-walls'); if (wm) wm.castShadow = true;
   mesh(barrierLst, barrierMat, 'trench-medians');
-  mesh(floor, concrete(0x8f8b84), 'trench-floor');
-  const bm = mesh(bank, new THREE.MeshStandardMaterial({ color: 0x5f7d3c, roughness: 1, side: THREE.DoubleSide }), 'trench-embankments'); if (bm) bm.receiveShadow = true;
-  const jm = mesh(jersey, concrete(0xcdc9c0), 'trench-barriers'); if (jm) jm.castShadow = true;
+  mesh(floor, weatheredConcrete(0x88847d), 'trench-floor');
+  const bm = mesh(bank, new THREE.MeshStandardMaterial({ color: 0x56643a, roughness: 1, side: THREE.DoubleSide }), 'trench-embankments'); if (bm) bm.receiveShadow = true;
+  const jm = mesh(jersey, weatheredConcrete(0xc6c1b7), 'trench-barriers'); if (jm) jm.castShadow = true;
 
-  // overpasses: every surface street over the cut, a deck at street level from one side to the other, with fascia and parapets
-  const ov = { pos: [] as number[], uv: [] as number[], idx: [] as number[] }, side = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
+  // overpasses: every surface street over the cut, a deck at street level with weathered steel girder fascia + concrete parapets
+  const ov = { pos: [] as number[], uv: [] as number[], idx: [] as number[] }, side = { pos: [] as number[], uv: [] as number[], idx: [] as number[] }, steelSide = { pos: [] as number[], uv: [] as number[], idx: [] as number[] };
   let overpasses = 0, piers = 0;
   for (const s of o.crossings) {
     const pts: number[][] = [];
@@ -147,11 +182,12 @@ export function buildTrench(o: TrenchOpts): Trench {
         prev.push([pts[k][0] + nx * w, pts[k][1] + nz * w, pts[k][0] - nx * w, pts[k][1] - nz * w, y]);
       }
       for (let k = 0; k < b - a; k++) { const q = base + k * 2; ov.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); }
-      // fascia (1.4 m girders) and parapets (1.0 m) on both edges
+      // weathered steel plate-girder fascia (-1.45..0.0) + concrete safety parapet (0.0..1.05) on both edges
       for (let k = 0; k < prev.length - 1; k++) {
         const A = prev[k], B = prev[k + 1], len = Math.hypot(B[0] - A[0], B[1] - A[1]);
         for (const [ox, oz, bx, bz] of [[A[0], A[1], B[0], B[1]], [A[2], A[3], B[2], B[3]]]) {
-          quad(side, [ox, A[4] - 1.4, oz], [bx, B[4] - 1.4, bz], [ox, A[4] + 1.0, oz], [bx, B[4] + 1.0, bz], 0, len / 4, 0.6);
+          quad(steelSide, [ox, A[4] - 1.45, oz], [bx, B[4] - 1.45, bz], [ox, A[4] + 0.02, oz], [bx, B[4] + 0.02, bz], 0, len / 4, 0.36);
+          quad(side, [ox, A[4] + 0.02, oz], [bx, B[4] + 0.02, bz], [ox, A[4] + 1.05, oz], [bx, B[4] + 1.05, bz], 0, len / 4, 0.28);
         }
       }
       // soffit (the underside you see from the freeway)
@@ -193,6 +229,7 @@ export function buildTrench(o: TrenchOpts): Trench {
   }
   const ovMesh = mesh(ov, asphalt, 'overpass-decks'); if (ovMesh) { surfaces.push(ovMesh); ovMesh.castShadow = true; }
   const sm = mesh(side, wallMat, 'overpass-structure'); if (sm) sm.castShadow = true;
+  const gsm = mesh(steelSide, girderMat, 'overpass-steel-girders'); if (gsm) gsm.castShadow = true;
   return { group, surfaces, overpasses, piers, solids };
 }
 
