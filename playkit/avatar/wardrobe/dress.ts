@@ -105,10 +105,18 @@ export class AvatarDresser {
     for (const i of lip) { const k = Math.round(at(i, 1) / 0.0005); if (!bins.has(k)) bins.set(k, []); bins.get(k)!.push(i); }
     let best = 0, yLine = 0;
     for (const [k, ids] of bins) if (ids.length > best) { best = ids.length; yLine = k * 0.0005; }
+    const baseFront = teeth.reduce((m, i) => Math.max(m, pos.getZ(i)), -Infinity);
     const lipFront = lip.reduce((m, i) => Math.max(m, at(i, 2)), -Infinity);
-    const dy = yLine - 0.0015 - uEdge, dz = lipFront - 0.0125 - front;
-    this.body.userData.teethSeat = { dy, dz, yLine, uEdge, front, lipFront };   // what was measured (debug)
-    if (Math.abs(dy) > 0.012 || Math.abs(dz) > 0.012) return;                  // a mouth this far off is not a lip line: leave it
+    const baseLipFront = lip.reduce((m, i) => Math.max(m, pos.getZ(i)), -Infinity);
+    // Preserve at least the neutral anatomical lip-over-teeth clearance (~14.5 mm+) so teeth can retract with
+    // recessed lips, adjust subtly vertically, and NEVER shoot forward out through closed lips or smiles!
+    const targetClearance = Math.max(0.0145, baseLipFront - baseFront);
+    const rawDy = yLine - 0.0015 - uEdge;
+    const rawDz = lipFront - targetClearance - front;
+    const dy = Math.max(-0.006, Math.min(0.0035, rawDy));
+    const dz = Math.max(-0.010, Math.min(0.0015, rawDz));
+    this.body.userData.teethSeat = { dy, dz, rawDy, rawDz, yLine, uEdge, front, lipFront };   // what was measured (debug)
+    if (Math.abs(rawDy) > 0.015 || Math.abs(rawDz) > 0.018) return;                  // a mouth this far off is not a lip line: leave it
     for (const i of [...teeth, ...tongue]) { d[i * 3 + 1] += dy; d[i * 3 + 2] += dz; }
   }
 
@@ -142,6 +150,8 @@ export class AvatarDresser {
         const m = new THREE.Vector3(); let cnt = 0;
         const lowerRimZs: number[] = [];
         const upperRimZs: number[] = [];
+        const baseLowerRimZs: number[] = [];
+        const baseUpperRimZs: number[] = [];
         let lidLowerY = Infinity, lidUpperY = -Infinity;
         for (let vi = 0; vi < bp.count; vi++) {
           const rx = bp.getX(vi) - c.x, ry = bp.getY(vi) - c.y, rz = bp.getZ(vi) - c.z;
@@ -149,16 +159,18 @@ export class AvatarDresser {
           if (dd < r * 0.95 || dd > r * 1.45 || rz < 0) continue;
           const dx = attr.array[vi * 3], dy = attr.array[vi * 3 + 1], dz = attr.array[vi * 3 + 2];
           m.x += dx; m.y += dy; m.z += dz; cnt++;
-          const fz = bp.getZ(vi) + dz;
+          const bz = bp.getZ(vi);
+          const fz = bz + dz;
           const fy = bp.getY(vi) + dy;
           if (Math.abs(rx) < r * 0.44 && dd < r * 1.32) {
-            if (ry < -r * 0.10 && ry > -r * 1.15) lowerRimZs.push(fz);
-            else if (ry > r * 0.10 && ry < r * 1.15) upperRimZs.push(fz);
+            if (ry < -r * 0.10 && ry > -r * 1.15) { lowerRimZs.push(fz); baseLowerRimZs.push(bz); }
+            else if (ry > r * 0.10 && ry < r * 1.15) { upperRimZs.push(fz); baseUpperRimZs.push(bz); }
           }
           if (fy < lidLowerY) lidLowerY = fy;
           if (fy > lidUpperY) lidUpperY = fy;
         }
         if (cnt) m.divideScalar(cnt);
+        const sockAvgX = m.x, sockAvgY = m.y;
         const side = /Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) || (c.x > 0 && !/Right/.test(e.mesh.name + (e.mesh.parent?.name ?? ''))) ? 'L' : 'R';
         const at = l.eye?.[side];
         const otherAt = l.eye?.[side === 'L' ? 'R' : 'L'];
@@ -172,6 +184,12 @@ export class AvatarDresser {
         const k0 = at ? EYE_FIT : 1;
         const zUserOff = l.eye?.zOffsetM ?? 0;
         if (at) m.z += r * (1 - k0) + zUserOff;
+        // Clamp lateral/vertical eyeball center drift relative to the fitted orbital socket so eyeballs NEVER
+        // escape sideways through the canthus or drop down onto the cheek!
+        if (cnt > 6) {
+          m.x = Math.max(sockAvgX - 0.0042, Math.min(sockAvgX + 0.0042, m.x));
+          m.y = Math.max(sockAvgY - 0.0048, Math.min(sockAvgY + 0.0038, m.y));
+        }
         const pctZ = (arr: number[], q: number) => {
           if (!arr.length) return NaN;
           const s = arr.slice().sort((a, b) => a - b);
@@ -179,12 +197,22 @@ export class AvatarDresser {
         };
         const loApex = pctZ(lowerRimZs, 0.72);
         const upApex = pctZ(upperRimZs, 0.72);
-        const centralApexZ = Number.isFinite(loApex) && Number.isFinite(upApex)
+        const baseLoApex = pctZ(baseLowerRimZs, 0.72);
+        const baseUpApex = pctZ(baseUpperRimZs, 0.72);
+        const fittedApexZ = Number.isFinite(loApex) && Number.isFinite(upApex)
           ? (loApex * 0.55 + upApex * 0.45)
           : (Number.isFinite(loApex) ? loApex : upApex);
-        if (Number.isFinite(centralApexZ)) {
-          const minCenterZ = centralApexZ - r * k0 - 0.0004 + zUserOff;
-          const maxCenterZ = centralApexZ - r * k0 + 0.0018 + zUserOff;
+        const baseApexZ = Number.isFinite(baseLoApex) && Number.isFinite(baseUpApex)
+          ? (baseLoApex * 0.55 + baseUpApex * 0.45)
+          : (Number.isFinite(baseLoApex) ? baseLoApex : baseUpApex);
+        // Preserve the neutral anatomical eyelid-over-cornea overhang (~3.5–4.5 mm on body.glb) instead of
+        // clamping the cornea flush with the outer orbital rim — prevents bulging eyeballs poking past eyelids!
+        if (Number.isFinite(fittedApexZ) && Number.isFinite(baseApexZ)) {
+          const lidDeltaZ = fittedApexZ - baseApexZ;
+          // Scaled 12.6 mm cornea nests cleanly behind the eyelid margin (preserve real orbital overhang; never bulge!)
+          const targetCenterZ = c.z + lidDeltaZ + r * (1 - k0) * 0.45 + zUserOff;
+          const minCenterZ = targetCenterZ - 0.0022;
+          const maxCenterZ = targetCenterZ + 0.0004;
           if (c.z + m.z < minCenterZ) m.z = minCenterZ - c.z;
           else if (c.z + m.z > maxCenterZ) m.z = maxCenterZ - c.z;
         }
@@ -200,7 +228,7 @@ export class AvatarDresser {
         e.mesh.geometry.dispose();
       }
     }
-    // Post-clamp bilateral cornea Z-symmetry enforcement (<= 0.25 mm delta between left and right eyeballs!)
+    // Post-clamp bilateral cornea Z-symmetry (<= 0.25 mm) and Y-symmetry (<= 0.8 mm)
     if (eyePlans.length === 2) {
       const z0 = eyePlans[0].c.z + eyePlans[0].m.z + eyePlans[0].r * eyePlans[0].k0;
       const z1 = eyePlans[1].c.z + eyePlans[1].m.z + eyePlans[1].r * eyePlans[1].k0;
@@ -210,6 +238,15 @@ export class AvatarDresser {
         const halfCap = Math.sign(diff) * 0.000125;
         eyePlans[0].m.z = (midZ + halfCap) - eyePlans[0].c.z - eyePlans[0].r * eyePlans[0].k0;
         eyePlans[1].m.z = (midZ - halfCap) - eyePlans[1].c.z - eyePlans[1].r * eyePlans[1].k0;
+      }
+      const y0 = eyePlans[0].c.y + eyePlans[0].m.y;
+      const y1 = eyePlans[1].c.y + eyePlans[1].m.y;
+      const yDiff = y0 - y1;
+      if (Math.abs(yDiff) > 0.0008) {
+        const midY = (y0 + y1) * 0.5;
+        const halfY = Math.sign(yDiff) * 0.0004;
+        eyePlans[0].m.y = (midY + halfY) - eyePlans[0].c.y;
+        eyePlans[1].m.y = (midY - halfY) - eyePlans[1].c.y;
       }
     }
     const bn = this.body.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
@@ -409,9 +446,136 @@ export class AvatarDresser {
     this.cloth?.update(dt);
   }
 
+  /**
+   * Universal post-morph anatomical eyeball seating:
+   * MakeHuman's base eyeballs are oversized (15.85 mm radius vs. real human 12.0–12.5 mm), so narrow/female/
+   * low-mass/aged or face-sculpted orbital rims can let the lower globe punch straight through the lower eyelid.
+   * After `buildBodyMap(this.body)` has evaluated all active `body_*`, `sculpt_*`, and `likeness` morphs, this
+   * scales oversized globes to an anatomical radius (`<= 0.84`) and measures the actual morphed lower/upper lid
+   * skin around BOTH eyes, retracting both eyeballs symmetrically along `-Z` whenever any lower/outer eyelid
+   * vertex has `< 0.8 mm` clearance behind the skin.
+   */
+  private seatEyesAnatomically(map: BodyMap): void {
+    if (!this.eyes.length) return;
+    const nBody = map.count;
+    const faceSkin: Array<{ x: number; y: number; z: number }> = [];
+    const headYMin = map.head.eyeL.y - 0.05;
+    const headYMax = map.head.eyeL.y + 0.05;
+    const headZMin = map.head.eyeL.z - 0.04;
+    for (let vi = 0; vi < nBody; vi++) {
+      if (map.region[vi] !== REGION.skin) continue;
+      const y = map.pos[vi * 3 + 1], z = map.pos[vi * 3 + 2];
+      if (y < headYMin || y > headYMax || z < headZMin) continue;
+      if (map.normal[vi * 3 + 2] < 0.28) continue;
+      faceSkin.push({ x: map.pos[vi * 3], y, z });
+    }
+    if (faceSkin.length < 24) return;
+
+    type EyeEval = {
+      e: { mesh: THREE.Mesh; idx: number };
+      baseC: THREE.Vector3;
+      baseR: number;
+      curC: THREE.Vector3;
+      curR: number;
+      prevMove: [number, number, number];
+      prevScale: number;
+      targetScale: number;
+      needBackZ: number;
+    };
+    const evals: EyeEval[] = [];
+
+    for (const e of this.eyes) {
+      const ep = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const ea = e.mesh.geometry.morphAttributes.position![e.idx] as THREE.BufferAttribute;
+      const baseC = new THREE.Vector3();
+      for (let k = 0; k < ep.count; k++) baseC.add(new THREE.Vector3().fromBufferAttribute(ep, k));
+      baseC.divideScalar(ep.count);
+      let baseR = 0;
+      for (let k = 0; k < ep.count; k++) baseR = Math.max(baseR, baseC.distanceTo(new THREE.Vector3().fromBufferAttribute(ep, k)));
+
+      const prevMove = (e.mesh.userData.eyeMove as [number, number, number] | undefined) ?? [0, 0, 0];
+      const prevScale = (e.mesh.userData.eyeScale as number | undefined) ?? 1;
+      // Scale MakeHuman's 15.85 mm globe down to a real anatomical ~13.0 mm radius on non-likeness looks too!
+      const targetScale = prevScale < 0.9 ? prevScale : 0.84;
+
+      // Evaluate current morphed eye vertices (all body_* + sculpt_* + current likeness morphs)
+      const mp = e.mesh.geometry.morphAttributes.position ?? [];
+      const inf = e.mesh.morphTargetInfluences ?? [];
+      const curC = new THREE.Vector3();
+      const vTmp = new THREE.Vector3();
+      const pts: Array<{ x: number; y: number; z: number }> = [];
+      for (let k = 0; k < ep.count; k++) {
+        vTmp.fromBufferAttribute(ep, k);
+        for (let m = 0; m < mp.length; m++) {
+          const w = inf[m];
+          if (!w) continue;
+          const a = mp[m] as THREE.BufferAttribute;
+          vTmp.x += a.getX(k) * w;
+          vTmp.y += a.getY(k) * w;
+          vTmp.z += a.getZ(k) * w;
+        }
+        curC.add(vTmp);
+        pts.push({ x: vTmp.x, y: vTmp.y, z: vTmp.z });
+      }
+      curC.divideScalar(ep.count);
+      let curR = 0;
+      for (const pt of pts) curR = Math.max(curR, Math.hypot(pt.x - curC.x, pt.y - curC.y, pt.z - curC.z));
+
+      // Apply the scale reduction ratio to measure exact post-scale globe surface vs actual morphed eyelid skin!
+      const scaleRatio = targetScale / Math.max(0.5, prevScale);
+      const effR = curR * scaleRatio;
+      let maxPoke = 0;
+      // Check ONLY anterior eyelid skin (s.z > curC.z + 0.15*effR) — ignore the inner eye-socket back wall!
+      for (const s of faceSkin) {
+        if (s.z <= curC.z + effR * 0.15) continue;
+        const dx = s.x - curC.x;
+        const dy = s.y - curC.y;
+        const dxy2 = dx * dx + dy * dy;
+        if (dxy2 >= effR * effR * 0.96) continue;
+        // Focus on lower lid & upper lid margins (`|dy| > 0.28 * effR`, i.e., skin that MUST cover the globe!)
+        if (dy > -effR * 0.24 && dy < effR * 0.34) continue;
+        const globeZAtSkin = curC.z + Math.sqrt(Math.max(0, effR * effR - dxy2));
+        // Require at least 0.8 mm of eyelid skin thickness in front of the scaled eyeball
+        const poke = globeZAtSkin - (s.z - 0.0008);
+        if (poke > maxPoke) maxPoke = poke;
+      }
+      evals.push({ e, baseC, baseR, curC, curR, prevMove, prevScale, targetScale, needBackZ: Math.min(0.0045, maxPoke) });
+      void ea;
+    }
+
+    // Apply symmetric worst-case retraction across BOTH eyes so left & right corneas stay 100% level!
+    const symBackZ = evals.reduce((m, x) => Math.max(m, x.needBackZ), 0);
+    for (const ev of evals) {
+      const scaleChanged = Math.abs(ev.targetScale - ev.prevScale) > 1e-4;
+      if (!scaleChanged && symBackZ <= 1e-5) continue;
+      // When shrinking from 1.0 -> 0.84 without a likeness, keep the cornea recessed slightly cleanly inside lids
+      const shrinkCompZ = scaleChanged ? ev.baseR * (1 - ev.targetScale) * 0.38 : 0;
+      const newMx = ev.prevMove[0];
+      const newMy = ev.prevMove[1];
+      const newMz = ev.prevMove[2] + shrinkCompZ - symBackZ;
+      const ea = ev.e.mesh.geometry.morphAttributes.position![ev.e.idx] as THREE.BufferAttribute;
+      const ep = ev.e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const k0 = ev.targetScale;
+      for (let k = 0; k < ep.count; k++) {
+        ea.setXYZ(
+          k,
+          newMx + (k0 - 1) * (ep.getX(k) - ev.baseC.x),
+          newMy + (k0 - 1) * (ep.getY(k) - ev.baseC.y),
+          newMz + (k0 - 1) * (ep.getZ(k) - ev.baseC.z),
+        );
+      }
+      ev.e.mesh.userData.eyeMove = [newMx, newMy, newMz];
+      ev.e.mesh.userData.eyeScale = k0;
+      ea.needsUpdate = true;
+      ev.e.mesh.morphTargetInfluences![ev.e.idx] = 1;
+      ev.e.mesh.geometry.dispose();
+    }
+  }
+
   apply(sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): void {
     this.clear();
     const map = this.map = buildBodyMap(this.body);
+    this.seatEyesAnatomically(map);
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
     const opaqueMasks: Uint8Array[] = [];

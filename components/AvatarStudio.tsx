@@ -182,6 +182,7 @@ const AvatarStudio: React.FC<AvatarStudioProps> = ({ userProfile, onBack, onSave
               context="platform"
               role="player"
               initialTab="capture"
+              plajahStudioAccount={userProfile.role === 'admin' || userProfile.role === 'staff'}
               onSaved={(doc) => {
                 setHolisticDoc(doc);
                 setConfig((prev) => ({

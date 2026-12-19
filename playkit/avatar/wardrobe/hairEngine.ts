@@ -974,7 +974,7 @@ export function generateAaaHairGuides(
       }
 
       // All other short/fade/slickback/undercut/textured/spiky/sidepart/crew/buzz/pixie styles — aligned to EXACT hairlineElAt!
-      const lockCount = topThick < 0.006 ? 110 : (isPixie || isSlickBack || isUndercut) ? 156 : 142;
+      const lockCount = topThick < 0.006 ? 168 : (isPixie || isSlickBack || isUndercut) ? 196 : 210;
       const goldenAngle = Math.PI * (3 - Math.sqrt(5));
       for (let k = 0; k < lockCount; k++) {
         const f = (k + 0.5) / lockCount;
@@ -987,7 +987,7 @@ export function generateAaaHairGuides(
         const heightNorm = smoothstep(eMin, 0.95, el0);
         const undercutScale = isUndercut && el0 < 0.34 ? 0.14 : 1.0;
         const fadeScale = (1 - fadeAmt * (1 - heightNorm) * 0.78) * undercutScale;
-        const lockLift = Math.max(0.0018, topThick * fadeScale * (0.72 + 0.45 * heightNorm));
+        const lockLift = Math.max(0.0032, topThick * fadeScale * (0.76 + 0.45 * heightNorm));
         const arcAngle = (isSlickBack ? 0.58 : isPixie ? 0.50 : 0.32) * (0.45 + 0.55 * fadeScale);
 
         let dAz = 0;
@@ -1010,7 +1010,7 @@ export function generateAaaHairGuides(
           const t = i / segs;
           const s = t * t * (3 - 2 * t);
           const spikeOut = isSpiky ? Math.pow(t, 1.30) * topThick * (0.38 + 0.46 * heightNorm) : 0;
-          const lift = i === 0 ? 0.00025 : (lockLift * (0.42 + 0.58 * Math.sin(t * Math.PI * 0.85)) + spikeOut);
+          const lift = i === 0 ? 0.0018 : (lockLift * (0.56 + 0.44 * Math.sin(t * Math.PI * 0.85)) + spikeOut);
           const hit = onSkull(az0 + dAz * s, clamp(el0 + dEl * s, -0.82, 1.52), lift);
           points.push(hit.p);
           facing.push(hit.n);
@@ -1018,8 +1018,8 @@ export function generateAaaHairGuides(
         coreGuides.push({
           points,
           facing,
-          width: (topThick < 0.008 ? 0.017 : isPixie || isSlickBack ? 0.022 : 0.020) * (0.78 + 0.38 * fadeScale) + rand() * 0.004,
-          arch: isSpiky ? 0.28 : isSlickBack ? 0.15 : 0.20,
+          width: (topThick < 0.008 ? 0.022 : isPixie || isSlickBack ? 0.025 : 0.026) * (0.84 + 0.34 * fadeScale) + rand() * 0.004,
+          arch: isSpiky ? 0.24 : isSlickBack ? 0.12 : 0.10,
           column: heightNorm > 0.55 ? (2 + (k % 3)) : (k % 2),
           toneJitter: 0.86 + rand() * 0.26,
           rootAo: 0.64,
@@ -2422,9 +2422,9 @@ export function generateAaaHairGuides(
       const sideSign = k % 2 === 0 ? 1 : -1;
       const alongPart = frac;
       // Overlap slightly across the part ridge & start flush at the true forehead hairline (+0.32 -> +1.44)
-      const aRoot = partAz + sideSign * (-0.026 + 0.022 * alongPart) + (rand() - 0.5) * 0.018;
+      const aRoot = partAz + sideSign * (-0.042 + 0.018 * alongPart) + (rand() - 0.5) * 0.016;
       const eRoot = 0.32 + alongPart * 1.12;
-      const aMid = sideSign * ((earExposed ? 1.15 : 0.78) + alongPart * 1.45 + (rand() - 0.5) * 0.12);
+      const aMid = sideSign * ((earExposed ? 0.92 : 0.54) + alongPart * 1.45 + (rand() - 0.5) * 0.10);
       const aEnd = sideSign * ((earExposed ? 2.02 : 0.96) + alongPart * (earExposed ? 1.05 : 1.75) + (rand() - 0.5) * 0.14);
       const eEnd = -0.26 - alongPart * 0.22;
 
@@ -2435,7 +2435,7 @@ export function generateAaaHairGuides(
         const s = t * t * (3 - 2 * t);
         const aCur = (1 - s) * (1 - s) * aRoot + 2 * (1 - s) * s * aMid + s * s * aEnd;
         const eCur = clamp(eRoot + (eEnd - eRoot) * s + Math.sin(t * Math.PI) * 0.10 * (1 - alongPart * 0.5), -0.56, Math.PI * 0.48);
-        const lift = i === 0 ? 0.00025 : crownLoftAt(t) * (0.80 + 0.20 * (1 - alongPart * 0.4));
+        const lift = i === 0 ? 0.0024 : crownLoftAt(t) * (0.86 + 0.20 * (1 - alongPart * 0.4));
         const hit = onSkull(aCur, eCur, lift);
         points.push(hit.p);
         facing.push(hit.n);
@@ -2795,16 +2795,16 @@ export function buildSoftScalpUnderCap(map: BodyMap, color: string): THREE.Skinn
     const nl = Math.hypot(nx, ny, nz) || 1;
     const rNorm = Math.min(1, ring[j] / fadeRings);
     // Ultra-close 0.5–1.1 mm skin-hugging tint (never lifts off the skull!)
-    const lift = 0.0005 + 0.0006 * rNorm;
+    const lift = 0.0014 + 0.0012 * rNorm;
     pos[j * 3] = px + (nx / nl) * lift;
     pos[j * 3 + 1] = py + (ny / nl) * lift;
     pos[j * 3 + 2] = pz + (nz / nl) * lift;
 
-    const frontAtten = pz > H.centre.z + 0.035 ? smoothstep(0.28, 0.85, rNorm) : smoothstep(0.05, 0.65, rNorm);
+    const frontAtten = pz > H.centre.z + 0.035 ? smoothstep(0.12, 0.58, rNorm) : smoothstep(0.02, 0.45, rNorm);
     col[j * 4] = base.r;
     col[j * 4 + 1] = base.g;
     col[j * 4 + 2] = base.b;
-    col[j * 4 + 3] = frontAtten * 0.88;
+    col[j * 4 + 3] = frontAtten * 0.95;
     si[j * 4] = boneI;
     sw[j * 4] = 1;
   });

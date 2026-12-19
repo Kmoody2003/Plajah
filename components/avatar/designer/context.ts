@@ -28,6 +28,10 @@ export interface DesignerContext {
   accent: [string, string];
   role: Role;
   tabs: DesignerTab[];
+  /** True ONLY for verified Plajah-only internal studio accounts; false for all regular platform accounts. */
+  plajahStudio: boolean;
+  /** Single Plajah IP character explicitly opened for a supervised build session (null unless opened explicitly). */
+  supervisedLookId: string | null;
 }
 
 export const PLAYER_TABS: DesignerTab[] = ['looks', 'capture', 'body', 'face', 'skin', 'hair', 'outfit', 'gear', 'voice'];
@@ -53,7 +57,12 @@ export function contextFromUrl(search = typeof location !== 'undefined' ? locati
   const base = CONTEXTS[q.get('context') ?? ''] ?? CONTEXTS.platform;
   const defaultRole: Role = base.id === 'forge' || base.id === 'fabula' || base.id === 'eraclash' || base.id === 'chora' ? 'creator' : 'player';
   const role = (['player', 'creator', 'dev'] as Role[]).find((r) => r === q.get('role')) ?? defaultRole;
-  return { ...base, role, tabs: tabsForRole(role) };
+  // First-party Plajah IP (Era Clash cast, broadcast hosts) stays strictly behind Plajah-only studio accounts
+  // unless explicitly opened for a single-character supervised build session (`?openLook=<id>&supervision=1`).
+  const plajahStudio = q.get('account') === 'plajah' || q.get('plajahStudio') === '1';
+  const openLook = (q.get('openLook') ?? '').trim();
+  const supervisedLookId = openLook && (q.get('supervision') === '1' || plajahStudio) ? openLook : null;
+  return { ...base, role, tabs: tabsForRole(role), plajahStudio, supervisedLookId };
 }
 
 /** Accent everything the designer paints with the brand gradient. */

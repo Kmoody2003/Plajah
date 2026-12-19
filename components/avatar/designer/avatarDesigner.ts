@@ -28,6 +28,7 @@ import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments'
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
 import { SCULPT, SCULPT_BY_ID } from '../../../playkit/avatar/sculpt';
 import { contextFromUrl, applyContextTheme, tabsForRole, type DesignerTab, type Role } from './context';
+import { isPlajahStudioIpLook, partitionLibraryLooks, canLoadLookId, sanitizeCatalogLookSculpt, lookHasVerifiedFaceFit } from './ipAccessPolicy';
 import { FaceTools } from './faceTab';
 import { HolisticTabsController } from './holisticTabs';
 import { mountCharacterBuildCloth, type MountedBuildCloth } from './buildClothMount';
@@ -344,8 +345,13 @@ function setMorph(name: string, v: number) {
  *  rebuilt for the new body a moment after the slider stops. */
 let pendingLikeness: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null = null;
 let pendingHair: { hair: string; v: number[]; t: string } | null = null;
-const likenessNow = () => pendingLikeness ?? state.faceShape ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? null : null);
-const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
+const likenessNow = () => {
+  if (pendingLikeness) return pendingLikeness;
+  if (state.faceShape) return state.faceShape;
+  const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null;
+  return fl && lookHasVerifiedFaceFit(fl) ? fl.likeness ?? null : null;
+};
+const faceTintNow = () => null;
 const headSkinNow = () => state.projectedHead ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.head ?? null : null);
 
 function syncBodyComposition() {
@@ -534,7 +540,7 @@ function redress() {
   if (poser) poser.begin();
   dresser?.setLikeness(likenessNow());
   if (dresser) { const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null; dresser.paintedHair = (fl?.head && fl.head.paintedScalp !== false) ? fl.outfit.hair : null; }
-  if (dresser) dresser.hairShape = pendingHair ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.hairShape ?? null : null);                // the skeleton is fitted and the clothes built in the rest pose
+  if (dresser) dresser.hairShape = pendingHair ?? null;                // legacy lookFits hairShape blobs disabled so AAA hair engine stays clean
   if (!sceneRoot || !dresser) return;
   // Apply current body + sculpt morphs BEFORE building BodyMap / hair / garments so skull snapping sees exact morphed geometry!
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
@@ -542,6 +548,7 @@ function redress() {
   poser?.setBodyPosture(state.sliders, state.sculpt);
   poser?.recalibrateGround();
   dresser.apply(state.outfit, state.skin, state.sliders, state.sculpt);
+  applyIris();
   dresser.windEnv = { ...state.wind };
   syncBodyComposition();
   if (state.xrayCutaway > 0.02) dresser.setXRayCutaway(state.xrayCutaway);
@@ -780,7 +787,8 @@ function renderPanel() {
     ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
     pb.innerHTML = c.body;
   } else if (t === 'looks') {
-    ph.innerHTML = `<h2>Character Library</h2><p>${ANIMAL_BASE_LIBRARY.length} Domestic &amp; Farm Animal Base Models + ${WOMAN_CHARACTER_TEMPLATES.length} measured Woman Rig Templates + ${LOOKS.length} Apex looks.</p>`;
+    const { publicLooks, studioVaultLooks } = partitionLibraryLooks(LOOKS, ctx);
+    ph.innerHTML = `<h2>Character Library</h2><p>${ANIMAL_BASE_LIBRARY.length} Domestic &amp; Farm Animal Base Models + ${WOMAN_CHARACTER_TEMPLATES.length} measured Woman Rig Templates + ${publicLooks.length} Platform City Cast looks${studioVaultLooks.length ? ` · ${studioVaultLooks.length} Plajah Studio IP` : ''}.</p>`;
     const animalGroups: Array<{ cat: 'dog' | 'cat' | 'farm'; label: string }> = [
       { cat: 'dog', label: 'Dogs (4 Base Breeds)' },
       { cat: 'cat', label: 'Cats (3 Base Breeds)' },
@@ -845,9 +853,13 @@ function renderPanel() {
           </div>
         </div>`).join('')}
       </div>
-      <div class="ad-eyebrow">Apex City Cast (${LOOKS.length})</div>
-      <div class="ad-looks">${LOOKS.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
+      ${ctx.supervisedLookId ? `<div class="ad-note" style="margin-bottom:10px;border-color:rgba(212,0,85,0.45)"><b>Plajah Supervised Session.</b> Opened <code>${ctx.supervisedLookId}</code> for direct studio building; first-party characters stay out of the public platform library.</div>` : ''}
+      <div class="ad-eyebrow">Platform City Cast (${publicLooks.length})</div>
+      <div class="ad-looks">${publicLooks.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
         <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
+      ${studioVaultLooks.length ? `<div class="ad-eyebrow">Plajah Studio IP Vault · Plajah-Only Supervision (${studioVaultLooks.length})</div>
+      <div class="ad-looks">${studioVaultLooks.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
+        <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>` : ''}
       <div class="ad-note"><b>Shared across Plajah.</b> Humans and all ${ANIMAL_BASE_LIBRARY.length} Domestic &amp; Farm Animals carry 3D internal organs, live cardiovascular/respiratory physics, muscle flexing, blood flow &amp; fur/hair systems.</div>`;
   } else if (t === 'body') {
     const effShapes = resolveEffectiveAnatomicalShapes(state.anatomy, state.sliders.sex, state.cupSize, state.braType);
@@ -1054,6 +1066,10 @@ function loadAnimalBase(specOrId: string | AnimalBaseSpec) {
 
 function wearLook(id: string) {
   const l = LOOK_BY_ID.get(id) ?? WOMAN_TEMPLATE_LOOKS.find((w) => w.id === id);
+  if (l && !canLoadLookId(l.id, ctx, l)) {
+    toast('Plajah first-party characters (Era Clash & studio hosts) are restricted to Plajah-only accounts under supervision.');
+    return;
+  }
   if (!l) return;
   exitCreatureMode();
   dresser?.clearProjectedGarmentMaps();
@@ -1061,8 +1077,8 @@ function wearLook(id: string) {
   state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...l.body };
   state.skin = l.skin; if (l.iris) state.iris = l.iris;
   state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
-  state.sculpt = { ...(l.sculpt ?? {}) };
-  state.faceLook = l.faceTint || l.likeness || l.hairShape || l.head ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; state.projectedHead = null; faceTools.invalidate();
+  state.sculpt = sanitizeCatalogLookSculpt(l.sculpt, Boolean(l.head?.tex), (k) => Boolean(SCULPT_BY_ID.get(k)?.face));
+  state.faceLook = lookHasVerifiedFaceFit(l) ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; state.projectedHead = null; faceTools.invalidate();
   const tpl = WOMAN_TEMPLATE_BY_ID.get(id);
   if (tpl) {
     const nameEl = $('name') as HTMLInputElement | null;
@@ -1550,9 +1566,12 @@ function applyHolisticDoc(next: PlajahCharacterDoc, opts?: { deferRedress?: bool
   Object.assign(state.sliders, cfg.sliders);
   state.skin = cfg.skin;
   state.iris = cfg.iris;
-  state.sculpt = { ...(cfg.sculpt ?? {}) };
+  const lookMeta = cfg.look ? LOOK_BY_ID.get(cfg.look) : null;
+  state.sculpt = lookMeta && !lookMeta.head?.tex && !cfg.head
+    ? sanitizeCatalogLookSculpt(cfg.sculpt, false, (k) => Boolean(SCULPT_BY_ID.get(k)?.face))
+    : { ...(cfg.sculpt ?? {}) };
   state.outfit = { ...cfg.outfit, gear: [...cfg.outfit.gear] };
-  state.faceLook = cfg.faceLook ?? '';
+  state.faceLook = cfg.faceLook && lookHasVerifiedFaceFit(LOOK_BY_ID.get(cfg.faceLook)) ? cfg.faceLook : '';
   state.faceShape = cfg.faceShape ?? null;
   state.projectedHead = null;
   state.look = '';
@@ -1617,14 +1636,30 @@ async function save(): Promise<boolean> {
 }
 
 function applyAvatarConfigToState(cfg: AvatarConfig) {
+  const lockedLook = (cfg.look && !canLoadLookId(cfg.look, ctx, LOOK_BY_ID.get(cfg.look)))
+    || (cfg.faceLook && !canLoadLookId(cfg.faceLook, ctx, LOOK_BY_ID.get(cfg.faceLook)));
+  if (lockedLook) {
+    const fallback = LOOK_BY_ID.get('race-day-f') ?? LOOK_BY_ID.get('race-day')!;
+    state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...fallback.body };
+    state.skin = fallback.skin; state.iris = fallback.iris ?? '#5a3a22';
+    state.preset = ''; state.look = fallback.id;
+    state.outfit = { ...fallback.outfit, gear: [...fallback.outfit.gear] };
+    state.sculpt = {}; state.faceLook = ''; state.faceShape = null; state.projectedHead = null;
+    const nameEl = $('name') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = fallback.name;
+    return;
+  }
   Object.assign(state.sliders, cfg.sliders);
   state.skin = cfg.skin;
   state.iris = cfg.iris;
   state.preset = cfg.preset ?? '';
   state.look = cfg.look ?? '';
   state.outfit = { ...cfg.outfit, gear: [...cfg.outfit.gear] };
-  state.sculpt = { ...(cfg.sculpt ?? {}) };
-  state.faceLook = cfg.faceLook ?? '';
+  const lookMeta = cfg.look ? LOOK_BY_ID.get(cfg.look) : null;
+  state.sculpt = lookMeta && !lookMeta.head?.tex && !cfg.head
+    ? sanitizeCatalogLookSculpt(cfg.sculpt, false, (k) => Boolean(SCULPT_BY_ID.get(k)?.face))
+    : { ...(cfg.sculpt ?? {}) };
+  state.faceLook = cfg.faceLook && lookHasVerifiedFaceFit(LOOK_BY_ID.get(cfg.faceLook)) ? cfg.faceLook : '';
   state.faceShape = cfg.faceShape ?? null;
   state.projectedHead = cfg.head ?? null;
   const nameEl = $('name') as HTMLInputElement | null;
@@ -1839,12 +1874,26 @@ function frame() {
 }
 
 // Open on the saved character (localStorage, or disk player.json fallback), else default look.
-const restoredLocal = restore();
-if (!restoredLocal) {
+const restoredLocal = ctx.supervisedLookId ? false : restore();
+if (ctx.supervisedLookId && canLoadLookId(ctx.supervisedLookId, ctx, LOOK_BY_ID.get(ctx.supervisedLookId))) {
+  const sl = LOOK_BY_ID.get(ctx.supervisedLookId);
+  if (sl) {
+    state.look = sl.id;
+    state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...sl.body };
+    state.skin = sl.skin; if (sl.iris) state.iris = sl.iris;
+    state.outfit = { ...sl.outfit, gear: [...sl.outfit.gear] };
+    state.sculpt = sanitizeCatalogLookSculpt(sl.sculpt, Boolean(sl.head?.tex), (k) => Boolean(SCULPT_BY_ID.get(k)?.face));
+    state.faceLook = lookHasVerifiedFaceFit(sl) ? sl.id : '';
+    const nameEl = $('name') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = sl.name;
+  }
+}
+void isPlajahStudioIpLook;
+if (!restoredLocal && !ctx.supervisedLookId) {
   const l = LOOK_BY_ID.get('race-day')!;
   Object.assign(state.sliders, l.body); state.skin = l.skin;
 }
-void restoreFromDiskIfNeeded(restoredLocal);
+if (!ctx.supervisedLookId) void restoreFromDiskIfNeeded(restoredLocal);
 resize();
 // ── Face tab tools: photo overlay, Match to photo, sculpt brushes (components/avatar/designer/faceTab.ts) ──
 let faceRedress = 0;

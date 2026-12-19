@@ -17,6 +17,10 @@ export interface CharacterRiggerWorkspaceProps {
   initialDoc?: PlajahCharacterDoc | null;
   /** Optional custom origin/path where `avatar-designer.html` is hosted (defaults to `/avatar-designer.html`). */
   srcBase?: string;
+  /** Set true ONLY for verified Plajah-only staff/admin studio accounts (unlocks supervised Plajah IP vault). */
+  plajahStudioAccount?: boolean;
+  /** Optional single Plajah IP character ID opened explicitly for a supervised build session. */
+  supervisedLookId?: string;
   onSaved?: (doc: PlajahCharacterDoc) => void;
   className?: string;
 }
@@ -27,6 +31,8 @@ export const CharacterRiggerWorkspace: React.FC<CharacterRiggerWorkspaceProps> =
   initialTab,
   initialDoc = null,
   srcBase = '/avatar-designer.html',
+  plajahStudioAccount = false,
+  supervisedLookId,
   onSaved,
   className = '',
 }) => {
@@ -36,8 +42,13 @@ export const CharacterRiggerWorkspace: React.FC<CharacterRiggerWorkspaceProps> =
   const src = useMemo(() => {
     const q = new URLSearchParams({ context, role });
     if (initialTab) q.set('tab', initialTab);
+    if (plajahStudioAccount) q.set('account', 'plajah');
+    if (supervisedLookId) {
+      q.set('openLook', supervisedLookId);
+      q.set('supervision', '1');
+    }
     return `${srcBase}?${q.toString()}`;
-  }, [context, role, initialTab, srcBase]);
+  }, [context, role, initialTab, srcBase, plajahStudioAccount, supervisedLookId]);
 
   useEffect(() => {
     if (!onSaved) return;

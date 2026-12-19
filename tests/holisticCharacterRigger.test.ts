@@ -2602,3 +2602,89 @@ test('CC0 quadruped mocap player (19 clips) + Plajah shell fur & AAA hair cards 
     furRig.dispose();
   }
 });
+
+
+test('Plajah Studio IP supervision gate isolates Era Clash & host characters, and anatomical eye/teeth clamping prevents face protrusion', async () => {
+  const {
+    isPlajahStudioIpLook,
+    partitionLibraryLooks,
+    canLoadLookId,
+    sanitizeCatalogLookSculpt,
+    lookHasVerifiedFaceFit,
+  } = await import('../components/avatar/designer/ipAccessPolicy');
+  const { contextFromUrl } = await import('../components/avatar/designer/context');
+  const { LOOKS } = await import('../playkit/avatar/wardrobe/catalog');
+  const { SCULPT_BY_ID } = await import('../playkit/avatar/sculpt');
+  const { AvatarDresser } = await import('../playkit/avatar/wardrobe/dress');
+  const { refineHead } = await import('../playkit/avatar/headRefine');
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  // 1. Default platform user sees ZERO Era Clash or first-party studio IP characters
+  const platformCtx = contextFromUrl('?context=platform&role=creator');
+  assert.equal(platformCtx.plajahStudio, false, 'default platform creator is NOT a Plajah-only studio account');
+  assert.equal(platformCtx.supervisedLookId, null);
+  const pubPart = partitionLibraryLooks(LOOKS, platformCtx);
+  assert.equal(pubPart.studioVaultLooks.length, 0, 'studio vault hidden for regular platform accounts');
+  assert.ok(pubPart.publicLooks.length >= 30, 'public platform library keeps generic city cast templates');
+  assert.equal(pubPart.publicLooks.some((l) => isPlajahStudioIpLook(l)), false, 'zero Era Clash or Rhea studio IP in public library');
+  assert.equal(canLoadLookId('sayo', platformCtx), false, 'Lady Sayo blocked for normal platform account');
+  assert.equal(canLoadLookId('era-daimyo', platformCtx), false, 'Era Clash Lord Takamine blocked for normal platform account');
+  assert.equal(canLoadLookId('era-knight', platformCtx), false, 'Era Clash Sir Roland blocked for normal platform account');
+  assert.equal(canLoadLookId('rhea', platformCtx), false, 'Apex broadcast anchor Rhea blocked from generic library');
+  assert.equal(canLoadLookId('race-day', platformCtx), true, 'generic platform look allowed');
+
+  // 2. Explicit supervised single-character open allows ONLY that character
+  const supCtx = contextFromUrl('?context=eraclash&openLook=sayo&supervision=1');
+  assert.equal(supCtx.plajahStudio, false);
+  assert.equal(supCtx.supervisedLookId, 'sayo');
+  assert.equal(canLoadLookId('sayo', supCtx), true, 'explicitly opened supervised character is allowed');
+  assert.equal(canLoadLookId('era-daimyo', supCtx), false, 'other Era Clash characters remain locked');
+  assert.equal(partitionLibraryLooks(LOOKS, supCtx).studioVaultLooks.length, 0, 'vault stays hidden in single-character supervision');
+
+  // 3. Verified Plajah-only studio account unlocks the separate Studio IP Vault
+  const studioCtx = contextFromUrl('?context=platform&account=plajah&role=dev');
+  assert.equal(studioCtx.plajahStudio, true);
+  const studioPart = partitionLibraryLooks(LOOKS, studioCtx);
+  assert.ok(studioPart.studioVaultLooks.length >= 16, `Plajah-only account sees ${studioPart.studioVaultLooks.length} studio IP characters in separate vault`);
+  assert.equal(canLoadLookId('era-daimyo', studioCtx), true);
+
+  // 4. Legacy single-photo lookFits looks are sanitized cleanly
+  const execLook = LOOKS.find((l) => l.id === 'executive')!;
+  const cityLook = LOOKS.find((l) => l.id === 'city-woman')!;
+  assert.equal(lookHasVerifiedFaceFit(execLook), false, 'legacy lookFits look has no verified turnaround head');
+  assert.equal(lookHasVerifiedFaceFit(cityLook), true, 'turntable head look has verified face fit');
+  const clamped = sanitizeCatalogLookSculpt({ eyeSize: 1.0, foreheadSlope: -1.0, hips: 0.8 }, false, (k) => Boolean(SCULPT_BY_ID.get(k)?.face));
+  assert.ok(Math.abs(clamped.eyeSize) <= 0.45 && Math.abs(clamped.foreheadSlope) <= 0.45, 'legacy face sculpts moderated to anatomical bounds');
+  assert.equal(clamped.hips, 0.8, 'body sculpt channels preserved');
+
+  // 5. Anatomical eyeball & teeth clamping on real body.glb prevents eyeball bulge & forward teeth poke
+  const bodyPath = path.resolve(process.cwd(), 'public/games/apex/avatar/body.glb');
+  const buf = fs.readFileSync(bodyPath);
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const gltf: any = await new Promise((res, rej) => new GLTFLoader().parse(ab, '', res, rej));
+  const eyes: THREE.Mesh[] = [];
+  gltf.scene.traverse((o: any) => {
+    if (!o.isMesh) return;
+    if (/^Eye/.test(o.name)) eyes.push(o);
+    else if (o.isSkinnedMesh && (o.geometry.getAttribute('_region') || o.geometry.getAttribute('_REGION'))) refineHead(o, 1);
+  });
+  const dresser = new AvatarDresser(gltf.scene);
+  for (const id of ['city-woman', 'elder-gent', 'trainer', 'counsel', 'grandmother', 'biker']) {
+    const l = LOOKS.find((x) => x.id === id)!;
+    dresser.setLikeness(l.likeness ?? null);
+    for (const em of eyes) {
+      const mv = em.userData.eyeMove as [number, number, number];
+      const sc = em.userData.eyeScale as number;
+      assert.ok(mv && Number.isFinite(mv[2]), `${id} ${em.name} has finite eyeMove`);
+      // Scaled eyeball front must NOT protrude forward past neutral 15.85mm globe
+      const netFrontDeltaMm = (mv[2] - 0.01585 * (1 - sc)) * 1000;
+      assert.ok(netFrontDeltaMm <= 0.2, `${id} ${em.name} cornea stays nested inside eyelids (netFrontDelta=${netFrontDeltaMm.toFixed(2)}mm)`);
+    }
+    const ts = dresser.body.userData.teethSeat as { dz: number; dy: number } | undefined;
+    if (ts) {
+      assert.ok(ts.dz <= 0.0016 && ts.dz >= -0.0101, `${id} teeth Z offset clamped (${(ts.dz * 1000).toFixed(2)}mm)`);
+    }
+  }
+});

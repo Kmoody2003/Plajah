@@ -60,7 +60,7 @@ function strandTexture(coverage: number, curl: number, variation: number, fill =
   }
   const t = new THREE.DataTexture(px, N, N, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
   t.needsUpdate = true;
   texCache.set(key, t);
   return t;
@@ -77,9 +77,10 @@ export function furShells(map: BodyMap, verts: number[], tris: number[], thick: 
   if (!verts.length || maxT <= 0) return grp;
   const L = o.layers ?? Math.max(8, Math.min(24, Math.round(maxT / 0.0012)));
   void L;
-  const tex = strandTexture(o.coverage ?? 0.85, o.curl ?? 0, o.variation ?? 0.35, !!o.fill);
-  // body UV: about 44 cm of head per unit, so ~5 repeats of the 256² strand texture ≈ 0.35 mm per strand cell
-  const rep = o.density ?? 5;
+  const isBeard = o.solidBase === false;
+  const tex = strandTexture(isBeard ? Math.min(0.68, (o.coverage ?? 0.65) * 0.85) : (o.coverage ?? 0.85), o.curl ?? 0, o.variation ?? 0.35, !!o.fill);
+  // body UV: about 44 cm of head per unit; finer strand repeat for facial hair so stubble/beards never pixel-blob
+  const rep = (o.density ?? 5) * (isBeard ? 1.85 : 1);
   const uvA = map.body.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
   const base = new THREE.Color(color);
   // rings from the patch edge: 0 on the boundary, counting inward
@@ -118,11 +119,15 @@ export function furShells(map: BodyMap, verts: number[], tris: number[], thick: 
     geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
     geo.setIndex(tris); geo.computeVertexNormals();
     const map2 = tex.clone(); map2.repeat.set(rep, rep); map2.needsUpdate = true;
-    // roots in the shade of the hair above them, tips catching the light
-    const shade = 0.42 + 0.58 * Math.pow(t, 0.8);
+    const shade = isBeard ? (0.58 + 0.42 * Math.pow(t, 0.75)) : (0.42 + 0.58 * Math.pow(t, 0.8));
     const mat = new THREE.MeshPhysicalMaterial({
-      color: base.clone().multiplyScalar(shade), map: map2, alphaTest: Math.max(0.02, t * 0.98), side: THREE.DoubleSide,
-      roughness: 0.55, sheen: 0.35 * t, sheenRoughness: 0.4, sheenColor: base.clone().offsetHSL(0, 0, 0.1), specularIntensity: 0.35 + 0.3 * t,
+      color: base.clone().multiplyScalar(shade), map: map2,
+      alphaTest: isBeard ? Math.max(0.06, t * 0.72) : Math.max(0.02, t * 0.98),
+      transparent: isBeard,
+      opacity: isBeard ? ((o.coverage ?? 0.8) < 0.55 ? 0.54 : 0.78) * (1 - 0.25 * t) : 1,
+      depthWrite: !isBeard || k === 1,
+      side: THREE.DoubleSide,
+      roughness: isBeard ? 0.68 : 0.55, sheen: 0.35 * t, sheenRoughness: 0.4, sheenColor: base.clone().offsetHSL(0, 0, 0.1), specularIntensity: 0.35 + 0.3 * t,
     });
     mat.vertexColors = true;
     // the core: solid, but with the strands' own shade variation as grain (alpha comes from the vertex edge fade only)
@@ -135,7 +140,8 @@ export function furShells(map: BodyMap, verts: number[], tris: number[], thick: 
       mat.map = null;
       mat.color.copy(base).multiplyScalar(0.45);
     } else if (k === 1) {
-      mat.alphaTest = 0.08;
+      mat.alphaTest = 0.12;
+      mat.depthWrite = false;
     }
     const m = rigidPart(map, geo, 'head', mat, `${name}:${k}`);
     m.castShadow = k === 1 || k === Math.round(L / 2);
