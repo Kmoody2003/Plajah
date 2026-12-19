@@ -179,6 +179,15 @@ const MUSCLE_GROUPS: MuscleGroupDef[] = [
 
 const _q0 = new THREE.Quaternion();
 const _q1 = new THREE.Quaternion();
+const axis = new THREE.Vector3();
+const swung = new THREE.Vector3();
+// Isolate joint swing from axial twist using the child segment in bind space.
+export function segmentBend(rest:THREE.Quaternion,pose:THREE.Quaternion,offset:THREE.Vector3){
+  if(offset.lengthSq()<1e-12)return rest.angleTo(pose);
+  axis.copy(offset).normalize();
+  swung.copy(axis).applyQuaternion(_q1.copy(rest).invert().multiply(pose));
+  return Math.acos(clamp(axis.dot(swung),-1,1));
+}
 const _v = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _m = new THREE.Matrix4();
@@ -288,12 +297,14 @@ export class PoseMuscleFlex {
     const b = this.bones.get(name);
     const rest = this.restLocal.get(name);
     if (!b || !rest) return 0;
-    return rest.angleTo(_q1.copy(b.quaternion));
+    const child=this.bones.get(name.replace('LowerArm','Hand').replace('LowerLeg','Foot'));
+    if(child && child.parent===b)return segmentBend(rest,b.quaternion,child.position);
+    return rest.angleTo(b.quaternion);
   }
 
   /** Evaluate live joint angles and smoothly drive pose-space muscle morph weights. */
   update(dt: number, exertion = 0, breathPhase = 0.5): MuscleFlexTelemetry {
-    const smooth = 1 - Math.exp(-Math.max(0.001, dt) * 10);
+    const smooth = 1 - Math.exp(-Math.max(0, dt) * 10);
     if (!this.enabled) {
       for (const [id, list] of this.slots) {
         this.telemetry[id] *= 1 - smooth;
@@ -330,7 +341,8 @@ export class PoseMuscleFlex {
     const scale = clamp(this.strength, 0, 1.6);
     for (const def of MUSCLE_GROUPS) {
       const k = def.id;
-      this.telemetry[k] += (target[k] - this.telemetry[k]) * smooth;
+      const response=1-Math.exp(-Math.max(0,dt)*(target[k]>this.telemetry[k]?16:8));
+      this.telemetry[k] += (target[k] - this.telemetry[k]) * response;
       const w = this.telemetry[k] * scale;
       const list = this.slots.get(k);
       if (list) {
@@ -339,7 +351,7 @@ export class PoseMuscleFlex {
         }
       }
     }
-    this.telemetry.overallFlex = target.overallFlex;
+    this.telemetry.overallFlex += (target.overallFlex-this.telemetry.overallFlex)*smooth;
     return this.telemetry;
   }
 }

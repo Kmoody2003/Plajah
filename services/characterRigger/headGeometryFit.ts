@@ -104,6 +104,7 @@ export interface MultiViewHeadFitReport {
   viewsUsed: string[];
   triangulated3Q: boolean;
   profileFacing: -1 | 0 | 1;
+  profileDepth?: ProfileDepthEvidence;
   usedLandmarks: number;
   droppedLandmarks: number;
   /** Measured closed-loop 3D render-vs-reference landmark accuracy (0..100%) when render feedback runs. */
@@ -266,6 +267,14 @@ export function computeRenderResidualCorrections(
     const dyM = -(ty - frontRenderLm[k].y) * frontA.mPerPx;
     errSqSum += wk * (dxM * dxM + dyM * dyM);
     wSum += wk;
+    // Compare both projections when deciding whether a depth refinement helped.
+    if (qA && k < opts.qRenderLm!.length && k < opts.qRefLm!.length) {
+      const [qx, qy] = qA.refInRen(k);
+      const q = opts.qRenderLm![k];
+      const weight = wk * Math.abs(qCos);
+      errSqSum += weight * ((qx - q.x) ** 2 + (qy - q.y) ** 2) * qA.mPerPx ** 2;
+      wSum += weight;
+    }
 
     // Accumulate damped 2D X/Y residual corrections directly from crisp front-view landmarks!
     // Never divide noisy foreshortened 3/4 per-landmark jitter by sin(yaw) into per-vertex Z spikes
@@ -689,14 +698,20 @@ export function buildProfileOutlineFrame(
   const noseBand1 = minY + subH * 0.62;
   let noseRow: ProfRow | null = null;
   let bestProtrusion = -Infinity;
-  for (const r of scanRows) {
+  for (let i=0;i<scanRows.length;i++) {
+    const r=scanRows[i];
     if (r.y < noseBand0 || r.y > noseBand1) continue;
     const isFrontSkin = facing === 1 ? r.skinR : r.skinL;
     if (!isFrontSkin) continue;
-    const prot = facing === 1 ? r.rx : -r.lx;
+    // Ignore isolated mask spikes when locating the camera origin.
+    const local=scanRows.slice(Math.max(0,i-2),i+3)
+      .filter(s=>Math.abs(s.y-r.y)<=3&&(facing===1?s.skinR:s.skinL))
+      .map(s=>facing===1?s.rx:-s.lx).sort((a,b)=>a-b);
+    if(local.length<3)continue;
+    const prot=Math.min(local[Math.floor(local.length/2)],facing===1?r.rx:-r.lx);
     if (prot > bestProtrusion) {
       bestProtrusion = prot;
-      noseRow = r;
+      noseRow = {...r,...(facing===1?{rx:prot}:{lx:-prot})};
     }
   }
   if (!noseRow) return { frame: null, facing: 0 };
@@ -707,7 +722,8 @@ export function buildProfileOutlineFrame(
   const crownToNoseM = Math.max(0.06, headAnchors.crownY - headAnchors.noseY);
   const noseToChinM = Math.max(0.04, headAnchors.noseY - headAnchors.chinY);
   const estScaleFromCrown = (yNosePx - minY) / crownToNoseM;
-  let scale = frontScalePxPerM
+  const sameZoom=frontScalePxPerM && Math.abs(estScaleFromCrown/frontScalePxPerM-1)<.25;
+  let scale = sameZoom && frontScalePxPerM
     ? clamp(estScaleFromCrown, frontScalePxPerM * 0.84, frontScalePxPerM * 1.18)
     : estScaleFromCrown;
 
@@ -741,7 +757,7 @@ export function buildProfileOutlineFrame(
     }
     chinY = (chinRowFound.y + yBottomChin) * 0.5;
     const chinScale = (chinY - yNosePx) / noseToChinM;
-    if (frontScalePxPerM) {
+    if (sameZoom && frontScalePxPerM) {
       const clampedChinScale = clamp(chinScale, frontScalePxPerM * 0.85, frontScalePxPerM * 1.15);
       scale = frontScalePxPerM * 0.45 + clampedChinScale * 0.55;
     } else if (chinScale > estScaleFromCrown * 0.72 && chinScale < estScaleFromCrown * 1.32) {
@@ -1004,13 +1020,21 @@ function computeAnisotropicCranialPreWarp(
  * nasion, nasal bridge, nose tip, subnasale, philtrum, lips, mentolabial sulcus, chin) directly with the
  * smoothed 90° bare-skin photograph silhouette `Z_profile(y)` and propagates smoothly across the front face!
  */
-function injectProfileMidlineDepthZ(
+export interface ProfileDepthEvidence {
+  applied:boolean;
+  samples:number;
+  landmarks:number;
+  regions:string[];
+  maxChangeMm:number;
+}
+export function injectProfileMidlineDepthZ(
   pts3D: Float32Array,
   profFrame: OutlineFrame,
   facing: -1 | 1,
-): boolean {
+): ProfileDepthEvidence {
+  const evidence:ProfileDepthEvidence={applied:false,samples:0,landmarks:0,regions:[],maxChangeMm:0};
   const scale = Math.abs(profFrame.M[0][2]);
-  if (scale < 20) return false;
+  if (!Number.isFinite(scale)||scale < 20) return evidence;
   const tX = profFrame.t[0], tY = profFrame.t[1];
   // Collect sorted (yM, zM) samples along bare-skin anterior silhouette
   const samples: Array<{ y: number; z: number }> = [];
@@ -1021,9 +1045,10 @@ function injectProfileMidlineDepthZ(
     const uFront = facing === 1 ? rx : lx;
     const yM = (tY - yPx) / scale;
     const zM = (uFront - tX) / (facing * scale);
-    samples.push({ y: yM, z: zM });
+    if(Number.isFinite(yM)&&Number.isFinite(zM))samples.push({ y: yM, z: zM });
   }
-  if (samples.length < 14) return false;
+  evidence.samples=samples.length;
+  if (samples.length < 14) return evidence;
   samples.sort((a, b) => a.y - b.y);
   const yLo = samples[0].y, yHi = samples[samples.length - 1].y;
 
@@ -1036,25 +1061,37 @@ function injectProfileMidlineDepthZ(
       if (samples[mid].y <= yc) lo = mid; else hi = mid;
     }
     const a = samples[lo], b = samples[hi];
+    if(Math.min(yc-a.y,b.y-yc)>.004 && b.y-a.y>.010)return null;
     const t = Math.abs(b.y - a.y) > 1e-6 ? (yc - a.y) / (b.y - a.y) : 0;
     return a.z + (b.z - a.z) * t;
   };
 
   // Measure per-height midline correction dZ(y) = zProfile(y) - pts3D_midline(z)
-  const midCorr: Array<{ y: number; dz: number }> = [];
+  const midCorr: Array<{ y: number; dz: number; k:number }> = [];
   const midSet = new Set(MIDLINE_PROFILE_IDS);
   for (const k of MIDLINE_PROFILE_IDS) {
     if (k * 3 + 2 >= pts3D.length) continue;
     const y = pts3D[k * 3 + 1];
     const curZ = pts3D[k * 3 + 2];
+    if(!Number.isFinite(y)||!Number.isFinite(curZ))continue;
     const zProf = sampleZAtY(y);
     if (zProf === null) continue;
     const dz = clamp(zProf - curZ, -0.011, 0.011);
-    midCorr.push({ y, dz });
-    pts3D[k * 3 + 2] = curZ + dz * 0.78;
+    midCorr.push({ y, dz, k });
   }
-  if (midCorr.length < 8) return false;
+  evidence.landmarks=midCorr.length;
+  const regions=[['brow',[10,151,9,8]],['nose',[168,6,197,195,5,4,1,19,94,2]],
+    ['lips',[164,0,11,12,13,14,15,16,17,18]],['chin',[200,199,175,152]]] as const;
+  for(const [label,ids] of regions){
+    if(midCorr.filter(p=>ids.some(id=>id===p.k)).length>=2)evidence.regions.push(label);
+  }
+  if(midCorr.length<8||evidence.regions.length<2)return evidence;
   midCorr.sort((a, b) => a.y - b.y);
+  if(midCorr[midCorr.length-1].y-midCorr[0].y<.025)return evidence;
+  for(const {k,dz} of midCorr){
+    pts3D[k*3+2]+=dz*.78;
+    evidence.maxChangeMm=Math.max(evidence.maxChangeMm,Math.abs(dz)*780);
+  }
 
   // Smooth lateral Gaussian propagation of the 90° profile Z correction across adjacent brow, nose-wing, lip, and chin landmarks
   const interpDz = (y: number): number => {
@@ -1075,11 +1112,13 @@ function injectProfileMidlineDepthZ(
   for (let k = 0; k < nLm; k++) {
     if (midSet.has(k)) continue;
     const x = pts3D[k * 3], y = pts3D[k * 3 + 1];
+    if(!Number.isFinite(x)||!Number.isFinite(y)||sampleZAtY(y)===null)continue;
     const latW = Math.exp(-Math.pow(x / 0.036, 2));
     if (latW < 0.06) continue;
     pts3D[k * 3 + 2] += interpDz(y) * 0.58 * latW;
   }
-  return true;
+  evidence.applied=true;
+  return evidence;
 }
 
 /**
@@ -1224,6 +1263,9 @@ export function applyMidFaceSurfaceRelief(
   const ptY = new Float32Array(np);
   const ptMaskW = new Float32Array(np);
   const [m0, m1] = frontCam.M;
+  // Camera-space depth from the image axes. Image Y points downwards.
+  const vx = m0[2]*m1[1]-m0[1]*m1[2], vy = m0[0]*m1[2]-m0[2]*m1[0], vz = m0[1]*m1[0]-m0[0]*m1[1];
+  const inv = (vz < 0 ? -1 : 1) / Math.max(1e-9,Math.hypot(vx,vy,vz));
   const [t0, t1] = frontCam.t;
   const smooth = (a: number, b: number, x: number) => {
     const t = clamp((x - a) / Math.max(1e-5, b - a), 0, 1);
@@ -1240,6 +1282,7 @@ export function applyMidFaceSurfaceRelief(
     const y = L1.position[v * 3 + 1] + l1Delta[v * 3 + 1];
     const z = L1.position[v * 3 + 2] + l1Delta[v * 3 + 2];
     const nz = L1.normal[v * 3 + 2];
+    if ((L1.normal[v*3]*vx+L1.normal[v*3+1]*vy+nz*vz)*inv < 0.35) continue;
     if (nz < 0.34 || y < chinY + 0.004 || y > topY - 0.012 || Math.abs(x) > eyeSpan * 0.92) continue;
     // Exclude eye openings cleanly so eyelids, tear-lines, and eyelashes never shift!
     const dEyeL = Math.hypot((x - eLx) / (eyeSpan * 0.24), (y - eyeY) / (eyeSpan * 0.14));
@@ -1281,7 +1324,7 @@ export function applyMidFaceSurfaceRelief(
     if (!valid) continue;
     vis[p] = 1;
     sampleVal[p] = val;
-    meshZ[p] = z;
+    meshZ[p] = (vx*x+vy*y+vz*z)*inv;
     ptX[p] = x;
     ptY[p] = y;
     const edgeW = smooth(0.34, 0.72, nz) * smooth(chinY + 0.004, chinY + 0.025, y) * (1 - smooth(eyeSpan * 0.68, eyeSpan * 0.92, Math.abs(x)));
@@ -1529,7 +1572,7 @@ export function fitHeadGeometryFromMultiView(
   }
 
   let profileFacing: -1 | 0 | 1 = 0;
-  let injectedProfileZ = false;
+  let profileDepth:ProfileDepthEvidence|undefined;
   if (profile) {
     const profRes = buildProfileOutlineFrame(
       2, profile, headAnchors, tri.frontCam?.scalePxPerM ?? null, skinLab, hairLab,
@@ -1539,7 +1582,7 @@ export function fitHeadGeometryFromMultiView(
       // STAGE 1 — Inject exact measured 90° profile midline curve Z(y) directly into `tri.pts3D` so
       // MediaPipe's generic monocular Z can NEVER outvote the real 90° profile silhouette!
       if (profileFacing !== 0) {
-        injectedProfileZ = injectProfileMidlineDepthZ(tri.pts3D, profRes.frame, profileFacing);
+        profileDepth = injectProfileMidlineDepthZ(tri.pts3D, profRes.frame, profileFacing);
       }
       outlineFrames.push(profRes.frame);
       viewsUsed.push('headProfile');
@@ -1556,7 +1599,7 @@ export function fitHeadGeometryFromMultiView(
       rounds: opts.rounds ?? 4,
       robustRounds: 2,
       // Re-compute robust landmark weights if Stage 1 injected real 90° profile Z so midline landmarks keep full weight!
-      initialFit: injectedProfileZ ? undefined : firstFit,
+      initialFit: profileDepth?.applied ? undefined : firstFit,
       outlineLevel: 1,
       outlineWeight: opts.outlineWeight ?? 0.22,
     });
@@ -1589,7 +1632,15 @@ export function fitHeadGeometryFromMultiView(
     ? solveL1FineAnatomicalDetail(L1, L2, binding, tri.pts3D, weights, cageDelta, symBlend)
     : null;
   if (l1Delta && L1) {
+    const oblique = threeQuarter?.depth && tri.threeQuarterCam && tri.triangulated3Q ? l1Delta.slice() : null;
     applyMidFaceSurfaceRelief(L1, L2, binding, tri.frontCam, front, l1Delta, symBlend);
+    if (oblique && threeQuarter && tri.threeQuarterCam) {
+      const moved = applyMidFaceSurfaceRelief(L1,L2,binding,tri.threeQuarterCam,threeQuarter,oblique,0.1);
+      if (moved) for (let i=0;i<l1Delta.length;i++) {
+        const d = oblique[i]-l1Delta[i];
+        if (Number.isFinite(d)) l1Delta[i] += clamp(d,-0.0015,0.0015)*0.35;
+      }
+    }
   }
 
   // 6. Compute fitted 3D eyeball seating (`eye: { L, R }`) from fitted eyelid margin rings + iris landmarks
@@ -1669,6 +1720,7 @@ export function fitHeadGeometryFromMultiView(
     viewsUsed,
     triangulated3Q: tri.triangulated3Q,
     profileFacing,
+    profileDepth,
     usedLandmarks: finalFit.used,
     droppedLandmarks: finalFit.dropped,
   };

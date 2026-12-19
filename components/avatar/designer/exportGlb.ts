@@ -21,6 +21,30 @@ export interface HolisticGlbExportResult {
   filename: string;
 }
 
+/** Validate only meshes that GLTFExporter will visit. Never modify the live skin. */
+export function checkExportSkin(root: THREE.Object3D): void {
+  root.traverseVisible(node => {
+    const mesh = node as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh) return;
+    const { position, skinWeight, skinIndex } = mesh.geometry.attributes;
+    const label = mesh.name || 'Skinned mesh';
+    if (!mesh.skeleton?.bones.length || !position || skinWeight?.itemSize !== 4 || skinIndex?.itemSize !== 4 ||
+        skinWeight.count !== position.count || skinIndex.count !== position.count) {
+      throw new Error(label + ' needs a skeleton and four weights and joint indices per vertex.');
+    }
+    for (let i = 0; i < position.count; i++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(i, k), j = skinIndex.getComponent(i, k);
+        if (!Number.isFinite(w) || w < 0 || !Number.isInteger(j) || j < 0 || j >= mesh.skeleton.bones.length)
+          throw new Error(label + ' has an invalid bone influence at vertex ' + i);
+        sum += w;
+      }
+      if (Math.abs(sum - 1) > 0.01) throw new Error(label + ' needs normalized weights at vertex ' + i);
+    }
+  });
+}
+
 /** Export the live character root as a self-contained binary GLB carrying Forge cloth & VRM metadata. */
 export async function exportSceneToHolisticGlb(
   root: THREE.Object3D,
@@ -28,6 +52,7 @@ export async function exportSceneToHolisticGlb(
   clothSpecs: readonly ClothSimSpec[] = [],
   ext: 'glb' | 'vrm' = 'glb',
 ): Promise<HolisticGlbExportResult> {
+  checkExportSkin(root);
   const prevPlajah = root.userData.plajahCharacter;
   const prevForge = root.userData.forge;
   const prevVrm = root.userData.vrmHumanoid;

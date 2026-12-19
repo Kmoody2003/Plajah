@@ -29,7 +29,9 @@ import {
 
 export const ACCURACY_TARGET_PCT = 98.0;
 
+import {outlineDifference,type FitOverlay} from './outlineDifference';
 export interface ViewAccuracyBreakdown {
+  overlay?: FitOverlay;
   role: SheetViewRole;
   silhouetteIoU: number;      // 0..100
   profileAccuracy: number;    // 0..100
@@ -286,10 +288,16 @@ export function evaluateCharacterAccuracy(input: AccuracyVerificationInput): Cha
   const verifiedRoles: SheetViewRole[] = [];
   for (const refPanel of input.referencePanels) {
     const rawRen = rendered[refPanel.role];
-    if (!rawRen) continue;
-    verifiedRoles.push(refPanel.role);
+    if (!rawRen || verifiedRoles.includes(refPanel.role)) continue;
+
     let renImg = rawRen;
     let renMask = extractCleanForegroundMask(renImg);
+    if (!refPanel.mask.some(Boolean) || !renMask.some(Boolean)) {
+      diagnostics.push({area:'verification',severity:'blocker',currentPct:0,targetPct,
+        message:'Missing foreground in '+refPanel.role,remediation:'Check framing and the foreground mask.'});
+      continue;
+    }
+    verifiedRoles.push(refPanel.role);
     let iou = computeSilhouetteIoU(
       refPanel.mask, refPanel.rgba.width, refPanel.rgba.height,
       renMask, renImg.width, renImg.height,
@@ -316,6 +324,10 @@ export function evaluateCharacterAccuracy(input: AccuracyVerificationInput): Cha
     perView.push({
       role: refPanel.role,
       silhouetteIoU: iou,
+      overlay: outlineDifference(
+        normalizeMaskToGrid(refPanel.mask,refPanel.rgba.width,refPanel.rgba.height),
+        normalizeMaskToGrid(renMask,renImg.width,renImg.height),
+      ),
       profileAccuracy: profAcc,
       maskedSsim: px.ssimPct,
       meanColorDeltaE: px.meanDeltaE,

@@ -9,6 +9,7 @@
  * and specular finish it. Works on WebGL and WebGPU (plain MeshPhysicalMaterial).
  */
 import * as THREE from 'three';
+import { faceDetail } from './faceDetail';
 import { REGION, type BodyMap } from './wardrobe/bodyMap';
 import { headRefineOf } from './headRefine';
 import { spreadToAppended } from '../head/refineBody';
@@ -115,7 +116,8 @@ export async function skinTexelSampler(sliders: Record<string, number>, tone: st
 export interface HeadSkin { tex: string; rect: [number, number, number, number]; sclera?: string; paintedScalp?: boolean }
 export const HEAD_BASE_URL = '/games/apex/avatar/heads/';
 
-interface HeadLoaded { tex: THREE.CanvasTexture; alpha: Uint8ClampedArray; size: number }
+const projectedNormals = new WeakMap<THREE.Material, { texture: {value:THREE.DataTexture|null}; rect:{value:THREE.Vector4} }>();
+interface HeadLoaded { detail?: THREE.DataTexture; tex: THREE.CanvasTexture; alpha: Uint8ClampedArray; size: number }
 const headCache = new Map<string, Promise<HeadLoaded>>();
 /** The body's skin picture with a head's own picture laid over its place (the picture's alpha fades it out at the neck). */
 function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string, scale?: THREE.Color | null): Promise<HeadLoaded> {
@@ -124,7 +126,7 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
   let p = headCache.get(key);
   if (!p) {
     // Keep live projected data-URL cache bounded
-    if (headCache.size > 16) {
+    if (headCache.size > 6) {
       for (const k of headCache.keys()) {
         if (k.includes('data:')) { headCache.delete(k); break; }
       }
@@ -132,7 +134,7 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
     p = new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error(`head skin ${headUrl.slice(0, 80)}`)); im.src = headUrl; }).then((im) => {
       const [u0, v0, u1, v1] = head.rect;
       // 1024² for live data-URL head projections (4× faster compositing during <6s extraction); 2048² for baked production heads
-      const N = headUrl.startsWith('data:') ? 1024 : 2048;
+      const N = headUrl.startsWith('data:') && im.width <= 512 ? 1024 : 2048;
       const c = document.createElement('canvas'); c.width = c.height = N;
       const g = c.getContext('2d')!;
       g.imageSmoothingEnabled = true;
@@ -241,7 +243,20 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
       ga.drawImage(im, u0 * size, v0 * size, (u1 - u0) * size, (v1 - v0) * size);
       const px = ga.getImageData(0, 0, size, size).data, alpha = new Uint8ClampedArray(size * size);
       for (let i = 0; i < alpha.length; i++) alpha[i] = px[i * 4 + 3];
-      return { tex, alpha, size };
+      let detail: THREE.DataTexture | undefined;
+      if (headUrl.startsWith('data:image/png') && im.width > 512) {
+        // Keep the residual in face UVs, independent of the tiled pore normal map.
+        const side=Math.min(1024,im.width);
+        a.width=a.height=side;
+        ga.drawImage(im,0,0,side,side);
+        const {normals}=faceDetail(ga.getImageData(0,0,side,side).data,side,side);
+        detail=new THREE.DataTexture(new Uint8Array(normals.buffer),side,side);
+        detail.magFilter=THREE.LinearFilter;
+        detail.minFilter=THREE.LinearMipmapLinearFilter;
+        detail.generateMipmaps=true;
+        detail.needsUpdate=true;
+      }
+      return { tex, alpha, size, detail };
     });
     headCache.set(key, p);
   }
@@ -418,6 +433,11 @@ function drawTeeth(mat: THREE.MeshPhysicalMaterial): void {
     sh.uniforms.uSweat = mat.userData.sweat;
     sh.uniforms.uVeins = mat.userData.veins;
     sh.uniforms.uSss = mat.userData.sss;
+    const projected=projectedNormals.get(mat);
+    if (projected) {
+      sh.uniforms.uFaceDetail=projected.texture;
+      sh.uniforms.uFaceRect=projected.rect;
+    }
     sh.uniforms.uPulse = mat.userData.pulse;
     sh.uniforms.uFaceMm = mat.userData.faceMm;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
@@ -447,6 +467,10 @@ uniform float uExertion;
 uniform float uSweat;
 uniform float uVeins;
 uniform float uSss;
+#ifdef PLAJAH_FACE_DETAIL
+uniform sampler2D uFaceDetail;
+uniform vec4 uFaceRect;
+#endif
 uniform float uPulse;
 float plajahSkin = 1.0;
 float plajahThin = 0.0;
@@ -458,13 +482,13 @@ float wrinkleDepth() {
   if (on <= 0.0) return 0.0;
   float x = vFace.x, y = vFace.y, ax = abs(x), side = step(0.0, x), d = 0.0;
   // forehead: four lines that wander a little
-  float fy = y + 0.03 * sin(x * 3.1 + y * 5.0), fm = smoothstep(2.0, 1.3, ax) * smoothstep(0.42, 0.52, y) * smoothstep(1.2, 1.08, y);
+  float fy = y + 0.03 * sin(x * 3.1 + y * 5.0), fm = (1.0 - smoothstep(1.3, 2.0, ax)) * smoothstep(0.42, 0.52, y) * (1.0 - smoothstep(1.08, 1.2, y));
   d += 0.00045 * uWrinkle[0] * fm * (wrLine(fy - 0.56, 0.032) + wrLine(fy - 0.72, 0.034) + 0.9 * wrLine(fy - 0.88, 0.034) + 0.7 * wrLine(fy - 1.03, 0.032));
   // between the brows: two upright lines, leaning out as they rise
-  d += 0.00042 * uWrinkle[1] * wrLine(ax - 0.15 - 0.12 * (y - 0.25), 0.04) * smoothstep(0.1, 0.24, y) * smoothstep(0.56, 0.36, y);
+  d += 0.00042 * uWrinkle[1] * wrLine(ax - 0.15 - 0.12 * (y - 0.25), 0.04) * smoothstep(0.1, 0.24, y) * (1.0 - smoothstep(0.36, 0.56, y));
   // the eye's outer corner: a fan of three
   vec2 c = vec2((ax - 1.42) * uFaceMm.x, (y + 0.03) * uFaceMm.y); float r = length(c), a = atan(c.y, max(c.x, 0.001));
-  float crow = (wrLine((a + 0.55) * r, 1.1) + wrLine((a + 0.08) * r, 1.1) + wrLine((a - 0.42) * r, 1.1)) * smoothstep(2.0, 5.0, c.x) * smoothstep(20.0, 11.0, r);
+  float crow = (wrLine((a + 0.55) * r, 1.1) + wrLine((a + 0.08) * r, 1.1) + wrLine((a - 0.42) * r, 1.1)) * smoothstep(2.0, 5.0, c.x) * (1.0 - smoothstep(11.0, 20.0, r));
   d += 0.0004 * mix(uWrinkle[3], uWrinkle[2], side) * crow;
   // nose wing to mouth corner
   vec2 p = vec2(ax * uFaceMm.x, y * uFaceMm.y), fa = vec2(0.48 * uFaceMm.x, -0.5 * uFaceMm.y), fb = vec2(0.98 * uFaceMm.x, -1.08 * uFaceMm.y);
@@ -484,9 +508,9 @@ if (vTooth.z < 0.5) {                                              // skin: full
   float faceBlood = (uFlush + uExertion * 0.68) * bon * clamp(0.4 + 0.6 * bcheek + 0.4 * bnose + bear, 0.0, 1.0);
   faceBlood += bon * (0.3 * bcheek * mix(uWrinkle[5], uWrinkle[4], bside) + 0.35 * bbrow * uWrinkle[1]);   // bunched skin reddens
   // Full-body capillary perfusion under exertion: neck, collarbones, upper chest, shoulders, forearms & quads warm cleanly
-  float bodyChest = smoothstep(1.12, 1.48, vBodyPos.y) * smoothstep(1.64, 1.42, vBodyPos.y);
+  float bodyChest = smoothstep(1.12, 1.48, vBodyPos.y) * (1.0 - smoothstep(1.42, 1.64, vBodyPos.y));
   float bodyArms = smoothstep(0.18, 0.38, abs(vBodyPos.x)) * smoothstep(1.05, 1.45, vBodyPos.y);
-  float bodyLegs = smoothstep(0.28, 0.72, vBodyPos.y) * smoothstep(0.96, 0.70, vBodyPos.y);
+  float bodyLegs = smoothstep(0.28, 0.72, vBodyPos.y) * (1.0 - smoothstep(0.70, 0.96, vBodyPos.y));
   float bodyFlush = (1.0 - bon) * (uExertion * 0.52 + max(0.0, uFlush) * 0.22) * clamp(0.32 + 0.58 * bodyChest + 0.42 * bodyArms + 0.28 * bodyLegs, 0.0, 1.0);
   float blood = (faceBlood + bodyFlush) * pulseBeat;
   diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 0.74, 0.72), clamp(blood, 0.0, 1.0));
@@ -494,7 +518,7 @@ if (vTooth.z < 0.5) {                                              // skin: full
   diffuseColor.rgb = mix(diffuseColor.rgb, blum * vec3(1.1, 1.05, 0.93), 0.45 * bpale);
   // Subtle anatomical subcutaneous veins on forearms/hands, temples & calves when vascularity > 0
   if (uVeins > 0.01) {
-    float vZone = clamp(smoothstep(0.26, 0.48, abs(vBodyPos.x)) + smoothstep(0.56, 0.22, vBodyPos.y) * 0.7 + bon * smoothstep(1.3, 1.85, bx) * smoothstep(0.1, 0.5, by) * 0.45, 0.0, 1.0);
+    float vZone = clamp(smoothstep(0.26, 0.48, abs(vBodyPos.x)) + (1.0 - smoothstep(0.22, 0.56, vBodyPos.y)) * 0.7 + bon * smoothstep(1.3, 1.85, bx) * smoothstep(0.1, 0.5, by) * 0.45, 0.0, 1.0);
     float vp1 = sin(vBodyPos.x * 92.0 + sin(vBodyPos.y * 28.0) * 1.9 + vBodyPos.z * 48.0);
     float vp2 = sin(vBodyPos.y * 68.0 - sin(vBodyPos.x * 34.0) * 1.6 + vBodyPos.z * 54.0);
     float veinLine = smoothstep(0.84, 0.99, abs(vp1 * 0.65 + vp2 * 0.35));
@@ -536,7 +560,7 @@ if (vTooth.z > 0.5) {
   float rBrow = exp(-(pow(rax / 1.30, 2.0) + pow((ry - 0.80) / 0.45, 2.0)));
   float rLips = exp(-(pow(rax / 0.62, 2.0) + pow((ry + 1.00) / 0.17, 2.0)));
   float rLids = exp(-(pow((rax - 1.00) / 0.50, 2.0) + pow((ry - 0.06) / 0.13, 2.0)));
-  float rJaw  = smoothstep(-0.75, -1.15, ry) * (1.0 - rLips);
+  float rJaw  = (1.0 - smoothstep(-1.15, -0.75, ry)) * (1.0 - rLips);
   float zoneR = clamp(roughnessFactor - rNose * 0.13 - rBrow * 0.09 - rLips * 0.18 - rLids * 0.07 + rJaw * 0.06, 0.26, 0.72);
   roughnessFactor = mix(roughnessFactor, zoneR, ron);
   // Exertion & athletic sweat sheen across brow, nose, collarbones, shoulders & upper chest
@@ -545,12 +569,22 @@ if (vTooth.z > 0.5) {
     roughnessFactor = clamp(roughnessFactor - sweatZone * uSweat * 0.24, 0.14, 0.74);
   }
 }`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (wrDepth > 0.0) {                                                // the crease as a dent in the surface
+#if defined(PLAJAH_FACE_DETAIL) && defined(USE_MAP) && defined(USE_NORMALMAP_TANGENTSPACE)
+  vec2 patchUv = (vMapUv-uFaceRect.xy)/max(uFaceRect.zw-uFaceRect.xy,vec2(0.00001));
+  vec2 faceSlope = (texture2D(uFaceDetail, patchUv).rg * 255.0 - 128.0) / 127.0;
+  vec2 edge = min(patchUv, 1.0-patchUv);
+  float faceWeight = smoothstep(0.0,0.04,min(edge.x,edge.y)) * smoothstep(0.90,1.0,vFace.z);
+  normal = normalize(normal + (tbn * vec3(faceSlope,0.0)) * faceWeight * 0.30);
+#endif
+{                                                // the crease as a dent in the surface
   vec3 wsx = dFdx(-vViewPosition), wsy = dFdy(-vViewPosition);
   float wbx = dFdx(-wrDepth), wby = dFdy(-wrDepth);
   vec3 wr1 = cross(wsy, normal), wr2 = cross(normal, wsx);
   float wdet = dot(wsx, wr1) * faceDirection;
-  normal = normalize(abs(wdet) * normal - sign(wdet) * (wbx * wr1 + wby * wr2));
+  // Evaluate derivatives for the full pixel quad, including crease boundaries.
+  float pixelMm = 1000.0 * max(length(wsx), length(wsy));
+  float detail = 1.0 - smoothstep(0.6, 2.5, pixelMm);
+  if (abs(wdet) > 1e-12) normal = normalize(normal - detail * (wbx * wr1 + wby * wr2) / wdet);
 }`);
   };
   mat.needsUpdate = true;
@@ -571,6 +605,18 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
   const mat = body.material as THREE.MeshPhysicalMaterial;
   mat.map = H ? H.tex : L.tex;
+  mat.defines ??= {};
+  if (H?.detail && head) {
+    const projected=projectedNormals.get(mat) ?? {texture:{value:null},rect:{value:new THREE.Vector4()}};
+    projected.texture.value=H.detail;
+    projected.rect.value.fromArray(head.rect);
+    projectedNormals.set(mat,projected);
+    mat.defines.PLAJAH_FACE_DETAIL='';
+  } else {
+    delete mat.defines.PLAJAH_FACE_DETAIL;
+    const previous=projectedNormals.get(mat);
+    if(previous) previous.texture.value=null;
+  }
   mat.normalMap = pores(); mat.normalScale = new THREE.Vector2(0.28, 0.28);
   mat.color.set(0xffffff);
   mat.vertexColors = true;

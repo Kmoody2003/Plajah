@@ -1,3 +1,4 @@
+import {wordPose} from '../../playkit/character/performanceDrive';
 /**
  * voiceSession.ts — Full-Duplex Voice, Personality Brain & Audio2Face-3D / Viseme Runtime Controller.
  *
@@ -139,6 +140,7 @@ export class HolisticVoiceSession {
   private analyser: AnalyserNode | null = null;
   private rafId = 0;
   private speakTimer = 0;
+  private speechId=0;
   private recognition: any = null;
   private active = false;
 
@@ -257,7 +259,7 @@ export class HolisticVoiceSession {
     if (this.history.length > 0 && this.history[this.history.length - 1].role === 'character') {
       this.history[this.history.length - 1].interrupted = true;
     }
-    this.callbacks.onFaceFrame?.(audioEnergyToArkitChannels({ rms: 0 }, this.getDoc()));
+    this.callbacks.onFaceFrame?.({});
     this.setState('interrupted', `Barge-in #${this.bargeInCount} — listening`);
     this.setState('listening', 'Listening after barge-in');
   }
@@ -311,7 +313,8 @@ export class HolisticVoiceSession {
     this.setState('speaking', line);
 
     const durMs = overrideMs ?? Math.max(1200, Math.min(8000, line.length * (58 / Math.max(0.5, doc.voice.rate))));
-    const started = Date.now();
+    let started = Date.now(),offset=0,native=false,ready=false;
+    const id=this.speechId;
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -319,10 +322,13 @@ export class HolisticVoiceSession {
         const u = new SpeechSynthesisUtterance(line);
         u.rate = doc.voice.rate;
         u.pitch = Math.max(0.5, Math.min(2, 1 + doc.voice.pitch / 12));
-        u.onend = () => {
+        u.onstart=()=>{if(id===this.speechId){ready=true;started=Date.now()}};
+        u.onboundary=e=>{if(id===this.speechId){offset=e.charIndex;started=Date.now();ready=true}};
+        u.onend = u.onerror = () => {
+          if(id!==this.speechId)return;
           if (this.state === 'speaking') this.finishSpeaking();
         };
-        window.speechSynthesis.speak(u);
+        window.speechSynthesis.speak(u);native=true;
       } catch { /* headless fallback */ }
     }
 
@@ -330,12 +336,13 @@ export class HolisticVoiceSession {
     const tick = () => {
       if (this.state !== 'speaking') return;
       const elapsed = (Date.now() - started) / 1000;
-      if (elapsed * 1000 >= durMs) {
+      if (id!==this.speechId)return;
+      if (elapsed * 1000 >= (native && !overrideMs ? Math.max(15000,durMs*3) : durMs)) {
         this.finishSpeaking();
         return;
       }
-      const env = 0.25 + 0.65 * Math.abs(Math.sin(elapsed * 9.5) * Math.cos(elapsed * 3.7));
-      this.callbacks.onFaceFrame?.(audioEnergyToArkitChannels({ rms: env, tSec: elapsed }, doc));
+      const pos=offset+elapsed*(native?Math.max(.5,doc.voice.rate)*16:line.length*1000/durMs);
+      this.callbacks.onFaceFrame?.(normalizeAudio2FaceFrame(wordPose(native&&!ready?'':line,pos)));
       this.speakTimer = setTimeout(tick, 33) as unknown as number;
     };
     tick();
@@ -343,11 +350,12 @@ export class HolisticVoiceSession {
 
   private finishSpeaking() {
     this.cancelPlayback();
-    this.callbacks.onFaceFrame?.(audioEnergyToArkitChannels({ rms: 0 }, this.getDoc()));
+    this.callbacks.onFaceFrame?.({});
     this.setState(this.active ? 'listening' : 'idle', this.active ? 'Listening' : 'Idle');
   }
 
   private cancelPlayback() {
+    this.speechId++;
     if (this.speakTimer) {
       clearTimeout(this.speakTimer);
       this.speakTimer = 0;

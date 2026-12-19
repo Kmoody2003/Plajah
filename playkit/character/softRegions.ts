@@ -1,3 +1,4 @@
+import {acceleration} from './performanceDrive';
 /**
  * softRegions.ts — secondary motion for the loose parts of a single merged, skinned character mesh.
  *
@@ -154,10 +155,13 @@ export class SoftRegions {
   reset() { for (const r of this.regions) { r.o.set(0, 0, 0); r.v.set(0, 0, 0); r.started = 0; } }
 
   /** After the mixer and the Forge (bone world matrices current). */
+  private previousDt=0;
   update(dt: number) {
     const t0 = performance.now();
     if (dt <= 0) return;
     dt = Math.min(dt, 0.05);
+    const prevDt=this.previousDt||dt;
+    this.previousDt=dt;
     const air = _w.copy(this.wind).sub(this.bodyVel);
     for (const r of this.regions) {
       const s = r.spec;
@@ -166,8 +170,9 @@ export class SoftRegions {
       const p = _v.copy(r.centroid).applyMatrix4(_m);
       if (r.started < 2) { r.p0.copy(r.p1); r.p1.copy(p); r.started++; continue; }
       // anchor acceleration (finite differences, lightly smoothed: a landing or a turn, not frame jitter)
-      const ax = (p.x - 2 * r.p1.x + r.p0.x) / (dt * dt), ay = (p.y - 2 * r.p1.y + r.p0.y) / (dt * dt), az = (p.z - 2 * r.p1.z + r.p0.z) / (dt * dt);
-      r.acc.set(r.acc.x + (ax - r.acc.x) * 0.5, r.acc.y + (ay - r.acc.y) * 0.5, r.acc.z + (az - r.acc.z) * 0.5);
+      const ax = acceleration(p.x,r.p1.x,r.p0.x,dt,prevDt), ay = acceleration(p.y,r.p1.y,r.p0.y,dt,prevDt), az = acceleration(p.z,r.p1.z,r.p0.z,dt,prevDt);
+      const blend=1-Math.exp(-42*dt);
+      r.acc.set(r.acc.x + (ax - r.acc.x) * blend, r.acc.y + (ay - r.acc.y) * blend, r.acc.z + (az - r.acc.z) * blend);
       r.p0.copy(r.p1); r.p1.copy(p);
       const w = 2 * Math.PI * s.hz, k = w * w, c = 2 * s.zeta * w;
       const sp = air.length();

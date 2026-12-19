@@ -159,9 +159,16 @@ varying vec3 vEyeLoc;`)
             float corner = 1.0 - 0.25 * smoothstep(0.40, 0.82, abs(b.x));
             float under = 1.0 - 0.09 * smoothstep(0.30, 0.64, -b.y);
             float irisZone = smoothstep(0.84, 0.96, el.z);
-            float caustic = irisZone * smoothstep(0.05, -0.32, el.y) * 0.16;
-            float meniscus = smoothstep(-0.36, -0.19, b.y) * smoothstep(-0.04, -0.19, b.y) * 0.10;
-            diffuseColor.rgb = diffuseColor.rgb * (lid * corner * under) * (1.0 + caustic) + vec3(0.95, 0.96, 1.0) * meniscus; }`);
+            float caustic = irisZone * (1.0 - smoothstep(-0.32, 0.05, el.y)) * 0.16;
+            float meniscus = smoothstep(-0.36, -0.19, b.y) * (1.0 - smoothstep(-0.19, -0.04, b.y)) * 0.10;
+            diffuseColor.rgb = diffuseColor.rgb * (lid * corner * under) * (1.0 + caustic) + vec3(0.95, 0.96, 1.0) * meniscus * 0.28; }`)
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          {
+            vec3 socket = normalize(vBall);
+            float tear = 1.0 - smoothstep(0.008, 0.065, abs(socket.y + 0.19 - 0.12 * socket.x * socket.x));
+            float cornea = smoothstep(0.80, 0.93, normalize(vEyeLoc).z);
+            roughnessFactor = mix(0.19, 0.055, max(cornea, tear));
+          }`);
       };
       m.material = mat;
     }

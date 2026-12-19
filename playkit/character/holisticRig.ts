@@ -206,6 +206,7 @@ export interface PlajahCharacterDoc {
     tune: HumanTuneParams;
     sliders: Record<string, number>;
     sculpt: Record<string, number>;
+    shapeControls?: Partial<import("./humanPhysiology").AnatomicalShapeControls>;
     skin: string;
     iris: string;
     muscleCorrectives: boolean;

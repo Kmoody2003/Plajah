@@ -1,3 +1,4 @@
+import {PreviewScale} from '../../../playkit/character/performanceDrive';
 /**
  * avatarDesigner.ts — the Plajah Character Designer (first home: Plajah Motorsport Apex).
  *
@@ -33,6 +34,7 @@ import { mountCharacterBuildCloth, type MountedBuildCloth } from './buildClothMo
 import { exportSceneToHolisticGlb } from './exportGlb';
 import { SplatPreviewStage } from './splatPreview';
 import { CreaturePreviewStage } from './creaturePreview';
+import { getAnimalActionsForSpecies, type AnimalActionId } from '../../../playkit/avatar/animalMocap';
 import { buildProjectedGarmentTextures } from '../../../services/characterRigger/garmentTextureProjector';
 import type { PromptCharacterResult } from '../../../services/characterRigger/promptToCharacter';
 import { buildPuppet2DRig, Puppet2DDriver } from '../../../services/vtuber/puppet2D';
@@ -211,6 +213,7 @@ function toast(msg: string) {
 // ── 3D ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const vp = $('vp');
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const previewScale=new PreviewScale();
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -404,6 +407,8 @@ function setMotion(m: typeof motion) {
   motion = m;
   if (m !== 'still') foleyRig.unlockAudio();
   else foleyRig.reset();
+  creatureStage?.setAnimalAction(null);
+  if (creatureStage?.active && state.tab === 'looks') renderPanel();
   document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === m)));
   if (m === 'still' && poser && sceneRoot) {
     poser.idle(mClock);
@@ -579,7 +584,10 @@ function updateStat() {
     const extra = ani
       ? ` · ${ani.physiology.weightKg}kg · ${ani.physiology.restingBpm}–${ani.physiology.maxBpm} BPM · ${creatureStage.organs.organCount} internal organs`
       : ` · ${creatureStage.organs.organCount} internal organs`;
-    $('stat').textContent = `${ani ? 'Animal (CC0 GLB)' : 'Argilla'} ${s.name}${extra} · ${s.triangles.toLocaleString()} tris · ${s.bones} bones (${s.buildMs}ms)`;
+    const furInfo = ani
+      ? ` · ${s.furShells} fur shells${s.groomCards ? ` · ${s.groomCards} AAA hair cards` : ''} · mocap: ${creatureStage.getAnimalAction(motion)}`
+      : '';
+    $('stat').textContent = `${ani ? 'Animal (CC0 GLB)' : 'Argilla'} ${s.name}${extra}${furInfo} · ${s.triangles.toLocaleString()} tris · ${s.bones} bones (${s.buildMs}ms)`;
     $('stat').dataset.debug = creatureStage.getDebugSummary();
     return;
   }
@@ -592,8 +600,25 @@ function updateStat() {
 }
 
 async function loadBody() {
-  const kit = await (await fetch('/__kit/kit.json')).json();
-  const gltf = await new GLTFLoader().loadAsync(`/__kit/${kit.body}`);
+  const readKit = async (url:string) => {
+    const response=await fetch(url);
+    if(!response.ok) throw Error('Missing character kit at '+url);
+    const config=await response.json();
+    if(!config?.body || !Array.isArray(config.shapes)) throw Error('Invalid character kit');
+    return config;
+  };
+  const loader=new GLTFLoader();
+  const {kit,gltf}=await (async()=>{
+    try {
+      const kit=await readKit('/__kit/kit.json');
+      return {kit,gltf:await loader.loadAsync('/__kit/'+kit.body)};
+    } catch (error) {
+      console.warn('[avatar] Loading the bundled body kit',error);
+      const kit=await readKit('/games/apex/avatar/kit.json');
+      return {kit,gltf:await loader.loadAsync('/games/apex/avatar/body.glb')};
+    }
+  })();
+
   const root = gltf.scene;
   root.traverse((o: any) => {
     if (!o.isMesh) return;
@@ -687,6 +712,7 @@ function syncHolisticDoc() {
   holisticDoc.anatomy.sliders = { ...state.sliders };
   holisticDoc.anatomy.tune = slidersToHumanTune(state.sliders);
   holisticDoc.anatomy.sculpt = { ...state.sculpt };
+  holisticDoc.anatomy.shapeControls = { ...state.anatomy };
   holisticDoc.anatomy.skin = state.skin;
   holisticDoc.anatomy.iris = state.iris;
   holisticDoc.face.faceLook = state.faceLook || undefined;
@@ -773,6 +799,32 @@ function renderPanel() {
       ${creatureStage?.active ? `<div class="ad-chips" style="margin-bottom:8px">
         <button type="button" class="ad-chip" data-exit-animal aria-pressed="true">Back to Human Rig</button>
         <button type="button" class="ad-chip" data-xray-toggle="1" aria-pressed="${state.xrayCutaway > 0.05}">${state.xrayCutaway > 0.05 ? 'X-Ray Animal Organs: ON' : 'Inspect Animal 3D Organs (X-Ray)'}</button>
+      </div>
+      ${(() => {
+        const actions = state.activeAnimalId ? getAnimalActionsForSpecies(state.activeAnimalId) : [];
+        if (!actions.length) return '';
+        const curAct = creatureStage.getAnimalAction(motion);
+        const furSt = creatureStage.getAnimalFurState();
+        const spd = creatureStage.getAnimalSpeed();
+        const spdFill = `${((spd - 0.5) / 1.1) * 100}%`;
+        const furFill = `${((furSt.furLengthScale - 0.4) / 1.4) * 100}%`;
+        return `<div class="ad-eyebrow">CC0 Motion Capture Gaits &amp; Movements</div>
+          <div class="ad-chips" style="margin-bottom:8px">${actions.map((a) => `<button type="button" class="ad-chip" data-animal-action="${a.id}" aria-pressed="${curAct === a.id}" title="${a.description}">${a.label}</button>`).join('')}</div>
+          <div class="ad-row" style="margin-bottom:8px">
+            <label>Gait Speed <output id="o-ani-speed">${spd.toFixed(2)}×</output></label>
+            <input type="range" data-slider="ani-speed" min="0.5" max="1.6" step="0.05" value="${spd.toFixed(2)}" style="--fill:${spdFill}" />
+          </div>
+          <div class="ad-eyebrow">Plajah Fur Shells &amp; AAA Hair Cards (${furSt.shellCount} shells${furSt.groomCards ? ` · ${furSt.groomCards} cards` : ''})</div>
+          <div class="ad-chips" style="margin-bottom:8px">
+            <button type="button" class="ad-chip" data-animal-fur-toggle="1" aria-pressed="${furSt.furEnabled}">3D Fur Shells: ${furSt.furEnabled ? 'ON' : 'OFF'}</button>
+            ${furSt.groomCards > 0 ? `<button type="button" class="ad-chip" data-animal-groom-toggle="1" aria-pressed="${furSt.groomEnabled}">AAA Hair Groom: ${furSt.groomEnabled ? 'ON' : 'OFF'}</button>` : ''}
+          </div>
+          ${furSt.shellCount > 0 ? `<div class="ad-row" style="margin-bottom:10px">
+            <label>Coat Fur Length <output id="o-ani-fur-len">${Math.round(furSt.furLengthScale * 100)}%</output></label>
+            <input type="range" data-slider="ani-fur-len" min="0.4" max="1.8" step="0.05" value="${furSt.furLengthScale.toFixed(2)}" style="--fill:${furFill}" />
+          </div>` : ''}`;
+      })()}
+      <div style="display:none">
       </div>` : ''}
       ${animalSections}
       <div class="ad-eyebrow">Woman Character Rig Templates (${WOMAN_CHARACTER_TEMPLATES.length} Measured Sheets)</div>
@@ -991,6 +1043,8 @@ function loadAnimalBase(specOrId: string | AnimalBaseSpec) {
     state.view = 'full';
     document.querySelectorAll<HTMLButtonElement>('.ad-view').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === 'full')));
     updateStat();
+    updateStat();
+    if (state.tab === 'looks') renderPanel();
     toast(`Loaded ${spec.name} CC0 sculpted rig (${spec.physiology.weightKg}kg · ${spec.physiology.restingBpm}–${spec.physiology.maxBpm} BPM · ${spec.physiology.coatSummary}) · ${creatureStage.organs.organCount} 3D internal organs.`);
   };
   const stats = creatureStage.showAnimal(spec, () => finalizeLoadedAnimal());
@@ -1100,6 +1154,32 @@ app.addEventListener('click', (e) => {
   else if (d.motion) setMotion(d.motion as typeof motion);
   else if (el.dataset.sculptReset !== undefined) { for (const c of SCULPT) if (c.face) delete state.sculpt[c.id]; applyBody(); renderPanel(); }
   else if (d.animal) { loadAnimalBase(d.animal); renderPanel(); }
+  else if (d.animalAction) {
+    const act = d.animalAction as AnimalActionId;
+    creatureStage?.setAnimalAction(act);
+    const barMode: typeof motion = act === 'idle' || act === 'sit' || act === 'graze' || act === 'play-bow' || act === 'howl' || act === 'shake-off'
+      ? 'still'
+      : act === 'run' ? 'run'
+        : act === 'jump' || act === 'kick' ? 'jump'
+          : 'walk';
+    motion = barMode;
+    document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === barMode)));
+    updateStat();
+    renderPanel();
+    toast(`Playing CC0 mocap: ${el.textContent?.trim() ?? act}`);
+  }
+  else if (d.animalFurToggle !== undefined) {
+    const next = !(creatureStage?.getAnimalFurState().furEnabled ?? true);
+    creatureStage?.setAnimalFurEnabled(next);
+    renderPanel();
+    toast(next ? '3D Volumetric Fur Shells: ON' : '3D Volumetric Fur Shells: OFF');
+  }
+  else if (d.animalGroomToggle !== undefined) {
+    const next = !(creatureStage?.getAnimalFurState().groomEnabled ?? true);
+    creatureStage?.setAnimalGroomEnabled(next);
+    renderPanel();
+    toast(next ? 'Plajah AAA Hair Cards (Mane/Tail/Ruff): ON' : 'Plajah AAA Hair Cards: OFF');
+  }
   else if (d.exitAnimal !== undefined) { exitCreatureMode(); setView('full'); renderPanel(); }
   else if (d.xrayToggle !== undefined) {
     const next = state.xrayCutaway > 0.05 ? 0 : 0.72;
@@ -1353,6 +1433,20 @@ app.addEventListener('input', (e) => {
     }
     return;
   }
+  if (id === 'ani-speed') {
+    creatureStage?.setAnimalSpeed(v);
+    el.style.setProperty('--fill', `${((v - 0.5) / 1.1) * 100}%`);
+    const o = document.getElementById('o-ani-speed');
+    if (o) o.textContent = `${v.toFixed(2)}×`;
+    return;
+  }
+  if (id === 'ani-fur-len') {
+    creatureStage?.setAnimalFurLengthScale(v);
+    el.style.setProperty('--fill', `${((v - 0.4) / 1.4) * 100}%`);
+    const o = document.getElementById('o-ani-fur-len');
+    if (o) o.textContent = `${Math.round(v * 100)}%`;
+    return;
+  }
   if (id === 'an-xray') {
     setXRayCutaway(v);
     el.style.setProperty('--fill', `${(v / 0.85) * 100}%`);
@@ -1452,6 +1546,7 @@ function applyHolisticDoc(next: PlajahCharacterDoc, opts?: { deferRedress?: bool
   exitCreatureMode();
   holisticDoc = next;
   const cfg = toAvatarConfig(next);
+  state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES, ...next.anatomy.shapeControls };
   Object.assign(state.sliders, cfg.sliders);
   state.skin = cfg.skin;
   state.iris = cfg.iris;
@@ -1464,6 +1559,7 @@ function applyHolisticDoc(next: PlajahCharacterDoc, opts?: { deferRedress?: bool
   const nameEl = $('name') as HTMLInputElement | null;
   if (nameEl) { nameEl.value = next.name || cfg.name; savedHumanName = nameEl.value; }
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
+  syncBodyComposition();
   if (!opts?.deferRedress) {
     redress();
     applyIris();
@@ -1650,9 +1746,15 @@ function render2DStage(nowSec: number, talkOpen: number) {
 // ── loop ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const clock = new THREE.Clock();
 function frame() {
-  const dt = Math.min(0.05, clock.getDelta());
+  const frameDt=clock.getDelta();
+  const dt=Math.min(.05,frameDt);
+  const mode=holisticTabs.previewQuality;
+  const nativeRatio=Math.min(2,window.devicePixelRatio);
+  const ratio=mode==='Game'?Math.min(1,nativeRatio):mode==='Cinema'?nativeRatio:nativeRatio*previewScale.update(frameDt);
+  if(Math.abs(renderer.getPixelRatio()-ratio)>.001)renderer.setPixelRatio(ratio);
   const nowSec = performance.now() * 0.001;
-  const talkOpen = nowSec < speakingUntil ? 0.18 + Math.abs(Math.sin(nowSec * 14.5)) * 0.52 : 0;
+  const performanceFace=holisticTabs.performanceChannels(nowSec);
+  const talkOpen=liveFaceChannels.jawOpen??performanceFace.jawOpen??0;
   const emoFrame = holisticTabs.currentEmotionalFrame(nowSec, talkOpen);
   if (camGoal) {
     controls.target.lerp(camGoal.target, 1 - Math.exp(-dt * 6));
@@ -1693,13 +1795,14 @@ function frame() {
   if (face) {
     if (perfLook && perfLook !== state.faceLook) { perfLook = ''; face.play(null); }
     const baseExpr = EXPRESSIONS[state.expression] ?? {};
-    const merged: Record<string, number> = { ...baseExpr, ...(emoFrame?.faceChannels ?? {}), ...liveFaceChannels };
-    if (talkOpen > 0) {
+    const merged: Record<string, number> = { ...baseExpr, ...(emoFrame?.faceChannels ?? {}), ...performanceFace, ...liveFaceChannels };
+    if (talkOpen > 0 && !("mouthFunnel" in performanceFace) && liveFaceChannels.jawOpen==null) {
       driveSpeechVisemes(nowSec, Math.min(1, talkOpen * 1.25), {
         energy: emoFrame ? emoFrame.audioProsody.energyGain : 1.0,
         baseSmile: state.expression === 'smile' ? 0.30 : emoFrame ? Math.max(0.04, emoFrame.vad.valence * 0.35) : 0.08,
       }, merged);
     }
+    if(talkOpen>0)merged.jawOpen=talkOpen;
     face.expression = merged;
     face.life = !noBlink; face.lookAt = noBlink ? null : camera.position;
     face.update(dt, noBlink);
@@ -1774,6 +1877,7 @@ const faceTools = new FaceTools({
   helpers: (on) => scene.traverse((o: any) => { if (o.isMesh && /^(hair|beard|brow|lashes|gear|skirt|collar)/.test(o.name)) o.visible = on; if (o.isGroup && /^(hair:|beard:|brows|gear:)/.test(o.name)) o.visible = on; }),
 }, vp, ctx.role, () => { if (state.tab === 'face') renderPanel(); });
 const holisticTabs = new HolisticTabsController({
+  doctorRoot: () => creatureStage?.active ? creatureStage.root : sceneRoot,
   doc: () => holisticDoc,
   syncFromSliders: () => syncHolisticDoc(),
   setActivePreview: (m) => setActivePreview(m),
@@ -1984,11 +2088,47 @@ const holisticTabs = new HolisticTabsController({
   foleyEnabled: () => foleyRig.enabled,
   setFoleyEnabled: (on) => { foleyRig.enabled = on; if (on) foleyRig.unlockAudio(); },
   mountedClothSpecs: () => mountedBuildCloth?.clothSpecs ?? [],
+  studioAction: async (action): Promise<string> => {
+    const studio = await import('../../../services/characterRigger/nativeStudio');
+    const root=creatureStage?.active ? creatureStage.root : sceneRoot;
+    if (!root) throw Error('Wait for the 3D model to load.');
+    if (action==='save' || action==='swap') {
+      if (creatureStage?.active) throw Error('Checkpoints currently support human characters.');
+      const previous=action==='swap' ? await studio.loadTake() : null;
+      syncHolisticDoc();
+      await studio.saveTake({doc:holisticDoc, head:state.projectedHead ?? null, camera:camera.position.toArray(),
+        target:controls.target.toArray(), fov:camera.fov, exposure:renderer.toneMappingExposure});
+      if(!previous) return 'Character checkpoint saved on this device.';
+      clearBuildCloth();
+      applyHolisticDoc(previous.doc,{deferRedress:true});
+      state.projectedHead=previous.head;
+      pendingLikeness=null; pendingHair=null;
+      faceTools.invalidate();
+      setActivePreview('3d_layered');
+      redress(); applyIris();
+      camera.position.fromArray(previous.camera); controls.target.fromArray(previous.target);
+      camera.fov=previous.fov; camera.updateProjectionMatrix(); controls.update();
+      renderer.toneMappingExposure=previous.exposure;
+      return 'Checkpoint opened. Swap again to return.';
+    }
+    const blob=action==='usdz' ? await studio.posedUsd(root) : await studio.studioImage(renderer,scene,root,camera,action==='sheet');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=(holisticDoc.name || 'character').replace(/[^a-z0-9_-]+/gi,'-')+'-'+action+(action==='usdz'?'.usdz':'.png');
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    return 'Exported '+a.download;
+  },
   exportGlb: async (ext) => {
     const targetRoot = creatureStage?.active ? creatureStage.root : sceneRoot;
     if (!targetRoot) return null;
     syncHolisticDoc();
-    const res = await exportSceneToHolisticGlb(targetRoot, holisticDoc, mountedBuildCloth?.clothSpecs ?? [], ext);
+    let res = await exportSceneToHolisticGlb(targetRoot, holisticDoc, mountedBuildCloth?.clothSpecs ?? [], ext === 'vrm' ? 'vrm' : 'glb');
+    if (ext === 'vfx') {
+      const { vfxArchive, faceTiles } = await import('../../../services/characterRigger/vfxArchive');
+      const projected = creatureStage?.active ? null : state.projectedHead;
+      const packed = vfxArchive(new Uint8Array(await res.blob.arrayBuffer()), projected, await faceTiles(projected));
+      res = { blob:new Blob([new Uint8Array(packed)], {type:'application/zip'}), byteLength:packed.length, filename:res.filename.slice(0,-4)+'-vfx.zip' };
+    }
     const url = URL.createObjectURL(res.blob);
     const a = document.createElement('a');
     a.href = url;

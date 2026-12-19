@@ -358,7 +358,7 @@ export class FaceTools {
   async fitFromHeadPanels(
     panels: { front: SheetPanel; threeQuarter?: SheetPanel; profile?: SheetPanel },
     opts: { projectTexture?: boolean; skinRgb?: [number, number, number]; hairRgb?: [number, number, number]; fast?: boolean } = {},
-  ): Promise<ProjectedHeadResult | null> {
+  ): Promise<Partial<ProjectedHeadResult> | null> {
     const body = this.host.body(), map = this.host.map();
     if (!body || !map) return null;
     const rgbaToCanvas = (rgba: { width: number; height: number; data: Uint8ClampedArray }) => {
@@ -420,7 +420,15 @@ export class FaceTools {
 
     // Opportunistic neural depth from local OpenVINO Arc/NPU lane (`:51125`) ONLY when cached probe saw it online!
     const snap = await probeHolisticRuntimes().catch(() => null);
-    const ovDepth = snap?.openVino ? await runOpenVinoMoge(panels.front.rgba, { timeoutMs: 450, health: snap.openVino }).catch(() => null) : null;
+    const local = snap?.openVino;
+    const depthOf = (rgba: SheetPanel['rgba']) => local
+      ? runOpenVinoMoge(rgba, { timeoutMs: opts.fast ? 450 : 2500, health: local }).catch(() => null)
+      : Promise.resolve(null);
+    const [ovDepth, oblique] = await Promise.all([
+      depthOf(panels.front.rgba),
+      threeQuarterView && panels.threeQuarter ? depthOf(panels.threeQuarter.rgba) : null,
+    ]);
+    if (oblique && threeQuarterView) threeQuarterView.depth = { data: oblique.depth, width: oblique.width, height: oblique.height };
     const frontView: HeadLandmarkView = {
       lm: frontNorm,
       width: frontCv.width,
@@ -505,20 +513,23 @@ export class FaceTools {
             await raf();
             const checkF = await this.shot(0);
             const checkQ = threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
-            if (checkF) {
-              const checkFb = computeRenderResidualCorrections(checkF.lm, this.photo.lm, eyeSpanM, { gain: 0 });
-              if (checkFb.rmsMm <= bestRmsMm + 0.08) {
+            if (checkF && (!renQ || checkQ)) {
+              const checkFb = computeRenderResidualCorrections(checkF.lm, this.photo.lm, eyeSpanM, {
+                gain: 0, qRenderLm: renQ ? checkQ?.lm : null,
+                qRefLm: threeQuarterProj?.lm, qYawRad: threeQuarterProj?.yawRad,
+              });
+              if (checkFb.rmsMm <= bestRmsMm) {
                 bestRmsMm = checkFb.rmsMm;
                 bestReport = { ...refined, closedLoopRmsMm: checkFb.rmsMm, closedLoopGeometryPct: checkFb.geometryPct };
                 bestFinalShot = checkF;
                 bestQShot = checkQ;
-              } else {
-                // Revert cleanly if refinement ever regressed rendered alignment
-                this.host.commit(bestReport.likeness, true);
-                this.invalidate();
-                this.bind();
-                await raf();
               }
+            }
+            if (bestReport.likeness === geometryReport.likeness) {
+              this.host.commit(bestReport.likeness, true);
+              this.invalidate();
+              this.bind();
+              await raf();
             }
           }
         }
@@ -540,7 +551,7 @@ export class FaceTools {
             this.host.map() ?? map,
             finalShot,
             !opts.fast && threeQuarterProj && qShot ? { threeQuarter: { img: threeQuarterProj.img, lm: threeQuarterProj.lm, shot: qShot } } : undefined,
-            opts.fast ? 512 : 1024,
+            opts.fast ? 512 : Math.max(frontCv.width, frontCv.height) > 1024 ? 2048 : 1024,
           );
           if (proj) {
             projResult = { ...proj, geometryReport };
@@ -553,7 +564,7 @@ export class FaceTools {
         ? `3D head sculpted (${geometryReport.viewsUsed.join(' + ')}): ${geometryReport.beforeMm.toFixed(1)}mm → ${geometryReport.afterMm.toFixed(1)}mm${geometryReport.closedLoopGeometryPct ? ` · ${geometryReport.closedLoopGeometryPct.toFixed(1)}% render geometry (${geometryReport.closedLoopRmsMm?.toFixed(1)}mm)` : ''}.`
         : 'Matched head geometry.';
       this.onChange();
-      return projResult ?? (geometryReport ? { headSkin: this.lastProjected?.headSkin!, geometryReport } : null);
+      return projResult ?? (geometryReport ? { geometryReport } : null);
     } finally {
       cam.fov = saved.fov; cam.updateProjectionMatrix();
       cam.position.copy(saved.pos); this.host.controls.target.copy(saved.tgt); this.host.controls.update();

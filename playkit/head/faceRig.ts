@@ -123,6 +123,17 @@ export function rigPose(want: Record<string, number>, gaze: Gaze, out: Record<st
   // a pucker and a wide smile fight: the pucker narrows what the corners can do
   const pucker = Math.max(out.mouthPucker ?? 0, (out.mouthFunnel ?? 0) * 0.6);
   if (pucker > 0) for (const s of ['Left', 'Right']) for (const ch of ['mouthSmile', 'mouthStretch', 'mouthDimple']) if (out[ch + s]) set(out, ch + s, out[ch + s] * (1 - 0.7 * pucker));
+  // Couple the upper lip to the nose and support open smiles with the lower lip.
+  // Preserve stronger authored channels and keep the two sides independent.
+  for (const side of ['Left','Right']) {
+    const sneer = out['noseSneer'+side] ?? 0;
+    const smile = out['mouthSmile'+side] ?? 0;
+    const open = c01((out.jawOpen ?? 0)-(out.mouthClose ?? 0));
+    const lift = sneer * (0.19 + 0.12 * smile) * (1-pucker);
+    const lower = smile * open * (1-pucker) * 0.22;
+    if (lift>0.001) set(out,'mouthUpperUp'+side,Math.max(out['mouthUpperUp'+side] ?? 0,lift));
+    if (lower>0.001) set(out,'mouthLowerDown'+side,Math.max(out['mouthLowerDown'+side] ?? 0,lower));
+  }
   // apply non-linear anatomical combo correctives (smile×jaw, funnel×jaw, blink×down-gaze, concerned brow)
   applyComboCorrectives(out, g.pitch);
   return g;

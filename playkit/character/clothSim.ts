@@ -343,7 +343,30 @@ export class ClothSim {
           const cx = cap.wa.x + sx * t, cy = cap.wa.y + sy * t, cz = cap.wa.z + sz * t;
           const ox = x[i] - cx, oy = x[i + 1] - cy, oz = x[i + 2] - cz;
           const d = Math.sqrt(ox * ox + oy * oy + oz * oz), min = cap.r * scale + r;
-          if (d < min && d > 1e-6) { const k2 = min / d; x[i] = cx + ox * k2; x[i + 1] = cy + oy * k2; x[i + 2] = cz + oz * k2; }
+          if (d < min) {
+            let nx=ox, ny=oy, nz=oz;
+            if (d < 1e-6) {
+              // At the capsule axis the normal is undefined. Recover a radial direction
+              // from the bind anchor, falling back to a perpendicular for a centered pin.
+              nx=anchor[i]-cx; ny=anchor[i+1]-cy; nz=anchor[i+2]-cz;
+              const along = l2 > 1e-10 ? (nx*sx+ny*sy+nz*sz)/l2 : 0;
+              nx-=sx*along; ny-=sy*along; nz-=sz*along;
+              if (nx*nx+ny*ny+nz*nz < 1e-12) {
+                if (l2<=1e-10) { nx=1; ny=0; nz=0; }
+                else if (Math.abs(sx)>Math.abs(sz)) { nx=-sy; ny=sx; nz=0; }
+                else { nx=0; ny=-sz; nz=sy; }
+              }
+            }
+            const k2=1/Math.hypot(nx,ny,nz);
+            nx*=k2; ny*=k2; nz*=k2;
+            const vx=x[i]-prev[i], vy=x[i+1]-prev[i+1], vz=x[i+2]-prev[i+2];
+            const inward=Math.min(0,vx*nx+vy*ny+vz*nz);
+            x[i]=cx+nx*min; x[i+1]=cy+ny*min; x[i+2]=cz+nz*min;
+            // Eliminate inward velocity without turning a projection into a launch impulse.
+            prev[i]=x[i]-(vx-nx*inward)*0.98;
+            prev[i+1]=x[i+1]-(vy-ny*inward)*0.98;
+            prev[i+2]=x[i+2]-(vz-nz*inward)*0.98;
+          }
         }
         const ax = anchorPrev[i] + (anchor[i] - anchorPrev[i]) * a, ay = anchorPrev[i + 1] + (anchor[i + 1] - anchorPrev[i + 1]) * a, az = anchorPrev[i + 2] + (anchor[i + 2] - anchorPrev[i + 2]) * a;
         const ox = x[i] - ax, oy = x[i + 1] - ay, oz = x[i + 2] - az;

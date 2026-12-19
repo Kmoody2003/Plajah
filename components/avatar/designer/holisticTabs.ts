@@ -1,3 +1,4 @@
+import {sampleFace,wordPose} from '../../../playkit/character/performanceDrive';
 /**
  * holisticTabs.ts — modular UI controllers for the unified Plajah Character Rigger:
  *   • Capture (single photo / turnaround / flat-lay → multi-chip perception & fast 3DGS + 2D rig orchestration)
@@ -123,6 +124,7 @@ export interface HolisticTabsHost {
   ): Promise<{ projected: boolean; report?: MultiViewHeadFitReport }>;
   loadPhotoTo2DPuppet(file: Blob): Promise<void>;
   applyExtractedDoc(doc: PlajahCharacterDoc, opts?: { deferRedress?: boolean }): void;
+  doctorRoot?(): import('three').Object3D | null;
   setAccuracyReport?(accuracy: PlajahCharacterDoc['accuracy']): void;
   saveDraft?(): Promise<void>;
   publishToLook?(lookId: string): Promise<boolean>;
@@ -135,7 +137,8 @@ export interface HolisticTabsHost {
   clearBuildCloth(): void;
   foleyEnabled(): boolean;
   setFoleyEnabled(on: boolean): void;
-  exportGlb(ext: 'glb' | 'vrm'): Promise<{ filename: string; byteLength: number } | null>;
+  studioAction?(action: 'still'|'sheet'|'usdz'|'save'|'swap'): Promise<string>;
+  exportGlb(ext: 'glb' | 'vrm' | 'vfx'): Promise<{ filename: string; byteLength: number } | null>;
   mountedClothSpecs(): readonly ClothSimSpec[];
   loadSplatPly(file: Blob): Promise<number>;
   /** Build and stage a live rigged Argilla Creature / Hybrid inside the viewport. */
@@ -193,7 +196,27 @@ const chip = (attrs: string, label: string, on: boolean, color?: string) =>
 const sliderRow = (label: string, attr: string, min: number, max: number, step: number, v: number, shown: string) =>
   `<div class="ad-slider"><label>${esc(label)}<output>${esc(shown)}</output></label><input type="range" ${attr} min="${min}" max="${max}" step="${step}" value="${v}" style="--fill:${((v - min) / Math.max(1e-6, max - min)) * 100}%"/></div>`;
 
+import {examineRig,relaxRig} from '../../../services/characterRigger/rigDoctor';
+import {firstPassLabel} from '../../../services/characterRigger/identityGuard';
 export class HolisticTabsController {
+  private doctor?:{root:import('three').Object3D;report:ReturnType<typeof examineRig>;message:string;undo?:()=>void};
+  private doctorPanel(){
+    const root=this.host.doctorRoot?.();
+    if(!root)return '';
+    if(this.doctor?.root!==root)this.doctor=undefined;
+    const r=this.doctor?.report;
+    return `<div class="ad-eyebrow">Rig Doctor</div>
+      <div class="ad-chips"><button class="ad-chip" data-h-doctor="scan">Test bends</button>
+      ${r?.invalid?'<button class="ad-chip" data-h-doctor="repair">Repair weights</button>':''}
+      ${this.doctor?.undo?'<button class="ad-chip" data-h-doctor="undo">Undo last repair</button>':''}</div>
+      <p>Bind-pose simulation. Flags triangle edges stretching or shrinking more than 2.5×. Review in motion before export.</p>
+      ${r?`<div class="ad-card-stack"><strong>${esc(this.doctor!.message)}</strong>
+      <div>${r.vertices} vertices · ${r.invalid} invalid · ${r.poses.length}/10 bends tested</div>
+      ${r.warnings.map(w=>'<div>'+esc(w)+'</div>').join('')}
+      ${r.findings.map(x=>`<div>${esc(x.mesh)} · ${esc(x.joint)} · ${x.flagged} triangles · worst ${x.worstRatio.toFixed(1)}× near vertex ${x.vertex}
+        <button class="ad-chip" data-h-doctor="relax" data-joint="${esc(x.joint)}">Try smoothing</button></div>`).join('')}
+      </div>`:''}`;
+  }
   probe: LocalEngineProbe = {
     npuOnline: false,
     npuDevices: [],
@@ -214,9 +237,11 @@ export class HolisticTabsController {
   captureHeadSheetFile: File | null = null;
   captureFlatLayFile: File | null = null;
   captureVideoFile: File | null = null;
+  private studioBusy = false;
   lastPanels: SheetPanel[] = [];
   lastMeasurement: MultiViewCharacterMeasurement | null = null;
   lastAccuracy: CharacterAccuracyReport | null = null;
+  private firstPass: CharacterAccuracyReport | null = null;
   lastAgenticReport: RecursiveAgenticReport | null = null;
   lessonStore: RigLessonStore = createSeedLessonStore();
   lastProjectedHead = false;
@@ -231,6 +256,14 @@ export class HolisticTabsController {
   secondaryBlend = 0.35;
   emotionIntensity = 1.0;
   activeTimelineId = '';
+  previewQuality='Auto';
+  private preview?:{line:string;start:number;offset:number;rate:number;end:number};
+  performanceChannels(now:number):Record<string,number>{
+    const p=this.preview;
+    if(p&&now<p.end)return wordPose(p.line,p.offset+(now-p.start)*p.rate*16);
+    const clip=this.activeTimelineId&&this.performanceDataset.clips.find(c=>c.id===this.activeTimelineId);
+    return clip?sampleFace(clip.samples,(now-this.timelineStartedAtSec)%Math.max(1.5,clip.durationSec)):{};
+  }
   timelineStartedAtSec = 0;
   activeGaitMetrics: ExtractedGaitMetrics | null = null;
   studioCategory: StudioStudyCategory = 'acting_emotion';
@@ -540,8 +573,29 @@ export class HolisticTabsController {
       <div class="ad-eyebrow">Reference match (${acc.overallPct.toFixed(1)}% / ${acc.targetPct}% · ${acc.passesGate ? 'PASS' : 'BELOW GATE'})</div>
       <div class="ad-card-stack">
         <div class="ad-note">${acc.viewsVerified.length ? 'Rendered views: ' + esc(acc.viewsVerified.join(', ')) : 'Estimate only. No views verified.'}</div>
-        ${acc.faceIdentityPct == null ? '<div class="ad-note">Face identity unmeasured. Visual scores do not establish likeness.</div>' : ''}
+          ${this.firstPass?`<div class="ad-note">First render · ${this.firstPass.overallPct.toFixed(1)}% reference match. ${firstPassLabel(this.firstPass)}</div>`:''}
+          ${acc.faceIdentityPct == null ? '<div class="ad-note">Face identity unmeasured. Visual scores do not establish likeness.</div>' : ''}
         ${(this.lastAccuracy?.perView ?? []).map(view => '<div class="ad-metric"><span>' + esc(view.role) + ' match</span><b>' + view.compositePct.toFixed(1) + '%</b></div>').join('')}
+        ${(this.lastAccuracy?.perView ?? []).filter(v=>v.overlay).sort((a,b)=>a.silhouetteIoU-b.silhouetteIoU).map((v,i)=>{
+          const o=v.overlay!;
+          const hint=o.worstBand<0?'No outline difference at this scale.':'Largest mismatch lies '+(o.worstBand*12.5)+'–'+((o.worstBand+1)*12.5)+'% down the image.';
+          return `<details ${i===0?'open':''}>
+            <summary style="cursor:pointer">${esc(v.role)} · ${v.silhouetteIoU.toFixed(1)}% silhouette overlap</summary>
+            <div style="display:flex;gap:14px;align-items:center;padding:10px;background:#141422;border-radius:10px">
+              <svg viewBox="0 0 96 192" width="96" height="192" style="flex-shrink:0" role="img" aria-label="Aligned reference and render comparison" shape-rendering="crispEdges">
+                <path fill="#777c91" d="${esc(o.overlap)}"/><path fill="#58dbec" d="${esc(o.missing)}"/><path fill="#ff9972" d="${esc(o.excess)}"/>
+                ${o.worstBand<0?'':'<rect x="1" width="94" y="'+o.worstBand*24+'" height="24" fill="none" stroke="#fff" stroke-dasharray="3 3"/>'}
+              </svg>
+              <div style="font-size:12px;line-height:1.6">
+                <div style="color:#58dbec">Reference only</div>
+                <div style="color:#ff9972">Model only</div>
+                <div style="color:#c0c6db">Gray · overlap</div>
+                <p>${hint}</p>
+                <div>Check pose, hair and clothing before changing body shape.</div>
+              </div>
+            </div>
+          </details>`;
+        }).join('')}
         <div class="ad-metric"><span>Silhouette IoU</span><b>${acc.silhouettePct.toFixed(1)}%</b></div>
         <div class="ad-metric"><span>Proportions (32-slice)</span><b>${acc.proportionPct.toFixed(1)}%</b></div>
         <div class="ad-metric"><span>Lab Color Match</span><b>${acc.colorPct.toFixed(1)}%</b></div>
@@ -804,6 +858,9 @@ export class HolisticTabsController {
       title: 'Rig, Muscle & Physiology',
       subtitle: 'Unified bodyContract v2 ↔ forge58 ↔ MHR skeleton, live pose-space muscle flexing, blood flow & 2D rig.',
       body: `
+        <div class="ad-eyebrow">Preview resolution</div>
+        <div class="ad-chips">${['Auto','Game','Cinema'].map(q=>chip('data-h-quality="'+q+'"',q,this.previewQuality===q)).join('')}</div>
+        ${this.doctorPanel()}
         <div class="ad-eyebrow">Active Stage Medium</div>
         <div class="ad-chips">
           ${chip('data-h-preview="3d_layered"', '3D Layered Mesh', d.mediums.activePreview === '3d_layered')}
@@ -860,9 +917,22 @@ export class HolisticTabsController {
     const report = evaluateExportReadiness(d, { mountedClothSpecs: specs });
 
     return {
-      title: 'Export & Ship',
+      title: 'Plajah Studio & Export',
       subtitle: 'One holistic character package usable across Games, VTuber, Fabula 2D/3D, Chora, and Profiles.',
       body: `
+        <div class="ad-eyebrow">Render in Plajah</div>
+        <div class="ad-chips">
+          <button class="ad-chip" data-h-studio="still">4K still</button>
+          <button class="ad-chip" data-h-studio="sheet">4-view sheet</button>
+          <button class="ad-chip" data-h-studio="usdz">Posed USDZ</button>
+        </div>
+        <div class="ad-note">Render the current pose with studio lighting. The still uses a centered 16:9 camera. The square sheet shows front, three-quarter, side and back. USDZ freezes the pose with standard materials.</div>
+        <div class="ad-eyebrow">Local character checkpoint</div>
+        <div class="ad-chips">
+          <button class="ad-chip" data-h-studio="save">Save or replace checkpoint</button>
+          <button class="ad-chip" data-h-studio="swap">Swap with checkpoint</button>
+        </div>
+        <div class="ad-note">One human character, projected face and camera on this device. Swap again to return. Live simulation and playback are excluded.</div>
         <div class="ad-eyebrow">Export Readiness Gates (${report.score}% · ${report.ready ? 'READY' : 'NEEDS ATTENTION'})</div>
         <div class="ad-card-stack">
           ${report.checks.map((ck) => `
@@ -883,10 +953,15 @@ export class HolisticTabsController {
 
         <div class="ad-chips" style="margin-top:12px">
           <button class="ad-chip" data-h-export-glb="glb" aria-pressed="true">Export Hero .GLB</button>
+
           <button class="ad-chip" data-h-export-glb="vrm">Export .VRM Bundle</button>
           <button class="ad-chip" data-h-export-2d>Export 2D Rig (.plajah2d.json)</button>
           <button class="ad-chip" data-h-export-json>Download .plajahchar.json</button>
           <button class="ad-chip" data-h-copy-prompt>Copy Persona Prompt</button>
+        </div>
+        <div class="ad-eyebrow">Optional external tools</div>
+        <div class="ad-chips">
+          <button class="ad-chip" data-h-export-glb="vfx" title="GLB, face textures and a Blender conversion script">Blender transfer (.ZIP)</button>
         </div>
       `,
     };
@@ -896,6 +971,25 @@ export class HolisticTabsController {
 
   click(el: HTMLElement): boolean {
     const ds = el.dataset;
+    if(ds.hQuality){this.previewQuality=ds.hQuality;this.host.onChange();return true}
+    if(ds.hDoctor){
+      const root=this.host.doctorRoot?.();
+      if(!root)return true;
+      const previous=this.doctor?.root===root?this.doctor.undo:undefined;
+      if(ds.hDoctor==='undo')previous?.();
+      if(ds.hDoctor==='relax'){
+        const result=relaxRig(root,ds.joint||'');
+        this.doctor={root,report:result.report,undo:result.saved?result.undo:previous,
+          message:result.saved?`Applied locally. ${result.saved} fewer triangle flags across bends.`:'No safe improvement. Mesh unchanged.'};
+      }else{
+        const scan=examineRig(root,ds.hDoctor==='repair');
+        this.doctor={root,report:scan.repaired?examineRig(root):scan,
+          undo:scan.repaired?scan.undo:ds.hDoctor==='undo'?undefined:previous,
+          message:scan.repaired?`Repaired ${scan.repaired} vertices.`:ds.hDoctor==='undo'?'Last repair undone.':'Scan complete.'};
+      }
+      this.host.onChange();
+      return true;
+    }
     const d = this.host.doc();
 
     if (ds.hPromptPreset) {
@@ -1014,6 +1108,7 @@ export class HolisticTabsController {
         this.lastPanels = res.panels;
         this.lastMeasurement = res.analysis.measurement;
         this.lastAccuracy = res.accuracy;
+        this.firstPass = null;
         this.host.exitPromptCreature?.();
         // Clear any colliding standalone Build XPBD cloth; precision-fitted bodyContract garments tinted
         // to the exact sheet colors & fabrics dress cleanly with zero skin pokethrough.
@@ -1059,6 +1154,10 @@ export class HolisticTabsController {
             const r = fitRes.report;
             const cl = r.closedLoopGeometryPct ? `, ${r.closedLoopGeometryPct.toFixed(1)}% render fit (${r.closedLoopRmsMm?.toFixed(1)}mm)` : '';
             headFitSummary = ` · 3D head sculpted (${r.viewsUsed.join('+')}: ${r.beforeMm.toFixed(1)}→${r.afterMm.toFixed(1)}mm${cl})`;
+            const depth=r.profileDepth;
+            if(depth)headFitSummary+=depth.applied
+              ? ' | Profile depth from '+depth.landmarks+' landmarks ('+depth.regions.join(', ')+'). Largest adjustment '+depth.maxChangeMm.toFixed(1)+' mm.'
+              : ' | Insufficient visible profile for direct depth correction. Use an unobstructed side view.';
           }
         } else if (headFrontPanel) {
           const headBlob = await rgbaToPngBlob(headFrontPanel.rgba);
@@ -1103,6 +1202,7 @@ export class HolisticTabsController {
           });
         }
         if (verified) {
+          this.firstPass = verified;
           this.lastAccuracy = verified;
           const accObj = {
             targetPct: verified.targetPct,
@@ -1380,12 +1480,16 @@ export class HolisticTabsController {
       const ef = this.currentEmotionalFrame(performance.now() * 0.001, 0.5);
       const effRate = ef ? ef.audioProsody.speakingRate : d.voice.rate;
       const effPitch = ef ? ef.audioProsody.pitchShiftSemitones : d.voice.pitch;
-      this.host.triggerSpeakingPulse(Math.max(1.8, (line.length * 0.065) / Math.max(0.7, effRate)));
+      const start=performance.now()/1000;
+      const preview=this.preview={line,start,offset:0,rate:effRate,end:start+Math.max(2,line.length*.1/Math.max(.5,effRate))};
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(line);
           u.rate = effRate;
+          u.onstart=()=>{preview.start=performance.now()/1000;preview.end=preview.start+Math.max(5,line.length*.16/Math.max(.5,effRate))};
+          u.onboundary=e=>{preview.offset=e.charIndex;preview.start=performance.now()/1000};
+          u.onend=u.onerror=()=>{preview.end=0};
           u.pitch = Math.max(0.5, Math.min(2, 1 + effPitch / 12));
           window.speechSynthesis.speak(u);
         } catch { /* ignore headless */ }
@@ -1452,9 +1556,26 @@ export class HolisticTabsController {
       this.host.onChange();
       return true;
     }
+    if (ds.hStudio && this.host.studioAction) {
+      const action=ds.hStudio;
+      if (action!=='save' && action!=='swap' && action!=='still' && action!=='sheet' && action!=='usdz') return false;
+      if (this.studioBusy || this.extracting || this.verifying) { this.host.toast('Wait for the current operation to finish.'); return true; }
+      this.studioBusy=true;
+      this.host.toast('Preparing in Plajah...');
+      void this.host.studioAction(action).then(message=>{
+        if(action==='swap'){
+          this.lastPanels=[]; this.lastMeasurement=null; this.lastAccuracy=null;
+          this.lastAgenticReport=null; this.lastProjectedHead=false;
+          this.garmentProjectionSummary=''; this.clothMounted=false;
+          this.host.onChange();
+        }
+        this.host.toast(message);
+      }).catch(err=>this.host.toast(err?.message ?? String(err))).finally(()=>{this.studioBusy=false;});
+      return true;
+    }
     if (ds.hExportGlb) {
-      const ext = ds.hExportGlb === 'vrm' ? 'vrm' : 'glb';
-      this.host.toast(`Building binary .${ext.toUpperCase()} bundle (body + Plajah Build cloth + Forge/VRM metadata)…`);
+      const ext = ds.hExportGlb === 'vfx' ? 'vfx' : ds.hExportGlb === 'vrm' ? 'vrm' : 'glb';
+      this.host.toast(`Preparing ${ext.toUpperCase()} bundle (body + Plajah Build cloth + Forge/VRM metadata)…`);
       void this.host.exportGlb(ext).then((res) => {
         if (!res) this.host.toast('Wait for the 3D body to load before exporting GLB/VRM.');
         else this.host.toast(`Exported ${res.filename} (${(res.byteLength / (1024 * 1024)).toFixed(2)} MB).`);

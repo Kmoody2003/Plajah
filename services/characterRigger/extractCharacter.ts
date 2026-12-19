@@ -218,7 +218,7 @@ function rgbaToDataUrlInBrowser(rgba: RgbaImageData): string | null {
 export async function extractHolisticCharacterFromPhoto(
   input: HolisticExtractionInput,
   baseDoc: PlajahCharacterDoc,
-  opts: { skipNetwork?: boolean; targetAccuracyPct?: number } = {},
+  opts: { skipNetwork?: boolean; production?: boolean; targetAccuracyPct?: number } = {},
 ): Promise<HolisticExtractionResult> {
   const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const stages: ExtractionStageLog[] = [];
@@ -229,13 +229,13 @@ export async function extractHolisticCharacterFromPhoto(
   let flatLayRgba = input.flatLayRgba;
   let videoFrames = input.videoFrames ?? [];
 
-  // Decode all supplied inputs & probe local runtimes IN PARALLEL for guaranteed < 6 s extraction!
+  const detailed = opts.production === true;
   const [decPhoto, decTurn, decHead, decFlat, decVid, probedSnap] = await Promise.all([
-    !rgba && input.blob ? decodeBlobToRgbaFast(input.blob, 704) : Promise.resolve(undefined),
-    !turnaroundRgba && input.turnaroundBlob ? decodeBlobToRgbaFast(input.turnaroundBlob, 768) : Promise.resolve(undefined),
-    !headSheetRgba && input.headSheetBlob ? decodeBlobToRgbaFast(input.headSheetBlob, 768) : Promise.resolve(undefined),
-    !flatLayRgba && input.flatLayBlob ? decodeBlobToRgbaFast(input.flatLayBlob, 640) : Promise.resolve(undefined),
-    !videoFrames.length && input.videoBlob ? decodeVideoKeyframesInBrowser(input.videoBlob, 12, 320) : Promise.resolve(undefined),
+    !rgba && input.blob ? decodeBlobToRgbaFast(input.blob, detailed ? 1536 : 704) : Promise.resolve(undefined),
+    !turnaroundRgba && input.turnaroundBlob ? decodeBlobToRgbaFast(input.turnaroundBlob, detailed ? 2048 : 768) : Promise.resolve(undefined),
+    !headSheetRgba && input.headSheetBlob ? decodeBlobToRgbaFast(input.headSheetBlob, detailed ? 2304 : 768) : Promise.resolve(undefined),
+    !flatLayRgba && input.flatLayBlob ? decodeBlobToRgbaFast(input.flatLayBlob, detailed ? 1280 : 640) : Promise.resolve(undefined),
+    !videoFrames.length && input.videoBlob ? decodeVideoKeyframesInBrowser(input.videoBlob, detailed ? 24 : 12, detailed ? 720 : 320) : Promise.resolve(undefined),
     !opts.skipNetwork ? probeHolisticRuntimes() : Promise.resolve(null),
   ]);
   if (decPhoto) rgba = decPhoto;
@@ -290,8 +290,8 @@ export async function extractHolisticCharacterFromPhoto(
     const split = splitCharacterSheet(flatLayRgba, 'single');
     allPanels.push({ ...split.panels[0], role: 'flatLay' });
   }
-  if (videoFrames.length) {
-    const sel = selectCanonicalVideoFrames(videoFrames);
+  const sel = videoFrames.length ? selectCanonicalVideoFrames(videoFrames) : null;
+  if (sel) {
     const vPairs: Array<[SheetViewRole, VideoKeyframeSample | undefined]> = [
       ['front', sel.front],
       ['threeQuarter', sel.threeQuarter],
@@ -372,7 +372,11 @@ export async function extractHolisticCharacterFromPhoto(
           if (enc) viewsMap[key] = enc;
         }
       }
-      const vfEncoded = videoFrames.slice(0, 8)
+      const selected = detailed ? sel : null;
+      const vfEncoded = (selected
+        ? [selected.front, selected.threeQuarter, selected.profile, selected.back, ...selected.expressionFrames]
+            .filter((frame): frame is VideoKeyframeSample => !!frame)
+        : videoFrames.slice(0, 8))
         .map((vf) => {
           const enc = rgbaToDataUrlInBrowser(vf.rgba);
           return enc ? { yawDeg: vf.yawEstimate != null ? Math.round(vf.yawEstimate * 90) : undefined, image: enc } : null;
@@ -550,6 +554,29 @@ export async function extractHolisticCharacterFromPhoto(
     }
   }
 
+  // Head-only captures cannot establish stature, girth, or wardrobe.
+  const headOnly = allPanels.some(p => p.role === 'headFront') &&
+    !allPanels.some(p => p.role === 'front' && !p.isHeadCloseUp);
+  if (detailed && !headOnly && measurement.depthProfile32 && measurement.viewsUsed.includes('front')
+      && !measurement.garmentReading.hasOuterLayer && !measurement.garmentReading.isDress) {
+    // Conservative residuals augment the main sculpt only with side-view evidence.
+    const s = analysis.inferredSculpt;
+    const bounded = (value:number) => Number.isFinite(value) ? clamp(value,-0.24,0.24) : 0;
+    nextDoc.anatomy.shapeControls = {
+      ...nextDoc.anatomy.shapeControls,
+      hipFlare: bounded(s.hips*0.42),
+      gluteProjection: bounded(s.glutes*0.38),
+      limbBuild: bounded((s.thighs+s.calves)*0.25),
+      deltoidCap: bounded(s.shoulders*0.36),
+      pecMass: bounded(s.chest*0.35),
+    };
+  }
+  if (headOnly) {
+    const { skin, iris } = nextDoc.anatomy;
+    nextDoc.anatomy = { ...structuredClone(baseDoc.anatomy), skin, iris };
+    if (!flatLayRgba) nextDoc.wardrobe = structuredClone(baseDoc.wardrobe);
+  }
+
   nextDoc.voice.foley = deriveFoleyProfile(nextDoc.wardrobe.garments, nextDoc.wardrobe.forgeKitPreset);
 
   // Run honest closed-loop accuracy verification against the ≥98% target
@@ -582,7 +609,7 @@ export async function extractHolisticCharacterFromPhoto(
   const summary =
     `Extracted in ${(elapsedMs / 1000).toFixed(2)}s · ${nextDoc.wardrobe.garments.map((g) => `${g.buildTemplateId} (${g.fabricId})`).join(' + ')} ` +
     `from ${analysis.viewsUsed.length} view(s) (${primaryLayout}), body ${nextDoc.anatomy.tune.height.toFixed(2)} m, ` +
-    `accuracy ${accuracy.overallPct.toFixed(1)}% / ${accuracy.targetPct}% gate` +
+    `${accuracy.viewsVerified.length ? "render match" : "pre-render estimate"} ${accuracy.overallPct.toFixed(1)}% / ${accuracy.targetPct}% gate` +
     (rtxExecuted.length ? ` · RTX bursts: ${rtxExecuted.join(', ')}` : ' · Multi-View Parametric + Plajah Build XPBD');
 
   return { doc: nextDoc, analysis, panels: allPanels, accuracy, stages, summary, elapsedMs };

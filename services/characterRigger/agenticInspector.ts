@@ -23,6 +23,7 @@ import type { PlajahCharacterDoc } from '../../playkit/character/holisticRig';
 import type { BodyMap } from '../../playkit/avatar/wardrobe/bodyMap';
 import { REGION } from '../../playkit/avatar/wardrobe/bodyMap';
 import type { HairSheetProfile } from '../../playkit/avatar/wardrobe/hairEngine';
+import {preservesLikeness} from './identityGuard';
 import type { RgbaBuffer } from './pipelineClient';
 import {
   deltaE76,
@@ -1061,14 +1062,6 @@ export async function runRecursiveAgenticRigLoop(params: {
   // (Skip extra slow redress pass in maxIter === 0 fast extraction mode when defaults are already calibrated!)
   const matchingPriors = maxIter > 0 ? findMatchingLessons(params.lessonStore, contextTags, 0.70) : [];
   const appliedPriorIds: string[] = [];
-  if (matchingPriors.length) {
-    let primed = initState;
-    for (const prior of matchingPriors) {
-      primed = applyLearnedLessonToState(primed, prior);
-      appliedPriorIds.push(prior.id);
-    }
-    await params.adapter.applyState(primed);
-  }
 
   const iterations: AgenticInspectionSnapshot[] = [];
   const learnedLessonIds = new Set<string>();
@@ -1089,6 +1082,28 @@ export async function runRecursiveAgenticRigLoop(params: {
   });
 
   const initialQualityPct = evalRes.rigQualityPct;
+  const baseline=evalRes.accuracy;
+  if(matchingPriors.length){
+    let accept=false;
+    try{
+      let candidate=initState;
+      for(const prior of matchingPriors)candidate=applyLearnedLessonToState(candidate,prior);
+      await params.adapter.applyState(candidate);
+      const renderedViews=await params.adapter.captureViews(roles);
+      const stats=params.adapter.collectTelemetry();
+      const trial=inspectRigComprehensively({
+        doc:params.adapter.getDoc(),referencePanels:params.referencePanels,renderedViews,
+        measurement:params.measurement,telemetry:stats,hasProjectedHeadTexture:params.hasProjectedHeadTexture,
+        hairProfile:candidate.hairProfile,targetPct,
+      });
+      if(trial.rigQualityPct>=initialQualityPct&&preservesLikeness(baseline,trial.accuracy)&&
+        trial.defects.filter(d=>d.severity==='blocker').length<=evalRes.defects.filter(d=>d.severity==='blocker').length){
+        curState=candidate;views=renderedViews;telemetry=stats;evalRes=trial;
+        appliedPriorIds.push(...matchingPriors.map(p=>p.id));
+        accept=true;
+      }
+    }finally{if(!accept)await params.adapter.applyState(initState)}
+  }
   iterations.push({
     iteration: 0,
     rigQualityPct: evalRes.rigQualityPct,
@@ -1114,9 +1129,12 @@ export async function runRecursiveAgenticRigLoop(params: {
     params.adapter.onProgress?.(`Agentic Repair Pass ${iter}/${maxIter}: fixing ${actionDesc}…`);
 
     const nextState = applyRepairPatchToState(prevState, patch);
-    await params.adapter.applyState(nextState);
-
-    const nextViews = await params.adapter.captureViews(roles);
+    const nextViews = await (async()=>{
+      try{
+        await params.adapter.applyState(nextState);
+        return await params.adapter.captureViews(roles);
+      }catch(error){await params.adapter.applyState(prevState);throw error}
+    })();
     const nextTelemetry = params.adapter.collectTelemetry();
     const nextEval = inspectRigComprehensively({
       doc: params.adapter.getDoc(),
@@ -1132,7 +1150,10 @@ export async function runRecursiveAgenticRigLoop(params: {
     const nextBlockers = nextEval.defects.filter((d) => d.severity === 'blocker').length;
     const scoreGain = round1(nextEval.rigQualityPct - prevEval.rigQualityPct);
     const blockersReduced = prevBlockers - nextBlockers;
-    const improved = blockersReduced > 0 || scoreGain >= 0.2;
+    const improved = blockersReduced >= 0 && scoreGain >= 0 &&
+      (blockersReduced > 0 || scoreGain >= 0.2) &&
+      preservesLikeness(baseline,nextEval.accuracy) &&
+      preservesLikeness(prevEval.accuracy,nextEval.accuracy);
 
     if (improved) {
       curState = nextState;

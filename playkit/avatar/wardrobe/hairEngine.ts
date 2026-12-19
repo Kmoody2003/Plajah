@@ -437,7 +437,7 @@ varying vec3 vHairViewPos;
 varying vec3 vHairBitangent;
 
 float plajahKajiyaSpec(vec3 T, vec3 V, vec3 L, float exponent) {
-  vec3 H = normalize(L + V);
+  vec3 H = (L + V) * inversesqrt(max(dot(L + V,L + V),1e-7));
   float dotTH = dot(T, H);
   float sinTH = sqrt(max(0.0, 1.0 - dotTH * dotTH));
   float dirAtten = smoothstep(-0.85, 0.15, dotTH);
@@ -466,29 +466,21 @@ roughnessFactor = clamp(mix(0.32, 0.58, texture2D(uHairPropMap, vHairUv).g), 0.2
   vec3 T1 = normalize(Th + Nh * (-0.085 + shiftNoise));
   // Secondary internal-scatter lobe (TRT): warm melanin sheen shifted slightly toward roots
   vec3 T2 = normalize(Th + Nh * (0.145 + shiftNoise * 1.35));
-  vec3 keyL = normalize(vec3(0.45, 0.74, 0.50));
-  vec3 fillL = normalize(vec3(-0.58, 0.42, 0.54));
-  vec3 backL = normalize(vec3(0.05, 0.55, -0.82));
-  float keyGate = smoothstep(-0.22, 0.62, dot(Nh, keyL));
-  float fillGate = smoothstep(-0.24, 0.58, dot(Nh, fillL));
-  float backGate = smoothstep(-0.20, 0.65, dot(Nh, backL));
-  float specR = plajahKajiyaSpec(T1, Vh, keyL, 108.0) * 0.088 * keyGate
-              + plajahKajiyaSpec(T1, Vh, fillL, 76.0) * 0.028 * fillGate;
-  float specTRT = plajahKajiyaSpec(T2, Vh, keyL, 26.0) * 0.26 * keyGate
-                + plajahKajiyaSpec(T2, Vh, fillL, 22.0) * 0.09 * fillGate
-                + plajahKajiyaSpec(T2, Vh, backL, 24.0) * 0.09 * backGate;
-  // Dual-scattering backlit rim transmission (TT lobe) calibrated in linear HDR so dark espresso never washes to grey!
-  float fresnel = pow(1.0 - clamp(abs(dot(Nh, Vh)), 0.0, 1.0), 3.1);
-  float specTT = (plajahMarschnerTT(Th, Vh, backL) * 0.22 + plajahMarschnerTT(Th, Vh, keyL) * 0.06) * (0.25 + 0.75 * fresnel);
-  float sinTLKey = sqrt(max(0.0, 1.0 - pow(dot(Th, keyL), 2.0)));
-  float multiScatter = (0.012 + 0.024 * sinTLKey * keyGate) * (0.45 + 0.55 * hProp.b);
-  float rim = fresnel * (0.065 * keyGate + 0.085 * backGate);
-  // Suppress glossy root glare right on the forehead hairline (v < 0.14) so scalp roots stay silky & natural
-  float rootSpecMask = smoothstep(0.10, 0.30, vHairUv.y);
-  vec3 hairScatter = vec3(1.0, 0.97, 0.93) * specR
-                   + uHairTrtColor * (specTRT + multiScatter)
-                   + uHairTtColor * (specTT + rim);
-  outgoingLight += hairScatter * rootSpecMask * (0.42 + 0.58 * hProp.b);
+  // Three supplies directional lights in the same view space as the strand tangent.
+  #if NUM_DIR_LIGHTS > 0
+    vec3 hairScatter = vec3(0.0);
+    float fresnel = pow(1.0 - clamp(abs(dot(Nh,Vh)),0.0,1.0),3.1);
+    for(int h=0; h<NUM_DIR_LIGHTS; ++h){
+      vec3 L = directionalLights[h].direction;
+      float gate = smoothstep(-0.22,0.62,dot(Nh,L));
+      float surface = plajahKajiyaSpec(T1,Vh,L,108.0)*0.046*gate;
+      float internal = plajahKajiyaSpec(T2,Vh,L,26.0)*0.135*gate;
+      float through = plajahMarschnerTT(Th,Vh,L)*(0.025+0.17*fresnel);
+      hairScatter += directionalLights[h].color *
+        (vec3(surface) + uHairTrtColor * internal + uHairTtColor * through);
+    }
+    outgoingLight += hairScatter * smoothstep(0.10,0.30,vHairUv.y) * (0.42+0.58*hProp.b);
+  #endif
 }
 #include <opaque_fragment>`);
   };
@@ -1867,7 +1859,8 @@ export function generateAaaHairGuides(
   if (groomMode === 'bun' || groomMode === 'ponytail') {
     const atKind = groomMode === 'bun' ? (style.bun?.at ?? 'crown') : (style.ponytail?.at ?? 'crown');
     const gatherAz = Math.PI;
-    const gatherEl = atKind === 'top' ? 1.18 : atKind === 'crown' ? 0.52 : -0.22;
+    // (a sleek period tie sits right down at the nape, just above the collar: Sayo's Flow back view)
+    const gatherEl = atKind === 'top' ? 1.18 : atKind === 'crown' ? 0.52 : style.ponytail?.sleek ? -0.46 : -0.22;
     const gatherHit = onSkull(gatherAz, gatherEl, 0.008);
     const gCenter = gatherHit.p;
     const gDir = gatherHit.n;
@@ -2021,8 +2014,9 @@ export function generateAaaHairGuides(
       for (let i = 0; i <= segs; i++) {
         const t = i / segs;
         // Graceful gravity fountain arch out from the tie, then smooth wavy cascade
-        const archOut = outBias * Math.sin(Math.min(1, t * 1.35) * Math.PI * 0.65) + (sleek ? 0.03 : 0.022) * t;
-        const spread = (sleek ? 0.008 + 0.016 * Math.sin(t * Math.PI * 0.6) : 0.012 + 0.036 * Math.sin(t * Math.PI * 0.78)) * radialTier;
+        // a sleek tail hangs straight down the back of the neck (it stood 3 cm off her back in profile: Flow side view)
+        const archOut = outBias * Math.sin(Math.min(1, t * 1.35) * Math.PI * 0.65) + (sleek ? 0.004 : 0.022) * t;
+        const spread = (sleek ? 0.006 + 0.009 * Math.sin(t * Math.PI * 0.6) : 0.012 + 0.036 * Math.sin(t * Math.PI * 0.78)) * radialTier;
         const dropY = -lockLen * Math.pow(t, 1.18) + (atKind === 'crown' ? 0.024 * Math.sin(t * Math.PI * 0.7) : 0);
         const wLat = Math.sin(t * Math.PI * 4.2 + phase) * waveA * t;
         const rx = Math.cos(ringAngle) * spread + Math.sin(ringAngle) * wLat;
@@ -2045,6 +2039,9 @@ export function generateAaaHairGuides(
         bankTwist: (k % 2 === 0 ? 1 : -1) * 0.18,
       });
     }
+    // a sleek period tail is tied a hand's width below the gather, the band wrapped round the hanging tail (Sayo's Flow back
+    // view: the motoyui sits at the nape over the collar); around the scalp normal it read as a hoop on the back of the head
+    if (style.ponytail?.sleek) return { coreGuides, softGuides, palette, tieAt: { center: [gCenter[0], gCenter[1] - 0.042, gCenter[2] - 0.006] as V3, dir: [0, -1, 0] as V3, radius: 0.014 } };
     return { coreGuides, softGuides, palette, tieAt: { center: gCenter, dir: gDir, radius: 0.018 } };
   }
 

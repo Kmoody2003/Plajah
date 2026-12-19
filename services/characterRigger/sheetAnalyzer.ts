@@ -838,17 +838,20 @@ export function selectCanonicalVideoFrames(frames: VideoKeyframeSample[]): Selec
   const front = sortedFront[0];
 
   // Back: lowest skin presence while still having decent width (not a narrow profile)
-  const backCandidates = scored.filter((s) => s !== front && s.skinPresence < Math.max(0.14, front.skinPresence * 0.45));
+  const backCandidates = scored.filter((s) => s !== front && front.skinPresence > 0.08 && s.skinPresence < front.skinPresence * 0.45 && s.aspectRatio >= front.aspectRatio * 0.80 && Math.abs(s.yawEstimate) < 0.35);
   const back = backCandidates.sort((a, b) => a.skinPresence - b.skinPresence)[0];
 
   // Profile: narrowest silhouette aspect ratio (or largest |yawEstimate|) among remaining frames
-  const profileCandidates = scored.filter((s) => s !== front && s !== back);
+  const profileCandidates = scored.filter((s) => s !== front && s !== back &&
+    (Math.abs(s.yawEstimate) >= 0.68 || s.aspectRatio <= front.aspectRatio * 0.78));
   const profile = profileCandidates.sort(
     (a, b) => (a.aspectRatio - Math.abs(a.yawEstimate) * 0.45) - (b.aspectRatio - Math.abs(b.yawEstimate) * 0.45),
   )[0];
 
   // 3/4: intermediate yaw between front and profile with strong skin visibility
-  const qCandidates = scored.filter((s) => s !== front && s !== back && s !== profile && s.skinPresence >= front.skinPresence * 0.4);
+  const qCandidates = scored.filter((s) => s !== front && s !== back && s !== profile && s.skinPresence >= front.skinPresence * 0.4 &&
+    Math.abs(s.yawEstimate) < 0.68 && (Math.abs(s.yawEstimate) >= 0.23 ||
+      (s.aspectRatio < front.aspectRatio * 0.93 && s.aspectRatio > front.aspectRatio * 0.78)));
   const threeQuarter = qCandidates.sort(
     (a, b) => Math.abs(Math.abs(a.yawEstimate) - 0.42) - Math.abs(Math.abs(b.yawEstimate) - 0.42),
   )[0];
