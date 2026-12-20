@@ -21,6 +21,8 @@ export interface MoveDef {
   pick: number;
   /** Seconds kept before the blow lands (wind-up) and after it (follow-through). */
   pre: number; post: number;
+  /** A one-camera capture of footwork that stays on the floor (sword cuts, stances): pin the lower foot to it (groundClip). */
+  ground?: boolean;
 }
 export interface CutMove { clip: THREE.AnimationClip; hitAt: number }
 
@@ -36,6 +38,30 @@ export function loadTake(id: string) {
     })
     : import('three/addons/loaders/FBXLoader.js').then(({ FBXLoader }) => new FBXLoader().loadAsync(`${MOCAP}${id}.fbx`) as unknown as Promise<THREE.Group>));
   return fbxCache.get(id)!;
+}
+
+/** One camera can't tell "he came closer" from "he rose": a solve that saw no foot planted lets the whole body drift up
+ *  (Haru's cut floated 40 cm off the floor, hips at 1.24 m). For footwork that never leaves the floor, each frame's
+ *  hips go down (or up) by however far its lower foot sits from the floor, the lowest 5% of the take, eased over
+ *  ±3 keys so a foot's step isn't a jolt. The stance's depth and the swing are the performer's; only the drift goes. */
+export function groundClip(root: THREE.Object3D, clip: THREE.AnimationClip): THREE.AnimationClip {
+  const pt = clip.tracks.find((k) => k.name === 'hip.position') as THREE.VectorKeyframeTrack | undefined;
+  const lf = root.getObjectByName('lFoot'), rf = root.getObjectByName('rFoot');
+  if (!pt || !lf || !rf) return clip;
+  const mixer = new THREE.AnimationMixer(root), act = mixer.clipAction(clip);
+  act.play();
+  const w = new THREE.Vector3(), low: number[] = [];
+  for (const t of pt.times) { mixer.setTime(t); root.updateMatrixWorld(true); low.push(Math.min(lf.getWorldPosition(w).y, rf.getWorldPosition(w).y)); }
+  act.stop(); mixer.uncacheRoot(root);
+  const floor = [...low].sort((a, b) => a - b)[Math.floor(low.length * 0.05)];
+  const v = pt.values.slice();
+  for (let i = 0; i < low.length; i++) {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - 3); j <= Math.min(low.length - 1, i + 3); j++) { sum += low[j] - floor; n++; }
+    v[i * 3 + 1] -= sum / n;
+  }
+  const tracks = clip.tracks.map((k) => (k === pt ? new THREE.VectorKeyframeTrack(pt.name, Array.from(pt.times), Array.from(v)) : k));
+  return new THREE.AnimationClip(clip.name, clip.duration, tracks);
 }
 
 /** A move the capture room already cut (frame range + the frame the blow lands). */
@@ -151,7 +177,8 @@ export async function cutMove(model: THREE.Object3D, name: string, d: MoveDef): 
   const pk = peaks(fbx, src, d.eff, fps)[d.pick];
   if (!pk) return null;
   const a = Math.max(0, pk.f - Math.round(d.pre * fps)), b = Math.min(Math.floor(src.duration * fps), pk.f + Math.round(d.post * fps));
-  const sub = THREE.AnimationUtils.subclip(src, `${name}_src`, a, b, fps);
+  let sub = THREE.AnimationUtils.subclip(src, `${name}_src`, a, b, fps);
+  if (d.ground) sub = groundClip(fbx, sub);
   const clip = retarget(model, fbx, sub, name, CMU_TO_CONTRACT);
   return { clip, hitAt: (pk.f - a) / Math.max(1, b - a) };
 }
@@ -171,7 +198,9 @@ export const HARU_MOVES: Record<string, MoveDef> = {
   // katana: three cuts from the swordplay takes
   blade_0: { take: '02_07', eff: RH, pick: 0, pre: 0.4, post: 0.42 },
   blade_1: { take: '02_08', eff: RH, pick: 0, pre: 0.4, post: 0.45 },
-  blade_2: { take: '02_09', eff: RH, pick: 0, pre: 0.45, post: 0.55 },
+  // the finisher: an armoured swordsman's stepping cut into a deep lunge (Katchū battō-jutsu, Kobudō demonstration,
+  // captured from one camera in the Motion Capture room; the floor pinned by groundClip, the hilt held two-handed)
+  blade_2: { take: 'captures/katchu_115.bvh', eff: RH, pick: 0, pre: 0.7, post: 0.8, ground: true },
 };
 
 /** Up to `n` real blows from a take (hands, then feet), as source subclips: what the mob AI plays as its attacks. */

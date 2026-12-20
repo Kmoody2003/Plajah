@@ -12,6 +12,7 @@ import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/ch
 import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
 import { addFaceCoords, livingSkinMaterial } from '../../../../playkit/character/livingSkin';
 import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
+import { reachTwoBone, hiltPoint } from './hiltGrip';
 import { fromFacs } from '../../../../playkit/head/faceRig';
 
 // Jack: the Tripo/Meshy image-to-3D build (default — the user's pick; its texture's stray
@@ -510,6 +511,9 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   const hair = hero === 'elise' && headBone ? addPonytail(model, headBone, root) : undefined;
 
   const mixer = new THREE.AnimationMixer(model);
+  const leftArm0 = (['LeftArm', 'LeftForeArm', 'LeftHand'] as const).map((n) => findBone(model, n));
+  const leftArm = leftArm0.every(Boolean) ? (leftArm0 as THREE.Object3D[]) : null;
+  const _hilt = new THREE.Vector3();
   const forge = forged ? forgeRig(model) ?? undefined : undefined;
   // a living face: blinks, the eyes' small jumps, and the fight in it (faceDriver.ts → the ARKit shapes, livingSkin.ts)
   const faceMeshes: THREE.Mesh[] = [];
@@ -841,6 +845,12 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       }
     } else if (!acting) exRef = null;
     if (!manual) { applyHurt(dt); plant(dt); }
+    // a katana cut is two-handed: the left hand onto the hilt below the right (hiltGrip.ts), over the clip's own arm
+    if (acting && blade && leftArm && acting.name.startsWith('blade') && ow > 0.01) {
+      model.updateMatrixWorld(true);
+      reachTwoBone(leftArm[0], leftArm[1], leftArm[2], hiltPoint(blade.base, blade.tip, 0.28, _hilt), ow);
+      procDirty = true;
+    }
     // Final finite-pose safeguard before springs/cloth/skinning consume the skeleton
     for (let i = 0; i < procBones.length; i++) {
       const pb = procBones[i];
