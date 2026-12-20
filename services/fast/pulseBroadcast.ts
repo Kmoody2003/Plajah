@@ -19,6 +19,7 @@ import { DjDeckMixer } from '../pulse/djDeckMixer';
 import { bpmAtRampSec, planDjTransition, secToRampBeat, type DjTransitionPlan } from '../pulse/djSync';
 import { PHRASE_BEATS, renderPulsePhrase, type RenderedPhrase } from '../pulse/phraseRenderer';
 import { planSet, positionAt, type PlannedSet, type TrackPlan } from '../pulse/schedule';
+import { allRecords, pickRecord, recordAirSec, recordHostLine, RECORD_FADE_SEC, type PulseRecord } from '../pulse/repertoire';
 import { generatePulseTrack, type PulseTrack } from '../pulse/trackGenerator';
 import { mintEphemeralSalt } from '../pulse/uniqueMoment';
 import type { PulseRemixTicket } from '../pulse/remix';
@@ -29,6 +30,14 @@ import { dayStartMs, type PulseTaste } from '../pulse/taste';
 const HOUR_MS = 3_600_000;
 /** Printed phrases kept: the render-ahead buffer (about 90 s) plus the phrases a DJ blend reads. */
 const MAX_PRINTED = 28;
+/** A computer that prints whole songs during records keeps a whole song plus a blend. */
+const MAX_PRINTED_WINDOWED = 44;
+/** A generative song due with less than this printed from its first phrase gets a breather record. */
+const BREATHER_NEED_SEC = 20;
+/** Breather records in a row at most (Kenne: "up to two"), then the song plays as it can. */
+const MAX_BREATHERS = 2;
+/** Studio print speed assumed before one has been measured (render s per audio s). */
+const STUDIO_RATIO_GUESS = 1.25;
 /** On a computer that can buffer Studio, print this far ahead of the playhead (into the next song). */
 const STUDIO_LOOKAHEAD_SEC = 90;
 /** A song is printed at Studio only if at least this much is already printed ahead when it starts
@@ -41,6 +50,8 @@ const STUDIO_FLOOR_SEC = 15;
 /** Studio print speed (render seconds per audio second) at which this computer stops starting
  *  new Studio songs for the session: it can't keep a buffer at that rate. */
 const STUDIO_TOO_SLOW = 0.9;
+/** The same, in hours with records: a record before each song lets Studio run this much slower. */
+const STUDIO_TOO_SLOW_WINDOWED = 2.2;
 /** Less than this much printed ahead of the playhead counts as running dry (imminent underrun). */
 const STARVED_SEC = 3.5;
 
@@ -55,6 +66,29 @@ interface ActiveMix {
   deckBStartCtx: number;
   deckBBeat: number;
   enveloped: boolean;
+}
+
+/** A record on air (a real song between generative songs, or a breather). */
+interface RecordOnAir {
+  record: PulseRecord;
+  plan: TrackPlan | null;
+  startCtx: number;
+  endCtx: number;
+  offsetSec: number;
+  breather: boolean;
+  el: HTMLAudioElement | null;
+  src: MediaElementAudioSourceNode | null;
+  gain: GainNode | null;
+  playing: boolean;
+}
+
+/** The step after the current generative song: the next generative song, and the record before it. */
+interface NextUp {
+  plan: TrackPlan;
+  track: PulseTrack;
+  set: PlannedSet;
+  hourMs: number;
+  record?: { plan: TrackPlan | null; record: PulseRecord; set: PlannedSet; hourMs: number; breather: boolean };
 }
 
 interface Job {
@@ -82,7 +116,21 @@ export class PulseBroadcast {
   private plan: TrackPlan;
 
   private mix: ActiveMix | null = null;
-  private next: { plan: TrackPlan; track: PulseTrack; set: PlannedSet; hourMs: number } | null = null;
+  private next: NextUp | null = null;
+  /** The record on air (or cued: its startCtx may be ahead). */
+  private rec: RecordOnAir | null = null;
+  /** Records still sounding (the one on air, and one fading out under a breather). */
+  private airing: RecordOnAir[] = [];
+  /** Records loaded ahead of their slot, by URL. */
+  private cued = new Map<string, HTMLAudioElement>();
+  /** Breather records in a row (reset when a song starts on time). */
+  private breathersInRow = 0;
+  /** Seconds this screen is behind the channel clock after breathers; later records play shorter to catch up. */
+  private lagSec = 0;
+  /** Recent breathers, so the same one doesn't come back. */
+  private recentBreathers: string[] = [];
+  /** The current song has been announced to the screen (onTrack). A song after a record is announced when it starts. */
+  private announced = true;
   private startCtx = Number.MAX_SAFE_INTEGER;
   private startBeat = 0;
   private timer = 0;
@@ -125,19 +173,35 @@ export class PulseBroadcast {
     // that started at Hybrid would change character too much halfway. Hybrid ↔ fast can climb.
     const tier: PulseAudioTier = set
       ? (base === 'studio' ? 'tv-hybrid' : base)
-      : this.studioBuffered && !this.studioOff && !urgent && base !== 'tv-fast' && track !== this.joinedTrack && this.bufferedAheadSec() >= STUDIO_MIN_LEAD_SEC
+      : this.studioBuffered && !this.studioOff && !urgent && base !== 'tv-fast' && track !== this.joinedTrack && this.bufferedAheadSec() >= this.studioLeadNeeded(track)
         ? 'studio'
         : base === 'studio' ? 'tv-hybrid' : base;
     const rank = (t: PulseAudioTier) => (t === 'studio' ? 2 : t === 'tv-hybrid' ? 1 : 0);
+    // The speed budget stepped below this song's tier: it printed slower than real time, so
+    // follow it down now (not stored). Holding a Hybrid song on Hybrid after that was the stop-start
+    // bug: the buffer ran dry, one cheap phrase refilled 3.5 s, then Hybrid drained it again.
+    if (set && set !== 'studio' && rank(base) < rank(set)) return base;
     if (set && rank(tier) <= rank(set)) return set;
     this.songTier.set(track, tier);
     return tier;
+  }
+
+  /** Lead needed to print this whole song at Studio before the playhead catches up: Studio runs
+   *  slower than real time, so the song needs (ratio − 1) × its length in hand, plus a margin. A record
+   *  before the song is what provides it. */
+  private studioLeadNeeded(track: PulseTrack): number {
+    const ratio = this.studioRatio || STUDIO_RATIO_GUESS;
+    const songSec = (track.bars * 4 * 60) / track.bpm;
+    return Math.max(STUDIO_MIN_LEAD_SEC, (ratio - 1) * songSec + 20);
   }
 
   /** Seconds of audio printed ahead of the playhead, without gaps, running into the next song. */
   private bufferedAheadSec(): number {
     if (this.startCtx === Number.MAX_SAFE_INTEGER) return 0;
     const phraseSec = (t: PulseTrack) => (PHRASE_BEATS * 60) / t.bpm;
+    // A record is on air: it is audio already, so its time left counts, then the song after it.
+    const now = this.ctx.currentTime;
+    if (now < this.startCtx) return Math.max(0, this.startCtx - now) + this.printedFromStart(this.track);
     const total = Math.ceil((this.track.bars * 4) / PHRASE_BEATS);
     const slice = Math.floor(Math.max(0, this.beatAt(this.ctx.currentTime)) / PHRASE_BEATS);
     let sec = 0;
@@ -147,6 +211,8 @@ export class PulseBroadcast {
     }
     const nxt = this.next?.track;
     if (!nxt) return sec;
+    // The record before the next song plays while it prints.
+    if (this.next?.record) sec += recordAirSec(this.next.record.record);
     const nTotal = Math.ceil((nxt.bars * 4) / PHRASE_BEATS);
     for (let k = 0; k < nTotal; k++) {
       if (!this.printed.has(this.keyOf(nxt, k))) return sec;
@@ -159,6 +225,17 @@ export class PulseBroadcast {
   /** Fired right when one generative song hands over to the next (used by the Audio File Deck interleave mode). */
   onTrackBoundary?: (nextTrack: PulseTrack, set: PlannedSet) => void;
   onError?: (message: string) => void;
+  /** A record starts (or null when it ends): show its credit. */
+  onRecord?: (record: PulseRecord | null, info: { breather: boolean }) => void;
+  /** A host line for the caption (fact-only: title, game, "Plajah Chora exclusive"). */
+  onHostLine?: (line: string) => void;
+
+  /** The record on air right now, if any. */
+  get currentRecord(): PulseRecord | null {
+    const r = this.rec;
+    const now = this.ctx.currentTime;
+    return r && now >= r.startCtx && now < r.endCtx ? r.record : null;
+  }
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
@@ -169,13 +246,41 @@ export class PulseBroadcast {
     });
     this.studioBuffered = canBufferStudio(env);
     const pos = positionAt(Date.now());
+    const hourMs = Math.floor(pos.nowMs / HOUR_MS) * HOUR_MS;
+    if (pos.track.record) {
+      // Joined during a record: it plays from where the clock is, and the song after it is the
+      // current song, cued to start when the record ends (start() sets the times).
+      const after = this.stepPlan(pos.track, pos.set, hourMs);
+      this.set = after.set;
+      this.setHourMs = after.hourMs;
+      this.plan = after.plan;
+      this.track = this.build(after.plan, after.hourMs);
+      this.startBeat = 0;
+      this.joinCue = { record: pos.track.record, plan: pos.track, offsetSec: pos.secIntoTrack, airSec: pos.track.durationSec };
+      this.announced = false;
+      return;
+    }
     this.set = pos.set;
-    this.setHourMs = Math.floor(pos.nowMs / HOUR_MS) * HOUR_MS;
+    this.setHourMs = hourMs;
     this.plan = pos.track;
     this.track = this.build(pos.track, this.setHourMs);
     this.joinedTrack = this.track;
     const lastSlice = Math.max(0, Math.ceil((this.track.bars * 4) / PHRASE_BEATS) - 1);
     this.startBeat = Math.min(lastSlice, Math.floor(pos.beatInTrack / PHRASE_BEATS)) * PHRASE_BEATS;
+  }
+
+  /** Joined inside a record slot: which record, and how far in. */
+  private joinCue: { record: PulseRecord; plan: TrackPlan; offsetSec: number; airSec: number } | null = null;
+
+  /** The slot after `plan` in the schedule, rolling into the next hour. */
+  private stepPlan(plan: TrackPlan, set: PlannedSet, hourMs: number): { plan: TrackPlan; set: PlannedSet; hourMs: number } {
+    let p: TrackPlan | undefined = set.tracks[plan.index + 1];
+    if (!p) {
+      hourMs += HOUR_MS;
+      set = planSet(hourMs);
+      p = set.tracks[0];
+    }
+    return { plan: p, set, hourMs };
   }
 
   get gpuScale(): number { return this.budget.spec.gpuScale; }
@@ -196,6 +301,16 @@ export class PulseBroadcast {
   /** Prints the phrase the clock is inside and the one after, then starts the audio. One phrase of
    *  head start is not enough: the second print can take as long as the first one plays. */
   async start(): Promise<void> {
+    if (this.joinCue) {
+      const j = this.joinCue;
+      this.joinCue = null;
+      const now = this.ctx.currentTime + 0.05;
+      this.beginRecord({ record: j.record, plan: j.plan, atCtx: now, offsetSec: j.offsetSec, airSec: j.airSec, breather: false });
+      this.startCtx = this.rec!.endCtx;
+      this.schedule();
+      this.timer = window.setInterval(() => this.schedule(), 80);
+      return;
+    }
     this.onTrack?.(this.track, this.set);
     const first = Math.floor(this.startBeat / PHRASE_BEATS);
     const total = Math.ceil((this.track.bars * 4) / PHRASE_BEATS);
@@ -217,11 +332,15 @@ export class PulseBroadcast {
     this.waiting.forEach((resolve) => resolve());
     this.waiting.clear();
     this.mixer.stopDeck();
+    this.endRecord();
   }
 
   clock(): PulseClock {
     const now = this.ctx.currentTime;
     if (this.startCtx === Number.MAX_SAFE_INTEGER) return { beat: this.startBeat, bpm: this.track.bpm, inMix: false };
+    const r = this.rec;
+    if (r && now >= r.startCtx && now < r.endCtx) return { beat: ((now - r.startCtx + r.offsetSec) * r.record.bpm) / 60, bpm: r.record.bpm, inMix: false };
+    if (now < this.startCtx) return { beat: 0, bpm: this.track.bpm, inMix: false };
     const m = this.mix;
     if (m && now >= m.startCtx && now < m.endCtx) {
       const elapsed = now - m.startCtx;
@@ -279,32 +398,59 @@ export class PulseBroadcast {
   }
 
   /** The track after this one, rolling into the next hour's set when this set runs out. */
-  private ensureNext() {
+  private ensureNext(): NextUp {
     if (this.next) return this.next;
-    let { set } = this;
-    let hourMs = this.setHourMs;
-    let plan: TrackPlan | undefined = set.tracks[this.plan.index + 1];
-    if (!plan) {
-      hourMs += HOUR_MS;
-      set = planSet(hourMs);
-      plan = set.tracks[0];
+    let step = this.stepPlan(this.plan, this.set, this.setHourMs);
+    let record: NextUp['record'];
+    if (step.plan.record) {
+      // A record airs between this song and the next: the next song prints while it plays.
+      record = { plan: step.plan, record: step.plan.record, set: step.set, hourMs: step.hourMs, breather: false };
+      step = this.stepPlan(step.plan, step.set, step.hourMs);
     }
-    if (hourMs !== this.setHourMs) void primePulseTaste(hourMs);
+    if (step.hourMs !== this.setHourMs) void primePulseTaste(step.hourMs);
     void primePulseSamples();
-    this.next = { plan, track: this.build(plan, hourMs), set, hourMs };
+    this.next = { plan: step.plan, track: this.build(step.plan, step.hourMs), set: step.set, hourMs: step.hourMs, ...(record ? { record } : {}) };
     return this.next;
+  }
+
+  /** A breather for the song about to start: a record that fits its tempo and energy. */
+  private pickBreather(near: TrackPlan, set: PlannedSet): PulseRecord | null {
+    const avoid = new Set<string>([...this.recentBreathers, ...set.tracks.flatMap((t) => (t.record ? [t.record.id, t.record.family] : []))]);
+    return pickRecord({
+      pool: allRecords(),
+      dateKey: set.dateKey,
+      daySlot: Math.floor(Date.now() / 60_000),
+      bpmBand: [near.bpm * 0.92, near.bpm * 1.08],
+      targetEnergy: near.targetEnergy,
+      avoid,
+      maxSec: 300,
+    });
+  }
+
+  /** Seconds printed from the first phrase of a song, without gaps. */
+  private printedFromStart(track: PulseTrack): number {
+    const total = Math.ceil((track.bars * 4) / PHRASE_BEATS);
+    let k = 0;
+    while (k < total && this.printed.has(this.keyOf(track, k))) k++;
+    return (k * PHRASE_BEATS * 60) / track.bpm;
   }
 
   private store(key: string, phrase: RenderedPhrase): void {
     this.printed.set(key, phrase);
-    if (this.printed.size > MAX_PRINTED) this.printed.delete(this.printed.keys().next().value!);
+    if (this.printed.size > (this.studioBuffered ? MAX_PRINTED_WINDOWED : MAX_PRINTED)) this.printed.delete(this.printed.keys().next().value!);
     this.waiting.get(key)?.();
     this.waiting.delete(key);
   }
 
   private request(track: PulseTrack, k: number, urgent = false): void {
     const key = this.keyOf(track, k);
-    if (this.stopped || this.printed.has(key) || this.pending.has(key)) return;
+    if (this.stopped || this.printed.has(key)) return;
+    if (this.pending.has(key)) {
+      // Queued earlier as print-ahead and now due: let it jump the queue (and print at the
+      // urgent tier) instead of waiting its turn behind later phrases.
+      if (urgent) { const j = this.queue.find((q) => q.key === key); if (j) j.urgent = true; }
+      return;
+    }
     this.pending.add(key);
     this.queue.push({ key, track, k, urgent });
     void this.drain();
@@ -346,7 +492,10 @@ export class PulseBroadcast {
     if (!(audioSec > 0)) return;
     const r = Math.max(0, renderSec) / audioSec;
     this.studioRatio = this.studioRatio ? this.studioRatio * 0.6 + r * 0.4 : r;
-    if (this.studioRatio >= STUDIO_TOO_SLOW && !this.studioOff) {
+    // With records in the hour, a song has a window to print in, so Studio only goes off when it is
+    // far too slow for any window; without them it must keep up with real time.
+    const tooSlow = this.set.tracks.some((t) => t.record) ? STUDIO_TOO_SLOW_WINDOWED : STUDIO_TOO_SLOW;
+    if (this.studioRatio >= tooSlow && !this.studioOff) {
       this.studioOff = true;
       console.info(`[pulse] Studio prints at ${this.studioRatio.toFixed(2)}x real time here; staying on Hybrid this session.`);
     }
@@ -386,10 +535,117 @@ export class PulseBroadcast {
     return started;
   }
 
+  // ── records: real songs between generative songs, played as a stream through the mixer ──
+
+  /** Load a record ahead of its slot so it starts on time. */
+  private preloadRecord(record: PulseRecord): void {
+    if (this.cued.has(record.url) || typeof Audio === 'undefined') return;
+    const el = new Audio();
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.src = record.url;
+    el.load();
+    this.cued.set(record.url, el);
+  }
+
+  /** Put a record on air at `atCtx` (from `offsetSec` into it), for `airSec` of the slot. */
+  private beginRecord(o: { record: PulseRecord; plan: TrackPlan | null; atCtx: number; offsetSec: number; airSec: number; breather: boolean }): void {
+    // A screen behind the channel clock (after breathers) plays a scheduled record shorter to catch up.
+    let air = Math.max(0, o.airSec - o.offsetSec);
+    if (!o.breather && this.lagSec > 0) {
+      const cut = Math.min(this.lagSec, Math.max(0, air - 90));
+      air -= cut;
+      this.lagSec -= cut;
+    }
+    const r: RecordOnAir = {
+      record: o.record, plan: o.plan, startCtx: o.atCtx, endCtx: o.atCtx + air, offsetSec: o.offsetSec,
+      breather: o.breather, el: null, src: null, gain: null, playing: false,
+    };
+    this.preloadRecord(o.record);
+    const gain = this.ctx.createGain();
+    const fade = Math.min(RECORD_FADE_SEC, air / 3);
+    gain.gain.setValueAtTime(0, Math.max(this.ctx.currentTime, o.atCtx));
+    gain.gain.linearRampToValueAtTime(1, o.atCtx + (o.offsetSec > 0 ? 1.5 : 0.4));
+    gain.gain.setValueAtTime(1, Math.max(o.atCtx + 1.5, r.endCtx - fade));
+    gain.gain.linearRampToValueAtTime(0, r.endCtx);
+    gain.connect(this.mixer.master);
+    r.gain = gain;
+    this.rec = r;
+    this.airing.push(r);
+    this.tickRecords();
+  }
+
+  /** Start records when their time comes, retire them when they end. Runs every scheduler tick. */
+  private tickRecords(): void {
+    const now = this.ctx.currentTime;
+    for (const r of [...this.airing]) {
+      if (!r.playing && now >= r.startCtx - 0.03 && now < r.endCtx) {
+        const el = this.cued.get(r.record.url) ?? (this.preloadRecord(r.record), this.cued.get(r.record.url)!);
+        this.cued.delete(r.record.url);
+        try {
+          r.src = this.ctx.createMediaElementSource(el);
+          r.src.connect(r.gain!);
+          el.currentTime = r.offsetSec + Math.max(0, now - r.startCtx);
+          void el.play().catch((e) => console.warn('[pulse] record would not play:', e));
+        } catch (e) {
+          console.warn('[pulse] record failed:', e);
+        }
+        r.el = el;
+        r.playing = true;
+        this.onRecord?.(r.record, { breather: r.breather });
+        if (r.record.exclusive || !r.breather) this.onHostLine?.(recordHostLine(r.record, 'up-next', this.hostName()));
+      }
+      if (now >= r.endCtx + 0.3) {
+        try { r.el?.pause(); } catch { /* */ }
+        try { r.src?.disconnect(); r.gain?.disconnect(); } catch { /* */ }
+        this.airing.splice(this.airing.indexOf(r), 1);
+        if (r === this.rec) {
+          this.rec = null;
+          this.onRecord?.(null, { breather: r.breather });
+          if (r.record.exclusive) this.onHostLine?.(recordHostLine(r.record, 'just-heard', this.hostName()));
+        }
+      }
+    }
+  }
+
+  private endRecord(): void {
+    for (const r of this.airing) {
+      try { r.el?.pause(); } catch { /* */ }
+      try { r.src?.disconnect(); r.gain?.disconnect(); } catch { /* */ }
+    }
+    this.airing = [];
+    this.rec = null;
+    this.cued.forEach((el) => { try { el.removeAttribute('src'); el.load(); } catch { /* */ } });
+    this.cued.clear();
+  }
+
+  /** Pulse's hosts (spec §8.1a): VYRA leads 9 a.m. to midnight station time (US Eastern), Nova overnight. */
+  private hostName(): string {
+    const et = new Date(Date.now() - 5 * HOUR_MS).getUTCHours();
+    return et >= 9 ? 'VYRA' : 'Nova Sinclair';
+  }
+
+  /** The song about to start is not printed enough: air a breather first (at most MAX_BREATHERS in a row).
+   *  This screen falls behind the channel clock by the breather's length and catches up on later records. */
+  private breatherBefore(atCtx: number): boolean {
+    if (this.breathersInRow >= MAX_BREATHERS) return false;
+    const rec = this.pickBreather(this.plan, this.set);
+    if (!rec) return false;
+    const air = recordAirSec(rec);
+    this.beginRecord({ record: rec, plan: null, atCtx, offsetSec: 0, airSec: air, breather: true });
+    this.recentBreathers = [rec.id, ...this.recentBreathers].slice(0, 12);
+    this.breathersInRow++;
+    this.lagSec += air;
+    console.info(`[pulse] breather "${rec.title}" while the next song prints (${this.breathersInRow} in a row)`);
+    return true;
+  }
+
   /** Switch locally without waiting for the vote server. */
   changeComposition(hourMs: number, index: number): boolean {
     if (this.stopped || !this.track || hourMs !== this.setHourMs || index !== this.plan.index) return false;
     if (this.mix) return true;
+    // Records are scheduled around this song; it plays out as planned.
+    if (this.rec || this.ensureNext().record || this.ctx.currentTime < this.startCtx) return false;
     const incoming = this.ensureNext().track;
     const now = this.ctx.currentTime;
     const slice = Math.max(1, Math.ceil(this.beatAt(now + 2) / PHRASE_BEATS));
@@ -438,9 +694,12 @@ export class PulseBroadcast {
       sec += phraseSec(this.track);
     }
     if (sec >= STUDIO_LOOKAHEAD_SEC) return;
-    const nxt = this.ensureNext().track;
+    const nx = this.ensureNext();
+    const nxt = nx.track;
     const nTotal = Math.ceil((nxt.bars * 4) / PHRASE_BEATS);
-    for (let k = 0; k < nTotal && sec < STUDIO_LOOKAHEAD_SEC; k++) {
+    // A record before the next song is its print window: the whole song goes in the queue.
+    const reach = nx.record ? Number.POSITIVE_INFINITY : STUDIO_LOOKAHEAD_SEC;
+    for (let k = 0; k < nTotal && sec < reach; k++) {
       this.request(nxt, k);
       sec += phraseSec(nxt);
     }
@@ -448,7 +707,27 @@ export class PulseBroadcast {
 
   private schedule(): void {
     const { ctx, mixer } = this;
-    if (this.stopped || this.startCtx > ctx.currentTime + 10) return;
+    if (this.stopped) return;
+    this.tickRecords();
+    const now0 = ctx.currentTime;
+    if (now0 < this.startCtx) {
+      // A record is on air before this song: print the song from its first phrase meanwhile.
+      if (this.startCtx - now0 < 3 && this.printedFromStart(this.track) < BREATHER_NEED_SEC && this.breatherBefore(this.startCtx)) {
+        this.startCtx = this.rec!.endCtx;
+      }
+      if (this.startCtx > now0 + 10) {
+        const totalK = Math.ceil((this.track.bars * 4) / PHRASE_BEATS);
+        const firstK = Math.min(totalK, this.studioBuffered ? totalK : this.budget.spec.lookaheadSlices + 1);
+        for (let k = 0; k < firstK; k++) this.request(this.track, k, false);
+        return;
+      }
+    } else if (!this.announced) {
+      // The song after a record starts now.
+      this.announced = true;
+      this.breathersInRow = this.rec?.breather ? this.breathersInRow : 0;
+      this.onTrack?.(this.track, this.set);
+      this.onTrackBoundary?.(this.track, this.set);
+    }
 
     // A finished blend: deck B becomes the channel.
     if (this.mix && ctx.currentTime >= this.mix.endCtx) {
@@ -472,18 +751,56 @@ export class PulseBroadcast {
     const cur = this.beatAt(ctx.currentTime);
     const slice = Math.floor(Math.max(0, cur) / PHRASE_BEATS);
 
-    if (!this.mix) {
-      const preview = planDjTransition(this.track.bpm, this.ensureNext().track.bpm, PHRASE_BEATS);
+    const nx = this.ensureNext();
+    // Where the blend will take this song over: phrases from there on belong to the blend only.
+    let blendFrom = total;
+    if (!this.mix && !nx.record) {
+      const preview = planDjTransition(this.track.bpm, nx.track.bpm, PHRASE_BEATS);
       const mixAt = Math.max(PHRASE_BEATS, totalBeats - preview.mixBeats);
+      blendFrom = Math.max(slice + 1, Math.floor(mixAt / PHRASE_BEATS));
       // Joining inside the outro leaves no room for the planned slice, so blend at the next one.
-      if (cur >= mixAt - PHRASE_BEATS * 2) this.arm(Math.max(Math.floor(mixAt / PHRASE_BEATS), slice + 1));
+      if (cur >= mixAt - PHRASE_BEATS * 2) {
+        // Already running dry and the next song barely started printing: a breather between them
+        // instead of a blend that would play in pieces.
+        const dry = this.bufferedAheadSec() < STARVED_SEC && this.printedFromStart(nx.track) < BREATHER_NEED_SEC;
+        const breather = dry && this.breathersInRow < MAX_BREATHERS ? this.pickBreather(nx.plan, nx.set) : null;
+        if (breather) nx.record = { plan: null, record: breather, set: nx.set, hourMs: nx.hourMs, breather: true };
+        else this.arm(Math.max(Math.floor(mixAt / PHRASE_BEATS), slice + 1));
+      }
+    }
+    if (!this.mix && nx.record) {
+      // This song plays out whole, then the record, then the next song (printing meanwhile).
+      const endAt = this.timeOf(totalBeats);
+      if (endAt - ctx.currentTime < 30) this.preloadRecord(nx.record.record);
+      if (ctx.currentTime >= endAt - 1) {
+        const r = nx.record;
+        if (r.breather) {
+          this.recentBreathers = [r.record.id, ...this.recentBreathers].slice(0, 12);
+          this.breathersInRow++;
+          this.lagSec += recordAirSec(r.record);
+        }
+        this.beginRecord({ record: r.record, plan: r.plan, atCtx: endAt, offsetSec: 0, airSec: r.plan?.durationSec ?? recordAirSec(r.record), breather: r.breather });
+        this.plan = nx.plan;
+        this.track = nx.track;
+        this.set = nx.set;
+        this.setHourMs = nx.hourMs;
+        this.next = null;
+        this.startBeat = 0;
+        this.startCtx = this.rec!.endCtx;
+        this.announced = false;
+        return;
+      }
     }
 
-    const limit = this.mix ? Math.min(total - 1, this.mix.startSliceA - 1) : total - 1;
+    // Before the blend is armed, stop short of its first phrase too: scheduling that phrase here
+    // as well played it twice at the start of every blend (once plain, once in the blend's ramp).
+    const limit = this.mix ? Math.min(total - 1, this.mix.startSliceA - 1) : nx.record ? total - 1 : Math.min(total - 1, blendFrom - 1);
     const ahead = this.budget.spec.lookaheadSlices;
     // The phrase after the current one is urgent too: urgent jobs jump the queue and print at
     // Hybrid, so a long Studio print can't hold the next phrase until it is already due.
-    for (let j = slice; j <= Math.min(limit, slice + ahead); j++) this.request(this.track, j, j <= slice + 1);
+    // Print the blend's own phrases ahead as before; only the plain scheduling stops at `limit`.
+    const printTo = this.mix ? limit : total - 1;
+    for (let j = slice; j <= Math.min(printTo, slice + ahead); j++) this.request(this.track, j, j <= slice + 1);
     if (this.studioBuffered) this.printAhead(slice, total);
     if (slice <= limit && !this.plain(this.track, slice)) this.renderFallback(this.track, slice);
     for (let j = slice + 1; j <= Math.min(limit, slice + ahead); j++) {
@@ -502,6 +819,9 @@ export class PulseBroadcast {
     const blend = (track: PulseTrack, k: number, slot: 'A' | 'B', key: string, sl: DjTransitionPlan['deckASlices'][number]) => {
       const pr = this.printed.get(this.keyOf(track, k));
       const at = m.startCtx + sl.startSec;
+      // Already played and gone: scheduling it again (every tick until the blend ends) replayed the
+      // last moment of its tail.
+      if (pr && ctx.currentTime > at + pr.buffer.duration - 0.5) return;
       if (pr) {
         mixer.scheduleSlice({ slot, sourceKey: key, buffer: pr.buffer, startCtx: at, rateStart: sl.rateStart, rateEnd: sl.rateEnd, rampDurSec: sl.durSec });
       } else {

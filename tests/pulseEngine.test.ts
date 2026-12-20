@@ -250,6 +250,8 @@ describe('Pulse 8.3 — 24/7 Broadcast Schedule & EPG', () => {
       assert.ok(setA.tracks.length >= 10 && setA.tracks.length <= 24, `Hour ${h} track count=${setA.tracks.length}`);
 
       for (let i = 0; i < setA.tracks.length; i++) {
+        // Records (real songs, spec §8) have their own length and no generated key.
+        if (setA.tracks[i].record || setA.tracks[i - 1]?.record) continue;
         assert.equal(setA.tracks[i].bars % 8, 0, `Track ${i} bars=${setA.tracks[i].bars} must be multiple of 8`);
         if (i > 0) {
           assert.notEqual(setA.tracks[i].keyPc, setA.tracks[i - 1].keyPc, `Hour ${h} track ${i} repeated key twice in a row`);
@@ -552,6 +554,20 @@ describe('Pulse 8.3 — Smart TV & Android Adaptive Audio Budget', () => {
     assert.equal(b.tier, 'studio', 'back up after four clean phrases, not ten');
     for (let i = 0; i < 20; i++) b.recordRender(700, 7.0);
     assert.equal(b.tier, 'studio', 'never above the starting tier');
+  });
+
+  it('waits twice as long after each failed climb, so a slow tier stops bouncing back on air', () => {
+    const b = new PulseAudioBudget('tv-hybrid');
+    b.recordRender(7000, 7.0);
+    assert.equal(b.tier, 'tv-fast');
+    for (let i = 0; i < 4; i++) b.recordRender(700, 7.0);
+    assert.equal(b.tier, 'tv-hybrid', 'first climb after four clean phrases');
+    b.recordRender(14000, 7.0);
+    assert.equal(b.tier, 'tv-fast', 'the climb failed');
+    for (let i = 0; i < 7; i++) b.recordRender(700, 7.0);
+    assert.equal(b.tier, 'tv-fast', 'not after four this time');
+    b.recordRender(700, 7.0);
+    assert.equal(b.tier, 'tv-hybrid', 'after eight');
   });
 });
 
@@ -1191,6 +1207,7 @@ describe('Pulse 8.3 — Artists: every song is someone\'s record, the hour is on
     for (let h = 0; h < 24; h++) {
       const set = planSet(Date.UTC(2026, 11, 1) + h * 3_600_000);
       set.tracks.forEach((t, i) => {
+        if (t.record) return; // a real song, not a Pulse production
         assert.ok(t.producer, 'booked');
         seen.add(t.producer!);
         for (let k = 1; k <= 3 && i - k >= 0; k++) assert.notEqual(set.tracks[i - k].producer, t.producer, `hour ${h} track ${i}`);

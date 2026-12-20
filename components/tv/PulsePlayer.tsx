@@ -6,6 +6,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { PulseBroadcast } from '../../services/fast/pulseBroadcast';
+import { recordCredit } from '../../services/pulse/repertoire';
 import { FlashGovernor, buildPulsePalette, type PulsePalette } from '../../services/pulse/flashGovernor';
 import { kickEnvAt, riserAt, sectionAt, type PulseTrack } from '../../services/pulse/trackGenerator';
 import { buildDevicePulseImprint } from '../../services/pulse/uniqueMoment';
@@ -103,6 +104,10 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
   fileDeckRef.current = fileDeckInfo;
   const [now, setNow] = useState<{ title: string; line: string; liner?: string; show?: string } | null>(null);
   const [caption, setCaption] = useState<{ who: string; text: string } | null>(null);
+  /** A record on air (a real song between generative songs): its credit replaces the song card. */
+  const [record, setRecord] = useState<{ title: string; byline: string; badge: string | null } | null>(null);
+  /** The host's line about a record ("a Plajah Chora exclusive …"), shown for a few seconds. */
+  const [hostLine, setHostLine] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [remix, setRemix] = useState<PulseRemixSong | null>(null);
   const needsGesture = useResumeAudio(ctx);
@@ -185,6 +190,22 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         show: `Visuals: ${show.vj.name} with ${show.artist.name}`,
       });
     };
+    let hostTimer = 0;
+    station.onRecord = (rec) => {
+      if (rec) {
+        setRecord(recordCredit(rec));
+        setSong(null);
+        setRemix(null);
+        setNow(null);
+      } else {
+        setRecord(null);
+      }
+    };
+    station.onHostLine = (line) => {
+      setHostLine(line);
+      window.clearTimeout(hostTimer);
+      hostTimer = window.setTimeout(() => setHostLine(null), 9000);
+    };
     station.onError = (m) => setFailed(m);
     station.setMuted(mutedRef.current);
     void audio.resume().catch(() => {});
@@ -208,7 +229,8 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       const beat = Math.max(0, clock.beat);
       const { span, energy: liveEnergy } = sectionAt(track, beat);
       const fileDeck = fileDeckRef.current;
-      const fileActive = Boolean(fileDeck?.active);
+      // A record on air drives the picture from the audio, as the file deck does.
+      const fileActive = Boolean(fileDeck?.active) || station.currentRecord !== null;
       const bands = fileActive ? station.audioMixer.readAnalyserBands() : null;
       const energy = bands ? Math.max(0.18, bands.energy) : liveEnergy;
 
@@ -219,7 +241,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       }
 
       if (headRef.current) {
-        const pct = fileActive && fileDeck && fileDeck.duration > 0
+        const pct = fileDeck?.active && fileDeck.duration > 0
           ? (fileDeck.currentTime / fileDeck.duration) * 100
           : (beat / 4 / Math.max(1, track.bars)) * 100;
         headRef.current.style.left = `${Math.min(100, Math.max(0, pct))}%`;
@@ -392,6 +414,17 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
               {fileDeckInfo.folderName ? `Folder: ${fileDeckInfo.folderName} · ` : ''}Local Audio Rotation Deck · Reactive Pulse Visuals
             </div>
           </>
+        ) : record ? (
+          <>
+            {record.badge && (
+              <div className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-[0.14em]"
+                style={{ color: '#ffd166', border: '1px solid rgba(255,209,102,0.45)', background: 'rgba(255,209,102,0.08)' }}>
+                {record.badge}
+              </div>
+            )}
+            <div className="text-[15px] text-white/80 mt-1">{record.title}</div>
+            <div className="text-[11px] text-white/40 mt-0.5">{record.byline}</div>
+          </>
         ) : (
           <>
             {now && <div className="text-[15px] text-white/80 mt-0.5">{now.title}</div>}
@@ -420,6 +453,11 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         <div className="absolute inset-x-0 top-16 text-center px-8 pointer-events-none" role="status">
           <p className="text-[18px] font-light text-white/90">{song.uniqueMoment.openLine}</p>
           <p className="text-[11px] uppercase tracking-[0.14em] mt-1" style={{ color: 'rgba(255,209,102,0.8)' }}>{song.uniqueMoment.subLine}</p>
+        </div>
+      )}
+      {hostLine && !caption && (
+        <div className="absolute inset-x-0 bottom-24 flex justify-center px-8 pointer-events-none" role="status">
+          <p className="text-[14px] text-white/80 text-center max-w-[720px]">{hostLine}</p>
         </div>
       )}
       {caption && (

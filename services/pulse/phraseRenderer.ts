@@ -1014,7 +1014,10 @@ export async function renderPulsePhrase(
   const viaWorkersAvail = opts.stemEngine !== 'worklet' && stemWorkersAvailable();
   const shouldUseWasm = (seatId: PulseSeatId): boolean => {
     if (tierSpec.wasmSeats === 'none') return false;
-    if (tier === 'tv-hybrid') return viaWorkersAvail ? true : seatId !== 'pad';
+    // Live Hybrid (lightPad) plays the pad on the native engine: an AURA/ARCO/ONDA pad stem takes
+    // 7-12 s per 8 s phrase on its own (measured 2026-12-19), so Hybrid ran 1.2-2.6x real time and
+    // 8.3 played in stops and starts. Studio and offline prints keep the full WASM pad.
+    if (tier === 'tv-hybrid') return viaWorkersAvail ? !(opts.lightPad && seatId === 'pad') : seatId !== 'pad';
     if (tierSpec.wasmSeats === 'hero') return seatId === 'bass' || seatId === 'lead' || seatId === 'unique';
     return true;
   };

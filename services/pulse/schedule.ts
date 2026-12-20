@@ -9,6 +9,15 @@ import { camelotCompatibility, pcName, toCamelot, type CamelotKey } from './harm
 import { pulseStyleById, type PulseStyleId } from './styles';
 import { bookProducer } from './composer/producers';
 import { boothEnergyAt, chapterAt, conveneBooth, energyFit, keyMoveBonus, roleFor, type DjSession, type TrackRole } from './djCouncil';
+import { allRecords, pickRecord, recordAirSec, RECORD_SHARE, type PulseRecord } from './repertoire';
+
+/** Records (real songs) air from this hour on. Earlier hours plan exactly as before, so a song a
+ *  viewer saved from an earlier hour (hourMs + index) still rebuilds the same. Must not be earlier
+ *  than the deploy that ships records. */
+let recordsFromMs = Date.UTC(2026, 11, 21, 0, 0, 0);
+/** Tests and labs only: move the cutover (null = never). */
+export function setPulseRecordsFrom(ms: number | null): void { recordsFromMs = ms ?? Number.MAX_SAFE_INTEGER; }
+export function pulseRecordsFrom(): number { return recordsFromMs; }
 
 export type PulseTransitionType =
   | 'blend'
@@ -286,6 +295,9 @@ export interface TrackPlan {
    *  Counts up per style through the hour and across hours, so a style's songs rotate patches
    *  instead of drawing them by chance (the same pad was landing 4× an hour). */
   palette?: number;
+  /** A real song in this slot (spec §8): it plays as a record, and the generative song after it
+   *  prints ahead while it airs. The musical fields above describe the record for the guide. */
+  record?: PulseRecord;
 }
 
 export interface PlannedSet {
@@ -391,11 +403,65 @@ export function planSet(ms: number): PlannedSet {
   let cursorSec = 0;
   let idx = 0;
 
+  const recordsOn = hourStartMs >= recordsFromMs;
+  // Songs are split in two halves (every take of a song in the same half); even hours play one half
+  // and odd hours the other, so a song never airs in two hours running.
+  const parity = Math.floor(hourStartMs / 3_600_000) % 2;
+  const pool = recordsOn ? allRecords().filter((r) => (fnv1a(`pulse:half:${r.family}`) & 1) === parity) : [];
+  const usedRecords = new Set<string>();
+  let recordSec = 0;
+  let recordSlot = 0;
+
   while (cursorSec < 3600 - 150) {
     const prev = tracks.length ? tracks[tracks.length - 1] : null;
     const prev2 = tracks.length >= 2 ? tracks[tracks.length - 2] : null;
     const setProgress = cursorSec / 3600;
     const targetEnergy = boothEnergyAt(booth, setProgress);
+
+    // A record before a generative song: the song prints at Studio while the record airs. Never two
+    // records in a row, the hour's share held near RECORD_SHARE, and room left for a generative song
+    // to close the hour. Picked from its own hash, so the generative draws below are unchanged.
+    if (pool.length && (!prev || !prev.record) && recordSec <= RECORD_SHARE * Math.max(cursorSec, 1)) {
+      const rec = pickRecord({
+        pool, dateKey: dKey, daySlot: utcHour * 16 + recordSlot,
+        bpmBand: [bpmLo * 0.94, bpmHi * 1.06], targetEnergy, avoid: usedRecords,
+        maxSec: 3600 - cursorSec - 200,
+      });
+      if (rec) {
+        const air = recordAirSec(rec);
+        const near = prev ?? null;
+        const st = pulseStyleById(near?.styleId ?? daypart.styles[0].id);
+        const keyPc = near?.keyPc ?? st.tonics[0];
+        const scaleId = near?.scaleId ?? st.scales[0];
+        tracks.push({
+          index: idx,
+          seed: fnv1a(`pulse:record:${slotSeed}:${idx}:${rec.id}`),
+          styleId: st.id,
+          bpm: rec.bpm,
+          keyPc,
+          scaleId,
+          camelot: near?.camelot ?? toCamelot(keyPc, scaleId),
+          bars: Math.max(8, Math.round((air * rec.bpm) / 240)),
+          startSec: cursorSec,
+          durationSec: air,
+          // The booth's energy for this point of the hour (the record's own is record.energy).
+          targetEnergy,
+          transitionIn: 'echoOut',
+          isVyraSet: Boolean(daypart.isVyra),
+          // The record plays this slot's part in the DJ journey (an opener can be a record).
+          role: roleFor(booth, cursorSec / 3600, (cursorSec + air) / 3600, idx === 0, false),
+          chapter: chapterAt(booth, cursorSec / 3600).name,
+          record: rec,
+        });
+        usedRecords.add(rec.id);
+        usedRecords.add(rec.family);
+        recordSec += air;
+        recordSlot++;
+        cursorSec += air;
+        idx++;
+        continue;
+      }
+    }
 
     // Score candidate styles: respect variety (no 3 identical in a row) AND favor styles whose BPM
     // range sits within ±10% of the previous track so live DJ sets flow in continuous tempo-synced blends!

@@ -92,7 +92,8 @@ export function parseRemixTicket(raw: unknown): PulseRemixTicket | null {
 export function songWindow(hourMs: number, index: number): PulseSongWindow | null {
   if (!Number.isSafeInteger(hourMs) || hourMs % HOUR_MS !== 0) return null;
   const plan = planSet(hourMs).tracks[index];
-  if (!plan) return null;
+  // A record (a real song) is not a Pulse song: nothing to remix or vote on.
+  if (!plan || plan.record) return null;
   const startMs = hourMs + Math.round(plan.startSec * 1000);
   const endMs = hourMs + Math.round((plan.startSec + plan.durationSec) * 1000);
   return { plan, startMs, endMs, closesAtMs: endMs + PULSE_REMIX_GRACE_MS };

@@ -96,6 +96,8 @@ export const AUDIO_TIER_SPECS: Record<PulseAudioTier, AudioTierCapabilities> = {
 const TIER_ORDER: PulseAudioTier[] = ['studio', 'tv-hybrid', 'tv-fast'];
 /** Clean, fast phrase renders in a row before Auto climbs back a tier. */
 export const CLIMB_AFTER_CLEAN = 4;
+/** Most clean phrases a climb can wait for after repeated failed climbs (about 8 minutes). */
+export const CLIMB_NEED_MAX = 64;
 
 /**
  * Pick the safe provisional starting tier before the first phrase is timed.
@@ -164,6 +166,11 @@ export class PulseAudioBudget {
   private locked: boolean;
   private slowStrikes = 0;
   private cleanCount = 0;
+  /** Clean phrases needed before the next climb. Doubles each time a climb fails (the tier it
+   *  climbed to printed too slowly again), so a computer that can't hold a tier stops bouncing
+   *  back to it every few phrases: each bounce was a stall on air. */
+  private climbNeed = CLIMB_AFTER_CLEAN;
+  private climbedTo: PulseAudioTier | null = null;
   private readonly onPersist?: (tier: PulseAudioTier) => void;
 
   constructor(
@@ -194,6 +201,8 @@ export class PulseAudioBudget {
       this.ceiling = autoFallback;
       this.slowStrikes = 0;
       this.cleanCount = 0;
+      this.climbNeed = CLIMB_AFTER_CLEAN;
+      this.climbedTo = null;
     } else {
       this.locked = true;
       this.current = tier;
@@ -215,6 +224,8 @@ export class PulseAudioBudget {
     if (ratio >= 0.90 || (ratio >= 0.70 && ++this.slowStrikes >= 2)) {
       this.slowStrikes = 0;
       this.cleanCount = 0;
+      if (this.climbedTo === this.current) this.climbNeed = Math.min(CLIMB_NEED_MAX, this.climbNeed * 2);
+      this.climbedTo = null;
       const idx = TIER_ORDER.indexOf(this.current);
       if (idx < TIER_ORDER.length - 1) {
         this.current = TIER_ORDER[idx + 1];
@@ -236,9 +247,10 @@ export class PulseAudioBudget {
     // Headroom for a few phrases in a row: climb back one tier (never above where Auto started).
     // It used to take 10 clean phrases (well over a minute of the cheap engine) after one slow spike.
     const idx = TIER_ORDER.indexOf(this.current);
-    if (ratio < 0.35 && this.cleanCount >= CLIMB_AFTER_CLEAN && idx > TIER_ORDER.indexOf(this.ceiling)) {
+    if (ratio < 0.35 && this.cleanCount >= this.climbNeed && idx > TIER_ORDER.indexOf(this.ceiling)) {
       this.cleanCount = 0;
       this.current = TIER_ORDER[idx - 1];
+      this.climbedTo = this.current;
       this.onPersist?.(this.current);
       return { tier: this.current, changed: true, ratio, reason: `render ratio ${ratio.toFixed(2)}x with headroom → stepped back up to ${this.current}` };
     }

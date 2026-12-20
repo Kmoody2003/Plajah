@@ -116,6 +116,7 @@ export function createPulseTasteRouter(deps: { authMiddleware: any; now?: () => 
     if ('reason' in win && win.reason !== 'closed') return res.status(400).json({ error: 'That song has not played yet.' });
     const hourSet = planSet(ticket.hourMs);
     const plan = hourSet.tracks[ticket.index];
+    if (!plan || plan.record) return res.status(400).json({ error: 'That is not a Pulse song.' });
     const endMs = ticket.hourMs + Math.round((plan.startSec + plan.durationSec) * 1000);
     if (at > endMs + PULSE_VOTE_GRACE_MS) return res.status(410).json({ error: 'Voting on that song has closed.' });
 
