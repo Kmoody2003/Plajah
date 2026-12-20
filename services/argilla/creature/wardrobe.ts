@@ -555,7 +555,9 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
   // ---- Dō: seven rows of kozane plates, laced kebiki ----------------------------------------------------------------
   piece('do', 'Dō (cuirass): seven rows of lacquered kozane, kon-ito kebiki odoshi');
   const doRows = 7, yBottom = fit.doBottom, yTop = fit.doTop, rowH = (yTop - yBottom) / doRows;
-  const rowBone = (i: number): HumanJoint => (i < 2 ? 'Spine' : i < 4 ? 'Spine1' : 'Spine2');
+  // a dō is one rigid shell, hung from the watagami and tied tight at the waist: the spine bends and turns inside it, the
+  // rows never shear apart (one bone per row group opened gaps between the rows at every twist)
+  const rowBone = (_i: number): HumanJoint => 'Spine1';
   const sections = new Map<number, ReturnType<typeof trunkSection>>();
   const sec = (y: number) => { const k = Math.round(y * 200); let s = sections.get(k); if (!s) { s = trunkSection(field, k / 200); sections.set(k, s); } return s; };
   const doClear = fit.doClear;
@@ -577,7 +579,8 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
     };
     plate(A('lacquer'), cols * 2, 2, ringAt, 0.004, bone, [3, 0.05]);
     // gold edge on the top row (the munaita's lower rim) and the waist
-    if (i === doRows - 1 || i === 0) {
+    // (the top row's rim at armpit height ringed the arms too: a gold line straight across the chest; the munaita has its own)
+    if (i === 0) {
       const pts: Vec3[] = [];
       for (let k = 0; k <= 64; k++) { const p = ringAt(k / 64, i === 0 ? 0 : 1); pts.push(p); }
       tube(A('gold'), pts, 0.0035, 4, bone);
@@ -593,7 +596,7 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
   }
   // munaita (chest plate) and oshitsuke-ita (back plate): solid lacquered plates over the top row, gold-rimmed
   for (const side of [1, -1]) {
-    const bone: HumanJoint = 'Spine2';
+    const bone: HumanJoint = 'Spine1';
     const y0 = yTop - 0.004, y1 = yTop + (side > 0 ? 0.065 : 0.085); // the chest plate, the back plate a little higher
     const half = side > 0 ? 0.105 : 0.12;
     const f = (u: number, v: number): Vec3 => {
@@ -691,16 +694,22 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
   piece('sode', 'Sode (shoulder guards): seven lames, laced, hung from the watagami on spring chains');
   for (const s of ['Left', 'Right'] as const) {
     const sx = s === 'Left' ? 1 : -1;
-    const hang = norm([sx * Math.sin((fit.sodeOut * Math.PI) / 180), -Math.cos((fit.sodeOut * Math.PI) / 180), 0]);
-    const outN = norm([sx * Math.cos((fit.sodeOut * Math.PI) / 180), Math.sin((fit.sodeOut * Math.PI) / 180), 0]);
-    // hung high, their tops level with the base of the neck, as the turnaround draws them (forgeSilhouette.ts)
-    const root: Vec3 = [sx * fit.sodeX, fit.sodeY, fit.sodeZ];
+    // a real sode is hung from the watagami and tied at its foot to the upper arm (sode-tsuke-no-o): it lies on the outside
+    // of the arm along the arm's own line and follows it. Hung from the collarbone in a fixed direction (before 12-20) it
+    // stood off the arm like a board whenever the arm dropped from the kit's fitting pose.
+    const sh = J(`${s}Arm` as HumanJoint), el = J(`${s}ForeArm` as HumanJoint);
+    const hang = norm(sub(el, sh));
+    const fwd: Vec3 = [0, 0, 1];
+    const outN = norm(cross(sx > 0 ? fwd : mul(fwd, -1), hang)); // perpendicular to the arm, away from the body
+    const armR = reach(field, lerp(sh, el, 0.3), outN, 0.12);
+    // its top at the shoulder's crown, a hand above the arm joint, standing on the deltoid
+    const root: Vec3 = add(add(sh, mul(outN, armR + 0.012)), add(mul(hang, -0.05), [0, 0, fit.sodeZ]));
     const chain: string[] = [];
     const n = 7, h = fit.sodeLameH, width = fit.sodeW;
     for (let j = 0; j < n; j++) {
       const name = `Sode${s[0]}_${j}`;
       const at = add(add(root, mul(hang, j * (h - 0.006))), mul(outN, j * 0.004));
-      w.bones.push({ name, parent: j ? `Sode${s[0]}_${j - 1}` : `${s}Shoulder`, at });
+      w.bones.push({ name, parent: j ? `Sode${s[0]}_${j - 1}` : `${s}Arm`, at });
       chain.push(name);
       const f = (u: number, v: number): Vec3 => {
         // across the guard (front to back) with a gentle curve round the arm
@@ -735,17 +744,38 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
     const axis = norm(sub(hand, fore));
     const side = norm(cross(axis, [0, 0, 1]));
     const up = norm(cross(side, axis));
-    // three splints round the back of the forearm (tsutsu-gote), lacquered black iron
-    for (let k = -1; k <= 1; k++) {
-      const ang = k * 0.55;
+    // tsutsu-gote: five rounded splints round the outside of the forearm, elbow to wrist, nearly touching (mail shows
+    // only in the seams), each domed across its width with a gold rim at both ends; a navy cord binds them at the wrist
+    // and a round hiji-gane cop sits over the elbow, as the turnaround and the material sheet draw them
+    const NS = 5, span = 0.42, gap = 0.035;
+    const dirAt = (a: number): Vec3 => norm(add(mul(up, Math.cos(a)), mul(side, Math.sin(a))));
+    const radiusAt = (t: number, a: number) => reach(field, lerp(fore, hand, t), dirAt(a), 0.08);
+    for (let k = 0; k < NS; k++) {
+      const a0 = (k - (NS - 1) / 2) * (span + gap);
       const f = (u: number, v: number): Vec3 => {
-        const t = 0.12 + u * 0.78;
-        const c = lerp(fore, hand, t);
-        const rr = reach(field, c, norm(add(mul(up, Math.cos(ang + (v - 0.5) * 0.45)), mul(side, Math.sin(ang + (v - 0.5) * 0.45)))), 0.08) + 0.014;
-        const dirv = norm(add(mul(up, Math.cos(ang + (v - 0.5) * 0.45)), mul(side, Math.sin(ang + (v - 0.5) * 0.45))));
-        return add(c, mul(dirv, rr));
+        const t = 0.06 + u * 0.82, a = a0 + (v - 0.5) * span;
+        const dome = (1 - (2 * v - 1) ** 2) * 0.0045;
+        return add(lerp(fore, hand, t), mul(dirAt(a), radiusAt(t, a) + 0.012 + dome));
       };
-      plate(A('lacquer'), 10, 3, f, 0.003, `${s}ForeArm`, [0.2, 0.04]); // red lacquered, as the art paints them
+      plate(A('lacquer'), 12, 5, f, 0.0035, `${s}ForeArm`, [0.22, 0.03]);
+      for (const u of [0, 1]) { const rim: Vec3[] = []; for (let q = 0; q <= 5; q++) rim.push(f(u, q / 5)); tube(A('gold'), rim, 0.0022, 4, `${s}ForeArm`); }
+    }
+    // the wrist cord: two turns round the splints just above the hand
+    for (const t of [0.8, 0.84]) {
+      const ring: Vec3[] = [];
+      for (let q = 0; q <= 24; q++) { const a = (q / 24) * Math.PI * 2; ring.push(add(lerp(fore, hand, t), mul(dirAt(a), radiusAt(t, a) + 0.019))); }
+      tube(A('silk'), ring, 0.0035, 5, `${s}ForeArm`);
+    }
+    // hiji-gane: the elbow cop, a shallow dome on the point of the elbow
+    {
+      const back = dirAt(Math.PI * 0.1), elbow = add(fore, mul(back, radiusAt(0.02, Math.PI * 0.1) + 0.01));
+      const e1 = norm(cross(back, axis)), e2 = norm(cross(e1, back));
+      const f = (u: number, v: number): Vec3 => {
+        const a = u * Math.PI * 2, r = v * 0.034;
+        return add(add(elbow, add(mul(e1, Math.cos(a) * r), mul(e2, Math.sin(a) * r * 1.2))), mul(back, (1 - v * v) * 0.012));
+      };
+      plate(A('lacquer'), 16, 4, f, 0.003, `${s}ForeArm`, [0.07, 0.07]);
+      const rim: Vec3[] = []; for (let q = 0; q <= 16; q++) rim.push(f(q / 16, 1)); tube(A('gold'), rim, 0.0025, 4, `${s}ForeArm`);
     }
     // tekko: the hand plate over the back of the hand
     const knuck = anatomy.byName[`${s}Hand` as HumanJoint].tip;
@@ -801,12 +831,14 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
       };
       plate(A(k % 2 ? 'lacquer' : 'lacquerBlack'), 3, 8, f, 0.003, `${s}Leg`, [0.04, 0.3]); // red and black bands, as the art
     }
-    // tateage: the knee plate
+    // tateage: the knee plate, laced to the top of the splints and lying on the kneecap. Its standoff is the shin's own
+    // (measured a hand under the knee): at the knee the rays caught the hakama's blousing and stood it out as a flap
+    const shinR = reach(field, lerp(knee, ankle, 0.18), norm([0, 0, 1]), 0.15);
     const f = (u: number, v: number): Vec3 => {
       const c = lerp(knee, ankle, -0.04 + (1 - v) * 0.16);
       const a = (u - 0.5) * 1.6;
       const dir: Vec3 = norm([Math.sin(a) * sx, 0.1, Math.cos(a)]);
-      return add(c, mul(dir, reach(field, c, dir, 0.15) + GREAVE + 0.009));
+      return add(c, mul(dir, Math.min(reach(field, c, dir, 0.15), shinR * 1.15) + GREAVE + 0.009));
     };
     plate(A('lacquer'), 10, 4, f, 0.004, `${s}Leg`, [0.12, 0.08]);
     const rim: Vec3[] = []; for (let k = 0; k <= 10; k++) rim.push(f(k / 10, 1)); tube(A('gold'), rim, 0.003, 5, `${s}Leg`);
@@ -814,7 +846,11 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
     for (const yy of [0.2, 0.62]) {
       const c = lerp(knee, ankle, 0.12 + yy * 0.72);
       const pts: Vec3[] = [];
-      for (let k = 0; k <= 24; k++) { const a = (k / 24) * Math.PI * 2; const dir: Vec3 = [Math.sin(a), 0, Math.cos(a)]; pts.push(add(c, mul(dir, reach(field, c, dir, 0.15) + GREAVE + 0.005))); }
+      // a ray that misses the shin (round the back, between the legs) comes back at its 15 cm limit and the cord ballooned
+      // out past the other leg: hold every point to the splints' own radius at this height (the front, where they sit),
+      // and never past 9 cm from the shin's axis (under the knee the rays also catch the hakama's blousing)
+      const front = [-0.6, -0.3, 0, 0.3, 0.6].map((a) => reach(field, c, norm([Math.sin(a) * sx, 0, Math.cos(a)]), 0.15)).sort((p, q) => p - q)[2];
+      for (let k = 0; k <= 24; k++) { const a = (k / 24) * Math.PI * 2; const dir: Vec3 = [Math.sin(a), 0, Math.cos(a)]; pts.push(add(c, mul(dir, Math.min(Math.min(reach(field, c, dir, 0.15), front * 1.1) + GREAVE + 0.005, 0.09)))); }
       tube(A('silkRed'), pts, 0.003, 5, `${s}Leg`);
     }
   }
@@ -1061,8 +1097,14 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
   piece('kabuto', 'Kabuto: 62-plate suji-bachi bowl, mabizashi visor, fukigaeshi turnbacks, five-lame shikoro');
   {
     const head = J('Head');
-    const c: Vec3 = [0, 1.655, -0.02];
-    const R0 = 0.118;
+    // fitted to this head (before 12-20 it was the Forge samurai's: centre 1.655 m, 11.8 cm, wherever the head was):
+    // the crown marched down from above, the cranium's widest reach 7 cm under it, a finger of padding inside the bowl
+    let crown = head[1] + 0.12;
+    for (let y = head[1] + 0.4; y > head[1]; y -= 0.002) if (field.d(0, y, head[2]) < 0) { crown = y; break; }
+    const ring = (y: number) => Math.max(...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => reach(field, [0, y, head[2]], [Math.cos(k * Math.PI / 4), 0, Math.sin(k * Math.PI / 4)], 0.2)));
+    const R0 = Math.min(0.15, Math.max(0.095, ring(crown - 0.07) + 0.012));
+    // +0.025: the brim sits on the brow above the eyebrows (12-20: at -0.012 it covered the daimyo's eyes)
+  const c: Vec3 = [0, crown + 0.012 - R0 * 0.95 + 0.013, head[2] - 0.005];
     // bowl with raised ridges (suji)
     sheet(K('iron'), 124, 16, (u, v) => {
       const a = u * Math.PI * 2, el = (1 - v) * Math.PI / 2 * 0.92;

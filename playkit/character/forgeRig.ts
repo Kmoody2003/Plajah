@@ -11,6 +11,7 @@ import { MorphDrivers, type MorphDriverSpec, type TwistDriverSpec } from './morp
 import { enableDualQuaternionSkinning } from './dqSkinning';
 import { ClothSim, type ClothSimSpec } from './clothSim';
 import { findContractAwareBone } from '../avatar/rigMaps';
+import { HandLife, type HandPose } from './handLife';
 
 export interface ForgeExtras {
   version: number;
@@ -38,6 +39,8 @@ export interface ForgeRig {
   /** The garments' cloth, when the figure has any. */
   cloth: ClothSim | null;
   drivers: MorphDrivers;
+  /** Living fingers for figures whose clips carry none (null when the figure ships its own grips). */
+  hands: HandLife | null;
   /** Set a hand's grip by name ('katana', 'fist', 'relaxed'). */
   grip(hand: 'Left' | 'Right', pose: string): void;
   update(dt: number): void;
@@ -66,6 +69,9 @@ export function forgeRig(model: THREE.Object3D, opts: { dqs?: boolean } = {}): F
   const bones = new Map<string, THREE.Object3D>();
   model.traverse((o) => { if ((o as THREE.Bone).isBone) bones.set(o.name, o); });
   const held: Record<string, string> = { ...extras.hold };
+  // no baked grips (Era Clash rig cast): the fingers live procedurally instead of sitting in the bind pose; ?hands=0 off
+  const handsOn = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('hands') === '0');
+  const hands = handsOn && !Object.keys(extras.grips ?? {}).length ? new HandLife(model, (n) => findContractAwareBone(bones, n)) : null;
   for (const [name, on] of Object.entries(extras.optional ?? {})) { const o = model.getObjectByName(name); if (o) o.visible = on; }
   // cords, rims and stitches are too fine to read in a shadow map: they only receive
   model.traverse((o) => {
@@ -109,11 +115,12 @@ export function forgeRig(model: THREE.Object3D, opts: { dqs?: boolean } = {}): F
   };
   let first = true;
   return {
-    extras, springs, cloth, drivers,
-    grip(hand, pose) { held[hand] = `${hand}:${pose}`; },
+    extras, springs, cloth, drivers, hands,
+    grip(hand, pose) { held[hand] = `${hand}:${pose}`; hands?.setPose(hand, (['relaxed', 'fist', 'katana', 'open'].includes(pose) ? pose : 'relaxed') as HandPose); },
     update(dt) {
       const t0 = performance.now();
       applyGrips();
+      hands?.update(dt);
       applyBearing();
       drivers.updateTwists();
       model.updateMatrixWorld(true);

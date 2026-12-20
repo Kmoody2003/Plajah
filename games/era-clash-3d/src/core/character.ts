@@ -118,6 +118,8 @@ export interface RigSpec {
   dirChild: Record<string, string>;
   dstLegs: [string, string];
   srcLegs: [string, string];
+  /** Bones with no dirChild inherit their mapped parent's alignment (hands of a fingerless source on a T-posed rig). */
+  leafFollowsParent?: boolean;
   /**
    * The source's L/R names are mirrored relative to its mesh (the grindhouse rigs: "_L" bones
    * sit on the character's right). Motion is mirrored across the sagittal plane so each side
@@ -213,6 +215,13 @@ export function retarget(dst: THREE.Object3D, src: THREE.Object3D, clip: THREE.A
       ds.normalize().applyQuaternion(F);
       align.set(tName, new THREE.Quaternion().setFromUnitVectors(dt, ds));
     } else align.set(tName, new THREE.Quaternion());
+  }
+  // A bone with nothing to aim by (a hand on a fingerless source) takes its mapped parent's re-aim: otherwise an A-posed
+  // source's small wrist turn lands on a T-posed target and the hand stays bent out sideways.
+  if (spec.leafFollowsParent) for (const { t, tName } of pairs) {
+    if (dirChild[tName]) continue;
+    let p = t.parent; while (p && !mapped.has(p)) p = p.parent;
+    if (p) align.set(tName, align.get(mapped.get(p)!)!.clone());
   }
   const tHips = findBone(dst, 'Hips')!, sHips = findBone(src, spec.map.Hips ?? 'Hips')!;
   const sHip0 = worldPos(sHips);

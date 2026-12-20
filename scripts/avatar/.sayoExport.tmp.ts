@@ -43,6 +43,7 @@ function partMaterial(o: THREE.Mesh) {
 function partOfBone(n: string): 'head' | 'arms' | 'feet' | 'shins' | 'do' {
   if (/^(head|jaw|neck)|eye|hair|tail|pony|brow|lash/i.test(n) && !/neck/i.test(n)) return 'head';
   if (/^head|jaw|Eye/.test(n)) return 'head';
+  if (/^Sode/.test(n)) return 'arms'; // the shoulder guards paint and shade with the arm armour, not the dō
   if (/(Shoulder)/.test(n)) return 'do';
   if (/(UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.test(n)) return 'arms';
   if (/(Foot|Toes)/.test(n)) return 'feet';
@@ -196,6 +197,37 @@ export async function rebuildSkinned(scene: THREE.Scene, paintedUrl: string): Pr
   outRoot.updateMatrixWorld(true);
   skel.calculateInverses();
   for (const sm of meshes) sm.bind(skel, sm.matrixWorld);
+  // the armour's spring chains (.eraKit.tmp.ts kept them as bones) and the body capsules they swing against, as the
+  // Character Forge writes them (playkit/character/forgeRig.ts): the game swings the sode and kusazuri
+  let kitSprings: { bones: string[]; stiffness: number; drag: number; gravity: number; radius: number; maxAngle?: number }[] = [];
+  scene.traverse((o) => { if (o.userData?.kitSprings?.length) kitSprings = o.userData.kitSprings; });
+  if (kitSprings.length) {
+    const byName = new Map(bones.map((b) => [b.name, b] as const));
+    const cap = (bone: string, to: string, r: number, a: [number, number, number] = [0, 0, 0]) => {
+      const b = byName.get(bone), t = byName.get(to); if (!b || !t) return null;
+      return { bone, a, b: t.position.toArray() as [number, number, number], r };
+    };
+    const capsules = [
+      cap('LeftUpLeg', 'LeftLeg', 0.085), cap('RightUpLeg', 'RightLeg', 0.085),
+      cap('LeftLeg', 'LeftFoot', 0.06), cap('RightLeg', 'RightFoot', 0.06),
+      cap('LeftArm', 'LeftForeArm', 0.04), cap('RightArm', 'RightForeArm', 0.04),
+      cap('Hips', 'Spine', 0.13), cap('Spine', 'Spine1', 0.13), cap('Spine1', 'Spine2', 0.14),
+    ].filter(Boolean);
+    let top = -Infinity; for (const sm of meshes) { sm.geometry.computeBoundingBox(); top = Math.max(top, sm.geometry.boundingBox!.max.y); }
+    outRoot.userData.forge = { version: 1, height: top - minY, springs: kitSprings.map((c) => {
+      // real armour: the sode lie on the upper arm and are pushed out only by the arm itself; the kusazuri are heavy lames on
+      // a hand's breadth of loose lacing, a slow damped swing the lifting thigh pushes forward (thin collision radius: at
+      // rest they already hang on the hakama, a thick one shoved them out like a skirt)
+      const sode = /^Sode/.test(c.bones[0]);
+      return { ...c, bones: c.bones.map(mixamo), radius: sode ? 0.02 : 0.03, stiffness: sode ? 10 : 3, drag: sode ? 0.15 : 0.09, gravity: sode ? 3 : 9.8, maxAngle: sode ? 12 : 24 };
+      // (tuned live on Haru's run 12-20: sode are tied to the arm at their foot, so they follow it and lag ≤ ~10°; a tasset
+      // swings ≤ ~24° and settles on the thigh. Looser, the sode hung like flags and a side tasset kicked up to the hip.)
+      // a laced plate is a pendulum (~25 cm, ω ≈ 8 rad/s): gravity hangs it, a light pull holds its flare, the lacing damps
+      // it over a few swings. The solver's pull is stiffness·(1/120 s) of the gap per step, so 24 (12-20 first cut) was a
+      // 0.12 s spring and drag 0.34 a third of the speed lost every step: the plates never swung (≈1° in a walk).
+    }), capsules, drivers: [], twists: [], grips: {}, hold: {} };
+    console.log(`[eraKit] game springs: ${kitSprings.length} chains, ${capsules.length} capsules`);
+  }
   const glb = await new GLTFExporter().parseAsync(outRoot, { binary: true, maxTextureSize: 2048 }) as ArrayBuffer;
   let s = ''; const b = new Uint8Array(glb);
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));

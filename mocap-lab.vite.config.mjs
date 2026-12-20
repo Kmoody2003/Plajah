@@ -15,6 +15,8 @@ const TRAIN = path.resolve('D:/Plajah Models/mocap/lifter-data');
 // Rift Realm character clips (labs/mocap/riftBake.ts): source videos, the work folder for raw takes, and the outputs.
 // Motion videos: the character reels, plus Kenne's motion-capture reference footage (guns, reloads, hits, falls…)
 const RR_VIDEO_DIRS = ['Nov 15 - 14_43', 'motion capture body'].map((d) => path.resolve('D:/plajah game assets deign from promtps/Shooter', d));
+// Era Clash armoured-movement reference (Kenne's picks, 12-20): stances, spear in armour; never shipped
+RR_VIDEO_DIRS.push(path.resolve('D:/Plajah Models/mocap/armour-ref'));
 const RR_WORK = path.resolve('D:/rr_work/mocap_t2');
 const RR_OUT = { work: RR_WORK, clips: path.resolve(root, 'public/games/rift-realm/assets/characters/clips'), docs: path.resolve(root, 'docs/rift-realm-mocap') };
 

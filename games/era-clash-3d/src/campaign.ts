@@ -113,7 +113,9 @@ function setLoad(pct: number, msg?: string) {
 let loadNote: ((pct: number, msg?: string) => void) | null = null;
 setLoad(8, 'Looking for the installed game');
 // Start fetching Haru's .web.glb + base locomotion rig immediately in parallel with GPU detection
-prefetchHero('haru', params.get('haru') !== 'v2' ? '/games/era-clash/3d/assets/characters/samurai_v3.glb' : undefined);
+// Haru: the rig build (fitted armour on springs, living hands); ?haru=v3 the earlier model, ?haru=v2 the base figure
+const HARU_URL = { v2: undefined, v3: '/games/era-clash/3d/assets/characters/samurai_v3.glb' }[params.get('haru') ?? ''] ?? (params.has('haru') ? undefined : '/games/era-clash/3d/assets/characters/haru-rig.glb');
+prefetchHero('haru', HARU_URL);
 const pkg = await findPackage('era-clash');
 const resolver = pkg ? makeResolver(pkg) : null;
 if (resolver) installResolver(resolver, THREE.DefaultLoadingManager);
@@ -234,9 +236,8 @@ if (useCSM) {
 // ?ssr=1 opts in, and native-pc HQ keeps SSR on).
 const useSSR = (!isBrowserWeb || params.has('ssr')) && !isMobileWeb && (quality === 'high' || quality === 'ultra') && !params.has('nossr');
 setReflectEnabled(useSSR);
-const HARU_V3 = params.get('haru') !== 'v2';
-const heroLoad = (HARU_V3
-  ? loadJack('haru', { url: '/games/era-clash/3d/assets/characters/samurai_v3.glb' }).catch((e) => { console.warn('[eraclash3d] Haru v3', e); return loadJack('haru'); })
+const heroLoad = (HARU_URL
+  ? loadJack('haru', { url: HARU_URL }).catch((e) => { console.warn('[eraclash3d] Haru', HARU_URL, e); return loadJack('haru'); })
   : loadJack('haru'));
 // Observe an early failure while terrain is building. heroReady still propagates it.
 void heroLoad.catch(() => {});

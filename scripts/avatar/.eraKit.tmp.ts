@@ -197,7 +197,37 @@ export async function attachKit(scene: THREE.Scene, o: EraKitOpts): Promise<stri
   // ---- to the rig: bind space through each vertex's bones -----------------------------------------------------------
   const boneMat = bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, sk.boneInverses[i]));
   const bindInv = B.bindMatrixInverse.clone();
+  // ---- the kit's spring chains (sode, kusazuri) as real bones under the rig bone they hang from -----------------------
+  // Folded into that rig bone (as before 12-20) every lame rode rigid on the shoulder or hips: no swing, no flex. Each
+  // spring bone is bound so that at rest it moves exactly as its rig anchor (boneMat equal), and the game's SpringBones
+  // (forgeRig, from extras.forge the export writes) swings it from there.
+  // Each kusazuri/sode is one rigid panel (bound to its chain's first bone, below), so its chain is cut to two bones: the
+  // pivot at the lacing and a tip at the panel's foot, its child. The pivot's segment is then the whole plate (~25 cm), a
+  // pendulum the thigh capsule can push; with every lame a bone the pivot's segment was 5 cm and the leg never met it.
+  const pend = (c: { bones: string[] }) => (c.bones.length > 2 ? [c.bones[0], c.bones[c.bones.length - 1]] : c.bones);
+  const springNames = new Set(kit.springs.flatMap((c) => pend(c)));
+  const tipParent = new Map(kit.springs.filter((c) => c.bones.length > 2).map((c) => [c.bones[c.bones.length - 1], c.bones[0]] as const));
+  const kitBone = new Map<string, THREE.Bone>(), kitAnchor = new Map<string, number>();
+  for (const kb0 of kit.bones) {
+    if (!springNames.has(kb0.name)) continue;
+    const kb = tipParent.has(kb0.name) ? { ...kb0, parent: tipParent.get(kb0.name)! } : kb0;
+    const pk = kitBone.get(kb.parent), anchor = pk ? kitAnchor.get(kb.parent)! : jointIdx(kb.parent);
+    if (anchor < 0) continue;
+    const parent = pk ?? bones[anchor];
+    parent.updateMatrixWorld(true);
+    const nb = new THREE.Bone(); nb.name = kb.name;
+    nb.position.copy(parent.worldToLocal(new THREE.Vector3(kb.at[0] + O[0], kb.at[1] + O[1], kb.at[2] + O[2])));
+    parent.add(nb); nb.updateMatrixWorld(true);
+    kitBone.set(kb.name, nb); kitAnchor.set(kb.name, anchor);
+  }
+  const kitList = [...kitBone.values()];
+  const kitInv = kitList.map((nb) => new THREE.Matrix4().copy(nb.matrixWorld).invert().multiply(boneMat[kitAnchor.get(nb.name)!]));
+  const kitSkel = new THREE.Skeleton([...bones, ...kitList], [...sk.boneInverses, ...kitInv]);
+  const boneMatAll = [...boneMat, ...kitList.map((nb) => boneMat[kitAnchor.get(nb.name)!])];
+  const kitJoint = new Map(kitList.map((nb, i) => [nb.name, bones.length + i] as const));
   const group = new THREE.Group(); group.name = 'kit:root';
+  // the chains that made it, for the game export (scripts/avatar/.sayoExport.tmp.ts rebuildSkinned → extras.forge)
+  group.userData.kitSprings = kit.springs.map((c) => ({ ...c, bones: pend(c) })).filter((c) => c.bones.every((n) => kitBone.has(n)));
   B.parent!.add(group); group.position.copy(B.position); group.quaternion.copy(B.quaternion); group.scale.copy(B.scale);
   const COLORS = o.colors ?? {};
   let made = 0, rigidV = 0, clothV = 0;
@@ -207,7 +237,10 @@ export async function attachKit(scene: THREE.Scene, o: EraKitOpts): Promise<stri
     const M = new THREE.Matrix4(), tmp = new THREE.Matrix4(), p = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       const x = mb.pos[i * 3], y = mb.pos[i * 3 + 1], z = mb.pos[i * 3 + 2];
-      const j = rigid ? jointIdx(mb.bone[i]) : -1;
+      // a tasset or a sode is its lames laced tight into one stiff panel that swings from the cords at its top: every lame
+      // rides the chain's first bone (bending lame by lame rippled them like cloth)
+      const panel = mb.bone[i]?.replace(/^((?:Kusazuri\d+|Sode[LR]))_\d+$/, '$1_0');
+      const j = rigid ? (kitJoint.get(panel) ?? jointIdx(mb.bone[i])) : -1;
       if (j >= 0) { si[i * 4] = j; sw[i * 4] = 1; rigidV++; }
       else {
         const [q] = nearest(x, y, z);
@@ -217,7 +250,7 @@ export async function attachKit(scene: THREE.Scene, o: EraKitOpts): Promise<stri
       }
       // posed world = Σ w (bone · inverse) · bindMatrix · v  →  v = bindMatrix⁻¹ · (Σ w …)⁻¹ · world
       M.set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-      for (let c = 0; c < 4; c++) { const w = sw[i * 4 + c]; if (!w) continue; tmp.copy(boneMat[si[i * 4 + c]]); for (let e = 0; e < 16; e++) M.elements[e] += tmp.elements[e] * w; }
+      for (let c = 0; c < 4; c++) { const w = sw[i * 4 + c]; if (!w) continue; tmp.copy(boneMatAll[si[i * 4 + c]]); for (let e = 0; e < 16; e++) M.elements[e] += tmp.elements[e] * w; }
       p.set(x + O[0], y + O[1], z + O[2]).applyMatrix4(M.invert()).applyMatrix4(bindInv);
       posB[i * 3] = p.x; posB[i * 3 + 1] = p.y; posB[i * 3 + 2] = p.z;
     }
@@ -231,14 +264,18 @@ export async function attachKit(scene: THREE.Scene, o: EraKitOpts): Promise<stri
     const m = new THREE.MeshStandardMaterial({ color: col, roughness: rigid ? 0.55 : 0.85, metalness: rigid && /steel|iron|mail|plate|helm|kabuto|boss|rim/i.test(mat) ? 0.6 : 0, side: THREE.DoubleSide });
     m.name = mat;
     const sm = new THREE.SkinnedMesh(g, m); sm.name = `kit:${kind}:${mat}`;
-    sm.bind(sk, B.bindMatrix); sm.frustumCulled = false; sm.castShadow = true;
+    sm.bind(kitSkel, B.bindMatrix); sm.frustumCulled = false; sm.castShadow = true;
     group.add(sm); made++;
   };
   for (const [mat, mb] of kit.armour) addMesh(mat, mb, true, 'armour');
   for (const [mat, mb] of kit.kabuto) addMesh(mat, mb, true, 'kabuto');
   for (const [mat, mb] of kit.cloth) addMesh(mat, mb, false, 'cloth');
+  // under a kabuto the hair is bound up inside the bowl (a topknot stood up through its crown): only the scalp tint stays
+  let hid = 0;
+  if (o.pieces.includes('kabuto')) root.traverse((x) => { if ((x as THREE.Mesh).isMesh && /^hair[:_](?!scalp)/i.test(x.name)) { x.visible = false; hid++; } });
+  if (hid) log(`kabuto: ${hid} hair meshes hidden under the bowl`);
   root.updateMatrixWorld(true);
-  const msg = `kit on the rig: ${made} meshes (${rigidV} rigid verts, ${clothV} cloth verts)`;
+  const msg = `kit on the rig: ${made} meshes (${rigidV} rigid verts, ${clothV} cloth verts), ${kitList.length} spring bones in ${group.userData.kitSprings.length} chains`;
   log(msg);
   return msg;
 }

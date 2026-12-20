@@ -208,7 +208,8 @@ export class FaceDriver {
     _e.set(-g.pitch, g.yaw, 0, 'YXZ'); const turn = _q2.setFromEuler(_e);
     for (const e of this.eyes) {
       e.bone.quaternion.copy(e.rest).multiply(_q.copy(e.bind).invert()).multiply(turn).multiply(e.bind);
-      ((e.mesh?.material as THREE.Material | undefined)?.userData?.gaze?.value as THREE.Vector4 | undefined)?.set(turn.x, turn.y, turn.z, turn.w);   // the lids' shade stays with the socket (eyeMaterial)
+      const gz = (e.mesh?.material as THREE.Material | undefined)?.userData?.gaze?.value as THREE.Vector4 | undefined;   // the lids' shade stays with the socket (eyeMaterial)
+      if (typeof gz?.set === 'function') gz.set(turn.x, turn.y, turn.z, turn.w);   // a loaded GLB carries it as plain extras numbers, not the live uniform
       const base = e.bone.position.equals(e.expect) ? e.bone.position.sub(e.moved) : e.bone.position;   // someone re-fitted the skeleton: start from where they put it
       this.eyeOffset(e, _v); e.moved.copy(_v).sub(_v.applyQuaternion(turn));                 // o − Q·o: keeps the centre still
       e.moved.applyQuaternion(_q.copy(e.parentBind).invert());

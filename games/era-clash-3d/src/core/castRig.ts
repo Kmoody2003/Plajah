@@ -45,7 +45,7 @@ export function castUrl(url: string): string {
 export function roleUrl(role: keyof typeof ROLE, old: string): string {
   return CAST_RIG ? `${CHARS}${ROLE[role].rig}.glb` : old;
 }
-const SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs };
+const SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs, leafFollowsParent: true };
 /** A rig build carries no clips: borrow the old model's idle, joint for joint (as mobs.ts and opening.ts do). */
 export async function borrowIdle(dst: THREE.Object3D, from: string): Promise<THREE.AnimationClip | undefined> {
   try {
@@ -80,6 +80,7 @@ export function loadCast(url: string, from?: string): ReturnType<typeof loadGLB>
 // joints' bends, and the cloth in one world wind.
 import { attachRigRuntime, type RigRuntime, type RigWindInstaller } from '../../../../playkit/avatar/rigRuntime';
 import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
+import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/character/forgeRig';
 import { attribute, uniform, positionLocal, normalLocal, sin, dot, clamp, max, float, time } from 'three/tsl';
 import { wind as worldWind } from './wind';
 
@@ -108,6 +109,7 @@ const tslWind: RigWindInstaller = (mesh) => {
   mesh.material = Array.isArray(mesh.material) ? mesh.material.map(conv) : conv(mesh.material);
 };
 const live = new Map<THREE.Object3D, RigRuntime>();
+const armour = new Map<THREE.Object3D, ForgeRig>();
 let scanAt = 0;
 /** once a frame, after the mixers: new rig figures get their runtime (a scan a second), gone ones are dropped */
 export function tickCastRigs(scene: THREE.Object3D, dt: number, now = performance.now()) {
@@ -116,9 +118,15 @@ export function tickCastRigs(scene: THREE.Object3D, dt: number, now = performanc
   setCastWind(new THREE.Vector3(wd.x, 0.06, wd.y), (worldWind.strength.value as number) * 14, worldWind.gust.value as number);
   if (now >= scanAt) {
     scanAt = now + 1000;
-    scene.traverse((o) => { if (o.userData?.plajahRig && !live.has(o)) { const rt = attachRigRuntime(o, { wind: tslWind }); if (rt) live.set(o, rt); } });
-    for (const o of live.keys()) { let a: THREE.Object3D | null = o; while (a && a !== scene) a = a.parent; if (!a) live.delete(o); }
+    scene.traverse((o) => {
+      if (!o.userData?.plajahRig || live.has(o)) return;
+      const rt = attachRigRuntime(o, { wind: tslWind }); if (rt) live.set(o, rt);
+      // the armour's sode and kusazuri on spring chains (extras.forge), unless a loader already runs this figure's Forge rig
+      if (findForgeExtras(o) && !o.userData.forgeRigOwned) { const fr = forgeRig(o, { dqs: false }); if (fr) { armour.set(o, fr); o.userData.forgeRigOwned = true; Object.defineProperty(o.userData, 'forgeRig', { value: fr, enumerable: false, configurable: true }); } }
+    });
+    for (const o of live.keys()) { let a: THREE.Object3D | null = o; while (a && a !== scene) a = a.parent; if (!a) { live.delete(o); armour.delete(o); } }
   }
+  for (const fr of armour.values()) fr.update(dt);
   for (const rt of live.values()) rt.update(dt);
 }
 /** the runtime of a rig figure (its face for expressions, softness, muscle strength), once tickCastRigs has seen it */
