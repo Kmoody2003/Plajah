@@ -108,6 +108,29 @@ function orchestraWithOverrides(
   return [...map.entries()];
 }
 
+/**
+ * A wind or brass chair on the physical engines (AULOS / CORNU), seated the way Opus plays them:
+ * one player, the conductor's mod wheel is the dynamic (each note voiced at the level it starts
+ * at, then swelled or faded from there), legato lines, velocity for the attack only.
+ */
+function physicalChair(family: 'aulos' | 'cornu', presetId: string, instrument: number, overrides: Record<number, number> = {}): Array<[number, number]> {
+  const P = family === 'aulos' ? AU : CN;
+  return orchestraWithOverrides(family, presetId, {
+    [P.INSTRUMENT]: instrument,
+    [P.ENSEMBLE]: 0,
+    [P.SECTION]: 0,
+    [P.DYNAMICS]: 0.64,
+    [P.MOD_DYN]: 1,
+    [P.VEL_SENS]: 0.80,
+    [P.INTONATION]: 0.05,
+    [P.TIGHTNESS]: 0.08,
+    [P.TONGUE]: 0.36,
+    [P.PORTAMENTO]: 0.05,
+    [P.LEGATO]: 1,
+    ...overrides,
+  });
+}
+
 function lyraWithOverrides(
   presetId: string,
   overrides: Record<number, number> = {},
@@ -712,44 +735,31 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
   },
   flute: {
     id: 'flute',
-    name: 'Orchestral Flutes (LYRA)',
+    name: 'Orchestral Flutes (AULOS)',
     section: 'Woodwinds',
-    engine: 'lyra',
+    engine: 'aulos',
     primerId: 'flute',
     stageX: -0.22,
     stageDepth: 0.48,
     floor: 60,
     ceiling: 98,
-    gain: 0.44, // level-matched to the chair it replaced (2026-12-04)
+    gain: 2.18, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.0,
-    // LYRA's jet sits ~10 ¢ flat through the first two octaves and runs sharp at the very top
-    // (measured 2026-12-04, soft and loud): straightened per register.
-    tuneCents: (n) => (n <= 84 ? 10 : n <= 91 ? 10 - ((n - 84) / 7) * 13 : -3 - ((Math.min(n, 96) - 91) / 5) * 22),
-    buildParams: () => lyraWind(6, 0, 'lyra-oboe-pastoral-solo', { vib: 0.64, bright: 0.50, noise: 0.30 }),
+    buildParams: () => physicalChair('aulos', 'aulos-concert-flute', 0, { [AU.EMBOUCHURE]: 0.55, [AU.VIB_DEPTH]: 0.50 }),
   },
   oboe: {
     id: 'oboe',
-    name: 'London Symphony Principal Oboe (LYRA Double Reed)',
+    name: 'Principal Oboe (AULOS Double Reed)',
     section: 'Woodwinds',
-    engine: 'lyra',
+    engine: 'aulos',
     primerId: 'oboe',
     stageX: -0.06,
     stageDepth: 0.50,
     floor: 58, // Bb3
     ceiling: 84, // C6
-    gain: 0.56,
+    gain: 5.08, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.2,
-    buildParams: () => lyraWithOverrides('lyra-oboe-pastoral-solo', {
-      [LY.BODY]: 0.80,
-      [LY.BRIGHTNESS]: 0.48,
-      [LY.TONE]: 0.48,
-      [LY.ATTACK]: 0.24,
-      [LY.NOISE]: 0.26,
-      [LY.VIB_DEPTH]: 0.64,
-      [LY.VIB_DELAY]: 0.36,
-      [LY.HERITAGE_AGE]: 0.58,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('aulos', 'aulos-oboe-solo', 3, { [AU.VIB_DEPTH]: 0.48 }),
   },
   englishHorn: {
     id: 'englishHorn',
@@ -777,196 +787,145 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
   },
   clarinet: {
     id: 'clarinet',
-    name: 'Orchestral Clarinets in B♭ (LYRA)',
+    name: 'Orchestral Clarinets in B♭ (AULOS)',
     section: 'Woodwinds',
-    engine: 'lyra',
+    engine: 'aulos',
     primerId: 'clarinet',
     stageX: 0.12,
     stageDepth: 0.52,
     floor: 50,
     ceiling: 91,
-    gain: 0.30, // level-matched to the chair it replaced (2026-12-04)
+    gain: 2.44, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.2,
-    buildParams: () => lyraWind(7, 0, 'lyra-oboe-pastoral-solo', { vib: 0.04, bright: 0.46, noise: 0.22 }),
+    buildParams: () => physicalChair('aulos', 'aulos-clarinet-solo', 5, { [AU.VIB_DEPTH]: 0.05 }),
   },
   bassClarinet: {
     id: 'bassClarinet',
-    name: 'Orchestral Bass Clarinet (LYRA)',
+    name: 'Orchestral Bass Clarinet (AULOS)',
     section: 'Woodwinds',
-    engine: 'lyra',
+    engine: 'aulos',
     primerId: 'clarinet',
     stageX: 0.20,
     stageDepth: 0.56,
     floor: 34,
     ceiling: 77,
-    gain: 0.30, // level-matched to the chair it replaced (2026-12-04)
+    gain: 4.31, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.4,
-    buildParams: () => lyraWind(7, 1, 'lyra-oboe-pastoral-solo', { vib: 0.03, bright: 0.42, noise: 0.22 }),
+    buildParams: () => physicalChair('aulos', 'aulos-bass-clarinet-thriller', 6, { [AU.VIB_DEPTH]: 0.04 }),
   },
   bassoon: {
     id: 'bassoon',
-    name: 'Orchestral Bassoons (LYRA)',
+    name: 'Orchestral Bassoons (AULOS)',
     section: 'Woodwinds',
-    engine: 'lyra',
+    engine: 'aulos',
     primerId: 'bassoon',
     stageX: 0.28,
     stageDepth: 0.54,
     floor: 34,
     ceiling: 75,
-    gain: 0.43, // level-matched to the chair it replaced (2026-12-04)
+    gain: 2.02, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.4,
-    buildParams: () => lyraWind(8, 2, 'lyra-bassoon-lyric-tenor', { vib: 0.24, bright: 0.46, noise: 0.24 }),
+    buildParams: () => physicalChair('aulos', 'aulos-bassoon', 7, { [AU.VIB_DEPTH]: 0.30 }),
   },
   contrabassoon: {
     id: 'contrabassoon',
-    name: 'Orchestral Contrabassoon (LYRA)',
+    name: 'Contrabassoon (AULOS)',
     section: 'Woodwinds',
-    engine: 'lyra',
+    engine: 'aulos',
     primerId: 'bassoon',
     stageX: 0.38,
     stageDepth: 0.58,
     floor: 22,
     ceiling: 53,
-    gain: 0.55, // level-matched to the chair it replaced (2026-12-04)
+    gain: 3.41, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.5,
-    buildParams: () => lyraWind(8, 2, 'lyra-bassoon-lyric-tenor', { vib: 0.06, bright: 0.40, noise: 0.24 }),
+    buildParams: () => physicalChair('aulos', 'aulos-bassoon', 8, { [AU.VIB_DEPTH]: 0.12 }),
   },
 
   // ── Brass (Rear Acoustic Terrace — Rich Lip-Reed Flared-Bell Symphonic Brass / LYRA) ──
   frenchHorn: {
     id: 'frenchHorn',
-    name: 'Philharmonic French Horns in F (LYRA Cuivré)',
+    name: 'Philharmonic French Horns in F (CORNU)',
     section: 'Brass',
-    engine: 'lyra',
+    engine: 'cornu',
     primerId: 'french-horn',
     stageX: -0.40,
     stageDepth: 0.68,
     floor: 46, // Bb2
     ceiling: 70, // Bb4
-    gain: 0.54,
+    gain: 4.34, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.8,
-    buildParams: () => lyraWithOverrides('lyra-heroic-cuivre-horns', {
-      [LY.BODY]: 0.86,
-      [LY.BRIGHTNESS]: 0.44,
-      [LY.TONE]: 0.46,
-      [LY.ATTACK]: 0.34,
-      [LY.NOISE]: 0.24,
-      [LY.VIB_DEPTH]: 0.12,
-      [LY.HERITAGE_AGE]: 0.60,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('cornu', 'cornu-solo-horn', 5, { [CN.VIB_DEPTH]: 0.10 }),
   },
   piccoloTrumpet: {
     id: 'piccoloTrumpet',
-    name: 'Baroque Piccolo Trumpet (LYRA Brass)',
+    name: 'Piccolo Trumpet (CORNU)',
     section: 'Brass',
-    engine: 'lyra',
+    engine: 'cornu',
     primerId: 'trumpet',
     stageX: 0.08,
     stageDepth: 0.70,
     floor: 64, // E4
     ceiling: 89, // F6
-    gain: 0.48,
+    gain: 7.43, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.2,
-    buildParams: () => lyraWithOverrides('lyra-trumpet-symphonic-fanfare', {
-      [LY.BODY]: 0.78,
-      [LY.BRIGHTNESS]: 0.56,
-      [LY.TONE]: 0.54,
-      [LY.ATTACK]: 0.20,
-      [LY.NOISE]: 0.20,
-      [LY.VIB_DEPTH]: 0.16,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('cornu', 'cornu-concert-trumpet', 2, { [CN.VIB_DEPTH]: 0.10 }),
   },
   trumpet: {
     id: 'trumpet',
-    name: 'Philharmonic Orchestral Trumpet in C (LYRA Brass)',
+    name: 'Philharmonic Orchestral Trumpet in C (CORNU)',
     section: 'Brass',
-    engine: 'lyra',
+    engine: 'cornu',
     primerId: 'trumpet',
     stageX: 0.16,
     stageDepth: 0.72,
     floor: 58, // Bb3
     ceiling: 80, // G#5
-    gain: 0.52,
+    gain: 7.29, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.4,
-    buildParams: () => lyraWithOverrides('lyra-trumpet-symphonic-fanfare', {
-      [LY.BODY]: 0.82,
-      [LY.BRIGHTNESS]: 0.52,
-      [LY.TONE]: 0.50,
-      [LY.ATTACK]: 0.24,
-      [LY.NOISE]: 0.22,
-      [LY.VIB_DEPTH]: 0.14,
-      [LY.HERITAGE_AGE]: 0.54,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('cornu', 'cornu-concert-trumpet', 1, { [CN.VIB_DEPTH]: 0.10 }),
   },
   trombone: {
     id: 'trombone',
-    name: 'Philharmonic Tenor Trombones (LYRA Brass)',
+    name: 'Philharmonic Tenor Trombones (CORNU)',
     section: 'Brass',
-    engine: 'lyra',
+    engine: 'cornu',
     primerId: 'trombone',
     stageX: 0.42,
     stageDepth: 0.74,
     floor: 45, // A2
     ceiling: 69, // A4
-    gain: 0.56,
+    gain: 6.58, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.6,
-    buildParams: () => lyraWithOverrides('lyra-trombone-chorale', {
-      [LY.BODY]: 0.86,
-      [LY.BRIGHTNESS]: 0.46,
-      [LY.TONE]: 0.46,
-      [LY.ATTACK]: 0.28,
-      [LY.NOISE]: 0.22,
-      [LY.VIB_DEPTH]: 0.10,
-      [LY.HERITAGE_AGE]: 0.58,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('cornu', 'cornu-brass-quintet', 6, { [CN.VIB_DEPTH]: 0.06 }),
   },
   bassTrombone: {
     id: 'bassTrombone',
-    name: 'Orchestral Bass Trombone (LYRA Brass)',
+    name: 'Bass Trombone (CORNU)',
     section: 'Brass',
-    engine: 'lyra',
+    engine: 'cornu',
     primerId: 'trombone',
     stageX: 0.56,
     stageDepth: 0.76,
     floor: 34, // Bb1
     ceiling: 58, // Bb3
-    gain: 0.58,
+    gain: 12.37, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.8,
-    buildParams: () => lyraWithOverrides('lyra-trombone-chorale', {
-      [LY.BODY]: 0.88,
-      [LY.BRIGHTNESS]: 0.42,
-      [LY.TONE]: 0.42,
-      [LY.ATTACK]: 0.30,
-      [LY.NOISE]: 0.22,
-      [LY.VIB_DEPTH]: 0.08,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('cornu', 'cornu-brass-quintet', 7, { [CN.VIB_DEPTH]: 0.04 }),
   },
   tuba: {
     id: 'tuba',
-    name: 'Symphonic Contrabass Tuba (LYRA Brass)',
+    name: 'Symphonic Contrabass Tuba (CORNU)',
     section: 'Brass',
-    engine: 'lyra',
+    engine: 'cornu',
     primerId: 'tuba',
     stageX: 0.68,
     stageDepth: 0.78,
     floor: 28, // E1
     ceiling: 55, // G3
-    gain: 0.62,
+    gain: 17.81, // level-matched to the LYRA chair it replaced, p/mf/f average (2026-12-20)
     tailSec: 2.9,
-    buildParams: () => lyraWithOverrides('lyra-tuba-brass-quintet', {
-      [LY.BODY]: 0.88,
-      [LY.BRIGHTNESS]: 0.38,
-      [LY.TONE]: 0.40,
-      [LY.ATTACK]: 0.32,
-      [LY.NOISE]: 0.20,
-      [LY.VIB_DEPTH]: 0.06,
-      [LY.LEGATO]: 1,
-    }),
+    buildParams: () => physicalChair('cornu', 'cornu-tuba-orchestral', 9, { [CN.VIB_DEPTH]: 0.06 }),
   },
 
   // ── Keyboards & Plucked (CLAVIS Concert Grand/Fortepiano/Harpsichord/Pipe Organ + LYRA Harp + TONOS Archlute) ──

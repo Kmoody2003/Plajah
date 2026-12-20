@@ -161,12 +161,22 @@ describe('Opus 8.4 — Channel Address, Orchestra Rigs & Conservatory Primers', 
       assert.ok((pMap.get(2119) ?? 0) >= 0.80, `${sRig} must enable AR.DEEP Cremonese deep body`);
       assert.ok((pMap.get(2102) ?? 9) <= 2 && (pMap.get(2103) ?? 9) <= 2, `${sRig} must stay out of synthetic ArcoRack LFO chorus`);
     }
-    // Flute, clarinets and bassoons moved from AULOS to LYRA (measured livelier, in tune, 15–20 dB range)
-    for (const wRig of ['flute', 'clarinet', 'bassClarinet', 'bassoon', 'contrabassoon'] as const) {
-      assert.equal(OPUS_RIGS[wRig].engine, 'lyra', `${wRig} must run on LYRA`);
-      assert.equal(new Map(OPUS_RIGS[wRig].buildParams()).get(1207), 0, `${wRig} must zero internal reverb`);
+    // Winds and brass play the physical engines (2026-12-20): AULOS / CORNU with the conductor's
+    // mod wheel as the dynamic, each note voiced at the level it starts at (19–26 dB pp→ff, in tune).
+    for (const wRig of ['flute', 'oboe', 'clarinet', 'bassClarinet', 'bassoon', 'contrabassoon'] as const) {
+      assert.equal(OPUS_RIGS[wRig].engine, 'aulos', `${wRig} must run on AULOS`);
+      const pMap = new Map(OPUS_RIGS[wRig].buildParams());
+      assert.equal(pMap.get(2306), 1, `${wRig} takes its dynamic from the mod wheel (AU.MOD_DYN)`);
+      assert.equal(pMap.get(1207), 0, `${wRig} must zero internal reverb`);
     }
-    assert.ok(Math.abs(OPUS_RIGS.flute.tuneCents!(72) - 10) < 0.01, 'flute straightens LYRA jet intonation');
+    for (const bRig of ['frenchHorn', 'piccoloTrumpet', 'trumpet', 'trombone', 'bassTrombone', 'tuba'] as const) {
+      assert.equal(OPUS_RIGS[bRig].engine, 'cornu', `${bRig} must run on CORNU`);
+      const pMap = new Map(OPUS_RIGS[bRig].buildParams());
+      assert.equal(pMap.get(2207), 1, `${bRig} takes its dynamic from the mod wheel (CN.MOD_DYN)`);
+      assert.equal(pMap.get(2202), 0, `${bRig} is one instrument, not an ensemble preset`);
+      assert.equal(pMap.get(1207), 0, `${bRig} must zero internal reverb`);
+    }
+    assert.equal(new Map(OPUS_RIGS.trombone.buildParams()).get(2201), 6, 'trombone is CORNU tenor trombone (6)');
     // METALLON orchestral metals and CHORUS symphonic choir must be wired with zero internal reverb
     for (const mRig of ['cymbals', 'tamTam', 'triangle'] as const) {
       assert.equal(OPUS_RIGS[mRig].engine, 'metallon', `${mRig} must run on METALLON physical percussion`);
@@ -177,13 +187,9 @@ describe('Opus 8.4 — Channel Address, Orchestra Rigs & Conservatory Primers', 
     assert.equal(OPUS_RIGS.symphonicChoir.engine, 'chorus', 'symphonicChoir must run on CHORUS physical SATB choir');
     assert.equal(new Map(OPUS_RIGS.symphonicChoir.buildParams()).get(2900), 1, 'symphonicChoir must enable CH.ENABLE = 1');
     assert.equal(new Map(OPUS_RIGS.piccolo.buildParams()).get(2301), 1, 'piccolo must use AULOS Piccolo model (1)');
-    // Double reeds & brass use full-harmonic physical LYRA lip-reed / double-reed models (+0c, rich H2-H6!)
-    for (const bRig of ['oboe', 'englishHorn', 'frenchHorn', 'trumpet', 'trombone', 'tuba'] as const) {
-      assert.equal(OPUS_RIGS[bRig].engine, 'lyra', `${bRig} must run on full-harmonic LYRA physical model`);
-      const pMap = new Map(OPUS_RIGS[bRig].buildParams());
-      assert.equal(pMap.get(1900), 1, `${bRig} must enable LY.ENABLE = 1`);
-      assert.equal(pMap.get(1207), 0, `${bRig} must zero internal reverb so shared 3D hall breathes`);
-    }
+    // The cor anglais stays on LYRA: AULOS's cor anglais doesn't speak at pp under the wheel yet.
+    assert.equal(OPUS_RIGS.englishHorn.engine, 'lyra', 'englishHorn stays on LYRA');
+    assert.equal(new Map(OPUS_RIGS.englishHorn.buildParams()).get(1900), 1, 'englishHorn must enable LY.ENABLE = 1');
   });
 });
 

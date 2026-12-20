@@ -364,6 +364,10 @@ pub struct AulosVoice {
     stacc: u32,
     jet_gain: f32,
     jet_ratio: f32,
+    /// Jet blowing pressure = jet_p0 + jet_pd · dynamic (Pa, before the player's habit), so a
+    /// note played under the mod wheel can be voiced at the dynamic it actually starts at.
+    jet_p0: f32,
+    jet_pd: f32,
     /// Calibration: play with these (pressure ×, opening/jet ×) instead of the learned habit.
     pub(crate) force_habit: Option<(f32, f32)>,
     habit_jet: f32,
@@ -398,6 +402,8 @@ impl AulosVoice {
             attack: 0.01,
             stacc: 0,
             jet_gain: JET_GAIN,
+            jet_p0: 180.0,
+            jet_pd: 900.0,
             jet_ratio: JET_RATIO,
             force_habit: None,
             habit_jet: 1.0,
@@ -503,8 +509,8 @@ impl AulosVoice {
         self.mod_dyn = p01(p, AU_MOD_DYN) > 0.5;
         let vs = p01(p, AU_VEL_SENS);
         let v = 1.0 - vs + vs * self.vel;
-        // With the mod wheel as dynamics the note is voiced at a reference mf and the wheel scales it
-        // from there (the wheel's real value arrives on the first sample).
+        // With the mod wheel as dynamics the note is voiced at a reference mf here, then re-voiced on
+        // its first sample at the wheel's real value (see `voice_at_wheel`) and the wheel rides it.
         self.expr_init = false;
         self.dyn_ = if self.mod_dyn { 0.5 } else { (v * (0.4 + 1.2 * p01(p, AU_DYNAMICS))).clamp(0.02, 1.0) };
         let port = p01(p, AU_PORTAMENTO);
@@ -587,7 +593,9 @@ impl AulosVoice {
                     // Jet: blowing pressure 200 Pa (pp, low) … 1.5 kPa (ff, high).
                     let reg = ((note_hz / midi_to_hz(w.range.0)).log2() / 3.0).clamp(0.0, 1.0);
                     let duct = if w.ex == EX_DUCT { 0.4 } else { 1.0 };
-                    pl.p_target = (180.0 + 900.0 * self.dyn_ * duct + 900.0 * reg) * gk * (1.0 + rng.bipolar() * 0.03 * hum);
+                    self.jet_p0 = 180.0 + 900.0 * reg;
+                    self.jet_pd = 900.0 * duct;
+                    pl.p_target = (self.jet_p0 + self.jet_pd * self.dyn_) * gk * (1.0 + rng.bipolar() * 0.03 * hum);
                 }
             }
         }
@@ -630,12 +638,35 @@ impl AulosVoice {
         self.released = true;
     }
 
+    /// A note under the mod wheel starts at the wheel's dynamic, not a fixed mf: the breath (a
+    /// jet's pressure, a reed's γ) is set for it the way the player would blow it, so a pp note is
+    /// barely past speaking and an ff reed beats — the tone changes, not just the level. The wheel
+    /// then swells or fades it from there (`dyn_k`, relative to this).
+    fn voice_at_wheel(&mut self, wheel: f32) {
+        let w = &WINDS[self.inst];
+        // A reed needs γ comfortably past threshold to speak at all: a pp reed note is voiced at
+        // the softest pressure that still speaks promptly, and the wheel's level carries it lower.
+        let floor = if matches!(w.ex, EX_JET | EX_DUCT) { 0.05 } else { 0.24 };
+        let d = wheel.clamp(floor, 1.0);
+        let ratio = match w.ex {
+            EX_JET | EX_DUCT => (self.jet_p0 + self.jet_pd * d) / (self.jet_p0 + self.jet_pd * self.dyn_),
+            _ => (0.5 + 0.4 * d) / (0.5 + 0.4 * self.dyn_),
+        };
+        for k in 0..self.np {
+            self.players[k].p_target *= ratio;
+        }
+        self.dyn_ = d;
+    }
+
     pub fn render_sample(&mut self, bend: f32, mod_wheel: f32, rng: &mut Rng) -> (f32, f32) {
         let sr = self.sr;
         let dt = 1.0 / sr;
         if !self.expr_init {
             self.expr = mod_wheel;
             self.expr_init = true;
+            if self.mod_dyn && self.t == 0 {
+                self.voice_at_wheel(mod_wheel);
+            }
         }
         self.expr += (mod_wheel - self.expr) * 0.002;
         self.bend += (bend - self.bend) * 0.01;
@@ -866,8 +897,13 @@ impl AulosVoice {
             self.click -= 1;
         }
         // Player layer (as CORNU): expressive orchestral breath dynamics and warm wooden-bore bloom.
-        let gain = 10f32.powf((dyn_now - 0.56) * 0.80);
-        let tilt = -0.38 + 1.06 * dyn_now;
+        // Under the wheel (Opus) the span is wider: pp to ff is about 20 dB and the tone opens up
+        // with it, as a real wind player's does. Velocity-played notes keep their calibrated law.
+        let (gain, tilt) = if self.mod_dyn {
+            (10f32.powf((dyn_now - 0.56) * 1.12), -0.60 + 1.75 * dyn_now)
+        } else {
+            (10f32.powf((dyn_now - 0.56) * 0.80), -0.38 + 1.06 * dyn_now)
+        };
         self.tilt_lp[0] += (l - self.tilt_lp[0]) * self.tilt_k;
         self.tilt_lp[1] += (r - self.tilt_lp[1]) * self.tilt_k;
         l = (l + tilt * (l - self.tilt_lp[0])) * gain;

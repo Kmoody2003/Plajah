@@ -24,7 +24,7 @@ import { OPUS_RIGS } from '../../services/opus/orchestraRigs';
 import type { OpusNoteEvent, OpusRigId } from '../../services/opus/types';
 import { orchestraEngineParams, newOrchestraPatch } from '../../services/melos/instruments/orchestra/patch';
 import { presetsForOrchestra } from '../../services/melos/instruments/orchestra/presets';
-import { RV as ORC_RV, type OrchestraFamily } from '../../services/melos/instruments/orchestra/params';
+import { RV as ORC_RV, AU, CN, AR, type OrchestraFamily } from '../../services/melos/instruments/orchestra/params';
 
 // --alt: seat the flagship orchestral engines (ARCO / CORNU / AULOS) in the chairs Opus gives to LYRA
 const ALT: Partial<Record<OpusRigId, [OrchestraFamily, string]>> = {
@@ -32,12 +32,21 @@ const ALT: Partial<Record<OpusRigId, [OrchestraFamily, string]>> = {
   cello: ['arco', 'arco-solo-cello-expressive'], oboe: ['aulos', 'aulos-oboe-solo'], englishHorn: ['aulos', 'aulos-cor-anglais-elegy'],
   bassClarinet: ['aulos', 'aulos-bass-clarinet-thriller'], frenchHorn: ['cornu', 'cornu-solo-horn'], trumpet: ['cornu', 'cornu-concert-trumpet'],
   trombone: ['cornu', 'cornu-brass-quintet'], tuba: ['cornu', 'cornu-tuba-orchestral'],
+  flute: ['aulos', 'aulos-concert-flute'], clarinet: ['aulos', 'aulos-clarinet-solo'], bassoon: ['aulos', 'aulos-bassoon'],
 };
 const altMode = process.argv.includes('--alt');
 if (altMode) {
   for (const [id, [fam, pid]] of Object.entries(ALT) as Array<[OpusRigId, [OrchestraFamily, string]]>) {
     const preset = presetsForOrchestra(fam).find((p) => p.id === pid)!;
-    const params = () => { const m = new Map<number, number>(orchestraEngineParams(newOrchestraPatch(fam, preset))); m.set(ORC_RV.MIX, 0); return [...m.entries()]; };
+    // Seated as Opus seats its physical chairs: the mod wheel is the dynamic (MOD_DYN), legato lines.
+    const params = () => {
+      const m = new Map<number, number>(orchestraEngineParams(newOrchestraPatch(fam, preset)));
+      m.set(ORC_RV.MIX, 0);
+      const P = fam === 'aulos' ? AU : fam === 'cornu' ? CN : AR;
+      m.set(P.MOD_DYN, 1);
+      m.set(P.LEGATO, 1);
+      return [...m.entries()];
+    };
     (OPUS_RIGS as Record<string, unknown>)[id] = { ...OPUS_RIGS[id], engine: fam, name: `${OPUS_RIGS[id].name} [ALT ${pid}]`, buildParams: params };
   }
 }
@@ -155,10 +164,12 @@ function wav(file: string, x: Float32Array) {
 
 // ── run ─────────────────────────────────────────────────────────────────────
 const SKIP = new Set<OpusRigId>(['cymbals', 'tamTam', 'triangle', 'granCassa', 'concertSnare']);
-const ids = (Object.keys(OPUS_RIGS) as OpusRigId[]).filter((r) => !SKIP.has(r) && (!altMode || r in ALT));
+// --only=flute,oboe: just these chairs
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
+const ids = (Object.keys(OPUS_RIGS) as OpusRigId[]).filter((r) => !SKIP.has(r) && (!altMode || r in ALT) && (!only || only.includes(r)));
 if (outDir) fs.mkdirSync(outDir, { recursive: true });
 const rows: string[] = [];
-rows.push(['chair', 'engine', 'centroid', '>5k dB', '>10k dB', 'flux', 'f0 sd¢', 'amSd dB', 'brightRise', 'dynRange', 'attack ms', 'lostHi dB', 'tuning¢'].join('\t'));
+rows.push(['chair', 'engine', 'centroid', '>5k dB', '>10k dB', 'flux', 'f0 sd¢', 'amSd dB', 'brightRise', 'dynRange', 'attack ms', 'lostHi dB', 'tuning¢', 'x realtime'].join('\t'));
 for (const id of ids) {
   const spec = OPUS_RIGS[id];
   const n0 = midNote(id);
@@ -167,7 +178,9 @@ for (const id of ids) {
     // A legato line
     const steps = [0, 2, 4, 5, 7, 5, 4, 2];
     const evA: OpusNoteEvent[] = steps.map((s, i) => ({ at: 0.2 + i * 0.5, rig: id, note: Math.min(spec.ceiling, n0 + s), velocity: 0.6, holdSec: 0.48, role: 'melody', movementIndex: 0 }));
+    const tA = performance.now();
     const a = renderOpus(id, evA, 5.5);
+    const speed = 5.5 / ((performance.now() - tA) / 1000);
     // B crescendo long note: pp then ff as two notes so velocity matters, 3 s each
     const evB: OpusNoteEvent[] = [
       { at: 0.1, rig: id, note: n0, velocity: 0.16, holdSec: 3.0, role: 'melody', movementIndex: 0, articulation: 'legato' },
@@ -182,7 +195,7 @@ for (const id of ids) {
     const sus = f0Track(b, S(4.3), S(6.4), hz);
     const dyn = rmsDb(b, S(4.3), S(6.4)) - rmsDb(b, S(0.8), S(2.9));
     rows.push([id, spec.engine, sp.centroid.toFixed(0), sp.hi5.toFixed(1), sp.hi10.toFixed(1), sp.flux.toFixed(3), sus.f0sd.toFixed(1), sus.amSd.toFixed(2),
-      (sp.centroid / Math.max(1, spPP.centroid)).toFixed(2), dyn.toFixed(1), attackMs(a, S(0.2), S(0.68)).toFixed(0), (sp.hi5 - raw.hi5).toFixed(1), sus.meanCents.toFixed(0)].join('\t'));
+      (sp.centroid / Math.max(1, spPP.centroid)).toFixed(2), dyn.toFixed(1), attackMs(a, S(0.2), S(0.68)).toFixed(0), (sp.hi5 - raw.hi5).toFixed(1), sus.meanCents.toFixed(0), speed.toFixed(0)].join('\t'));
     if (outDir) { wav(path.join(outDir, `${id}-A-legato.wav`), a); wav(path.join(outDir, `${id}-B-pp-ff.wav`), b); wav(path.join(outDir, `${id}-C-raw.wav`), c); }
   } catch (err) {
     rows.push(`${id}\t${spec.engine}\tERROR ${(err as Error).message}`);

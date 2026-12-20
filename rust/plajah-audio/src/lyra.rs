@@ -539,6 +539,10 @@ pub struct LyraVoice {
     /// the delays. MODEL_SAX plays through it unless `sax_classic` (the older waveguide) is set.
     sax: Option<Box<crate::sax::SaxCore>>,
     sax_live: bool,
+    /// The physical sax's player layer: the note's dynamic as level and tone (its reed saturates,
+    /// so on its own pp and ff came out only ~6 dB apart). One-pole tilt state + coefficient.
+    sax_tilt_lp: f32,
+    sax_tilt_k: f32,
     pub(crate) sax_classic: bool,
     /// The physical brass (bore modes + lips + player) for MODEL_TRUMPET and MODEL_BRASS, made on
     /// first use; `brass_classic` keeps LYRA's older brass.
@@ -665,6 +669,8 @@ impl LyraVoice {
             gain: 1.0,
             sax: None,
             sax_live: false,
+            sax_tilt_lp: 0.0,
+            sax_tilt_k: 0.2,
             sax_classic: false,
             brass: None,
             brass_live: false,
@@ -1574,6 +1580,7 @@ impl LyraVoice {
             if let Some(s) = self.sax.as_mut() {
                 s.trigger(self.note, ctl, false, seed);
                 self.sax_live = true;
+                self.sax_tilt_k = 1.0 - (-TAU * 1500.0 / self.sr).exp();
                 self.gain = 1.0;
                 self.env = 1.0;
                 return;
@@ -2212,6 +2219,12 @@ impl LyraVoice {
                 Some(s) => {
                     s.set_bend(bend);
                     let y = s.render(mod_wheel) * SAX_LEVEL[self.variant.min(3) as usize];
+                    // Player layer, pinned at the level-match velocity (0.7): pp about 16 dB under
+                    // it, ff ~4 dB over, and the tone closes when soft and opens when loud.
+                    let d = self.dynv.clamp(0.0, 1.0);
+                    self.sax_tilt_lp += (y - self.sax_tilt_lp) * self.sax_tilt_k;
+                    let tilt = 1.3 * (d - 0.7);
+                    let y = (y + tilt * (y - self.sax_tilt_lp)) * (Self::loudness(d) / Self::loudness(0.7)).powf(1.2);
                     self.env = if s.is_quiet() { 0.0 } else { 1.0 };
                     if self.mic_on { self.wind_taps(y); }
                     y

@@ -490,6 +490,10 @@ pub struct CornuVoice {
     mod_dyn: bool,
     expr: f32,
     expr_init: bool,
+    /// This note's blowing-pressure range (Pa), kept so a note under the mod wheel can be
+    /// re-voiced at the dynamic it actually starts at.
+    p_lo: f32,
+    p_hi: f32,
     bend: f32,
     glide: f32,
     vib_amt: f32,
@@ -534,6 +538,8 @@ impl CornuVoice {
             mod_dyn: false,
             expr: 0.0,
             expr_init: false,
+            p_lo: 1.0,
+            p_hi: 1.0,
             bend: 1.0,
             glide: 1.0,
             vib_amt: 0.0,
@@ -686,6 +692,8 @@ impl CornuVoice {
         let zc = RHO * C_AIR / (PI * b.bore_r * b.bore_r);
         let p_lo = b.p_range.0;
         let p_hi = b.p_range.1;
+        self.p_lo = p_lo;
+        self.p_hi = p_hi;
         // Higher partials need more pressure (and tighter lips) to speak.
         let reg = ((partial as f32).log2() - 1.0).max(0.0) / 3.0;
         for k in 0..self.np {
@@ -834,6 +842,19 @@ impl CornuVoice {
         self.vel = velocity.clamp(0.0, 1.0);
     }
 
+    /// A note under the mod wheel starts at the wheel's dynamic, not a fixed mf: the lips are
+    /// blown with the pressure a player uses for it, so ff steepens into the brassy blare and pp is
+    /// round and dark. The wheel then swells or fades it from there (`dyn_k`, relative to this).
+    fn voice_at_wheel(&mut self, wheel: f32) {
+        let d = wheel.clamp(0.05, 1.0);
+        let at = |x: f32| self.p_lo + (self.p_hi - self.p_lo) * x.powf(1.2);
+        let ratio = at(d) / at(self.dyn_).max(1e-3);
+        for k in 0..self.np {
+            self.players[k].p_target *= ratio;
+        }
+        self.dyn_ = d;
+    }
+
     pub fn release(&mut self) {
         if !self.released {
             self.released = true;
@@ -847,6 +868,9 @@ impl CornuVoice {
         if !self.expr_init {
             self.expr = mod_wheel;
             self.expr_init = true;
+            if self.mod_dyn && self.t == 0 {
+                self.voice_at_wheel(mod_wheel);
+            }
         }
         self.expr += (mod_wheel - self.expr) * 0.002;
         self.bend += (bend - self.bend) * 0.01;
@@ -1120,7 +1144,9 @@ impl CornuVoice {
         // acoustic upper harmonic bell cutoff smoothly from pp to ff (zero raw digital shelf glare!).
         let dyn_now = if self.mod_dyn { self.expr.max(0.02) } else { self.dyn_ };
         let gain = 10f32.powf((dyn_now - 0.56) * 0.88);
-        let tilt = -0.40 + 1.24 * dyn_now;
+        // Under the wheel (Opus) the bell opens wider with the dynamic: a soft horn is round and
+        // dark, a loud one throws its upper partials. Velocity-played notes keep their calibrated law.
+        let tilt = if self.mod_dyn { -0.60 + 1.90 * dyn_now } else { -0.40 + 1.24 * dyn_now };
         self.tilt_lp[0] += (l - self.tilt_lp[0]) * self.tilt_k;
         self.tilt_lp[1] += (r - self.tilt_lp[1]) * self.tilt_k;
         l = (l + tilt * (l - self.tilt_lp[0])) * gain;
