@@ -23,6 +23,7 @@ import {
   aspectClass, SERIF, SANS, DISPLAY, GROTESK, MONO, GOLD, clamp01, easeOut, easeInOut, easeBack, rgba,
   decoAlpha, wrap, fit, measure, drawVerse, drawReference, drawReferenceLead, drawCopyright, plate,
   livingGradient, ruleSweep, safe, motionT, contextText, keyWords, scratch, centredVerse, readingPlate,
+  halfResLayer, drawHalfResLayer,
 } from './scriptureKit';
 import { MODERN_ABSTRACT_LAYOUTS } from './scriptureLooks/modernAbstract';
 import { URBAN_GRUNGE_LAYOUTS } from './scriptureLooks/urbanGrunge';
@@ -70,6 +71,42 @@ export const SCRIPTURE_TRANSITIONS: ScriptureTransition[] = [
 export const transitionById = (id?: string) => SCRIPTURE_TRANSITIONS.find(t => t.id === id) ?? SCRIPTURE_TRANSITIONS[0];
 
 // ── layouts ──────────────────────────────────────────────────────────────────
+
+/** Orbit look: one ring of lettering, set once (LRU of 16: Program + Preview sizes, 4 rings each). */
+const orbitRings = new Map<string, { c: HTMLCanvasElement; half: number }>();
+let lastRingBuild = -1e9;
+function orbitRing(ctx: CanvasRenderingContext2D, text: string, font: string, fill: string, size: number, radius: number) {
+  if (typeof document === 'undefined') return null;
+  // Set at the look's own (full-resolution) scale and keyed without the render budget's scale, so
+  // a tier change or a smaller monitor never re-sets the rings — they just draw scaled down.
+  const half = radius + size * 1.5;
+  const px = Math.max(2, Math.ceil(half * 2));
+  const key = `${text}|${font}|${fill}|${radius.toFixed(1)}`;
+  let r = orbitRings.get(key);
+  if (r) { orbitRings.delete(key); orbitRings.set(key, r); return r; }
+  // Set at most one new ring per frame (rings not yet set draw live this frame), so a look's first
+  // frame on air never pays for all four at once.
+  const now = performance.now();
+  if (now - lastRingBuild < 12) return null;
+  lastRingBuild = now;
+  const c = document.createElement('canvas'); c.width = px; c.height = px;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.setTransform(px / (half * 2), 0, 0, px / (half * 2), px / 2, px / 2);
+  g.font = font; g.fillStyle = fill; g.textAlign = ctx.textAlign; g.textBaseline = ctx.textBaseline;
+  let ang = 0;
+  for (let i = 0; ang < Math.PI * 2 && i < 2000; i++) {
+    const ch = text[i % text.length];
+    const cw = g.measureText(ch).width;
+    g.save(); g.translate(Math.cos(ang) * radius, Math.sin(ang) * radius); g.rotate(ang + Math.PI / 2);
+    g.fillText(ch, 0, 0); g.restore();
+    ang += (cw + size * 0.08) / radius;
+  }
+  r = { c, half };
+  orbitRings.set(key, r);
+  if (orbitRings.size > 16) orbitRings.delete(orbitRings.keys().next().value as string);
+  return r;
+}
 
 export const SCRIPTURE_LAYOUTS: ScriptureLayout[] = [
   // ── Transparent (over camera, over visuals, for keys) ──
@@ -487,21 +524,26 @@ export const SCRIPTURE_LAYOUTS: ScriptureLayout[] = [
       const source = contextText(s);
       const words = source.toUpperCase().replace(/[^A-Z' ]/g, ' ').split(/\s+/).filter(w => w.length > 2);
       const rows = aspectClass(s.w, s.h) === 'vertical' ? 9 : 6;
+      // The field is faint (2–12%) giant type: set it at half resolution, where its glyphs come from
+      // the GPU glyph cache instead of being re-filled as paths every frame, then scale it up.
+      const fieldCtx = halfResLayer(ctx, s.w, s.h);
+      const fctx = fieldCtx ?? ctx;
       for (let r = 0; r < rows; r++) {
         const size = s.h * (rows > 6 ? 0.08 : 0.15) * (1 + 0.3 * (r % 3) / 2);
-        ctx.font = `800 ${size}px ${DISPLAY}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+        fctx.font = `800 ${size}px ${DISPLAY}`; fctx.textBaseline = 'middle'; fctx.textAlign = 'left';
         const off = (r * 7) % Math.max(1, words.length);
         const line = words.slice(off).concat(words.slice(0, off)).join('  ·  ') || 'SELAH';
-        const lw = ctx.measureText(line).width || 1;
+        const lw = fctx.measureText(line).width || 1;
         // subtle–moderate drift; alternate directions per row
         const speed = (r % 2 ? 1 : -1) * s.h * 0.022 * (1 + r * 0.12);
         let x = (((mt * speed) % lw) + lw) % lw - lw;
         const y = (s.h / rows) * (r + 0.5);
-        const gr = ctx.createLinearGradient(0, 0, s.w, 0);
+        const gr = fctx.createLinearGradient(0, 0, s.w, 0);
         gr.addColorStop(0, rgba(s.accent, 0.02)); gr.addColorStop(0.5, rgba(s.accent, 0.12)); gr.addColorStop(1, rgba(s.accent, 0.02));
-        ctx.fillStyle = gr;
-        for (; x < s.w; x += lw) ctx.fillText(line, x, y);
+        fctx.fillStyle = gr;
+        for (; x < s.w; x += lw) fctx.fillText(line, x, y);
       }
+      if (fieldCtx) drawHalfResLayer(ctx, fieldCtx, s.w, s.h);
       ctx.restore();
       readingPlate(ctx, s, a);
     },
@@ -559,14 +601,25 @@ export const SCRIPTURE_LAYOUTS: ScriptureLayout[] = [
         const text = (ctxVerses[ring % ctxVerses.length] + '   ✦   ').toUpperCase();
         ctx.font = `600 ${size}px ${GROTESK}`; ctx.fillStyle = rgba(s.accent, 0.18 - ring * 0.03);
         const dir = ring % 2 ? -1 : 1;
-        let ang = dir * mt * (0.05 - ring * 0.008);
-        const end = ang + Math.PI * 2;
-        for (let i = 0; ang < end && i < 2000; i++) {
-          const ch = text[i % text.length];
-          const cw = ctx.measureText(ch).width;
-          ctx.save(); ctx.translate(s.w / 2 + Math.cos(ang) * radius, s.h / 2 + Math.sin(ang) * radius); ctx.rotate(ang + Math.PI / 2);
-          ctx.fillText(ch, 0, 0); ctx.restore();
-          ang += (cw + size * 0.08) / radius;
+        const ang0 = dir * mt * (0.05 - ring * 0.008);
+        // The ring's lettering never changes, only its angle: set it once, then turn it as a whole
+        // (was ~200 glyphs per ring placed one by one, every frame).
+        const spr = orbitRing(ctx, text, ctx.font, ctx.fillStyle as string, size, radius);
+        if (spr) {
+          ctx.save(); ctx.translate(s.w / 2, s.h / 2); ctx.rotate(ang0);
+          ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+          ctx.drawImage(spr.c, -spr.half, -spr.half, spr.half * 2, spr.half * 2);
+          ctx.restore();
+        } else {
+          let ang = ang0;
+          const end = ang + Math.PI * 2;
+          for (let i = 0; ang < end && i < 2000; i++) {
+            const ch = text[i % text.length];
+            const cw = ctx.measureText(ch).width;
+            ctx.save(); ctx.translate(s.w / 2 + Math.cos(ang) * radius, s.h / 2 + Math.sin(ang) * radius); ctx.rotate(ang + Math.PI / 2);
+            ctx.fillText(ch, 0, 0); ctx.restore();
+            ang += (cw + size * 0.08) / radius;
+          }
         }
       }
       ctx.restore();

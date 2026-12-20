@@ -17,6 +17,7 @@ import {
   aspectClass, SERIF, SANS, DISPLAY, GROTESK, MONO, clamp01, easeOut, easeInOut, easeBack, rgba,
   decoAlpha, fit, measure, drawVerse, drawReference, drawReferenceLead, drawCopyright, plate,
   safe, motionT, contextText, scratch, lightLeak, grain, halftone, coverFrame,
+  halfResLayer, drawHalfResLayer,
 } from '../scriptureKit';
 
 type C = CanvasRenderingContext2D;
@@ -488,10 +489,22 @@ export const MODERN_ABSTRACT_LAYOUTS: ScriptureLayout[] = [
       const SZ = [0.17, 0.1, 0.24, 0.08, 0.13, 0.09, 0.19, 0.06];
       const YF = [0.13, 0.5, 0.42, 0.7, 0.88, 0.5, 0.25, 0.6];
       const XF = [0, 0.08, 0, 0, 0, 0.93, 0, 0];
+      // Giant background type (glyphs past the GPU glyph cache) is set at half resolution; the
+      // layer is flushed before each normal-size row so the rows still stack in order.
+      const devK = (() => { const m = ctx.getTransform?.(); return m ? Math.hypot(m.a, m.b) : 1; })();
+      const big = halfResLayer(ctx, s.w, s.h, 'deconstruct');
+      let pending = false;
+      const flush = () => { if (big && pending) { drawHalfResLayer(ctx, big, s.w, s.h); pending = false; } };
       for (let k = 0; k < 8; k++) {
         const e = life(s, k, 8, 0.5);
         const txt = verses[k % verses.length].toUpperCase();
         const size = (ROT[k] && Math.abs(ROT[k]) > 1 ? s.w : s.h) * SZ[k] * (tall(s) && Math.abs(ROT[k]) < 1 ? 0.6 : 1);
+        const giant = !!big && size * devK >= 140;
+        if (!giant) flush();
+        const tctx = giant ? big! : ctx;
+        if (giant) { pending = true; tctx.globalAlpha = 1; }
+        draw(tctx);
+        function draw(ctx: CanvasRenderingContext2D) {
         ctx.save();
         ctx.translate(XF[k] * s.w, YF[k] * s.h); ctx.rotate(ROT[k]);
         ctx.font = `800 ${size}px ${GROTESK}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
@@ -507,7 +520,9 @@ export const MODERN_ABSTRACT_LAYOUTS: ScriptureLayout[] = [
           else { ctx.strokeStyle = `rgba(240,236,228,${0.22 * e.v})`; ctx.lineWidth = Math.max(1, size * 0.012); ctx.strokeText(txt, x, 0); }
         }
         ctx.restore();
+        }
       }
+      flush();
       // crossing rules
       for (let k = 0; k < 3; k++) {
         const e = life(s, k, 3);

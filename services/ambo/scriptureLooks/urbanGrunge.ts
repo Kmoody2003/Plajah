@@ -725,19 +725,53 @@ function tapeStrip(ctx: Ctx, x: number, y: number, w: number, h: number, seed: n
   const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, base[0]); g.addColorStop(0.5, base[1]); g.addColorStop(1, base[2]);
   ctx.fillStyle = g; ctx.fill();
   ctx.restore();
-  ctx.save(); ctx.clip();
-  // woven fibre texture
-  ctx.strokeStyle = 'rgba(0,0,0,0.06)'; ctx.lineWidth = 1; ctx.beginPath();
+  // Woven fibre texture and sheen, filled into the strip's own path (still the current path) — a
+  // cached cross-hatch pattern instead of a non-rectangular clip() plus hundreds of strokes per
+  // strip per frame. The sheen gradient is transparent past its band, so filling the whole strip
+  // with it is the same as the clipped band.
   const st = h * 0.14;
-  for (let k = -h; k < w + h; k += st) { ctx.moveTo(x + k, y); ctx.lineTo(x + k + h, y + h); ctx.moveTo(x + k + h, y); ctx.lineTo(x + k, y + h); }
-  ctx.stroke();
+  const fibre = fibrePattern(ctx, st);
+  ctx.save();
+  if (fibre) { ctx.fillStyle = fibre; ctx.fill(); }
+  else {
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(0,0,0,0.06)'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = -h; k < w + h; k += st) { ctx.moveTo(x + k, y); ctx.lineTo(x + k + h, y + h); ctx.moveTo(x + k + h, y); ctx.lineTo(x + k, y + h); }
+    ctx.stroke();
+  }
+  ctx.restore();
   if (sheen) {
     const sx = x + (((mt * 0.07 + rnd(seed)) % 1.4) - 0.2) * w;
     const sg = ctx.createLinearGradient(sx - h * 2, 0, sx + h * 2, 0);
     sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, 'rgba(255,255,255,0.28)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sg; ctx.fillRect(sx - h * 2, y, h * 4, h);
+    if (fibre) { ctx.save(); ctx.fillStyle = sg; ctx.fill(); ctx.restore(); }
+    else { ctx.save(); ctx.clip(); ctx.fillStyle = sg; ctx.fillRect(sx - h * 2, y, h * 4, h); ctx.restore(); }
   }
-  ctx.restore();
+}
+
+/** Duct tape's woven fibre: diagonal cross-hatch every `st` user units, as one cached tile. */
+const fibreTiles = new Map<string, HTMLCanvasElement>();
+function fibrePattern(ctx: Ctx, st: number): CanvasPattern | null {
+  if (typeof document === 'undefined' || !(st > 0.5) || typeof DOMMatrix === 'undefined') return null;
+  const m = ctx.getTransform();
+  const dev = Math.hypot(m.a, m.b) || 1;
+  const N = Math.max(4, Math.round(st * dev));
+  const key = String(N);
+  let tile = fibreTiles.get(key);
+  if (!tile) {
+    tile = document.createElement('canvas'); tile.width = tile.height = N;
+    const g = tile.getContext('2d')!;
+    // One path, one stroke, so crossings do not double the 6% ink — as the original single stroke.
+    g.strokeStyle = 'rgba(0,0,0,0.06)'; g.lineWidth = dev; g.beginPath();
+    for (let k = -1; k <= 1; k++) { g.moveTo(k * N, 0); g.lineTo(k * N + N, N); g.moveTo(k * N + N, 0); g.lineTo(k * N, N); }
+    g.stroke();
+    fibreTiles.set(key, tile);
+    if (fibreTiles.size > 12) fibreTiles.delete(fibreTiles.keys().next().value as string);
+  }
+  const pat = ctx.createPattern(tile, 'repeat');
+  if (!pat) return null;
+  pat.setTransform(new DOMMatrix([st / N, 0, 0, st / N, 0, 0]));
+  return pat;
 }
 const ductTape: ScriptureLayout = {
   id: 'ug-duct-tape', name: 'Duct Tape', family: FAM, background: 'transparent', director: RH, animated: true,

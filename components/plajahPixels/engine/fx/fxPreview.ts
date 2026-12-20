@@ -84,6 +84,9 @@ class FxPreviewEngine {
   private ensureLoop() { if (!this.raf && this.init()) { if (!this.t0) this.t0 = performance.now(); this.raf = requestAnimationFrame(this.tick); } }
   private stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
 
+  /** Generator modes whose first render (shader compile start) has happened. */
+  private warmed = new Set<string>();
+
   private tick = (now: number) => {
     this.raf = requestAnimationFrame(this.tick);
     if (typeof document !== 'undefined' && document.hidden) return;
@@ -120,7 +123,19 @@ class FxPreviewEngine {
     }
     try { this.audio.updateFromArrays(this.freq, this.wave, 48000); } catch { /* audio optional */ }
 
+    // These tiles share the main thread with live output (Stage Program, Tela playback): never let a
+    // grid of them eat a frame. One NEW shader starts compiling per tick (opening the Visualizers tab
+    // used to kick off ten at once — 0.5–4 s each on Quadro FXC), and a tick stops after ~4 ms;
+    // the round-robin picks up the rest next time.
+    const tickStart = performance.now();
+    let newCompiles = 0;
     for (const tile of visible) {
+      if (performance.now() - tickStart > 4) break;
+      if (tile.kind === 'gen' && tile.mode && !this.warmed.has(tile.mode)) {
+        if (newCompiles >= 1) continue;
+        newCompiles++;
+        this.warmed.add(tile.mode);
+      }
       try {
         let out: WebGLTexture;
         if (tile.kind === 'gen' && tile.mode && hasGenerator(tile.mode)) {

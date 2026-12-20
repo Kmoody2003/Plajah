@@ -1,0 +1,3 @@
+<!doctype html><html><body><script>
+const g=[];let p=0;const t0=performance.now();function f(t){if(p)g.push(t-p);p=t;if(t-t0<4000)requestAnimationFrame(f);else{g.sort((a,b)=>a-b);window.__bench={n:g.length,p50:g[g.length>>1].toFixed(2),p95:g[Math.floor(g.length*.95)].toFixed(2)}}}requestAnimationFrame(f);
+</script></body></html>

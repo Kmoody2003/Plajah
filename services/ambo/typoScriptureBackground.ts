@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { loadAtlas, makeVol, disposeVol, lineStreams, clamp, TypoDirector, type Vol, type LyricState } from '../../components/chora/typo/typoEngine';
 import { TYPO_VOLUMES } from '../../components/chora/typo/typoVolumes';
 import { TypoAudioAnalyzer } from '../../components/chora/typo/typoAudio';
+import { frameNow } from './frameClock';
 
 export class TypoScriptureBackground {
   readonly canvas: HTMLCanvasElement;
@@ -66,7 +67,7 @@ export class TypoScriptureBackground {
   }
 
   /** Render one frame; returns the canvas (or null until the atlas is ready). */
-  frame(now = performance.now()): HTMLCanvasElement | null {
+  frame(now = frameNow()): HTMLCanvasElement | null {
     const v = this.vol, r = this.renderer;
     if (!v || !r || !this.ok) return null;
     const dt = this.lastT ? Math.min(0.05, (now - this.lastT) / 1000) : 1 / 60;

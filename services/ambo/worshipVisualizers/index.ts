@@ -103,6 +103,9 @@ export const WORSHIP_SCRIPTURE_LAYOUTS: ScriptureLayout[] = SCRIPTURE_READING_VI
         ...DEFAULT_WORSHIP_PARAMS,
         showText: !s.noText,
       },
+      // Stage's full-resolution words layer (art rendering smaller under load): the scripture
+      // overlay draws onto it via onTextLayer, exactly as the worship lyric looks do.
+      textLayer: s.textLayer ? { ctx: s.textLayer.ctx, w: s.textLayer.w, h: s.textLayer.h } : undefined,
       scripture: {
         reference: s.reference || SAMPLE_SCRIPTURES[0].reference,
         translation: s.translation || SAMPLE_SCRIPTURES[0].translation,

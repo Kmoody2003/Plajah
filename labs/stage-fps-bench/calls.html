@@ -1,0 +1,17 @@
+<!doctype html><html><body style="background:#000;color:#ccc;font:12px monospace"><div id="out">…</div><script type="module">
+import { renderScripture, SCRIPTURE_LAYOUTS } from '/services/ambo/scriptureLayouts.ts';
+const W=1920,H=1080; const c=document.createElement('canvas'); c.width=W;c.height=H; const real=c.getContext('2d');
+const ids=(new URLSearchParams(location.search).get('ids')||'').split(',').filter(Boolean);
+const text='For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.';
+const ctx0=['who shall separate us','1 In the beginning was the Word','2 The same was in the beginning with God','3 All things were made by him'];
+const res={};
+for(const id of (ids.length?ids:SCRIPTURE_LAYOUTS.map(l=>l.id))){
+  const counts={}; const props={};
+  const px=new Proxy(real,{get(t,p){const v=t[p]; if(typeof v==='function') return (...a)=>{counts[p]=(counts[p]||0)+1; if(p==='drawImage'){const s=a[0]; const k='drawImage '+(s.width||s.videoWidth)+'x'+(s.height||s.videoHeight)+(a.length>3?' →'+Math.round(a[a.length-2])+'x'+Math.round(a[a.length-1]):''); counts[k]=(counts[k]||0)+1;} return v.apply(t,a)}; return v}, set(t,p,v){ if(['shadowBlur','filter'].includes(p) && v && v!=='none' && v!==0) props[p]=(props[p]||0)+1; t[p]=v; return true}});
+  const st={w:W,h:H,t:5,mt:5,text,lines:[text],reference:'John 3:16',translation:'KJV',enterP:1,exitP:0,transition:'crossfade',context:ctx0,accent:'#D4AF37'};
+  real.clearRect(0,0,W,H); renderScripture(px,id,st);
+  const top=Object.entries({...counts,...Object.fromEntries(Object.entries(props).map(([k,v])=>['SET '+k,v]))}).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  res[id]=top;
+}
+window.__bench=res; document.getElementById('out').textContent=JSON.stringify(res);
+</script></body></html>

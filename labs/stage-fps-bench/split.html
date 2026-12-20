@@ -1,0 +1,16 @@
+<!doctype html><html><body style="background:#000;color:#ccc;font:12px monospace"><div id="out">…</div><script type="module">
+import { renderScripture, SCRIPTURE_LAYOUTS } from '/services/ambo/scriptureLayouts.ts';
+const W=1920,H=1080; const c=document.createElement('canvas'); c.width=W;c.height=H; const x=c.getContext('2d');
+const sync=document.createElement('canvas'); sync.width=sync.height=1; const sx=sync.getContext('2d',{willReadFrequently:true});
+const text='For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.';
+const time=(fn,n=10)=>{const a=[];for(let i=0;i<n;i++){const t0=performance.now();x.clearRect(0,0,W,H);fn(i);sx.drawImage(c,0,0,1,1);sx.getImageData(0,0,1,1);a.push(performance.now()-t0)}a.sort((p,q)=>p-q);return +a[a.length>>1].toFixed(1)};
+const rows=[];
+for(const L of SCRIPTURE_LAYOUTS){ const base=i=>({w:W,h:H,t:3+i/60,mt:3+i/60,text,lines:[text],reference:'John 3:16',translation:'KJV',enterP:1,exitP:0,transition:'crossfade'});
+  time(i=>renderScripture(x,L.id,base(i)),3);
+  const full=time(i=>renderScripture(x,L.id,base(i))), bg=time(i=>renderScripture(x,L.id,{...base(i),noText:true}));
+  rows.push({id:L.id,full,bg,text:+(full-bg).toFixed(1)}); }
+rows.sort((a,b)=>b.full-a.full);
+const sum=k=>+rows.reduce((s,r)=>s+r[k],0).toFixed(0);
+window.__bench={n:rows.length, totalFull:sum('full'), totalBg:sum('bg'), textShareOfFull:+(1-sum('bg')/sum('full')).toFixed(2), over8full:rows.filter(r=>r.full>8).length, over8bg:rows.filter(r=>r.bg>8).length, worst:rows.slice(0,15)};
+document.getElementById('out').textContent=JSON.stringify(window.__bench);
+</script></body></html>

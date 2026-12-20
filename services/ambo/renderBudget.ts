@@ -28,13 +28,18 @@ export interface RenderTier {
   every: number;
 }
 
-/** Best first. */
+/**
+ * Best first. Every tier renders EVERY frame: skipping frames is what made lyric type, scripture
+ * entrances and slide dissolves judder (a look redrawn at 30 or 20 fps over a 60 fps composite reads
+ * as stutter, not as "calm"). Under load the looks' scenes render smaller instead; the words stay on
+ * their own full-resolution layer, so motion stays fluid and type stays sharp.
+ */
 export const RENDER_TIERS: readonly RenderTier[] = [
   { scale: 1, every: 1 },
-  { scale: 1, every: 2 },
-  { scale: 0.75, every: 2 },
-  { scale: 0.62, every: 2 },
-  { scale: 0.5, every: 3 },
+  { scale: 0.85, every: 1 },
+  { scale: 0.72, every: 1 },
+  { scale: 0.6, every: 1 },
+  { scale: 0.5, every: 1 },
 ];
 
 /** Standard display refresh intervals (ms) used to prevent DWM catch-up jitter from corrupting vsyncMs. */
@@ -164,10 +169,10 @@ export function currentRenderTier(): RenderTier { return RENDER_TIERS[tier]; }
  */
 export const VISUALIZER_TIERS: readonly RenderTier[] = [
   { scale: 1, every: 1 },
-  { scale: 0.75, every: 1 },
-  { scale: 0.6, every: 1 },
-  { scale: 0.5, every: 2 },
-  { scale: 0.5, every: 3 },
+  { scale: 0.8, every: 1 },
+  { scale: 0.66, every: 1 },
+  { scale: 0.55, every: 1 },
+  { scale: 0.45, every: 1 },
 ];
 export function visualizerTier(): RenderTier { return VISUALIZER_TIERS[tier]; }
 
@@ -175,13 +180,25 @@ export function visualizerTier(): RenderTier { return VISUALIZER_TIERS[tier]; }
 export function proceduralScale(): number { return RENDER_TIERS[tier].scale; }
 
 /**
- * Heavy layers render a fresh frame every Nth frame for this role. Monitors always run at
- * least at half rate — an operator preview does not need 60 fps, the projector does.
+ * Heavy layers render a fresh frame every Nth frame. Always 1 now — monitors included: an operator
+ * watching Preview judges the motion they are about to send, so it must move like Program does.
  */
-export function heavyFrameDivisor(role: RenderRole = 'program'): number {
-  const every = RENDER_TIERS[tier].every;
-  return role === 'monitor' ? Math.max(2, every * 2) : every;
+export function heavyFrameDivisor(_role: RenderRole = 'program'): number {
+  return RENDER_TIERS[tier].every;
 }
+
+/**
+ * Composite pacing: on a high-refresh studio display (120/144/165/240 Hz) Stage composites on every
+ * Nth vsync so it runs at an even ~60–82 fps instead of trying to push 144+ full composites a second
+ * — the projector is 60 Hz anyway, and an even stride never judders the way an uneven cap would.
+ */
+export function compositeStride(): number {
+  const hz = 1000 / Math.max(1, vsyncMs);
+  return hz >= 100 ? Math.max(1, Math.floor(hz / 60)) : 1;
+}
+
+/** The frame interval the governor defends: the display's, but never faster than 60 fps. */
+function targetMs(): number { return Math.max(vsyncMs, 1000 / 60) ; }
 
 export function getRenderQualityMode(): RenderQualityMode { return mode; }
 
@@ -215,10 +232,30 @@ export function renderBudgetStats() {
   return { mode, tier, ...RENDER_TIERS[tier], frameMs: ema, fps: 1000 / Math.max(1, ema), vsyncMs, gpu: gpuRendererName() };
 }
 
+let gateTs = -1;
+let gateCount = 0;
+let gateDraw = true;
+
+/**
+ * One call per renderer per animation frame: says whether this vsync composites. Every renderer in
+ * the window gets the same answer for the same frame (Program, Preview and the multiview tiles stay
+ * in lockstep), and the governor is fed only the frames that really composite.
+ */
+export function beginVsync(frameTs: number): boolean {
+  if (gateTs >= 0 && Math.abs(frameTs - gateTs) < 2) return gateDraw;
+  gateTs = frameTs;
+  // Until the display rate is learned, composite and measure every vsync.
+  const stride = warmFrames < 45 ? 1 : compositeStride();
+  gateDraw = (gateCount++ % stride) === 0;
+  if (gateDraw) reportFrame(frameTs);
+  return gateDraw;
+}
+
 /**
  * Call once per animation frame from the loop that drives Program (several loops may call it —
  * frames closer together than 2 ms are the same vsync and are ignored).
  */
+let missRate = 0;
 export function reportFrame(now = performance.now()) {
   const dt = now - lastAt;
   if (lastAt === 0) { lastAt = now; return; }
@@ -236,7 +273,9 @@ export function reportFrame(now = performance.now()) {
     if (warmFrames === 45) {
       if (warmSamples.length > 0) {
         warmSamples.sort((a, b) => a - b);
-        const median = warmSamples[Math.floor(warmSamples.length * 0.4)];
+        // Low percentile, not the median: warm-up overlaps startup (shader compiles, first look
+        // loads), and those slow frames once taught the governor a 60 Hz screen was 30 Hz.
+        const median = warmSamples[Math.floor(warmSamples.length * 0.15)];
         vsyncMs = snapVsyncMs(median);
         ema = vsyncMs;
       } else {
@@ -258,15 +297,23 @@ export function reportFrame(now = performance.now()) {
   }
   if (mode !== 'auto') return;
 
-  const struggling = ema > vsyncMs * 1.3;
-  const headroom = ema < vsyncMs * 1.08;
+  // Judge against the pacing target, not raw vsync: on a 144 Hz monitor missing 6.9 ms is no
+  // stutter at all — Stage composites every other vsync there (compositeStride) — but it used to
+  // drive the governor straight to its lowest tier on fast Quadro / RTX workstations.
+  const target = targetMs() * compositeStride();
+  // Missed-frame rate (~1 s window). The mean alone hides a periodic miss: a dropped frame every
+  // ~12 frames averages 18 ms against a 16.7 ms target — "fine" by the mean, a visible stutter on
+  // screen. Paired catch-up frames (22 + 11 ms) stay under 1.5× and are not misses.
+  missRate += ((dt > target * 1.5 ? 1 : 0) - missRate) * 0.02;
+  const struggling = ema > target * 1.3 || missRate > 0.04;
+  const headroom = ema < target * 1.08 && missRate < 0.01;
   if (struggling) {
     underSince = 0;
     if (!overSince) overSince = now;
     if (now - overSince > 900 && tier < RENDER_TIERS.length - 1) {
       // Fell straight back after climbing: that tier is out of reach for now — wait longer next time.
       if (lastClimbAt && now - lastClimbAt < 5000) climbWaitMs = Math.min(120000, climbWaitMs * 2);
-      setTier(tier + 1); overSince = now; ema = vsyncMs * 1.15;
+      setTier(tier + 1); overSince = now; ema = vsyncMs * 1.15; missRate = 0.02;
     }
   } else {
     overSince = 0;
@@ -279,7 +326,8 @@ export function reportFrame(now = performance.now()) {
 
 /** Test hook. */
 export function __resetRenderBudget(t = 0) {
+  gateTs = -1; gateCount = 0; gateDraw = true;
   tier = t; ema = vsyncMs = 1000 / 60; lastAt = overSince = underSince = lastClimbAt = warmFrames = ignoreSpikesUntil = 0;
-  warmSamples = [];
+  warmSamples = []; missRate = 0;
   climbWaitMs = 8000; mode = 'auto';
 }

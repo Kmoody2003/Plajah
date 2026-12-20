@@ -910,6 +910,48 @@ export function drawCathedralArcade(
  * Draws an authentic Japanese Kintsugi fracture network with dark slate relief,
  * branching molten 24k gold-leaf seams, capillary sub-cracks, and glowing gold nodes.
  */
+let glowCanvas: HTMLCanvasElement | null = null;
+/**
+ * Quarter-resolution glow layer: stroke paths' shadows (shadow only) into it with glowStroke, then
+ * composite it onto ctx once with glowEnd. null where no DOM canvas exists (callers draw live).
+ */
+function glowBegin(w: number, h: number): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  const q = 0.25;
+  const gw = Math.max(1, Math.ceil(w * q)), gh = Math.max(1, Math.ceil(h * q));
+  const c = glowCanvas ?? (glowCanvas = document.createElement('canvas'));
+  if (c.width !== gw || c.height !== gh) { c.width = gw; c.height = gh; }
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, gw, gh);
+  return g;
+}
+function glowStroke(g: CanvasRenderingContext2D, color: string, blur: number, stroke: string, lineWidth: number, pts: Array<[number, number]>) {
+  if (pts.length < 2) return;
+  const q = 0.25;
+  // Shadow only: the path one canvas-width (plus the blur) off to the left, its shadow offset back.
+  const shift = g.canvas.width + blur * q * 4;
+  g.setTransform(q, 0, 0, q, -shift, 0);
+  g.shadowColor = color;
+  g.shadowBlur = blur * q;
+  g.shadowOffsetX = shift;
+  g.strokeStyle = stroke;
+  g.lineWidth = Math.max(0.5, lineWidth);
+  g.lineJoin = 'bevel';
+  g.beginPath();
+  pts.forEach(([px, py], i) => (i === 0 ? g.moveTo(px, py) : g.lineTo(px, py)));
+  g.stroke();
+  g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetX = 0;
+}
+function glowEnd(ctx: CanvasRenderingContext2D, g: CanvasRenderingContext2D) {
+  const c = g.canvas, q = 0.25;
+  const sm = ctx.imageSmoothingEnabled, sq = ctx.imageSmoothingQuality;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(c, 0, 0, c.width, c.height, 0, 0, c.width / q, c.height / q);
+  ctx.imageSmoothingEnabled = sm; ctx.imageSmoothingQuality = sq;
+}
+
 export function drawKintsugiFractureNetwork(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -939,6 +981,7 @@ export function drawKintsugiFractureNetwork(
   ];
 
   const scale = Math.min(w, h) / 720;
+  const glowLayer = glowBegin(w, h);
 
   for (let v = 0; v < veins.length; v++) {
     const vn = veins[v];
@@ -971,16 +1014,20 @@ export function drawKintsugiFractureNetwork(
     pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py + 2) : ctx.lineTo(px, py + 2)));
     ctx.stroke();
 
-    // Molten gold outer halation
+    // Molten gold outer halation: the glow (shadow only) gathers into one quarter-resolution layer
+    // for all four seams, composited once after them — it is a 14–38 px blur, so nothing finer than
+    // the step survives it — while the gold strokes stay crisp. Four full-frame shadow blurs every
+    // frame made this the costliest look in Stage.
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    ctx.shadowColor = glow;
-    ctx.shadowBlur = (14 + swell * 24) * scale;
     ctx.strokeStyle = hexRgba(gold, 0.55 + vocal * 0.42);
     ctx.lineWidth = Math.max(1.8, (2.6 + vocal * 1.4) * scale);
     ctx.beginPath();
     pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    if (glowLayer) glowStroke(glowLayer, glow, (14 + swell * 24) * scale, ctx.strokeStyle as string, ctx.lineWidth, pts);
+    else { ctx.shadowColor = glow; ctx.shadowBlur = (14 + swell * 24) * scale; }
     ctx.stroke();
+    ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
 
     // Specular 24k gold core filament + travelling light pulse
     ctx.strokeStyle = hexRgba('#FFF8DC', 0.72 + vocal * 0.28);
@@ -1011,6 +1058,7 @@ export function drawKintsugiFractureNetwork(
     }
     ctx.restore();
   }
+  if (glowLayer) { ctx.save(); ctx.globalCompositeOperation = 'screen'; glowEnd(ctx, glowLayer); ctx.restore(); }
 
   ctx.restore();
 }

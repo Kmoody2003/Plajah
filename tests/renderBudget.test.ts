@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
   reportFrame, currentRenderTier, heavyFrameDivisor, proceduralScale, isLowFillGpu,
-  __resetRenderBudget, RENDER_TIERS, visualizerTier, VISUALIZER_TIERS,
+  __resetRenderBudget, RENDER_TIERS, visualizerTier, VISUALIZER_TIERS, beginVsync, compositeStride,
 } from '../services/ambo/renderBudget';
 
 /** Feed `count` frames `dt` ms apart starting at `t0`; returns the end time. */
@@ -39,17 +39,32 @@ describe('renderBudget governor', () => {
     t = feed(t, 33, 60);
     assert.ok(visualizerTier().scale < 1, 'first drop is resolution');
     assert.equal(visualizerTier().every, 1, 'still every frame');
-    const firstHalfRate = VISUALIZER_TIERS.findIndex(v => v.every > 1);
-    assert.ok(VISUALIZER_TIERS.slice(0, firstHalfRate).every(v => v.scale < 1 || v === VISUALIZER_TIERS[0]));
+    assert.ok(VISUALIZER_TIERS.every(v => v.every === 1), 'visualizers never skip frames — that reads as stutter');
   });
 
   test('drops a tier after ~1 s of slow frames, and keeps dropping while it struggles', () => {
     let t = feed(1000, 16.7, 120);          // learn vsync
     t = feed(t, 33, 60);                    // ~2 s at 30 fps
-    assert.ok(heavyFrameDivisor('program') >= 2, 'heavy layers go to half rate first');
+    assert.ok(proceduralScale() < 1, 'looks drop resolution first');
+    assert.equal(heavyFrameDivisor('program'), 1, 'never frame rate');
     t = feed(t, 50, 200);                   // 10 s at 20 fps
     assert.equal(currentRenderTier(), RENDER_TIERS[RENDER_TIERS.length - 1]);
     assert.ok(proceduralScale() < 1);
+  });
+
+  test('a periodic dropped frame (mean looks fine) still lowers resolution', () => {
+    let t = feed(1000, 16.7, 120);
+    // One missed vsync every 12 frames: ~55 fps, mean ~18 ms — under the mean threshold, but it
+    // is a visible stutter, so the governor must act on it.
+    for (let i = 0; i < 240; i++) { t += i % 12 === 11 ? 33.4 : 16.7; reportFrame(t); }
+    assert.ok(RENDER_TIERS.indexOf(currentRenderTier()) > 0, 'stepped down');
+    assert.equal(heavyFrameDivisor('program'), 1);
+  });
+
+  test('a rare dropped frame does not cost resolution', () => {
+    let t = feed(1000, 16.7, 120);
+    for (let i = 0; i < 1200; i++) { t += i % 200 === 199 ? 33.4 : 16.7; reportFrame(t); }
+    assert.equal(currentRenderTier(), RENDER_TIERS[0]);
   });
 
   test('climbs back only after sustained headroom', () => {
@@ -81,10 +96,45 @@ describe('renderBudget governor', () => {
     assert.ok(RENDER_TIERS.indexOf(currentRenderTier()) > 0);
   });
 
-  test('operator monitors always run heavy layers at half rate or slower', () => {
-    assert.equal(heavyFrameDivisor('monitor'), 2);
-    __resetRenderBudget(4);
-    assert.ok(heavyFrameDivisor('monitor') > heavyFrameDivisor('program'));
+  test('no tier and no role ever skips frames (text, transitions and previews stay fluid)', () => {
+    for (let t = 0; t < RENDER_TIERS.length; t++) {
+      __resetRenderBudget(t);
+      assert.equal(heavyFrameDivisor('program'), 1);
+      assert.equal(heavyFrameDivisor('monitor'), 1);
+    }
+  });
+
+  test('slow start-up frames do not teach it a 60 Hz screen is 30 Hz', () => {
+    // Warm-up overlaps shader compiles and first look loads: most frames late, a few on time.
+    let t = 1000;
+    for (let i = 0; i < 45; i++) { t += i % 4 === 0 ? 16.7 : 33.4; reportFrame(t); }
+    t = feed(t, 16.7, 600);
+    assert.equal(currentRenderTier(), RENDER_TIERS[0]);
+    t = feed(t, 33.4, 90);
+    assert.ok(RENDER_TIERS.indexOf(currentRenderTier()) > 0, 'still sees a real fall to 30 fps');
+  });
+
+  test('a 144 Hz studio display paces Stage at an even 72 fps and stays at full quality', () => {
+    let t = 1000;
+    let drawn = 0;
+    for (let i = 0; i < 2000; i++) {
+      t += 1000 / 144;
+      // Six renderers (Program, Preview, tiles) ask about the same vsync: one answer.
+      const answers = new Set<boolean>();
+      for (let r = 0; r < 6; r++) answers.add(beginVsync(t));
+      assert.equal(answers.size, 1);
+      if (i > 100 && [...answers][0]) drawn++;
+    }
+    assert.equal(compositeStride(), 2);
+    assert.ok(Math.abs(drawn - 950) <= 2, `every other vsync composites (${drawn})`);
+    assert.equal(currentRenderTier(), RENDER_TIERS[0], 'not punished for missing 144 fps');
+  });
+
+  test('60 Hz composites every vsync', () => {
+    let t = 1000, drawn = 0;
+    for (let i = 0; i < 300; i++) { t += 16.67; if (beginVsync(t)) drawn++; }
+    assert.equal(compositeStride(), 1);
+    assert.equal(drawn, 300);
   });
 });
 

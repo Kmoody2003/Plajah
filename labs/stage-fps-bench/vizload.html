@@ -1,0 +1,13 @@
+<!doctype html><html><body style="background:#000;color:#ccc;font:12px monospace"><div id="out"></div>
+<script type="module">
+import { createSource } from '/services/ambo/layerSources.ts';
+const modes = (new URLSearchParams(location.search).get('modes') || 'TUNNEL,SPECTRUM,POLAR_DRIFT,WAVEFORM').split(',');
+const res=[]; const longs=[]; new PerformanceObserver(l=>l.getEntries().forEach(e=>longs.push(Math.round(e.duration)))).observe({type:'longtask'});
+for (const mode of modes) {
+  const a=performance.now(); const s=createSource({kind:'GENERATOR',mode},{w:1920,h:1080}); const ctor=performance.now()-a;
+  let frames=0, worst=0;
+  await new Promise(r=>{const f=()=>{const b=performance.now(); s.frame((performance.now()-a)/1000); worst=Math.max(worst,performance.now()-b); frames++; if(s.ready()||performance.now()-a>20000) r(); else requestAnimationFrame(f)}; requestAnimationFrame(f)});
+  res.push({mode, ctorMs:+ctor.toFixed(1), readyMs:Math.round(performance.now()-a), framesUntilReady:frames, worstFrameMs:+worst.toFixed(1), path:s.renderPath});
+}
+window.__bench={res, longtasks:longs}; document.getElementById('out').textContent=JSON.stringify(window.__bench);
+</script></body></html>

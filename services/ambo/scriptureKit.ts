@@ -64,6 +64,13 @@ export interface ScriptureState {
    */
   decoP?: number;
   noText?: boolean;
+  /**
+   * Full-resolution layer for the words. Set by Stage when the look's art renders below full size
+   * (render budget under load) or blends onto the layers beneath: the kit's text helpers — and the
+   * worship looks' scripture overlay — draw the verse here instead, so type stays razor sharp while
+   * the atmosphere behind it gets cheaper. `k` is the art pass's scale.
+   */
+  textLayer?: { ctx: CanvasRenderingContext2D; w: number; h: number; k: number };
   /** 0-based global word index currently being spoken aloud (-1 or undefined = no active reading highlight). */
   highlightWord?: number;
 }
@@ -129,8 +136,33 @@ export function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number):
   return out;
 }
 
+/**
+ * Auto-fit results. The search below is up to 18 font sizes × a full re-wrap — hundreds of
+ * measureText calls and font re-parses — and it used to run every frame of every look on every
+ * output for a verse that had not changed. Same text, font and box → same answer.
+ */
+const fitCache = new Map<string, { size: number; lines: string[] }>();
+const FIT_CACHE_MAX = 256;
+
 /** Largest size in [min,max] whose wrapped text fits the box. */
 export function fit(ctx: CanvasRenderingContext2D, text: string, font: (s: number) => string, bw: number, bh: number, lh: number, max: number, min: number) {
+  // The font function's output at two sizes identifies it (family, weight, style, size curve).
+  const key = `${text}\u0001${font(100)}\u0001${font(37)}\u0001${(ctx as any).letterSpacing ?? ''}\u0001${Math.round(bw * 4)}|${Math.round(bh * 4)}|${lh}|${max}|${min}`;
+  const hit = fitCache.get(key);
+  if (hit) { ctx.font = font(hit.size); return { size: hit.size, lines: hit.lines }; }
+  const res = fitSearch(ctx, text, font, bw, bh, lh, max, min);
+  if (fitCache.size >= FIT_CACHE_MAX) fitCache.delete(fitCache.keys().next().value as string);
+  fitCache.set(key, res);
+  return res;
+}
+
+/** Fonts finishing loading change every measurement: forget the cached fits. */
+export function invalidateScriptureFits() { fitCache.clear(); }
+if (typeof document !== 'undefined') {
+  try { (document as any).fonts?.addEventListener?.('loadingdone', invalidateScriptureFits); } catch { /* */ }
+}
+
+function fitSearch(ctx: CanvasRenderingContext2D, text: string, font: (s: number) => string, bw: number, bh: number, lh: number, max: number, min: number) {
   let lo = min, hi = max, best = min, lines: string[] = [];
   for (let i = 0; i < 18; i++) {
     const mid = (lo + hi) / 2;
@@ -205,6 +237,7 @@ export function wordFx(s: ScriptureState, i: number, n: number, li: number, nl: 
 
 /** Lay out and draw the verse inside a box, applying the transition. Returns the text block bounds. */
 export function drawVerse(ctx: CanvasRenderingContext2D, s: ScriptureState, box: VerseBox, st: VerseStyle) {
+  ctx = textTarget(ctx, s);
   const lh = st.lh ?? 1.32;
   const { size, lines } = fit(ctx, s.text, st.font, box.w, box.h, lh, st.max, st.min);
   const blockH = lines.length * size * lh;
@@ -255,18 +288,19 @@ export function drawVerse(ctx: CanvasRenderingContext2D, s: ScriptureState, box:
         const wx = x + fx.dx + spread;
         const wy = baseY + fx.dy;
         if (isCurrentWord) {
+          const hc = ctx;
           const padX = Math.max(3, size * 0.14);
           const padY = Math.max(2, size * 0.1);
-          ctx.save();
-          ctx.fillStyle = rgba(accentColor, 0.24);
-          ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
-            ctx.roundRect(wx - padX, wy - size * 0.84 - padY, widths[k] + padX * 2, size * 1.04 + padY * 2, Math.max(4, size * 0.16));
+          hc.save();
+          hc.fillStyle = rgba(accentColor, 0.24);
+          hc.beginPath();
+          if (typeof hc.roundRect === 'function') {
+            hc.roundRect(wx - padX, wy - size * 0.84 - padY, widths[k] + padX * 2, size * 1.04 + padY * 2, Math.max(4, size * 0.16));
           } else {
-            ctx.rect(wx - padX, wy - size * 0.84 - padY, widths[k] + padX * 2, size * 1.04 + padY * 2);
+            hc.rect(wx - padX, wy - size * 0.84 - padY, widths[k] + padX * 2, size * 1.04 + padY * 2);
           }
-          ctx.fill();
-          ctx.restore();
+          hc.fill();
+          hc.restore();
         }
         if (st.shadow) {
           ctx.shadowColor = isCurrentWord ? rgba(accentColor, 0.75) : 'rgba(0,0,0,0.6)';
@@ -290,6 +324,7 @@ export function drawVerse(ctx: CanvasRenderingContext2D, s: ScriptureState, box:
 
 /** Reference line (book chapter:verse · translation) with its own entrance. */
 export function drawReference(ctx: CanvasRenderingContext2D, s: ScriptureState, x: number, y: number, align: CanvasTextAlign, size: number, color: string, opts: { font?: string; tracking?: number; upper?: boolean } = {}) {
+  ctx = textTarget(ctx, s);
   if (s.noText) return;
   const ref = s.reference + (s.translation ? `  ·  ${s.translation}` : '');
   if (!ref.trim()) return;
@@ -320,6 +355,7 @@ export function drawReference(ctx: CanvasRenderingContext2D, s: ScriptureState, 
 
 /** Reference Lead: the reference stands alone, large and centred, before the verse arrives. */
 export function drawReferenceLead(ctx: CanvasRenderingContext2D, s: ScriptureState, color: string) {
+  ctx = textTarget(ctx, s);
   if (s.noText) return;
   if (s.transition !== 'reference' || s.exitP > 0 || s.enterP >= 0.6) return;
   const q = s.enterP / 0.6;
@@ -339,6 +375,7 @@ export function drawReferenceLead(ctx: CanvasRenderingContext2D, s: ScriptureSta
 }
 
 export function drawCopyright(ctx: CanvasRenderingContext2D, s: ScriptureState, x: number, y: number, align: CanvasTextAlign, color = 'rgba(255,255,255,0.42)') {
+  ctx = textTarget(ctx, s);
   if (s.noText) return;
   if (!s.copyright) return;
   ctx.save();
@@ -347,6 +384,13 @@ export function drawCopyright(ctx: CanvasRenderingContext2D, s: ScriptureState, 
   ctx.font = `${Math.max(11, Math.round(s.h * 0.016))}px ${SANS}`;
   ctx.fillText(s.copyright, x, y);
   ctx.restore();
+}
+
+let frostCanvas: HTMLCanvasElement | null = null;
+function frostScratch(w: number, h: number): HTMLCanvasElement {
+  const c = frostCanvas ?? (frostCanvas = document.createElement('canvas'));
+  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
+  return c;
 }
 
 /** Frosted, tinted plate: blurs whatever is already on the canvas beneath it. */
@@ -358,11 +402,38 @@ export function plate(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   ctx.globalAlpha = a;
   ctx.beginPath(); (ctx as any).roundRect ? (ctx as any).roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h);
   ctx.clip();
-  if ((o.blur ?? 18) > 0) {
+  const blur = o.blur ?? 18;
+  if (blur > 0) {
     try {
-      ctx.filter = `blur(${o.blur ?? 18}px)`;
-      ctx.drawImage(ctx.canvas, x, y, w, h, x, y, w, h);
-      ctx.filter = 'none';
+      // The source rect is in canvas pixels: map the plate through the current transform, so the
+      // frost samples the right pixels when the look renders scaled (reduced-resolution pass).
+      const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+      const plain = !m || (!m.b && !m.c);
+      const sx = plain && m ? x * m.a + m.e : x, sy = plain && m ? y * m.d + m.f : y;
+      const sw = plain && m ? w * m.a : w, sh = plain && m ? h * m.d : h;
+      // Frost at reduced resolution: an 18 px blur erases everything finer than a 4 px step, so
+      // blurring a quarter-size copy by blur/4 and scaling it back is the same frost for ~1/16 of
+      // the GPU work. A full-size blur over the plate every frame was one of the costliest things
+      // a scripture look did (the filter re-samples the whole region per frame).
+      const f = blur >= 12 ? 4 : blur >= 6 ? 2 : 1;
+      const dw = Math.max(1, Math.ceil(sw / f)), dh = Math.max(1, Math.ceil(sh / f));
+      if (f > 1 && plain && typeof document !== 'undefined') {
+        const fc = frostScratch(dw, dh);
+        const g = fc.getContext('2d')!;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.globalCompositeOperation = 'copy';
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'low';
+        g.filter = `blur(${(blur / f).toFixed(2)}px)`;
+        g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, dw, dh);
+        g.filter = 'none';
+        g.globalCompositeOperation = 'source-over';
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+        ctx.drawImage(fc, 0, 0, dw, dh, x, y, w, h);
+      } else {
+        ctx.filter = `blur(${blur}px)`;
+        ctx.drawImage(ctx.canvas, sx, sy, sw, sh, x, y, w, h);
+        ctx.filter = 'none';
+      }
     } catch { /* tainted or unsupported — tint alone still gives contrast */ }
   }
   ctx.fillStyle = o.tint ?? 'rgba(8,6,16,0.62)';
@@ -525,4 +596,62 @@ export function coverFrame(ctx: CanvasRenderingContext2D, s: ScriptureState, img
   ctx.drawImage(img, (s.w - iw * k) / 2, (s.h - ih * k) / 2, iw * k, ih * k);
   ctx.restore();
   return true;
+}
+
+
+/**
+ * Where a text helper draws: the art context, or — when Stage gave the look a full-resolution
+ * words layer — that layer, carrying over the look's own placement (its transform with the art
+ * pass's scale taken out) and the opacity / filter it set up for the words.
+ */
+export function textTarget(ctx: CanvasRenderingContext2D, s: ScriptureState): CanvasRenderingContext2D {
+  const tl = s.textLayer;
+  if (!tl || tl.ctx === ctx) return ctx;
+  const t = tl.ctx;
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const k = tl.k || 1;
+  if (m) t.setTransform(m.a / k, m.b / k, m.c / k, m.d / k, m.e / k, m.f / k);
+  else t.setTransform(1, 0, 0, 1, 0, 0);
+  t.globalAlpha = ctx.globalAlpha;
+  t.globalCompositeOperation = 'source-over';
+  t.filter = ctx.filter || 'none';
+  return t;
+}
+
+/**
+ * A cleared half-resolution layer (relative to ctx's device scale) with user units matching ctx's,
+ * for faint, giant background type. Glyphs above ~256 device px fall out of the GPU glyph cache
+ * and are re-filled as paths every frame — the cost grows with their area. Set at half size they
+ * come from the cache, and soft giant type scaled 2× reads the same. The caller draws the layer
+ * back onto ctx with drawHalfResLayer. null where it cannot apply (rotated/skewed ctx, no DOM).
+ */
+const halfLayers = new Map<string, HTMLCanvasElement>();
+export function halfResLayer(ctx: CanvasRenderingContext2D, w: number, h: number, id = 'field'): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  if (m && (m.b || m.c)) return null;
+  // Only from (near) full resolution: when the render budget already draws the art smaller, its
+  // glyphs are already cache-sized, and halving again would leave the type visibly stepped.
+  if (m && Math.min(m.a, m.d) < 0.8) return null;
+  const sx = (m ? m.a : 1) * 0.5, sy = (m ? m.d : 1) * 0.5;
+  const pw = Math.max(1, Math.ceil(w * sx)), ph = Math.max(1, Math.ceil(h * sy));
+  let c = halfLayers.get(id);
+  if (!c) { c = document.createElement('canvas'); halfLayers.set(id, c); }
+  if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, pw, ph);
+  g.setTransform(pw / w, 0, 0, ph / h, 0, 0);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  return g;
+}
+/** Composite a halfResLayer back onto ctx over (0,0,w,h) and clear it for reuse. */
+export function drawHalfResLayer(ctx: CanvasRenderingContext2D, layer: CanvasRenderingContext2D, w: number, h: number) {
+  const c = layer.canvas;
+  const sm = ctx.imageSmoothingEnabled, sq = ctx.imageSmoothingQuality;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(c, 0, 0, c.width, c.height, 0, 0, w, h);
+  ctx.imageSmoothingEnabled = sm; ctx.imageSmoothingQuality = sq;
+  layer.save(); layer.setTransform(1, 0, 0, 1, 0, 0); layer.clearRect(0, 0, c.width, c.height); layer.restore();
 }

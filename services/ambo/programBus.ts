@@ -97,7 +97,11 @@ export function blitProgramSurface(
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'copy';
   ctx.imageSmoothingEnabled = true;
-  try { (ctx as any).imageSmoothingQuality = 'high'; } catch { /* */ }
+  // Bilinear ('low'), never 'medium'/'high': those make Chrome build a full mip chain of the source
+  // on EVERY draw. The source is a live 1080p bus that changes every frame, so each Program tile was
+  // re-mipmapping the whole frame each vsync — that alone dropped the studio from 60 to ~40 fps.
+  // Big reductions stay clean because followers copy from a half-size proxy (see notifyProgramBusFrame).
+  try { (ctx as any).imageSmoothingQuality = 'low'; } catch { /* */ }
   try {
     const srcAspect = srcW / srcH;
     const dstAspect = w / h;
@@ -204,21 +208,51 @@ function syncFollowerShape(dst: HTMLCanvasElement, src: HTMLCanvasElement): void
   if (Math.abs(dst.width - w) > 1 || Math.abs(dst.height - h) > 1) { dst.width = w; dst.height = h; }
 }
 
-function blitToFollower(src: HTMLCanvasElement, dst: HTMLCanvasElement): void {
+function blitToFollower(src: HTMLCanvasElement, dst: HTMLCanvasElement, shapeRef: HTMLCanvasElement = src): void {
   if (shapedFollowers.has(dst)) { blitProgramSurface(src, dst, 'cover'); return; }
-  syncFollowerShape(dst, src);
+  syncFollowerShape(dst, shapeRef);
   blitProgramSurface(src, dst);
+}
+
+/**
+ * Half-size copy of the bus, made once per frame and shared by every small monitor. A 2:1 bilinear
+ * step averages cleanly, and the tiles then scale ≤ 2× more from it — sharp, without each tile
+ * resampling the full bus. Only built when some follower is at most half the bus's size.
+ */
+let proxy: HTMLCanvasElement | null = null;
+let proxyCtx: CanvasRenderingContext2D | null = null;
+
+function buildProxy(src: HTMLCanvasElement): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const w = Math.max(2, Math.round(src.width / 2)), h = Math.max(2, Math.round(src.height / 2));
+  if (!proxy) { proxy = document.createElement('canvas'); proxyCtx = null; }
+  if (proxy.width !== w || proxy.height !== h) { proxy.width = w; proxy.height = h; }
+  const ctx = proxyCtx ?? (proxyCtx = proxy.getContext('2d', { alpha: false }));
+  if (!ctx) return null;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'copy';
+  ctx.imageSmoothingEnabled = true;
+  try { (ctx as any).imageSmoothingQuality = 'low'; } catch { /* */ }
+  try { ctx.drawImage(src, 0, 0, w, h); } catch { return null; }
+  return proxy;
 }
 
 /** Called at the end of every Master Program Bus frame to update all follower monitors in lockstep. */
 export function notifyProgramBusFrame(): void {
   if (!masterCanvas || !masterCanvas.width || !masterCanvas.height) return;
+  const busEdge = Math.max(masterCanvas.width, masterCanvas.height);
+  let half: HTMLCanvasElement | null | undefined;
   for (const dst of [...followers]) {
     if (dst.isConnected === false) {
       followers.delete(dst);
       continue;
     }
-    blitToFollower(masterCanvas, dst);
+    // A collapsed or hidden tile costs a full blit for nothing.
+    if (typeof (dst as any).checkVisibility === 'function' && !(dst as any).checkVisibility()) continue;
+    const small = Math.max(dst.width, dst.height) <= busEdge / 2 + 1;
+    if (small && half === undefined) half = buildProxy(masterCanvas);
+    blitToFollower(small && half ? half : masterCanvas, dst, masterCanvas);
   }
 }
 

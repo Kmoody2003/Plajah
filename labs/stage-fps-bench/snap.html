@@ -1,0 +1,16 @@
+<!doctype html><html><body style="margin:0;background:#000"><canvas id="c" width="1920" height="1080" style="display:block"></canvas>
+<script type="module">
+// Render one scripture look at 1080p for N frames and show the composite (visual checks).
+import { createSource } from '/services/ambo/layerSources.ts';
+import { setRenderQualityMode } from '/services/ambo/renderBudget.ts';
+const q=new URLSearchParams(location.search); const id=q.get('id'); const mode=q.get('mode')||'full'; const n=+(q.get('n')||90);
+setRenderQualityMode(mode);
+const ctx=document.getElementById('c').getContext('2d');
+const verse=['For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.'];
+const s=createSource({kind:'SCRIPTURE',refId:'jhn.3.16',reference:'John 3:16',translation:'KJV',layoutId:id,lines:verse},{w:1920,h:1080});
+const raf=()=>new Promise(r=>requestAnimationFrame(r));
+for(let i=0;i<n;i++) await raf();
+ctx.fillStyle='#000'; ctx.fillRect(0,0,1920,1080);
+for(const p of (s.parts?.()||[])){ ctx.save(); if(p.blend) ctx.globalCompositeOperation=p.blend; if(p.alpha!=null) ctx.globalAlpha=p.alpha; ctx.drawImage(p.img,0,0,1920,1080); ctx.restore(); }
+window.__done=true;
+</script></body></html>

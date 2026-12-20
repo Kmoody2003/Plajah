@@ -84,7 +84,7 @@ import { setLyricsProgram } from '../../services/ambo/lyricsProgram';
 import { lyricsFor } from '../../services/ambo/lyricFeed';
 import { startTypoTextDriver, publishScriptureToTypo, setTypoTextDemand } from '../../services/ambo/typoTextDriver';
 import { getVizParams, getVizApplyTarget, lastChangedVizMode, subscribeVizParams, numericVizParams } from '../../services/ambo/visualizerParams';
-import { TYPO_PREFIX, prewarmStageVisualizers } from '../../services/ambo/layerSources';
+import { prewarmStageLooks, TYPO_PREFIX, prewarmStageVisualizers } from '../../services/ambo/layerSources';
 import { ASPECT_PRESETS, aspectLabel, busAspect, busRenderSize, monitorSize, normalizeBus, setBusAspect } from '../../services/ambo/busFormat';
 import {
   registerProgramBusCanvas, notifyProgramBusFrame, subscribeProgramBusFollower,
@@ -1464,6 +1464,7 @@ useEffect(() => {
     r.setStack(withScriptureLook(effectiveLiveStack));
     r.start();
     masterBusRendererRef.current = r;
+    prewarmStageLooks(masterBusSize.w, masterBusSize.h);
     const unregBus = registerProgramBusCanvas(c);
     // Program stream ('ambo:audience') is registered lazily inside registerProgramBusCanvas
     // so Stage never burns a 60fps 1080p captureStream copy hook until Switcher/MultiCorder/NDI asks for it.

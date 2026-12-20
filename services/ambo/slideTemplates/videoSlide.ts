@@ -20,6 +20,7 @@ import { setProgramVideoAudible } from '../audioPriority';
 import { attachVideo } from '../videoSync';
 import { registerLiveDrawer, onHostDispose, type LiveEnv, type SlideHost } from './live';
 import type { SlideObj, SlideTheme } from './types';
+import { frameNowSec } from '../frameClock';
 
 // ── fields → settings ───────────────────────────────────────────────────────
 
@@ -154,7 +155,7 @@ export function fitSize(srcW: number, srcH: number, w: number, h: number, mode: 
 
 // ── media runtime (one per host) ────────────────────────────────────────────
 
-const nowSec = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+const nowSec = frameNowSec;
 const crossOriginUrl = (url: string) => {
   if (!/^https?:/i.test(url) || typeof location === 'undefined') return false;
   try { return new URL(url, location.href).origin !== location.origin; } catch { return false; }

@@ -1,0 +1,8 @@
+<!doctype html><html><body style="background:#000"><script type="module">
+import { createSource } from '/services/ambo/layerSources.ts';
+const q=new URLSearchParams(location.search); const ids=(q.get('ids')||'center-band').split(',');
+const c=document.createElement('canvas'); c.width=960;c.height=540;c.style.width='960px';document.body.appendChild(c); const x=c.getContext('2d');
+let i=0, s=null, born=0;
+const mk=()=>{ s?.dispose(); const id=ids[i++%ids.length]; s=createSource(q.get('kind')==='tpl'?{kind:'TELA_TEMPLATE',templateId:id,fields:{}}:{kind:'SCRIPTURE',refId:'j',reference:'John 3:16',layoutId:id,transition:q.get('tr')||undefined,lines:['For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.']},{w:1920,h:1080}); born=performance.now(); };
+mk(); const f=t=>{ if(performance.now()-born>1500) mk(); const p=s.parts?.(t/1000); x.clearRect(0,0,960,540); if(p) p.forEach(pp=>x.drawImage(pp.img,0,0,960,540)); else { const im=s.frame(t/1000); if(im) x.drawImage(im,0,0,960,540);} requestAnimationFrame(f)}; requestAnimationFrame(f);
+</script></body></html>

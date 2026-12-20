@@ -35,9 +35,10 @@ import {
 } from './audioProgressStyles';
 import { audioBus } from '../audioBus';
 import { getCaption, getLyricCue } from '../liveCaptionStore';
+import { frameNowSec } from '../frameClock';
 
 type Ctx = CanvasRenderingContext2D;
-const nowSec = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+const nowSec = frameNowSec;
 const clamp01 = (v: number) => v < 0 ? 0 : v > 1 ? 1 : (v || 0);
 const TAU = Math.PI * 2;
 

@@ -491,6 +491,42 @@ export function mixHex(hexA: string, hexB: string, t: number, alpha = 1): string
  * visualizer's own curated palette (`topHex`, `midHex`, `botHex`) without
  * contaminating it with generic colors.
  */
+/**
+ * Static art painted once and drawn as a picture after that. The sanctuary backdrop (24 scripture
+ * looks) and ashlar masonry depend only on their arguments, yet were repainted every frame — the
+ * masonry alone is ~100 rects + ~150 separate strokes, and per-draw-call GPU work, not pixels, is
+ * what made these looks cost 20–60 ms a frame. Cached at the context's real device resolution (its
+ * transform's scale), so a cached layer is exactly as sharp as painting it live.
+ */
+const paintCache = new Map<string, HTMLCanvasElement>();
+const PAINT_CACHE_MAX = 16;
+function cachedPaint(ctx: CanvasRenderingContext2D, w: number, h: number, key: string, paint: (c: CanvasRenderingContext2D) => void, alpha = 1): boolean {
+  if (typeof document === 'undefined') return false;
+  // Same picture only when the context would composite it plainly.
+  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || (ctx.filter && ctx.filter !== 'none') || ctx.shadowBlur || ctx.shadowOffsetX || ctx.shadowOffsetY) return false;
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  // Only plain scale + translate transforms (what Stage applies); anything else paints live.
+  if (m && (m.b || m.c)) return false;
+  const sx = m ? m.a : 1, sy = m ? m.d : 1;
+  if (!(sx > 0) || !(sy > 0)) return false;
+  const cw = Math.max(1, Math.round(w * sx)), ch = Math.max(1, Math.round(h * sy));
+  const k = `${key}|${w}x${h}|${cw}x${ch}`;
+  let c = paintCache.get(k);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    const g = c.getContext('2d');
+    if (!g) return false;
+    g.setTransform(cw / w, 0, 0, ch / h, 0, 0);
+    paint(g);
+    if (paintCache.size >= PAINT_CACHE_MAX) paintCache.delete(paintCache.keys().next().value as string);
+    paintCache.set(k, c);
+  } else { paintCache.delete(k); paintCache.set(k, c); }
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(c, 0, 0, w, h);
+  ctx.globalAlpha = 1;
+  return true;
+}
+
 export function drawSanctuaryBg(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -500,6 +536,12 @@ export function drawSanctuaryBg(
   botHex: string,
   warmth = 0.5,
 ) {
+  // Opaque and fully covering, so its own screen / soft-light passes cache exactly.
+  if (cachedPaint(ctx, w, h, `sanct|${topHex}|${midHex}|${botHex}|${warmth.toFixed(3)}`, c => paintSanctuaryBg(c, w, h, topHex, midHex, botHex, warmth))) return;
+  paintSanctuaryBg(ctx, w, h, topHex, midHex, botHex, warmth);
+}
+
+function paintSanctuaryBg(ctx: CanvasRenderingContext2D, w: number, h: number, topHex: string, midHex: string, botHex: string, warmth: number) {
   const punchedTop = punchHex(topHex, 1.32, 0.01);
   const punchedMid = punchHex(midHex, 1.48, 0.05);
   const punchedBot = punchHex(botHex, 1.38, 0.03);
@@ -547,6 +589,17 @@ export function drawAshlarMasonry(
   colorHex: string,
   alpha = 0.16,
 ) {
+  // Two cached layers that never overlap: stone faces + bevels (linear in `alpha`, so one layer at
+  // a reference alpha scaled by globalAlpha — looks drive alpha from the audio swell, which keyed a
+  // fresh cache entry every frame) and the constant mortar shadow.
+  const REF = 0.35;
+  if (alpha > 0 && alpha <= REF
+    && cachedPaint(ctx, w, h, `ashlarL|${colorHex}`, c => paintAshlarMasonry(c, w, h, colorHex, REF, 'light'), alpha / REF)
+    && cachedPaint(ctx, w, h, 'ashlarM', c => paintAshlarMasonry(c, w, h, colorHex, REF, 'mortar'))) return;
+  paintAshlarMasonry(ctx, w, h, colorHex, alpha);
+}
+
+function paintAshlarMasonry(ctx: CanvasRenderingContext2D, w: number, h: number, colorHex: string, alpha: number, part: 'all' | 'light' | 'mortar' = 'all') {
   ctx.save();
   const rows = 11;
   const cols = 7;
@@ -559,6 +612,7 @@ export function drawAshlarMasonry(
     for (let c = -1; c <= cols; c++) {
       const x = c * cw + offset;
       const stoneShade = hash11(r * 19.3 + c * 31.7);
+      if (part !== 'mortar') {
       // Subtle block relief fill
       ctx.fillStyle = hexRgba(colorHex, alpha * (0.18 + stoneShade * 0.28));
       ctx.fillRect(x + 1.5, y + 1.5, cw - 3, rh - 3);
@@ -571,6 +625,8 @@ export function drawAshlarMasonry(
       ctx.lineTo(x + 2, y + 2);
       ctx.lineTo(x + cw - 2, y + 2);
       ctx.stroke();
+      }
+      if (part === 'light') continue;
 
       // Recessed dark mortar shadow on bottom & right
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
@@ -1239,6 +1295,76 @@ export interface ScripturePlateOpts {
   showDropCap?: boolean;
 }
 
+/** Word runs of a long line, measured once per font + text (LRU of 24). */
+const runCache = new Map<string, { chunks: string[]; xs: number[] }>();
+/**
+ * fillText of a long scrolling line, shaping only the words that can be on screen. The margin
+ * calligraphy draws the whole chapter context three times over per row; shaping thousands of
+ * glyphs per row per frame — almost all of them off screen — was the bulk of these looks' cost.
+ * Words keep their positions within the line (each run starts at its measured offset).
+ */
+function fillTextVisible(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, viewW: number) {
+  const al = ctx.textAlign;
+  if ((al !== 'left' && al !== 'start') || text.length < 200) { ctx.fillText(text, x, y); return; }
+  const key = `${ctx.font}\u0000${text}`;
+  let r = runCache.get(key);
+  if (!r) {
+    const chunks = text.match(/\S+\s*|\s+/g) ?? [text];
+    const xs: number[] = [];
+    let acc = 0;
+    for (const c of chunks) { xs.push(acc); acc += ctx.measureText(c).width; }
+    xs.push(acc);
+    r = { chunks, xs };
+    runCache.set(key, r);
+    if (runCache.size > 24) runCache.delete(runCache.keys().next().value as string);
+  }
+  const { chunks, xs } = r;
+  const lo = -x, hi = viewW - x;
+  // First run ending after the left edge, last run starting before the right edge (with a run of
+  // slack each side for italic overhang).
+  let a = 0, b = chunks.length - 1;
+  { let l = 0, h = chunks.length - 1; while (l < h) { const m = (l + h) >> 1; if (xs[m + 1] <= lo) l = m + 1; else h = m; } a = Math.max(0, l - 1); }
+  { let l = 0, h = chunks.length - 1; while (l < h) { const m = (l + h + 1) >> 1; if (xs[m] < hi) l = m; else h = m - 1; } b = Math.min(chunks.length - 1, l + 1); }
+  if (b < a) return;
+  ctx.fillText(chunks.slice(a, b + 1).join(''), x + xs[a], y);
+}
+
+let plateShadowCanvas: HTMLCanvasElement | null = null;
+/**
+ * Drop shadow of `shape` (filled with ctx's current fillStyle), drawn at quarter resolution and
+ * composited onto ctx — the caller then fills the shape itself with no shadow. Falls back to a
+ * live full-resolution shadow fill where there is no DOM canvas.
+ */
+function plateShadow(ctx: CanvasRenderingContext2D, w: number, h: number, shape: (g: CanvasPath) => void, blurPx: number, color: string) {
+  const live = () => { ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = blurPx; ctx.beginPath(); shape(ctx); ctx.fill(); ctx.restore(); };
+  if (typeof document === 'undefined') { live(); return; }
+  const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const dev = m ? Math.hypot(m.a, m.b) || 1 : 1;
+  const q = 0.25;
+  const gw = Math.max(1, Math.ceil(w * q)), gh = Math.max(1, Math.ceil(h * q));
+  const c = plateShadowCanvas ?? (plateShadowCanvas = document.createElement('canvas'));
+  if (c.width !== gw || c.height !== gh) { c.width = gw; c.height = gh; }
+  const g = c.getContext('2d');
+  if (!g) { live(); return; }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, gw, gh);
+  // Shadow only: the shape one canvas-width off to the left, its shadow offset back into view.
+  // shadowBlur is in device pixels, so scale it from ctx's device space into the quarter layer's.
+  const shift = gw * 2 + blurPx;
+  g.setTransform(q, 0, 0, q, -shift, 0);
+  g.fillStyle = ctx.fillStyle;
+  g.shadowColor = color;
+  g.shadowBlur = blurPx * q / dev;
+  g.shadowOffsetX = shift;
+  g.beginPath(); shape(g); g.fill();
+  g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetX = 0;
+  ctx.save();
+  ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(c, 0, 0, gw, gh, 0, 0, gw / q, gh / q);
+  ctx.restore();
+}
+
 export function renderScriptureOverlay(
   rc: WorshipRenderContext,
   opts: ScripturePlateOpts = {},
@@ -1296,7 +1422,7 @@ export function renderScriptureOverlay(
       const ry = (row / 14) * h;
       if (ry > h * 0.17 && ry < h * 0.83) continue;
       const xScroll = -((t * 14 * spd * (row % 2 === 0 ? 1 : -0.8) + row * 120) % Math.max(200, w * 0.6));
-      ctx.fillText(ctxBody.repeat(3), xScroll, ry);
+      fillTextVisible(ctx, ctxBody.repeat(3), xScroll, ry, w);
     }
   }
   ctx.restore();
@@ -1315,22 +1441,27 @@ export function renderScriptureOverlay(
   // ── Layer 2: Bespoke Council Tablet / Scroll / Lectern Geometry ──────────
   const tint = opts.plateTint ?? 'rgba(10, 9, 16, 0.80)';
   ctx.fillStyle = tint;
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
-  ctx.shadowBlur = Math.min(w, h) * 0.045;
+  // The tablet's drop shadow (a ~48 px blur under most of the frame) is drawn at quarter resolution
+  // by plateShadow() — a full-size shadow blur here, every frame, in all 24 worship looks was one of
+  // the costliest things on Stage. Same shadow: nothing finer than the step survives a 48 px blur.
+  const shadowPx = Math.min(w, h) * 0.045;
+  const shadowCol = 'rgba(0, 0, 0, 0.78)';
 
   if (style === 'arch-tablet') {
     // BAROQUE DRAMATIST: True Pointed / Romanesque Arched Stone & Vellum Tablet
     const archRise = plateH * 0.16;
-    ctx.beginPath();
-    ctx.moveTo(px, py + archRise);
-    ctx.quadraticCurveTo(px, py, px + plateW * 0.22, py);
-    ctx.quadraticCurveTo(w * 0.5, py - archRise * 0.55, px + plateW * 0.78, py);
-    ctx.quadraticCurveTo(px + plateW, py, px + plateW, py + archRise);
-    ctx.lineTo(px + plateW, py + plateH);
-    ctx.lineTo(px, py + plateH);
-    ctx.closePath();
+    const shape = (g: CanvasPath) => {
+      g.moveTo(px, py + archRise);
+      g.quadraticCurveTo(px, py, px + plateW * 0.22, py);
+      g.quadraticCurveTo(w * 0.5, py - archRise * 0.55, px + plateW * 0.78, py);
+      g.quadraticCurveTo(px + plateW, py, px + plateW, py + archRise);
+      g.lineTo(px + plateW, py + plateH);
+      g.lineTo(px, py + plateH);
+      g.closePath();
+    };
+    plateShadow(ctx, w, h, shape, shadowPx, shadowCol);
+    ctx.beginPath(); shape(ctx);
     ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = hexRgba(accent, 0.62 + voiceGlow * 0.38);
     ctx.lineWidth = Math.max(1.6, h * 0.0028);
     ctx.stroke();
@@ -1342,33 +1473,35 @@ export function renderScriptureOverlay(
     ctx.strokeRect(px + ins, py + archRise * 0.6, plateW - ins * 2, plateH - archRise * 0.6 - ins);
   } else if (style === 'side-codex') {
     // REBELLIOUS HAND: Hand-Torn Deckle-Edge Parchment Polygon + Molten Kintsugi Gold Seam
-    ctx.beginPath();
-    const stepsX = 24;
-    const stepsY = 16;
-    for (let i = 0; i <= stepsX; i++) {
-      const x = px + (i / stepsX) * plateW;
-      const jag = (hash11(i * 7.3 + visNum) - 0.5) * 4.5;
-      if (i === 0) ctx.moveTo(x, py + jag);
-      else ctx.lineTo(x, py + jag);
-    }
-    for (let i = 1; i <= stepsY; i++) {
-      const y = py + (i / stepsY) * plateH;
-      const jag = (hash11(i * 11.7 + visNum) - 0.5) * 4.5;
-      ctx.lineTo(px + plateW + jag, y);
-    }
-    for (let i = stepsX - 1; i >= 0; i--) {
-      const x = px + (i / stepsX) * plateW;
-      const jag = (hash11(i * 19.1 + visNum) - 0.5) * 4.5;
-      ctx.lineTo(x, py + plateH + jag);
-    }
-    for (let i = stepsY - 1; i >= 1; i--) {
-      const y = py + (i / stepsY) * plateH;
-      const jag = (hash11(i * 23.9 + visNum) - 0.5) * 4.5;
-      ctx.lineTo(px + jag, y);
-    }
-    ctx.closePath();
+    const shape = (g: CanvasPath) => {
+      const stepsX = 24;
+      const stepsY = 16;
+      for (let i = 0; i <= stepsX; i++) {
+        const x = px + (i / stepsX) * plateW;
+        const jag = (hash11(i * 7.3 + visNum) - 0.5) * 4.5;
+        if (i === 0) g.moveTo(x, py + jag);
+        else g.lineTo(x, py + jag);
+      }
+      for (let i = 1; i <= stepsY; i++) {
+        const y = py + (i / stepsY) * plateH;
+        const jag = (hash11(i * 11.7 + visNum) - 0.5) * 4.5;
+        g.lineTo(px + plateW + jag, y);
+      }
+      for (let i = stepsX - 1; i >= 0; i--) {
+        const x = px + (i / stepsX) * plateW;
+        const jag = (hash11(i * 19.1 + visNum) - 0.5) * 4.5;
+        g.lineTo(x, py + plateH + jag);
+      }
+      for (let i = stepsY - 1; i >= 1; i--) {
+        const y = py + (i / stepsY) * plateH;
+        const jag = (hash11(i * 23.9 + visNum) - 0.5) * 4.5;
+        g.lineTo(px + jag, y);
+      }
+      g.closePath();
+    };
+    plateShadow(ctx, w, h, shape, shadowPx, shadowCol);
+    ctx.beginPath(); shape(ctx);
     ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = hexRgba(accent, 0.65);
     ctx.lineWidth = 1.6;
     ctx.stroke();
@@ -1388,8 +1521,8 @@ export function renderScriptureOverlay(
     ctx.restore();
   } else if (style === 'scroll-column') {
     // WORLD-ECLECTIC TRAVELLER: Qumran Stitched Scroll with Turned Rollers & Woven Tapestry Bands
+    plateShadow(ctx, w, h, g => g.rect(px, py, plateW, plateH), shadowPx, shadowCol);
     ctx.fillRect(px, py, plateW, plateH);
-    ctx.shadowBlur = 0;
 
     // Top & bottom woven geometric tapestry border bands
     const bandH = Math.max(8, plateH * 0.042);
@@ -1427,8 +1560,8 @@ export function renderScriptureOverlay(
     }
   } else if (style === 'minimal-lectern') {
     // RADICAL MINIMALIST: Swiss Editorial Asymmetric Lectern with Giant Faint Chapter:Verse Numeral
+    plateShadow(ctx, w, h, g => g.rect(px, py, plateW, plateH), shadowPx, shadowCol);
     ctx.fillRect(px, py, plateW, plateH);
-    ctx.shadowBlur = 0;
 
     // Bold architectural vertical bar on left edge
     const barW = Math.max(4, w * 0.005);
@@ -1458,11 +1591,10 @@ export function renderScriptureOverlay(
   } else {
     // CLASSICAL MIND (`gold-bordered`) & FUTURIST (`frosted-sanctuary`) & `vellum-dark`
     const radius = Math.min(w, h) * 0.018;
-    ctx.beginPath();
-    if ((ctx as any).roundRect) (ctx as any).roundRect(px, py, plateW, plateH, radius);
-    else ctx.rect(px, py, plateW, plateH);
+    const shape = (g: CanvasPath) => { if ((g as any).roundRect) (g as any).roundRect(px, py, plateW, plateH, radius); else g.rect(px, py, plateW, plateH); };
+    plateShadow(ctx, w, h, shape, shadowPx, shadowCol);
+    ctx.beginPath(); shape(ctx);
     ctx.fill();
-    ctx.shadowBlur = 0;
 
     ctx.strokeStyle = hexRgba(accent, 0.52 + voiceGlow * 0.4);
     ctx.lineWidth = Math.max(1.4, h * 0.0024);

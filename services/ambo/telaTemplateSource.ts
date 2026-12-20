@@ -20,13 +20,15 @@ import type { SlideObj, SlideTheme } from './slideTemplates/types';
 import { buildSlideObjects, templateById, resolveTheme } from './slideTemplates/registry';
 import { disposeHost, type SlideHost } from './slideTemplates/live';
 import { FREEFORM_ID } from './slideTemplates/freeform';
+import { frameNowSec } from './frameClock';
 import {
   drawSlideObjects, drawFallbackCard, loadSlideFonts, onSlideImageLoad, prefersReducedMotion,
   slideTemplateTiming, invalidateSlideLayouts, type FrameClock,
 } from './slideTemplates/canvasRender';
 
 type TelaContent = Extract<LayerContent, { kind: 'TELA_TEMPLATE' }>;
-const nowSec = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+// Vsync-locked: every output samples the animation at its frame's own time (see frameClock).
+const nowSec = frameNowSec;
 
 function makeCanvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas'); c.width = w; c.height = h; return c;

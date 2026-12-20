@@ -166,6 +166,22 @@ export class TextSource implements LayerSource {
 
 // ── Scripture — reuses the ONE renderer the switcher already uses ────────────
 
+/** Draw parts (art with its blend, then words, then any crossfade) into one picture. */
+function mergeParts(ctx: CanvasRenderingContext2D, parts: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }>, w: number, h: number) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, w, h);
+  for (const p of parts) {
+    ctx.globalAlpha = p.alpha ?? 1;
+    // Blend modes act on what is beneath in the stack, which a lone picture does not have.
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(p.img, 0, 0, w, h);
+  }
+  ctx.globalAlpha = 1;
+}
+
+
 export class ScriptureSource implements LayerSource {
   readonly kind = 'SCRIPTURE';
   private canvas: HTMLCanvasElement;
@@ -178,7 +194,7 @@ export class ScriptureSource implements LayerSource {
   private bgCanvas: HTMLCanvasElement | null = null;
   private textCanvas: HTMLCanvasElement | null = null;
   private lastParts: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null = null;
-  private born = typeof performance !== 'undefined' ? performance.now() : 0;
+  private born = frameNow();
   private changeAt = 0;
   private exitAt = 0;
   private exitMs = 0;
@@ -222,10 +238,16 @@ export class ScriptureSource implements LayerSource {
   private beginLookFade() {
     this.shownLayout = this.layoutId();
     if (typeof document === 'undefined') return;
-    if (!this.prev) this.prev = off(this.w, this.h);
-    const pc = this.prev.getContext('2d');
-    if (pc) { pc.clearRect(0, 0, this.w, this.h); pc.drawImage(this.canvas, 0, 0); }
-    this.changeAt = performance.now();
+    this.snapshotPrev();
+    this.changeAt = frameNow();
+  }
+
+  /** The picture on screen now (art + words), held for a look-change crossfade. */
+  private snapshotPrev() {
+    const prev = off(this.w, this.h);
+    const pc = prev.getContext('2d');
+    if (pc && this.lastParts) mergeParts(pc, this.lastParts.filter(p => p.img !== this.prev), this.w, this.h);
+    this.prev = prev;
   }
 
   /** Ask Lectio for the rest of the chapter (cached there; async). */
@@ -256,7 +278,8 @@ export class ScriptureSource implements LayerSource {
     const mode = scriptureLayoutById(this.layoutId()).generator || '';
     if (mode !== this.genMode) {
       this.gen?.dispose(); this.gen = null; this.genMode = mode;
-      if (mode) this.gen = new GeneratorSource({ kind: 'GENERATOR', mode } as any, Math.min(960, Math.round(this.w / 2)), Math.min(540, Math.round(this.h / 2)));
+      // Shared with every other monitor showing this look (one GPU instance per window).
+      if (mode) this.gen = createSource({ kind: 'GENERATOR', mode } as any, { w: Math.min(960, Math.round(this.w / 2)), h: Math.min(540, Math.round(this.h / 2)) });
     }
   }
 
@@ -266,15 +289,13 @@ export class ScriptureSource implements LayerSource {
     if (typeof document !== 'undefined') {
       if (lookChanged) {
         // A different look: crossfade the whole frame.
-        if (!this.prev) this.prev = off(this.w, this.h);
-        const pc = this.prev.getContext('2d');
-        if (pc) { pc.clearRect(0, 0, this.w, this.h); pc.drawImage(this.canvas, 0, 0); }
-        this.changeAt = performance.now();
+        this.snapshotPrev();
+        this.changeAt = frameNow();
         this.shownLayout = content.layoutId ?? getScriptureLook().layoutId;
       } else if (textChanged) {
         // Verse → verse: ONLY the text transitions; the background stays up.
         this.swapFrom = { text: this.text(), reference: this.content.reference ?? '', translation: this.content.translation };
-        this.swapAt = performance.now();
+        this.swapAt = frameNow();
         const vt = transitionById(content.verseTransition ?? getScriptureLook().verseTransition);
         this.swapMs = Math.max(350, vt.inSec * 800);
       }
@@ -296,47 +317,58 @@ export class ScriptureSource implements LayerSource {
     return { mode: (mode === 'normal' ? 'source-over' : mode) as GlobalCompositeOperation, alpha };
   }
 
-  /** Blend mode active → background art and text as separate parts for the compositor. */
+  /**
+   * At full quality: one picture, drawn exactly as the look was designed. Under load (or for a blend
+   * mode): the look's ART renders at the render budget's scale — it is atmosphere, and ~90% of a
+   * look's cost — while its WORDS rasterise at full resolution on their own layer in the same draw
+   * (ScriptureState.textLayer). Before, scripture had no way to shed load at all once frame-skipping
+   * went: 71 of 84 looks ran over 8 ms a frame at 1080p on an iGPU, and verse transitions stuttered
+   * on any GPU that could not keep up.
+   */
   parts(): Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null {
-    const b = this.blend();
-    if (b.mode === 'source-over' && b.alpha >= 1) return null;
-    this.frame();
-    return this.lastParts;
+    return this.render();
   }
 
   /** Called by LayerRenderer when the slot is cleared: play the exit, return its length. */
   beginExit(): number {
-    this.exitAt = performance.now();
+    this.exitAt = frameNow();
     this.exitMs = transitionById(this.transition()).outSec * 1000;
     return this.exitMs;
   }
 
+  /** One merged picture, for consumers that do not composite parts (ghost exits, thumbnails). */
   frame() {
+    const parts = this.render();
     const ctx = this.canvas.getContext('2d');
-    if (!ctx) return null;
-    const now = performance.now();
+    if (!ctx || !parts) return null;
+    mergeParts(ctx, parts, this.w, this.h);
+    return this.canvas;
+  }
+
+  private render(): Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null {
+    if (typeof document === 'undefined') return null;
+    const now = frameNow();
     const layout = scriptureLayoutById(this.layoutId());
     const tr = transitionById(this.transition());
-    const t = (now - this.born) / 1000;
+    const t = Math.max(0, (now - this.born) / 1000);
     const enterP = Math.min(1, t / tr.inSec);
-    const exitP = this.exitAt ? Math.min(1, (now - this.exitAt) / Math.max(1, this.exitMs)) : 0;
-    const xfading = this.prev && now - this.changeAt < ScriptureSource.VERSE_XFADE_MS;
+    const exitP = this.exitAt ? Math.min(1, Math.max(0, (now - this.exitAt) / Math.max(1, this.exitMs))) : 0;
+    const xfading = !!this.prev && now - this.changeAt < ScriptureSource.VERSE_XFADE_MS;
     // Motion clock: subtle–moderate while the verse holds, dynamic through
     // entrances, exits and verse changes; eased so speed never jumps.
-    const dt = this.lastNow ? Math.min(0.1, (now - this.lastNow) / 1000) : 0;
+    const dt = this.lastNow ? Math.min(0.1, Math.max(0, (now - this.lastNow) / 1000)) : 0;
     this.lastNow = now;
     const target = 1 + 3 * (1 - enterP) + 3 * exitP + (xfading ? 1.6 : 0);
     this.rate += (target - this.rate) * Math.min(1, dt * 6);
     this.mt += dt * this.rate;
     const settled = enterP >= 1 && !exitP && !xfading && !layout.animated && !this.typo && !this.gen && !this.swapFrom;
-    if (settled && !this.dirty) return this.canvas;
+    if (settled && !this.dirty && this.lastParts) return this.lastParts;
 
     const rd = getScriptureReading();
     const matchesReading = rd && (
       (this.content.refId && rd.refId === this.content.refId) ||
       (this.content.reference && rd.reference.toLowerCase() === this.content.reference.toLowerCase())
     );
-
     const base: ScriptureState = {
       w: this.w, h: this.h, t,
       text: this.text(),
@@ -355,50 +387,58 @@ export class ScriptureSource implements LayerSource {
       highlightWord: matchesReading ? rd.globalWordIndex : undefined,
     };
     // Text-only verse swap in progress?
-    const swapP = this.swapFrom ? Math.min(1, (now - this.swapAt) / Math.max(1, this.swapMs)) : 1;
+    const swapP = this.swapFrom ? Math.min(1, Math.max(0, (now - this.swapAt) / Math.max(1, this.swapMs))) : 1;
     if (this.swapFrom && swapP >= 1) this.swapFrom = null;
     const vt = transitionById(this.content.verseTransition ?? getScriptureLook().verseTransition).id;
     const heldDeco = decoAlpha(base);
-    /** Draw the verse text (incoming, and outgoing during a swap) — decoration per `deco`. */
-    const drawText = (c: CanvasRenderingContext2D, deco: number | undefined) => {
-      if (this.swapFrom) {
-        renderScripture(c, layout.id, { ...base, decoP: deco ?? heldDeco, enterP: swapP, exitP: 0, transition: vt });
-        renderScripture(c, layout.id, { ...base, text: this.swapFrom.text, reference: this.swapFrom.reference, translation: this.swapFrom.translation, decoP: 0, enterP: 1, exitP: swapP, transition: vt, highlightWord: undefined });
-      } else {
-        renderScripture(c, layout.id, deco === undefined ? base : { ...base, decoP: deco });
-      }
-    };
 
     const b = this.blend();
-    ctx.clearRect(0, 0, this.w, this.h);
-    if (b.mode === 'source-over' && b.alpha >= 1) {
-      drawText(ctx, undefined);
-      this.lastParts = null;
+    const blended = !(b.mode === 'source-over' && b.alpha >= 1);
+    // Under load the look's art renders smaller (it is ~90% of a look's cost); the words never do.
+    const k = proceduralScale();
+    const split = blended || k < 0.999;
+    const aw = split ? Math.max(2, Math.round(this.w * k)) : this.w, ah = split ? Math.max(2, Math.round(this.h * k)) : this.h;
+    const art = this.bgCanvas ?? (this.bgCanvas = off(aw, ah));
+    if (art.width !== aw || art.height !== ah) { art.width = aw; art.height = ah; }
+    const ac = art.getContext('2d');
+    if (!ac) return null;
+    ac.setTransform(1, 0, 0, 1, 0, 0);
+    ac.clearRect(0, 0, aw, ah);
+    let words: HTMLCanvasElement | null = null;
+    let textLayer: ScriptureState['textLayer'];
+    if (split) {
+      words = this.textCanvas ?? (this.textCanvas = off(this.w, this.h));
+      if (words.width !== this.w || words.height !== this.h) { words.width = this.w; words.height = this.h; }
+      const tc = words.getContext('2d');
+      if (!tc) return null;
+      tc.setTransform(1, 0, 0, 1, 0, 0);
+      tc.globalAlpha = 1;
+      tc.clearRect(0, 0, this.w, this.h);
+      textLayer = { ctx: tc, w: this.w, h: this.h, k: aw / this.w };
+      ac.setTransform(aw / this.w, 0, 0, ah / this.h, 0, 0);
+    }
+    // One draw: art onto the (possibly smaller) art canvas, words onto the full-size words layer.
+    const st: ScriptureState = textLayer ? { ...base, textLayer } : base;
+    if (this.swapFrom) {
+      renderScripture(ac, layout.id, { ...st, decoP: heldDeco, enterP: swapP, exitP: 0, transition: vt });
+      renderScripture(ac, layout.id, { ...st, text: this.swapFrom.text, reference: this.swapFrom.reference, translation: this.swapFrom.translation, decoP: 0, enterP: 1, exitP: swapP, transition: vt, highlightWord: undefined });
     } else {
-      // Two parts: background art (blended onto the layers beneath by the
-      // compositor) and the verse (normal), so the words stay crisp.
-      if (!this.bgCanvas) this.bgCanvas = off(this.w, this.h);
-      if (!this.textCanvas) this.textCanvas = off(this.w, this.h);
-      const bc = this.bgCanvas.getContext('2d')!, tc = this.textCanvas.getContext('2d')!;
-      bc.clearRect(0, 0, this.w, this.h); tc.clearRect(0, 0, this.w, this.h);
-      renderScripture(bc, layout.id, { ...base, noText: true });
-      drawText(tc, 0);
-      this.lastParts = [{ img: this.bgCanvas, blend: b.mode, alpha: b.alpha }, { img: this.textCanvas }];
-      // Combined frame for consumers that don't composite parts (thumbnails, legacy views).
-      ctx.save(); ctx.globalAlpha = b.alpha; ctx.drawImage(this.bgCanvas, 0, 0); ctx.restore();
-      ctx.drawImage(this.textCanvas, 0, 0);
+      renderScripture(ac, layout.id, st);
     }
-    // Look change: fade the previous look's frame out over the new one.
-    if (xfading && this.prev) {
-      ctx.globalAlpha = 1 - (now - this.changeAt) / ScriptureSource.VERSE_XFADE_MS;
-      ctx.drawImage(this.prev, 0, 0);
-      ctx.globalAlpha = 1;
-    } else if (this.prev && !xfading) {
-      this.prev = null;
-    }
+    ac.setTransform(1, 0, 0, 1, 0, 0);
+    if (words) { const tc = words.getContext('2d'); tc?.setTransform(1, 0, 0, 1, 0, 0); }
+
+    const out: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> = words
+      ? [{ img: art, blend: b.mode, alpha: b.alpha }, { img: words }]
+      : [{ img: art }];
+    // Look change: fade the previous look's picture out over the new one.
+    if (xfading && this.prev) out.push({ img: this.prev, alpha: Math.max(0, 1 - (now - this.changeAt) / ScriptureSource.VERSE_XFADE_MS) });
+    else if (this.prev && !xfading) this.prev = null;
+    this.lastParts = out;
     this.dirty = false;
-    return this.canvas;
+    return out;
   }
+
   /** Re-lay the verse out at a new output size without restarting its look. */
   resize(w: number, h: number) {
     if (w === this.w && h === this.h) return;
@@ -1619,6 +1659,7 @@ export class ClockSource implements LayerSource {
 
 import { getAppOutputStream, onAppOutputStream, onAppOutputRemoved } from '../mediaEngine/bridge';
 import { isNativeLiveInput, subscribeLiveFrames } from './liveInputs';
+import { frameNow, frameWallMs } from './frameClock';
 
 export class LiveSource implements LayerSource {
   readonly kind = 'live';
@@ -1796,7 +1837,7 @@ export class LyricSource implements LayerSource {
     if (!sc || !tc) return null;
     sc.imageSmoothingQuality = 'high';
     const c = this.content;
-    renderLyricFrame(sc, style, this.lines, lyricClockPos(c.clock), this.w, this.h,
+    renderLyricFrame(sc, style, this.lines, lyricClockPos(c.clock, frameWallMs()), this.w, this.h,
       { title: c.title, artist: c.artist, bpm: c.bpm, firstBeat: c.firstBeat }, { ctx: tc, w: this.w, h: this.h });
     this.lastSplitAt = timeSec;
     return [{ img: this.scene }, { img: this.text }];
@@ -1813,7 +1854,7 @@ export class LyricSource implements LayerSource {
       return this.canvas;
     }
     const c = this.content;
-    renderLyricFrame(ctx, lyricStyleById(c.styleId), this.lines, lyricClockPos(c.clock), this.w, this.h,
+    renderLyricFrame(ctx, lyricStyleById(c.styleId), this.lines, lyricClockPos(c.clock, frameWallMs()), this.w, this.h,
       { title: c.title, artist: c.artist, bpm: c.bpm, firstBeat: c.firstBeat });
     return this.canvas;
   }
@@ -1825,4 +1866,27 @@ export class LyricSource implements LayerSource {
   size() { return { w: this.w, h: this.h }; }
   ready() { return true; }
   dispose() { this.scene = this.text = null; }
+}
+
+/**
+ * Pay the one-time cost of the text looks (font rasterisation, look modules, scratch canvases —
+ * ~60 ms for the first scripture and ~30 ms for the first lyric look, measured) while Stage is idle,
+ * so the first take of the service dissolves without a hitch. Safe to call more than once.
+ */
+let prewarmed = false;
+export function prewarmStageLooks(w = 1920, h = 1080): void {
+  if (prewarmed || typeof document === 'undefined') return;
+  prewarmed = true;
+  const ric = (globalThis as any).requestIdleCallback as undefined | ((cb: () => void, o?: { timeout: number }) => number);
+  const later = (fn: () => void) => (ric ? ric(fn, { timeout: 3000 }) : setTimeout(fn, 800));
+  const warm = (content: LayerContent) => later(() => {
+    try {
+      const s: any = createSource(content, { w, h });
+      if (!s) return;
+      for (let i = 0; i < 2; i++) { if (s.parts) s.parts(1 + i / 60); else s.frame(1 + i / 60); }
+      s.dispose();
+    } catch { /* warming is best effort */ }
+  });
+  warm({ kind: 'SCRIPTURE', refId: 'warm', reference: 'John 3:16', lines: ['For God so loved the world'] } as LayerContent);
+  warm({ kind: 'LYRICS', lines: [{ time: 0, text: 'Great is Thy faithfulness' }], styleId: 'sanctuary', clock: { anchorMs: Date.now(), anchorPos: 0, rate: 1, playing: true } } as LayerContent);
 }

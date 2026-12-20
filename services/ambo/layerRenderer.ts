@@ -16,8 +16,9 @@ import { canUpdateInPlace, createSource, type LayerSource } from './layerSources
 import { isMediaTemplate } from './telaTemplateSource';
 import { computePlacement, defaultFitMode, drawBackdrop, normalizeFit, BACKDROP_SLOTS, type FitSpec, type BackdropScratch } from './outputFit';
 import { getProgramEpochMs } from './programBus';
-import { heavyFrameDivisor, reportFrame, type RenderRole } from './renderBudget';
+import { beginVsync, heavyFrameDivisor, type RenderRole } from './renderBudget';
 import type { LayerContent } from './showModel';
+import { runAtFrame } from './frameClock';
 
 export interface RenderFrame { w: number; h: number; }
 
@@ -93,6 +94,9 @@ export class LayerRenderer {
   /** Monotonic anchor mapping rAF frameTs onto getProgramEpochMs() without Date.now() jitter. */
   private epochPerfOrigin = 0;
   private epochWallMs = 0;
+  /** rAF timestamp of the frame being drawn: transitions time from it, so a dissolve advances in
+   *  exact vsync steps instead of wobbling with when the callback happened to run. */
+  private frameTs = 0;
 
   constructor(private canvas: HTMLCanvasElement, private frame: RenderFrame = { w: 1920, h: 1080 }) {
     canvas.width = frame.w;
@@ -135,7 +139,7 @@ export class LayerRenderer {
     sctx.clearRect(0, 0, w, h);
     try { sctx.drawImage(this.canvas, 0, 0, w, h); } catch { return; }
     // start = 0: the dissolve begins once the incoming sources have a picture (see drawFrame).
-    this.outgoing = { canvas: snap, start: 0, ms: t!.durationSec * 1000, kind: t!.kind, armedAt: performance.now(), waitFor: [] };
+    this.outgoing = { canvas: snap, start: 0, ms: t!.durationSec * 1000, kind: t!.kind, armedAt: this.running && this.frameTs ? this.frameTs : performance.now(), waitFor: [] };
   }
 
   /**
@@ -242,8 +246,8 @@ export class LayerRenderer {
       // Hardware-VSync-locked monotonic time from rAF frameTs: eliminates Windows Date.now()
       // integer-ms wall-clock jitter so visualizers & transitions advance smoothly every vsync.
       const timeSec = Math.max(0, (frameTs - this.epochPerfOrigin) / 1000);
-      reportFrame(frameTs);
-      this.drawFrame(timeSec);
+      // On a 120–240 Hz studio display, composite on an even stride of vsyncs (see compositeStride).
+      if (beginVsync(frameTs)) { this.frameTs = frameTs; runAtFrame(frameTs, () => this.drawFrame(timeSec)); }
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
@@ -329,14 +333,15 @@ export class LayerRenderer {
     }
     ctx.restore();
 
+    const clock = this.running && this.frameTs ? this.frameTs : performance.now();
     if (this.outgoing && !this.outgoing.start) {
-      const now = performance.now();
+      const now = clock;
       const waiting = this.outgoing.waitFor.some(src => { try { return !src.ready(); } catch { return false; } });
       // Never hold Program hostage: after 4 s the dissolve runs regardless.
       if (!waiting || now - this.outgoing.armedAt > OUTGOING_HOLD_MAX_MS) { this.outgoing.start = now; this.outgoing.waitFor = []; }
     }
     if (this.outgoing) {
-      const p = this.outgoing.start ? (performance.now() - this.outgoing.start) / this.outgoing.ms : 0;
+      const p = this.outgoing.start ? (clock - this.outgoing.start) / this.outgoing.ms : 0;
       if (p >= 1) this.outgoing = null;
       else {
         const eased = p * p * (3 - 2 * p); // smoothstep: no hard edge at either end

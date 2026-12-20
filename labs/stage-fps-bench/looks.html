@@ -1,0 +1,30 @@
+<!doctype html><html><body style="background:#000;color:#ccc;font:12px monospace"><div id="out">running…</div>
+<script type="module">
+// Scripture looks A/B in one run: Full vs Performance render budget, interleaved per look, so GPU
+// clocks / thermals hit both sides equally. Median ms per frame with a GPU flush (1px readback).
+import { createSource } from '/services/ambo/layerSources.ts';
+import { setRenderQualityMode } from '/services/ambo/renderBudget.ts';
+import { SCRIPTURE_LAYOUTS } from '/services/ambo/scriptureLayouts.ts';
+const W=1920,H=1080;
+const sync=document.createElement('canvas'); sync.width=sync.height=1; const sx=sync.getContext('2d',{willReadFrequently:true});
+const raf=()=>new Promise(r=>requestAnimationFrame(r));
+const verse=['For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.'];
+async function bench(id, n=30){
+  const s=createSource({kind:'SCRIPTURE',refId:'jhn.3.16',reference:'John 3:16',layoutId:id,lines:verse},{w:W,h:H}); const enter=[], hold=[];
+  for(let i=0;i<n;i++){ await raf(); const a=performance.now(); const p=s.parts?.(); if(p) for(const q of p) sx.drawImage(q.img,0,0,1,1); sx.getImageData(0,0,1,1); (i<14?enter:hold).push(performance.now()-a); }
+  s.dispose(); const med=a=>{const b=[...a].slice(1).sort((x,y)=>x-y); return +(b[b.length>>1]||0).toFixed(1)}; return {enter:med(enter), hold:med(hold)};
+}
+const rows=[];
+for(const L of SCRIPTURE_LAYOUTS){
+  setRenderQualityMode('full'); const f=await bench(L.id);
+  setRenderQualityMode('performance'); const p=await bench(L.id);
+  rows.push({id:L.id, fullEnter:f.enter, fullHold:f.hold, perfEnter:p.enter, perfHold:p.hold});
+  document.getElementById('out').textContent=rows.length+' '+L.id;
+}
+setRenderQualityMode('auto');
+const sum=k=>+rows.reduce((s,r)=>s+r[k],0).toFixed(0);
+const over=(k,ms)=>rows.filter(r=>r[k]>ms).length;
+rows.sort((a,b)=>b.fullHold-a.fullHold);
+window.__bench={n:rows.length, totals:{fullEnter:sum('fullEnter'),fullHold:sum('fullHold'),perfEnter:sum('perfEnter'),perfHold:sum('perfHold')}, over16:{full:over('fullHold',16), perf:over('perfHold',16)}, over8:{full:over('fullHold',8), perf:over('perfHold',8)}, worst:rows.slice(0,12)};
+document.getElementById('out').textContent=JSON.stringify(window.__bench);
+</script></body></html>
