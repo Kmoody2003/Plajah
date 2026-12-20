@@ -410,7 +410,7 @@ describe('FTP resume and lost final replies', () => {
     const srv = new MemFs({}, ['/up']);
     const dst = ftpAdapter(srv, pc);
     dst.fromLocalFile = async (_lp, parent, name) => { srv.nodes.set(join(parent, name), { data: 'ABC' }); throw new Error('Connection reset'); };
-    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 5, 5, 5] });
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 5], arrivalStalledMs: 20 });
     assert.equal(r.failed.length, 1);
     assert.equal(r.failed[0].error, 'Connection reset');
   });
@@ -445,5 +445,72 @@ describe('FTP resume and lost final replies', () => {
     };
     const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 10, 10, 10] });
     assert.equal(r.failed.length, 0);
+  });
+
+  test('a retry never erases a finished upload the server lists with no size (0)', async () => {
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({ '/up/big.mov': 'BIGFILEBYTES' });
+    const calls: string[] = [];
+    const dst = ftpAdapter(srv, pc, calls);
+    const realList = dst.list.bind(dst);
+    dst.list = async (dir) => (await realList(dir)).map(x => ({ ...x, size: 0 })); // listing can't read sizes
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'resume' });
+    assert.equal(r.failed.length, 0);
+    assert.ok(!calls.some(c => c.startsWith('rm')), 'the file already there was not deleted');
+    assert.equal(srv.read('/up/big.mov'), 'BIGFILEBYTES', 'the finished file is untouched');
+  });
+
+  test('a retry never erases a server file that is bigger than the one being sent', async () => {
+    const pc = new MemFs({ '/C/a.bin': 'ABC' });
+    const srv = new MemFs({ '/up/a.bin': 'ABCDEFGH' });
+    const calls: string[] = [];
+    const r = await runTransfer(pcAdapter(pc), ftpAdapter(srv, pc, calls), [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'resume' });
+    assert.equal(r.failed.length, 0);
+    assert.ok(!calls.some(c => c.startsWith('rm')));
+    assert.equal(srv.read('/up/a.bin'), 'ABCDEFGH');
+  });
+
+  test('a listing that briefly shows a short size is waited out, not given up on after two looks', async () => {
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({}, ['/up']);
+    const dst = ftpAdapter(srv, pc);
+    let sends = 0;
+    dst.fromLocalFile = async (_lp, parent, name) => {
+      sends++;
+      const p = join(parent, name);
+      srv.nodes.set(p, { data: 'BIG' }); // server still flushing: two looks show the same short size
+      setTimeout(() => srv.nodes.set(p, { data: 'BIGFILEBYTES' }), 15);
+      throw new Error('Connection closed');
+    };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 10], arrivalStalledMs: 1000 });
+    assert.equal(r.failed.length, 0);
+    assert.equal(sends, 1);
+  });
+
+  test('a server that takes far longer than expected to confirm is still not treated as failed', async () => {
+    // The file keeps growing slowly long after the old fixed ~1 minute window (scaled down here).
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({}, ['/up']);
+    const dst = ftpAdapter(srv, pc);
+    let sends = 0;
+    dst.fromLocalFile = async (_lp, parent, name) => {
+      sends++;
+      const p = join(parent, name);
+      const full = 'BIGFILEBYTES';
+      for (let n = 1; n <= full.length; n++) setTimeout(() => srv.nodes.set(p, { data: full.slice(0, n) }), n * 12);
+      throw new Error('The operation has timed out');
+    };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 8], arrivalStalledMs: 40, arrivalNeverShowedMs: 40 });
+    assert.equal(r.failed.length, 0, 'kept waiting while the file grew');
+    assert.equal(sends, 1);
+  });
+
+  test('a file that never shows up is reported as failed once it has had its chance', async () => {
+    const pc = new MemFs({ '/C/a.bin': 'ABCDEFGH' });
+    const srv = new MemFs({}, ['/up']);
+    const dst = ftpAdapter(srv, pc);
+    dst.fromLocalFile = async () => { throw new Error('Connection reset'); };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 5], arrivalNeverShowedMs: 30 });
+    assert.equal(r.failed.length, 1);
   });
 });

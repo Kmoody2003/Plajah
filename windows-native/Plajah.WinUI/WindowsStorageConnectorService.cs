@@ -592,7 +592,47 @@ internal sealed class WindowsStorageConnectorService
         return dataClient;
     }
 
+    /// <summary>SIZE result from an account-code (ACCT) session; -1 = unknown / not there.</summary>
+    private sealed record FtpSizeResult(long Size);
+
+    /// <summary>An ACCT-session upload whose final "226" never came (or the link broke at the end).</summary>
+    private sealed class FtpUploadUnconfirmedException(bool useSsl, long total, long resumedFrom, Exception inner)
+        : IOException(inner.Message, inner)
+    {
+        public bool UseSsl { get; } = useSsl;
+        public long Total { get; } = total;
+        public long ResumedFrom { get; } = resumedFrom;
+    }
+
     private static object ExecuteFtpWithAccount(
+        bool useSsl, bool allowTlsUpgrade, string host, int port, string user, string account, string? secret, string remotePath, string op, string? newName, string? localPath)
+    {
+        try
+        {
+            return ExecuteFtpWithAccountCore(useSsl, allowTlsUpgrade, host, port, user, account, secret, remotePath, op, newName, localPath);
+        }
+        catch (FtpUploadUnconfirmedException u)
+        {
+            // The upload session is closed now, so a fresh login (servers often allow only one) can look:
+            // if every byte is there, it's done — don't let the page send it again.
+            long SizeNow()
+            {
+                try
+                {
+                    return RunFtpAccountSession(u.UseSsl, host, port, user, account, secret, remotePath, "size", null, null) is FtpSizeResult r ? r.Size : -1;
+                }
+                catch
+                {
+                    return -1;
+                }
+            }
+            if (PollArrivedWhole(SizeNow, u.Total))
+                return new { success = true, verifiedBySize = true, resumedFrom = u.ResumedFrom };
+            throw;
+        }
+    }
+
+    private static object ExecuteFtpWithAccountCore(
         bool useSsl, bool allowTlsUpgrade, string host, int port, string user, string account, string? secret, string remotePath, string op, string? newName, string? localPath)
     {
         try
@@ -747,18 +787,44 @@ internal sealed class WindowsStorageConnectorService
                     dataSsl.AuthenticateAsClient(host);
                     dataStream = dataSsl;
                 }
-                using (dataStream)
-                using (var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                (int Code, string Message) done;
+                try
                 {
-                    if (resume)
+                    using (dataStream)
+                    using (var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                     {
-                        fs.Seek(offset, SeekOrigin.Begin);
-                        CurrentProgress.Value?.Add(offset);
+                        if (resume)
+                        {
+                            fs.Seek(offset, SeekOrigin.Begin);
+                            CurrentProgress.Value?.Add(offset);
+                        }
+                        FastTransferService.Copy(fs, dataStream, CurrentProgress.Value);
                     }
-                    FastTransferService.Copy(fs, dataStream, CurrentProgress.Value);
+                    // Some servers take minutes to confirm a big upload (flushing, scanning, moving it into place).
+                    // Waiting is not failing: give the final reply plenty of time before checking the file itself.
+                    control.ReceiveTimeout = FtpFinalReplyWaitMs;
+                    done = ReadFtpReply(reader);
                 }
-                ReadFtpReply(reader);
+                catch (Exception ex)
+                {
+                    // The link broke, often right at the end after every byte landed. The caller checks the
+                    // server (on a fresh login, once this one is closed) before calling it a failure.
+                    throw new FtpUploadUnconfirmedException(useSsl, total, resume ? offset : 0, ex);
+                }
+                // 226/250 = stored. Anything else (lost reply = 0, 426 aborted, 451 local error) is unconfirmed.
+                if (done.Code is not (226 or 250))
+                    throw new FtpUploadUnconfirmedException(useSsl, total, resume ? offset : 0,
+                        new IOException(done.Code == 0 ? "Connection closed before the server confirmed the upload" : done.Message));
                 return new { success = true, resumedFrom = resume ? offset : 0 };
+            }
+
+            if (op == "size")
+            {
+                SendFtpCmd(writer, reader, "TYPE I");
+                var sz = SendFtpCmd(writer, reader, $"SIZE {clean}");
+                // Reply text keeps its code: "213 1048576".
+                var digits = sz.Message.Length > 4 ? sz.Message[4..].Trim() : string.Empty;
+                return new FtpSizeResult(sz.Code == 213 && long.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : -1);
             }
 
             if (op == "mkdir")
@@ -856,6 +922,7 @@ internal sealed class WindowsStorageConnectorService
                 try
                 {
                     req.Method = WebRequestMethods.Ftp.AppendFile;
+                    req.Timeout = FtpFinalReplyWaitMs; // also how long the final "226" may take
                     req.ContentLength = total - offset;
                     reqStream = req.GetRequestStream();
                     fs.Seek(offset, SeekOrigin.Begin);
@@ -866,6 +933,7 @@ internal sealed class WindowsStorageConnectorService
                     // Server won't append: send the whole file over the top instead.
                     resume = false;
                     req = NewFtpRequest(uri, useSsl, usePassive, user, secret, WebRequestMethods.Ftp.UploadFile);
+                    req.Timeout = FtpFinalReplyWaitMs;
                     req.ContentLength = total;
                     reqStream = req.GetRequestStream();
                 }
@@ -873,6 +941,7 @@ internal sealed class WindowsStorageConnectorService
             else
             {
                 req.Method = WebRequestMethods.Ftp.UploadFile;
+                req.Timeout = FtpFinalReplyWaitMs;
                 req.ContentLength = total;
                 reqStream = req.GetRequestStream();
             }
@@ -883,6 +952,10 @@ internal sealed class WindowsStorageConnectorService
             catch
             {
                 try { reqStream.Dispose(); } catch { /* already broken */ }
+                // The data link often breaks right at the end, after every byte reached the server.
+                // Look before reporting a failure — a "failed" upload gets sent again.
+                if (FtpArrivedWhole(uri, useSsl, usePassive, user, secret, total))
+                    return new { success = true, verifiedBySize = true, resumedFrom = resume ? offset : 0 };
                 throw;
             }
             // Closing the data stream waits for the server's final reply, so it sits inside the check below.
@@ -1164,25 +1237,48 @@ internal sealed class WindowsStorageConnectorService
         }
     }
 
+    /// <summary>How long the server may take to send "226 Transfer complete" after the last byte.</summary>
+    private const int FtpFinalReplyWaitMs = 15 * 60_000;
+
     /// <summary>
-    /// After a lost final reply: does the server hold all <paramref name="total"/> bytes? Many servers store an
-    /// upload under a hidden temp name and rename it once done, or are still flushing, so the file may be
-    /// missing or short for a little while. Look again for about a minute; give up early only when the file
-    /// is there, shorter, and has stopped growing (a real cut-off).
+    /// After a lost or late final reply: does the server hold all <paramref name="total"/> bytes? Servers can
+    /// take a long time to confirm (flushing to disk, virus scans, renaming from a hidden temp name), and a slow
+    /// confirmation is not a failure. Keep looking for as long as the file is still growing. Call it failed only
+    /// when it is clearly cut short: there and unchanged for a full minute, or not showing up at all for ten.
     /// </summary>
     private static bool FtpArrivedWhole(string uri, bool useSsl, bool usePassive, string user, string? secret, long total)
+        => PollArrivedWhole(() => FtpRemoteSize(uri, useSsl, usePassive, user, secret), total);
+
+    /// <summary>Poll a server-side size (-1 = unknown / not there) until it reaches <paramref name="total"/>.</summary>
+    private static bool PollArrivedWhole(Func<long> sizeNow, long total)
     {
         if (total <= 0) return false;
-        long last = -2;
-        foreach (var wait in new[] { 0, 2000, 3000, 5000, 10_000, 15_000, 25_000 })
+        const long StalledMs = 60_000;          // there, wrong size, unchanged this long = really cut off
+        const long NeverShowedMs = 10 * 60_000; // missing / size unknown this long = it isn't coming
+        var waits = new[] { 0, 2000, 3000, 5000 };
+        var clock = Stopwatch.StartNew();
+        var last = long.MinValue;
+        var lastChange = 0L;
+        var sameLooks = 0;
+        for (var i = 0; ; i++)
         {
+            var wait = i < waits.Length ? waits[i] : 10_000;
             if (wait > 0) Thread.Sleep(wait);
-            var size = FtpRemoteSize(uri, useSsl, usePassive, user, secret);
+            var size = sizeNow();
             if (size == total) return true;
-            if (size >= 0 && size < total && size == last) return false;
-            last = size;
+            if (size != last)
+            {
+                // Growing (or just appearing) = the server is still working on it: keep waiting, however long.
+                last = size;
+                lastChange = clock.ElapsedMilliseconds;
+                sameLooks = 0;
+                continue;
+            }
+            sameLooks++;
+            var still = clock.ElapsedMilliseconds - lastChange;
+            if (size > 0 && sameLooks >= 2 && still >= StalledMs) return false;
+            if (size <= 0 && still >= NeverShowedMs) return false;
         }
-        return false;
     }
 
     private static FtpWebRequest NewFtpRequest(string uri, bool useSsl, bool usePassive, string user, string? secret, string method)

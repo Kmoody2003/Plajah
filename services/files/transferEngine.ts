@@ -99,10 +99,16 @@ export interface TransferOptions {
    * upload (rename from a hidden temp name, flush to disk) seconds after the connection broke.
    */
   arrivalCheckDelaysMs?: number[];
+  /** There at the wrong size and unchanged this long = really cut off (default 1 minute). */
+  arrivalStalledMs?: number;
+  /** Not showing up at all (or size unknown) this long = it isn't coming (default 10 minutes). */
+  arrivalNeverShowedMs?: number;
 }
 
-/** ~1 minute of looking before a broken send is called failed (and, on a dropped link, re-sent). */
-const DEFAULT_ARRIVAL_CHECK_DELAYS_MS = [0, 2000, 3000, 5000, 10_000, 15_000, 25_000];
+/** Quick looks first, then every 10 s (the last wait repeats) for as long as the file is still changing. */
+const DEFAULT_ARRIVAL_CHECK_DELAYS_MS = [0, 2000, 3000, 5000, 10_000];
+const DEFAULT_ARRIVAL_STALLED_MS = 60_000;
+const DEFAULT_ARRIVAL_NEVER_SHOWED_MS = 10 * 60_000;
 
 export interface TransferResult extends TransferProgress {
   cancelled: boolean;
@@ -208,13 +214,21 @@ export async function runTransfer(
     if (isDir && clash.isDirectory) return { name, merge: clash };
     if (opts.conflict === 'skip') return null;
     if (opts.conflict === 'resume') {
-      // Same size = it already made it across. Unknown sizes (0) are re-sent: better twice than half a file.
+      // Same size = it already made it across.
       if (!isDir && !clash.isDirectory && size && (clash.size || 0) === size) return null;
       // A shorter partial: carry on from its last byte when both ends can.
       if (canAppend && !isDir && !clash.isDirectory && size && clash.size && clash.size > 0 && clash.size < size) {
         return { name, resumeFrom: clash.size };
       }
-      return { name, replace: clash };
+      // A clearly shorter partial that can't be appended to: send it again over the top.
+      if (!isDir && !clash.isDirectory && size && clash.size && clash.size > 0 && clash.size < size) {
+        return { name, replace: clash };
+      }
+      // Size unknown (listing says 0), bigger, or file vs folder: a resume must NEVER erase what is
+      // already there — that wiped finished uploads when a listing reported the size wrong. Keep both.
+      const fresh = uniqueName(name, taken);
+      taken.add(fresh.toLowerCase());
+      return { name: fresh };
     }
     if (opts.conflict === 'replace') return { name, replace: clash };
     const fresh = uniqueName(name, taken);
@@ -307,14 +321,21 @@ export async function runTransfer(
    * Did the file arrive after all? Servers often drop the final "transfer complete" reply on big files
    * (an idle control connection gets cut while the data is still flowing) even though every byte landed.
    * The file often shows up (or reaches full size) only a little later: many servers store uploads under a
-   * hidden temp name and rename it once done, or are still flushing to disk. So look again for a while —
-   * checking once, too early, is what made a finished upload get sent again.
+   * hidden temp name and rename it once done, are still flushing to disk, or scan it first — and a slow
+   * confirmation is not a failure. So keep looking for as long as the file is still changing, and call it
+   * failed only when it is clearly cut short (there, wrong size, unchanged for a minute) or never shows up.
    */
   const arrivedWhole = async (dir: string, name: string, size: number): Promise<boolean> => {
     if (!size) return false;
     const delays = opts.arrivalCheckDelaysMs ?? DEFAULT_ARRIVAL_CHECK_DELAYS_MS;
-    let lastSeen: number | undefined;
-    for (const wait of delays) {
+    const stalledMs = opts.arrivalStalledMs ?? DEFAULT_ARRIVAL_STALLED_MS;
+    const neverShowedMs = opts.arrivalNeverShowedMs ?? DEFAULT_ARRIVAL_NEVER_SHOWED_MS;
+    const started = Date.now();
+    let lastSeen: number | undefined | null = null; // null = not looked yet
+    let lastChange = started;
+    let sameLooks = 0;
+    for (let i = 0; ; i++) {
+      const wait = delays[Math.min(i, delays.length - 1)] || 0;
       if (wait > 0) await new Promise(r => setTimeout(r, wait));
       if (cancelled()) return false;
       let seen: number | undefined;
@@ -325,11 +346,19 @@ export async function runTransfer(
         seen = undefined; // the server is busy or the link is still down: keep looking
       }
       if (seen === size) return true;
-      // There, shorter, and not growing since the last look = a real cut-off. Absent or growing = keep waiting.
-      if (seen !== undefined && lastSeen !== undefined && seen === lastSeen && seen < size) return false;
-      lastSeen = seen;
+      if (seen !== lastSeen) {
+        // Growing (or just appearing) = the server is still working on it: keep waiting, however long.
+        lastSeen = seen;
+        lastChange = Date.now();
+        sameLooks = 0;
+        continue;
+      }
+      sameLooks++;
+      const still = Date.now() - lastChange;
+      // A real size that stays wrong = cut off. Missing, or a listing's 0 (size unknown) = wait longer.
+      if (seen !== undefined && seen > 0 && sameLooks >= 2 && still >= stalledMs) return false;
+      if ((seen === undefined || seen === 0) && still >= neverShowedMs) return false;
     }
-    return false;
   };
 
   const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
