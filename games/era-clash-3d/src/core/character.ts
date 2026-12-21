@@ -788,7 +788,13 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   let guardOn: string | null = null;
   const hipsBone = findBone(model, 'Hips'), neckBone = findBone(model, 'Neck');
   const _gq = new THREE.Quaternion(), _gr = new THREE.Quaternion(), _gd = new THREE.Vector3(), _gb = new THREE.Vector3();
-  const _gLook = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.1);   // eyes a little down, on the foe
+  // the head as the chest carries it in the bind pose (chest → head, world-relative): the neck's natural line
+  const chestBone = findBone(model, 'Spine2') ?? findBone(model, 'Spine1');
+  const headOnChest = (() => {
+    if (!chestBone || !headBone) return null;
+    model.updateMatrixWorld(true);
+    return chestBone.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(headBone.getWorldQuaternion(new THREE.Quaternion()));
+  })();
   /** Turn bone `b` in the world by the part `k` of the turn that would bring `ref`'s world rotation onto `target`. */
   const turnToward = (b: THREE.Object3D, ref: THREE.Object3D, target: THREE.Quaternion, k: number) => {
     ref.getWorldQuaternion(_gq); _gr.copy(target).multiply(_gq.invert());                 // the world turn still needed
@@ -836,11 +842,13 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       }
       held = Math.max(held, up);
     }
-    // the head on the foe: the idle's neck turn countered a chest twist the guard takes away, so over a guard the
-    // neck and head turn back square to the body's heading (the neck half, the head the rest)
-    if (held > 0.001 && neckBone && headBone) {
+    // the head on the neck's own line: the idle's neck turn countered a chest twist the guard takes away, so over a
+    // guard the neck and head go back to sitting on the chest as in the bind pose (the neck half,
+    // the head the rest). Held to the chest, not the world: a world-level head kinked the neck 48° on the walk and
+    // pushed it 9 cm sideways in jōdan.
+    if (held > 0.001 && neckBone && headBone && chestBone && headOnChest) {
       model.updateMatrixWorld(true);
-      const target = model.getWorldQuaternion(new THREE.Quaternion()).multiply(_gLook);
+      const target = chestBone.getWorldQuaternion(new THREE.Quaternion()).multiply(headOnChest);
       turnToward(neckBone, headBone, target, held * 0.5);
       turnToward(headBone, headBone, target, held);
     }
