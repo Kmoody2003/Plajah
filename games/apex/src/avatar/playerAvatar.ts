@@ -184,6 +184,15 @@ function seat(driverGroup: THREE.Object3D): Seated | null {
     av.root.scale.x = 1 / sx;
     av.setFace({ mouthPressLeft: 0.25, mouthPressRight: 0.25, browDownLeft: 0.15, browDownRight: 0.15 });  // race face
     driverGroup.add(av.root);
+    // three's renderer depth-sorts by the geometry's bounding sphere and computes it on first draw by walking every morph target: 1.2 s for the
+    // body alone in the countdown, 1.43 s with suit, gloves and lashes (2026-12-21). The driver is always in view in the player's car and sorting
+    // only needs a centre, so morphing meshes get a fixed person-sized sphere (local space, feet at the origin) and no culling.
+    av.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.frustumCulled = false;
+      if (m.geometry.boundingSphere === null && m.geometry.morphAttributes.position) m.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.1);
+    });
     seated.set(driverGroup, { av, sx });
     ud.avatar = 'seated';
     pose(driverGroup, seated.get(driverGroup)!, null, false);

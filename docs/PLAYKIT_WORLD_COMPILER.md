@@ -129,3 +129,10 @@ Next, by size:
   - A/B on a loaded machine: countdown long tasks 54.9 → 43.9 s, race 10.7 → 9.5 s.
 
 **ImageBitmap textures are now on by default** (`?bitmaps=0` turns them off). Render-checked on tier high&pace=1, high and low (WebGPU) plus WebGL2, which doesn't install it: correct orientation and colour, 0 fallbacks.
+
+## Bounding spheres in the countdown (December 21)
+
+Of the ~1.8 s spent computing bounding spheres in the countdown, 1.43 s was the seated driver avatar.
+- three's renderer depth-sorts by `geometry.boundingSphere` and computes it on first draw, walking every morph target. The body alone took 1.2 s.
+- `seat()` in `avatar/playerAvatar.ts` now gives morphing driver geometry a fixed person-sized sphere and turns off culling. The driver is always in view in the player's car.
+- Countdown bounds time went from 1.86 s to 0.69 s. The rest is ordinary geometry at 10–30 ms each, plus cityBatch's already-sliced flushes.
