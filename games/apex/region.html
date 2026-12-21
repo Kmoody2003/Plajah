@@ -133,9 +133,9 @@
 
       boot.timer = setTimeout(function () {
         if (!boot.started) {
-          showRecovery(boot.moduleLoaded ? 'GRAPHICS INIT TAKING LONG — TRY WEBGL2 MODE' : 'LOADING STALLED AT 6% — TAP RELOAD FRESH');
+          showRecovery(boot.moduleLoaded ? 'GRAPHICS INIT TAKING LONG — TRY WEBGL2 MODE' : 'LOADING TAKING LONGER THAN USUAL — TAP RELOAD FRESH');
         }
-      }, 14000);
+      }, 22000);
     })();
   </script>
   <link rel="stylesheet" href="/src/racingHud.css" />
@@ -164,28 +164,82 @@
     }
     #topActionBar > * { pointer-events:auto; flex:none; }
     #topActionBar button.is-fullscreen { border-color:rgba(0,218,243,.78) !important; background:rgba(0,218,243,.20) !important; color:#fff !important; }
+    #topActionBar #mobileGarageBtn,
+    #topActionBar #mobileDriverBtn { display:none !important; }
     body.apex-driving.apex-touch #topActionBar { display:none !important; }
+    body.apex-driving #preAlphaTag { display:none !important; }
 
-    /* Responsive Mobile Portrait & Landscape Layout (navigable menus, zero overlap, touch-first) */
-    @media (max-width: 900px) {
+    /* Shared compact mobile touch overrides (portrait + landscape phones) */
+    @media (max-width: 960px), (max-height: 540px) {
+      #preAlphaTag { display: none !important; }
+      .apex-radio-break {
+        top: max(54px, calc(env(safe-area-inset-top) + 48px)) !important;
+        bottom: auto !important;
+        left: 50% !important;
+        right: auto !important;
+        transform: translateX(-50%) !important;
+        max-width: min(350px, calc(100vw - 24px)) !important;
+        padding: 7px 12px !important;
+        font-size: 11.5px !important;
+        border-radius: 14px !important;
+      }
+      #pursuitHud {
+        top: max(56px, calc(env(safe-area-inset-top) + 50px)) !important;
+        min-width: 0 !important;
+        width: min(360px, calc(100vw - 20px)) !important;
+        padding: 7px 12px !important;
+        font-size: 11px !important;
+      }
+      #policeControls {
+        top: max(112px, calc(env(safe-area-inset-top) + 104px)) !important;
+        gap: 5px !important;
+        padding: 4px 7px !important;
+        max-width: calc(100vw - 16px) !important;
+      }
+      #policeControls button {
+        height: 32px !important;
+        min-height: 32px !important;
+        padding: 0 10px !important;
+        font-size: 9.5px !important;
+        letter-spacing: .08em !important;
+        white-space: nowrap !important;
+      }
+      .ma-picker {
+        left: max(10px, env(safe-area-inset-left)) !important;
+        right: max(10px, env(safe-area-inset-right)) !important;
+        bottom: max(10px, env(safe-area-inset-bottom)) !important;
+        width: auto !important;
+        max-height: 76dvh !important;
+        z-index: 75 !important;
+      }
+    }
+
+    /* Mobile Portrait (vertical phones): NO avatar, full vertical card list, clean touch bar */
+    @media (max-width: 900px) and (orientation: portrait) {
       #topActionBar {
-        top: max(8px, env(safe-area-inset-top)) !important;
+        top: max(26px, calc(env(safe-area-inset-top) + 24px)) !important;
         right: max(10px, env(safe-area-inset-right)) !important;
         left: max(10px, env(safe-area-inset-left)) !important;
         max-width: none !important;
         gap: 6px !important;
         flex-wrap: nowrap !important;
         justify-content: flex-end !important;
+        overflow-x: auto !important;
+        scrollbar-width: none !important;
       }
       #topActionBar button { height: 36px !important; min-height: 36px !important; padding: 0 11px !important; font-size: 10px !important; letter-spacing: .1em !important; white-space: nowrap !important; }
       #topActionBar #gearBtn, #topActionBar #fsBtn { width: 36px !important; min-width: 36px !important; padding: 0 !important; }
       #topActionBar #heroShowcaseBtn,
-      #topActionBar #photoBtn { display: none !important; }
+      #topActionBar #photoBtn,
+      #topActionBar #transitBtn { display: none !important; }
+      #topActionBar #mobileGarageBtn,
+      #topActionBar #mobileDriverBtn { display: inline-flex !important; }
+      #menuAvatar { display: none !important; }
       #menuLeft {
         left: max(10px, env(safe-area-inset-left)) !important;
         right: max(10px, env(safe-area-inset-right)) !important;
-        top: max(52px, calc(env(safe-area-inset-top) + 46px)) !important;
-        bottom: max(96px, calc(env(safe-area-inset-bottom) + 88px)) !important;
+        top: max(68px, calc(env(safe-area-inset-top) + 64px)) !important;
+        bottom: max(12px, env(safe-area-inset-bottom)) !important;
         width: auto !important;
         overflow: hidden !important;
       }
@@ -199,7 +253,69 @@
         overflow-y: auto !important;
         -webkit-overflow-scrolling: touch !important;
         touch-action: pan-y !important;
-        padding-bottom: 12px !important;
+        padding-bottom: 68px !important;
+      }
+      #mapCardsWrap #mapCards {
+        flex: none !important;
+        overflow: visible !important;
+        -webkit-mask-image: none !important;
+        mask-image: none !important;
+        padding: 4px 0 8px 0 !important;
+        margin-left: 0 !important;
+      }
+      #brief {
+        left: max(10px, env(safe-area-inset-left)) !important;
+        right: max(10px, env(safe-area-inset-right)) !important;
+        bottom: max(10px, env(safe-area-inset-bottom)) !important;
+        width: auto !important;
+        max-height: calc(100dvh - 82px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+        overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important;
+        padding: 16px 18px !important; border-radius: 22px !important; z-index: 40 !important;
+      }
+      #brief #briefGo, #brief #briefBack { flex: 1 1 auto !important; min-height: 46px !important; padding: 0 16px !important; }
+      #transitPanel {
+        left: max(10px, env(safe-area-inset-left)) !important;
+        right: max(10px, env(safe-area-inset-right)) !important;
+        top: max(68px, calc(env(safe-area-inset-top) + 64px)) !important;
+        width: auto !important;
+        max-height: calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+      }
+      #raceCount { font-size: 84px !important; }
+      #msg { max-width: calc(100vw - 24px) !important; min-width: 0 !important; bottom: 230px !important; }
+    }
+
+    /* Mobile Landscape (horizontal phones): SHOW the avatar stage cleanly on the right beside the menu! */
+    @media (max-height: 540px) and (orientation: landscape), (max-width: 960px) and (orientation: landscape) and (pointer: coarse) {
+      #topActionBar {
+        top: max(8px, env(safe-area-inset-top)) !important;
+        right: max(10px, env(safe-area-inset-right)) !important;
+        left: auto !important;
+        gap: 5px !important;
+      }
+      #topActionBar button { height: 34px !important; min-height: 34px !important; padding: 0 10px !important; font-size: 9.5px !important; letter-spacing: .09em !important; }
+      #topActionBar #gearBtn, #topActionBar #fsBtn { width: 34px !important; min-width: 34px !important; padding: 0 !important; }
+      #topActionBar #heroShowcaseBtn,
+      #topActionBar #photoBtn,
+      #topActionBar #mobileGarageBtn,
+      #topActionBar #mobileDriverBtn { display: none !important; }
+      #menuLeft {
+        left: max(10px, env(safe-area-inset-left)) !important;
+        right: auto !important;
+        width: min(350px, 50vw) !important;
+        top: max(8px, env(safe-area-inset-top)) !important;
+        bottom: max(8px, env(safe-area-inset-bottom)) !important;
+        overflow: hidden !important;
+      }
+      #menuTitle { width: 100% !important; display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 6px !important; }
+      #menuTitle img { width: min(148px, 24vw) !important; }
+      #menuTitle > div { margin-top: 0 !important; }
+      #menuTitle > div span:last-child { display: none !important; }
+      #mapCardsWrap {
+        width: 100% !important;
+        margin-top: 6px !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+        touch-action: pan-y !important;
       }
       #mapCardsWrap #mapCards {
         flex: none !important;
@@ -210,74 +326,52 @@
         margin-left: 0 !important;
       }
       #menuAvatar {
-        left: max(10px, env(safe-area-inset-left)) !important;
-        right: max(10px, env(safe-area-inset-right)) !important;
-        bottom: max(8px, env(safe-area-inset-bottom)) !important;
-        width: auto !important;
-        z-index: 26 !important;
-      }
-      #menuAvatar .ma-stage { display: none !important; }
-      #menuAvatar .ma-panel { padding: 8px 12px !important; border-radius: 18px !important; }
-      #menuAvatar .ma-panel label { display: none !important; }
-      #menuAvatar .ma-panel button { height: 34px !important; min-height: 34px !important; font-size: 10px !important; }
-      #menuAvatar .ma-picker {
-        position: fixed !important; left: max(10px, env(safe-area-inset-left)) !important; right: max(10px, env(safe-area-inset-right)) !important;
-        bottom: max(10px, env(safe-area-inset-bottom)) !important; width: auto !important; max-height: 76dvh !important; z-index: 60 !important;
-      }
-      #brief {
-        left: max(10px, env(safe-area-inset-left)) !important;
-        right: max(10px, env(safe-area-inset-right)) !important;
-        bottom: max(10px, env(safe-area-inset-bottom)) !important;
-        width: auto !important;
-        max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
-        overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important;
-        padding: 16px 18px !important; border-radius: 22px !important; z-index: 40 !important;
-      }
-      #brief #briefGo, #brief #briefBack { flex: 1 1 auto !important; min-height: 46px !important; padding: 0 16px !important; }
-      #transitPanel {
-        left: max(10px, env(safe-area-inset-left)) !important;
-        right: max(10px, env(safe-area-inset-right)) !important;
-        top: max(52px, calc(env(safe-area-inset-top) + 46px)) !important;
-        width: auto !important;
-        max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
-      }
-      #raceCount { font-size: 84px !important; }
-      #msg { max-width: calc(100vw - 24px) !important; min-width: 0 !important; bottom: 230px !important; }
-    }
-    @media (max-height: 520px) and (orientation: landscape) {
-      #topActionBar {
-        top: max(6px, env(safe-area-inset-top)) !important;
-        right: max(10px, env(safe-area-inset-right)) !important;
+        display: flex !important;
         left: auto !important;
-      }
-      #menuLeft {
-        left: max(10px, env(safe-area-inset-left)) !important;
-        right: auto !important;
-        width: min(350px, 50vw) !important;
-        top: max(8px, env(safe-area-inset-top)) !important;
+        right: max(12px, env(safe-area-inset-right)) !important;
         bottom: max(8px, env(safe-area-inset-bottom)) !important;
+        width: min(264px, 40vw) !important;
+        z-index: 22 !important;
       }
-      #menuTitle img { width: min(150px, 28vw) !important; }
-      #menuAvatar {
-        left: auto !important;
-        right: max(10px, env(safe-area-inset-right)) !important;
-        bottom: max(8px, env(safe-area-inset-bottom)) !important;
-        width: min(280px, 42vw) !important;
+      #menuAvatar .ma-stage {
+        display: block !important;
+        width: min(150px, 34dvh) !important;
+        height: min(200px, 46dvh) !important;
+        margin-bottom: -18px !important;
       }
-      #menuAvatar .ma-stage { display: none !important; }
+      #menuAvatar .ma-panel {
+        padding: 8px 12px !important;
+        border-radius: 16px !important;
+      }
       #menuAvatar .ma-panel label { display: none !important; }
+      #menuAvatar .ma-panel button { height: 34px !important; min-height: 34px !important; font-size: 10px !important; letter-spacing: .12em !important; }
       #brief {
         left: max(10px, env(safe-area-inset-left)) !important;
         right: auto !important;
-        width: min(420px, 64vw) !important;
+        width: min(420px, 60vw) !important;
         bottom: max(8px, env(safe-area-inset-bottom)) !important;
         max-height: calc(100dvh - 54px) !important;
+        overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-y !important;
+        padding: 14px 16px !important; border-radius: 20px !important; z-index: 40 !important;
       }
+      #brief #briefGo, #brief #briefBack { min-height: 44px !important; }
       #msg { bottom: 168px !important; }
+    }
+    @media (max-height: 410px) and (orientation: landscape) {
+      #menuAvatar .ma-stage {
+        width: min(124px, 31dvh) !important;
+        height: min(164px, 42dvh) !important;
+        margin-bottom: -14px !important;
+      }
+      #menuAvatar .ma-panel { padding: 6px 10px !important; }
+    }
+    @media (hover: none) {
+      button:hover { background: rgba(255,255,255,.06); border-color: var(--border); }
     }
     html.plajah-input-touch .ma-hint-desktop,
     html.plajah-input-touch .plajah-kbm-only,
-    html.plajah-touch .ma-hint-desktop { display:none !important; }
+    html.plajah-touch .ma-hint-desktop,
+    body.apex-touch .plajah-kbm-only { display:none !important; }
     #panel .sh-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
     #panel .sh-title { font:800 14px var(--font-display); letter-spacing:.28em; text-transform:uppercase; color:var(--pj-orange); }
     #panel .sh-x { width:32px; height:32px; padding:0; font-size:20px; line-height:1; border-radius:50%; }

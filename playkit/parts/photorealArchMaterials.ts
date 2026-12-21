@@ -27,6 +27,7 @@ import {
   fract,
   materialReference,
   max,
+  min,
   mix,
   normalWorld,
   normalize,
@@ -34,12 +35,13 @@ import {
   pow,
   sin,
   smoothstep,
+  step,
   texture,
   uniform,
   vec2,
   vec3,
 } from 'three/tsl';
-import type { PartMaterial } from './types';
+import type { PartMaterial } from './materials';
 
 export type ArchLightRole = 'heritage' | 'patina' | 'modern_metal' | 'glass' | 'stained' | 'roof_organic' | 'beacon';
 
@@ -112,15 +114,16 @@ const ARCH_TEX_MAP: Record<string, PhotorealTexSpec> = {
   b_alu:             { file: 'tex-shared-14-steel-panel',          tileM: [4.4, 4.4],   tint: 0xe0e8f0, roughness: 0.28, metalness: 0.86, normalScale: 0.78, weatherStrength: 0.24, role: 'modern_metal', envIntensity: 1.68 },
 
   // ── 8 Distinct Photographic Curtain-Wall Glazings + Cathedral Antique Stained Glass ──
-  b_glass:           { file: 'tex-shared-07-glass-curtain-blue',     tileM: [12.0, 11.1], tint: 0xaec4d4, glassReflectTint: 0xa2bcd4, roughness: 0.14, metalness: 0.42, normalScale: 0.90, isGlass: true, weatherStrength: 0.10, role: 'glass', envIntensity: 1.80 },
-  b_glass_blue:      { file: 'tex-shared-07-glass-curtain-blue',     tileM: [12.0, 11.1], tint: 0x86c0f0, glassReflectTint: 0x82bcf4, roughness: 0.12, metalness: 0.46, normalScale: 0.90, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.95 },
-  b_glass_cerulean:  { file: 'tex-shared-08-glass-curtain-cerulean', tileM: [11.2, 11.1], tint: 0x5cd0e8, glassReflectTint: 0x6cd6ee, roughness: 0.10, metalness: 0.48, normalScale: 0.85, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 2.05 },
-  b_glass_emerald:   { file: 'tex-shared-08-glass-curtain-cerulean', tileM: [11.4, 11.1], tint: 0x46c89a, glassReflectTint: 0x58d0a4, roughness: 0.10, metalness: 0.44, normalScale: 0.85, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.90 },
-  b_glass_teal:      { file: 'tex-shared-07-glass-curtain-blue',     tileM: [11.0, 11.1], tint: 0x38a2b4, glassReflectTint: 0x46aebc, roughness: 0.10, metalness: 0.46, normalScale: 0.88, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.95 },
-  b_glass_warm:      { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [11.8, 11.1], tint: 0xebc086, glassReflectTint: 0xf0c68e, roughness: 0.12, metalness: 0.46, normalScale: 0.90, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.90 },
-  b_glass_silver:    { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [10.4, 11.1], tint: 0xe0e8f0, glassReflectTint: 0xeaf2fa, roughness: 0.09, metalness: 0.56, normalScale: 0.80, isGlass: true, weatherStrength: 0.04, role: 'glass', envIntensity: 2.22 },
-  b_glass_obsidian:  { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [12.4, 11.1], tint: 0x46505e, glassReflectTint: 0x606e82, roughness: 0.09, metalness: 0.50, normalScale: 0.88, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.65 },
-  b_stained_glass:   { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [6.0, 8.0],   tint: 0x221b18, glassReflectTint: 0x887864, roughness: 0.14, metalness: 0.14, normalScale: 0.55, isStainedGlass: true, weatherStrength: 0.10, role: 'stained', envIntensity: 1.45 },
+  // Low normalScale keeps architectural plate glass crisp & flat (no orange-peel ripples); physical envIntensity prevents mirror blowout.
+  b_glass:           { file: 'tex-shared-07-glass-curtain-blue',     tileM: [12.0, 11.1], tint: 0xaec4d4, glassReflectTint: 0xa2bcd4, roughness: 0.14, metalness: 0.28, normalScale: 0.18, isGlass: true, weatherStrength: 0.10, role: 'glass', envIntensity: 1.05 },
+  b_glass_blue:      { file: 'tex-shared-07-glass-curtain-blue',     tileM: [12.0, 11.1], tint: 0x86c0f0, glassReflectTint: 0x82bcf4, roughness: 0.12, metalness: 0.30, normalScale: 0.18, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.12 },
+  b_glass_cerulean:  { file: 'tex-shared-08-glass-curtain-cerulean', tileM: [11.2, 11.1], tint: 0x5cd0e8, glassReflectTint: 0x6cd6ee, roughness: 0.12, metalness: 0.30, normalScale: 0.16, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.16 },
+  b_glass_emerald:   { file: 'tex-shared-08-glass-curtain-cerulean', tileM: [11.4, 11.1], tint: 0x46c89a, glassReflectTint: 0x58d0a4, roughness: 0.12, metalness: 0.28, normalScale: 0.16, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.12 },
+  b_glass_teal:      { file: 'tex-shared-07-glass-curtain-blue',     tileM: [11.0, 11.1], tint: 0x38a2b4, glassReflectTint: 0x46aebc, roughness: 0.12, metalness: 0.30, normalScale: 0.16, isGlass: true, weatherStrength: 0.06, role: 'glass', envIntensity: 1.12 },
+  b_glass_warm:      { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [11.8, 11.1], tint: 0xebc086, glassReflectTint: 0xf0c68e, roughness: 0.14, metalness: 0.30, normalScale: 0.18, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.10 },
+  b_glass_silver:    { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [10.4, 11.1], tint: 0xe0e8f0, glassReflectTint: 0xeaf2fa, roughness: 0.10, metalness: 0.38, normalScale: 0.14, isGlass: true, weatherStrength: 0.04, role: 'glass', envIntensity: 1.26 },
+  b_glass_obsidian:  { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [12.4, 11.1], tint: 0x6e8094, glassReflectTint: 0x8ea2ba, roughness: 0.11, metalness: 0.34, normalScale: 0.16, isGlass: true, weatherStrength: 0.08, role: 'glass', envIntensity: 1.35 },
+  b_stained_glass:   { file: 'tex-shared-09-glass-curtain-bronze',   tileM: [6.0, 8.0],   tint: 0x221b18, glassReflectTint: 0x887864, roughness: 0.14, metalness: 0.14, normalScale: 0.55, isStainedGlass: true, weatherStrength: 0.10, role: 'stained', envIntensity: 1.15 },
 
   // ── Biophilic Sky-Gardens & Illuminated Accents ──
   b_greenery:        { file: 'tex-shared-24-stone-rubble',         tileM: [2.4, 2.4],   tint: 0x367d3d, roughness: 0.88, metalness: 0.00, normalScale: 1.65, weatherStrength: 0.25, role: 'roof_organic', keepTopColor: true, envIntensity: 0.58 },
@@ -148,6 +151,17 @@ const ARCH_TEX_MAP: Record<string, PhotorealTexSpec> = {
   b_steam_pipe:          { file: 'tex-shared-14-steel-panel',      tileM: [2.8, 2.8], tint: 0xb6bcc2, roughness: 0.44, metalness: 0.68, normalScale: 0.90, weatherStrength: 0.82, role: 'roof_organic', keepTopColor: true, envIntensity: 1.36 },
   b_hazard_amber:        { file: 'tex-shared-17-white-stucco',     tileM: [2.0, 2.0], tint: 0xffb347, roughness: 0.28, metalness: 0.08, normalScale: 0.20, weatherStrength: 0.00, role: 'beacon', keepTopColor: true, envIntensity: 1.00, emissive: 0xff8a22, emissiveIntensity: 1.45 },
 };
+
+// Street surfaces reuse the tower texture cache without roof ballast or facade lighting.
+for(const [name,source,tile,roughness,relief] of [
+  ['plaza','b_concrete',3.6,.96,1.05],
+  ['curb','b_granite',1.65,.82,.38],
+  ['entry','b_marble',2.2,.49,.24],
+  ['frame','b_titanium',2.8,.32,.42],
+] as const){
+  ARCH_TEX_MAP['street_'+name]={...ARCH_TEX_MAP[source],tileM:[tile,tile],roughness,normalScale:relief,
+    tint:name==='entry' ? 0xd3cec6 : 0xffffff,weatherStrength:name==='plaza' ? .78 : .19,keepTopColor:true,role:'roof_organic'};
+}
 
 const FALLBACK_SPEC: PhotorealTexSpec = ARCH_TEX_MAP.b_limestone;
 
@@ -196,7 +210,7 @@ function loadTex(
   // Fast downscaled ImageBitmap decode for integrated Arc / mobile (cuts 2K VRAM by 4–16× with zero main-thread resize jank!)
   if (maxTexSize < 2048 && typeof fetch === 'function' && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
     const placeholder = getPlaceholderCanvas(kind === 'nrm' ? '#8080ff' : kind === 'rgh' ? '#c8c8c8' : '#808080');
-    const tx = new THREE.Texture(placeholder);
+    const tx: THREE.Texture = new THREE.Texture(placeholder);
     tx.wrapS = THREE.RepeatWrapping;
     tx.wrapT = THREE.RepeatWrapping;
     tx.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -521,67 +535,133 @@ const GLSL_WEATHER_AND_NIGHT_OPAQUE = /* glsl */ `
   }
 `;
 
-// Photoreal Glass (3D Room Parallax + Per-Pane Oil-Canning Waviness + 3-Tier City Night Windows & Lobbies!)
+// Photoreal Glass (Facade-Tangent Grid + World-Anchored Clouds + 3D Ray-Box Rooms & Street Storefronts + Physical F0=0.045 Fresnel)
 const GLSL_GLASS_FRAG = /* glsl */ `
   {
     vec3 wp = vPjWorldPos;
     vec3 wn = normalize(vPjWorldNrm);
-    vec3 viewDirW = normalize(cameraPosition - wp);
+    vec3 rdW = normalize(wp - cameraPosition);
+    vec3 viewDirW = -rdW;
+    float camDist = length(cameraPosition - wp);
     float wallMask = clamp(1.0 - abs(wn.y), 0.0, 1.0);
     // Only apply horizontal office-floor bands & window-room patchwork on near-vertical curtain walls (keeps curved vaults/domes silky!)
     float verticalWall = smoothstep(0.45, 0.85, wallMask);
 
-    // 1. World-space architectural glazing bays (2.3 m x 3.7 m) + per-building personality hash
-    float floorH = 3.7;
-    float bayW = 2.3;
-    vec2 cellXZ = floor(wp.xz / bayW);
-    float cellY = floor(wp.y / floorH);
-    vec3 cell = vec3(cellXZ.x, cellY, cellXZ.y);
-    float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-    float h2 = fract(h * 7.31 + 0.19);
-    float h3 = fract(h * 17.13 + 0.41);
+    // 1. Facade-tangent architectural glazing bays (aligned to each rotated wall, NEVER world-XZ diagonal slices!)
+    vec3 gN = normalize(vec3(wn.x, 0.0, wn.z) + vec3(1e-5, 0.0, 0.0));
+    vec3 gT = normalize(vec3(-gN.z, 0.0, gN.x));
+    float isGround = 1.0 - step(4.6, wp.y);
+    float bayW = mix(2.3, 3.0, isGround);
+    float floorH = mix(3.7, 4.6, isGround);
+    float along = dot(wp.xz, gT.xz);
+    float floorV = mix(1.0 + (wp.y - 4.6) / 3.7, wp.y / 4.6, isGround);
+    vec2 uvC = vec2(along / bayW, floorV);
+    vec2 paneId = floor(uvC);
+    vec2 bayF = fract(uvC);
+    vec2 roomId = floor(vec2(uvC.x * 0.5, floorV));
+    float farFw = smoothstep(0.18, 0.52, max(fwidth(uvC.x), fwidth(uvC.y)));
+    float h = mix(pjHash21(roomId + vec2(3.1, 7.7)), 0.5, farFw);
+    float h2 = mix(pjHash21(paneId + vec2(11.3, 19.7)), 0.5, farFw);
+    float h3 = mix(pjHash21(roomId + vec2(29.3, 5.3)), 0.5, farFw);
 
     vec2 bCell = floor(wp.xz / 44.0);
     float bHash = pjHash21(bCell);
     float bHash2 = pjHash21(bCell + vec2(17.3, 41.9));
-    // Floor-band occupancy clustering (realistic office floors lit in clusters, dark empty floors!)
-    float floorCluster = pjHash21(vec2(bHash * 19.3 + cellY * 0.37, floor(cellY * 0.5)));
+    float floorCluster = pjHash21(vec2(bHash * 19.3 + paneId.y * 0.37, floor(paneId.y * 0.5)));
 
-    // 2. 3D Interior Room Parallax (ceiling light strips, floor shadows, recessed walls, venetian blinds)
-    float localY = fract(wp.y / floorH);
-    float parY = clamp(localY + viewDirW.y * 0.30, 0.0, 1.0);
-    float isCeil = smoothstep(0.75, 0.90, parY);
-    float isFlr = 1.0 - smoothstep(0.05, 0.18, parY);
+    // 2. Real ALU 3D Ray-Box Interior Mapping behind every pane (ground-floor lobbies/storefronts stay open & deep!)
+    float roomW = bayW * 2.0;
+    float roomD = mix(3.6, 5.6, isGround);
+    vec2 rf = vec2(fract(uvC.x * 0.5), bayF.y);
+    vec3 rdN = vec3(dot(rdW, gT) / roomW, rdW.y / floorH, max(dot(rdW, -gN), 0.06) / roomD);
+    float sx = rdN.x >= 0.0 ? 1e-4 : -1e-4;
+    float sy = rdN.y >= 0.0 ? 1e-4 : -1e-4;
+    float tx = (step(0.0, rdN.x) - rf.x) / (rdN.x + sx);
+    float ty = (step(0.0, rdN.y) - rf.y) / (rdN.y + sy);
+    float tz = 1.0 / rdN.z;
+    float tHit = min(tz, min(tx, ty));
+    vec3 hit = vec3(rf.x + rdN.x * tHit, rf.y + rdN.y * tHit, rdN.z * tHit);
+    float isBack = step(tz, min(tx, ty));
+    float isY = (1.0 - isBack) * step(ty, tx);
+    float isCeil = isY * step(0.0, rdN.y);
+    float isFloor = isY - isCeil;
+    float isSide = 1.0 - isBack - isY;
+
+    // Ceiling troffers, terrazzo/carpet floor, recessed walls, lower desk/retail counter silhouette, and upper-only blinds
+    vec2 cg = fract(vec2(hit.x * 2.0, hit.z * 2.0));
+    float troffer = smoothstep(0.18, 0.26, cg.x) * (1.0 - smoothstep(0.74, 0.82, cg.x))
+                  * smoothstep(0.22, 0.30, cg.y) * (1.0 - smoothstep(0.70, 0.78, cg.y)) * isCeil;
+    float desk = mix(mix(0.56, 0.72, isGround), 1.0, smoothstep(0.28, 0.34, hit.y));
+    vec3 wallTone = mix(mix(vec3(0.28, 0.25, 0.21), vec3(0.18, 0.21, 0.25), h), vec3(0.36, 0.30, 0.24), isGround);
+    vec3 flrTone = mix(vec3(0.08, 0.075, 0.07), vec3(0.18, 0.15, 0.12), isGround);
+    vec3 boxSurf = vec3(0.32, 0.32, 0.34) * isCeil
+                 + flrTone * isFloor
+                 + wallTone * desk * isBack
+                 + wallTone * (0.50 + 0.42 * (1.0 - hit.z)) * isSide;
+    float edgeAO = 0.56 + 0.44 * smoothstep(0.0, 0.14, min(hit.x, 1.0 - hit.x)) * smoothstep(0.0, 0.14, min(hit.y, 1.0 - hit.y));
     float blindCut = 0.38 + h3 * 0.44;
-    float hasBlind = smoothstep(0.62, 0.70, h2) * smoothstep(blindCut, blindCut + 0.06, localY);
-    float slabBand = mix(1.0, smoothstep(0.0, 0.08, localY) * (1.0 - smoothstep(0.91, 1.0, localY)), verticalWall);
+    float hasBlind = step(0.52, h2) * (1.0 - isGround) * (1.0 - farFw);
+    float inBlind = step(blindCut, bayF.y) * hasBlind;
+    float slat = (0.62 + 0.38 * (0.5 + 0.5 * sin(bayF.y * 54.0))) * (0.22 + 0.14 * h3);
+    float roomFade = smoothstep(140.0, 260.0, camDist);
+    vec3 boxShade = mix(boxSurf * edgeAO, vec3(0.16, 0.16, 0.17), max(farFw, roomFade));
 
-    vec3 darkOffice = mix(vec3(0.11, 0.15, 0.21), vec3(0.19, 0.18, 0.16), h);
-    vec3 roomCol = mix(darkOffice, darkOffice * 0.72, isFlr) + vec3(0.14, 0.17, 0.22) * isCeil * 0.24;
-    roomCol = mix(roomCol, vec3(0.46, 0.46, 0.44), hasBlind * 0.24);
-
-    // Subtle soft curved glass sheen on domes/vaults instead of blocky floor-grid patches
-    float softVaultGrad = 0.88 + 0.12 * sin(wp.x * 0.45 + wp.z * 0.35);
-    diffuseColor.rgb = mix(diffuseColor.rgb * softVaultGrad, mix(diffuseColor.rgb * 0.76, diffuseColor.rgb * 0.86 + roomCol * 0.18, slabBand), verticalWall);
-
-    // 3. Per-pane architectural glass micro-waviness + color-calibrated dielectric Fresnel sky shimmer
-    float ndv = clamp(1.0 - abs(dot(wn, viewDirW)), 0.0, 1.0);
-    float paneVar = (h2 - 0.5) * 0.16;
-    float fres = clamp(0.10 + pow(ndv, 3.8) * 0.72 + paneVar * 0.20, 0.04, 0.92);
-
-    // 4. 3-Tier City Night Window Illumination + Glowing Street-Level Lobbies + Signature Crown Bands!
-    // Active financial towers (~45% lit), conservative corporate (~30%), quiet residential (~18%)
+    // 3. 3-Tier City Night Occupancy + Warm Street-Level Retail/Hotel Lobbies
     float occThreshold = bHash > 0.68 ? 0.52 : bHash > 0.30 ? 0.66 : 0.78;
-    float roomLit = smoothstep(occThreshold, occThreshold + 0.10, mix(h, floorCluster, 0.48));
-    // Ground-floor double-height retail/hotel lobbies glow warmly along avenues!
-    float lobbyGlow = (1.0 - smoothstep(6.0, 13.5, wp.y)) * smoothstep(0.8, 2.5, wp.y) * smoothstep(0.25, 0.65, h2);
+    float roomLit = mix(smoothstep(occThreshold, occThreshold + 0.10, mix(h, floorCluster, 0.48)), 1.0 - occThreshold, max(farFw, 0.0));
+    float lobbyLit = isGround * smoothstep(0.22, 0.55, h3);
+    float activeLit = clamp(max(roomLit, lobbyLit), 0.0, 1.0);
     vec3 officeCol = bHash < 0.30
-      ? vec3(1.00, 0.78, 0.48) // warm cozy residential amber
+      ? vec3(1.00, 0.78, 0.48)
       : mix(vec3(1.00, 0.84, 0.58), vec3(0.84, 0.92, 1.00), smoothstep(0.58, 0.92, h3));
-    float nightGain = mix(0.10, 1.38, smoothstep(0.08, 0.95, uPjNightK));
-    totalEmissiveRadiance += officeCol * (roomLit * (0.18 + isCeil * 0.42) + lobbyGlow * 0.68) * slabBand * wallMask * nightGain;
+    vec3 lampCol = mix(officeCol, vec3(1.00, 0.82, 0.56), isGround * 0.65);
+    float dayIn = (0.28 + 0.22 * isGround) * (1.0 - uPjNightK * 0.84) * (1.0 - uPjOvercast * 0.25);
+    float lampK = activeLit * (0.20 + uPjNightK * 1.15) * (0.55 + 0.45 * h2);
+    vec3 roomCol = boxShade * (lampCol * lampK + dayIn) + lampCol * troffer * lampK * 0.95;
+    roomCol = mix(roomCol, vec3(0.95, 0.91, 0.86) * slat * (lampCol * lampK * 0.5 + dayIn + 0.18), inBlind);
 
-    // Signature Modern Glass Towers (~28%) get subtle refined architectural crown-band & skybridge glow at night!
+    // 4. Calm per-pane flatness + physical dielectric Fresnel (F0=0.045) + world-anchored clamped sky/cloud deck
+    vec3 paneN = normalize(wn + (vec3(h2, h3, h) - 0.5) * vec3(0.020, 0.014, 0.020));
+    vec3 reflDir = reflect(rdW, paneN);
+    float ry = reflDir.y;
+    float ndv = clamp(dot(paneN, viewDirW), 0.0, 1.0);
+    float fres = clamp(0.045 + pow(1.0 - ndv, 4.2) * 0.72, 0.04, 0.80);
+
+    vec2 clUv = (wp.xz + reflDir.xz * min(3200.0, (1500.0 - wp.y) / max(ry, 0.22))) / 1800.0;
+    float clN = (sin(clUv.x * 2.3 + sin(clUv.y * 1.7) * 0.9) * 0.5 + 0.5) * 0.62
+              + (sin(clUv.y * 3.1 - clUv.x * 1.4 + 1.3) * 0.5 + 0.5) * 0.38;
+    float clMask = smoothstep(0.48, 0.80, clN) * smoothstep(0.06, 0.28, ry);
+    vec3 skyCol = mix(vec3(0.56, 0.71, 0.90), vec3(0.11, 0.25, 0.52), smoothstep(0.0, 0.62, ry));
+    skyCol = mix(skyCol, vec3(0.96, 0.96, 0.98), clMask * 0.42);
+    skyCol = mix(skyCol, vec3(0.36, 0.40, 0.45), uPjOvercast);
+    // Lower canyon reflects dark urban pavement & warm opposite facades instead of open blue sky!
+    vec3 canyonRefl = mix(vec3(0.04, 0.045, 0.055), vec3(0.12, 0.11, 0.10), smoothstep(-0.35, 0.08, ry));
+    float canyonVis = mix(0.28, 0.88, smoothstep(3.0, 38.0, wp.y));
+    vec3 reflEnv = mix(canyonRefl, skyCol, smoothstep(mix(0.14, -0.02, canyonVis), mix(0.36, 0.12, canyonVis), ry));
+    vec3 sheenTint = mix(uPjGlassReflTint, uPjGlassReflTint * vec3(1.12, 0.94, 0.76), clamp(uPjNightK * 1.1, 0.0, 0.6));
+    sheenTint = mix(sheenTint, vec3(0.50, 0.54, 0.58), uPjOvercast * 0.62);
+
+    // Subtle anti-aliased recessed mullion/jamb darkening aligned to facade tangent
+    float edge = abs(bayF.x - 0.5);
+    float jamb = 1.0 - smoothstep(0.448, 0.498, edge) * (1.0 - farFw) * 0.68 * verticalWall;
+    float slabBand = mix(1.0, smoothstep(0.0, 0.05, bayF.y) * (1.0 - smoothstep(0.93, 1.0, bayF.y)), verticalWall * (1.0 - isGround * 0.4));
+
+    // Blend clean tint + 3D interior room + canyon-weighted reflection (fade baked curtain-grid texture on ground storefronts!).
+    float softVaultGrad = 0.90 + 0.10 * sin(wp.x * 0.45 + wp.z * 0.35);
+    vec3 glassDay = mix(roomCol * mix(vec3(1.0), uPjGlassReflTint, 0.22), reflEnv * sheenTint, clamp(fres * mix(0.58, 0.92, canyonVis), 0.06, 0.78));
+    float sheetW = mix(0.28, 0.06, isGround);
+    vec3 tintSheet = diffuseColor.rgb * sheetW + glassDay * (1.0 - sheetW * 0.45);
+    diffuseColor.rgb = mix(diffuseColor.rgb * softVaultGrad, mix(diffuseColor.rgb * 0.30, tintSheet, slabBand), verticalWall) * jamb;
+
+    // Emissive holds lit interiors, street lobbies, signature crowns, and a calm F0=0.045 canyon-weighted Fresnel sky bounce
+    // (no sunGlint, no un-anchored clouds — keeps shaded towers readable without daytime glare sweeping across panes!).
+    float nightGain = mix(0.08, 1.25, smoothstep(0.08, 0.92, uPjNightK));
+    vec3 roomEmis = mix(boxShade * lampCol * lampK * 0.90 + lampCol * troffer * lampK * 0.75,
+                        lampCol * lampK * slat * 0.40, inBlind) * slabBand * verticalWall * nightGain * jamb;
+    vec3 skyAmbRim = reflEnv * sheenTint * fres * mix(mix(0.22, 0.46, canyonVis), 0.14, smoothstep(0.18, 0.90, uPjNightK)) * slabBand * verticalWall * jamb;
+    totalEmissiveRadiance += roomEmis + skyAmbRim;
+
+    // Signature Modern Glass Towers (~28%) get subtle architectural crown-band glow at night
     if (bHash > 0.72 && uPjNightK > 0.15) {
       float crownGlow = smoothstep(65.0, 140.0, wp.y) * smoothstep(0.88, 0.98, fract(wp.y / 14.8)) * wallMask;
       vec3 accCol = bHash2 < 0.33 ? vec3(0.98, 0.88, 0.68)
@@ -589,10 +669,6 @@ const GLSL_GLASS_FRAG = /* glsl */ `
                   : vec3(0.32, 0.88, 0.70);
       totalEmissiveRadiance += accCol * crownGlow * 0.95 * smoothstep(0.15, 0.90, uPjNightK);
     }
-
-    vec3 sheenTint = mix(uPjGlassReflTint, uPjGlassReflTint * vec3(1.16, 0.94, 0.74), clamp(uPjNightK * 1.2, 0.0, 0.65));
-    sheenTint = mix(sheenTint, vec3(0.46, 0.50, 0.56), uPjOvercast * 0.68);
-    totalEmissiveRadiance += sheenTint * fres * (0.09 + abs(paneVar) * 0.24) * (1.0 - uPjNightK * 0.62) * (1.0 - uPjOvercast * 0.32) * slabBand;
   }
 `;
 
@@ -737,7 +813,7 @@ vec4 pjWp = vec4(transformed, 1.0);
 #endif
 pjWp = modelMatrix * pjWp;
 vPjWorldPos = pjWp.xyz;
-vPjWorldNrm = normalize(mat3(modelMatrix) * objectNormal);`,
+vPjWorldNrm = inverseTransformDirection(transformedNormal, viewMatrix);`,
         );
 
       const fragHook = isStained ? GLSL_STAINED_GLASS_FRAG : isGlass ? GLSL_GLASS_FRAG : GLSL_WEATHER_AND_NIGHT_OPAQUE;
@@ -926,70 +1002,126 @@ export function createPhotorealWebGPUArchMaterial(
     mat.metalnessNode = float(0.14);
     mat.customProgramCacheKey = () => 'pj-arch-tsl-v6-stained';
   } else if (spec.isGlass) {
-    // Single-tap world-space wall UV + analytical world-space TBN for glass curtain walls
+    // Facade-tangent architectural bays + world-anchored clamped clouds + ALU 3D ray-box interior mapping
+    // + physical dielectric Fresnel (F0=0.045) with zero unshadowed daytime emissive sky/sun double-counting!
     const baseTex: N = texture(tr.base, dominantWallUv);
     const rghTex: N = texture(tr.rgh, dominantWallUv);
     const nrmTex: N = texture(tr.nrm, dominantWallUv);
     const tnG: N = nrmTex.rgb.mul(2.0).sub(1.0);
-    const nWG: N = normalize(wallT.mul(tnG.x.mul(uNormalScale.x)).add(wallB.mul(tnG.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.12), tnG.z))));
+    const nWG: N = normalize(wallT.mul(tnG.x.mul(uNormalScale.x)).add(wallB.mul(tnG.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.18), tnG.z))));
     mat.normalNode = nWG.transformDirection(cameraViewMatrix);
 
+    const gN: N = normalize(vec3(Nrm.x, float(0.0), Nrm.z).add(vec3(1e-5, 0.0, 0.0)));
+    const gT: N = normalize(vec3(gN.z.negate(), float(0.0), gN.x));
     const V: N = p.sub(cameraPosition).normalize();
-    const floorH = float(3.7);
-    const bayW = float(2.3);
-    const cellXZ: N = floor(p.xz.div(bayW));
-    const cellY: N = floor(p.y.div(floorH));
-    const cell: N = vec3(cellXZ.x, cellY, cellXZ.y);
-    const h: N = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
-    const h2: N = fract(h.mul(7.31).add(0.19));
-    const h3: N = fract(h.mul(17.13).add(0.41));
+    const camDistG: N = p.sub(cameraPosition).length();
+    const verticalWallG: N = smoothstep(float(0.45), float(0.85), wallMask);
+    const isGroundG: N = float(1.0).sub(step(float(4.6), p.y));
+    const bayW: N = mix(float(2.3), float(3.0), isGroundG);
+    const floorH: N = mix(float(3.7), float(4.6), isGroundG);
+    const alongG: N = dot(p.xz, gT.xz);
+    const floorV: N = mix(p.y.sub(4.6).div(3.7).add(1.0), p.y.div(4.6), isGroundG);
+    const uvC: N = vec2(alongG.div(bayW), floorV);
+    const paneId: N = floor(uvC);
+    const bayF: N = fract(uvC);
+    const roomId: N = floor(vec2(uvC.x.mul(0.5), floorV));
+    const farG: N = smoothstep(float(140.0), float(260.0), camDistG);
 
-    const localY: N = fract(p.y.div(floorH));
-    const parY: N = localY.sub(V.y.mul(0.30)).clamp(0, 1);
-    const isCeil: N = smoothstep(float(0.75), float(0.90), parY);
-    const isFlr: N = float(1).sub(smoothstep(float(0.05), float(0.18), parY));
+    const h: N = mix(fract(sin(dot(roomId.add(vec2(3.1, 7.7)), vec2(127.1, 311.7))).mul(43758.5453)), float(0.5), farG);
+    const h2: N = mix(fract(sin(dot(paneId.add(vec2(11.3, 19.7)), vec2(127.1, 311.7))).mul(43758.5453)), float(0.5), farG);
+    const h3: N = mix(fract(sin(dot(roomId.add(vec2(29.3, 5.3)), vec2(127.1, 311.7))).mul(43758.5453)), float(0.5), farG);
+
+    // 3D Ray-Box Interior Mapping (ceiling troffers, floor, desk/counter, side wall depth AO, upper-only blinds)
+    const roomW: N = bayW.mul(2.0);
+    const roomD: N = mix(float(3.6), float(5.6), isGroundG);
+    const rf: N = vec2(fract(uvC.x.mul(0.5)), bayF.y);
+    const rdN: N = vec3(dot(V, gT).div(roomW), V.y.div(floorH), max(dot(V, gN.negate()), float(0.06)).div(roomD));
+    const sx: N = mix(float(-1e-4), float(1e-4), step(0.0, rdN.x));
+    const sy: N = mix(float(-1e-4), float(1e-4), step(0.0, rdN.y));
+    const tx: N = step(0.0, rdN.x).sub(rf.x).div(rdN.x.add(sx));
+    const ty: N = step(0.0, rdN.y).sub(rf.y).div(rdN.y.add(sy));
+    const tz: N = float(1.0).div(rdN.z);
+    const tHit: N = min(tz, min(tx, ty));
+    const hit: N = vec3(rf.x.add(rdN.x.mul(tHit)), rf.y.add(rdN.y.mul(tHit)), rdN.z.mul(tHit));
+    const isBack: N = step(tz, min(tx, ty));
+    const isY: N = float(1.0).sub(isBack).mul(step(ty, tx));
+    const isCeil: N = isY.mul(step(0.0, rdN.y));
+    const isFloor: N = isY.sub(isCeil);
+    const isSide: N = float(1.0).sub(isBack).sub(isY);
+    const cg: N = fract(vec2(hit.x.mul(2.0), hit.z.mul(2.0)));
+    const troffer: N = smoothstep(float(0.18), float(0.26), cg.x).mul(float(1.0).sub(smoothstep(float(0.74), float(0.82), cg.x)))
+      .mul(smoothstep(float(0.22), float(0.30), cg.y)).mul(float(1.0).sub(smoothstep(float(0.70), float(0.78), cg.y))).mul(isCeil);
+    const desk: N = mix(mix(float(0.56), float(0.72), isGroundG), float(1.0), smoothstep(float(0.28), float(0.34), hit.y));
+    const wallTone: N = mix(mix(color(0x474036), color(0x2e3640), h), color(0x5c4d3d), isGroundG);
+    const flrTone: N = mix(color(0x141312), color(0x2e261f), isGroundG);
+    const boxSurf: N = color(0x525257).mul(isCeil)
+      .add(flrTone.mul(isFloor))
+      .add(wallTone.mul(desk).mul(isBack))
+      .add(wallTone.mul(float(0.50).add(float(1.0).sub(hit.z).mul(0.42))).mul(isSide));
+    const edgeAO: N = float(0.56).add(smoothstep(float(0.0), float(0.14), min(hit.x, float(1.0).sub(hit.x)))
+      .mul(smoothstep(float(0.0), float(0.14), min(hit.y, float(1.0).sub(hit.y)))).mul(0.44));
     const blindCut: N = float(0.38).add(h3.mul(0.44));
-    const hasBlind: N = smoothstep(float(0.62), float(0.70), h2).mul(smoothstep(blindCut, blindCut.add(0.06), localY));
-    const slabBand: N = smoothstep(float(0.0), float(0.08), localY).mul(float(1).sub(smoothstep(float(0.91), float(1.0), localY)));
+    const hasBlind: N = step(float(0.52), h2).mul(float(1.0).sub(isGroundG)).mul(float(1.0).sub(farG));
+    const inBlind: N = step(blindCut, bayF.y).mul(hasBlind);
+    const slat: N = float(0.62).add(sin(bayF.y.mul(54.0)).mul(0.5).add(0.5).mul(0.38)).mul(float(0.22).add(h3.mul(0.14)));
+    const boxShade: N = mix(boxSurf.mul(edgeAO), color(0x29292b), farG);
 
-    const darkRoom: N = mix(color(0x141d26), color(0x2c2721), pow(h, float(2.0)));
-    const roomDepth: N = mix(darkRoom, darkRoom.mul(0.50), isFlr).add(color(0x2b3139).mul(isCeil.mul(0.36)));
-    const withBlinds: N = mix(roomDepth, color(0x8a857c), hasBlind.mul(0.50));
-    const rawGlassBase: N = baseTex.rgb.mul(uTint);
-    const glassLuma: N = dot(rawGlassBase, vec3(0.299, 0.587, 0.114));
-    const glassBase: N = mix(rawGlassBase, vec3(glassLuma, glassLuma, glassLuma).mul(0.82), WEBGPU_ARCH_OVERCAST.mul(0.70));
-    mat.colorNode = mix(glassBase.mul(0.58), glassBase.mul(0.65).add(withBlinds.mul(0.54)), slabBand);
+    const floorClust: N = fract(sin(dot(vec2(bHash.mul(19.3).add(paneId.y.mul(0.37)), floor(paneId.y.mul(0.5))), vec2(127.1, 311.7))).mul(43758.5453));
+    const occCut: N = bHash.greaterThan(float(0.68)).select(float(0.52), bHash.greaterThan(float(0.30)).select(float(0.66), float(0.78)));
+    const roomLit: N = mix(smoothstep(occCut, occCut.add(0.10), mix(h, floorClust, float(0.48))), float(1.0).sub(occCut), farG);
+    const lobbyLit: N = isGroundG.mul(smoothstep(float(0.22), float(0.55), h3));
+    const activeLit: N = max(roomLit, lobbyLit).clamp(0, 1);
+    const officeCol: N = mix(color(0xffd694), color(0xd6ecff), smoothstep(float(0.58), float(0.92), h3));
+    const lampCol: N = mix(officeCol, color(0xffd18f), isGroundG.mul(0.65));
+    const dayIn: N = float(0.28).add(isGroundG.mul(0.22)).mul(float(1.0).sub(WEBGPU_GLASS_NIGHT.mul(0.84))).mul(float(1.0).sub(WEBGPU_ARCH_OVERCAST.mul(0.25)));
+    const lampK: N = activeLit.mul(float(0.20).add(WEBGPU_GLASS_NIGHT.mul(1.15))).mul(float(0.55).add(h2.mul(0.45)));
+    const roomBase: N = boxShade.mul(lampCol.mul(lampK).add(dayIn)).add(lampCol.mul(troffer).mul(lampK).mul(0.95));
+    const roomCol: N = mix(roomBase, color(0xf2e8db).mul(slat).mul(lampCol.mul(lampK.mul(0.5)).add(dayIn.add(0.18))), inBlind);
 
-    const paneTilt: N = vec3(h2.sub(0.5).mul(0.055), h3.sub(0.5).mul(0.04), h.sub(0.5).mul(0.055));
+    // Calm per-pane flatness + physical F0=0.045 Fresnel + WORLD-ANCHORED grazing-clamped cloud deck!
+    const paneTilt: N = vec3(h2.sub(0.5).mul(0.020), h3.sub(0.5).mul(0.014), h.sub(0.5).mul(0.020));
     const paneNrm: N = Nrm.add(paneTilt).normalize();
     const Rv: N = V.sub(paneNrm.mul(V.dot(paneNrm).mul(2)));
-    const ndv: N = float(1).sub(V.dot(paneNrm).abs()).clamp(0, 1);
-    const fres: N = float(0.16).add(pow(ndv, float(3.8)).mul(0.76));
+    const ndv: N = float(1.0).sub(V.dot(paneNrm).abs()).clamp(0, 1);
+    const fres: N = float(0.045).add(pow(ndv, float(4.2)).mul(0.72)).clamp(0.04, 0.80);
 
     const sunElevG: N = clamp(WEBGPU_GLASS_SUN.y.mul(1.7), 0.0, 1.0);
     const goldAmtG: N = smoothstep(float(0.02), float(0.14), WEBGPU_GLASS_SUN.y).mul(float(1.0).sub(smoothstep(float(0.24), float(0.48), WEBGPU_GLASS_SUN.y)));
-    const cloudBand: N = sin(Rv.x.mul(6.5).add(Rv.z.mul(4.2))).mul(sin(Rv.y.mul(11.0).sub(Rv.x.mul(3.1)))).mul(0.5).add(0.5);
+    const rayLen: N = min(float(3200.0), float(1500.0).sub(p.y).div(max(Rv.y, float(0.22))));
+    const clUv: N = p.xz.add(Rv.xz.mul(rayLen)).div(1800.0);
+    const cw1: N = sin(clUv.x.mul(2.3).add(sin(clUv.y.mul(1.7)).mul(0.9))).mul(0.5).add(0.5);
+    const cw2: N = sin(clUv.y.mul(3.1).sub(clUv.x.mul(1.4)).add(1.3)).mul(0.5).add(0.5);
+    const cloudBand: N = cw1.mul(0.62).add(cw2.mul(0.38));
     const horizClear: N = mix(color(0x9fb8d4), color(0xbfd4e8), sunElevG);
     const horizSky: N = mix(horizClear, color(0xd98f55), goldAmtG.mul(0.72));
     const zenithClear: N = mix(color(0x284d8a), color(0x1f52a0), sunElevG);
     const zenithSky: N = mix(zenithClear, color(0x243b6d), goldAmtG.mul(0.58));
     const skyBase: N = mix(horizSky, zenithSky, smoothstep(float(0.0), float(0.55), Rv.y));
-    const skyClouds: N = mix(skyBase, mix(color(0xf5c898), color(0xf2f6fa), sunElevG), cloudBand.mul(smoothstep(float(0.05), float(0.34), Rv.y)).mul(0.34));
+    const skyClouds: N = mix(skyBase, mix(color(0xf5c898), color(0xf2f6fa), sunElevG), smoothstep(float(0.48), float(0.80), cloudBand).mul(smoothstep(float(0.06), float(0.28), Rv.y)).mul(0.42));
     const overcastSky: N = mix(color(0x6e7884), color(0x363e49), smoothstep(float(0.0), float(0.62), Rv.y));
     const skyWx: N = mix(skyClouds, overcastSky, WEBGPU_ARCH_OVERCAST);
-    const canyonRefl: N = mix(color(0x1a1e26), color(0x3a3632), smoothstep(float(-0.4), float(0.0), Rv.y));
-    const refl: N = mix(canyonRefl, skyWx, smoothstep(float(-0.06), float(0.05), Rv.y));
-    const sunVisG: N = float(1.0).sub(WEBGPU_ARCH_OVERCAST).mul(smoothstep(float(-0.02), float(0.08), WEBGPU_GLASS_SUN.y));
-    const sunGlint: N = pow(Rv.dot(WEBGPU_GLASS_SUN).clamp(0, 1), float(48)).mul(1.15).mul(sunVisG);
+    const canyonRefl: N = mix(color(0x0a0c0f), color(0x201d1a), smoothstep(float(-0.35), float(0.08), Rv.y));
+    const canyonVis: N = mix(float(0.28), float(0.88), smoothstep(float(3.0), float(38.0), p.y));
+    const refl: N = mix(canyonRefl, skyWx, smoothstep(mix(float(0.14), float(-0.02), canyonVis), mix(float(0.36), float(0.12), canyonVis), Rv.y));
 
-    // 3-Tier City Night Office/Residential Occupancy + Street-Level Warm Lobbies + Signature Crown Bands
-    const floorClust: N = fract(sin(dot(vec2(bHash.mul(19.3).add(cellY.mul(0.37)), floor(cellY.mul(0.5))), vec2(127.1, 311.7))).mul(43758.5453));
-    const occCut: N = bHash.greaterThan(float(0.68)).select(float(0.52), bHash.greaterThan(float(0.30)).select(float(0.66), float(0.78)));
-    const roomLit: N = smoothstep(occCut, occCut.add(0.10), mix(h, floorClust, float(0.48)));
-    const lobbyGlow: N = float(1).sub(smoothstep(float(6.0), float(13.5), p.y)).mul(smoothstep(float(0.8), float(2.5), p.y)).mul(smoothstep(float(0.25), float(0.65), h2));
-    const officeCol: N = mix(color(0xffd694), color(0xd6ecff), smoothstep(float(0.58), float(0.92), h3));
-    const lightGain: N = mix(float(0.10), float(1.38), nightSmooth);
-    const interiorGlow: N = officeCol.mul(roomLit.mul(float(0.18).add(isCeil.mul(0.42))).add(lobbyGlow.mul(0.68))).mul(slabBand).mul(wallMask).mul(lightGain);
+    const rawGlassBase: N = baseTex.rgb.mul(uTint);
+    const glassLuma: N = dot(rawGlassBase, vec3(0.299, 0.587, 0.114));
+    const glassBase: N = mix(rawGlassBase, vec3(glassLuma, glassLuma, glassLuma).mul(0.82), WEBGPU_ARCH_OVERCAST.mul(0.70));
+    const edge: N = bayF.x.sub(0.5).abs();
+    const jamb: N = float(1.0).sub(smoothstep(float(0.448), float(0.498), edge).mul(float(1.0).sub(smoothstep(float(70.0), float(165.0), camDistG))).mul(verticalWallG).mul(0.68));
+    const slabBand: N = mix(float(1.0), smoothstep(float(0.0), float(0.05), bayF.y).mul(float(1.0).sub(smoothstep(float(0.93), float(1.0), bayF.y))), verticalWallG.mul(float(1.0).sub(isGroundG.mul(0.4))));
+    const sheenTint: N = mix(uReflTint, color(0x8a939e), WEBGPU_ARCH_OVERCAST.mul(0.60));
+    const glassDay: N = mix(roomCol.mul(mix(color(0xffffff), uReflTint, float(0.22))), refl.mul(sheenTint), fres.mul(mix(float(0.58), float(0.92), canyonVis)).clamp(0.06, 0.78));
+    const sheetW: N = mix(float(0.28), float(0.06), isGroundG);
+    const tintSheet: N = glassBase.mul(sheetW).add(glassDay.mul(float(1.0).sub(sheetW.mul(0.45))));
+    mat.colorNode = mix(glassBase.mul(0.90), mix(glassBase.mul(0.30), tintSheet, slabBand), verticalWallG).mul(jamb);
+
+    // Emissive holds lit interiors, street lobbies, signature crowns, and a calm F0=0.045 canyon-weighted Fresnel sky bounce
+    // (no sunGlint, no un-anchored clouds — keeps shaded towers readable without unshadowed glare sweeping across panes!).
+    const lightGain: N = mix(float(0.08), float(1.25), nightSmooth);
+    const interiorGlow: N = mix(boxShade.mul(lampCol).mul(lampK).mul(0.90).add(lampCol.mul(troffer).mul(lampK).mul(0.75)),
+      lampCol.mul(lampK).mul(slat).mul(0.40), inBlind).mul(slabBand).mul(verticalWallG).mul(lightGain).mul(jamb);
+    const skyAmbRim: N = refl.mul(sheenTint).mul(fres).mul(mix(mix(float(0.22), float(0.46), canyonVis), float(0.14), smoothstep(float(0.18), float(0.90), WEBGPU_GLASS_NIGHT))).mul(slabBand).mul(verticalWallG).mul(jamb);
 
     // Signature modern glass crown accent (~28% of towers)
     const isSigMod: N = smoothstep(float(0.71), float(0.73), bHash);
@@ -997,11 +1129,10 @@ export function createPhotorealWebGPUArchMaterial(
     const sigCol: N = mix(color(0xf8e0ad), color(0x6cd6ff), smoothstep(float(0.35), float(0.65), bHash2));
     const sigGlow: N = sigCol.mul(isSigMod).mul(crownBand).mul(nightSmooth).mul(0.95);
 
-    const reflWeight: N = mix(float(0.88), float(0.60), WEBGPU_ARCH_OVERCAST);
-    mat.emissiveNode = interiorGlow.add(sigGlow).add(refl.mul(mix(uReflTint, color(0xbec6cf), WEBGPU_ARCH_OVERCAST.mul(0.55))).mul(fres).mul(reflWeight).add(WEBGPU_GLASS_SUN_COL.mul(sunGlint)).mul(WEBGPU_GLASS_SKY).mul(slabBand));
-    mat.roughnessNode = mix(rghTex.g.mul(uRough.mul(1.25)).clamp(0.04, 0.30), float(0.04), WEBGPU_ARCH_WET.mul(0.65));
+    mat.emissiveNode = interiorGlow.add(sigGlow).add(skyAmbRim);
+    mat.roughnessNode = mix(rghTex.g.mul(uRough.mul(1.25)).clamp(0.06, 0.30), float(0.045), WEBGPU_ARCH_WET.mul(0.65));
     mat.metalnessNode = uMetal.mul(0.35);
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v7-glass-${spec.file}`;
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v9-glass-${spec.file}`;
   } else {
     // Opaque Photoreal Masonry, Stone, Patina & Architectural Metals — keyed per texture triplet so every material samples its real maps!
     // Dominant-plane world-space metric sampling (zero UV stretch on domes/spires/buttresses, 3× fewer texture taps than 3-axis blend!)

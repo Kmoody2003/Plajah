@@ -1,0 +1,35 @@
+<!doctype html><html><body style="margin:0;background:#222"><canvas id="c" style="width:100vw;height:100vh"></canvas>
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { loadCast, tickCastRigs, castRigStats, castRigOf } from '/src/core/castRig.ts';
+import { initKTX2 } from '/src/core/ktx2.ts';
+const C = '/games/era-clash/3d/assets/characters/';
+const r = new THREE.WebGPURenderer({ canvas: document.getElementById('c'), antialias: true }); await r.init(); initKTX2(r);
+r.setSize(innerWidth, innerHeight, false);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x30343a);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 2.2)); const d = new THREE.DirectionalLight(0xffffff, 2.5); d.position.set(1, 2, 2); scene.add(d);
+const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 50); cam.position.set(0, 1.5, 2.2); cam.lookAt(0, 1.45, 0);
+const ID = new URLSearchParams(location.search).get('id') || 'fisherman';
+const f = await loadCast(C + ID + '-rig.glb', C + 'fisherman.glb');
+const fig = f.scene; scene.add(fig); window.FIG = fig;
+const mixer = new THREE.AnimationMixer(fig); const idle = f.animations.find((a) => a.name === 'idle') ?? f.animations[0];
+if (idle) mixer.clipAction(idle).play();
+const mode = new URLSearchParams(location.search).get('mode') ?? 'bounce';
+let t = 0, last = performance.now(); window.T = { clips: f.animations.map((a) => a.name), log: [] };
+r.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+  if (mode === 'bounce') fig.position.y = Math.abs(Math.sin(t * 6)) * 0.12;
+  mixer.update(dt); tickCastRigs(scene, dt, now);
+  const rt = castRigOf(fig); window.RT = rt; if (rt?.face) rt.face.expression = t % 4 > 2 ? { mouthSmileLeft: 0.8, mouthSmileRight: 0.8, cheekSquintLeft: 0.4, cheekSquintRight: 0.4 } : {};
+  r.render(scene, cam);
+});
+window.stats = () => ({ ...window.T, rigs: castRigStats() });
+</script></body></html>
+<script type="module">
+window.groups = () => {
+  const g = {}; window.FIG?.traverse((c) => { if (!c.morphTargetInfluences) return;
+    for (const [n, i] of Object.entries(c.morphTargetDictionary)) { const k = n.startsWith('soft_') ? 'soft' : n.startsWith('muscle_') ? 'muscle' : /^(eye|brow|jaw|mouth|cheek|nose|tongue)/.test(n) ? 'face' : 'other';
+      const v = Math.abs(c.morphTargetInfluences[i]); g[k] ??= { n: 0, moving: 0, max: 0, top: '' }; g[k].n++; if (v > 1e-4) g[k].moving++; if (v > g[k].max) { g[k].max = +v.toFixed(4); g[k].top = n; } } });
+  return g;
+};
+</script>

@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Plajah Motorsport: Apex · Showroom and Garage</title>
   <link rel="icon" type="image/svg+xml" href="/games/apex/brand/apex-mark.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -128,9 +131,66 @@
     #sheetWrap img, #sheetWrap video { width:100%; height:100%; object-fit:cover; display:block; }
     #sheetWrap span { position:absolute; left:14px; bottom:12px; padding:4px 12px; border-radius:999px; background:rgba(10,2,18,.8); font:600 10px var(--font-d); letter-spacing:.2em; text-transform:uppercase; color:var(--gold); }
     @media (max-width:1100px) { #side { width:min(400px,46vw); } #info { width:300px; } #tabs button { padding:8px 11px; font-size:11px; } .xpb { width:70px; } }
+
+    /* Mobile / Touch Showroom & Garage Layout */
+    #fsBtn { font:700 11px var(--font-d); letter-spacing:.12em; text-transform:uppercase; padding:8px 14px; border-radius:999px; background:var(--panel); border:1px solid rgba(0,218,243,.45); color:#aef7ff; cursor:pointer; backdrop-filter:blur(14px); white-space:nowrap; }
+    #fsBtn.is-fullscreen { background:rgba(0,218,243,.22); color:#fff; border-color:#00DAF3; }
+    #mobilePaneBar { display:none; }
+    @media (max-width: 900px) {
+      #top {
+        top:max(8px,env(safe-area-inset-top)); left:max(8px,env(safe-area-inset-left)); right:max(8px,env(safe-area-inset-right));
+        flex-wrap:wrap; gap:6px; align-items:center;
+      }
+      .brand { display:none; }
+      .back { padding:8px 12px; font-size:10px; min-height:38px; display:inline-flex; align-items:center; }
+      #fsBtn { padding:8px 11px; font-size:10px; min-height:38px; }
+      #wallet { margin-left:auto; padding:5px 11px; gap:8px; }
+      .xpb, .xpt { display:none; }
+      .cred { font-size:12px; }
+      #tabs {
+        order:10; width:100%; margin:0; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none;
+        justify-content:flex-start; flex-wrap:nowrap;
+      }
+      #tabs::-webkit-scrollbar { display:none; }
+      #tabs button { flex:none; padding:9px 14px; min-height:38px; font-size:11px; }
+      #mobilePaneBar {
+        position:fixed; left:50%; bottom:max(10px,env(safe-area-inset-bottom)); transform:translateX(-50%);
+        z-index:26; display:flex; gap:6px; padding:5px; border-radius:999px;
+        background:rgba(16,4,28,.90); border:1px solid rgba(255,255,255,.18); backdrop-filter:blur(16px);
+        box-shadow:0 12px 32px rgba(0,0,0,.6);
+      }
+      #mobilePaneBar button {
+        border:0; background:transparent; color:var(--mut); padding:9px 14px; min-height:38px;
+        border-radius:999px; font:700 11px var(--font-d); letter-spacing:.12em; text-transform:uppercase; cursor:pointer; white-space:nowrap;
+      }
+      #mobilePaneBar button.on { background:linear-gradient(135deg,var(--pj-magenta),var(--pj-orange)); color:#fff; }
+      #side, #info {
+        left:max(10px,env(safe-area-inset-left)); right:max(10px,env(safe-area-inset-right)); width:auto;
+        top:calc(max(8px,env(safe-area-inset-top)) + 98px);
+        bottom:calc(max(10px,env(safe-area-inset-bottom)) + 62px);
+        border-radius:20px; padding:14px; display:none;
+      }
+      body[data-mpane="side"] #side { display:block; }
+      body[data-mpane="info"] #info { display:block; }
+      body[data-mpane="stage"] #stagebar { display:flex; }
+      #stagebar {
+        display:none; max-width:calc(100vw - 20px); bottom:calc(max(10px,env(safe-area-inset-bottom)) + 62px);
+        overflow-x:auto; flex-wrap:nowrap; justify-content:flex-start; -webkit-overflow-scrolling:touch; scrollbar-width:none;
+      }
+      #stagebar::-webkit-scrollbar { display:none; }
+      #stagebar button { flex:none; min-height:36px; padding:6px 12px; }
+      .cols { grid-template-columns:1fr; }
+      .tr { grid-template-columns:96px 1fr 68px; gap:8px; }
+      #glbStatus { bottom:calc(max(10px,env(safe-area-inset-bottom)) + 114px); }
+    }
+    @media (max-height: 520px) and (max-width: 900px) {
+      #side, #info { top:calc(max(6px,env(safe-area-inset-top)) + 84px); padding:10px 12px; }
+      .row { padding:8px 12px; }
+    }
   </style>
-  <script type="module" crossorigin src="/games/apex/play/assets/garage-aT6T-QWI.js"></script>
-  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/ao-ixj72brg.js">
+  <script type="module" crossorigin src="/games/apex/play/assets/garage-ZKp0HMKz.js"></script>
+  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/OrbitControls-C1JZRsHl.js">
+  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/ao-DiXHyYOX.js">
 </head>
 <body>
   <div id="view"></div>
@@ -138,10 +198,17 @@
 
   <div id="top">
     <a class="back" href="region.html">← Back to game</a>
+    <button id="fsBtn" type="button" aria-label="Toggle full screen">⛶ FULL SCREEN</button>
     <div class="brand">Apex <b>Elohim</b> · Garage</div>
     <div id="tabs"></div>
     <span id="cloudStatus" style="font:600 10px var(--font-d);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)"></span>
     <div id="wallet"></div>
+  </div>
+
+  <div id="mobilePaneBar" role="tablist" aria-label="Garage view">
+    <button type="button" data-mpane="side" class="on">Cars &amp; Parts</button>
+    <button type="button" data-mpane="info">Specs &amp; Buy</button>
+    <button type="button" data-mpane="stage">3D Stage</button>
   </div>
 
   <div id="side"></div>

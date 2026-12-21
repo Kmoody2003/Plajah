@@ -2,6 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,Maximize,Pause,Play,RotateCcw,Trophy,Volume2,VolumeX} from 'lucide-react';
 import {characterById,portrait} from './catalog';
 import {ITEMS,kithKart,type ItemId} from './abilities';
+import {Rollback} from './net/rollback';
+import {kombatGame,type NetMatch} from './net/kithGames';
 import {createKombatState,stepKombat,kombatStandings,emptyKombatInput,ARENA_RADIUS,MATCH_SECONDS,MAX_HP,START_LIVES,STORM_PHASES,type KombatInput,type KombatState,type KombatKart} from './kombat';
 import {createKombat3D} from './kombat3d';
 import {gameAudio} from './audio';
@@ -27,14 +29,27 @@ function snapshot(s:KombatState,feed:HudSnapshot['feed']):HudSnapshot {
 const Art=({id,className=''}:{id:string;className?:string})=><img className={className} src={portrait(characterById(id))} alt={characterById(id).name} draggable={false}/>;
 const fmt=(t:number)=>{const s=Math.max(0,Math.ceil(t));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
 
-export function KombatSession({characters,onExit,onAgain}:{characters:string[];onExit:()=>void;onAgain:()=>void}) {
+export function KombatSession({characters,onExit,onAgain,net}:{characters:string[];onExit:()=>void;onAgain:()=>void;net?:NetMatch}) {
  const canvas=useRef<HTMLCanvasElement>(null);
  const container=useRef<HTMLElement>(null);
  const keys=useRef(new Set<string>());
  const touch=useRef<TouchState[]>([{x:0,y:0,action:false,item:false,special:false},{x:0,y:0,action:false,item:false,special:false}]);
- const state=useRef<KombatState>(createKombatState(characters,(Date.now()&0xffff)+7));
+ const state=useRef<KombatState>(net?createKombatState(net.cfg.characters,net.cfg.seed>>>0||777):createKombatState(characters,(Date.now()&0xffff)+7));
+ /* online: rollback session over the room relay; this device drives kart/player L */
+ const L=net?.local??0;const rbRef=useRef<Rollback<KombatState,KombatInput>|null>(null);const confirmedRef=useRef(false);
+ useEffect(()=>{if(!net)return;
+  const rb=new Rollback(kombatGame(net.cfg,net.local,d=>net.send(d),state.current));rbRef.current=rb;
+  rb.onConfirmedOver=()=>{confirmedRef.current=true;};
+  net.listen(d=>rb.receive(d));
+  const ping=window.setInterval(()=>rb.ping(),1000),pump=window.setInterval(()=>{if(confirmedRef.current)rb.pump();},100);
+  begin();
+  return()=>{window.clearInterval(ping);window.clearInterval(pump);net.listen(null);rbRef.current=null;};
+ },[]);
+ /* the HUD shows this device's kart as the only human online */
+ const viewK=(s:KombatState):KombatState=>net?{...s,karts:s.karts.map(k=>({...k,human:k.index===L}))}:s;
+
  const feedRef=useRef<HudSnapshot['feed']>([]);
- const [hud,setHud]=useState<HudSnapshot>(()=>snapshot(state.current,[]));
+ const [hud,setHud]=useState<HudSnapshot>(()=>snapshot(viewK(state.current),[]));
  const [ready,setReady]=useState(false);
  const [paused,setPausedState]=useState(false);
  const pauseRef=useRef(false);
@@ -53,7 +68,7 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
    if(KEYS.includes(e.code)){e.preventDefault();keys.current.add(e.code);}
   };
   const up=(e:KeyboardEvent)=>keys.current.delete(e.code);
-  const blur=()=>{keys.current.clear();if(ready&&state.current.phase==='playing')setPause(true);};
+  const blur=()=>{keys.current.clear();if(ready&&!net&&state.current.phase==='playing')setPause(true);};
   const vis=()=>{if(document.hidden)blur();};
   window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',vis);
   return()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);document.removeEventListener('visibilitychange',vis);};
@@ -62,13 +77,13 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
  useEffect(()=>{
   if(!ready||!canvas.current) return;
   let view:ReturnType<typeof createKombat3D>|null=null;
-  try{view=createKombat3D(canvas.current,state.current);}catch(err){setRenderError(err instanceof Error?err.message:'WebGL is unavailable on this device.');return;}
+  try{view=createKombat3D(canvas.current,state.current,net?{view:[L]}:{});}catch(err){setRenderError(err instanceof Error?err.message:'WebGL is unavailable on this device.');return;}
   gameAudio.playTrack('race');
   let raf=0,last=performance.now(),acc=0,lastHud=0,lastCount=Math.ceil(-state.current.time),lastEvt=-99,finished=false;
   const loop=(now:number)=>{
    raf=requestAnimationFrame(loop);
    const elapsed=Math.min(.1,(now-last)/1000);last=now;
-   const s=state.current;
+   let s=state.current;
    const pads=typeof navigator!=='undefined'&&navigator.getGamepads?[...navigator.getGamepads()].filter(Boolean):[];
    const inputs:KombatInput[]=characters.map((_,i)=>{
     const k=keys.current,m=MAPS[i],t=touch.current[i],pad=pads[i];
@@ -79,7 +94,8 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
     return {x,y:brake?1:(gas||autoRef.current)?-1:0,action:k.has(m.drift)||t.action||!!pad?.buttons[0]?.pressed,item:k.has(m.item)||t.item||!!pad?.buttons[2]?.pressed,special:k.has(m.special)||t.special||!!pad?.buttons[3]?.pressed};
    });
    if(pads.some(p=>p?.buttons[9]?.pressed)&&!pauseRef.current&&s.phase==='playing'){setPause(true);}
-   if(!pauseRef.current){
+   if(net&&rbRef.current){const rb=rbRef.current;rb.step(elapsed,()=>pauseRef.current?emptyKombatInput():inputs[0]);state.current=rb.state;s=state.current;}
+   else if(!pauseRef.current){
     acc+=elapsed;
     while(acc>=1/120){stepKombat(s,inputs,1/120);acc-=1/120;}
    }
@@ -90,10 +106,10 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
    // event audio + kill feed
    for(const e of s.events){
     if(e.t<=lastEvt) continue;
-    const human=e.kart>=0&&s.karts[e.kart]?.human;
-    const byHuman=e.by>=0&&s.karts[e.by]?.human;
-    if(e.type==='hit'&&e.by===0)play.current.emit('hit');
-    if(e.type==='ko'){play.current.emit('ko',{by_player:e.by===0});if(e.kart===0)play.current.emit('death',{cause:e.by>=0?'enemy':'storm'});}
+    const human=e.kart>=0&&(net?e.kart===L:s.karts[e.kart]?.human);
+    const byHuman=e.by>=0&&(net?e.by===L:s.karts[e.by]?.human);
+    if(e.type==='hit'&&e.by===L)play.current.emit('hit');
+    if(e.type==='ko'){play.current.emit('ko',{by_player:e.by===L});if(e.kart===L)play.current.emit('death',{cause:e.by>=0?'enemy':'storm'});}
     if(e.type==='hit'&&(human||byHuman))gameAudio.collisionThud();
     if(e.type==='pickup'&&human)gameAudio.crystalCollect();
     if(e.type==='boost'&&human)gameAudio.boostWhoosh();
@@ -108,8 +124,8 @@ export function KombatSession({characters,onExit,onAgain}:{characters:string[];o
    }
    if(s.events.length) lastEvt=s.events[s.events.length-1].t;
    view?.render(s,pauseRef.current?0:elapsed,gameAudio.context,!gameAudio.isMuted);
-   if(now-lastHud>90){feedRef.current=feedRef.current.filter(f=>s.time-f.t<6);setHud(snapshot(s,feedRef.current));lastHud=now;}
-   if(s.phase==='finished'&&!finished){const me=s.karts[0];if(me){const place=me.placement||1+s.karts.filter(o=>o!==me&&((!o.eliminated&&me.eliminated)||(o.eliminated===me.eliminated&&o.lives>me.lives))).length;play.current.emit('match_end',{place:placeKey(place),kos:me.kos,sec:Math.round(s.time)});}finished=true;gameAudio.finishFanfare();setHud(snapshot(s,feedRef.current));}
+   if(now-lastHud>90){feedRef.current=feedRef.current.filter(f=>s.time-f.t<6);setHud(snapshot(viewK(s),feedRef.current));lastHud=now;}
+   if(s.phase==='finished'&&!finished&&(!net||confirmedRef.current)){if(net)net.report(kombatStandings(s).map(k=>net.seats[k.index]).filter(x=>x!==undefined));const me=s.karts[L];if(me){const place=me.placement||1+s.karts.filter(o=>o!==me&&((!o.eliminated&&me.eliminated)||(o.eliminated===me.eliminated&&o.lives>me.lives))).length;play.current.emit('match_end',{place:placeKey(place),kos:me.kos,sec:Math.round(s.time)});}finished=true;gameAudio.finishFanfare();setHud(snapshot(viewK(s),feedRef.current));}
   };
   raf=requestAnimationFrame(loop);
   return()=>{cancelAnimationFrame(raf);view?.dispose();};

@@ -18,7 +18,7 @@
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB } from './core/character';
-import { loadCast } from './core/castRig';
+import { loadCast, tickCastRigs } from './core/castRig';
 import { flowModel } from './flowAssets';
 import { triplanarMaterial, sheetMaterial } from './core/materials';
 import { Bird, SPECIES } from './core/bird';
@@ -139,6 +139,25 @@ function pitch(fig: THREE.Object3D, b: THREE.Bone | undefined, ang: number) {
   _q1.setFromAxisAngle(side, ang).multiply(b.getWorldQuaternion(_q2));
   b.quaternion.copy(b.parent.getWorldQuaternion(_q0).invert().multiply(_q1));
   b.updateMatrixWorld(true);
+}
+
+/** Stand straight: the hips raised to a straight leg's height over the ground and each leg aimed plumb down (the
+ *  daimyo rig's retargeted idles come out in a wide, bent-knee fighting crouch; Flow's men at the gate stand tall). */
+function stand(a: { b: Bones; at: V3 }) {
+  const { Hips: H, LeftUpLeg: U, LeftLeg: K, LeftFoot: F } = a.b;
+  if (!H || !H.parent || !U || !K || !F) return;
+  const up = U.getWorldPosition(new THREE.Vector3()), kn = K.getWorldPosition(new THREE.Vector3()), ft = F.getWorldPosition(new THREE.Vector3());
+  const len = up.distanceTo(kn) + kn.distanceTo(ft), ankle = 0.08;
+  const hw = H.getWorldPosition(new THREE.Vector3()); hw.y += a.at.y + ankle + len * 0.985 - up.y;
+  H.position.copy(H.parent.worldToLocal(hw)); H.updateMatrixWorld(true);
+  const mid = H.getWorldPosition(new THREE.Vector3());
+  for (const side of ['Left', 'Right']) {
+    const u = a.b[side + 'UpLeg'], k = a.b[side + 'Leg'], f = a.b[side + 'Foot'];
+    if (!u || !k || !f) continue;
+    const hp = u.getWorldPosition(new THREE.Vector3());
+    const t = hp.clone().add(hp.clone().sub(mid).setY(0).multiplyScalar(0.3)); t.y = a.at.y + ankle;
+    aim(u, k, t); aim(k, f, t);
+  }
 }
 
 /** A person in a twin shot: a clone of a cast model with one clip playing and a pose laid over it each frame. */
@@ -398,17 +417,23 @@ export class FlowTwins {
     const A = (url: string, from?: string) => this.actor(CHARS + url, from ? CHARS + from : undefined);
     const cast = {
       fatherRobe: A('magistrate-rig.glb', 'carpenter.glb'), brotherRobe: A('magistrate-rig.glb', 'carpenter.glb'),
-      fatherArmour: A('daimyo-rig.glb', 'samurai.glb'), brother: A('samurai.glb'),
-      rider: A('samurai.glb'), guard1: A('tf-ashigaru-rig.glb', 'carpenter.glb'), guard2: A('tf-ashigaru-rig.glb', 'carpenter.glb'),
+      fatherArmour: A('daimyo-rig.glb', 'samurai.glb'),
+      // Kotarō and the rider in the red daimyo armour (Flow dresses them alike; the rig cast has no Kotarō of his own)
+      brother: A('daimyo-rig.glb', 'samurai.glb'), rider: A('daimyo-rig.glb', 'carpenter.glb'),
+      // at the gate he stands as a son before his father, not in the samurai model's fighting stance: a civilian idle
+      brotherCalm: A('daimyo-rig.glb', 'carpenter.glb'), fatherCalm: A('daimyo-rig.glb', 'carpenter.glb'), guard1: A('tf-ashigaru-rig.glb', 'carpenter.glb'), guard2: A('tf-ashigaru-rig.glb', 'carpenter.glb'),
       guard3: A('tf-ashigaru-rig.glb', 'carpenter.glb'), guard4: A('tf-ashigaru-rig.glb', 'carpenter.glb'),
       monk: A('monk-rig.glb', 'monk.glb'), knight: A('knight-rig.glb', 'knight.glb'), haru: A('samurai_v3.glb', 'samurai.glb'),
       raider1: A('raider-rig.glb', 'raider.glb'), raider2: A('chieftain-rig.glb', 'chieftain.glb'), raider3: A('raider-rig.glb', 'raider.glb'),
     };
     const c = Object.fromEntries(await Promise.all(Object.entries(cast).map(async ([k, p]) => [k, await p.catch((e) => { console.warn('[eraclash3d] twin cast', k, e); return null; })]))) as Record<keyof typeof cast, Actor | null>;
     this.cast = c;
-    tasks.push(this.buildRail(), this.buildHall(), this.buildGate(), this.buildBell(), this.buildRoad(), this.buildBeach(), this.buildCamp(), this.buildFleet());
+    tasks.push(this.buildRail(), this.buildHall(), this.buildGate(), this.buildBell(), this.buildRoad(), this.buildBeach(), this.buildCamp(), this.buildFleet(), this.buildDeskBack());
     await Promise.all(tasks.map((p) => p.catch((e) => console.warn('[eraclash3d] twin set', e))));
     this.hideAll();
+    // the rig runtime (face, soft body, cloth wind) attaches now, before the opening's post.warm, so its wind shaders are
+    // in the warm-up and not built mid-beat (a scan stamped 1 s ahead, so the game's own once-a-second scan goes on as before)
+    tickCastRigs(h.scene, 0, performance.now() + 1001);
   }
   private cast!: Record<string, Actor | null>;
 
@@ -504,7 +529,7 @@ export class FlowTwins {
     const file = await loadGLB('/games/era-clash/3d/assets/props/horse.glb');
     for (let i = 0; i < 4; i++) {
       const hs = file.scene.clone(true);
-      hs.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+      hs.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; const mt = (m.material as THREE.MeshStandardMaterial).clone(); mt.color?.setHex(0x3a2a22); m.material = mt; } });
       const bb = new THREE.Box3().setFromObject(hs); const s = 2.15 / Math.max(0.01, bb.max.y - bb.min.y);
       hs.scale.setScalar(s); hs.position.y = -bb.min.y * s;
       const holder = new THREE.Group(); holder.add(hs); g.add(holder); this.horses.push(holder);
@@ -512,6 +537,18 @@ export class FlowTwins {
     const fan = warFan(); g.add(fan); this.groups.fan = fan;
     for (let i = 0; i < 6; i++) { const b = banner(4.2, 0x7a1612); g.add(b); }
     void S;
+  }
+
+  // ── The writing room's back wall as Flow has it (I08/I09): dark wood panels between posts in front of the
+  //    opening's pale shoji, so the lamp is the one bright thing in frame (the opening's room itself is untouched)
+  private async buildDeskBack() {
+    const g = new THREE.Group(); g.position.copy(this.h.room.position); this.groups.deskBack = g; this.add(g);
+    const panel = M(0x22150c, 0.6), post = M(0x150c07, 0.5);
+    box(g, 3.5, 2.2, 0.03, panel, 0, 1.1, -1.74);
+    for (const x of [-1.2, 0, 1.2]) box(g, 0.1, 2.2, 0.1, post, x, 1.1, -1.7);
+    box(g, 3.5, 0.08, 0.08, post, 0, 1.85, -1.7); box(g, 3.5, 0.06, 0.08, post, 0, 0.04, -1.7);
+    // a hanging scroll on the panel to the lamp side (Flow: the tokonoma's dark scroll behind her)
+    box(g, 0.42, 1.05, 0.015, M(0x3b3328, 0.9), 0.62, 1.25, -1.72);
   }
 
   // ── Set D: a bell house on the harbour cliff (night, the seam's light over the water) ───────────────────
@@ -635,7 +672,7 @@ export class FlowTwins {
       B(6, this.railVoice({ hour: 5.6, mist: 0.7, raid: 0.4, u: 0.48, v: 0.24, dir: 0.5, yaw: 0 }), ...this.i07a()),
       B(7, this.deskVoice({ lampRight: true }), { ...this.i08a(), share: A0 }),
       B(8, this.deskVoice({ lampRight: false }), { ...this.i09a(), share: A0 }),
-      B(9, this.railVoice({ hour: 22, mist: 0.3, raid: 1, u: 0.6, v: 0.26, dir: -0.6, yaw: 0.5 }), { ...this.i10a(), share: A0 }),
+      B(9, this.railVoice({ hour: 4.92, mist: 0.3, raid: 1, u: 0.6, v: 0.26, dir: -0.6, yaw: 0.5 }), { ...this.i10a(), share: A0 }),
       B(10, this.hallVoice({ u: 0.55, v: 0.27, lamps: [[0.03, 0.34]] }), { ...this.i11a(), share: A0 }),
       B(11, this.hallVoice({ u: 0.58, v: 0.24, lamps: [[0.06, 0.42]] }), { ...this.i12a(), share: A0 }),
       B(12, this.railVoice({ hour: 5.4, mist: 1.1, raid: 0, u: 0.47, v: 0.24, dir: 0.25, yaw: 0 }), { ...this.i13a(), share: A0 }),
@@ -643,6 +680,8 @@ export class FlowTwins {
   }
 
   /** Common entry: everything twin hidden, then this shot's set and light. */
+  // (Flow's night is a blue, moonlit day-for-night: the night shots use the game's pre-dawn twilight hour, 4.92 h, which
+  //  reads like it; a true 22-23 h is near black)
   private begin(o: { room?: boolean; hour?: number; mist?: number; raid?: number; focus?: V3; show?: string[] }) {
     const h = this.h;
     this.hideAll(); h.crew(false); for (const s of this.fleet) s.visible = false;
@@ -721,7 +760,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 30,
       enter: () => {
-        this.begin({ room: true });
+        this.begin({ room: true, show: ['deskBack'] }); this.h.lamp.intensity = 1.2;
         const p = rp();
         // the desk room: she kneels behind the desk facing +z; the camera in front, a little to one side
         cam = p.clone().add(V(o.lampRight ? 0.3 : -0.3, 0.95, 1.6));
@@ -793,20 +832,21 @@ export class FlowTwins {
     return {
       share: 1, fov: 34,
       enter: () => {
-        this.begin({ hour: 8.6, mist: 0.15, raid: 0, focus: gateP, show: ['gate'] });
+        this.begin({ hour: 6.9, mist: 0.6, raid: 0, focus: gateP, show: ['gate'] });   // Flow: early, the yard in the walls' shade, a cool haze
         const c = this.cast;
-        const pF = gy(fr.at3(0.28, 0.6, 10.5)), pK = gy(fr.at3(0.4, 0.6, 10.2)), pS = gy(fr.at3(0.58, 0.62, 9.6));
-        if (c.fatherArmour) { const a = c.fatherArmour; a.show(true).place(pF, Math.atan2(pK.x - pF.x, pK.z - pF.z)); a.play('idle'); a.pose = (x) => arm(x, 'Right', pK.clone().lerp(pF, 0.5).add(V(0, 1.15, 0))); }
-        if (c.brother) { const a = c.brother; a.show(true).place(pK, Math.atan2(pF.x - pK.x, pF.z - pK.z)); a.play('idle'); a.pose = (x) => { pitch(x.fig, x.b.Spine, 0.3); arm(x, 'Left', pK.clone().lerp(pF, 0.5).add(V(0, 1.1, 0))); }; }
+        // Flow I03: the three are close, waist-up to knees in frame (5–6 m), the father left, Kotarō centre, Sayo right
+        const pF = gy(fr.at3(0.3, 0.62, 6.2)), pK = gy(fr.at3(0.47, 0.62, 6.0)), pS = gy(fr.at3(0.68, 0.64, 5.4));
+        if (c.fatherCalm) { const a = c.fatherCalm; a.show(true).place(pF, Math.atan2(pK.x - pF.x, pK.z - pF.z)); a.play('idle'); a.pose = (x) => stand(x); }
+        if (c.brotherCalm) { const a = c.brotherCalm; a.show(true).place(pK, Math.atan2(pF.x - pK.x, pF.z - pK.z)); a.play('idle'); a.pose = (x) => stand(x); }
         this.h.placeSayo('bow', pS, Math.atan2(pK.x - pS.x, pK.z - pS.z));
         const fan = this.groups.fan; fan.visible = true; fan.position.copy(pK.clone().lerp(pF, 0.5).add(V(0, 1.2, 0))); fan.rotation.y = fr.faceCam(fan.position);
         // the horses and the rider, the column of ashigaru before the gate
-        this.horses.forEach((hs, i) => { const p = gy(fr.at3([0.06, 0.48, 0.17, 0.62][i], 0.62, [12, 16, 19, 22][i])); hs.position.copy(p); hs.rotation.y = [0.2, -1.5, 0.1, -1.4][i]; hs.visible = true; });
+        this.horses.forEach((hs, i) => { const p = gy(fr.at3([0.06, 0.4, 0.16, 0.56][i], 0.62, [9, 11, 14, 16][i])); hs.position.copy(p); hs.rotation.y = [0.2, -1.5, 0.1, -1.4][i]; hs.visible = true; });
         if (c.rider) { const r = c.rider; const hp = this.horses[1].position; r.show(true).place(hp.clone(), -1.5 + Math.PI / 2); r.play('idle'); r.pose = (x) => ride(x, hp.y + 1.55); }
-        ['guard1', 'guard2', 'guard3', 'guard4'].forEach((k, i) => { const a = c[k]; if (!a) return; const p = gy(fr.at3(0.12 + i * 0.07, 0.6, 18 + i * 1.5)); a.show(true).place(p, fr.faceCam(p) + 0.6); a.play('idle'); a.pose = null; });
+        ['guard1', 'guard2', 'guard3', 'guard4'].forEach((k, i) => { const a = c[k]; if (!a) return; const p = gy(fr.at3(0.1 + i * 0.08, 0.6, 12 + i * 1.2)); a.show(true).place(p, fr.faceCam(p) + 0.6); a.play('idle'); a.pose = null; });
         const bn = this.groups.gate.children.filter((o) => !this.horses.includes(o) && o !== this.groups.fan);
-        bn.forEach((b, i) => { const p = gy(fr.at3(0.1 + i * 0.12, 0.5, 26)); b.position.copy(p); b.visible = true; });
-        this.key.position.copy(gateP).add(V(-40, 60, -30)); this.key.target.position.copy(gateP); this.key.intensity = 0.4;
+        bn.forEach((b, i) => { const p = gy(fr.at3(0.08 + i * 0.12, 0.5, 18)); b.position.copy(p); b.visible = true; });
+        this.key.position.copy(gateP).add(V(-40, 60, -30)); this.key.target.position.copy(gateP); this.key.intensity = 0.6;
       },
       cam: path(cam, cam.clone().lerp(at, 0.04)), look: still(at),
     };
@@ -819,7 +859,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 44,
       enter: () => {
-        this.begin({ hour: 23, mist: 0.35, raid: 0.6, focus: S.o, show: ['bell', 'seam'] });
+        this.begin({ hour: 4.92, mist: 0.35, raid: 0.6, focus: S.o, show: ['bell', 'seam'] });
         const m = this.cast.monk;
         const p = S.L(-2.5, 0.5, 0.3);
         if (m) { m.show(true).place(p, S.yaw + Math.PI / 2); m.play('idle'); const st = () => S.L(-1.1, 3.35, 0.05); m.pose = (x) => { arm(x, 'Left', st()); arm(x, 'Right', st().add(V(0, -0.18, 0))); }; }
@@ -839,7 +879,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 42,
       enter: () => {
-        this.begin({ hour: 22.5, mist: 0.3, raid: 0.3, focus: R.at, show: ['road'] });
+        this.begin({ hour: 4.92, mist: 0.3, raid: 0.3, focus: R.at, show: ['road'] });
         const c = this.cast;
         const gy = (p: V3) => { p.y = this.h.heightAt(p.x, p.z); return p; };
         const pk = gy(fr.at3(0.5, 0.6, 7));
@@ -868,7 +908,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 40,
       enter: () => {
-        this.begin({ hour: 23, mist: 0.45, raid: 0.8, focus: S.o, show: ['beach'] });
+        this.begin({ hour: 4.92, mist: 0.45, raid: 0.8, focus: S.o, show: ['beach'] });
         const c = this.cast;
         const gy = (p: V3) => { p.y = Math.max(SEA_Y - 0.25, this.h.heightAt(p.x, p.z)); return p; };
         const pk = gy(fr.at3(0.42, 0.62, 7)), pr = gy(fr.at3(0.24, 0.62, 7.6));
@@ -913,7 +953,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 34,
       enter: () => {
-        this.begin({ room: true });
+        this.begin({ room: true, show: ['deskBack'] }); this.h.lamp.intensity = 1.2;
         const p = R.position;
         cam = p.clone().add(V(0.55, 0.98, 1.25));
         look = lookFor(cam, p.clone().add(V(0.02, 0.82, -0.3)), 34, 0.66, 0.24);
@@ -933,7 +973,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 30,
       enter: () => {
-        this.begin({ room: true });
+        this.begin({ room: true, show: ['deskBack'] }); this.h.lamp.intensity = 1.2;
         const p = R.position;
         const desk = p.clone().add(V(-0.06, 0.36, 0.02));
         cam = desk.clone().add(V(-0.35, 0.42, 0.55));
@@ -962,7 +1002,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 42,
       enter: () => {
-        this.begin({ hour: 22, mist: 0.3, raid: 1, focus: harbour, show: ['rail', 'keep', 'islands'] });
+        this.begin({ hour: 4.92, mist: 0.3, raid: 1, focus: harbour, show: ['rail', 'keep', 'islands'] });
         this.h.placeSayo('glove', feet, yaw);
         bird.group.visible = true; bird.group.scale.setScalar(1); bird.group.position.copy(glove()); bird.group.rotation.set(0, yaw, 0);
       },
@@ -1051,7 +1091,7 @@ export class FlowTwins {
     return {
       share: 1, fov: 36,
       enter: () => {
-        this.begin({ hour: 7.4, mist: 1.8, raid: 0, focus: B() });
+        this.begin({ hour: 5.75, mist: 2.0, raid: 0, focus: B() });
         h.crew(true);
         // the ships behind the boat, as Flow has them: one close at left, one mid, one far right
         const b = B(), camP = camAt(0), away = b.clone().sub(camP).setY(0).normalize(), side = V(away.z, 0, -away.x);

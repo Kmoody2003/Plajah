@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aspectLabel, busRenderSize, busSize, feedSizeForBus, mirrorsProgram, monitorSize,
-  normalizeBus, parseAspect, sameAspect, setBusAspect, setBusResolution, sizeForAspect,
+  normalizeBus, parseAspect, sameAspect, setBusAspect, setBusResolution, sizeForAspect, copiesStudioCanvas,
 } from '../services/ambo/busFormat';
 import { computePlacement, defaultFitMode } from '../services/ambo/outputFit';
 import { makeOutput } from '../services/ambo/outputRouter';
@@ -184,4 +184,12 @@ describe('default media placement', () => {
     const p = computePlacement({ w: 1920, h: 1080 }, { w: 3840, h: 1080 }, { mode: 'auto' });
     assert.equal(p.bars, 'side');
   });
+});
+
+test('Windows output windows render Program themselves unless the feed lives in the studio', () => {
+  const base = { mirrorsProgram: true, nativeWindow: true, needsStudioStream: false };
+  assert.equal(copiesStudioCanvas(base), false);
+  assert.equal(copiesStudioCanvas({ ...base, needsStudioStream: true }), true);
+  assert.equal(copiesStudioCanvas({ ...base, nativeWindow: false }), true);
+  assert.equal(copiesStudioCanvas({ ...base, nativeWindow: false, mirrorsProgram: false }), false);
 });

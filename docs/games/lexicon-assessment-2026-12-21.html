@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lexicon: The Unwriting, honest assessment</title>
+<meta name="claude:search" content="A candid review of Lexicon: The Unwriting, a 3D word and math action-adventure on Plajah: quality scores against learning-game leaders and AI game builders, blind spots, classroom readiness, market timing for schools and families, ethical monetization and an open-development plan to Q2 2027.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4f8,#020202);--ink:light-dark(#141018,#f3f1f6);--dim:light-dark(#5a5263,#a9a3b2);
+--glass:light-dark(rgba(20,0,40,.04),rgba(255,255,255,.05));--glass2:light-dark(rgba(20,0,40,.07),rgba(255,255,255,.09));
+--line:light-dark(rgba(20,0,40,.12),rgba(255,255,255,.10));
+--purple:#6B0099;--mag:#D40055;--orange:light-dark(#c25e00,#FF8C00);--cyan:light-dark(#007f8f,#00DAF3);--lilac:light-dark(#6a3fb5,#D0BCFF);--ok:light-dark(#05866a,#06D6A0);
+--grad:linear-gradient(135deg,#6B0099 0%,#D40055 100%)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;margin:0 0 .5em;letter-spacing:-.02em}
+h1{font-size:clamp(34px,5.4vw,54px);font-weight:900}
+h2{font-size:clamp(26px,3.4vw,38px);font-weight:800}
+h3{font-size:19px;font-weight:700;letter-spacing:-.01em}
+p{margin:0 0 1em;max-width:70ch}
+a{color:var(--cyan)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+section{padding:64px 0;border-top:1px solid var(--line)}
+.eye{font:700 13px Outfit,sans-serif;color:var(--orange);margin:0 0 10px}
+.dim{color:var(--dim)}
+.small{font-size:13.5px}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px 20px;max-width:1240px;margin:0 auto;white-space:nowrap}
+nav a{flex:none;font:600 14px Outfit,sans-serif;color:var(--ink);text-decoration:none;padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--line)}
+nav a:hover,nav a:focus-visible{background:var(--glass2);outline:2px solid var(--orange);outline-offset:1px}
+@media(min-width:900px){.bar{position:sticky;top:0;z-index:5;backdrop-filter:blur(16px) saturate(180%);background:light-dark(rgba(246,244,248,.82),rgba(2,2,2,.78));border-bottom:1px solid var(--line)}}
+header.hero{position:relative;overflow:hidden;padding:56px 0 48px;
+ background:radial-gradient(900px 520px at 85% 10%,rgba(212,0,85,.28),transparent 60%),radial-gradient(800px 600px at 5% 100%,rgba(107,0,153,.34),transparent 60%)}
+.brand{display:flex;align-items:center;gap:10px;font:800 15px Outfit,sans-serif;margin-bottom:28px}
+.brand i{width:30px;height:30px;border-radius:10px;background:var(--grad);box-shadow:0 6px 22px rgba(212,0,85,.34);display:inline-block}
+.hgrid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:36px;align-items:center}
+@media(max-width:860px){.hgrid{grid-template-columns:minmax(0,1fr)}}
+.lead{font-size:18px}
+.pill{display:inline-block;font:700 13px Outfit,sans-serif;padding:6px 12px;border-radius:999px;background:var(--glass2);border:1px solid var(--line);margin:0 6px 6px 0}
+.card{background:var(--glass);border:1px solid var(--line);border-radius:24px;padding:22px;backdrop-filter:blur(14px) saturate(180%)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}}
+/* score chart */
+.chart .row{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line)}
+.chart .lab{font:600 14px Outfit,sans-serif}
+.track{position:relative;height:26px;border-radius:999px;background:var(--glass)}
+.dot{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid var(--bg)}
+.dot.apex{width:22px;height:22px;margin:-11px 0 0 -11px;background:var(--grad);box-shadow:0 0 0 3px rgba(212,0,85,.25)}
+.dot.apex b{position:absolute;left:50%;top:-19px;transform:translateX(-50%);font:800 12px Outfit,sans-serif;color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;margin:12px 0 0}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.c-aaa{background:var(--cyan)}.c-astra{background:var(--orange)}.c-spawn{background:var(--lilac)}
+/* blind spots */
+.spot{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}
+.sev{font:800 13px Outfit,sans-serif;border-radius:999px;padding:5px 10px;text-align:center;align-self:start}
+.sev.h{background:var(--mag);color:#fff}.sev.m{background:var(--orange);color:#111}.sev.l{background:var(--glass2)}
+@media(max-width:600px){.spot{grid-template-columns:minmax(0,1fr);gap:6px}.sev{justify-self:start}}
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:700 14px Outfit,sans-serif;color:var(--dim)}
+td b{font-family:Outfit,sans-serif}
+/* map */
+.map{width:100%;height:auto;display:block;border-radius:28px;background:light-dark(#e8e3ee,#0b0712);border:1px solid var(--line)}
+.vlist{display:grid;gap:10px}
+.v{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--line)}
+.v .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 14px Outfit,sans-serif;color:#fff}
+.n.op{background:var(--purple)}.n.bl{background:#1f5fd1}.n.ps{background:var(--mag)}
+.v h3{margin:0 0 2px;font-size:16.5px}
+.v p{margin:0;font-size:14.5px;color:var(--dim)}
+/* plans */
+.plan h3{font-size:22px}
+.plan .tag{font:700 13px Outfit,sans-serif;color:var(--orange)}
+.plan ul,.card ul{padding-left:1.1em;margin:.4em 0 0}
+.plan li,.card li{margin:.3em 0}
+/* roadmap */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-radius:24px;overflow:hidden;border:1px solid var(--line)}
+.steps div{padding:18px;border-right:1px solid var(--line);background:var(--glass)}
+.steps div:last-child{border-right:0;background:linear-gradient(160deg,rgba(107,0,153,.30),rgba(212,0,85,.22))}
+.steps b{display:block;font:800 18px Outfit,sans-serif;margin-bottom:6px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}.steps div{border-right:0;border-bottom:1px solid var(--line)}}
+.big{font:900 clamp(34px,4.6vw,52px)/1 Outfit,sans-serif;letter-spacing:-.03em}
+.cta{display:inline-block;background:var(--grad);color:#fff;font:700 15px Outfit,sans-serif;padding:13px 22px;border-radius:999px;box-shadow:0 6px 22px rgba(212,0,85,.34);text-decoration:none}
+footer{padding:40px 0 60px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim);font-weight:600}.stack td:empty{display:none}}
+html{scroll-padding-top:72px}
+</style>
+<style>.chart .row .track .dot{transition:none} .tl{display:grid;gap:10px} .tl div{display:grid;grid-template-columns:9em minmax(0,1fr);gap:14px;padding:12px 16px;border-radius:16px;background:var(--glass);border:1px solid var(--line)} .tl b{font-family:Outfit,sans-serif} @media(max-width:600px){.tl div{grid-template-columns:minmax(0,1fr)}}</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+ <div class="brand"><i></i>Plajah · Games · internal assessment · 21 Dec 2026</div>
+ <div class="hgrid">
+  <div>
+   <p class="eye">Lexicon: The Unwriting</p>
+   <h1>The best idea in Plajah Games, with the least finished school side.</h1>
+   <p class="lead">Learning is the <em>rescue mechanic</em> inside a real 3D action-adventure: you strike an Unwritten creature, then save its word by spelling, weighing or solving it, and the world repaints. No big learning game does that. But under the idea sits a thin game: 46 words, regions never played end to end, no accessibility features, and nothing a teacher can use. It is a beautiful seed that has had no design attention for three weeks.</p>
+   <p><span class="pill">Idea: excellent</span><span class="pill">Content: thin</span><span class="pill">Classroom: not ready</span><span class="pill">Accessibility: missing</span></p>
+   <p class="small dim">Scores are my judgement on a 0–100 scale, from the code, tests and review shots. Nobody has played Lexicon end to end, so "gameplay" is an estimate.</p>
+  </div>
+  <div class="card chart" aria-label="Where it stands, 0 to 100"><h3>Where Lexicon stands</h3><div class="row"><div class="lab">Core idea</div><div class="track"><span class="dot" style="left:40%;background:var(--lilac)"></span><span class="dot" style="left:35%;background:var(--orange)"></span><span class="dot" style="left:70%;background:var(--cyan)"></span><span class="dot apex" style="left:90%"><b>90</b></span></div></div><div class="row"><div class="lab">Rendered look</div><div class="track"><span class="dot" style="left:45%;background:var(--lilac)"></span><span class="dot" style="left:40%;background:var(--orange)"></span><span class="dot" style="left:70%;background:var(--cyan)"></span><span class="dot apex" style="left:62%"><b>62</b></span></div></div><div class="row"><div class="lab">Gameplay depth</div><div class="track"><span class="dot" style="left:35%;background:var(--lilac)"></span><span class="dot" style="left:30%;background:var(--orange)"></span><span class="dot" style="left:75%;background:var(--cyan)"></span><span class="dot apex" style="left:35%"><b>35</b></span></div></div><div class="row"><div class="lab">Learning content</div><div class="track"><span class="dot" style="left:10%;background:var(--lilac)"></span><span class="dot" style="left:10%;background:var(--orange)"></span><span class="dot" style="left:90%;background:var(--cyan)"></span><span class="dot apex" style="left:18%"><b>18</b></span></div></div><div class="row"><div class="lab">Classroom tools</div><div class="track"><span class="dot" style="left:0%;background:var(--lilac)"></span><span class="dot" style="left:0%;background:var(--orange)"></span><span class="dot" style="left:85%;background:var(--cyan)"></span><span class="dot apex" style="left:5%"><b>5</b></span></div></div><div class="row"><div class="lab">Accessibility</div><div class="track"><span class="dot" style="left:10%;background:var(--lilac)"></span><span class="dot" style="left:10%;background:var(--orange)"></span><span class="dot" style="left:70%;background:var(--cyan)"></span><span class="dot apex" style="left:8%"><b>8</b></span></div></div><div class="row"><div class="lab">Uniqueness</div><div class="track"><span class="dot" style="left:35%;background:var(--lilac)"></span><span class="dot" style="left:30%;background:var(--orange)"></span><span class="dot" style="left:45%;background:var(--cyan)"></span><span class="dot apex" style="left:88%"><b>88</b></span></div></div><div class="key"><span><i style="background:linear-gradient(135deg,#6B0099,#D40055)"></i>Lexicon today</span><span><i style="background:var(--cyan)"></i>Learning-game leaders (Prodigy, Duolingo ABC)</span><span><i style="background:var(--orange)"></i>Astra-built web demos</span><span><i style="background:var(--lilac)"></i>Spawn games</span></div></div>
+ </div>
+</div></header>
+<div class="bar"><nav class="scroll" aria-label="Sections"><a href="#verdict">Verdict</a><a href="#genre">Vs the genre</a><a href="#blind">Blind spots</a><a href="#market">Market + timing</a><a href="#money">Monetization</a><a href="#open">Open development</a><a href="#q2">Q2 2027</a></nav></div>
+<main><section id="verdict"><div class="wrap"><p class="eye">The verdict</p><h2>Finish one temple, make it readable for a 7-year-old, then let teachers in.</h2><div class="grid3"><div class="card"><h3>What&#x27;s genuinely strong</h3><ul><li>A learning loop that is the game, not a quiz in front of it: lock on, strike, then save the word in slowed time (missing letter, arithmetic with hidden operands, word weight A=1…Z=26).</li><li>Words as powers: the Lyre turns typed words (LIGHT, TIME, GROW, RAIN, OPEN, MEND) into spells, and physics puzzles (gear ratios, mirrors, counterweights, a pendulum slowed by TIME) teach without saying so.</li><li>A world that shows the stakes: erasure drains the painted world to ink sketch, then to white. A Black lead, Kenne's own score, 12 villagers with routines.</li><li>Built on playkit as the first Game Studio adventure, so teachers or creators could one day edit its levels and rules.</li></ul></div><div class="card"><h3>What&#x27;s holding it back</h3><ul><li>46 words in 3 tiers. A learning product needs hundreds per age band, tied to standards.</li><li>Six regions exist in code (village, Temple of Numerals, cavern, mine cart, rapids, the Wilds) but none has been played end to end; there is no sign-off on names or canon.</li><li>No read-aloud, dyslexia font, text size, contrast or reduce-motion, in a reading game whose youngest band is ages 7–10.</li><li>Performance was last measured in November, before half the world was added. School Chromebooks are untested.</li></ul></div><div class="card"><h3>The three moves that matter most</h3><ul><li><b>One finished slice:</b> the village and the Temple of Numerals, about 30 minutes, played end to end and signed off.</li><li><b>Wire in what Plajah already has:</b> the read-aloud and learning-support layer, and a word list per age band from the year curriculum.</li><li><b>A teacher view:</b> assign a band, see which words and skills each child rescued. That is what turns a nice game into something a school adopts.</li></ul></div></div></div></section><section id="genre"><div class="wrap"><p class="eye">Against the genre</p><h2>Unique in design, far behind in what schools actually buy.</h2><div class="scroll"><table class="stack"><thead><tr><th></th><th>Lexicon</th><th>Prodigy Math</th><th>Duolingo ABC / Math</th><th>Astra / Spawn web games</th></tr></thead><tbody><tr><td><b>Learning inside the action</b></td><td>Yes: rescue mechanic</td><td>Quiz gate before a turn</td><td>Lesson is the game</td><td>Rarely</td></tr><tr><td><b>Content depth</b></td><td>46 words, generated math</td><td>Huge, standards-mapped</td><td>Huge, adaptive</td><td>Shallow</td></tr><tr><td><b>Teacher tools</b></td><td>None</td><td>Strong (free core)</td><td>Light</td><td>None</td></tr><tr><td><b>Accessibility</b></td><td>None yet</td><td>Good</td><td>Very good</td><td>Varies</td></tr><tr><td><b>Production look</b></td><td>3D, painted, WebGPU</td><td>2D cartoon</td><td>2D polished</td><td>Varies</td></tr><tr><td><b>Runs on a school Chromebook</b></td><td>Unknown</td><td>Yes</td><td>Yes</td><td>Usually</td></tr></tbody></table></div></div></section><section id="blind"><div class="wrap"><p class="eye">Blind spots</p><h2>The gaps that would stop a school, a parent or a reviewer.</h2><div class="spot"><span class="sev h">High</span><div><h3>No accessibility in a reading game</h3><p>Children who struggle to read are the ones a word game should serve. Read-aloud already exists in Plajah (the learning-support layer); it is simply not wired in.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Content volume</h3><p>46 hard-coded words cannot carry a school year. Move words to project data, generate lists per band from the year curriculum, and add spelling and vocabulary ladders.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Children&#x27;s privacy</h3><p>Saves are local only, which is safe, but there is no age gate or parental consent path. Anything that adds accounts, chat or analytics for under-13s has to meet the updated COPPA rule and school data agreements first.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>School hardware</h3><p>WebGPU-first 3D on low-end Chromebooks is a real risk. A 2D or low-detail "classroom mode" may be needed.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>No playthrough evidence</h3><p>Region set pieces were built in one pass each and never reviewed in a full run. Lexicon is also outside the shared telemetry and playthrough coach.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Canon not confirmed</h3><p>Kenne never signed off the invented names (Glossa Hollow, the Redactor, Hushlings) or what "combat triggers after the word" means.</p></div></div><div class="spot"><span class="sev l">Low</span><div><h3>Code shape</h3><p>main.ts is 2,566 lines. Fine now, but a classroom mode and teacher hooks will be easier after a split.</p></div></div></div></section><section id="market"><div class="wrap"><p class="eye">Market and timing</p><h2>Two doors with fixed calendars: schools buy in spring, families play in summer.</h2><div class="grid3"><div class="card"><h3>Families (first)</h3><p>Parents want screen time that is clearly good for their kids. A beautiful 3D adventure where reading saves the world is an easy story to tell, and it fits Plajah's churches, homeschool groups and families. <b>Window:</b> the summer reading slide, June to August 2027.</p></div><div class="card"><h3>Schools (second)</h3><p>Teachers adopt free tools that show progress; districts buy in spring for the autumn. <b>Window:</b> pilot classrooms February to May 2027, so that a school-ready build exists by July for August back-to-school. Missing spring means waiting a year for district budgets.</p></div><div class="card"><h3>What limits it</h3><p>Trust (privacy and safety), proof of learning, and the hardware in classrooms. None is solved by more levels; all are solved by the teacher view, accessibility and a low-spec mode.</p></div></div></div></section><section id="money"><div class="wrap"><p class="eye">Three monetization plans that fit Plajah</p><h2>Free to play and learn, always. Pay for more world, or for the classroom.</h2><div class="grid3"><div class="card plan"><p class="tag">Plan 1 · families</p><h3>Free core, paid chapters</h3><ul><li>The first temple and village free forever, no ads, no loot.</li><li>New regions sold as one-time chapters (a book you own), honest price on the box.</li><li>Family sharing included: one purchase covers the household.</li></ul></div><div class="card plan"><p class="tag">Plan 2 · schools</p><h3>Free for teachers, paid for districts</h3><ul><li>Every teacher and class free, including the teacher view.</li><li>Districts pay per school for rostering, standards reports and support.</li><li>No student data sold or used for ads, written into the agreement.</li></ul></div><div class="card plan"><p class="tag">Plan 3 · creators</p><h3>Teacher-made levels</h3><ul><li>Teachers and creators build word worlds in Game Studio.</li><li>Free to share; creators can sell premium packs, keeping most of the price (Plajah's direct-sales rule).</li><li>Every pack reviewed for children's safety before it is listed.</li></ul></div></div></div></section><section id="open"><div class="wrap"><p class="eye">Developing in the open</p><h2>Weekly builds work here too, but the early testers should be teachers and parents.</h2><div class="tl"><div><b>Jan 2027</b><span>Wire read-aloud and text options; play the village and temple end to end; fix what breaks. Weekly build on Plajah with a public changelog.</span></div><div><b>Feb–Mar</b><span>Word lists per age band from the year curriculum; a simple teacher view (assign a band, see rescued words). Invite 5–10 classrooms and a homeschool group.</span></div><div><b>Apr–May</b><span>Chromebook and phone performance pass; a low-detail classroom mode; the second region finished. Collect the pilot classes' results.</span></div><div><b>June</b><span>Summer launch for families: "Lexicon summer reading". Pilot results become the story for district conversations.</span></div></div></div></section><section id="q2"><div class="wrap"><p class="eye">Where it should be by the end of Q2 2027</p><h2>Realistic target: one excellent chapter, accessible, with a working teacher view.</h2><div class="grid3"><div class="card"><h3>Achievable</h3><ul><li>30–45 minutes of finished, signed-off play.</li><li>Read-aloud and dyslexia-friendly text options.</li><li>Hundreds of words across three bands.</li><li>A teacher view used by real classes.</li></ul></div><div class="card"><h3>Stretch</h3><ul><li>A second chapter.</li><li>Typing-free mode for younger players.</li><li>A Game Studio template teachers can edit.</li></ul></div><div class="card"><h3>Not by Q2</h3><ul><li>District rostering and formal standards reports.</li><li>The full open world.</li><li>A paid chapter: earn trust first.</li></ul></div></div></div></section></main>
+<footer><div class="wrap small dim">Sources: games/lexicon (words.ts, ciphers.ts, guide.ts, cavern.ts, setpieces.ts, wilds.ts), playkit/learning/challenges.ts, docs/lexicon-direction.md, docs/lexicon-visual-identity.md, data/plajahGamesCatalog.ts, Lexicon tests and review shots. Prepared by Claude for Plajah, private draft.</div></footer>
+</body>
+</html>

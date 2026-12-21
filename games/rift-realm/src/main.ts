@@ -1,3 +1,4 @@
+import { setCastQuality } from './castSurface';
 // Rift Realm entry point: WebGPU renderer, Soul Vessels, Touch/Gamepad, Rhythm & Plajah Bridge.
 import { play, initPlaythrough } from './playthrough';
 import * as THREE from 'three/webgpu';
@@ -142,6 +143,7 @@ async function boot() {
   const adapter = (renderer.backend as any)?.device?.adapterInfo ?? {};
   const forced = new URLSearchParams(location.search).get('q') ?? (menuSettings.quality !== 'auto' ? menuSettings.quality : null);
   const gfx = pickGfx(adapter, forced);
+  setCastQuality(gfx.profile);
   const tier: Tier = gfx.tier;
   console.info('[rift-realm] tier', tier, adapter.vendor, adapter.architecture, `profile ${gfx.profile}`);
   setSecondaryTier(tier); // cloth / wing solver budget (secondary.ts)

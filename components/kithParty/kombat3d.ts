@@ -178,7 +178,8 @@ interface KartView {
  flashing:boolean;
 }
 
-export function createKombat3D(canvas:HTMLCanvasElement,initial:KombatState){
+/** `view`: which karts get a camera (online shows only this device's kart). Default: every human. */
+export function createKombat3D(canvas:HTMLCanvasElement,initial:KombatState,opts:{view?:number[]}={}){
  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.75));renderer.setSize(960,560,false);
  renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.outputColorSpace=T.SRGBColorSpace;
@@ -470,7 +471,7 @@ export function createKombat3D(canvas:HTMLCanvasElement,initial:KombatState){
   const g=new T.Group();g.name='fire';return g;
  };
 
- const humans=initial.karts.filter(k=>k.human);
+ const humans=opts.view?opts.view.map(i=>initial.karts[i]):initial.karts.filter(k=>k.human);
  const cameras=humans.map(()=>new T.PerspectiveCamera(62,960/560,.1,1600));
  const camTargets=humans.map(()=>new T.Vector3());
  let initialized=false;let lastEventT=-999;const seenEvents=new Set<KombatEvent>();

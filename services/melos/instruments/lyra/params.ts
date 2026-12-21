@@ -52,6 +52,9 @@ export const LY = {
   SYMPATHETIC: 1938,
   // Trumpet/brass: >0.5 plays the physical brass engine (brass.rs) instead of the older LYRA brass.
   PHYS: 1939,
+  // >0.5: a note's `timbre` expression is the player's live breath on the physical sax/brass
+  // (Opus/Blue Lantern horns swell and fade through the instrument, not just the fader).
+  BREATH_EXPR: 1940,
 } as const;
 
 export type LyraModel = 'guitar' | 'piano' | 'violin' | 'sax' | 'trumpet' | 'tine' | 'flute' | 'clarinet' | 'reed' | 'brass' | 'pluck';

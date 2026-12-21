@@ -152,6 +152,9 @@ export const GARMENTS: GarmentItem[] = [
   g('kosode-indigo', 'Indigo asa kosode', 'kosode', '#31334a', 'canvas', 'Sayo Flow turnaround', { roughness: 0.86 }),
   g('juban-white', 'White juban', 'juban', '#e8e3d6', 'plain', 'Sayo Flow turnaround', { roughness: 0.8 }),
   g('tabi-zori', 'White tabi on straw zori', 'tabi', '#efece4', 'plain', 'Sayo Flow turnaround'),
+  g('ls-navy-asa', 'Navy asa kosode (under armour)', 'longsleeve', '#2c3757', 'canvas', 'Haru Flow turnaround cd4a0112', { roughness: 0.86 }),
+  g('hakama-navy', 'Navy asa hakama', 'hakama', '#26304e', 'canvas', 'Haru Flow turnaround cd4a0112', { roughness: 0.88 }),
+  g('tabi-navy', 'Navy tabi on straw waraji', 'tabi', '#2a3048', 'canvas', 'Haru Flow turnaround cd4a0112'),
   // Era Clash cast (Kenne's Flow sheets, Era Clash Assets 12-17-26): the base layers under each character's Forge kit
   // (scripts/eraclash3d/characters/<id>-flow/rig.json, built on the rig by scripts/avatar/.eraKit.tmp.ts)
   g('gambeson-oat', 'Quilted gambeson sleeves', 'longsleeve', '#a99c7c', 'canvas', 'Knight Flow turnaround'),
@@ -368,6 +371,10 @@ export const LOOKS: Look[] = [
   }, '#4a5a6a'),
   L('era-daimyo', 'Lord Takamine', 'Armored daimyo Flow turnaround c9058c9a + turntable 9251fe3b', 'Era Clash: the daimyo', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 58, muscle: 0.55, mass: 0.5, height: 0.58 }, '#c8956e', {
     top: 'ls-black', outer: 'jinbaori-black', bottom: 'trousers-navy', feet: 'tabi-zori', hair: 'bun', hairColor: '#6e6a66', beard: 'mustache',
+  }, '#24160f'),
+  // Haru, the hero: the Flow sheet cd4a0112's cut (topknot, dou, sode, kusazuri, suneate) in red lacquer + navy lacing (Kenne 12-19)
+  L('era-haru', 'Haru', 'Samurai Flow turnaround cd4a0112 + armour material sheets 84eaae39/8d0fb9f0', 'Era Clash: Haru, the hero', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 1, age: 26, muscle: 0.7, mass: 0.45, height: 0.62 }, '#d2a27e', {
+    top: 'ls-navy-asa', bottom: 'hakama-navy', feet: 'tabi-navy', hair: 'sweptTopknot', hairColor: '#121014', beard: 'none',
   }, '#24160f'),
   L('era-captain', 'The armoured captain', 'Armored captain Flow turnaround ebab2b7f + turntable f83e7998', 'Era Clash: the dark captain', { blendA: 0.05, blendB: 0.1, blendC: 0.85, sex: 1, age: 40, muscle: 0.75, mass: 0.6, height: 0.57 }, '#c99a7a', {
     top: 'ls-iron', bottom: 'chausses-mail', feet: 'boot-combat', hair: 'crew', hairColor: '#1a1512', beard: 'none', gear: ['helmet-black'],

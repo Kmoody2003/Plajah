@@ -307,6 +307,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   group.add(ocean.mesh);
   setSeaSurface((x, z) => ocean.heightAt(x, z));
   const wake = new Wake(ocean);
+  wake.setDry(ocean.dryNode());   // no foam across the boats' floors (the sea's own dry holds)
   group.add(wake.group);
 
   // The town's surfaces (CC0 scans): sugi (Japanese cedar) boarding on the shopfronts, charred-black planks for

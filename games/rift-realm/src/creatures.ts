@@ -1,3 +1,4 @@
+import { wildlifeSurface } from './castSurface';
 // Cyber Forest creatures, modelled from the level's creature turnarounds (Cyber Forest Level Assets):
 // Electric Wolf, Poisonous Glowing Mantis, Bioluminescent Wasp (plasma stinger), the Alien Deer, the Storm Bat
 // (shape from a spread-wing frame of "Bat creature flying motion study", painted from that frame) and a swarm of
@@ -280,11 +281,7 @@ function load(kind: CreatureKind) {
     const { rgn, info } = regions(kind, geo);
     geo.setAttribute('rgn', new THREE.BufferAttribute(rgn, 4));
     const std = m0.material as THREE.MeshStandardMaterial;
-    const mat = new THREE.MeshStandardNodeMaterial({
-      map: std.map, normalMap: std.normalMap, roughnessMap: std.roughnessMap, metalnessMap: std.metalnessMap,
-      emissiveMap: std.emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.6, roughness: 0.75, metalness: 0.15,
-      side: THREE.DoubleSide, alphaTest: kind === 'wasp' ? 0.3 : 0,
-    });
+    const mat = wildlifeSurface(std, kind === 'wasp');
     if (std.map) mat.map!.colorSpace = THREE.SRGBColorSpace;
     if (mat.emissiveMap) mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
     mat.positionNode = motion(kind, info);
@@ -480,8 +477,7 @@ export class MothSwarm {
       const ph = new Float32Array(n); for (let i = 0; i < n; i++) ph[i] = this.m[i].ph * 10;
       geo.setAttribute('mph', new THREE.InstancedBufferAttribute(ph, 1));
       const std = m0.material as THREE.MeshStandardMaterial;
-      const mat = new THREE.MeshStandardNodeMaterial({ map: std.map, normalMap: std.normalMap, emissiveMap: std.emissiveMap, emissive: 0xffffff,
-        emissiveIntensity: 1.8, roughness: 0.6, side: THREE.DoubleSide });
+      const mat = wildlifeSurface(std, false, 1.8);
       if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
       if (mat.emissiveMap) mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
       const r = attribute<'vec4'>('rgn', 'vec4');

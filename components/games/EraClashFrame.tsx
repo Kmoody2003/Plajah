@@ -5,6 +5,7 @@ import { BASE_ACHIEVEMENTS, unlockAchievementByTrigger } from '../../services/ac
 import { useAchievements } from '../../contexts/AchievementContext';
 import type { AchievementTriggerType } from '../../types';
 import { launchTemplateProjectInChora } from '../../services/melos/eraClashChoraLaunch';
+import { attachEraClashNet } from './eraClashNet';
 
 /** The cues' Chora projects (services/melos/eraClashChoraProjects.ts), listed here so the frame stays light. */
 const CHORA_PROJECTS = ['title', 'japan', 'norse', 'italy', 'aztec', 'china', 'rome'].map((c) => `eraclash-${c}`);
@@ -35,9 +36,11 @@ export default function EraClashFrame({ onExit }: { onExit: () => void }) {
 
   useEffect(() => {
     const seen = new Set<string>();
+    const net = attachEraClashNet(() => frame.current?.contentWindow);
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
       const d = e.data as { type?: string; gameId?: string; trigger?: unknown; eventId?: unknown; id?: unknown; art?: unknown } | null;
+      if (net.handle(d)) return;
       if (d?.type === 'plajah.openChoraProject') {
         if (typeof d.id === 'string' && CHORA_PROJECTS.includes(d.id)) launchTemplateProjectInChora(d.id);
         return;
@@ -60,7 +63,7 @@ export default function EraClashFrame({ onExit }: { onExit: () => void }) {
       if (uid) unlockAchievementByTrigger(uid, trigger).catch(() => {});
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    return () => { window.removeEventListener('message', onMessage); net.dispose(); };
   }, [registerAndUnlock]);
 
   // Full window while playing; Plajah's chrome is covered and the page stops scrolling underneath.

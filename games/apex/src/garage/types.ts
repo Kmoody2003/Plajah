@@ -30,6 +30,12 @@ export interface GarageSave {
   log: LogEntry[];
   /** Chora Fest progression (src/garage/fest.ts); absent in saves from before it */
   fest?: import('./fest').FestSave;
+  /** Chora Fest disciplines, weekly season and Finale (src/garage/festTour.ts); absent in older saves */
+  tour?: import('./festTour').TourSave;
+  /** Apex Career: licences, championships, contracts (src/career/career.ts); absent in older saves */
+  career?: import('../career/career').CareerSave;
+  /** The Long Road story campaign (career/story.ts) */
+  story?: import('../career/story').StorySave;
   /** the driver name the player chose for the broadcast intro and grid (src/broadcast/driverName.ts); absent = their Plajah name, or "Driver" */
   driverName?: string;
 }

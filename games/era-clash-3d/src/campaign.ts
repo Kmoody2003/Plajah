@@ -62,7 +62,7 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { Opening } from './opening';
-import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady } from './flowFilm';
+import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady, takeEarlyCompare } from './flowFilm';
 import { Naval } from './naval';
 import { Interactions, type Offer, type OfferKind } from './core/interact';
 import { Traverse } from './core/traverse';
@@ -329,7 +329,8 @@ function applyClimate(dt: number) {
   climate.update(dt);
   const c = climate;
   // During the clandestine pre-dawn naval raid, hold sky just before daybreak and ease into dawn on the row home!
-  const seaHour = typeof naval !== 'undefined' ? naval.preDawnHour : null;
+  // (not while the opening holds its own hour: its rail dusk, gate morning and fog dawn are lit by that hour, not the raid's)
+  const seaHour = typeof naval !== 'undefined' && heldHour === null ? naval.preDawnHour : null;
   const elevDeg = seaHour !== null ? (seaHour - 5.95) * 14 : c.sunElevationDeg();
   const azDeg = ((seaHour ?? c.hour) - 18) * 15;
   lookCtl?.setClimate({ elevDeg, azDeg, cloud: c.cloud, precip: Math.max(c.rain, c.snow) });
@@ -715,8 +716,10 @@ async function enter(req: PrologueEnterRequest) {
     document.body.classList.add('filming');
     flowFilmUp = true;   // nothing drawn under the film until the engine has warmed (first frames took 16-40 s)
     // the engine film pre-rendered (film/engine/E01…E13) plays back beside the Flow edit; without it, the live engine joins
-    const prerendered = await engineClipsReady(params);
-    const cmp = playFlowCompare({ engineClips: prerendered });
+    // main.ts may have started it already, at the Chronicle's end, while this chunk was still booting
+    const early = takeEarlyCompare();
+    const { cmp, prerendered } = early ? await early
+      : await engineClipsReady(params).then((p) => ({ cmp: playFlowCompare({ engineClips: p }), prerendered: p }));
     if (!prerendered) loadNote = (pct, msg) => cmp.loading(pct, msg);
     let engineStarted = false;
     void stage1GpuReady.catch(() => {}).then(() => {
@@ -2404,6 +2407,7 @@ let camHold: (() => void) | null = null;
           kick.update(dt, camera);
           tick(dt);
           opening.frame(dt);
+          tickCastRigs(scene, dt);   // the rig cast's face, soft body and cloth wind in the film too
           if (sunFocus) { sun.target.position.copy(sunFocus); sun.position.copy(sunFocus).addScaledVector(sunDir, 280); }
           world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
           post.pipeline.render();

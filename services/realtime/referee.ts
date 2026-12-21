@@ -140,3 +140,84 @@ export class OpenWorldReferee implements Referee {
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * A 1v1 fighting duel played peer to peer with rollback (Era Clash). Both clients run the same deterministic fight, so both know the
+ * result: each reports `{ w: winnerSeat }` in its state when the match ends, and the duel settles only when both reports agree. A
+ * client that lies just fails to agree (no result); a player who leaves loses by forfeit.
+ */
+export class DuelReferee implements Referee {
+  private seats: number[] = [];
+  private claim = new Map<number, number>();
+  private out = new Set<number>();
+  private startAt = 0;
+  private endAt = 0;
+  constructor(private readonly maxMs = 15 * 60_000) {}
+  start(seats: number[], now: number): void { this.seats = seats.slice(0, 2); this.startAt = now; }
+  onState(seat: number, s: PlayerState, now: number): void {
+    if (this.endAt || !this.seats.includes(seat)) return;
+    const w = Number(s.w);
+    if (!Number.isInteger(w) || !this.seats.includes(w)) return;
+    this.claim.set(seat, w);
+    if (this.claim.size === this.seats.length && new Set(this.claim.values()).size === 1) this.endAt = now;
+  }
+  dnf(seat: number): void { if (!this.endAt && this.seats.includes(seat)) { this.out.add(seat); this.endAt = this.startAt + 1; } }
+  drainFinishes(): FinishEvent[] { return []; }
+  done(now: number): boolean { return !!this.endAt || (this.startAt > 0 && now - this.startAt > this.maxMs); }
+  standings(): Standing[] {
+    const agreed = this.claim.size === this.seats.length && new Set(this.claim.values()).size === 1 ? [...this.claim.values()][0] : null;
+    const left = [...this.out][0];
+    const winner = agreed ?? (left != null ? this.seats.find((x) => x !== left) : undefined);
+    return this.seats.map((seat) => {
+      const won = winner === seat;
+      const dnf = winner == null || (!won && this.out.has(seat));
+      return { seat, place: winner == null ? this.seats.indexOf(seat) + 1 : won ? 1 : 2, timeMs: null, dnf, progress: won ? 1 : 0, ...(won && left != null ? { why: 'forfeit-win' as const } : this.out.has(seat) ? { why: 'left' as const } : {}) };
+    });
+  }
+}
+
+/**
+ * Kith Party online (2–4 players, each device runs the same deterministic match with rollback). Each player reports the finishing
+ * order as a seat list, `{ o: "2,0,1" }`, when the match ends; the result stands once every player still in the room reports the same
+ * order. A player who leaves is placed after everyone who stayed. A stuck match ends unplaced after `maxMs`.
+ */
+export class PlacingReferee implements Referee {
+  private seats: number[] = [];
+  private claim = new Map<number, string>();
+  private out: number[] = [];
+  private startAt = 0;
+  private agreed: number[] | null = null;
+  constructor(private readonly maxMs = 90 * 60_000) {}
+  start(seats: number[], now: number): void { this.seats = seats.slice(); this.startAt = now; }
+  private settle(): void {
+    if (this.agreed) return;
+    const stay = this.seats.filter(s => !this.out.includes(s));
+    if (!stay.length) { this.agreed = []; return; }
+    if (stay.length === 1 && this.out.length) { this.agreed = stay; return; }
+    if (!stay.every(s => this.claim.has(s))) return;
+    const first = this.claim.get(stay[0])!;
+    if (!stay.every(s => this.claim.get(s) === first)) return;
+    const order = first.split(',').map(Number).filter(s => stay.includes(s));
+    if (order.length !== stay.length || new Set(order).size !== order.length) return;
+    this.agreed = order;
+  }
+  onState(seat: number, s: PlayerState, _now?: number): void {
+    if (this.agreed || !this.seats.includes(seat) || typeof s.o !== 'string' || s.o.length > 40) return;
+    this.claim.set(seat, s.o);
+    this.settle();
+  }
+  dnf(seat: number, _why?: string): void { if (!this.agreed && this.seats.includes(seat) && !this.out.includes(seat)) { this.out.push(seat); this.settle(); } }
+  drainFinishes(): FinishEvent[] { return []; }
+  done(now: number): boolean { return !!this.agreed || (this.startAt > 0 && now - this.startAt > this.maxMs); }
+  standings(): Standing[] {
+    const order = this.agreed ?? [];
+    const leftOrder = this.out.slice().reverse();
+    return this.seats.map((seat) => {
+      const i = order.indexOf(seat);
+      if (i >= 0) return { seat, place: i + 1, timeMs: null, dnf: false, progress: 1 - i / Math.max(1, this.seats.length) };
+      const j = leftOrder.indexOf(seat);
+      const place = j >= 0 ? order.length + j + 1 : order.length + 1;
+      return { seat, place, timeMs: null, dnf: true, progress: 0, ...(j >= 0 ? { why: 'left' as const } : {}) };
+    });
+  }
+}

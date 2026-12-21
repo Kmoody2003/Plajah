@@ -199,7 +199,8 @@ function playAction(rig: Rig, name: string, fade = .18) {
 }
 
 // ---------------------------------------------------------------- main
-export function createTennis3D(canvas: HTMLCanvasElement, initial: TennisState) {
+/** `view`: which players this screen follows (online: only this device's player). Default: every human. */
+export function createTennis3D(canvas: HTMLCanvasElement, initial: TennisState, opts: {view?: number[]} = {}) {
  const venue = venueById(initial.venue);
  const course: CourseDef = courseById(venue.id);
  const theme = kitTheme(venue.id);
@@ -411,7 +412,7 @@ export function createTennis3D(canvas: HTMLCanvasElement, initial: TennisState) 
  const starMat = own(new T.SpriteMaterial({map: glowTex, color: '#ffe14a', transparent: true, blending: T.AdditiveBlending, depthWrite: false}));
  const mixers: T.AnimationMixer[] = [];
  let disposed = false;
- const humanIdx = initial.players.map((p, i) => p.human ? i : -1).filter(i => i >= 0);
+ const humanIdx = opts.view ?? initial.players.map((p, i) => p.human ? i : -1).filter(i => i >= 0);
  const rigs: Rig[] = initial.players.map((p, i) => {
   const c = characterById(p.character), kk = kithKart(p.character);
   const root = new T.Group(); scene.add(root);

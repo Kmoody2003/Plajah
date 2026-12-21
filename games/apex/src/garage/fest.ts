@@ -58,6 +58,9 @@ export class Fest {
   isOpen(id: string): boolean { return this.s.open.includes(id); }
   closed(): FestSite[] { return this.sites.filter((x) => !this.isOpen(x.id)); }
 
+  /** FP from elsewhere (race results, live shows): the same rules as everything else */
+  award(fp: number, text: string, about?: FestAbout): FestEvent[] { return this.add(fp, text, about); }
+
   /** add FP; returns the events (the FP itself, and a pass if one was crossed) */
   private add(fp: number, text: string, about?: FestAbout): FestEvent[] {
     if (fp <= 0) return [];

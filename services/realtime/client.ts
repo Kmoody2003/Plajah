@@ -42,6 +42,7 @@ export type RtEvent =
   | { type: 'studioOp'; entry: RtStudioOpEnvelope }
   | { type: 'studioRole'; seat: number; role: RtCoBuildRole }
   | { type: 'studioDenied'; reason: string }
+  | { type: 'relay'; from: number; d: string }
   | { type: 'error'; message: string };
 
 export interface RealtimeClientOpts {
@@ -239,6 +240,7 @@ export class RealtimeClient {
       case 'studioDenied':
         this.o.onEvent({ type: 'studioDenied', reason: String(m.reason || 'Permission denied') });
         return;
+      case 'relay': if (typeof m.d === 'string') this.o.onEvent({ type: 'relay', from: Number(m.from), d: m.d }); return;
       case 'error': this.o.onEvent({ type: 'error', message: String(m.msg || m.code) }); return;
       case 'closed': if (this.phase !== 'finished') this.setPhase('closed'); return;
       default: return;
@@ -254,6 +256,8 @@ export class RealtimeClient {
     }
     this.send({ t: 'state', s });
   }
+  /** Forward a short string to the other seats at once (games whose room has `relay`: WebRTC signalling, fallback inputs). */
+  relay(d: string): void { this.send({ t: 'relay', d }); }
   sendStudioInit(project: unknown): void { this.send({ t: 'studioInit', project }); }
   sendStudioOp(op: unknown, clientOpId?: string): void { this.send({ t: 'studioOp', op, ...(clientOpId ? { clientOpId } : {}) }); }
   setStudioRole(seat: number, role: 'builder' | 'player'): void { this.send({ t: 'studioRole', seat, role }); }

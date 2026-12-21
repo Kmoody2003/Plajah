@@ -1465,7 +1465,7 @@ export function createApexIronportTerrainTslMaterial(
       mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, col);
     }
     if (opts.gi) {
-      enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: 0.16 });
+      enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: 0.16, localRadiance: false });
     }
     return {
       material: mat,
@@ -1670,8 +1670,9 @@ export function createApexIronportTerrainTslMaterial(
     mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, col);
   }
 
+    // the terrain is at WebGPU's 16-texture limit: the per-place radiance texture pushed it over and the ground drew white (teaser bisect 12-21)
   if (opts.gi) {
-    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0.14, detailTiling: 6.5, giBounceStrength: 0.18 });
+    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0.14, detailTiling: 6.5, giBounceStrength: 0.18, localRadiance: false });
   }
 
   return {

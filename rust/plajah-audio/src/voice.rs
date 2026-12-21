@@ -1220,10 +1220,16 @@ impl Voice {
             self.lyra.release(p);
         }
         self.lyra.update_live(p);
+        // LY_BREATH_EXPR: the note's `timbre` expression is the player's breath (renderer horns).
+        let breath_expr = p.get(LYRA_BASE + LY_BREATH_EXPR) > 0.5 && self.expr.timbre > 0.0 && self.lyra.breath_driven();
+        if breath_expr {
+            self.lyra.drive_breath(self.expr.timbre, p);
+        }
         let bend_range = (p.get(P_BEND_RANGE) * 24.0).max(2.0);
         let total_bend = (globals.pitch_bend + self.expr.pitch_bend).clamp(-1.0, 1.0);
         let bend = (2.0f32).powf((total_bend * bend_range) / 12.0);
-        let mod_wheel = (globals.mod_wheel + self.expr.pressure + self.expr.timbre * 0.5).clamp(0.0, 1.0);
+        let timbre_wheel = if breath_expr { 0.0 } else { self.expr.timbre * 0.5 };
+        let mod_wheel = (globals.mod_wheel + self.expr.pressure + timbre_wheel).clamp(0.0, 1.0);
         let level = p.get(P_MASTER_GAIN).max(0.0);
         for f in 0..frames {
             if self.start_delay > 0 {

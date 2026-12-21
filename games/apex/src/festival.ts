@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import type { FestivalData } from './openWorldEvents';
 import { mergeByMaterial } from './carBatch';
+import { buildMainStage } from './festivalMainStage';
 
 const PURPLE = '#7b2cbf', ORANGE = '#ff8c00', CYAN = '#00e5ff';
 
@@ -53,6 +54,13 @@ export function buildFestival(d: FestivalData, ground: (x: number, z: number) =>
     g.position.set(s.x, y, s.z);
     // face the stage toward the nearest open side: toward the map centre is a fair default for a crowd area between road and stage
     g.rotation.y = Math.atan2(-s.x, -(s.z - 0));
+    if (s.kind === 'main') {
+      // the main stage is touring scale (festivalMainStage.ts): truss roof, LED wall, moving heads; the progression's wall text has no board here
+      const ms = buildMainStage(); g.add(ms.group);
+      siteWalls.set(s.id, { mat: new THREE.MeshStandardMaterial(), name: s.name, kind: s.kind });
+      root.add(g);
+      continue;
+    }
     box(30 * k, 1.4, 18 * k, deckM, 0, 0.7, 0, g);
     for (const sx of [-1, 1]) {
       box(1.1, 13 * k, 1.1, steel, sx * 14.5 * k, 6.5 * k, -7 * k, g);

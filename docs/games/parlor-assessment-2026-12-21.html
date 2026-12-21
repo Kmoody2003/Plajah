@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plajah Parlor: card, board and live party games, honest assessment</title>
+<meta name="claude:search" content="A candid review of Plajah&#x27;s card, board and live party games: Spades, Bid Whist, Tunk, Dominoes, Euchre, Hearts, Chess, Checkers, play-chip Hold&#x27;em and Blackjack, Solitaire, Rhythm Checkers, tournaments, How to Play lessons, Parlor cosmetics and the live stream party games Sketch Rush, Brain Rush, Crowd Says and Impostor Night. Scores, blind spots, market timing, ethical monetization and an open-development plan to Q2 2027.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4f8,#020202);--ink:light-dark(#141018,#f3f1f6);--dim:light-dark(#5a5263,#a9a3b2);
+--glass:light-dark(rgba(20,0,40,.04),rgba(255,255,255,.05));--glass2:light-dark(rgba(20,0,40,.07),rgba(255,255,255,.09));
+--line:light-dark(rgba(20,0,40,.12),rgba(255,255,255,.10));
+--purple:#6B0099;--mag:#D40055;--orange:light-dark(#c25e00,#FF8C00);--cyan:light-dark(#007f8f,#00DAF3);--lilac:light-dark(#6a3fb5,#D0BCFF);--ok:light-dark(#05866a,#06D6A0);
+--grad:linear-gradient(135deg,#6B0099 0%,#D40055 100%)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;margin:0 0 .5em;letter-spacing:-.02em}
+h1{font-size:clamp(34px,5.4vw,54px);font-weight:900}
+h2{font-size:clamp(26px,3.4vw,38px);font-weight:800}
+h3{font-size:19px;font-weight:700;letter-spacing:-.01em}
+p{margin:0 0 1em;max-width:70ch}
+a{color:var(--cyan)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+section{padding:64px 0;border-top:1px solid var(--line)}
+.eye{font:700 13px Outfit,sans-serif;color:var(--orange);margin:0 0 10px}
+.dim{color:var(--dim)}
+.small{font-size:13.5px}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px 20px;max-width:1240px;margin:0 auto;white-space:nowrap}
+nav a{flex:none;font:600 14px Outfit,sans-serif;color:var(--ink);text-decoration:none;padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--line)}
+nav a:hover,nav a:focus-visible{background:var(--glass2);outline:2px solid var(--orange);outline-offset:1px}
+@media(min-width:900px){.bar{position:sticky;top:0;z-index:5;backdrop-filter:blur(16px) saturate(180%);background:light-dark(rgba(246,244,248,.82),rgba(2,2,2,.78));border-bottom:1px solid var(--line)}}
+header.hero{position:relative;overflow:hidden;padding:56px 0 48px;
+ background:radial-gradient(900px 520px at 85% 10%,rgba(212,0,85,.28),transparent 60%),radial-gradient(800px 600px at 5% 100%,rgba(107,0,153,.34),transparent 60%)}
+.brand{display:flex;align-items:center;gap:10px;font:800 15px Outfit,sans-serif;margin-bottom:28px}
+.brand i{width:30px;height:30px;border-radius:10px;background:var(--grad);box-shadow:0 6px 22px rgba(212,0,85,.34);display:inline-block}
+.hgrid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:36px;align-items:center}
+@media(max-width:860px){.hgrid{grid-template-columns:minmax(0,1fr)}}
+.lead{font-size:18px}
+.pill{display:inline-block;font:700 13px Outfit,sans-serif;padding:6px 12px;border-radius:999px;background:var(--glass2);border:1px solid var(--line);margin:0 6px 6px 0}
+.card{background:var(--glass);border:1px solid var(--line);border-radius:24px;padding:22px;backdrop-filter:blur(14px) saturate(180%)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}}
+/* score chart */
+.chart .row{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line)}
+.chart .lab{font:600 14px Outfit,sans-serif}
+.track{position:relative;height:26px;border-radius:999px;background:var(--glass)}
+.dot{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid var(--bg)}
+.dot.apex{width:22px;height:22px;margin:-11px 0 0 -11px;background:var(--grad);box-shadow:0 0 0 3px rgba(212,0,85,.25)}
+.dot.apex b{position:absolute;left:50%;top:-19px;transform:translateX(-50%);font:800 12px Outfit,sans-serif;color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;margin:12px 0 0}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.c-aaa{background:var(--cyan)}.c-astra{background:var(--orange)}.c-spawn{background:var(--lilac)}
+/* blind spots */
+.spot{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}
+.sev{font:800 13px Outfit,sans-serif;border-radius:999px;padding:5px 10px;text-align:center;align-self:start}
+.sev.h{background:var(--mag);color:#fff}.sev.m{background:var(--orange);color:#111}.sev.l{background:var(--glass2)}
+@media(max-width:600px){.spot{grid-template-columns:minmax(0,1fr);gap:6px}.sev{justify-self:start}}
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:700 14px Outfit,sans-serif;color:var(--dim)}
+td b{font-family:Outfit,sans-serif}
+/* map */
+.map{width:100%;height:auto;display:block;border-radius:28px;background:light-dark(#e8e3ee,#0b0712);border:1px solid var(--line)}
+.vlist{display:grid;gap:10px}
+.v{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--line)}
+.v .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 14px Outfit,sans-serif;color:#fff}
+.n.op{background:var(--purple)}.n.bl{background:#1f5fd1}.n.ps{background:var(--mag)}
+.v h3{margin:0 0 2px;font-size:16.5px}
+.v p{margin:0;font-size:14.5px;color:var(--dim)}
+/* plans */
+.plan h3{font-size:22px}
+.plan .tag{font:700 13px Outfit,sans-serif;color:var(--orange)}
+.plan ul,.card ul{padding-left:1.1em;margin:.4em 0 0}
+.plan li,.card li{margin:.3em 0}
+/* roadmap */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-radius:24px;overflow:hidden;border:1px solid var(--line)}
+.steps div{padding:18px;border-right:1px solid var(--line);background:var(--glass)}
+.steps div:last-child{border-right:0;background:linear-gradient(160deg,rgba(107,0,153,.30),rgba(212,0,85,.22))}
+.steps b{display:block;font:800 18px Outfit,sans-serif;margin-bottom:6px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}.steps div{border-right:0;border-bottom:1px solid var(--line)}}
+.big{font:900 clamp(34px,4.6vw,52px)/1 Outfit,sans-serif;letter-spacing:-.03em}
+.cta{display:inline-block;background:var(--grad);color:#fff;font:700 15px Outfit,sans-serif;padding:13px 22px;border-radius:999px;box-shadow:0 6px 22px rgba(212,0,85,.34);text-decoration:none}
+footer{padding:40px 0 60px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim);font-weight:600}.stack td:empty{display:none}}
+html{scroll-padding-top:72px}
+</style>
+<style>.chart .row .track .dot{transition:none} .tl{display:grid;gap:10px} .tl div{display:grid;grid-template-columns:9em minmax(0,1fr);gap:14px;padding:12px 16px;border-radius:16px;background:var(--glass);border:1px solid var(--line)} .tl b{font-family:Outfit,sans-serif} @media(max-width:600px){.tl div{grid-template-columns:minmax(0,1fr)}}</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+ <div class="brand"><i></i>Plajah · Games · internal assessment · 21 Dec 2026</div>
+ <div class="hgrid">
+  <div>
+   <p class="eye">Plajah Parlor: cards, boards and live party games</p>
+   <h1>Already live, quietly good, and one feature away from a real community: four people at a Spades table.</h1>
+   <p class="lead">This is the most finished part of Plajah Games, and it's already in production. There are 16 titles. The server referees every move and hides each player's hand. There are tournaments, lessons that are tested against the real rules, earned deck skins, and Rhythm Checkers, which nobody else has. The live party games are a real Plajah idea: viewers join a creator's stream from the feed with one tap. Its niche is clear and valuable. Spades, Bid Whist, Tunk and Dominoes are staples of Black American family life, and the big sites barely serve them. The catch is that partner games put you with a CPU partner, because the engine only seats two humans.</p>
+   <p><span class="pill">Live in production</span><span class="pill">Niche: real</span><span class="pill">Seats: 2 humans max</span><span class="pill">Moderation: half built</span></p>
+   <p class="small dim">Scores are my judgement on a 0–100 scale. The last recorded test runs were 119 passing (table games) and 20 (live games); I did not re-run them. Memory notes say most of the UI was never seen on a real phone.</p>
+  </div>
+  <div class="card chart" aria-label="Where it stands, 0 to 100"><h3>Where the Parlor stands</h3><div class="row"><div class="lab">Rules + fairness</div><div class="track"><span class="dot" style="left:35%;background:var(--lilac)"></span><span class="dot" style="left:30%;background:var(--orange)"></span><span class="dot" style="left:95%;background:var(--cyan)"></span><span class="dot apex" style="left:85%"><b>85</b></span></div></div><div class="row"><div class="lab">Catalog breadth</div><div class="track"><span class="dot" style="left:25%;background:var(--lilac)"></span><span class="dot" style="left:15%;background:var(--orange)"></span><span class="dot" style="left:95%;background:var(--cyan)"></span><span class="dot apex" style="left:35%"><b>35</b></span></div></div><div class="row"><div class="lab">Social play</div><div class="track"><span class="dot" style="left:30%;background:var(--lilac)"></span><span class="dot" style="left:10%;background:var(--orange)"></span><span class="dot" style="left:90%;background:var(--cyan)"></span><span class="dot apex" style="left:40%"><b>40</b></span></div></div><div class="row"><div class="lab">Live / stream play</div><div class="track"><span class="dot" style="left:20%;background:var(--lilac)"></span><span class="dot" style="left:5%;background:var(--orange)"></span><span class="dot" style="left:75%;background:var(--cyan)"></span><span class="dot apex" style="left:62%"><b>62</b></span></div></div><div class="row"><div class="lab">Polish + feel</div><div class="track"><span class="dot" style="left:30%;background:var(--lilac)"></span><span class="dot" style="left:25%;background:var(--orange)"></span><span class="dot" style="left:85%;background:var(--cyan)"></span><span class="dot apex" style="left:50%"><b>50</b></span></div></div><div class="row"><div class="lab">Safety + moderation</div><div class="track"><span class="dot" style="left:25%;background:var(--lilac)"></span><span class="dot" style="left:10%;background:var(--orange)"></span><span class="dot" style="left:85%;background:var(--cyan)"></span><span class="dot apex" style="left:42%"><b>42</b></span></div></div><div class="row"><div class="lab">Uniqueness</div><div class="track"><span class="dot" style="left:30%;background:var(--lilac)"></span><span class="dot" style="left:20%;background:var(--orange)"></span><span class="dot" style="left:50%;background:var(--cyan)"></span><span class="dot apex" style="left:72%"><b>72</b></span></div></div><div class="key"><span><i style="background:linear-gradient(135deg,#6B0099,#D40055)"></i>Plajah Parlor today</span><span><i style="background:var(--cyan)"></i>Leaders (Chess.com, Board Game Arena, Jackbox)</span><span><i style="background:var(--orange)"></i>Astra-built web demos</span><span><i style="background:var(--lilac)"></i>Spawn games</span></div></div>
+ </div>
+</div></header>
+<div class="bar"><nav class="scroll" aria-label="Sections"><a href="#verdict">Verdict</a><a href="#genre">Vs the field</a><a href="#blind">Blind spots</a><a href="#market">Market + timing</a><a href="#money">Monetization</a><a href="#open">Open development</a><a href="#q2">Q2 2027</a></nav></div>
+<main><section id="verdict"><div class="wrap"><p class="eye">The verdict</p><h2>Put four real people at the table, and make the Parlor the home of Spades online.</h2><div class="grid3"><div class="card"><h3>What&#x27;s genuinely strong</h3><ul><li>Server-refereed play with hidden hands stripped per seat, seeded deals and signed results: fair by design.</li><li>The culture: Spades, Bid Whist, Tunk and Dominoes alongside Chess, Checkers, Euchre, Hearts and Solitaire.</li><li>How to Play lessons and an in-game coach for 11 games, proven by tests that replay each lesson against the real rules.</li><li>Live party games (Sketch Rush, Brain Rush, Crowd Says, Impostor Night) played inside a creator's stream; child accounts never put on a stream.</li><li>Rhythm Checkers, earned Gilded and Living deck tiers, and tournaments from 2 to 128 players with no entry fees.</li></ul></div><div class="card"><h3>What&#x27;s holding it back</h3><ul><li>Two human seats per table: in Spades, Euchre and Bid Whist your partner is a CPU. That is not how anyone plays Spades.</li><li>Weak chess CPU, no difficulty levels.</li><li>Chat reports are stored but nobody can read them in an admin view; no block or mute found.</li><li>Lesson progress and equipped cosmetics are saved only on one device, against Plajah's sync-everywhere rule.</li><li>No daily deal or daily puzzle to bring people back.</li></ul></div><div class="card"><h3>The three moves that matter most</h3><ul><li><b>Four-seat tables</b> with invites and "fill with CPU" only when nobody joins.</li><li><b>Moderation that works:</b> a review queue for reports, block and mute.</li><li><b>A daily Spades hand</b> everyone plays, with a shared leaderboard: the habit loop.</li></ul></div></div></div></section><section id="genre"><div class="wrap"><p class="eye">Against the field</p><h2>Small catalog, strong niche, one idea nobody else has.</h2><div class="scroll"><table class="stack"><thead><tr><th></th><th>Plajah Parlor</th><th>Chess.com / Lichess</th><th>Board Game Arena / Pogo</th><th>Jackbox</th></tr></thead><tbody><tr><td><b>Spades, Bid Whist, Tunk, Dominoes</b></td><td>Yes</td><td>No</td><td>Some, thin</td><td>No</td></tr><tr><td><b>Catalog</b></td><td>16 titles + 4 live</td><td>Chess only, very deep</td><td>900+ (BGA)</td><td>50+ party games</td></tr><tr><td><b>Four humans at a table</b></td><td>Not yet</td><td>n/a</td><td>Yes</td><td>Up to 8–10</td></tr><tr><td><b>Inside a live stream</b></td><td>Yes, one tap from the feed</td><td>Watch only</td><td>No</td><td>Streamer plays, viewers on phones</td></tr><tr><td><b>Lessons</b></td><td>Tested lessons + coach</td><td>Excellent</td><td>Rules pages</td><td>n/a</td></tr><tr><td><b>Money</b></td><td>Play chips, earned cosmetics</td><td>Subscription</td><td>Subscription / ads</td><td>Paid packs</td></tr></tbody></table></div></div></section><section id="blind"><div class="wrap"><p class="eye">Blind spots</p><h2>The risks that grow with players.</h2><div class="spot"><span class="sev h">High</span><div><h3>Simulated gambling within reach of kids</h3><p>Hold'em and Blackjack use play chips only, which is right, but child accounts can reach them. Age-gate both, and never sell chips, refill them for money or make skins tradeable: that turns the Parlor into a social casino and breaks the no-held-money rule.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Moderation is half built</h3><p>Reports go into a collection nobody reads; drawings and nicknames in live games are not moderated; no block or mute. Fix before inviting strangers at scale.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Never seen on a phone</h3><p>Invites, the touch layout and the rail cards were checked in emulation only. Live party games were not tested on the real Go Live path.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Cheating at scale</h3><p>The referee stops illegal moves, but there is no engine detection in chess and no collusion detection in Hold'em or Hearts. Fine while small; plan for it before rankings matter.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Progress lost between devices</h3><p>Lessons and cosmetics on one device only.</p></div></div><div class="spot"><span class="sev l">Low</span><div><h3>No game-show channel</h3><p>The live party games could be a FAST channel (a hosted nightly show) and aren't yet.</p></div></div></div></section><section id="market"><div class="wrap"><p class="eye">Market and timing</p><h2>This one doesn&#x27;t need a launch. It needs the right nights.</h2><div class="grid3"><div class="card"><h3>Who it&#x27;s for</h3><p>Families and friends who already play these games at kitchen tables, cookouts and reunions; church fellowship nights; creators who want interactive streams. This is Plajah's core audience, already here.</p></div><div class="card"><h3>The calendar</h3><p><b>Now through February:</b> four-seat Spades and a Black History Month Spades and Bid Whist tournament. <b>Juneteenth and family reunion season (June–August 2027):</b> the Parlor's biggest natural moment. <b>Thanksgiving to New Year:</b> family game nights, paired with Project Grace.</p></div><div class="card"><h3>What limits it</h3><p>Not competition but empty tables. A card room with nobody in it feels dead. Scheduled game nights and invites from chat beat open matchmaking at this size.</p></div></div></div></section><section id="money"><div class="wrap"><p class="eye">Three monetization plans that fit Plajah</p><h2>Never chips for money. Earned looks, venues, and hosted nights.</h2><div class="grid3"><div class="card plan"><p class="tag">Plan 1 · Parlor+</p><h3>Venues and skins, priced plainly</h3><ul><li>Deck skins and table venues: earned by play, with some also for sale at a shown price.</li><li>No random packs, no chip sales, no refills for money.</li><li>Included in Plajah+.</li></ul></div><div class="card plan"><p class="tag">Plan 2 · hosted nights</p><h3>Creators and orgs run game nights</h3><ul><li>A creator or church hosts a live Parlor night on stream.</li><li>Viewers can tip the host directly (no money held by Plajah).</li><li>Plajah takes only its standard fee.</li></ul></div><div class="card plan"><p class="tag">Plan 3 · sponsored tournaments</p><h3>Free entry, sponsored prizes</h3><ul><li>Local businesses sponsor Spades and Dominoes tournaments.</li><li>Prizes paid by the sponsor straight to the winner; never entry fees.</li><li>Adults-only brackets for any prize of value.</li></ul></div></div></div></section><section id="open"><div class="wrap"><p class="eye">Developing in the open</p><h2>The Parlor is live, so build in public with the players already there.</h2><div class="tl"><div><b>Jan 2027</b><span>Four-seat tables and invites; moderation review queue, block and mute; age gate on Hold'em and Blackjack; sync lessons and cosmetics.</span></div><div><b>Feb 2027</b><span>Black History Month Spades and Bid Whist tournament with a live stream; a real-phone pass on every table.</span></div><div><b>Mar–Apr</b><span>Daily hand and daily puzzle; better chess CPU with levels; piece sets for board games.</span></div><div><b>May–June</b><span>Weekly hosted game-show night (a FAST channel slot); Juneteenth and reunion season events.</span></div></div></div></section><section id="q2"><div class="wrap"><p class="eye">Where it should be by the end of Q2 2027</p><h2>Realistic target: full tables every evening, safely moderated.</h2><div class="grid3"><div class="card"><h3>Achievable</h3><ul><li>Four humans at Spades, Euchre and Bid Whist.</li><li>Working reports, block and mute.</li><li>Daily hand with a leaderboard.</li><li>Progress synced everywhere.</li></ul></div><div class="card"><h3>Stretch</h3><ul><li>A weekly game-show channel.</li><li>Ranked ladders.</li></ul></div><div class="card"><h3>Not by Q2</h3><ul><li>A 100-game catalog: depth beats breadth here.</li><li>Anything involving real-money prizes from players.</li></ul></div></div></div></section></main>
+<footer><div class="wrap small dim">Sources: services/gamerNet (table.ts, registry.ts, games/, rhythm/, howto/, tourney/, cosmetics/), services/liveGames, components/games/table, components/liveGames, routes/gamerSocial.ts and gamerRealtime.ts, docs/GAMER_NETWORK.md, GAMER_SOCIAL.md, GAMER_TOGETHER.md, LIVE_PARTY_GAMES.md. Prepared by Claude for Plajah, private draft.</div></footer>
+</body>
+</html>

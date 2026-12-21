@@ -16,7 +16,17 @@ import {
   type BrowserCacheProgress,
   type BrowserGameCacheStatus,
 } from '../../services/gamePackages/browserCache';
-import { CATEGORY_LABEL, copyInvite, GameThumb, shortTitle, useConcourseFont } from './concourse/shared';
+import {
+  CATEGORY_LABEL,
+  copyInvite,
+  formatPlayedAgo,
+  GameThumb,
+  getLastPlayedAt,
+  hasLocalSave,
+  RECENT_PLAYS_EVENT,
+  shortTitle,
+  useConcourseFont,
+} from './concourse/shared';
 
 interface GameDetailPageProps {
   game: PlajahGameEntry;
@@ -37,6 +47,8 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
   const [cacheStatus, setCacheStatus] = useState<BrowserGameCacheStatus | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
   const [cacheProg, setCacheProg] = useState<BrowserCacheProgress | null>(null);
+  const [ledgerLastPlayedAt, setLedgerLastPlayedAt] = useState<number | null>(null);
+  const [recentTick, setRecentTick] = useState(0);
   const cacheAbortRef = useRef<AbortController | null>(null);
   const inDesktopApp = typeof window !== 'undefined' && Boolean((window as unknown as { __PLAJAH_WINUI__?: unknown; chrome?: { webview?: unknown } }).__PLAJAH_WINUI__ || (window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview);
 
@@ -73,11 +85,29 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
   };
 
   useEffect(() => {
+    const onRecent = () => setRecentTick((n) => n + 1);
+    window.addEventListener(RECENT_PLAYS_EVENT, onRecent);
+    return () => window.removeEventListener(RECENT_PLAYS_EVENT, onRecent);
+  }, []);
+
+  useEffect(() => {
     if (!isSignedIn()) return;
     let alive = true;
-    void gamer.me().then(r => { if (alive && !failed(r)) setMe(r.profile); });
+    void gamer.me().then(r => {
+      if (!alive || failed(r)) return;
+      setMe(r.profile);
+      if (r.profile?.uid) {
+        void gamer.history(r.profile.uid, 40).then(h => {
+          if (!alive || failed(h)) return;
+          const hit = (h.entries ?? [])
+            .filter(e => e.game === game.id || (game.id === 'cyber-ttt' && e.game === 'ttt'))
+            .sort((a, b) => b.at - a.at)[0];
+          setLedgerLastPlayedAt(hit?.at ?? null);
+        });
+      }
+    });
     return () => { alive = false; };
-  }, []);
+  }, [game.id]);
 
   useEffect(() => {
     const id = BOARD_ID[game.id]; setBoard([]);
@@ -94,6 +124,9 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
     return { id: trig, title: base?.title ?? net?.title ?? trig, description: base?.description ?? 'Verified on your Plajah gamer ledger', points: base?.pointsValue ?? net?.points ?? 25, unlocked };
   });
 
+  const lastPlayedAt = recentTick >= 0 ? getLastPlayedAt(game.id, ledgerLastPlayedAt) : null;
+  const canResume = Boolean(lastPlayedAt || hasLocalSave(game.id));
+  const primaryActionLabel = canResume ? 'Resume' : 'Play now';
   const shots = game.capturePending ? [] : game.screenshots;
   const invite = async () => setNotice(await copyInvite(game));
   const goLive = () => {
@@ -109,7 +142,33 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
         <button type="button" onClick={onBack}>{CATEGORY_LABEL[game.category]}</button><span>/</span>
         <span>{shortTitle(game)}</span>
       </nav>
-      <h1 className="gcx-gtitle">{shortTitle(game)}</h1>
+      <div className="gcx-ghead">
+        <h1 className="gcx-gtitle">{shortTitle(game)}</h1>
+        <div className="gcx-quickbar">
+          <button type="button" className="gcx-btn play" onClick={() => onPlayNow(game)}>
+            <Play size={17} fill="currentColor" /> {primaryActionLabel}
+          </button>
+          {game.directUrl && (
+            <a
+              className="gcx-btn ghost sm"
+              href={game.directUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open in a dedicated browser tab for best performance"
+            >
+              <ExternalLink size={14} /> Dedicated tab
+            </a>
+          )}
+          <button type="button" className="gcx-btn ghost sm" onClick={invite}>
+            <UserPlus size={14} /> Invite
+          </button>
+          {lastPlayedAt ? (
+            <span className="gcx-resume-tag">Played {formatPlayedAgo(lastPlayedAt)}</span>
+          ) : canResume ? (
+            <span className="gcx-resume-tag">Saved progress</span>
+          ) : null}
+        </div>
+      </div>
 
       <div className="gcx-gp">
         <div style={{ minWidth: 0 }}>
@@ -203,7 +262,7 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
             {[game.badge, 'Free to play', 'Gamer Network', game.synergy.liveStream ? 'Stream-ready' : null].filter(Boolean).map(t => <span key={t as string}>{t}</span>)}
           </div>
           <div className="gcx-buy">
-            <button type="button" className="gcx-btn play" onClick={() => onPlayNow(game)}><Play size={17} fill="currentColor" /> Play now</button>
+            <button type="button" className="gcx-btn play" onClick={() => onPlayNow(game)}><Play size={17} fill="currentColor" /> {primaryActionLabel}</button>
             {game.directUrl && (
               <a
                 className="gcx-btn ghost sm"
@@ -251,6 +310,24 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
             <div className="gcx-notice" aria-live="polite">{notice}</div>
           </div>
         </aside>
+      </div>
+
+      <div className="gcx-mob-cta" aria-label="Quick launch">
+        <button type="button" className="gcx-btn play" onClick={() => onPlayNow(game)}>
+          <Play size={17} fill="currentColor" /> {primaryActionLabel} {shortTitle(game)}
+        </button>
+        {game.directUrl && (
+          <a
+            className="gcx-btn ghost"
+            href={game.directUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open in dedicated browser tab"
+            title="Open in dedicated tab"
+          >
+            <ExternalLink size={16} />
+          </a>
+        )}
       </div>
     </div>
   );

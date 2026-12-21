@@ -20,6 +20,7 @@ MAG2 = 'Magistrate_Kuroda_material_refer*f160659b'
 LADY = 'Material_reference_sheet_for_Lad*7f073510'
 ARM = 'Material_reference_sheet_for_armor_84eaae39'
 ARM3 = 'Material_reference_sheet_for_armor_a6c02457'
+HARU = 'Material_reference_sheet_for_armor_8d0fb9f0'   # Haru's red lacquer + navy lacing (Kenne 12-19)
 TF = 'Material_reference_sheet_for_cha*1ad82851'
 TF2 = 'Material_reference_sheet_for_cha*5e166f4c'
 CHF = 'Material_reference_sheet_for_chi*2787801e'
@@ -46,6 +47,9 @@ CROPS = {
   'dmy_skin': (ARM, (.02, .25, .11, .47), 'skin'), 'dmy_lacquer': (ARM, (.26, .25, .48, .47), 'lacquer'),
   'dmy_lacing': (ARM, (.51, .25, .65, .47), 'cord'), 'dmy_gold': (ARM, (.83, .25, .98, .47), 'gold'),
   'dmy_cloth': (ARM, (.02, .74, .12, .96), 'wool'), 'dmy_iron': (ARM, (.31, .74, .45, .96), 'iron'),
+  'haru_skin': (HARU, (.025, .38, .16, .62), 'skin'), 'haru_lacquer': (HARU, (.19, .72, .32, .96), 'lacquer'),
+  'haru_lacing': (HARU, (.35, .38, .485, .62), 'cord'), 'haru_gold': (HARU, (.515, .38, .65, .62), 'gold'),
+  'haru_cloth': (HARU, (.84, .72, .975, .96), 'wool'), 'haru_tsuka': (HARU, (.515, .72, .65, .96), 'cord'),
   'arm_mail': (ARM3, (.02, .64, .15, .95), 'mail'), 'arm_plate': (ARM3, (.19, .64, .32, .95), 'iron'),
   'tf_skin_old': (TF, (.02, .51, .11, .74), 'skin'), 'tf_skin_mid': (TF, (.12, .51, .20, .74), 'skin'),
   'tf_skin_young': (TF, (.21, .51, .29, .74), 'skin'), 'tf_indigo': (TF, (.31, .51, .39, .74), 'linen'),

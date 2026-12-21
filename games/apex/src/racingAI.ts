@@ -224,7 +224,9 @@ export class CompetitionEngine {
     circuitPts: THREE.Vector3[],
     specs: CarSpec[],
     ground: (x: number, z: number) => number,
-    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId; level?: AiLevel; halfWidth?: number; barrierHalfWidth?: number }
+    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId; level?: AiLevel; halfWidth?: number; barrierHalfWidth?: number;
+      /** named rivals for the AI slots, in grid order (the career's drivers); otherwise the stock roster */ drivers?: readonly { name: string; paintHex: number; basePace: number }[];
+      /** the player's grid slot, 0 = pole (the career's qualifying); otherwise the back of the grid */ playerSlot?: number }
   ): RacerEntry[] {
     if (circuitPts.length < 3) {
       throw new Error('CompetitionEngine.createGrid requires at least 3 circuit points.');
@@ -320,10 +322,12 @@ export class CompetitionEngine {
     for (let i = 0; i < totalCars; i++) {
       const row = Math.floor(i / 2); // 0..5
       const col = i % 2; // 0 = left, 1 = right
-      const isPlayer = includePlayer && i === totalCars - 1;
-
-      const roster = DRIVER_ROSTER[i % DRIVER_ROSTER.length];
-      const spec = specs[i % specs.length];
+      const pSlot = Math.max(0, Math.min(totalCars - 1, options?.playerSlot ?? totalCars - 1));
+      const isPlayer = includePlayer && i === pSlot;
+      // the logical index: AI cars count up in grid order and the player is always the last, wherever they start, so specs keep their owners
+      const L = !includePlayer ? i : isPlayer ? totalCars - 1 : i < pSlot ? i : i - 1;
+      const roster = (!isPlayer && options?.drivers?.[L]) || DRIVER_ROSTER[L % DRIVER_ROSTER.length];
+      const spec = specs[L % specs.length];
 
       // Staggered 2x6 grid behind the start/finish line (t = 0)
       const distBehindStart = 7 + row * 9.0 + col * 4.2;

@@ -69,6 +69,38 @@ export class ApexSocialHud {
   private localChan: BroadcastChannel | null = null;
 
   constructor(private opts: ApexSocialHudOpts) {
+    if (typeof document !== 'undefined' && !document.getElementById('apex-social-hud-css')) {
+      const st = document.createElement('style');
+      st.id = 'apex-social-hud-css';
+      st.textContent = `
+        @media (max-width: 960px), (max-height: 540px) {
+          #apexSocialHud {
+            left: auto !important;
+            right: max(12px, env(safe-area-inset-right)) !important;
+            bottom: max(10px, env(safe-area-inset-bottom)) !important;
+            align-items: flex-end !important;
+          }
+          #apexSocialHud.is-driving:not(.is-open) {
+            display: none !important;
+          }
+          #apexSocialHud .ash-bar button {
+            padding: 5px 10px !important;
+            font-size: 10px !important;
+            min-height: 34px !important;
+          }
+        }
+        @media (max-height: 540px) and (orientation: landscape) {
+          #apexSocialHud:not(.is-open) {
+            left: max(10px, env(safe-area-inset-left)) !important;
+            right: auto !important;
+            bottom: max(10px, env(safe-area-inset-bottom)) !important;
+            align-items: flex-start !important;
+            display: none !important;
+          }
+        }
+      `;
+      document.head.appendChild(st);
+    }
     this.root = document.createElement('div');
     this.root.id = 'apexSocialHud';
     this.root.style.cssText =
@@ -125,6 +157,7 @@ export class ApexSocialHud {
 
     // Compact bottom-left pill bar (always light, 1-click access to Chat & Voice)
     const bar = document.createElement('div');
+    bar.className = 'ash-bar';
     bar.style.cssText = 'display:flex;align-items:center;gap:6px;pointer-events:auto';
 
     this.chatBtn = document.createElement('button');
@@ -183,6 +216,7 @@ export class ApexSocialHud {
 
   /** Reposition cleanly when the bottom-left racing minimap is active vs map overview. */
   setDrivingMode(driving: boolean): void {
+    this.root.classList.toggle('is-driving', driving);
     // Sit neatly beside PRE-ALPHA pill in menu/map view, and above the 210 px minimap in drive mode!
     this.root.style.left = driving ? '16px' : '114px';
     this.root.style.bottom = driving ? '248px' : '8px';
@@ -190,6 +224,7 @@ export class ApexSocialHud {
 
   toggleOpen(force?: boolean): void {
     this.open = force !== undefined ? force : !this.open;
+    this.root.classList.toggle('is-open', this.open);
     this.drawer.style.display = this.open ? 'block' : 'none';
     if (this.open) {
       this.unread = 0;

@@ -1,0 +1,64 @@
+<!doctype html><html><body style="margin:0;background:#222"><canvas id="c" style="width:100vw;height:100vh"></canvas>
+<script type="module">
+// Haru review (scratch, not shipped): old samurai_v3 (left) vs the new rig Haru (right). ?view=full|face|back
+import * as THREE from 'three/webgpu';
+import { loadCast, tickCastRigs, castRigOf } from '/src/core/castRig.ts';
+import { initKTX2 } from '/src/core/ktx2.ts';
+import { retarget, CMU_TO_CONTRACT } from '/src/core/character.ts';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+const C = '/games/era-clash/3d/assets/characters/';
+const q = new URLSearchParams(location.search), view = q.get('view') ?? 'full';
+const r = new THREE.WebGPURenderer({ canvas: document.getElementById('c'), antialias: true }); await r.init(); initKTX2(r);
+r.setPixelRatio(1); r.setSize(innerWidth, innerHeight, false);
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.0;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xd9d9d6);
+scene.add(new THREE.HemisphereLight(0xf4f1ea, 0x5a5650, 1.6));
+const key = new THREE.DirectionalLight(0xfff3e2, 3.0); key.position.set(1.5, 2.6, 2.4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xdfe8ff, 1.6); rim.position.set(-2, 2.2, -2.5); scene.add(rim);
+const fill = new THREE.DirectionalLight(0xffffff, 0.7); fill.position.set(-2, 1.2, 2); scene.add(fill);
+const cam = new THREE.PerspectiveCamera(view === 'face' ? 16 : 26, innerWidth / innerHeight, 0.05, 50);
+const figs = []; const mixers = [];
+async function add(url, x, ry) {
+  const f = await loadCast(url, C + 'fisherman.glb'); const s = f.scene;
+  const box = new THREE.Box3().setFromObject(s); s.position.x = x; s.rotation.y = ry; scene.add(s); figs.push(s);
+  const m = new THREE.AnimationMixer(s); const want = q.get('clip') ?? 'idle'; const idle = f.animations.find((a) => a.name === want) ?? f.animations.find((a) => a.name === 'idle') ?? f.animations[0]; window.CLIPS = f.animations.map((a) => a.name);
+  // ?mocap=02_01 (the hero's CMU walk) / 02_03 (run): what the game gives Haru, not the old models' clips
+  // ?capture=<name>: a Motion Capture lab take (captures/<name>.bvh, CMU joint names) on the figure
+  if (q.get('capture')) { const { BVHLoader } = await import('three/addons/loaders/BVHLoader.js'); const res = await new BVHLoader().loadAsync(`/games/era-clash/3d/assets/mocap/captures/${q.get('capture')}.bvh`); const g = new THREE.Group(); g.add(res.skeleton.bones[0]); g.updateMatrixWorld(true); let cl = res.clip; if (q.has('ground')) cl = (await import('/src/moves.ts')).groundClip(g, cl); m.clipAction(retarget(s, g, cl, 'capture', CMU_TO_CONTRACT)).play(); }
+  else if (q.get('mocap')) { const fbx = await new FBXLoader().loadAsync(`/games/ravencrest/assets/mocap/${q.get('mocap')}.fbx`); m.clipAction(retarget(s, fbx, fbx.animations[0], 'mocap', CMU_TO_CONTRACT)).play(); }
+  else if (idle && q.get('clip') !== 'none') m.clipAction(idle).play(); mixers.push(m); return box.max.y;
+}
+const ry = view === 'back' ? Math.PI : view === 'side' ? Math.PI / 2 : 0;
+const LIST = (q.get('figs') ?? 'samurai_v3,haru-rig').split(','); const X = view === 'face' ? 0.6 : 0.95;
+let h0 = 0, h1 = 0;
+for (let i = 0; i < LIST.length; i++) { const name = LIST[i]; await add(C + name + (name.endsWith('.glb') ? '' : '.glb'), (i - (LIST.length - 1) / 2) * X, ry); }
+if (view === 'side3') { cam.fov = 24; cam.position.set(2.6, 1.3, 2.6); cam.lookAt(0, 1.0, 0); cam.updateProjectionMatrix(); }
+else if (view === 'hand') { cam.fov = 14; cam.position.set(1.4, 0.95, 1.2); cam.lookAt(-0.25, 0.85, 0); cam.updateProjectionMatrix(); }
+else if (view === 'arm') { cam.fov = 22; cam.position.set(1.7, 1.45, 1.9); cam.lookAt(0.22, 1.12, 0); cam.updateProjectionMatrix(); }
+else if (view === 'face') { cam.position.set(0, 1.6, 1.4 + LIST.length * 1.0); cam.lookAt(0, 1.56, 0); }
+else { cam.position.set(0, 1.0, 2.6 + LIST.length * 1.5); cam.lookAt(0, 0.92, 0); }
+let t = 0, last = performance.now(); window.H = { h0, h1 }; window.FIGS = figs; window.THREE = THREE;
+r.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+  for (const m of mixers) m.update(dt); tickCastRigs(scene, dt, now);
+  r.render(scene, cam);
+});
+window.freeze = (sec) => { for (const m of mixers) m.setTime(sec); };
+// SNAP(times, file): render each time, tile them, save as a data URL through the mocap lab (D:/rr_work/mocap_t2/<file>)
+window.SNAP = async (times, file) => {
+  const W = 320, Hh = 440, out = document.createElement('canvas'); out.width = W * times.length; out.height = Hh; const g = out.getContext('2d');
+  for (let i = 0; i < times.length; i++) {
+    window.freeze(times[i]); tickCastRigs(scene, 1 / 60, performance.now());
+    // off-screen: a covered window never presents its canvas, so render into a target and read it back
+    const rt = new THREE.RenderTarget(W * 2, Hh * 2); const asp = cam.aspect; cam.aspect = W / Hh; cam.updateProjectionMatrix();
+    r.setRenderTarget(rt); await r.renderAsync(scene, cam); r.setRenderTarget(null); cam.aspect = asp; cam.updateProjectionMatrix();
+    const px = await r.readRenderTargetPixelsAsync(rt, 0, 0, W * 2, Hh * 2); rt.dispose();
+    const tmp = document.createElement('canvas'); tmp.width = W * 2; tmp.height = Hh * 2;
+    const id = new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), W * 2, Hh * 2); tmp.getContext('2d').putImageData(id, 0, 0);
+    if (r.backend?.isWebGLBackend) { g.save(); g.translate(i * W, Hh); g.scale(1, -1); g.drawImage(tmp, 0, 0, W * 2, Hh * 2, 0, 0, W, Hh); g.restore(); } else g.drawImage(tmp, 0, 0, W * 2, Hh * 2, i * W, 0, W, Hh);   // WebGL reads bottom-up
+    g.fillStyle = '#ff0'; g.font = '16px sans-serif'; g.fillText(times[i].toFixed(2) + 's', i * W + 6, 20);
+  }
+  await fetch('http://127.0.0.1:3248/__rrsave?to=work&path=' + encodeURIComponent(file), { method: 'POST', mode: 'no-cors', body: out.toDataURL('image/jpeg', 0.85) });
+  return out.width;
+};
+</script></body></html>

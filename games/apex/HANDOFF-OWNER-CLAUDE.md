@@ -263,3 +263,23 @@ Kenne: the geometry along the roads looked rudimentary. In-game raycasts named t
   building's base, so on a slope the steps/planters were 1-2 m under the ground and the flat apron slab poked through the terrain in
   scallops along the street. Now each piece (not the apron) is lifted by the ground's rise where it lands (groundAt passed from
   ironportTowerRuntime), and the apron is left out where the ground under it varies by more than 0.35 m.
+
+## Session 3g — Neon foliage + impostor ring wired behind flags (12-21, uncommitted)
+- Both default OFF; with neither flag the forest is the pre-flag EzTreeField + photographic cards. No region.ts change (flags read in
+  src/foliage/flags.ts). Capture URL: `?neonfoliage=1&impostorRing=1` (add `&heroTrees=1` if the machine's tier is 'low' or a phone,
+  since region.ts only loads hero trees otherwise). `?impostorRingR=` sets the ring's outer radius (default 640 m, 300..2400).
+- `?neonfoliage=1`: heroTrees.loadHeroes loads all four Neon variants keyed by manifest seed (107/211 fir A/B, 409/521 oak A/B = the
+  pnw-douglas-fir / nordic-spruce / great-lakes-oak / silver-birch sets EzTreeField already plants) and keeps aPivot (normalized),
+  aWind, aLeafThick. Hero buckets draw with src/foliage/neonMaterials.ts: Neon's own bark/spray textures; pivot wind, baked crown AO,
+  thickness backlit SSS, rain wetness; EzTreeField's IGN hand-over + instance tint. WebGPU = MeshStandardNodeMaterial (+ Playkit GI),
+  WebGL2 = the adapter's GLSL patched for instancing. B variants use their own baked atlases in TreeAtlasBatch (atlasMaps(oak, id)).
+- `?impostorRing=1`: src/foliage/impostorRingField.ts, one per EzTreeField: every tree point between the 3D envelope and the outer
+  radius drawn as the matching baked impostor (createImpostorRingNodeMaterial on WebGPU, shared across fields; createImpostorRingBatch
+  on WebGL2). Inner fade = complement of the 3D/atlas fade-out; new optional outer fade (uFarR) = complement of the cards' fade-in, and
+  syncEnvelope moves the cards' uNearR out to it only once every live field has filled its ring (falls back to cards if atlases fail).
+  Refresh every 24 m of camera travel; ≤12000 impostors per field (a capped field pulls the card ring back in to what it drew).
+- Tests: games/apex/tests/neonFoliage.test.ts (6) + foliage/heroTrees/treeAtlas suites, all pass. NOT yet seen on a GPU.
+- Look for in the first GPU run: LOD0→1→2 pops on near Neon trees (26/68 m bands), 3D→atlas swap at ~105-145 m, envelope (~230-250 m)
+  and outer (~626 m) dithered seams, far-ring sparkle (atlases have no mips by design), SSS/wet brightness on spray, WebGL2 ring
+  colours (its own sun preset; only sun direction + FogExp2 are synced). Autumn street-tree leaf colours are not carried into the ring.
+- Assets: src/foliage/generated/impostors/ and generated/textures/ are untracked in git; they must ship with any build that uses these flags.

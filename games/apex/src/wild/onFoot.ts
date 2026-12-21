@@ -153,6 +153,7 @@ export class Walker {
   private dq = false;
   private rig = { root: new THREE.Group() as THREE.Object3D, wings: null as unknown, glidePose: { w: 0, pitch: 0 }, poseLayerW: 0, setPoseLayer(_n: string) { /* no pose clips here */ } };
   private glideMod: Promise<typeof import('../../../rift-realm/src/glide')> | null = null;
+  private avatarBooted = false;
   constructor(shirt = 0x2a5aa8, opts: { dq?: boolean } = {}) {
     this.dq = !!opts.dq;
     const skin = new THREE.MeshStandardMaterial({ color: 0xc89a7a, roughness: 0.6 }), top = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.75 });
@@ -168,6 +169,12 @@ export class Walker {
     this.legs = [-0.1, 0.1].map((x) => limb(this.hips, x, -0.04, 0.45, 0.45, 0.065, jeans, jeans, boot));
     this.arms = [-0.24, 0.24].map((x) => limb(this.torso, x, 0.5, 0.29, 0.27, 0.045, top, skin));
     this.mesh.visible = false;
+  }
+
+  /** Lazy-load the full Plajah Character Forge avatar + mocap only when the player steps out on foot (saves ~20s CPU + ~100 MB RAM during boot!). */
+  ensureAvatarLoaded(): void {
+    if (this.avatarBooted) return;
+    this.avatarBooted = true;
     if (typeof window !== 'undefined' && !location.search.includes('noavatar')) {
       void import('../avatar/roster').then((m) => {
         const wear = (id: ReturnType<typeof m.pickedAvatar>): void => {
@@ -216,6 +223,7 @@ export class Walker {
 
   /** get out beside the vehicle (on its left, the driver's door) */
   exit(x: number, y: number, z: number, yaw: number, ground: (x: number, z: number) => number): void {
+    this.ensureAvatarLoaded();
     const lx = Math.cos(yaw), lz = -Math.sin(yaw);
     this.pos.set(x + lx * 1.9, 0, z + lz * 1.9); this.pos.y = ground(this.pos.x, this.pos.z);
     this.yaw = yaw; this.speed = 0; this.vy = 0; this.grounded = true; this.active = true; this.mesh.visible = true;

@@ -716,7 +716,8 @@
             <button class="mode-btn" id="modeCampaign"><span class="mb-t">Story</span><span class="mb-d">Read the tale, then take the field beside your companions, chapter by chapter.</span></button>
             <button class="mode-btn" id="modeCpu"><span class="mb-t">Versus CPU</span><span class="mb-d">Face the CPU. Quick rounds, easy to learn.</span></button>
             <button class="mode-btn" id="mode2p"><span class="mb-t">2 Players</span><span class="mb-d">Two controllers or one keyboard. Settle it with the person next to you.</span></button>
-            <button class="mode-btn" id="modeOnline"><span class="mb-t">Online</span><span class="mb-d">Fight a friend anywhere: trade invite codes to connect directly.</span></button>
+            <button class="mode-btn" id="modeTraining"><span class="mb-t">Training</span><span class="mb-d">Practise on a dummy: frame data, combos, your inputs, and every warrior's move list.</span></button>
+            <button class="mode-btn" id="modeOnline"><span class="mb-t">Online</span><span class="mb-d">Quick Match, a room code, or an invite code. Rollback netcode keeps it sharp.</span></button>
             <button class="mode-btn" id="modeOptions"><span class="mb-t">Options</span><span class="mb-d">Difficulty, music, sound, rumble, controls and the move list.</span></button>
           </div>
           <p class="mode-cap" id="modeCap" aria-live="polite"></p>
@@ -785,6 +786,19 @@
             <span style="width:86px"></span>
           </div>
           <p class="onl-top" id="onlIntro">You fight as <b id="onlCharName"></b>. Online duels connect the two of you directly, browser to browser — no account and no middleman. Trade the codes below with your opponent however you like (text, chat, email) and the match begins.</p>
+          <div class="onl-card" id="roomCard" style="max-width:880px;flex-basis:100%;margin-bottom:14px">
+            <h3>Find a Match</h3>
+            <p>Through Plajah: a quick match against anyone waiting, or a private room with a 6-letter code. Rollback netcode, relayed when your network needs it.</p>
+            <div class="row">
+              <button class="btn primary" id="btnQuickMatch">Quick Match</button>
+              <button class="btn" id="btnCreateRoom">Create Room</button>
+              <span id="roomCodeOut" style="font:700 22px ui-monospace,Menlo,monospace;letter-spacing:.2em;color:#ffe9b0;align-self:center"></span>
+            </div>
+            <div class="row">
+              <input id="roomCodeIn" maxlength="6" placeholder="ROOM CODE" style="width:130px;background:#0f0a03;color:#e9dcbc;border:1px solid var(--line);border-radius:4px;padding:7px;font:700 15px ui-monospace,Menlo,monospace;letter-spacing:.2em;text-transform:uppercase">
+              <button class="btn" id="btnJoinRoom">Join Room</button>
+            </div>
+          </div>
           <div class="onl-cols">
             <div class="onl-card">
               <h3>Host a Duel</h3>
@@ -950,7 +964,7 @@
                 <p style="font-size:12.5px; margin:8px 0 0">Pair an Xbox controller over Bluetooth or USB — its native layout is picked up automatically. The first pad fights as Player 1; plug in a second and it becomes Player 2 in Local Versus.</p>
               </div>
             </div>
-            <p style="text-align:left">Best of three rounds, 60 seconds each in duels; Campaign battles end when the field is won or lost. Blocking blunts almost all damage. Landing and taking hits charges your super meter. Every warrior knows seven specials from Level 1: Flurry Jab, Haymaker, Roundhouse, Axe Kick, Rising Uppercut, Low Sweep/Throw, and Dash — see the Move List on the character select and pause screens. Attacks you tap a beat early are buffered and fire the moment you're free. On phones and tablets the touch controls appear during the match: left thumb moves (hold ◀ ▶, tap ▲ to jump, DASH to dash), right thumb fights (PUNCH, KICK, BLK, FLUR, HAYM, RNDH, AXEK, UPC, SWP, plus WPN and SUPER as they unlock). They are multi-touch — hold a direction and tap an attack at the same time. Hold the phone sideways for the biggest arena, and use Full Screen for an unobstructed view. In online duels the host's screen runs the match — a steady connection keeps it smooth.</p>
+            <p style="text-align:left">Best of three rounds, 60 seconds each in duels; Campaign battles end when the field is won or lost. Blocking blunts almost all damage. Landing and taking hits charges your super meter. Every warrior knows seven specials from Level 1: Flurry Jab, Haymaker, Roundhouse, Axe Kick, Rising Uppercut, Low Sweep/Throw, and Dash — see the Move List on the character select and pause screens. Attacks you tap a beat early are buffered and fire the moment you're free. On phones and tablets the touch controls appear during the match: left thumb moves (hold ◀ ▶, tap ▲ to jump, DASH to dash), right thumb fights (PUNCH, KICK, BLK, FLUR, HAYM, RNDH, AXEK, UPC, SWP, plus WPN and SUPER as they unlock). They are multi-touch — hold a direction and tap an attack at the same time. Hold the phone sideways for the biggest arena, and use Full Screen for an unobstructed view. Online duels use rollback netcode: your own moves answer at once, and the game quietly corrects when your opponent's arrive. Training mode shows every move's frame data.</p>
             <p style="text-align:left">In Campaign, the same moves carry you through battlefield brawls: you fight as one warrior beside two companions against waves of foes. Clear every wave to take the field and reach the next checkpoint. On touch devices the thumb controls work exactly as in a duel.</p>
             <div class="help-road">
               <h4>THE ROAD OF THE WARRIOR</h4>
@@ -1949,6 +1963,8 @@
         w2 = d.weapon; s2 = d.super; tag2 = "CPU · " + d.label;
       } else if (game.mode === "2p"){
         w1 = w2 = canWeapon(); s1 = s2 = canSuper(); tag1 = tag2 = "Lv " + profile.level;
+      } else if (game.mode === "training"){
+        w1 = w2 = true; s1 = s2 = true; tag1 = "Training"; tag2 = "Dummy";      /* everything unlocked to practise (training.js) */
       } else { /* online: flags arrive via net config */
         w1 = net.localWeapon; s1 = net.localSuper; w2 = net.remoteWeapon; s2 = net.remoteSuper;
         tag1 = "Lv " + profile.level; tag2 = net.remoteTag;
@@ -1976,7 +1992,7 @@
       setHudNames();
       updateTouchVisibility();
       startMusic(stageById(stageId).theme);
-      if (net.active && net.role === "host") netSend({ t:"start", p1: p1Char, p2: p2Char, stage: stageId, rw: net.remoteWeapon, rs: net.remoteSuper, tag: net.remoteTag });
+      if (net.active && net.role === "host" && !net.rb) netSend({ t:"start", p1: p1Char, p2: p2Char, stage: stageId, rw: net.remoteWeapon, rs: net.remoteSuper, tag: net.remoteTag });
     }
 
     function startRound(){
@@ -3156,7 +3172,7 @@
         m1: m1, m2: m2, hits: {}, n: def.comboN || 0 };
       musicMuffle(true);
       game.hitstop = 0;
-      if (net.active && net.role === "host") netSend({ t: "cine", a: att === game.p1 ? 1 : 2, k: kind, m: [m1, m2], n: def.comboN || 0, cs: game.crashSide || 0 });
+      if (net.active && net.role === "host" && !net.rb) netSend({ t: "cine", a: att === game.p1 ? 1 : 2, k: kind, m: [m1, m2], n: def.comboN || 0, cs: game.crashSide || 0 });
     }
     /* ---- BRUTALITY: a big combo that ends in a knockdown (or a KO) cuts away MK-style ----
        shot 0: extreme slow-motion close-up on the face as the second-to-last blow lands, X-ray of the skull
@@ -4518,7 +4534,8 @@
       } else if (game.phase === "roundEnd" && game.phaseT > 1.15){
         if (game.matchOver){
           game.phase = "done";
-          if (!(net.active && net.role === "guest")) awardXpAndShow();
+          if (window.RB && RB.active()) RB.matchDone();      /* netplay shows the result once the last frame is confirmed */
+          else if (!(net.active && net.role === "guest")) awardXpAndShow();
         } else {
           game.round++; startRound();
         }
@@ -4551,77 +4568,106 @@
       samurai:    { styleName: "Kenjutsu · Moon Iaido", passiveDesc: "Blade counter-parry + fast draw lunges", color: "#ffd878", alt: "#ff6b6b", exName: "Eclipse Flash",
         slots: {
           spPunch1: { id: "sigIaido", base: "hook", name: "Iaido Flash", dmg: 14, startup: 0.08, active: 0.14, recovery: 0.18, range: 138, kb: 340, up: -140, stun: 0.28, lunge: 480 },
-          spKick2:  { id: "sigPommel", base: "axeKick", name: "Crescent Split", dmg: 17, startup: 0.14, active: 0.15, recovery: 0.22, range: 122, kb: 300, up: -380, stun: 0.34, lunge: 210, knockdown: true, isKick: true }
+          spKick2:  { id: "sigPommel", base: "axeKick", name: "Crescent Split", dmg: 17, startup: 0.14, active: 0.15, recovery: 0.22, range: 122, kb: 300, up: -380, stun: 0.34, lunge: 210, knockdown: true, isKick: true },
+          spPunch2: { id: "sigKesa", base: "haymaker", name: "Kesa-giri Cleave", dmg: 16, startup: 0.13, active: 0.14, recovery: 0.23, range: 134, kb: 360, up: -200, stun: 0.33, lunge: 260, knockdown: true, extra: true },
+          spKick1:  { id: "sigMaeGeri", base: "highKick", name: "Mae-geri Drive", dmg: 12, startup: 0.07, active: 0.12, recovery: 0.17, range: 118, kb: 430, up: -80, stun: 0.27, lunge: 300, isKick: true, extra: true }
         } },
       viking:     { styleName: "Berserker · Stormwall", passiveDesc: "Hyper-armored smashes + heavy shield-chip", color: "#7cc8ff", alt: "#eef7ff", exName: "Ragnarok Cleave",
         slots: {
           spPunch2: { id: "sigCleave", base: "haymaker", name: "Seismic Cleave", dmg: 20, startup: 0.18, active: 0.16, recovery: 0.26, range: 132, kb: 520, up: -280, stun: 0.38, lunge: 240, armor: true, guardBreak: true, knockdown: true },
-          spPunch1: { id: "sigBarge", base: "hook", name: "Fjord Shoulder", dmg: 14, startup: 0.10, active: 0.16, recovery: 0.20, range: 118, kb: 410, up: -120, stun: 0.30, lunge: 430, armor: true }
+          spPunch1: { id: "sigBarge", base: "hook", name: "Fjord Shoulder", dmg: 14, startup: 0.10, active: 0.16, recovery: 0.20, range: 118, kb: 410, up: -120, stun: 0.30, lunge: 430, armor: true },
+          spKick1:  { id: "sigLongship", base: "highKick", name: "Longship Boot", dmg: 14, startup: 0.11, active: 0.14, recovery: 0.21, range: 122, kb: 400, up: -160, stun: 0.30, lunge: 280, armor: true, isKick: true, extra: true },
+          spKick2:  { id: "sigSkeggox", base: "haymaker", name: "Skeggox Hurl", dmg: 13, startup: 0.14, active: 0.10, recovery: 0.24, range: 110, kb: 300, up: -120, stun: 0.30, lunge: 120, cd: 1.2, proj: { kind: "hatchet", vx: 560, vy: -210, grav: 520, dmg: 13, life: 1.3 }, extra: true }
         } },
       knight:     { styleName: "Chivalry · Iron Bastion", passiveDesc: "Armored shield bash + towering overheads", color: "#f6d365", alt: "#d4e6ff", exName: "Bastion Judgement",
         slots: {
           spPunch1: { id: "sigBastion", base: "haymaker", name: "Shield Ram", dmg: 15, startup: 0.11, active: 0.17, recovery: 0.21, range: 124, kb: 480, up: -150, stun: 0.35, lunge: 420, armor: true, guardBreak: true },
-          spKick2:  { id: "sigJudgement", base: "axeKick", name: "Sun Judgement", dmg: 19, startup: 0.16, active: 0.15, recovery: 0.24, range: 130, kb: 340, up: -360, stun: 0.36, lunge: 190, knockdown: true, isKick: true }
+          spKick2:  { id: "sigJudgement", base: "axeKick", name: "Sun Judgement", dmg: 19, startup: 0.16, active: 0.15, recovery: 0.24, range: 130, kb: 340, up: -360, stun: 0.36, lunge: 190, knockdown: true, isKick: true },
+          spPunch2: { id: "sigMordhau", base: "haymaker", name: "Mordhau Strike", dmg: 17, startup: 0.15, active: 0.14, recovery: 0.25, range: 140, kb: 420, up: -240, stun: 0.36, lunge: 220, guardBreak: true, knockdown: true, extra: true },
+          spKick1:  { id: "sigIronGate", base: "highKick", name: "Iron Gate Stamp", dmg: 12, startup: 0.08, active: 0.12, recovery: 0.18, range: 112, kb: 380, up: -90, stun: 0.28, lunge: 250, armor: true, isKick: true, extra: true }
         } },
       jaguar:     { styleName: "Ocelotl · Obsidian Claw", passiveDesc: "Relentless blitz dashes + leaping pounces", color: "#ff9b42", alt: "#ff4838", exName: "Solar Frenzy",
         slots: {
           spPunch1: { id: "sigTwinRend", base: "flurry", name: "Obsidian Rend", dmg: 13, startup: 0.06, active: 0.16, recovery: 0.14, range: 118, kb: 230, up: -110, stun: 0.26, lunge: 410 },
-          spKick1:  { id: "sigPounce", base: "flyKick", name: "Predator Pounce", dmg: 16, startup: 0.09, active: 0.18, recovery: 0.18, range: 126, kb: 360, up: -340, stun: 0.30, lunge: 470, evade: true, isKick: true }
+          spKick1:  { id: "sigPounce", base: "flyKick", name: "Predator Pounce", dmg: 16, startup: 0.09, active: 0.18, recovery: 0.18, range: 126, kb: 360, up: -340, stun: 0.30, lunge: 470, evade: true, isKick: true },
+          spPunch2: { id: "sigMacuahuitl", base: "haymaker", name: "Macuahuitl Rake", dmg: 15, startup: 0.10, active: 0.15, recovery: 0.19, range: 132, kb: 300, up: -260, stun: 0.31, lunge: 380, knockdown: true, extra: true },
+          spKick2:  { id: "sigNightProwl", base: "sweep", name: "Night-Prowl Slide", dmg: 13, startup: 0.08, active: 0.14, recovery: 0.18, range: 140, kb: 260, up: -280, stun: 0.29, lunge: 460, evade: true, knockdown: true, isKick: true, extra: true }
         } },
       monk:       { styleName: "Shaolin · Seven-Star Qi", passiveDesc: "Ranged Qi spheres + sweeping lotus kicks", color: "#6df7c1", alt: "#fff4b8", exName: "Seven-Star Lotus",
         slots: {
           spPunch2: { id: "sigChiPalm", base: "haymaker", name: "Qi Palm Blast", dmg: 14, startup: 0.12, active: 0.14, recovery: 0.22, range: 112, kb: 360, up: -160, stun: 0.30, lunge: 140, cd: 1.05, proj: { kind: "qi", vx: 640, vy: 0, dmg: 13, life: 1.25 } },
-          spKick1:  { id: "sigLotus", base: "roundhouse", name: "Lotus Hurricane", dmg: 15, startup: 0.08, active: 0.18, recovery: 0.17, range: 134, kb: 330, up: -260, stun: 0.28, lunge: 320, isKick: true }
+          spKick1:  { id: "sigLotus", base: "roundhouse", name: "Lotus Hurricane", dmg: 15, startup: 0.08, active: 0.18, recovery: 0.17, range: 134, kb: 330, up: -260, stun: 0.28, lunge: 320, isKick: true },
+          spPunch1: { id: "sigCraneBeak", base: "flurry", name: "Crane Beak Strikes", dmg: 12, startup: 0.05, active: 0.16, recovery: 0.14, range: 112, kb: 220, up: -90, stun: 0.26, lunge: 300, extra: true },
+          spKick2:  { id: "sigTornadoHeel", base: "axeKick", name: "Tornado Heel", dmg: 16, startup: 0.12, active: 0.16, recovery: 0.22, range: 128, kb: 330, up: -360, stun: 0.34, lunge: 200, knockdown: true, isKick: true, extra: true }
         } },
       gladiator:  { styleName: "Murmillo · Crowdbreaker", passiveDesc: "Roar momentum + colosseum shockwaves", color: "#ff6e4a", alt: "#ffd166", exName: "Caesar's Roar",
         slots: {
           spPunch2: { id: "sigLariat", base: "haymaker", name: "Arena Lariat", dmg: 18, startup: 0.13, active: 0.16, recovery: 0.21, range: 134, kb: 470, up: -210, stun: 0.34, lunge: 390, armor: true },
-          spKick2:  { id: "sigStomp", base: "sweep", name: "Colosseum Stomp", dmg: 16, startup: 0.12, active: 0.15, recovery: 0.22, range: 148, kb: 310, up: -390, stun: 0.35, lunge: 200, knockdown: true, guardBreak: true, isKick: true }
+          spKick2:  { id: "sigStomp", base: "sweep", name: "Colosseum Stomp", dmg: 16, startup: 0.12, active: 0.15, recovery: 0.22, range: 148, kb: 310, up: -390, stun: 0.35, lunge: 200, knockdown: true, guardBreak: true, isKick: true },
+          spPunch1: { id: "sigScutum", base: "hook", name: "Scutum Boss Punch", dmg: 14, startup: 0.09, active: 0.14, recovery: 0.19, range: 120, kb: 420, up: -110, stun: 0.30, lunge: 360, armor: true, extra: true },
+          spKick1:  { id: "sigPankLeg", base: "roundhouse", name: "Pankration Leg Kick", dmg: 13, startup: 0.08, active: 0.14, recovery: 0.18, range: 126, kb: 300, up: -200, stun: 0.29, lunge: 300, isKick: true, extra: true }
         } },
       shaka:      { styleName: "Impi · Bull-Horn Spear", passiveDesc: "Long-lunge shield-piercing iklwa thrusts", color: "#ff5c45", alt: "#ffe39f", exName: "Impale the Horizon",
         slots: {
           spPunch1: { id: "sigIklwa", base: "hook", name: "Iklwa Piercer", dmg: 16, startup: 0.09, active: 0.15, recovery: 0.19, range: 150, kb: 430, up: -180, stun: 0.32, lunge: 470, guardBreak: true },
-          spKick1:  { id: "sigImpiRush", base: "roundhouse", name: "Bull-Horn Sweep", dmg: 15, startup: 0.10, active: 0.16, recovery: 0.19, range: 136, kb: 380, up: -250, stun: 0.30, lunge: 390, isKick: true }
+          spKick1:  { id: "sigImpiRush", base: "roundhouse", name: "Bull-Horn Sweep", dmg: 15, startup: 0.10, active: 0.16, recovery: 0.19, range: 136, kb: 380, up: -250, stun: 0.30, lunge: 390, isKick: true },
+          spPunch2: { id: "sigIsihlangu", base: "haymaker", name: "Isihlangu Shield Hook", dmg: 15, startup: 0.12, active: 0.15, recovery: 0.22, range: 128, kb: 380, up: -180, stun: 0.33, lunge: 300, guardBreak: true, extra: true },
+          spKick2:  { id: "sigOxHead", base: "axeKick", name: "Ox-Head Stamp", dmg: 16, startup: 0.13, active: 0.15, recovery: 0.22, range: 124, kb: 320, up: -360, stun: 0.34, lunge: 220, knockdown: true, isKick: true, extra: true }
         } },
       nzinga:     { styleName: "Ngola · Serpent Dance", passiveDesc: "Evasive feints + rapid high-low arcs", color: "#d580ff", alt: "#ffd166", exName: "Queen's Mirage",
         slots: {
           spPunch1: { id: "sigNeedle", base: "flurry", name: "Serpent Barrage", dmg: 14, startup: 0.07, active: 0.15, recovery: 0.16, range: 124, kb: 270, up: -180, stun: 0.28, lunge: 390, evade: true },
-          spKick1:  { id: "sigSerpent", base: "highKick", name: "Matamba Crescent", dmg: 16, startup: 0.09, active: 0.16, recovery: 0.18, range: 132, kb: 350, up: -330, stun: 0.30, lunge: 310, evade: true, isKick: true }
+          spKick1:  { id: "sigSerpent", base: "highKick", name: "Matamba Crescent", dmg: 16, startup: 0.09, active: 0.16, recovery: 0.18, range: 132, kb: 350, up: -330, stun: 0.30, lunge: 310, evade: true, isKick: true },
+          spPunch2: { id: "sigNdongoAxe", base: "haymaker", name: "Ndongo War Axe", dmg: 13, startup: 0.13, active: 0.10, recovery: 0.23, range: 110, kb: 300, up: -120, stun: 0.30, lunge: 140, cd: 1.15, proj: { kind: "hatchet", vx: 600, vy: -170, grav: 480, dmg: 13, life: 1.3 }, extra: true },
+          spKick2:  { id: "sigEngoloHook", base: "sweep", name: "Engolo Hook Sweep", dmg: 14, startup: 0.08, active: 0.14, recovery: 0.18, range: 138, kb: 260, up: -320, stun: 0.30, lunge: 260, evade: true, knockdown: true, isKick: true, extra: true }
         } },
       amanirenas: { styleName: "Kushite · Solar Volley", passiveDesc: "Twin fan sun-arrows + desert heel kicks", color: "#ffbf47", alt: "#fff3c4", exName: "Kandake Eclipse",
         slots: {
           spPunch2: { id: "sigSolarVolley", base: "arrowShot", name: "Solar Twin-Volley", dmg: 12, startup: 0.11, active: 0.13, recovery: 0.22, range: 110, kb: 290, up: -140, stun: 0.26, lunge: -60, cd: 1.05, proj: { kind: "sunArrow", count: 2, vx: 760, dmg: 11, life: 1.25 } },
-          spKick2:  { id: "sigDuneHeel", base: "axeKick", name: "Nubian Dune Drop", dmg: 17, startup: 0.13, active: 0.15, recovery: 0.21, range: 132, kb: 360, up: -350, stun: 0.32, lunge: 270, knockdown: true, isKick: true }
+          spKick2:  { id: "sigDuneHeel", base: "axeKick", name: "Nubian Dune Drop", dmg: 17, startup: 0.13, active: 0.15, recovery: 0.21, range: 132, kb: 360, up: -350, stun: 0.32, lunge: 270, knockdown: true, isKick: true },
+          spKick1:  { id: "sigKandake", base: "roundhouse", name: "Kandake Spin Kick", dmg: 14, startup: 0.09, active: 0.15, recovery: 0.19, range: 130, kb: 360, up: -240, stun: 0.30, lunge: 280, evade: true, isKick: true, extra: true }
         } },
       lapulapu:   { styleName: "Kali · Mactan Tide", passiveDesc: "Weaving tide steps + twin-arc X slashes", color: "#5ce1e6", alt: "#fff6cf", exName: "Kampilan Tempest",
         slots: {
           spPunch1: { id: "sigKaliCut", base: "hook", name: "Sundang X-Cut", dmg: 15, startup: 0.08, active: 0.16, recovery: 0.18, range: 136, kb: 360, up: -210, stun: 0.30, lunge: 400 },
-          spKick1:  { id: "sigTideStep", base: "roundhouse", name: "Tide-Weave Kick", dmg: 15, startup: 0.08, active: 0.16, recovery: 0.18, range: 132, kb: 390, up: -280, stun: 0.30, lunge: 430, evade: true, isKick: true }
+          spKick1:  { id: "sigTideStep", base: "roundhouse", name: "Tide-Weave Kick", dmg: 15, startup: 0.08, active: 0.16, recovery: 0.18, range: 132, kb: 390, up: -280, stun: 0.30, lunge: 430, evade: true, isKick: true },
+          spPunch2: { id: "sigKampilan", base: "haymaker", name: "Kampilan Sweep-Cut", dmg: 17, startup: 0.14, active: 0.15, recovery: 0.23, range: 144, kb: 400, up: -220, stun: 0.34, lunge: 240, knockdown: true, extra: true },
+          spKick2:  { id: "sigTidebreaker", base: "axeKick", name: "Tidebreaker Heel", dmg: 15, startup: 0.12, active: 0.14, recovery: 0.21, range: 120, kb: 320, up: -340, stun: 0.32, lunge: 220, knockdown: true, isKick: true, extra: true }
         } },
       hangtuah:   { styleName: "Silat · Phantom Keris", passiveDesc: "Shadow-step zigzags + tiger ambush drops", color: "#a499ff", alt: "#6ef7e4", exName: "Taming Sari",
         slots: {
           spPunch1: { id: "sigKeris", base: "hook", name: "Phantom Keris", dmg: 15, startup: 0.07, active: 0.15, recovery: 0.18, range: 134, kb: 330, up: -190, stun: 0.30, lunge: 510, evade: true },
-          spKick2:  { id: "sigHarimau", base: "sweep", name: "Harimau Drop", dmg: 17, startup: 0.11, active: 0.16, recovery: 0.20, range: 134, kb: 340, up: -360, stun: 0.34, lunge: 350, knockdown: true, isKick: true }
+          spKick2:  { id: "sigHarimau", base: "sweep", name: "Harimau Drop", dmg: 17, startup: 0.11, active: 0.16, recovery: 0.20, range: 134, kb: 340, up: -360, stun: 0.34, lunge: 350, knockdown: true, isKick: true },
+          spPunch2: { id: "sigKuncian", base: "uppercut", name: "Kuncian Lock-Break", dmg: 16, startup: 0.10, active: 0.12, recovery: 0.22, range: 96, kb: 360, up: -300, stun: 0.36, lunge: 200, guardBreak: true, knockdown: true, extra: true },
+          spKick1:  { id: "sigSapuLuar", base: "sweep", name: "Sapu Luar Sweep", dmg: 13, startup: 0.08, active: 0.13, recovery: 0.18, range: 130, kb: 240, up: -260, stun: 0.29, lunge: 280, evade: true, knockdown: true, isKick: true, extra: true }
         } },
       naresuan:   { styleName: "Muay Boran · Eight Limbs", passiveDesc: "Devastating clinch elbows + soaring knees", color: "#ffd25a", alt: "#ff6e40", exName: "Royal Chang-Sook",
         slots: {
           spPunch2: { id: "sigSok", base: "uppercut", name: "Royal Sok Elbow", dmg: 18, startup: 0.11, active: 0.14, recovery: 0.21, range: 118, kb: 360, up: -370, stun: 0.42, lunge: 270, guardBreak: true, knockdown: true },
-          spKick1:  { id: "sigKnee", base: "risingKick", name: "Flying Tusker Knee", dmg: 17, startup: 0.09, active: 0.17, recovery: 0.20, range: 128, kb: 390, up: -430, stun: 0.34, lunge: 430, knockdown: true, isKick: true }
+          spKick1:  { id: "sigKnee", base: "risingKick", name: "Flying Tusker Knee", dmg: 17, startup: 0.09, active: 0.17, recovery: 0.20, range: 128, kb: 390, up: -430, stun: 0.34, lunge: 430, knockdown: true, isKick: true },
+          spPunch1: { id: "sigSokTad", base: "hook", name: "Sok Tad Slash", dmg: 13, startup: 0.06, active: 0.12, recovery: 0.15, range: 96, kb: 280, up: -100, stun: 0.29, lunge: 300, extra: true },
+          spKick2:  { id: "sigTehChiang", base: "roundhouse", name: "Teh Chiang Kick", dmg: 16, startup: 0.11, active: 0.15, recovery: 0.21, range: 134, kb: 360, up: -240, stun: 0.32, lunge: 220, armor: true, isKick: true, extra: true }
         } },
       tecumseh:   { styleName: "Shawnee · Woodland Gale", passiveDesc: "Throwing tomahawk arcs + ghost ambush sweeps", color: "#76e5a8", alt: "#ff9b54", exName: "Prophet's Storm",
         slots: {
           spPunch2: { id: "sigHatchet", base: "haymaker", name: "War Hatchet Toss", dmg: 14, startup: 0.11, active: 0.14, recovery: 0.22, range: 118, kb: 350, up: -210, stun: 0.30, lunge: 120, cd: 1.10, proj: { kind: "hatchet", vx: 610, vy: -150, grav: 470, dmg: 14, life: 1.35 } },
-          spKick1:  { id: "sigAmbush", base: "roundhouse", name: "Woodland Gale", dmg: 15, startup: 0.08, active: 0.16, recovery: 0.18, range: 136, kb: 370, up: -250, stun: 0.30, lunge: 470, evade: true, isKick: true }
+          spKick1:  { id: "sigAmbush", base: "roundhouse", name: "Woodland Gale", dmg: 15, startup: 0.08, active: 0.16, recovery: 0.18, range: 136, kb: 370, up: -250, stun: 0.30, lunge: 470, evade: true, isKick: true },
+          spPunch1: { id: "sigBallClub", base: "hook", name: "Ball-Head Club", dmg: 15, startup: 0.10, active: 0.14, recovery: 0.20, range: 124, kb: 420, up: -140, stun: 0.32, lunge: 360, guardBreak: true, extra: true },
+          spKick2:  { id: "sigValleyStomp", base: "axeKick", name: "Ohio Valley Stomp", dmg: 15, startup: 0.12, active: 0.15, recovery: 0.22, range: 126, kb: 300, up: -350, stun: 0.33, lunge: 230, knockdown: true, isKick: true, extra: true }
         } },
       lautaro:    { styleName: "Mapuche · Malon Cavalry", passiveDesc: "Thundering spear charges + weighted bolas", color: "#68c7ff", alt: "#ffb84d", exName: "Andean Stampede",
         slots: {
           spPunch1: { id: "sigMalon", base: "hook", name: "Malon Lance Rush", dmg: 16, startup: 0.09, active: 0.17, recovery: 0.20, range: 146, kb: 470, up: -220, stun: 0.33, lunge: 540 },
-          spKick2:  { id: "sigBola", base: "sweep", name: "Andean Bola Throw", dmg: 15, startup: 0.11, active: 0.15, recovery: 0.22, range: 132, kb: 300, up: -320, stun: 0.38, lunge: 190, cd: 1.25, knockdown: true, isKick: true, proj: { kind: "bola", vx: 650, vy: -55, grav: 160, dmg: 13, stun: 0.48, life: 1.15 } }
+          spKick2:  { id: "sigBola", base: "sweep", name: "Andean Bola Throw", dmg: 15, startup: 0.11, active: 0.15, recovery: 0.22, range: 132, kb: 300, up: -320, stun: 0.38, lunge: 190, cd: 1.25, knockdown: true, isKick: true, proj: { kind: "bola", vx: 650, vy: -55, grav: 160, dmg: 13, stun: 0.48, life: 1.15 } },
+          spPunch2: { id: "sigToki", base: "haymaker", name: "Toki Axe Blow", dmg: 17, startup: 0.14, active: 0.15, recovery: 0.23, range: 132, kb: 420, up: -260, stun: 0.35, lunge: 300, armor: true, knockdown: true, extra: true },
+          spKick1:  { id: "sigRidgeLeap", base: "flyKick", name: "Ridge Leap Kick", dmg: 14, startup: 0.08, active: 0.17, recovery: 0.17, range: 126, kb: 320, up: -300, stun: 0.30, lunge: 420, evade: true, isKick: true, extra: true }
         } },
       zumbi:      { styleName: "Capoeira · Quilombo Ginga", passiveDesc: "Ducking spins + acrobatic cartwheel launchers", color: "#79f260", alt: "#ffe14d", exName: "Palmares Cyclone",
         slots: {
           spPunch1: { id: "sigGinga", base: "flurry", name: "Meia-Lua Blitz", dmg: 14, startup: 0.07, active: 0.17, recovery: 0.16, range: 130, kb: 320, up: -210, stun: 0.29, lunge: 430, evade: true },
-          spKick1:  { id: "sigArmada", base: "risingKick", name: "Au Batido Launch", dmg: 17, startup: 0.09, active: 0.17, recovery: 0.19, range: 134, kb: 350, up: -440, stun: 0.34, lunge: 390, evade: true, knockdown: true, isKick: true }
+          spKick1:  { id: "sigArmada", base: "risingKick", name: "Au Batido Launch", dmg: 17, startup: 0.09, active: 0.17, recovery: 0.19, range: 134, kb: 350, up: -440, stun: 0.34, lunge: 390, evade: true, knockdown: true, isKick: true },
+          spPunch2: { id: "sigCabecada", base: "hook", name: "Cabe\u00e7ada", dmg: 15, startup: 0.10, active: 0.12, recovery: 0.20, range: 100, kb: 440, up: -160, stun: 0.33, lunge: 380, extra: true },
+          spKick2:  { id: "sigRaboArraia", base: "roundhouse", name: "Rabo de Arraia", dmg: 17, startup: 0.13, active: 0.15, recovery: 0.22, range: 138, kb: 360, up: -320, stun: 0.34, lunge: 210, knockdown: true, evade: true, isKick: true, extra: true }
         } }
     };
 
@@ -4638,7 +4684,7 @@
         });
         if (sp.knockdown) KNOCKDOWN[sp.id] = 1;
         if (sp.isKick) KICK_MOVES[sp.id] = 1;
-        if (!st.exMove || slotKey === "spPunch2" || slotKey === "spKick2") st.exMove = sp.id;
+        if (!sp.extra && (!st.exMove || slotKey === "spPunch2" || slotKey === "spKick2")) st.exMove = sp.id;     /* added moves leave the EX as it was */
       });
       var exKey = "sigEx_" + cid, exSrc = MOVES[st.exMove] || MOVES.uppercut;
       MOVES[exKey] = Object.assign({}, exSrc, {
@@ -4925,13 +4971,17 @@
       requestAnimationFrame(loop);
       pollGamepads();
       var dt = Math.min(0.033, (ts - game.lastTs) / 1000 || 0.016);
-      game.lastTs = ts; game.time += dt;
+      game.lastTs = ts;
+      var rbOn = !!(window.RB && RB.active());
+      if (!rbOn) game.time += dt;
       if (game.impactFlash > 0) game.impactFlash -= dt;
       if (game.screen === "fight" && !game.paused){
         /* Hitstop freezes the simulation, not rendering; buffered raw input is
            still waiting when motion resumes. KO slow-mo eases back to full
            speed over less than half a second. A cinematic super freezes it too. */
-        if (game.cine){
+        if (rbOn){
+          RB.frameStep(dt);          /* online: fixed 60 Hz ticks with rollback (netplay.js) */
+        } else if (game.cine){
           stepCine(dt);
         } else if (game.hitstop > 0){
           game.hitstop = Math.max(0, game.hitstop - dt);
@@ -5814,7 +5864,7 @@
       return JSON.parse(new TextDecoder().decode(bytes));
     }
     function newPc(){
-      var pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] });
+      var pc = new RTCPeerConnection({ iceServers: net.ice || [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] });
       pc.oniceconnectionstatechange = function(){
         if (["disconnected","failed","closed"].indexOf(pc.iceConnectionState) >= 0 && net.active){
           onlStatus("The connection was lost. Back to the menu — create a fresh invite to duel again.");
@@ -5893,6 +5943,7 @@
     }
     function netHandleMsg(raw){
       var m; try { m = JSON.parse(raw); } catch(e){ return; }
+      if (window.RB && RB.onMsg(m)) return;          /* rollback netplay (netplay.js) */
       if (net.role === "host"){
         if (m.t === "in"){
           var i = m.i, g = net.guestInput;
@@ -5966,6 +6017,7 @@
       announce("ROUND 1", 900);
     }
     function netTeardown(){
+      if (window.RB) RB.stop();
       try { if (net.dc) net.dc.close(); } catch(e){}
       try { if (net.pc) net.pc.close(); } catch(e){}
       net.active = false; net.pc = null; net.dc = null; net.role = null; net.remoteChar = null;
@@ -5980,6 +6032,7 @@
       buildStageRow($("onlStageRow"), net.localStage, rebuildOnlStages);
       $("inviteOut").value = ""; $("replyIn").value = ""; $("inviteIn").value = ""; $("replyOut").value = "";
       onlStatus("Pick a side: host a duel, or join one with a code from a friend.");
+      if (window.RB) RB.fetchIce();
       showScreen("onlineScreen");
     }
     async function hostCreateInvite(){
@@ -5989,6 +6042,7 @@
       net.pc = newPc();
       net.dc = net.pc.createDataChannel("duel");
       wireDc();
+      if (window.RB) RB.addInputChannel(net.pc);
       var offer = await net.pc.createOffer();
       await net.pc.setLocalDescription(offer);
       await waitIce(net.pc);
@@ -6011,7 +6065,7 @@
       if (!code){ onlStatus("Paste the host's invite code first."); return; }
       net.role = "guest"; net.active = true;
       net.pc = newPc();
-      net.pc.ondatachannel = function(ev){ net.dc = ev.channel; wireDc(); };
+      net.pc.ondatachannel = function(ev){ if (window.RB && RB.takeChannel(ev.channel)) return; net.dc = ev.channel; wireDc(); };
       try {
         await net.pc.setRemoteDescription(b64decode(code));
         var answer = await net.pc.createAnswer();
@@ -6575,6 +6629,7 @@
       $("btnQuitMatch").addEventListener("click", function(){ togglePause(); if (game.mode === "campaign"){ leaveBrawlToHub(); return; } leaveMatchToMenu(); });
       $("btnRematch").addEventListener("click", function(){
         sfx("click");
+        if (net.active && window.RB && RB.on){ RB.rematch(); return; }
         if (net.active){
           if (net.role === "host") startMatch(net.localChar, net.remoteChar, net.localStage);
           else { netSend({ t:"rematch" }); showScreen(null); toast("Rematch requested — the host is restarting the duel"); setTimeout(function(){ if (game.screen === "result") showScreen("resultScreen"); }, 10); game.screen = "fight"; showScreen(null); }
@@ -6610,5 +6665,7 @@
     }
     init();
     </script>
+    <script src="netplay.js"></script>
+    <script src="training.js"></script>
   </body>
 </html>

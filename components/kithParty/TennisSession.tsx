@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,ArrowUpRight,Maximize,Pause,Play,RotateCcw,Trophy,Video,Volume2,VolumeX} from 'lucide-react';
 import {characterById,portrait,GAMES} from './catalog';
+import {Rollback} from './net/rollback';
+import {tennisGame,tennisState,type NetMatch} from './net/kithGames';
 import {createTennisState,stepTennis,emptyTennisInput,pointLabels,pressureCall,serverIndex,tennisSpecialFor,tennisStandings,venueById,FORMATS,TENNIS_INTRO,type TennisInput,type TennisState,type TennisFormat,type Difficulty} from './tennis';
 import {createTennis3D,type TennisCam} from './tennis3d';
 import {createState,type State} from './engine';
@@ -31,14 +33,26 @@ function toPartyState(t:TennisState,characters:string[]):State {
  return st;
 }
 
-export function TennisSession({characters,venue,doubles,format,difficulty,cup,round,totals,onComplete,onExit,onAgain,onNext}:{characters:string[];venue:CourseId;doubles:boolean;format:TennisFormat;difficulty:Difficulty;cup:boolean;round:number;totals:number[];onComplete:(s:State)=>void;onExit:()=>void;onAgain:()=>void;onNext:()=>void}) {
+export function TennisSession({characters,venue,doubles,format,difficulty,cup,round,totals,onComplete,onExit,onAgain,onNext,net}:{net?:NetMatch;characters:string[];venue:CourseId;doubles:boolean;format:TennisFormat;difficulty:Difficulty;cup:boolean;round:number;totals:number[];onComplete:(s:State)=>void;onExit:()=>void;onAgain:()=>void;onNext:()=>void}) {
  const canvas=useRef<HTMLCanvasElement>(null);
  const container=useRef<HTMLElement>(null);
  const keys=useRef(new Set<string>());
  const touch=useRef<Touch[]>([emptyTouch(),emptyTouch()]);
- const state=useRef<TennisState>(createTennisState(characters,{venue,doubles,format:cup?'quick':format,difficulty,seed:(Date.now()&0xffff)+11}));
+ const state=useRef<TennisState>(net?tennisState(net.cfg):createTennisState(characters,{venue,doubles,format:cup?'quick':format,difficulty,seed:(Date.now()&0xffff)+11}));
+ /* online: rollback session over the room relay; this device drives kart/player L */
+ const L=net?.local??0;const rbRef=useRef<Rollback<TennisState,TennisInput>|null>(null);const confirmedRef=useRef(false);
+ useEffect(()=>{if(!net)return;
+  const rb=new Rollback(tennisGame(net.cfg,net.local,d=>net.send(d),state.current));rbRef.current=rb;
+  rb.onConfirmedOver=()=>{confirmedRef.current=true;};
+  net.listen(d=>rb.receive(d));
+  const ping=window.setInterval(()=>rb.ping(),1000),pump=window.setInterval(()=>{if(confirmedRef.current)rb.pump();},100);
+  begin();
+  return()=>{window.clearInterval(ping);window.clearInterval(pump);net.listen(null);rbRef.current=null;};
+ },[]);
+ const viewT=(s:TennisState):TennisState=>net?{...s,players:s.players.map((p,i)=>({...p,human:i===L}))}:s;
+
  const view=useRef<ReturnType<typeof createTennis3D>|null>(null);
- const [hud,setHud]=useState<Hud>(()=>snap(state.current));
+ const [hud,setHud]=useState<Hud>(()=>snap(viewT(state.current)));
  const [ready,setReady]=useState(false);
  const [paused,setPausedState]=useState(false);
  const pauseRef=useRef(false);
@@ -59,7 +73,7 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
    if(KEYS.includes(e.code)){e.preventDefault();keys.current.add(e.code);}
   };
   const up=(e:KeyboardEvent)=>keys.current.delete(e.code);
-  const blur=()=>{keys.current.clear();if(ready&&state.current.phase!=='finished'&&!pauseRef.current)setPause(true);};
+  const blur=()=>{keys.current.clear();if(ready&&!net&&state.current.phase!=='finished'&&!pauseRef.current)setPause(true);};
   const vis=()=>{if(document.hidden)blur();};
   window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',vis);
   return()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);document.removeEventListener('visibilitychange',vis);};
@@ -68,7 +82,7 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
  useEffect(()=>{
   if(!ready||!canvas.current)return;
   let v:ReturnType<typeof createTennis3D>|null=null;
-  try{v=createTennis3D(canvas.current,state.current);view.current=v;v.setCameraMode(cam);}catch(err){setRenderError(err instanceof Error?err.message:'WebGL is unavailable on this device.');return;}
+  try{v=createTennis3D(canvas.current,state.current,net?{view:[L]}:{});view.current=v;v.setCameraMode(cam);}catch(err){setRenderError(err instanceof Error?err.message:'WebGL is unavailable on this device.');return;}
   const lost=(e:Event)=>{e.preventDefault();setPause(true);setRenderError('The 3D graphics connection was interrupted. Restart the match to reconnect.');};
   canvas.current.addEventListener('webglcontextlost',lost);
   const field=canvas.current;
@@ -76,7 +90,7 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
   const loop=(now:number)=>{
    raf=requestAnimationFrame(loop);
    const elapsed=Math.min(.1,(now-last)/1000);last=now;
-   const s=state.current;
+   let s=state.current;
    const pads=typeof navigator!=='undefined'&&navigator.getGamepads?[...navigator.getGamepads()].filter((p):p is Gamepad=>!!p):[];
    const start=pads.some(p=>p.buttons[9]?.pressed);if(start&&!startHeld&&s.phase!=='finished')setPause(!pauseRef.current);startHeld=start;
    const inputs:TennisInput[]=characters.map((_,i)=>{
@@ -88,14 +102,15 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
     return {x,y,topspin:k.has(m.top)||t.top||!!pad?.buttons[0]?.pressed,slice:k.has(m.slice)||t.slice||!!pad?.buttons[1]?.pressed,lob:k.has(m.lob)||t.lob||!!pad?.buttons[2]?.pressed,special:k.has(m.special)||t.special||!!pad?.buttons[3]?.pressed||!!pad?.buttons[5]?.pressed};
    });
    // skip the venue flyover
-   if(s.time<-.6&&inputs.some(n=>n.topspin||n.slice))s.time=-.6;
-   if(!pauseRef.current){acc+=elapsed;while(acc>=1/120){stepTennis(s,inputs,1/120);acc-=1/120;}}
+   if(!net&&s.time<-.6&&inputs.some(n=>n.topspin||n.slice))s.time=-.6;
+   if(net&&rbRef.current){const rb=rbRef.current;rb.step(elapsed,()=>pauseRef.current?emptyTennisInput():inputs[0]);state.current=rb.state;s=state.current;}
+   else if(!pauseRef.current){acc+=elapsed;while(acc>=1/120){stepTennis(s,inputs,1/120);acc-=1/120;}}
    // event audio
-   {const k=play.current,i0=inputs[0],me=s.players[0],pv=ptPrev.current;if(k.coach.active&&i0&&me&&s.time>0){if(Math.abs(i0.x)+Math.abs(i0.y)>.4)k.emit('move');if(s.match.servingTeam!==me.team)k.emit('receive');}if(i0){pv.slice=!!i0.slice;pv.lob=!!i0.lob;}}
+   {const k=play.current,i0=inputs[0],me=s.players[L],pv=ptPrev.current;if(k.coach.active&&i0&&me&&s.time>0){if(Math.abs(i0.x)+Math.abs(i0.y)>.4)k.emit('move');if(s.match.servingTeam!==me.team)k.emit('receive');}if(i0){pv.slice=!!i0.slice;pv.lob=!!i0.lob;}}
    for(const e of s.events){
     if(e.id<=lastEvt)continue;
-    const human=e.player>=0&&s.players[e.player]?.human;
-    if(e.player===0||(e.type==='point'||e.type==='match')){const k=play.current,me=s.players[0];
+    const human=e.player>=0&&(net?e.player===L:s.players[e.player]?.human);
+    if(e.player===L||(e.type==='point'||e.type==='match')){const k=play.current,me=s.players[L];
      if(e.type==='toss')k.emit('serve');
      else if(e.type==='hit'){const kind=e.data.split('|')[0];k.emit(kind==='serve'?'serve':'hit');if(kind==='slice'||kind==='drop')k.emit('slice');if(kind==='lob')k.emit('lob');}
      else if(e.type==='point'&&me){const [team,how]=e.data.split('|');if(Number(team)===me.team){k.emit('point_won');k.emit('point',{how:String(how||'other').toLowerCase()});}}
@@ -118,8 +133,8 @@ export function TennisSession({characters,venue,doubles,format,difficulty,cup,ro
    }
    if(s.events.length)lastEvt=s.events[s.events.length-1].id;
    v?.render(s,pauseRef.current?0:elapsed);
-   if(now-lastHud>80){setHud(snap(s));lastHud=now;}
-   if(s.phase==='finished'&&!finished&&s.phaseT>2.2){finished=true;setDone(true);setHud(snap(s));gameAudio.stopMusic();gameAudio.finishFanfare();completeRef.current(toPartyState(s,characters));}
+   if(now-lastHud>80){setHud(snap(viewT(s)));lastHud=now;}
+   if(s.phase==='finished'&&!finished&&(net?confirmedRef.current:s.phaseT>2.2)){finished=true;setDone(true);setHud(snap(viewT(s)));gameAudio.stopMusic();gameAudio.finishFanfare();if(net){const order=tennisStandings(s).map((x:any)=>net.seats[x.index??s.players.indexOf(x)]).filter((x:any)=>x!==undefined);net.report(order);}else completeRef.current(toPartyState(s,characters));}
   };
   raf=requestAnimationFrame(loop);
   return()=>{cancelAnimationFrame(raf);field.removeEventListener('webglcontextlost',lost);v?.dispose();view.current=null;gameAudio.stopMusic();};

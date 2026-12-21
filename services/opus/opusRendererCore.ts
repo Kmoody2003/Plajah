@@ -28,6 +28,11 @@ import {
 import { OPUS_RIGS } from './orchestraRigs';
 import { hornAt, hornRng, isBreathingHorn, planHornNote, type HornFeel, type HornNoteShape } from './hornExpression';
 import { LY } from '../melos/instruments/lyra/params';
+
+/** The dynamic LYRA voices a note at (its velocity through the chair's velocity response). */
+function hornDyn(h: { velSens: number }, velocity: number): number {
+  return 0.7 + (Math.max(0, Math.min(1, velocity)) - 0.7) * h.velSens;
+}
 import { pickTake, MAX_SAMPLE_SLOTS, type SampledChair, type SampledChairs } from './sampledChairs';
 import { AR, AU, CN, MT, orchestraNoteExpressionParams, type OrchestraFamily } from '../melos/instruments/orchestra/params';
 import { CL } from '../melos/instruments/clavis/params';
@@ -271,7 +276,9 @@ interface ActiveChair {
   /** Recorded takes for this chair, when the score's player loaded them. */
   kit?: ChairKit;
   /** Breathing horn: the notes it is moving now, and the breath level it last played at. */
-  horn?: { voices: Array<{ vid: number; shape: HornNoteShape }>; db: number };
+  /** `breath`: the physical sax/brass takes each note's breath live (LY.BREATH_EXPR); `velSens`
+   *  and each voice's `dyn` turn the planned dB into the engine's dynamic. */
+  horn?: { voices: Array<{ vid: number; shape: HornNoteShape; dyn: number }>; db: number; breath: boolean; velSens: number };
   /** Human ARCO bow-arm state: tracks active note messa di voce bloom, sound-point drift & leap lean. */
   arcoBow?: {
     noteStart: number;
@@ -833,7 +840,7 @@ export class OpusRendererCore {
         const chair = this.ensureChair(e.engineRig, renderOriginSec);
         const vid = chair.nextVoiceId++;
         chair.x.pa_schedule_note_on(chair.eng, e.note, e.velocity * 0.85, vid, this.cursorFrame);
-        if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn });
+        if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn, dyn: hornDyn(chair.horn, e.velocity * 0.85) });
         chair.x.pa_schedule_note_off(chair.eng, vid, Math.round((e.at + e.holdSec) * sampleRate));
         chair.lastNoteEndSec = Math.max(chair.lastNoteEndSec, e.at + e.holdSec);
       }
@@ -956,7 +963,12 @@ export class OpusRendererCore {
       x.pa_set_param(eng, 3, HORN_BEND_SEMIS / 24); // P_BEND_RANGE
       x.pa_set_param(eng, LY.VIB_DEPTH, 0);
       x.pa_set_mod_wheel(eng, 0);
-      chair.horn = { voices: [], db: 0 };
+      // The physical sax (MODEL 3) and physical brass (PHYS) take the breath through the
+      // instrument itself: a swell blows harder and opens the tone, a fade darkens it.
+      const pm = new Map(spec.buildParams());
+      const breath = pm.get(LY.MODEL) === 3 || ((pm.get(LY.MODEL) === 4 || pm.get(LY.MODEL) === 9) && (pm.get(LY.PHYS) ?? 0) > 0.5);
+      if (breath) x.pa_set_param(eng, LY.BREATH_EXPR, 1);
+      chair.horn = { voices: [], db: 0, breath, velSens: pm.get(LY.VEL_SENS) ?? 0.85 };
     }
     if (spec.engine === 'arco' && id !== 'pizzicato' && id !== 'spiccato') {
       const bpPair = params.find(([pid]) => pid === AR.BOW_POS);
@@ -1260,7 +1272,7 @@ export class OpusRendererCore {
           const totalCents = (tune ? tune(e.note) : 0) + (perfNote ? perfNote.pitchCents : 0);
           chair.x.pa_schedule_note_on(chair.eng, totalCents !== 0 ? e.note + totalCents / 100 : e.note, e.velocity, vid, onFrame);
           chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
-          if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn });
+          if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn, dyn: hornDyn(chair.horn, e.velocity) });
           if (chair.arcoBow && !DETACHED_ARTICS.has(e.articulation ?? '')) {
             const ab = chair.arcoBow;
             const leap = ab.prevMidi >= 0 ? e.note - ab.prevMidi : 0;
@@ -1333,14 +1345,17 @@ export class OpusRendererCore {
             hz.voices[k++] = v;
             if (mid < v.shape.start) continue;
             const h = hornAt(v.shape, Math.min(mid, v.shape.start + v.shape.hold));
-            x.pa_set_expression(eng, v.vid, Math.max(-1, Math.min(1, h.cents / (100 * HORN_BEND_SEMIS))), 0, 0);
+            // Breath as dynamic: ~22 dB of level per unit of the engine's dynamic around mf.
+            const breathDyn = hz.breath ? Math.max(0.04, Math.min(1, v.dyn + (v.shape.section ? h.db * 0.7 : h.db) / 22)) : 0;
+            x.pa_set_expression(eng, v.vid, Math.max(-1, Math.min(1, h.cents / (100 * HORN_BEND_SEMIS))), 0, breathDyn);
             if (mid <= v.shape.start + v.shape.hold && v.vid > newest) {
               newest = v.vid;
               hz.db = v.shape.section ? h.db * 0.7 : h.db;
             }
           }
           hz.voices.length = k;
-          hornDb = Math.max(-14, Math.min(6, hz.db));
+          // A breath-driven horn already moves its level and tone through the instrument.
+          hornDb = hz.breath ? 0 : Math.max(-14, Math.min(6, hz.db));
         }
         const perfBlock = this.score.performance
           ? evaluatePerformanceAt(this.score.performance, ch.id, blockSec, this.score.durationSec)

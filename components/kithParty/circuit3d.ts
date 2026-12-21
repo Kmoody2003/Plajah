@@ -192,7 +192,8 @@ export function buildEnvironment(renderer:T.WebGLRenderer,course:CourseDef):T.We
 
 // Kart engines, tyres and race one-shots live in audio.ts (RaceSoundscape via gameAudio.race).
 
-export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
+/** `view`: which players get a camera, in screen order (online play shows only this device's racer). Default: every human. */
+export function createCircuit3D(canvas:HTMLCanvasElement,initial:State,opts:{view?:number[]}={}) {
  const courseDef=courseById(initial.course);
  setActiveCourse(courseDef.id);
  gameAudio.setCourse(courseDef.id);
@@ -804,7 +805,8 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
   for(let k=bolts.length-1;k>=0;k--){const b=bolts[k];b.life-=dt;(b.line.material as T.LineBasicMaterial).opacity=Math.max(0,b.life/.28);if(b.life<=0){scene.remove(b.line);b.line.geometry.dispose();bolts.splice(k,1);}}
   for(let k=rings.length-1;k>=0;k--){const r=rings[k];r.life-=dt;const u=1-r.life/.6;r.mesh.scale.setScalar(1+u*22);(r.mesh.material as T.MeshBasicMaterial).opacity=Math.max(0,1-u);if(r.life<=0){scene.remove(r.mesh);r.mesh.geometry.dispose();(r.mesh.material as T.Material).dispose();rings.splice(k,1);}}
  }
- const humans=initial.players.filter(p=>p.human);
+ const view=opts.view??initial.players.map((p,i)=>p.human?i:-1).filter(i=>i>=0);
+ const humans=view.map(i=>initial.players[i]);
  const cameras=humans.map(()=>new T.PerspectiveCamera(58,960/560,.1,620));
  const cameraTargets=humans.map(()=>new T.Vector3());
  const cameraUps=humans.map(()=>new T.Vector3(0,1,0));
@@ -1003,7 +1005,7 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
    skid.update(dt);
 
    // Speed streaks follow the lead human
-   const humanP=s.players[0];
+   const humanP=s.players[view[0]??0];
    const speedFactor=humanP?Math.max(0,((humanP.speedNorm||0)-.85)/.5):0;
    streakMat.opacity=humanP?.boost>0?.65:speedFactor*.35;
    if(humanP&&streakMat.opacity>0){
@@ -1029,7 +1031,7 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
    const views:{camera:T.Camera;x:number;y:number;w:number;h:number;speedBlur:number;boostTint:number}[]=[];
    cameras.forEach((camera,i)=>{
     const dt=realDt;
-    const p=s.players[i];
+    const p=s.players[view[i]];
     const rescuing=p.respawn>0;
     const frame=rescuing?trackFrame(p.respawnTo,0,courseDef.id):racerFrame(p,courseDef.id);
     const isHero=cameraMode==='hero';

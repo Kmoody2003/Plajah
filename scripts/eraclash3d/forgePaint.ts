@@ -36,6 +36,8 @@ const PAINT_NODES = /_(cloth|armour|head|body)$/;
 // the spec can keep materials as built (forgeSpec paint.skip), the env var still narrows it further
 import { spec as forgeSpec } from './forgeSpec';
 const SKIP_MATERIALS = new RegExp(`^(${process.env.FORGE_PAINT_SKIP ?? ['hairCards', 'sageo', ...(forgeSpec.paint?.skip ?? [])].join('|')})$`);
+/** Nodes kept as built (their own lacquer/lacing/gold), e.g. FORGE_PAINT_SKIP_NODES=^kit_armour_ (Haru's modelled armour). */
+const SKIP_NODES = process.env.FORGE_PAINT_SKIP_NODES ? new RegExp(process.env.FORGE_PAINT_SKIP_NODES) : null;
 
 export async function paintFromSheet(c: PaintCtx) {
   const g = c.gltf;
@@ -43,7 +45,7 @@ export async function paintFromSheet(c: PaintCtx) {
   // ---- which primitives, and their atlases ----------------------------------------------------------------------
   const jobs: { node: number; prim: number; key: string; out: string; res: number }[] = [];
   g.nodes.forEach((n: { name: string; mesh?: number }, ni: number) => {
-    if (n.mesh === undefined || !PAINT_NODES.test(n.name)) return;
+    if (n.mesh === undefined || !PAINT_NODES.test(n.name) || SKIP_NODES?.test(n.name)) return;
     g.meshes[n.mesh].primitives.forEach((pr: { attributes: Record<string, number>; indices: number; material: number }, pi: number) => {
       if (SKIP_MATERIALS.test(g.materials[pr.material]?.name ?? '')) return;
       const P = c.acc(pr.attributes.POSITION) as Float32Array, I = c.acc(pr.indices);

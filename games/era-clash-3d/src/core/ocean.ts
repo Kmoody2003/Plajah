@@ -100,6 +100,29 @@ export class Ocean {
     }
   }
 
+  /**
+   * 1 where the world point `xz` lies inside one of the hulls given to setHulls (the shape of ships.ts hullStation: a
+   * fine bow, a transom stern), else 0. The sea is cut a little inside the hull line (`full` false); `full` takes the
+   * whole hull, for what floats on the sea and must never lie across a boat's floor (the wake's foam: dryNode).
+   */
+  insideHull(xz: N, full = false): N {
+    const kl = full ? 1 / 0.97 : 1, kb = full ? 1 / 0.9 : 1;
+    let inside: N = float(0);
+    for (let i = 0; i < Ocean.HULL_SLOTS; i++) {
+      const a = this.hullA[i], b = this.hullB[i];
+      const d: N = xz.sub(vec2(a.x, a.y));
+      const lz: N = d.x.mul(a.w).add(d.y.mul(a.z)), lx: N = d.x.mul(a.z).sub(d.y.mul(a.w));
+      const u: N = lz.div(max(b.x.mul(kl), float(0.01)));
+      const bow: N = float(1).sub(pow(clamp(u, 0, 1), 2.1));
+      const stern: N = b.z.add(float(1).sub(b.z).mul(float(1).sub(pow(clamp(u.negate(), 0, 1), 2.6))));
+      const hw: N = mix(stern, bow, step(float(0), u)).mul(b.y.mul(kb));
+      inside = max(inside, step(abs(u), float(0.999)).mul(step(abs(lx), hw)));
+    }
+    return inside;
+  }
+  /** The mask for things lying on the sea (Wake.setDry): false inside any hull, so foam never covers a boat's floor. */
+  dryNode(): N { return this.insideHull(positionWorld.xz, true).lessThan(0.5); }
+
   constructor(o: OceanOpts) {
     this.level = o.level ?? 0.02;
     this.shoreZ = o.shoreZ; this.openZ = o.openZ; this.calm = o.calm ?? 0.12;
@@ -262,19 +285,8 @@ export class Ocean {
       body = mix(body, foamC, foam);
     }
     m.colorNode = body;
-    // dry holds: no sea inside a hull (the shape of ships.ts hullStation: a fine bow, a transom stern)
-    let inside: N = float(0);
-    for (let i = 0; i < Ocean.HULL_SLOTS; i++) {
-      const a = this.hullA[i], b = this.hullB[i];
-      const d: N = positionWorld.xz.sub(vec2(a.x, a.y));
-      const lz: N = d.x.mul(a.w).add(d.y.mul(a.z)), lx: N = d.x.mul(a.z).sub(d.y.mul(a.w));
-      const u: N = lz.div(max(b.x, float(0.01)));
-      const bow: N = float(1).sub(pow(clamp(u, 0, 1), 2.1));
-      const stern: N = b.z.add(float(1).sub(b.z).mul(float(1).sub(pow(clamp(u.negate(), 0, 1), 2.6))));
-      const hw: N = mix(stern, bow, step(float(0), u)).mul(b.y);
-      inside = max(inside, step(abs(u), float(0.999)).mul(step(abs(lx), hw)));
-    }
-    m.maskNode = inside.lessThan(0.5);
+    // dry holds: no sea inside a hull
+    m.maskNode = this.insideHull(positionWorld.xz).lessThan(0.5);
     m.roughnessNode = mix(float(0.05), float(0.5), foam).add(smoothstep(float(300), float(2400), fragD).mul(0.08));
     m.metalnessNode = float(0);
     setReflect(m, mix(float(0.9), float(0.2), foam), m.roughnessNode);

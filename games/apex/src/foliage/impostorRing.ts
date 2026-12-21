@@ -62,6 +62,14 @@ export interface ImpostorRingOptions {
   readonly weather?: FoliageWeatherState;
   /** When false, disables IGN near dissolve (useful in lookdev comparisons). */
   readonly enableFadeRing?: boolean;
+  /**
+   * Optional outer hand-back radius: impostors dissolve out across `[uFarR - fadeInnerM, uFarR + fadeOuterM]` with the exact
+   * complement of the photographic card fade-in (`trees.ts` cardLod) when the cards' own uNearR is set to `uFarR`.
+   * Omitted = no outer fade (the original behaviour).
+   */
+  readonly uFarR?: { value: number };
+  /** Allocate this many instance slots (>= placements.length) so the caller can rewrite `aPosScale`/`aYawTint` and `mesh.count` later. */
+  readonly capacity?: number;
 }
 
 export interface ImpostorRingBatch {
@@ -108,9 +116,10 @@ export function createImpostorRingBatch(
   const enableFade = opts.enableFadeRing ?? true;
 
   const count = placements.length;
+  const slots = Math.max(count, opts.capacity ?? 0);
   const geo = new THREE.PlaneGeometry(1, 1);
-  const posScale = new Float32Array(count * 4);
-  const yawTint = new Float32Array(count * 2);
+  const posScale = new Float32Array(slots * 4);
+  const yawTint = new Float32Array(slots * 2);
   for (let i = 0; i < count; i++) {
     const p = placements[i];
     posScale[i * 4 + 0] = p.x;
@@ -135,6 +144,7 @@ export function createImpostorRingBatch(
       uFadeInner: { value: fadeInner },
       uFadeOuter: { value: fadeOuter },
       uFadeEnabled: { value: enableFade ? 1.0 : 0.0 },
+      uFarR: opts.uFarR ?? { value: 1e9 },
       uTime: { value: 0.0 },
       uWind: { value: w.windStrength },
       uWet: { value: w.wetness },
@@ -178,7 +188,7 @@ export function createImpostorRingBatch(
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uAlbedo, uNormal;
-      uniform float uFrames, uAlphaTest, uNearR, uFadeInner, uFadeOuter, uFadeEnabled, uWet, uFogDensity;
+      uniform float uFrames, uAlphaTest, uNearR, uFadeInner, uFadeOuter, uFadeEnabled, uWet, uFogDensity, uFarR;
       uniform vec3 uSunDir, uSunColor, uSkyColor, uGroundColor, uFogColor;
       varying vec2 vLocalUv;
       varying vec3 vViewDirW;
@@ -203,6 +213,13 @@ export function createImpostorRingBatch(
           if (cardFade < 0.995) {
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             if (ign < (1.0 - cardFade)) discard;
+          }
+          // Optional outer hand-back to the photographic cards (complement of their fade-in at uFarR)
+          float farFade = smoothstep(uFarR - uFadeInner, uFarR + uFadeOuter, vDistXZ);
+          if (farFade >= 0.995) discard;
+          if (farFade > 0.005) {
+            float ign2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            if (ign2 >= (1.0 - farFade)) discard;
           }
         }
 
@@ -248,12 +265,12 @@ export function createImpostorRingBatch(
     side: THREE.DoubleSide,
   });
 
-  const mesh = new THREE.InstancedMesh(geo, material, count);
+  const mesh = new THREE.InstancedMesh(geo, material, slots);
   mesh.name = `neon-impostor-ring:${variant.id}`;
   mesh.frustumCulled = false;
   mesh.count = count;
   const identity = new THREE.Matrix4();
-  for (let i = 0; i < count; i++) mesh.setMatrixAt(i, identity);
+  for (let i = 0; i < slots; i++) mesh.setMatrixAt(i, identity);
   mesh.instanceMatrix.needsUpdate = true;
 
   const setWeather = (next: FoliageWeatherState): void => {
@@ -327,6 +344,8 @@ export interface ImpostorRingNodeOptions {
     readonly uTime?: ReturnType<typeof uniform>;
     readonly uWind?: ReturnType<typeof uniform>;
     readonly uWet?: ReturnType<typeof uniform>;
+    /** Optional outer hand-back radius (see `ImpostorRingOptions.uFarR`); omitted = no outer fade, shader unchanged. */
+    readonly uFarR?: ReturnType<typeof uniform>;
   };
 }
 
@@ -434,9 +453,14 @@ export function createImpostorRingNodeMaterial(
 
   const fadeIn = smoothstep(uNearRNode.sub(fadeInner), uNearRNode.add(fadeOuter), vDistXZ);
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
-  const opacityNode = enableFade
-    ? ign.greaterThanEqual(float(1).sub(fadeIn)).select(col.a, float(0))
-    : col.a;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const farNode = opts.nodes?.uFarR as any;
+  // Outer hand-back: keep while ign < 1 - fadeOut, the exact complement of the cards' `ign >= 1 - cardFade` at uFarR.
+  const keepIn = ign.greaterThanEqual(float(1).sub(fadeIn));
+  const keep = farNode
+    ? keepIn.and(ign.lessThan(float(1).sub(smoothstep(farNode.sub(fadeInner), farNode.add(fadeOuter), vDistXZ))))
+    : keepIn;
+  const opacityNode = enableFade ? keep.select(col.a, float(0)) : col.a;
 
   const mat = new MeshStandardNodeMaterial({
     alphaTest: opts.alphaTest ?? 0.36,

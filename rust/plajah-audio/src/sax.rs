@@ -23,6 +23,32 @@
 
 /// Frequencies (Hz) at which the bore's radiation transmission magnitude is tabulated.
 pub const SAX_T_GRID: usize = 72;
+/// Alto correction curve (Hz, dB), from `D:/plajah-tmp/sax-ref/fit.py`: reference minus model.
+/// The 500–1000 Hz cut is kept shallow: deeper, it weakens upper-register fundamentals (D5
+/// read as an octave up in `sax_jazz_chairs_in_tune`).
+const ALTO_FIT: [(f64, f64); 12] = [
+    (150.0, 0.0), (250.0, 2.5), (350.0, 2.5), (500.0, 0.0), (700.0, -2.0), (1000.0, -1.0),
+    (1400.0, 1.0), (2000.0, -1.0), (2800.0, 1.5), (4000.0, 6.0), (5600.0, 8.0), (12000.0, 0.0),
+];
+
+/// Piecewise-linear in log frequency; flat outside the table.
+fn fit_db(t: &[(f64, f64)], f: f64) -> f64 {
+    if f <= t[0].0 {
+        return t[0].1;
+    }
+    for w in t.windows(2) {
+        if f <= w[1].0 {
+            let x = (f / w[0].0).ln() / (w[1].0 / w[0].0).ln();
+            return w[0].1 + (w[1].1 - w[0].1) * x;
+        }
+    }
+    t[t.len() - 1].1
+}
+
+/// Fast breath flutter on the blowing pressure. 1.6 smeared every harmonic with ±70 Hz sidebands:
+/// a held B3 came out 15–20 dB fuzzier between harmonics than a real alto (2026-12-20).
+const FLUTTER: f64 = 0.4;
+
 pub fn t_grid_hz(i: usize) -> f64 {
     40.0 * (16000.0f64 / 40.0).powf(i as f64 / (SAX_T_GRID - 1) as f64)
 }
@@ -303,6 +329,8 @@ pub struct SaxCore {
     growl_f: f64,
     // vibrato
     vib_ph: f64,
+    /// This sample's intended pitch wander (ratio − 1): the ear leaves it alone.
+    pw: f64,
     // fast turbulent flutter of the mouth pressure (cycle-to-cycle shimmer)
     flutter: f64,
     // the lips' seal on the mouthpiece: once the breath has stopped after a release they let the
@@ -372,6 +400,7 @@ impl SaxCore {
             growl_ph: 0.0,
             growl_f: 120.0,
             vib_ph: 0.0,
+            pw: 0.0,
             flutter: 0.0,
             seal: 1.0,
             t: 0,
@@ -484,6 +513,11 @@ impl SaxCore {
             db -= 8.0 * (-((f / (5.0 * fc)).ln() / 0.25).powi(2)).exp();
             // The mouthpiece's baffle: a bright piece lifts 2–5 kHz.
             db += 4.0 * (bright - 0.5) * (-((f / 3200.0).ln() / 0.6).powi(2)).exp();
+            // Fitted to recordings: the difference between real alto takes (B3, E4, mf, close mic)
+            // and this model, per harmonic, pooled and smoothed over frequency (2026-12-20).
+            if variant == 0 {
+                db += fit_db(&ALTO_FIT, f);
+            }
             if f > nyq * 0.92 {
                 db -= 40.0 * ((f - nyq * 0.92) / (nyq * 0.08)).min(1.0);
             }
@@ -684,7 +718,7 @@ impl SaxCore {
         // ── growl: the throat hums into the horn ──
         let kf = (2.0 * std::f64::consts::PI * 70.0 * dt).min(0.5);
         self.flutter += (self.rng.bipolar() as f64 - self.flutter) * kf;
-        let mut pm = self.gamma * (1.0 + drift + 1.6 * self.flutter);
+        let mut pm = self.gamma * (1.0 + drift + FLUTTER * self.flutter);
         if c.growl > 0.0 {
             self.growl_ph += self.growl_f * (1.0 + 0.03 * self.wander[2]) * dt;
             if self.growl_ph >= 1.0 {
@@ -696,6 +730,7 @@ impl SaxCore {
         }
         // ── embouchure / pitch: scale the bore's resonances ──
         self.bend += (self.bend_target - self.bend) * (dt / 0.004).min(1.0);
+        self.pw = pitch_wander;
         let scale = self.base_scale * self.ear * self.bend * (1.0 + 0.012 * vib + pitch_wander);
         if self.t % 8 == 0 {
             for b in self.banks.iter_mut() {
@@ -788,7 +823,8 @@ impl SaxCore {
             if (period / expect - 1.0).abs() < 0.25 {
                 self.period_est = if self.period_est == 0.0 { period } else { self.period_est + 0.2 * (period - self.period_est) };
                 if self.t as f64 * self.dt > 0.06 && self.gamma > 0.2 {
-                    let err = (self.period_est / expect).ln() - 0.012 * vib;
+                    // the player's own wander raises the pitch (shorter period); don't correct it away
+                    let err = (self.period_est / expect).ln() - 0.012 * vib + self.pw;
                     // correct ~70 % of the error over ~0.3 s; leave the rest (players do)
                     let gain = 0.7 * self.period_est * self.dt / 0.3;
                     self.ear = (self.ear * (gain * err).exp()).clamp(0.97, 1.03);

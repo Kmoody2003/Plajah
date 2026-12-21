@@ -52,6 +52,8 @@ import { audioStart, createAmbientSoundscape, sfx } from './audio';
 import { currentTrackTitle, duckMusic, ensureMusicPlaying, playPlaylist, playlistForRegion, setTrackListener, skipMusicTrack, toggleMusic } from './music';
 import { buildLexiconChallenge, DIFFICULTY_LABEL, workedLetterSum, type CipherDifficulty } from './ciphers';
 import { inStudio, joinStudio, postToStudio } from './studio';
+import { LexiconLearning, type LoopChallenge } from './learning/loop';
+import { createLearningCloud } from './learning/cloud';
 import { nextStep, tipHtml, type GuideStep } from './guide';
 import { createGamepadManager, type PadGlyphs, type PadSnapshot } from './gamepad';
 import { createOnboarding } from './onboarding';
@@ -74,6 +76,7 @@ let activeMobilePerf: MobilePerfMode = getMobilePerfMode();
 let lexSilicon = applyMobilePerfMode(rawLexSilicon, activeMobilePerf);
 installMobileViewportStandard({ gameId: 'lexicon', lockLandscapeInApp: true });
 const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', forceWebGL: QS.has('webgl') });
+let post: PlaykitPostHandle | null = null; // declared before applyLexPixelBudget reads it (TDZ crash at boot otherwise)
 const applyLexPixelBudget = () => {
   const pr = (mobileClient.isMobile || activeMobilePerf !== 'auto')
     ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, lexSilicon.gpu.maxRenderPixels, lexSilicon.gpu.maxPixelRatio)
@@ -90,7 +93,6 @@ renderer.toneMappingExposure = 0.85;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const manuscript = createManuscriptLook({ ink: 0x2a2118, paper: 0xf4f1ea, inkStrength: 0.5, paperTooth: 0.05, inkFar: 80 });
-let post: PlaykitPostHandle | null = null;
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xcfe3ee, 40, 230);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 480);
@@ -189,6 +191,11 @@ const fresh = (): Save => ({
 });
 let save: Save = (() => { try { return { ...fresh(), ...JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') }; } catch { return fresh(); } })();
 if (inStudio()) save = fresh(); // play-in-editor always starts clean
+// Learning loop (docs/games/lexicon-learning-loop-plan.md): per-skill mastery picks each rescue's challenge. The record is the
+// learner's, not the save slot's: kept on the device, and in the Plajah cloud save (key `learning`) when signed in.
+const learningStore = createLearningCloud();
+const learning = new LexiconLearning({ difficulty: save.difficulty, store: inStudio() ? undefined : learningStore });
+if (!inStudio()) void learningStore.sync((s) => learning.replaceState(s));
 // NEVER load at night: always start every session in bright sunlit morning with a fresh 15-minute daylight window!
 let dayClockSec = 0;
 let todManualOverride = false;
@@ -1212,7 +1219,7 @@ function updateEnemies(dt: number, night: boolean) {
 let nightClock = 4;
 
 // ── rescue & Academia puzzle challenges ──
-let ch: { c: Challenge; e: Enemy | null; t: number; total: number; onPass?: () => void } | null = null;
+let ch: { c: Challenge; e: Enemy | null; t: number; total: number; onPass?: () => void; learn?: LoopChallenge; openedAt?: number } | null = null;
 function openCustomQuiz(opts: { id: string; kind: string; prompt: string; sub: string; choices: string[]; answer: number; onPass: () => void }) {
   const c: Challenge = { kind: 'arith', prompt: opts.prompt, sub: opts.sub, choices: opts.choices, answer: opts.answer };
   ch = { c, e: null, t: 25, total: 25, onPass: opts.onPass };
@@ -1240,14 +1247,18 @@ function neededWords(): Set<string> {
   for (const w of WORDS) if (!words.has(w.w) && ![...VILLAGERS.map((v) => v.rewardWord), 'LANGUAGE'].includes(w.w)) need.add(w.w);
   return need;
 }
+const esc = (t: string) => t.replace(/[&<>"]/g, (k) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[k]!);
 function openChallenge(e: Enemy) {
   const need = neededWords();
   const prefer = (x: LexEntry) => need.has(x.w);
-  const c = buildLexiconChallenge(e.kind, BANK, e.tier, save.difficulty, prefer);
+  let learn: LoopChallenge | undefined;
+  try { learning.setDifficulty(save.difficulty); learn = learning.next(e.kind, BANK, prefer); }
+  catch (err) { console.warn('[lexicon] learning loop failed; using the classic challenge', err); }
+  const c: Challenge = learn ?? buildLexiconChallenge(e.kind, BANK, e.tier, save.difficulty, prefer);
   e.state = 'bound'; e.flash = 0;
   const diffBonus = save.difficulty === 'explorer' ? 8 : save.difficulty === 'scribe' ? 4 : 0;
-  const total = (c.kind === 'value' ? 14 : c.kind === 'arith' ? 12 : 11) + diffBonus;
-  ch = { c, e, t: total, total };
+  const total = Math.round(((c.kind === 'value' ? 14 : c.kind === 'arith' ? 12 : 11) + diffBonus) * (learn?.timerScale ?? 1));
+  ch = { c, e, t: total, total, learn, openedAt: performance.now() };
   mode = 'challenge'; engine.timeScale = 0.06;
   const chLabels: Record<string, string> = {
     hushling: 'A Hushling falters · Restore the living word',
@@ -1263,6 +1274,14 @@ function openChallenge(e: Enemy) {
   pr.classList.toggle('verse', c.prompt.length > 20);
   $('chSub').textContent = c.sub;
   // the first few times: say how to answer
+  // help that fades with mastery: a worked example of a sibling problem, then a first-step nudge, then nothing
+  if (learn?.hint.length) {
+    const h = document.createElement('div');
+    h.className = 'lexHint';
+    h.style.cssText = 'margin-top:8px;font-size:14px;opacity:.9;line-height:1.45';
+    h.innerHTML = learn.hint.map((line, k) => (k === 0 && learn!.hintLevel === 3 ? `<b>${esc(line)}</b>` : esc(line))).join('<br>');
+    $('chSub').appendChild(h);
+  }
   if (words.size - STARTING_WORDS.length < 2) $('chSub').innerHTML += '<div style="margin-top:6px;font-style:italic">Press <span class="key">1</span>–<span class="key">4</span>, <span class="key">D-Pad</span>, or click your answer before the red bar runs out.</div>';
   const box = $('chChoices'); box.innerHTML = '';
   const dpad = ['▲', '▶', '▼', '◀'];
@@ -1272,8 +1291,9 @@ function openChallenge(e: Enemy) {
 }
 function answer(i: number) {
   if (!ch) return;
-  const { c, e, onPass } = ch; ch = null;
+  const { c, e, onPass, learn, openedAt } = ch; ch = null;
   show('challenge', false); mode = 'play'; engine.timeScale = 1;
+  const graded = learn ? learning.record(learn, i, openedAt ? performance.now() - openedAt : undefined) : null;
   if (i === c.answer) {
     sfx.rescue();
     rules?.emit('puzzleSolved', { kind: c.kind });
@@ -1292,7 +1312,8 @@ function answer(i: number) {
     if (w) freeWord(w);
   } else {
     sfx.wrong();
-    toast(`It was ${c.choices[c.answer]}.`, onPass ? 'Try the mechanism again when ready.' : 'The Unwritten pulls the word back.');
+    toast(`It was ${c.choices[c.answer]}.`, graded?.feedback ?? (onPass ? 'Try the mechanism again when ready.' : 'The Unwritten pulls the word back.'));
+    if (graded?.steps.length) story(graded.steps.join('   →   '));
     if (e) { e.state = 'chase'; e.hp = 1; e.angry = 6; e.t = 0.6; eraseBurst(e.x, e.z, 6, 1); }
   }
 }
@@ -2535,6 +2556,7 @@ if (DEBUG) (window as unknown as { __lex: unknown }).__lex = {
   load: (id: LevelId) => loadLevel(id),
   hurtNearest: () => { const e = enemies.filter((x) => x.alive && x.kind !== 'redactor').sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0]; if (e) { e.hp = 0; openChallenge(e); } },
   answer: (i: number) => answer(i),
+  learning: { get current() { return ch?.learn ?? null; }, summary: () => learning.summary(), state: () => learning.tracker.state, cloud: () => learningStore.available },
   correct: () => ch?.c.answer,
   cast: (w: string) => castSong(w),
   talk: (id: string) => talk(id),

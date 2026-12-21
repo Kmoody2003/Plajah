@@ -17,7 +17,7 @@ import * as THREE from 'three';
  *   - normal:   curved cross-section normal (tilted left/right across blade width)
  *   - aBlade:   vec4(heightFrac 0..1, bladePhase 0..1, widthSide -1..1, leanAmt 0..1)
  */
-export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4): THREE.BufferGeometry {
+export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4, cut = false): THREE.BufferGeometry {
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
@@ -56,8 +56,8 @@ export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4): 
       // Smooth quadratic Bezier arc outward as blade rises
       const arch = t * t * curveOut;
       const y = (t - 0.14 * t * t * t) * hScale;
-      // Smooth hair/blade taper (full width at root, needle point at tip)
-      const hw = baseHalfW * Math.pow(1 - t, 0.72);
+      // A mower leaves a finite edge across the blade.
+      const hw = baseHalfW * Math.pow(1 - t * (cut ? 0.62 : 1), 0.72);
 
       // Blade spine point
       const cx = ox + fx * arch;
@@ -72,7 +72,7 @@ export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4): 
       const nFaceY = dArch / len;
       const nFaceZ = -fz * (dy / len);
 
-      if (s < segments) {
+      if (cut || s < segments) {
         // Left & right edges with arched cross-section normal (+-30 deg roll) for crisp blade volume
         for (const side of [-1, 1]) {
           pos.push(cx + rx * hw * side, y, cz + rz * hw * side);
@@ -95,11 +95,12 @@ export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4): 
     }
 
     // Triangulate quads up to segments - 1, then final tip triangle
-    for (let s = 0; s < segments - 1; s++) {
+    for (let s = 0; s < (cut ? segments : segments - 1); s++) {
       const r0 = baseVert + s * 2;
       const r1 = r0 + 2;
       idx.push(r0, r0 + 1, r1 + 1, r0, r1 + 1, r1);
     }
+    if (cut) continue;
     const lastRow = baseVert + (segments - 1) * 2;
     const tip = lastRow + 2;
     idx.push(lastRow, lastRow + 1, tip);

@@ -348,6 +348,33 @@ export class Garage {
   pending: Outcome[] = [];
   takePending(): Outcome[] { const p = this.pending; this.pending = []; return p; }
 
+  /** pay rewards that come from outside a run (career prize money and salary, festival levels and seasons): credits, XP, a part or a car */
+  award(items: { label: string; reward: Reward }[]): Outcome {
+    const o = this.emptyOutcome();
+    for (const it of items) {
+      const r = it.reward;
+      if (r.credits) { this.earn(r.credits); o.credits += r.credits; o.lines.push({ label: it.label, credits: r.credits }); }
+      if (r.xp) { o.xp += r.xp; const g = this.gainXp(r.xp); o.levelUps.push(...g.levels); o.levelBonus += g.bonus; }
+      if (r.part) { this.save.inventory[r.part] = (this.save.inventory[r.part] ?? 0) + 1; this.log(`${it.label}: ${PART_BY_ID[r.part]?.name ?? r.part}`); }
+      if (r.car) { this.grantCar(r.car); this.log(`${it.label}: ${CAR_BY_ID[r.car]?.make ?? ''} ${CAR_BY_ID[r.car]?.name ?? r.car}`.trim()); }
+    }
+    this.finish(o); this.persist();
+    return o;
+  }
+  /** pay a fee (a championship entry); false if the player can't afford it */
+  payFee(credits: number, label: string): boolean {
+    if (credits <= 0) return true;
+    if (this.save.credits < credits) return false;
+    this.spend(credits); this.log(`${label}: -${credits.toLocaleString()} cr`); this.persist();
+    return true;
+  }
+  /** a reward car of an archetype the player doesn't own yet: 'mid' from the middle of the range, 'top' from the upper end (S1 at most) */
+  rewardCar(archetype: string, tier: 'mid' | 'top'): string | null {
+    const pool = CAR_DEFS.filter((d) => d.archetype === archetype && d.pi < 900 && !this.owns(d.id)).sort((a, b) => a.pi - b.pi);
+    if (!pool.length) return null;
+    return pool[Math.min(pool.length - 1, Math.floor(pool.length * (tier === 'mid' ? 0.4 : 0.85)))].id;
+  }
+
   /** pay out a finished run and update the career */
   recordRun(r: RunResult): Outcome {
     const o = this.emptyOutcome(), s = this.save;

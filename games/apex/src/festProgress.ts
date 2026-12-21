@@ -22,6 +22,8 @@ interface Opts {
   onEvents?: (evs: FestEvent[]) => void;
   /** the radio: who is on the air on the current station, its name, and the music duck while they talk */
   radio?: { host: () => HostLike; station: () => string; duck: (on: boolean) => void; voice: () => boolean };
+  /** more of the panel below the sites (the disciplines, season and Finale: festTourUi.ts) */
+  extra?: { html: () => string; bind: (root: HTMLElement) => void };
 }
 
 export interface FestProgress { fest: Fest; /** a drive ended: clear the radio */ quiet(): void; /** fast travel to an open site */ travel(id: string): void; /** spend a pass on an outpost */ openSite(id: string): boolean; step(dt: number, ps: { pos: { x: number; z: number }; speedMps: number; isDrifting: boolean; isAirborne: boolean }): void; challenge(ev: ChallengeEvent): void; refresh(): void }
@@ -73,8 +75,10 @@ export function createFestProgress(o: Opts): FestProgress {
       <div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.7);margin-bottom:6px">${p.earned} of ${PASS_FP.length} Stage Passes earned${p.free ? `, <b style="color:#ffd166">${p.free} to spend</b>` : ''}. ${nxt}. Earn FP from speed traps, speed and drift zones and danger signs (${FP.star} a star), drift, air and near-miss chains, finding sites (${FP.site}) and driving scenic roads end to end (${FP.road}).</div>
       <style>.fx{height:32px;padding:0 14px;border-radius:999px;border:1px solid #ff2d9a;background:rgba(255,45,154,.15);color:#fff;font:600 11px Outfit,sans-serif;letter-spacing:.12em;cursor:pointer}</style>
       ${sites.map(row).join('')}
+      ${o.extra?.html() ?? ''}
       <button id="briefBack" style="margin-top:8px;height:42px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button>`;
-    o.brief.style.display = 'block';
+    o.brief.style.display = 'block'; o.brief.style.maxHeight = '80vh'; o.brief.style.overflowY = 'auto';
+    o.extra?.bind(o.brief);
     o.brief.querySelectorAll<HTMLButtonElement>('.fx').forEach((b) => {
       b.onclick = () => {
         const s = sites.find((x) => x.id === b.dataset.s)!;

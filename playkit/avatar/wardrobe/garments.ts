@@ -90,6 +90,8 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   trousers: { id: 'trousers', slot: 'bottom', offset: 0.0065, cut: { torso: [-1, 0.42], legs: [0, 1.06] } },
   cargo: { id: 'cargo', slot: 'bottom', offset: 0.011, cut: { torso: [-1, 0.4], legs: [0, 1.05] } },
   joggers: { id: 'joggers', slot: 'bottom', offset: 0.009, cut: { torso: [-1, 0.42], legs: [0, 0.97] } },
+  // Era Clash: wide pleated hakama, full from the seat down, gathered under the suneate just below the knee (lower, the two legs' ease met between the shins) (Haru, Flow cd4a0112)
+  hakama: { id: 'hakama', slot: 'bottom', offset: 0.012, cut: { torso: [-1, 0.42], legs: [0, 0.66] } },
   leggings: { id: 'leggings', slot: 'bottom', offset: 0.003, cut: { torso: [-1, 0.44], legs: [0, 0.99] } },
   shorts: { id: 'shorts', slot: 'bottom', offset: 0.008, cut: { torso: [-1, 0.4], legs: [0, 0.42] } },
   denimShorts: { id: 'denimShorts', slot: 'bottom', offset: 0.006, cut: { torso: [-1, 0.38], legs: [0, 0.22] } },
@@ -459,7 +461,7 @@ const EASE: Record<string, number> = {
   sweater: 0.02, turtleneck: 0.016, tank: 0.003, jersey: 0.018, hoodie: 0.024, croppedHoodie: 0.02,
   shirtOpen: 0.024, jacket: 0.026, zipJacket: 0.024, blazer: 0.018, coat: 0.034, vest: 0.02, apron: 0.03,
   jeans: 0.007, trousers: 0.009, cargo: 0.018, joggers: 0.016, shorts: 0.014, denimShorts: 0.008,
-  skirtMini: 0.01, skirtMidi: 0.01, juban: 0.006, kosode: 0.022, raceSuit: 0.01, coverall: 0.022, briefs: 0, bra: 0,
+  skirtMini: 0.01, skirtMidi: 0.01, juban: 0.006, kosode: 0.022, hakama: 0.038, raceSuit: 0.01, coverall: 0.022, briefs: 0, bra: 0,
 };
 
 /**
@@ -512,8 +514,8 @@ function hang(pos: Float32Array, tris: number[], n: number, keep: number[], map:
     },
     1: { a: la.a, b: la.b, from: 0.08, taper: 0.14, folds: false, easeScale: isTailoredBlazer ? 0.28 : 0.42, maxPush: isTailoredBlazer ? 0.009 : 0.014 },
     2: { a: ra.a, b: ra.b, from: 0.08, taper: 0.14, folds: false, easeScale: isTailoredBlazer ? 0.28 : 0.42, maxPush: isTailoredBlazer ? 0.009 : 0.014 },
-    3: { a: ll.a, b: ll.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : t.id === 'trousers' ? 0.095 : 0.07, folds: true, easeScale: t.id === 'trousers' ? 0.72 : 0.85, maxPush: t.id === 'trousers' ? 0.017 : 0.024 },
-    4: { a: rl.a, b: rl.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : t.id === 'trousers' ? 0.095 : 0.07, folds: true, easeScale: t.id === 'trousers' ? 0.72 : 0.85, maxPush: t.id === 'trousers' ? 0.017 : 0.024 },
+    3: { a: ll.a, b: ll.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : t.id === 'trousers' ? 0.095 : t.id === 'hakama' ? 0.015 : 0.07, folds: true, easeScale: t.id === 'trousers' ? 0.72 : t.id === 'hakama' ? 1 : 0.85, maxPush: t.id === 'trousers' ? 0.017 : t.id === 'hakama' ? 0.042 : 0.024 },
+    4: { a: rl.a, b: rl.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : t.id === 'trousers' ? 0.095 : t.id === 'hakama' ? 0.015 : 0.07, folds: true, easeScale: t.id === 'trousers' ? 0.72 : t.id === 'hakama' ? 1 : 0.85, maxPush: t.id === 'trousers' ? 0.017 : t.id === 'hakama' ? 0.042 : 0.024 },
   };
   // Identify vertices directly touching an armhole/hip-seam so ease ramps smoothly across part boundaries
   const onSeam = new Uint8Array(n);

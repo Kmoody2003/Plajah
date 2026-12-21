@@ -1,0 +1,11 @@
+{
+  "video": "Formula_1_race_car_rotating_50c73608.mp4",
+  "frames": {
+    "right": 74,
+    "back": 158,
+    "front": 230
+  },
+  "mirror": {
+    "left": "right"
+  }
+}

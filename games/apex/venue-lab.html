@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Apex music venues lab</title>
+<style>
+  body { margin: 0; background: #0b0a0f; color: #eee; font: 13px Outfit, system-ui, sans-serif; }
+  header { display: flex; gap: 10px; align-items: center; padding: 10px 14px; }
+  button { font: 600 13px Outfit, system-ui, sans-serif; color: #fff; background: #2a2433; border: 1px solid #4a4058; border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+  button.on { background: linear-gradient(135deg, #6B0099, #D40055); border-color: transparent; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; padding: 0 14px 20px; }
+  figure { margin: 0; } figure canvas { width: 100%; height: auto; display: block; border-radius: 12px; }
+  figcaption { padding: 4px 2px; color: #bbb; }
+</style>
+</head>
+<body>
+<header><b>Music venues</b>
+  <button id="night" class="on">Night</button><button id="day">Day</button>
+  <button id="live" class="on">Live</button><button id="dark">Dark</button>
+  <span id="info"></span></header>
+<div id="grid"></div>
+<script type="module" src="/src/musicVenues/lab.ts"></script>
+</body>
+</html>

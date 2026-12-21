@@ -14,9 +14,12 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -33,9 +36,17 @@ import java.io.File
 
 class MainActivity : BridgeActivity() {
     private var televisionMode = false
+    private var nativeSwitchView: View? = null
+    private var handlingRendererCrash = false
     /** The intent this activity was created with — BridgeActivity.load() replays it through
      *  onNewIntent, and it has already been handled via the start path. */
     private var launchIntent: Intent? = null
+
+    fun setNativeSwitchVisible(visible: Boolean) {
+        runOnUiThread {
+            nativeSwitchView?.visibility = if (visible) View.VISIBLE else View.GONE
+        }
+    }
 
     private fun experienceFor(intent: Intent?): String? {
         // Default Phone / SMS app intents (dial, sms:, our call notification) → the "phone" experience.
@@ -207,6 +218,43 @@ class MainActivity : BridgeActivity() {
                         super.onPageFinished(view, url)
                         injectHwJs(view)
                     }
+
+                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                        val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() == true else false
+                        val prio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.rendererPriorityAtExit() ?: -1 else -1
+                        Log.e(TAG, "WebView render process gone (didCrash=$crashed, priority=$prio) — recovering gracefully instead of killing APK")
+                        if (!handlingRendererCrash) {
+                            handlingRendererCrash = true
+                            runOnUiThread {
+                                try {
+                                    (view?.parent as? ViewGroup)?.removeView(view)
+                                    view?.destroy()
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Dead WebView cleanup error: ${e.message}")
+                                }
+                                val now = System.currentTimeMillis()
+                                val rapidLoop = (now - lastRendererCrashAt) < 18_000L
+                                lastRendererCrashAt = now
+                                try {
+                                    Toast.makeText(
+                                        applicationContext,
+                                        if (rapidLoop) "Low graphics memory — returning to Plajah Games" else "Recovered graphics memory — reloading",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (_: Exception) { /* ignore */ }
+                                if (rapidLoop) {
+                                    val safeIntent = Intent(this@MainActivity, MainActivity::class.java)
+                                        .putExtra("platformContentUrl", "https://plajah.com/?view=games")
+                                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    startActivity(safeIntent)
+                                    finish()
+                                } else {
+                                    recreate()
+                                }
+                            }
+                        }
+                        return true
+                    }
                 })
                 injectHwJs(activeBridge.webView)
             }
@@ -289,6 +337,7 @@ class MainActivity : BridgeActivity() {
                 rightMargin = (8 * density).toInt()
             }
             addContentView(switch, params)
+            nativeSwitchView = switch
             return
         }
 
@@ -443,5 +492,7 @@ class MainActivity : BridgeActivity() {
         private const val MEDIA_SPLASH_HOLD_MS = 250L
         private const val EXPERIENCE_META = "com.plajah.app.EXPERIENCE"
         private val SLUG_RE = Regex("^[a-z_-]{1,32}$")
+        @Volatile
+        private var lastRendererCrashAt: Long = 0L
     }
 }

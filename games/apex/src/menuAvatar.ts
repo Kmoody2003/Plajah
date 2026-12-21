@@ -38,12 +38,12 @@ export function createMenuAvatar(opts: {
   stage.style.cssText = `position:relative;width:${W}px;height:${H}px;margin-bottom:-26px`;
   // a soft pool of light at the feet, in the brand purple and magenta, so the figure stands on the map
   const glow = document.createElement('div');
-  glow.style.cssText = 'position:absolute;left:50%;bottom:22px;width:220px;height:46px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(closest-side,rgba(212,0,85,.45),rgba(120,40,200,.22) 55%,transparent);filter:blur(6px)';
+  glow.style.cssText = 'position:absolute;left:50%;bottom:5%;width:72%;height:12%;transform:translateX(-50%);border-radius:50%;background:radial-gradient(closest-side,rgba(212,0,85,.45),rgba(120,40,200,.22) 55%,transparent);filter:blur(6px)';
   const canvas = document.createElement('canvas');
-  canvas.style.cssText = `position:absolute;inset:0;width:${W}px;height:${H}px;opacity:0;transition:opacity .8s`;
+  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .8s';
   const img = document.createElement('img');
   img.alt = 'Your driver';
-  img.style.cssText = `position:absolute;inset:0;width:${W}px;height:${H}px;display:none;opacity:0;transition:opacity .8s`;
+  img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;opacity:0;transition:opacity .8s';
   stage.append(glow, canvas, img);
   const panel = document.createElement('div');
   panel.className = 'ma-panel';
@@ -52,6 +52,7 @@ export function createMenuAvatar(opts: {
 
   let mode: 'live' | 'still' | '' = '';
   let started = false;
+  let starting = false;
   let renderer: THREE.WebGLRenderer | null = null;
   let av: RosterAvatar | null = null;
   let loading = 0;                                                              // a newer pick cancels an older load
@@ -86,6 +87,7 @@ export function createMenuAvatar(opts: {
   function makeRenderer(target: HTMLCanvasElement = canvas): THREE.WebGLRenderer | null {
     try {
       const r = new THREE.WebGLRenderer({ canvas: target, alpha: true, antialias: true, powerPreference: 'low-power', preserveDrawingBuffer: false });
+      r.debug.checkShaderErrors = import.meta.env.DEV;
       r.setPixelRatio(Math.min(devicePixelRatio, opts.weakGpu() ? 1.5 : 2));
       r.setSize(W, H, false);
       r.setClearColor(0x000000, 0);
@@ -120,47 +122,74 @@ export function createMenuAvatar(opts: {
     if (mode === 'still') setTimeout(() => { if (ticket === loading) toStill(); }, 450);   // the textures settle first
   }
 
+  /** On mobile portrait (vertical phones), hide the avatar completely and skip loading its WebGL stage; show it when rotated horizontal (landscape) or on desktop. */
+  const isMobilePortrait = (): boolean =>
+    window.innerWidth <= 900 && window.innerHeight > window.innerWidth;
+
   async function start(): Promise<void> {
-    started = true;
-    // Skip creating a second WebGL context on compact phone layouts where the tall avatar stage is hidden
-    if (!opts.keepLive && (window.innerWidth <= 900 || window.innerHeight <= 540)) return;
-    await unlocksReady;                                                           // what this player may wear, before the first load
-    await show(pickedAvatar());
-    if (!av) return;
-    // Browser-first performance: default to a single high-DPI posed render (zero ongoing second WebGL context
-    // fighting the main WebGPU renderer on the menu). Pass ?avatar=live (opts.keepLive) to animate live.
-    if (!opts.keepLive || opts.weakGpu()) { setTimeout(toStill, 450); return; }
-    renderer = makeRenderer();
-    if (!renderer) { toStill(); return; }
-    mode = 'live';
-    canvas.style.opacity = '1';
-    let last = performance.now(), t = 0, acc = 0, slowFor = 0;
-    const tick = (now: number): void => {
-      if (mode !== 'live' || !renderer) return;
+    if (started || starting) return;
+    if (!opts.keepLive && isMobilePortrait()) return;
+    starting = true;
+    try {
+      await unlocksReady;                                                         // what this player may wear, before the first load
+      if (!opts.keepLive && isMobilePortrait()) return;
+      started = true;
+      await show(pickedAvatar());
+      if (!av) return;
+      // Browser-first performance: default to a single high-DPI posed render (zero ongoing second WebGL context
+      // fighting the main WebGPU renderer on the menu). Pass ?avatar=live (opts.keepLive) to animate live.
+      if (!opts.keepLive || opts.weakGpu()) { setTimeout(toStill, 250); return; }
+      renderer = makeRenderer();
+      if (!renderer) { toStill(); return; }
+      mode = 'live';
+      canvas.style.opacity = '1';
+      let last = performance.now(), t = 0, acc = 0, slowFor = 0;
+      const tick = (now: number): void => {
+        if (mode !== 'live' || !renderer) return;
+        requestAnimationFrame(tick);
+        const dt = Math.min(0.1, (now - last) / 1000); last = now;
+        if (!opts.visible() || !av || (!opts.keepLive && isMobilePortrait())) return;
+        // the whole page is struggling (the map plus this stage): drop to the still image and stay there
+        slowFor = dt > 0.05 ? slowFor + dt : Math.max(0, slowFor - dt * 2);
+        if ((slowFor > 3 && !opts.keepLive) || opts.weakGpu()) { toStill(); return; }
+        acc += dt;
+        if (acc < 1 / 30) return;                                                 // 30 fps is plenty for an idle pose
+        t += acc; pose(t, acc); acc = 0;
+        renderer.render(scene, camera);
+      };
       requestAnimationFrame(tick);
-      const dt = Math.min(0.1, (now - last) / 1000); last = now;
-      if (!opts.visible() || !av) return;
-      // the whole page is struggling (the map plus this stage): drop to the still image and stay there
-      slowFor = dt > 0.05 ? slowFor + dt : Math.max(0, slowFor - dt * 2);
-      if ((slowFor > 3 && !opts.keepLive) || opts.weakGpu()) { toStill(); return; }
-      acc += dt;
-      if (acc < 1 / 30) return;                                                   // 30 fps is plenty for an idle pose
-      t += acc; pose(t, acc); acc = 0;
-      renderer.render(scene, camera);
-    };
-    requestAnimationFrame(tick);
+    } finally {
+      starting = false;
+    }
   }
   onPickedAvatar((id) => { if (started) void show(id); });
 
+  const maybeStartOnOrientation = (): void => {
+    if (!started && !starting && opts.visible() && (opts.keepLive || !isMobilePortrait())) {
+      setTimeout(() => { if (!started && !starting && opts.visible()) void start(); }, 250);
+    }
+  };
+  window.addEventListener('resize', maybeStartOnOrientation, { passive: true });
+  window.addEventListener('orientationchange', maybeStartOnOrientation, { passive: true });
+
   // start shortly after the menu settles (never competes with the initial menu reveal frames)
-  const poll = (): void => { if (started) return; if (opts.visible()) setTimeout(() => { if (!started) void start(); }, 700); else setTimeout(poll, 500); };
+  const poll = (): void => {
+    if (started) return;
+    if (opts.visible()) {
+      if (opts.keepLive || !isMobilePortrait()) {
+        setTimeout(() => { if (!started) void start(); }, 250);
+      }
+      return;
+    }
+    setTimeout(poll, 250);
+  };
   poll();
 
-  // ---- the picker: every roster avatar as a card, beside the avatar ----
+  // ---- the picker: mounted on document.body so it works even when #menuAvatar is hidden in mobile portrait ----
   const picker = document.createElement('div');
   picker.className = 'ma-picker';
-  picker.style.cssText = 'position:absolute;right:calc(100% + 16px);bottom:0;width:280px;max-height:min(640px,calc(100vh - 140px));display:none;flex-direction:column;gap:8px;padding:14px;border-radius:24px;border:1px solid rgba(255,255,255,.12);background:rgba(24,5,36,.94);box-shadow:0 18px 44px rgba(0,0,0,.55);pointer-events:auto;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none';
-  el.appendChild(picker);
+  picker.style.cssText = 'position:fixed;right:380px;bottom:64px;z-index:75;width:280px;max-height:min(640px,calc(100dvh - 120px));display:none;flex-direction:column;gap:8px;padding:14px;border-radius:24px;border:1px solid rgba(255,255,255,.12);background:rgba(24,5,36,.95);backdrop-filter:blur(16px);box-shadow:0 18px 44px rgba(0,0,0,.62);pointer-events:auto;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none';
+  document.body.appendChild(picker);
   function renderPicker(): void {
     const cur = pickedAvatar();
     picker.innerHTML = '<div style="display:flex;align-items:center;gap:8px;padding:2px 4px 6px"><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:#D0BCFF">CHOOSE YOUR AVATAR</span><button data-x style="margin-left:auto;width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:transparent;color:#fff;cursor:pointer;font:600 14px Outfit,sans-serif">&times;</button></div>';
@@ -170,8 +199,10 @@ export function createMenuAvatar(opts: {
       c.style.cssText = `display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:18px;border:1px solid ${on ? r.accent : 'rgba(255,255,255,.08)'};background:${on ? r.accent + '22' : 'rgba(255,255,255,.03)'};cursor:${open ? 'pointer' : 'default'};opacity:${open ? 1 : ready ? 0.62 : 0.5};transition:transform .15s,border-color .15s`;
       c.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;flex:none;background:${r.accent};box-shadow:0 0 10px ${r.accent}"></span><span style="display:flex;flex-direction:column;gap:2px;min-width:0"><span style="font:600 15px Outfit,sans-serif;color:#fff">${r.name}</span><span style="font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:${r.accent}">${r.from.toUpperCase()}${r.abilities.includes('glide') ? ' · GLIDES' : ''}${ready ? '' : ' · MODEL COMING'}</span>${locked ? `<span style="font:600 9px Outfit,sans-serif;letter-spacing:.16em;color:rgba(255,255,255,.7)">${r.unlock?.hint ?? 'LOCKED'}</span>` : ''}</span>${on ? '<span style="margin-left:auto;font:700 10px Outfit,sans-serif;letter-spacing:.2em;color:#fff">ON</span>' : locked ? '<svg style="margin-left:auto;flex:none" width="14" height="16" viewBox="0 0 14 16" aria-label="Locked"><rect x="1" y="7" width="12" height="8" rx="2" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1.6"/><path d="M4 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1.6"/></svg>' : ''}`;
       if (open) {
-        c.onmouseenter = () => { c.style.transform = 'translateX(-4px)'; c.style.borderColor = r.accent; };
-        c.onmouseleave = () => { c.style.transform = ''; c.style.borderColor = on ? r.accent : 'rgba(255,255,255,.08)'; };
+        if (typeof matchMedia !== 'function' || matchMedia('(hover: hover)').matches) {
+          c.onmouseenter = () => { c.style.transform = 'translateX(-4px)'; c.style.borderColor = r.accent; };
+          c.onmouseleave = () => { c.style.transform = ''; c.style.borderColor = on ? r.accent : 'rgba(255,255,255,.08)'; };
+        }
         c.onclick = () => { setPickedAvatar(r.id); renderPicker(); };
       }
       picker.appendChild(c);

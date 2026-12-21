@@ -69,6 +69,16 @@ export class Wake {
   }
 
   /**
+   * Keep the foam out of hulls: `mask` (a TSL bool, true where foam may show, e.g. Era Clash's Ocean.dryNode()) becomes
+   * the foam's maskNode. The foam cards are flat, tilted to the swell at their centre and metres across as they spread,
+   * so without it a patch the boat rides over lies across its floorboards.
+   */
+  setDry(mask: THREE.Node | null) {
+    const m = this.foam.material as THREE.MeshBasicNodeMaterial;
+    m.maskNode = mask; m.needsUpdate = true;
+  }
+
+  /**
    * A hull moving through the water: foam peels off the bow either side and trails from the stern.
    * `key` identifies the hull (emission is paced per hull); `len`, `beam` its size; `speed` m/s.
    */

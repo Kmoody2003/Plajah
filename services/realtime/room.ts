@@ -12,6 +12,8 @@ import type { RealtimeGameDef, RoomMeta } from './games';
 import type { PlayerState, Referee, Standing } from './referee';
 import type { TicketPayload } from './ticket';
 import { encodeServerTick } from './binaryCodec';
+/** Largest relayed peer message (an SDP offer with candidates, or a batch of fighting-game inputs). */
+const MAX_RELAY_BYTES = 12_000;
 
 export interface Peer {
   send(msg: unknown): void;
@@ -279,6 +281,13 @@ export class RelayRoom {
         target.role = nextRole;
         this.broadcast({ t: 'studioRole', seat: target.seat, role: nextRole });
         this.lobbyUpdate();
+        return;
+      }
+      case 'relay': {
+        if (!this.def.relay || this.phase === 'closed') return;
+        const d = typeof msg.d === 'string' ? msg.d : '';
+        if (!d || d.length > MAX_RELAY_BYTES) return;
+        this.broadcast({ t: 'relay', from: seat, d }, seat);
         return;
       }
       case 'leave': this.leave(seat, peer, true); peer.close(1000, 'left'); return;

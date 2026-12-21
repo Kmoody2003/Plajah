@@ -9,7 +9,18 @@ import { gamer, failed, isSignedIn, type GamerProfile, type LeaderRow } from '..
 import type { GamerEntry } from '../../../services/gamerNet/ledger';
 import { liveGame, failed as liveFailed } from '../../../services/liveGames/client';
 import type { LiveGameDoc } from '../../../services/liveGames/core';
-import { SHELVES, FLAGSHIP_IDS, shortTitle, copyInvite, GameThumb, Avatar } from './shared';
+import {
+  SHELVES,
+  FLAGSHIP_IDS,
+  shortTitle,
+  copyInvite,
+  formatPlayedAgo,
+  getLocalRecentPlays,
+  hasLocalSave,
+  RECENT_PLAYS_EVENT,
+  GameThumb,
+  Avatar,
+} from './shared';
 import { openPartyDock } from '../../../services/gamerNet/togetherClient';
 
 const LiveGamePlay = React.lazy(() => import('../../liveGames/LiveGamePlay'));
@@ -52,6 +63,7 @@ export default function GamesConcourse({ profile, onOpenGame, onPlay, onHostLive
   const [leaders, setLeaders] = useState<LeaderRow[]>([]);
   const [live, setLive] = useState<LiveGameDoc[]>([]);
   const [openLive, setOpenLive] = useState<LiveGameDoc | null>(null);
+  const [localRecent, setLocalRecent] = useState<Record<string, number>>(() => getLocalRecentPlays());
   const hero = flagships[hi] ?? flagships[0];
   const heroShots = hero?.screenshots.length ? hero.screenshots : [{ url: hero?.thumbnailUrl ?? '', caption: '' }];
   const reduceMotion = useRef(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -73,22 +85,47 @@ export default function GamesConcourse({ profile, onOpenGame, onPlay, onHostLive
   }, []);
 
   useEffect(() => {
+    const syncLocal = () => setLocalRecent(getLocalRecentPlays());
+    window.addEventListener(RECENT_PLAYS_EVENT, syncLocal);
+    window.addEventListener('storage', syncLocal);
+    return () => {
+      window.removeEventListener(RECENT_PLAYS_EVENT, syncLocal);
+      window.removeEventListener('storage', syncLocal);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!profile?.uid || !isSignedIn()) { setHistory([]); return; }
     let alive = true;
     void gamer.history(profile.uid, 40).then(r => { if (alive && !failed(r)) setHistory(r.entries ?? []); });
     return () => { alive = false; };
   }, [profile?.uid]);
 
-  // Most recent distinct catalog games from the player's own ledger.
+  // Most recent distinct catalog games merged from both local device plays/saves and signed-in gamer ledger.
+  const recentById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const [id, at] of Object.entries(localRecent)) {
+      const prev = map.get(id) ?? 0;
+      if (at > prev) map.set(id, at);
+    }
+    for (const e of history) {
+      const id = e.game === 'ttt' ? 'cyber-ttt' : e.game;
+      if (!id) continue;
+      const prev = map.get(id) ?? 0;
+      if (e.at > prev) map.set(id, e.at);
+    }
+    return map;
+  }, [history, localRecent]);
+
   const recent = useMemo(() => {
-    const seen = new Set<string>(); const out: { game: PlajahGameEntry; at: number }[] = [];
-    for (const e of [...history].sort((a, b) => b.at - a.at)) {
-      const g = e.game ? getPlajahGameById(e.game === 'ttt' ? 'cyber-ttt' : e.game) : undefined;
-      if (g && !seen.has(g.id)) { seen.add(g.id); out.push({ game: g, at: e.at }); }
+    const out: { game: PlajahGameEntry; at: number }[] = [];
+    for (const [id, at] of [...recentById.entries()].sort((a, b) => b[1] - a[1])) {
+      const g = getPlajahGameById(id);
+      if (g) out.push({ game: g, at });
       if (out.length === 3) break;
     }
     return out;
-  }, [history]);
+  }, [recentById]);
 
   const liveCount = (g: PlajahGameEntry) => g.launch.type === 'live-game' ? live.filter(l => l.kind === (g.launch as any).kind).length : 0;
 
@@ -96,8 +133,17 @@ export default function GamesConcourse({ profile, onOpenGame, onPlay, onHostLive
 
   const card = (g: PlajahGameEntry) => {
     const n = liveCount(g);
+    const resumed = Boolean(recentById.has(g.id) || hasLocalSave(g.id));
     return (
-      <button key={g.id} type="button" className="gcx-card" style={{ ['--gx-hue' as any]: g.accentColor }} onClick={() => onOpenGame(g)}>
+      <div
+        key={g.id}
+        role="button"
+        tabIndex={0}
+        className="gcx-card"
+        style={{ ['--gx-hue' as any]: g.accentColor }}
+        onClick={() => onOpenGame(g)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenGame(g); } }}
+      >
         <div className="gcx-thumb">
           <GameThumb game={g} />
           <span className="gcx-badge">{g.id === 'ravencrest' ? 'Launch title' : g.categoryLabel}</span>
@@ -106,9 +152,19 @@ export default function GamesConcourse({ profile, onOpenGame, onPlay, onHostLive
         <div className="gcx-meta">
           <h3>{shortTitle(g)}</h3>
           <p>{g.description}</p>
-          <div className="gcx-foot"><span>{g.playersLabel.split(' (')[0]}</span><span>{g.duration}</span></div>
+          <div className="gcx-foot">
+            <span>{g.playersLabel.split(' (')[0]} · {g.duration}</span>
+            <button
+              type="button"
+              className={`gcx-card-play ${resumed ? 'resume' : ''}`}
+              onClick={(e) => { e.stopPropagation(); onPlay(g); }}
+              aria-label={`${resumed ? 'Resume' : 'Play'} ${g.title}`}
+            >
+              <Play size={12} fill="currentColor" /> {resumed ? 'Resume' : 'Play'}
+            </button>
+          </div>
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -128,9 +184,11 @@ export default function GamesConcourse({ profile, onOpenGame, onPlay, onHostLive
             <h1>{shortTitle(hero)}</h1>
             <p>{hero.description}</p>
             <div className="gcx-cta">
-              <button type="button" className="gcx-btn play" onClick={() => onPlay(hero)}><Play size={16} fill="currentColor" /> Play now</button>
+              <button type="button" className="gcx-btn play" onClick={() => onPlay(hero)}>
+                <Play size={16} fill="currentColor" /> {recentById.has(hero.id) || hasLocalSave(hero.id) ? 'Resume' : 'Play now'}
+              </button>
               <button type="button" className="gcx-btn ghost" onClick={() => onOpenGame(hero)}>Game page</button>
-              <button type="button" className="gcx-btn ghost" onClick={() => invite(hero)}><UserPlus size={15} /> Invite a friend</button>
+              <button type="button" className="gcx-btn ghost" onClick={() => invite(hero)}><UserPlus size={15} /> Invite</button>
             </div>
             <div className="gcx-stat" aria-live="polite">
               <span><b>{hero.playersLabel}</b></span><span>{hero.duration}</span><span>{hero.engine}</span>
@@ -152,12 +210,12 @@ export default function GamesConcourse({ profile, onOpenGame, onPlay, onHostLive
         <div style={{ minWidth: 0 }}>
           {recent.length > 0 && (
             <section className="gcx-shelf">
-              <div className="gcx-shelf-h"><h2>Jump back in</h2><span>From your gamer ledger, on every device</span></div>
+              <div className="gcx-shelf-h"><h2>Jump back in</h2><span>Resume right where you left off</span></div>
               <div className="gcx-cont">
                 {recent.map(({ game, at }) => (
                   <button key={game.id} type="button" className="gcx-card" style={{ ['--gx-hue' as any]: game.accentColor }} onClick={() => onPlay(game)}>
                     <div className="gcx-thumb"><GameThumb game={game} /></div>
-                    <div className="gcx-meta"><h3>{shortTitle(game)}</h3><p>Played {ago(at)}</p><div className="gcx-foot"><span style={{ color: 'var(--gx-amber)', fontWeight: 700 }}>▶ Resume</span></div></div>
+                    <div className="gcx-meta"><h3>{shortTitle(game)}</h3><p>Played {formatPlayedAgo(at)}</p><div className="gcx-foot"><span style={{ color: 'var(--gx-amber)', fontWeight: 700 }}>▶ Resume</span></div></div>
                   </button>
                 ))}
               </div>

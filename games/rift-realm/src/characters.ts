@@ -1,3 +1,5 @@
+import { fitReactor } from './reactor';
+import { finishCastMesh } from './castSurface';
 // Rigged characters (Void Stalker = player, Robot Paladin = enemy) built from the concept turnarounds.
 //
 // ── Contract for the combat track (track 2 → track 3) ────────────────────────────────────────────────────────
@@ -338,8 +340,9 @@ async function load(file: string): Promise<CharacterAsset | null> {
     gltf ??= await loader.loadAsync(BASE + file);
     gltf.scene.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; }
+      if (m.isMesh) { finishCastMesh(m); m.frustumCulled = false; }
     });
+    fitReactor(gltf.scene, file);
     return { scene: gltf.scene, clips: gltf.animations };
   } catch (err) {
     console.warn('[rift-realm] character failed to load', file, err);

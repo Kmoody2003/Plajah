@@ -26,7 +26,7 @@ export function stackForTag(tag: string): StackId {
   if (t === 'VEHICLE TYPE') return 'top';
   if (t === 'GARAGE') return 'bottom';
   if (/CIRCUIT|ROAD COURSE|RALLY|STREET COURSE/.test(t)) return 'circuits';
-  if (/PURSUIT|COURIER/.test(t)) return 'modes';
+  if (/PURSUIT|COURIER|CAREER/.test(t)) return 'modes';
   if (/ONLINE/.test(t)) return 'online';
   if (/AIRFIELD|TRAILS|CHORA|WORLD MAP/.test(t)) return 'world';
   return 'venues';                                       // oval, derby, laser tag, supercross, motocross, truck pull, anything new
@@ -105,9 +105,12 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
     const s: Stack = { def, root, head, body, count: head.querySelector('[data-count]') as HTMLElement, items: [], open: false };
     stacks.set(def.id, s);
     at.set(head, null);
-    head.onmouseenter = () => { head.style.transform = 'translateX(6px)'; head.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${def.color}55`; setFocus(head); };
-    head.onmouseleave = () => { head.style.transform = ''; head.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
-    head.onclick = () => { PlajahAndroidRuntimeBridge.hapticPulse('light'); toggle(s); };
+    const canHover = typeof matchMedia !== 'function' || matchMedia('(hover: hover)').matches;
+    if (canHover) {
+      head.onmouseenter = () => { head.style.transform = 'translateX(6px)'; head.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${def.color}55`; setFocus(head); };
+      head.onmouseleave = () => { head.style.transform = ''; head.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
+    }
+    head.onclick = () => { PlajahAndroidRuntimeBridge.hapticPulse('light'); setFocus(head); toggle(s); };
   }
   toggle(stacks.get('circuits')!, true);
 

@@ -12,7 +12,7 @@
 // validation across the entire duration of each shot window plus a live mid-shot watchdog.
 import * as THREE from 'three';
 
-export type DirectorStyleId = 'gt' | 'forza' | 'auteur';
+export type DirectorStyleId = 'gt' | 'forza' | 'auteur' | 'cinema';
 
 export interface DirectorStyleMeta {
   id: DirectorStyleId;
@@ -55,6 +55,17 @@ export const DIRECTOR_STYLES: Record<DirectorStyleId, DirectorStyleMeta> = {
     leadWeight: 1.25,
     panLag: 6.8,
     shakeScale: 0.45,
+  },
+  // trailer cut (the Apex teaser, scripts/apex-teaser.mjs): shorter holds than a broadcast, low and long lenses, no wobble; not in the in-game G cycle
+  cinema: {
+    id: 'cinema',
+    label: 'CINEMA TRAILER',
+    council: 'CINEMATIC 3D DRAMATIST · KINETIC',
+    minHold: 2.4,
+    maxHold: 4.2,
+    leadWeight: 1.15,
+    panLag: 7.5,
+    shakeScale: 0.5,
   },
 };
 
@@ -640,13 +651,13 @@ export function planBroadcastEdit(
   let lineSide = 0;
   let sinceScenic = 2;
   let scenicCount = 0;
-  let rnd = styleId === 'gt' ? 19 : styleId === 'forza' ? 73 : 131;
+  let rnd = styleId === 'gt' ? 19 : styleId === 'forza' ? 73 : styleId === 'cinema' ? 211 : 131;
   const rand = (): number => {
     rnd = (rnd * 16807) % 2147483647;
     return (rnd - 1) / 2147483646;
   };
   // rhythm: a long hold, a short one, a medium one... (never the same length three times running)
-  const RHYTHM = styleId === 'forza' ? [1.0, 0.78, 1.12, 0.86] : styleId === 'auteur' ? [1.12, 0.9, 1.0, 0.82] : [1.08, 0.84, 1.0, 0.9];
+  const RHYTHM = styleId === 'forza' ? [1.0, 0.78, 1.12, 0.86] : styleId === 'auteur' ? [1.12, 0.9, 1.0, 0.82] : styleId === 'cinema' ? [1.15, 0.76, 1.0, 0.84] : [1.08, 0.84, 1.0, 0.9];
 
   while (t < totalDuration - 0.35) {
     const baseDur = (style.minHold + rand() * (style.maxHold - style.minHold)) * RHYTHM[idx % RHYTHM.length];
@@ -668,7 +679,13 @@ export function planBroadcastEdit(
       );
     } else if (idx === 0 && totalDuration >= 4) {
       // Classic GT / Forza opener: establishing skyline crane/heli or telephoto launch
-      if (styleId === 'forza') {
+      if (styleId === 'cinema') {
+        priority.push(
+          { type: 'drone', reason: 'OPENING REVEAL', durScale: 1.2, variant: 1 },
+          { type: 'trackside', reason: 'OPENING TELEPHOTO', durScale: 1.0 },
+          { type: 'chase-dolly', reason: 'OPENING PURSUIT', durScale: 1.0 },
+        );
+      } else if (styleId === 'forza') {
         priority.push(
           { type: 'chase-dolly', reason: 'LAUNCH ROLLING START', durScale: 0.9 },
           { type: 'trackside', reason: 'LAUNCH TELEPHOTO', durScale: 0.9 },
@@ -726,7 +743,7 @@ export function planBroadcastEdit(
         if (lastType !== 'apex-kerb') {
           priority.push({ type: 'apex-kerb', reason: info.driftRatio > 0.35 ? 'DRIFT APEX' : 'HEAVY BRAKING ZONE', durScale: 0.92 });
         }
-        if (lastType !== 'fender-brake' && (styleId === 'forza' || info.maxBrake > 0.7)) {
+        if (lastType !== 'fender-brake' && (styleId === 'forza' || styleId === 'cinema' || info.maxBrake > 0.7)) {
           priority.push({ type: 'fender-brake', reason: 'ROTOR & SUSPENSION LOAD', durScale: 0.65 });
         }
       }
@@ -746,7 +763,9 @@ export function planBroadcastEdit(
       }
       // Always provide balanced rhythmic variety across shots
       const fallbackCycle: ReplayShotType[] =
-        styleId === 'auteur'
+        styleId === 'cinema'
+          ? ['chase-dolly', 'trackside', 'apex-kerb', 'drone', 'fender-brake', 'crane-jib', 'heli', 'dashcam']
+          : styleId === 'auteur'
           ? ['trackside', 'crane-jib', 'chase-dolly', 'drone', 'apex-kerb', 'heli', 'fender-brake', 'dashcam']
           : styleId === 'forza'
             ? ['chase-dolly', 'apex-kerb', 'dashcam', 'fender-brake', 'trackside', 'drone', 'crane-jib', 'heli']

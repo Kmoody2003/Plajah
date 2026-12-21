@@ -69,7 +69,31 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
       setFsActive(active);
       frame.current?.contentWindow?.postMessage({ type: 'plajah.fullscreen.state', active }, window.location.origin);
     });
-    return () => { window.removeEventListener('resize', onResize); offFs(); };
+    const forwardRuntimeEvent = (eventName: string) => (ev: Event) => {
+      const detail = (ev as CustomEvent).detail ?? {};
+      try {
+        frame.current?.contentWindow?.postMessage({ type: 'plajah.runtime.event', eventName, detail }, window.location.origin);
+      } catch { /* ignore cross-origin */ }
+    };
+    const onMemPressure = forwardRuntimeEvent('plajah:memory-pressure');
+    const onThermalChange = forwardRuntimeEvent('plajah:thermal-change');
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        try {
+          frame.current?.contentWindow?.postMessage({ type: 'plajah.runtime.event', eventName: 'plajah:memory-pressure', detail: { severity: 'moderate' } }, window.location.origin);
+        } catch { /* ignore */ }
+      }
+    };
+    window.addEventListener('plajah:memory-pressure', onMemPressure);
+    window.addEventListener('plajah:thermal-change', onThermalChange);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('plajah:memory-pressure', onMemPressure);
+      window.removeEventListener('plajah:thermal-change', onThermalChange);
+      document.removeEventListener('visibilitychange', onVisChange);
+      offFs();
+    };
   }, []);
 
   // Cloud save: the game asks this page to load and store its progress (services/gameSaves.ts). Attached before the iframe loads so the game's first message is heard.
@@ -132,24 +156,34 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
       {isMobileUi ? (
         <div
           className="absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5"
-          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 6px)' }}
+          style={{ top: 'env(safe-area-inset-top, 0px)' }}
         >
           {mobileBarOpen ? (
-            <div className="flex items-center gap-1.5 rounded-full bg-black/80 backdrop-blur-md border border-white/20 px-2 py-1 shadow-lg">
+            <div className="mt-1.5 flex items-center gap-1.5 rounded-full bg-black/88 backdrop-blur-md border border-white/22 px-2 py-1 shadow-xl">
               <button
                 type="button"
                 onClick={() => { void applyHostFullscreen(!fsActive, true); setMobileBarOpen(false); }}
                 aria-label={fsActive ? 'Exit full screen' : 'Full screen'}
-                className="flex items-center gap-1.5 min-h-[36px] px-3 rounded-full text-[11px] font-semibold tracking-wider uppercase text-cyan-200 bg-cyan-500/15 border border-cyan-400/35 active:scale-95"
+                className="flex items-center gap-1.5 min-h-[38px] px-3 rounded-full text-[11px] font-semibold tracking-wider uppercase text-cyan-200 bg-cyan-500/15 border border-cyan-400/35 active:scale-95"
               >
                 {fsActive ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                 <span>{fsActive ? 'Window' : 'Full Screen'}</span>
               </button>
+              <a
+                href={src}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => handleExit()}
+                className="flex items-center gap-1 min-h-[38px] px-2.5 rounded-full text-[11px] font-semibold tracking-wider uppercase text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 active:scale-95"
+              >
+                <ExternalLink size={13} />
+                <span>Tab</span>
+              </a>
               <button
                 type="button"
                 onClick={handleExit}
                 title={'Exit ' + title}
-                className="flex items-center gap-1 min-h-[36px] px-3 rounded-full text-[11px] font-semibold tracking-wider uppercase text-amber-100 bg-amber-500/15 border border-amber-400/35 active:scale-95"
+                className="flex items-center gap-1 min-h-[38px] px-3 rounded-full text-[11px] font-semibold tracking-wider uppercase text-amber-100 bg-amber-500/15 border border-amber-400/35 active:scale-95"
               >
                 <X size={14} />
                 <span>Exit</span>
@@ -158,7 +192,7 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
                 type="button"
                 onClick={() => setMobileBarOpen(false)}
                 aria-label="Hide bar"
-                className="min-w-[32px] min-h-[36px] px-2 rounded-full text-xs text-white/65 active:text-white"
+                className="min-w-[34px] min-h-[38px] px-2 rounded-full text-xs text-white/70 active:text-white"
               >
                 ▴
               </button>
@@ -167,13 +201,13 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
             <button
               type="button"
               onClick={() => setMobileBarOpen(true)}
-              aria-label="Game window & full screen options"
-              className="flex items-center gap-1.5 px-3 py-1 min-h-[30px] rounded-full bg-black/55 backdrop-blur-sm border border-white/15 text-[10px] font-semibold tracking-widest uppercase text-white/75 active:bg-black/85 active:text-white"
+              aria-label="Game window, full screen, and exit options"
+              className="flex items-center gap-1.5 px-3 py-0.5 min-h-[22px] rounded-b-xl bg-black/58 backdrop-blur-sm border-x border-b border-white/18 text-[9px] font-semibold tracking-[0.14em] uppercase text-white/75 active:bg-black/88 active:text-white"
             >
-              {fsActive ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              <span>{fsActive ? 'FS' : 'Full Screen'}</span>
-              <span className="opacity-50">·</span>
-              <span>Exit</span>
+              {fsActive ? <Minimize2 size={10} /> : <Maximize2 size={10} />}
+              <span>MENU</span>
+              <span className="opacity-45">·</span>
+              <X size={10} />
             </button>
           )}
         </div>

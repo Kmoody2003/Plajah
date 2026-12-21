@@ -1808,8 +1808,22 @@ export function installMobileViewportStandard(opts?: {
       opts?.governor?.notifyMemoryPressure('moderate');
     }
   };
+  const onHostRuntimeMsg = (e: MessageEvent): void => {
+    if (e.origin !== window.location.origin) return;
+    const d = e.data as { type?: string; eventName?: string; detail?: Record<string, unknown> } | null;
+    if (d?.type !== 'plajah.runtime.event' || !d.eventName) return;
+    if (d.eventName === 'plajah:thermal-change') {
+      const status = d.detail?.status as ThermalLevel | undefined;
+      const headroom = typeof d.detail?.headroom === 'number' ? d.detail.headroom : -1;
+      if (status) opts?.governor?.updateThermal(status, headroom);
+    } else if (d.eventName === 'plajah:memory-pressure') {
+      const sev = d.detail?.severity === 'critical' ? 'critical' : 'moderate';
+      opts?.governor?.notifyMemoryPressure(sev);
+    }
+  };
   window.addEventListener('plajah:thermal-change', onThermal);
   window.addEventListener('plajah:memory-pressure', onMem);
+  window.addEventListener('message', onHostRuntimeMsg);
   document.addEventListener('visibilitychange', onVis);
 
   if (client.isAndroidApp && opts?.gameId) {
@@ -1828,6 +1842,7 @@ export function installMobileViewportStandard(opts?: {
     window.removeEventListener('orientationchange', syncViewportClass);
     window.removeEventListener('plajah:thermal-change', onThermal);
     window.removeEventListener('plajah:memory-pressure', onMem);
+    window.removeEventListener('message', onHostRuntimeMsg);
     document.removeEventListener('visibilitychange', onVis);
     if (client.isAndroidApp && opts?.gameId) {
       void PlajahAndroidRuntimeBridge.leaveGameSession();

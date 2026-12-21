@@ -1,3 +1,4 @@
+import { wildlifeSurface } from './castSurface';
 // Skeletal rigs for the Elderwood creatures (wolf, mantis, wasp, bat, deer, moth).
 //
 // Each creature's GLB in assets/creatures/rigged/ is the same mesh as before (same UVs, textures, glow map) skinned
@@ -85,11 +86,7 @@ export function loadRig(kind: RigKind): Promise<RigTemplate | null> {
       const std = m.material as THREE.MeshStandardMaterial;
       // the look the creatures always had (creatures.ts): the painted map, the glow map flared by uGlow, and the feral
       // red-amber a wild predator shifts to
-      const mat = new THREE.MeshStandardNodeMaterial({
-        map: std.map, normalMap: std.normalMap, roughnessMap: std.roughnessMap, metalnessMap: std.metalnessMap,
-        emissiveMap: std.emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.6, roughness: 0.75, metalness: 0.15,
-        side: THREE.DoubleSide, alphaTest: kind === 'wasp' ? 0.3 : 0,
-      });
+      const mat = wildlifeSurface(std, kind === 'wasp');
       if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
       if (mat.emissiveMap) {
         mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;

@@ -18,8 +18,17 @@ export function useAtlas(distance:number,zoom:number,start:number,previous:boole
 
 export type AtlasMaps = { albedo:THREE.Texture; normal:THREE.Texture; ready:boolean };
 const loaded = new Map<string,AtlasMaps>();
-export function atlasMaps(oak:boolean) {
-  const urls=oak ? [
+// The B variants' own atlases, used only when ?neonfoliage=1 plants them as heroes (static URLs so Vite emits each file).
+const VARIANT_ATLAS: Record<string,readonly [URL,URL]> = {
+  conifer_douglas_fir_b:[
+    new URL('./generated/impostors/conifer_douglas_fir_b_impostor_col.png',import.meta.url),
+    new URL('./generated/impostors/conifer_douglas_fir_b_impostor_nrm.png',import.meta.url)],
+  deciduous_white_oak_b:[
+    new URL('./generated/impostors/deciduous_white_oak_b_impostor_col.png',import.meta.url),
+    new URL('./generated/impostors/deciduous_white_oak_b_impostor_nrm.png',import.meta.url)],
+};
+export function atlasMaps(oak:boolean,variantId?:string) {
+  const urls=variantId && Object.hasOwn(VARIANT_ATLAS,variantId) ? VARIANT_ATLAS[variantId] : oak ? [
     new URL('./generated/impostors/deciduous_white_oak_impostor_col.png',import.meta.url),
     new URL('./generated/impostors/deciduous_white_oak_impostor_nrm.png',import.meta.url)
   ] : [

@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plajah Motorsport Apex: honest assessment</title>
+<meta name="claude:search" content="A candid review of an open-world browser racing game after its teaser: quality scores against established racing games and AI game builders, blind spots, a plan for music venues on the world map, three ethical monetization plans, market potential and a marketing approach. Dark glass styling with purple, magenta and orange accents, bar charts, a schematic world map with venue pins, and a roadmap to the next holiday season.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4f8,#020202);--ink:light-dark(#141018,#f3f1f6);--dim:light-dark(#5a5263,#a9a3b2);
+--glass:light-dark(rgba(20,0,40,.04),rgba(255,255,255,.05));--glass2:light-dark(rgba(20,0,40,.07),rgba(255,255,255,.09));
+--line:light-dark(rgba(20,0,40,.12),rgba(255,255,255,.10));
+--purple:#6B0099;--mag:#D40055;--orange:light-dark(#c25e00,#FF8C00);--cyan:light-dark(#007f8f,#00DAF3);--lilac:light-dark(#6a3fb5,#D0BCFF);--ok:light-dark(#05866a,#06D6A0);
+--grad:linear-gradient(135deg,#6B0099 0%,#D40055 100%)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;margin:0 0 .5em;letter-spacing:-.02em}
+h1{font-size:clamp(34px,5.4vw,54px);font-weight:900}
+h2{font-size:clamp(26px,3.4vw,38px);font-weight:800}
+h3{font-size:19px;font-weight:700;letter-spacing:-.01em}
+p{margin:0 0 1em;max-width:70ch}
+a{color:var(--cyan)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+section{padding:64px 0;border-top:1px solid var(--line)}
+.eye{font:700 13px Outfit,sans-serif;color:var(--orange);margin:0 0 10px}
+.dim{color:var(--dim)}
+.small{font-size:13.5px}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px 20px;max-width:1240px;margin:0 auto;white-space:nowrap}
+nav a{flex:none;font:600 14px Outfit,sans-serif;color:var(--ink);text-decoration:none;padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--line)}
+nav a:hover,nav a:focus-visible{background:var(--glass2);outline:2px solid var(--orange);outline-offset:1px}
+@media(min-width:900px){.bar{position:sticky;top:0;z-index:5;backdrop-filter:blur(16px) saturate(180%);background:light-dark(rgba(246,244,248,.82),rgba(2,2,2,.78));border-bottom:1px solid var(--line)}}
+header.hero{position:relative;overflow:hidden;padding:56px 0 48px;
+ background:radial-gradient(900px 520px at 85% 10%,rgba(212,0,85,.28),transparent 60%),radial-gradient(800px 600px at 5% 100%,rgba(107,0,153,.34),transparent 60%)}
+.brand{display:flex;align-items:center;gap:10px;font:800 15px Outfit,sans-serif;margin-bottom:28px}
+.brand i{width:30px;height:30px;border-radius:10px;background:var(--grad);box-shadow:0 6px 22px rgba(212,0,85,.34);display:inline-block}
+.hgrid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:36px;align-items:center}
+@media(max-width:860px){.hgrid{grid-template-columns:minmax(0,1fr)}}
+.lead{font-size:18px}
+.pill{display:inline-block;font:700 13px Outfit,sans-serif;padding:6px 12px;border-radius:999px;background:var(--glass2);border:1px solid var(--line);margin:0 6px 6px 0}
+.card{background:var(--glass);border:1px solid var(--line);border-radius:24px;padding:22px;backdrop-filter:blur(14px) saturate(180%)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}}
+/* score chart */
+.chart .row{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line)}
+.chart .lab{font:600 14px Outfit,sans-serif}
+.track{position:relative;height:26px;border-radius:999px;background:var(--glass)}
+.dot{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid var(--bg)}
+.dot.apex{width:22px;height:22px;margin:-11px 0 0 -11px;background:var(--grad);box-shadow:0 0 0 3px rgba(212,0,85,.25)}
+.dot.apex b{position:absolute;left:50%;top:-19px;transform:translateX(-50%);font:800 12px Outfit,sans-serif;color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;margin:12px 0 0}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.c-aaa{background:var(--cyan)}.c-astra{background:var(--orange)}.c-spawn{background:var(--lilac)}
+/* blind spots */
+.spot{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}
+.sev{font:800 13px Outfit,sans-serif;border-radius:999px;padding:5px 10px;text-align:center;align-self:start}
+.sev.h{background:var(--mag);color:#fff}.sev.m{background:var(--orange);color:#111}.sev.l{background:var(--glass2)}
+@media(max-width:600px){.spot{grid-template-columns:minmax(0,1fr);gap:6px}.sev{justify-self:start}}
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:700 14px Outfit,sans-serif;color:var(--dim)}
+td b{font-family:Outfit,sans-serif}
+/* map */
+.map{width:100%;height:auto;display:block;border-radius:28px;background:light-dark(#e8e3ee,#0b0712);border:1px solid var(--line)}
+.vlist{display:grid;gap:10px}
+.v{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--line)}
+.v .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 14px Outfit,sans-serif;color:#fff}
+.n.op{background:var(--purple)}.n.bl{background:#1f5fd1}.n.ps{background:var(--mag)}
+.v h3{margin:0 0 2px;font-size:16.5px}
+.v p{margin:0;font-size:14.5px;color:var(--dim)}
+/* plans */
+.plan h3{font-size:22px}
+.plan .tag{font:700 13px Outfit,sans-serif;color:var(--orange)}
+.plan ul,.card ul{padding-left:1.1em;margin:.4em 0 0}
+.plan li,.card li{margin:.3em 0}
+/* roadmap */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-radius:24px;overflow:hidden;border:1px solid var(--line)}
+.steps div{padding:18px;border-right:1px solid var(--line);background:var(--glass)}
+.steps div:last-child{border-right:0;background:linear-gradient(160deg,rgba(107,0,153,.30),rgba(212,0,85,.22))}
+.steps b{display:block;font:800 18px Outfit,sans-serif;margin-bottom:6px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}.steps div{border-right:0;border-bottom:1px solid var(--line)}}
+.big{font:900 clamp(34px,4.6vw,52px)/1 Outfit,sans-serif;letter-spacing:-.03em}
+.cta{display:inline-block;background:var(--grad);color:#fff;font:700 15px Outfit,sans-serif;padding:13px 22px;border-radius:999px;box-shadow:0 6px 22px rgba(212,0,85,.34);text-decoration:none}
+footer{padding:40px 0 60px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim);font-weight:600}.stack td:empty{display:none}}
+html{scroll-padding-top:72px}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="hero">
+ <div class="wrap">
+  <div class="brand"><i></i>Plajah · Games · internal assessment · 21 Dec 2026</div>
+  <div class="hgrid">
+   <div>
+    <p class="eye">Plajah Motorsport Apex, after the teaser</p>
+    <h1>A world-class map wearing a prototype's game.</h1>
+    <p class="lead">Apex has more <em>world</em> than almost any web game ever made, and more surprising systems than many retail racers. It does not yet have the one thing a racing game is judged on first: a smooth, finished, tuned drive that runs on a normal player's machine. Nothing is broken that can't be fixed. But for the next six months the job is finishing, not adding.</p>
+    <p><span class="pill">Uniqueness: high</span><span class="pill">Scale: high</span><span class="pill">Finish: low</span><span class="pill">Performance: the gate</span></p>
+    <p class="small dim">Scores below are my judgement on a 0–100 scale, except Apex's rendered-look score, which is the 42.7 from your own north-star scorecard against the FH6 reveal frames.</p>
+   </div>
+   <div class="card chart" id="chart" aria-label="Where Apex stands, 0 to 100">
+    <h3>Where Apex stands</h3>
+    <div id="rows"></div>
+    <div class="key"><span><i style="background:linear-gradient(135deg,#6B0099,#D40055)"></i>Apex today</span><span><i class="c-aaa"></i>AAA open-world racer</span><span><i class="c-astra"></i>Astra-built web demos</span><span><i class="c-spawn"></i>Spawn games</span></div>
+   </div>
+  </div>
+ </div>
+</header>
+
+<div class="bar"><nav class="scroll" aria-label="Sections">
+ <a href="#verdict">Verdict</a><a href="#genre">Vs the genre</a><a href="#builders">Vs AI builders</a><a href="#blind">Blind spots</a><a href="#venues">Venues on the map</a><a href="#halves">Festival + career</a><a href="#window">Timing</a><a href="#market">Market</a><a href="#money">Monetization</a><a href="#elohim">Elohim + holiday</a><a href="#marketing">Marketing</a><a href="#further">Further</a>
+</nav></div>
+
+<section id="verdict"><div class="wrap">
+ <p class="eye">The verdict</p>
+ <h2>Stop widening Apex. Make the first 20 minutes unbeatable.</h2>
+ <div class="grid3">
+  <div class="card"><h3>What's genuinely strong</h3><ul>
+   <li>Scale and variety: Ironport, Lumina Bay, Halcyon airport, wine country, the Superior Range, rural towns, rail, harbour, dunes.</li>
+   <li>Roads built to civil-engineering rules, graded crossings, a utility grid that makes sense. Players feel this even if they can't name it.</li>
+   <li>Depth hiding under the racer: fishing, hunting, climbing, skiing, basketball, interiors, 62k simulated residents, the Salt Mine, derby laser tag.</li>
+   <li>A real physics stack: tyre model, three driving models, per-car identity, a test harness across 81 cars.</li>
+   <li>A platform no other racer has: music channels, artists, TV, creators.</li>
+  </ul></div>
+  <div class="card"><h3>What's holding it back</h3><ul>
+   <li>Performance: about 26,600 draw calls while the city streams, 5–8 fps headless, a worst freeze of 8.5 s, about 9 GB of RAM in one tab, 57 MB and 30 s to first load.</li>
+   <li>The new driving models haven't been signed off by you, so Classic, with zero sideslip, is still the default.</li>
+   <li>Many systems are built but never eye-checked, and a lot of the work is still uncommitted or unpushed.</li>
+   <li>Placeholders sit in the very shots we want to sell: capsule people, a box for a bank, a festival with no crowd.</li>
+  </ul></div>
+  <div class="card"><h3>The three moves that matter most</h3><ul>
+   <li><b>1. Performance gate:</b> draw-call batching, streaming budgets and a mid-range GPU target. Until a laptop gets a steady 60 fps on low, nothing else counts.</li>
+   <li><b>2. Feel sign-off:</b> you drive Arcade and Simulation, pick one, and make it the default.</li>
+   <li><b>3. One clear loop:</b> Chora Fest progression as the spine, with the venues, the life sim and the secrets hanging off it as things you discover.</li>
+  </ul></div>
+ </div>
+</div></section>
+
+<section id="genre"><div class="wrap">
+ <p class="eye">Against established games in the genre</p>
+ <h2>Apex wins on breadth and identity. It loses on everything a player touches in the first minute.</h2>
+ <div class="scroll"><table class="stack">
+  <thead><tr><th>Game</th><th>What it does best</th><th>Where Apex is behind</th><th>Where Apex is ahead</th></tr></thead>
+  <tbody>
+   <tr><td><b>Forza Horizon</b> (your north star)</td><td>Festival structure, car feel, lighting, polish, a huge car list</td><td>Everything rendered (42.7 vs the reveal frames), feel, UI, audio, stability</td><td>Life sim, rail and air networks, real music artists, plays in a browser, an owned platform</td></tr>
+   <tr><td><b>The Crew Motorfest / Test Drive Unlimited</b></td><td>Lifestyle driving, social hubs, homes</td><td>Online population, a stable server, a finished social hub</td><td>Population sim, interiors, venues tied to live TV channels</td></tr>
+   <tr><td><b>BeamNG.drive</b></td><td>Soft-body crashes, sim physics</td><td>Deformation fidelity</td><td>A world worth driving, structure, three driving models, a festival</td></tr>
+   <tr><td><b>Wreckfest</b></td><td>Derby joy, crunchy audio</td><td>Crash audio and weight</td><td>Derby is one venue among many, plus laser tag</td></tr>
+   <tr><td><b>GTA-style open worlds</b></td><td>A living city, story, missions</td><td>Authored missions, characters, voice</td><td>Cops-and-robbers without violence-first design, so it suits a family platform</td></tr>
+  </tbody>
+ </table></div>
+ <p class="dim small">Uniqueness, honestly: the open-world racing festival is Forza's format, so the frame itself isn't new. What is new is (1) the hidden life sim, (2) venues that are the real rooms behind Plajah's TV channels, and (3) a AAA-scale world delivered through a browser with no install. Lead with those three, never with "like Forza".</p>
+</div></section>
+
+<section id="builders"><div class="wrap">
+ <p class="eye">Against the AI-builder crowd</p>
+ <h2>They win the 20-second clip. We win the 20-hour game, but only if people stay past the clip.</h2>
+ <div class="grid2">
+  <div class="card"><h3>"Made with Astra" posts on X</h3>
+   <p>Astra, from the GPT-6 family, is being used to one-shot three.js/WebGPU scenes and assets. The SamG town you set as a near-term bar is that kind of work. The best clips look cleaner than Apex because a small, authored scene is easy to make beautiful. Under the clip there is usually a single scene, no systems, no save, no progression, no physics depth and no content plan.</p>
+   <p><b>Where we stand:</b> behind on the polish of a single frame, far ahead on everything else. The risk is perception: someone scrolling can't tell a 400 m demo from a 30 km world. The answer is to show the scale (fly-outs, map zooms, "it keeps going") and never to post a frame that's worse than theirs.</p></div>
+  <div class="card"><h3>Spawn (spawn.co) and similar tools</h3>
+   <p>Spawn builds playable 3D multiplayer games from plain-language prompts, with its AI companion Savi, and shares them by link. Reviewers call it a prototyping tool more than a production platform. Its games are small, quick and social.</p>
+   <p><b>Where we stand:</b> a different league on depth and look. But Spawn beats us on one thing that matters: it's playable from a link in seconds. Apex takes about 30 s and 57 MB to load and needs a strong GPU. If we match the "link, then playing" moment, nothing on Spawn competes with what's behind it.</p></div>
+ </div>
+ <div class="card" style="margin-top:16px"><h3>The honest positioning</h3><p style="margin:0">These tools are Plajah's future <em>Game Studio</em> competitors, not Apex's. Apex is the proof that Plajah's own pipeline (procedural cities, civil roads, car kit, avatars, music) reaches AAA scale. Market it that way: "Built on the tools you'll get in Game Studio."</p></div>
+</div></section>
+
+<section id="blind"><div class="wrap">
+ <p class="eye">Blind spots</p>
+ <h2>The biggest risk isn't a missing feature. It's a game nobody outside has played.</h2>
+ <div id="spots"></div>
+</div></section>
+
+<section id="venues"><div class="wrap">
+ <p class="eye">Built: music venues on the map</p>
+ <h2>Watch it on Plajah TV, then drive there and take a seat.</h2>
+ <p>Each venue is the real room behind a FAST channel. The rule that makes it work: <b>one channel, many rooms, and the room that's on air lights up.</b> Opus 8.4's hosts already name a fictional hall for every work (72 recorded hall clips). The in-game halls should take <em>exactly those names</em>, so when the host says "live from the hall", that hall has its lights on, a full lot and a queue at the door, while the others show posters with the next showtime. Blue Lantern 8.9 works the same way, by decade: the club that matches the hour's era hosts the band. The TV schedule ends up moving players around the map.</p>
+ <div class="grid2" style="align-items:start">
+  <svg class="map" id="map" viewBox="0 0 600 700" role="img" aria-label="Schematic map of the Apex world with venue pins"></svg>
+  <div class="vlist" id="vlist"></div>
+ </div>
+ <div class="grid3" style="margin-top:16px">
+  <div class="card"><h3>How a visit plays</h3><ul><li>Map pin and satnav once discovered, logged in the Journal.</li><li>Park in the venue lot, walk in on foot, press E at the door (the interiors system already works this way).</li><li>Take a seat: the concert camera director cuts the show, or you look around freely.</li><li>Attendance counts toward Chora Fest progression and earns cosmetics, never money.</li></ul></div>
+  <div class="card"><h3>How it stays in sync</h3><ul><li>Both channels already run on a deterministic clock (<code>planHour</code>/<code>jazzOnAir</code>, the Opus daily <code>schedule.ts</code>), so the game reads the same clock. No server is needed, just like the population sim.</li><li>Audio: stream the channel's own mixed output into the room. Don't render the orchestra in-game, because the audio engine is already one thread.</li><li>Visuals: reuse <code>orchestraAvatarCast</code>, <code>ConcertCameraDirector</code> and <code>instrumentModels3D</code>.</li></ul></div>
+  <div class="card"><h3>Watch-outs</h3><ul><li>Blue Lantern's horns still sound "midi" to you. Inside a game, music gets compared to everything else players hear. Ship the clubs after the SAX/brass rebuild, or open them on piano-trio and big-band hours first.</li><li>The 3D club is paused at the study step, so it's the long pole.</li><li>Keep every name invented, as you ruled for Opus.</li><li>The Weimar Jazz DB credit must appear in the game's credits too.</li></ul></div>
+ </div>
+ <p class="dim small">Built on 21 Dec 2026, not committed yet. Every name is the channel's own: the six Opus halls come from its twelve-hall rotation, so when Opus airs from one of the other six, the halls in the game say it's on tour. Each building is placed on open, level ground near its district's road; where each one actually landed in the world hasn't been checked in the full game yet.</p>
+</div></section>
+
+<section id="halves"><div class="wrap">
+ <p class="eye">The two halves: festival and career</p>
+ <h2>Apex is a fusion: an open-world festival and a motorsport career. Until today, only the festival had a spine.</h2>
+ <p class="lede">My first pass judged Apex as an open-world racer and missed half the design. The pitch is Horizon's festival <em>and</em> a motorsport career in one world: you can roam and level up at Chora Fest, then put on a licence and race a championship on the same roads. That pairing is rarer than either half. The open-world festival games are light on real racing; the sim careers have no world between races. It was the biggest gap in the game, and it is now built (21 Dec, not yet committed or played in the full game).</p>
+ <div class="grid2">
+  <div class="card"><h3>Chora Fest progression</h3><ul>
+   <li><b>Already there:</b> Fest Points from stunts, skill chains and discoveries; 8 Stage Passes; 7 outposts you open in your own order, each with an opening set.</li>
+   <li><b>New, six disciplines</b> with 10 levels each: Road Racing, Street Scene, Dirt &amp; Rally, Skills, Showcase and Culture. Culture levels up from live shows at the Opus and Blue Lantern venues. Every level pays credits; levels 5 and 10 give a car.</li>
+   <li><b>New, a weekly season</b> (Thaw, Heatwave, Harvest, Frost): six challenges, the same for every player, worked out from the calendar with no server. A featured discipline earns 1.5x. Finish 3 or 6 challenges for rewards; all 6 also earns the season car.</li>
+   <li><b>New, the Festival Finale:</b> opens once every outpost is open and your disciplines total level 24. Races finish into Fest Points too, so racing moves the festival.</li></ul></div>
+  <div class="card"><h3>Apex Career (the motorsport half)</h3><ul>
+   <li><b>Five series:</b> Ironport Club Cup (D/C), Forth Touring (B), GT National (A), Mountain Endurance (S1), Apex Championship (S2). Each round is on one of the game's real circuits with set lap counts.</li>
+   <li><b>Licences:</b> each series needs a licence lap, a bronze, silver or gold medal against the circuit's ideal lap, with a cap on contacts. A top-3 championship finish opens the next tier.</li>
+   <li><b>Race weekends:</b> any drive of a circuit is practice, and your best lap there in your entry car is your qualifying lap. It sets your grid slot. You race 16 invented rivals and 8 teams across seasons, scored on a standard 25-18-15 points table.</li>
+   <li><b>Money and teams:</b> prize money, a champion's bonus and offers after each season. Teams pay your entry and a salary every round. All of it is in-game credits, none of it real money.</li></ul></div>
+ </div>
+ <p class="dim small">Still thin: a lean race view puts 6 of the 12 cars on track and the other drivers' results are simulated; there is no tyre wear, fuel or damage model in the career yet; qualifying is your best practice lap, not a separate session; the Finale reuses the Superior Range Circuit until the planned Gateway bridge showcase exists.</p>
+</div></section>
+
+<section id="window"><div class="wrap">
+ <p class="eye">Window of opportunity</p>
+ <h2>Open the doors in January, make the big moment late May to June 2027, and stay out of November and December.</h2>
+ <p>Two clocks are running. The first is the <b>"AAA racer in a browser" claim</b>. Nobody owns it today, but AI builders improve monthly, and I'd expect a convincing "Horizon in a browser" clip from someone else within 9 to 12 months. That puts the edge you can't get back roughly from January to September 2027. The second is the <b>Horizon audience</b>. Forza Horizon 6 came out in May 2026, and its PS5 launch on 26 January 2027 refills the genre with new players. Those players will be looking for something fresh by late spring. What can't be copied, and lasts well past both clocks, is Plajah's own layer: the music venues that are the real versions of the TV channels, Chora Fest, the Elohim tie-in, and building in the open.</p>
+ <div class="tl">
+  <div><b>Jan 2027</b><span><b>Weekly developer builds, by invitation (50–200 people).</b> The month's job is the gate: a steady frame rate on a mid-range PC, no freeze over a second, and the first 20 minutes. A month of focused work can get there. It cannot also finish content, so don't promise both.</span></div>
+  <div><b>Feb–Mar</b><span><b>Open the weekly build to anyone, clearly labelled "Developer Build N".</b> Post two short real-gameplay clips a week and a public changelog. Stay out of the way of Fable (23 Feb) and Final Fantasy VII Revelation (8 Apr): this is for steady growth, not a launch.</span></div>
+  <div><b>April</b><span><b>Season 0: the first fixed playtest weekend.</b> The festival plus one career series, the venues lit, and leaderboards. Run the Xbox Edge path too. This is the rehearsal for the big moment.</span></div>
+  <div><b>Late May – June</b><span><b>The moment.</b> Forza Horizon 6's first anniversary is 19 May, so Horizon players are between expansions. Summer Game Fest is expected in early June. Steam Next Fest runs 14–21 June 2027; February's was cancelled, so June is the next one. Ship a trailer made in the real game and an open playtest that week. Show up at Next Fest only if the native desktop build is ready.</span></div>
+  <div><b>If June slips</b><span>The next good window is October 2027, when Steam has another Next Fest planned. <b>Don't go big in November or December:</b> that's the holiday crush, GTA VI's first anniversary, and your own Project Grace slot. Use the holidays for a free festival season for players you already have.</span></div>
+ </div>
+ <p class="small dim">How you could be wrong: going wide with a stuttering build hurts more than going late, because one bad clip sticks. Weekly builds lower that risk only if every build says plainly what it is. Dates as of 21 Dec 2026: FH6 on PS5 26 Jan 2027; GTA VI launched 19 Nov 2026; Steam Next Fest Feb 2027 cancelled and June 14–21 listed; Summer Game Fest 2027 not yet officially dated.</p>
+</div></section>
+
+<section id="market"><div class="wrap">
+ <p class="eye">Market potential</p>
+ <h2>Big ceiling, narrow door: the audience exists, but the hardware and the polish decide who gets in.</h2>
+ <div class="grid3">
+  <div class="card"><h3>Who it's for, first</h3><p>Open-world driving fans who want a free, no-install Horizon-style world, plus Plajah's own users, who are music creators, churches and families, not gamers. That second group matters: Apex is a reason for them to stay on Plajah, not only a product to sell.</p></div>
+  <div class="card"><h3>Where the size is</h3><p>Open-world racing is one of the few racing sub-genres with mass reach, and the browser removes the install barrier that keeps casual players out. Xbox's ID@Xbox Playtest (up to 10k players without certification) is a real second door. Nobody owns "a AAA racer in a browser" yet.</p></div>
+  <div class="card"><h3>What limits it</h3><p>WebGPU reach and mid-range GPUs, load time, and the polish gap against free-to-try AAA. One credible bad clip ("looks like a tech demo") can stick. The realistic 2027 goal is a loyal community in the low tens of thousands, built through developer builds, not a blockbuster launch.</p></div>
+ </div>
+ <p class="dim small">No sales or player numbers are claimed here. The 2027 figure is a planning goal, not a forecast.</p>
+</div></section>
+
+<section id="money"><div class="wrap">
+ <p class="eye">Three monetization plans that keep Plajah's rules</p>
+ <h2>No loot boxes, no pay-to-win, no held money, and every price shows what you get.</h2>
+ <div class="grid3">
+  <div class="card plan"><p class="tag">Plan 1</p><h3>Free world, paid quality</h3>
+   <p>The web game is free and complete: every car and event can be earned by playing. A one-time <b>Apex HQ</b> purchase unlocks the desktop high-quality package (the native tier from your delivery plan) and a Founder's garage of cosmetics. Plajah+ members get HQ included.</p>
+   <ul><li>One price, listed contents, no subscription required.</li><li>Fits "honest, direct pricing" exactly.</li><li>Pays for what actually costs us: CDN, storage and build time.</li></ul></div>
+  <div class="card plan"><p class="tag">Plan 2</p><h3>Live venues and the creator economy</h3>
+   <p>Real Plajah artists play in-game shows at the festival stages and venues. Tickets are optional and sold by the artist, with money going <b>directly to the artist</b> through the existing split (seller $X, Plajah 5% or 0% with Plajah+, processor $Z, shown at checkout). Creators sell liveries and track designs under the same split.</p>
+   <ul><li>No held money: each sale goes straight to the participant.</li><li>Turns Apex into a stage for the music platform.</li><li>Free shows stay free, so the venues never go empty.</li></ul></div>
+  <div class="card plan"><p class="tag">Plan 3</p><h3>Honest expansions and local sponsors</h3>
+   <p>Full expansions sold at a stated price with the full contents listed before purchase: the Legend of Elohim region, a holiday season pack. No battle-pass grind or timers. Plus clearly labelled in-world billboards and race sponsorships sold directly to <b>Plajah member orgs</b> (Detroit businesses, nonprofits, churches), using Plajah's own ads and no ad networks.</p>
+   <ul><li>Cosmetic and content only; nothing that affects pace.</li><li>Sponsors are real Plajah members, which ties into the Detroit go-to-market.</li><li>Every sponsored item is marked as sponsored.</li></ul></div>
+ </div>
+ <p class="small dim" style="margin-top:14px">Ruled out: random-reward purchases, paid boosts to car performance, energy timers, credit packs that hide real prices, and third-party ad networks inside the game.</p>
+</div></section>
+
+<section id="elohim"><div class="wrap">
+ <p class="eye">Legend of Elohim, holiday 2027, Project Grace</p>
+ <h2>Apex can be the everyday doorway into the universe, if the doorway stays a whisper.</h2>
+ <div class="grid2">
+  <div class="card"><h3>How Apex joins the universe</h3><ul>
+   <li>The Salt Mine grotto, already teased in the 60-second brief, is the natural seam: something under the Ironworks that shouldn't be there.</li>
+   <li>Era Clash already uses the Tehom Lance seam to open onto other ages. Apex can be the <em>modern</em> timeline the seam reaches.</li>
+   <li>Keep it in the life-sim layer: found, never advertised in race menus, logged in the Journal.</li>
+   <li>Canon for the Void and the three timelines has to come from you. Everything here is a hook, marked (proposed), and invents nothing.</li>
+  </ul></div>
+  <div class="card"><h3>Holiday 2027 and Project Grace</h3><ul>
+   <li>Holiday 2027 is the right target for the first <b>paid</b> moment: Apex HQ plus a holiday expansion, with the Elohim seam opening as the season event.</li>
+   <li>Snow on the Superior Range is already there: a winter festival series, lights on Lumina Bay, a Christmas Eve Opus concert in the cathedral hall.</li>
+   <li><b>Project Grace:</b> I couldn't find it in the repo or in my notes. Send me the brief and I'll slot it into this roadmap. Until then, the holiday lane is held open for it.</li>
+  </ul></div>
+ </div>
+ <h3 style="margin-top:28px">Road to holiday 2027</h3>
+ <div class="steps">
+  <div><b>Q1: Finish</b>Performance gate, feel sign-off, placeholders out, everything committed and pushed. Weekly developer builds start.</div>
+  <div><b>Q2: Loop + venues</b>Chora Fest as the spine, first 20 minutes tuned, Opus halls and Blue Lantern clubs open, telemetry live.</div>
+  <div><b>Q3: Reach</b>Apex HQ desktop package, mobile and low tiers, Xbox Playtest, artist shows in-game.</div>
+  <div><b>Q4: Holiday 2027</b>Elohim seam event, winter festival, HQ and expansion on sale, Project Grace tie-in.</div>
+ </div>
+</div></section>
+
+<section id="marketing"><div class="wrap">
+ <p class="eye">How to market it</p>
+ <h2>Sell the reveal: "It keeps going."</h2>
+ <div class="grid2">
+  <div class="card"><h3>The message</h3><ul>
+   <li>Line one: <b>a whole world you can drive, in your browser, free.</b></li>
+   <li>Line two: <b>and it's hiding a life.</b> Clips that start as a race and end with fishing at dawn, a basketball pass in the park, or a club door opening.</li>
+   <li>Line three, only Plajah can say this: <b>the concert on Plajah TV is happening in the game right now. Drive there.</b></li>
+   <li>Every clip is stamped "Real gameplay, in a browser". Never compare by name to other franchises.</li>
+  </ul></div>
+  <div class="card"><h3>The channels</h3><ul>
+   <li><b>X and short video:</b> a 15-second depth reveal twice a week. Win the clip war on scale, since we can't win it on a single frame yet.</li>
+   <li><b>Plajah's own FAST breaks:</b> Apex spots on Pulse, Opus and Blue Lantern, using Plajah's own ad slots only.</li>
+   <li><b>Developer builds:</b> a public changelog, a Discord-style hub on Plajah, and players' names in the credits.</li>
+   <li><b>Artists:</b> every Plajah artist who plays a venue brings their own audience.</li>
+   <li><b>Detroit:</b> local car-meet culture, with sponsors from Plan 3.</li>
+   <li><b>Xbox ID Playtest</b> once performance holds.</li>
+  </ul></div>
+ </div>
+ <p class="small dim">Before any teaser claims "Start playing developer builds now", the build has to actually be live, load in under 15 s for most visitors, and not show placeholder people.</p>
+</div></section>
+
+<section id="further"><div class="wrap">
+ <p class="eye">Taking it further</p>
+ <h2>Five bets that make Apex impossible to copy</h2>
+ <div class="grid3" id="bets"></div>
+</div></section>
+
+<footer><div class="wrap">
+ <p class="small dim">Sources: Apex project notes and repo state on feat/apex-elohim (north-star scorecard, performance profiles, teaser brief, venue and life-sim specs). On AI builders: <a href="https://developers.openai.com/blog/how-to-build-games-with-astra">OpenAI, building games with Astra</a>, <a href="https://www.mindstudio.ai/blog/gpt-6-astra-video-game-development">MindStudio on Astra game dev</a>, <a href="https://popularaitools.ai/tools/spawn/">PopularAiTools on Spawn</a>, <a href="https://spwn.notion.site/">Spawn's own overview</a>. Coverage of both tools is thin and partly third-party.</p>
+ <p class="small dim">Prepared by Claude for Plajah · private draft.</p>
+</div></footer>
+
+<script>
+{
+const S=[
+ ['Rendered look',43,95,58,30],
+ ['World scale',88,90,18,14],
+ ['Driving feel',45,92,28,24],
+ ['Finished content',30,95,10,15],
+ ['Performance',25,90,62,70],
+ ['UX + polish',30,95,35,42],
+ ['Uniqueness',85,45,30,38]];
+const d=(v,c)=>`<i class="dot ${c}" style="left:${v}%"></i>`;
+document.getElementById('rows').innerHTML=S.map(([l,a,aaa,as,sp])=>`<div class="row"><span class="lab">${l}</span><div class="track">${d(aaa,'c-aaa')}${d(as,'c-astra')}${d(sp,'c-spawn')}<i class="dot apex" style="left:${a}%"><b>${a}</b></i></div></div>`).join('');
+
+const B=[
+ ['h','Nobody outside has played it','No player telemetry, no feedback loop, no proof of the core loop. Every month of building without players makes this riskier. Ship weekly developer builds to a small group now.'],
+ ['h','Performance on real hardware','About 26.6k draw calls while streaming, 5–8 fps headless, an 8.5 s worst freeze, about 9 GB RAM, 57 MB / 30 s first load. Most players have Intel or mobile GPUs (the Arc pane ran at 1.3 fps). Set a budget: 60 fps on a mid laptop at low, under 15 s to driving.'],
+ ['h','Too much in flight, too little landed','Dozens of systems are "built, not eye-checked", much of it uncommitted or unpushed across many branches and agents, with region.ts touched by everyone. Integration debt grows fastest when everything sits half-finished at once.'],
+ ['h','Feel not signed off','Classic (no sideslip) is still the default; the 12-16 handling pass hasn\'t been driven by you. A racing game is forgiven a lot except how the car feels in the first corner.'],
+ ['m','The teaser promises more than the game delivers','Festival with no crowd, a placeholder bank, capsule people, an oval infield showing a red checker, a black derby floor. Every teaser beat should be playable on the day it airs.'],
+ ['m','No obvious first 20 minutes','With 30+ activities and the life sim deliberately hidden, a new player can bounce before discovering anything. Chora Fest progression needs to be the guided spine.'],
+ ['m','Audio is behind the visuals','Festival radio host voices are still waiting on real voices; Blue Lantern horns sound "midi". Audio is half of how a racer feels.'],
+ ['m','Car likeness and source rights','Shells built from turntable videos of real cars, two skipped for real badges. Before marketing, audit every hero car for trade-dress resemblance to real models, not only logos.'],
+ ['l','Multiplayer and safety at scale','Realtime racing exists, but there\'s no tested population, moderation or anti-cheat for an open lobby, and families are part of Plajah\'s audience.'],
+ ['l','Controls and accessibility','A single controls page for every mini-game is still "next"; no colour-blind, subtitle or remap pass yet.']];
+const sev={h:'High',m:'Medium',l:'Watch'};
+document.getElementById('spots').innerHTML=B.map(([s,t,x])=>`<div class="spot"><span class="sev ${s}">${sev[s]}</span><div><h3>${t}</h3><p style="margin:0">${x}</p></div></div>`).join('');
+
+/* map: schematic, north up, not to scale */
+const A=[
+ ['Superior Range','#3a6a8a',300,70,240,70],
+ ['Wine country · Finger Lake','#5b7d3a',300,185,250,60],
+ ['Maple Ridge','#6e6a3a',105,300,120,48],
+ ['Cedar Creek','#6e6a3a',495,300,120,48],
+ ['Downtown Ironport','#5a4a7a',300,360,170,80],
+ ['Ironworks','#6a4a3a',455,410,110,50],
+ ['North Harbor','#2f5f7a',150,410,120,46],
+ ['Halcyon airport','#4a4a55',200,510,140,50],
+ ['Lumina Bay','#2a4f8a',230,625,190,60]];
+const P=[
+ ['op',1,'Orchestra Hall',282,348,'Downtown riverfront: the civic opera hall that already stood there, with a lit name pylon on its forecourt. Live when Opus airs from Iron Port.'],
+ ['op',2,'The Tidewave Hall',265,612,'Greywater Quay, Lumina: a glass hall on a stone quay podium under a stack of wave-shaped roof plates. The foyer lights up when it is live.'],
+ ['op',3,'The Abbey Nave',95,292,'Saint Aurel, Maple Ridge: a stone abbey church with a west tower and spire; the rose window glows during the concert.'],
+ ['op',4,'The Timber Shed',360,185,'Fernhollow, wine country: an open-sided music shed with a lawn and benches running down in front of the stage.'],
+ ['op',5,'The Forest Stage',150,135,'Thornwald, the Giant Forest: a timber stage under a lath shell, with log terraces among the trees.'],
+ ['op',6,'The Redrock Bowl',470,70,'Ember Mesa, the Dry Canyons: terraces between three leaning sandstone monoliths, with torches round the rim.'],
+ ['bl',1,'The Blue Cellar',330,378,'Downtown Ironport: a brick walk-up with the club in the basement, a stair under a canopy, a blue lantern and a blade sign. The home room for most of the hour.'],
+ ['bl',2,'The Marquee Theatre',372,342,'Downtown Ironport: a limestone movie palace with a bulb-lit marquee, live for the Broadway stop.'],
+ ['bl',3,'Crescent Dance Hall',505,290,'Cedar Creek: a pine dance hall by the creek, its porch hung with string lights, live for the New Orleans and blues stops.'],
+ ['bl',4,'The Starlight Ballroom',200,632,'Lumina: white Art Deco with a sunburst over the doors, live for the big-band stop.'],
+ ['ps',1,'Chora Fest main stage (exists)',420,250,'Pulse 8.3 already lives here. It needs a crowd and a full-size stage before the teaser shot.']];
+const col={op:'#6B0099',bl:'#1f5fd1',ps:'#D40055'};
+const lab={op:'O',bl:'B',ps:'P'};
+let g=`<defs><linearGradient id="rv" x1="0" x2="1"><stop offset="0" stop-color="#1f5fd1" stop-opacity=".55"/><stop offset="1" stop-color="#00DAF3" stop-opacity=".55"/></linearGradient></defs>`;
+g+=`<path d="M20 455 C140 430 220 390 300 395 S470 440 580 420" stroke="url(#rv)" stroke-width="10" fill="none" stroke-linecap="round"/>`;
+g+=`<path d="M60 690 C120 650 160 600 140 560 L40 560 L20 690Z" fill="#1f5fd1" opacity=".28"/>`;
+g+=A.map(([n,c,x,y,w,h])=>`<rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx="18" fill="${c}" opacity=".42"/><text x="${x}" y="${y+h/2+15}" text-anchor="middle" font-family="Outfit,sans-serif" font-size="12.5" font-weight="700" fill="currentColor" opacity=".8">${n}</text>`).join('');
+g+=P.map(([t,i,n,x,y])=>`<g><circle cx="${x}" cy="${y}" r="13" fill="${col[t]}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+4.5}" text-anchor="middle" font-family="Outfit,sans-serif" font-size="12" font-weight="800" fill="#fff">${lab[t]}${i}</text><title>${n}</title></g>`).join('');
+g+=`<text x="560" y="40" text-anchor="end" font-family="Outfit,sans-serif" font-size="13" font-weight="800" fill="currentColor">N ↑</text><text x="20" y="690" font-family="Inter,sans-serif" font-size="11" fill="currentColor" opacity=".6">Schematic, not to scale</text>`;
+const m=document.getElementById('map');m.innerHTML=g;m.style.color='var(--ink)';
+document.getElementById('vlist').innerHTML=
+ '<p class="eye" style="margin:0">Opus 8.4 halls (O) · Blue Lantern 8.9 clubs (B) · Pulse 8.3 (P)</p>'+
+ P.map(([t,i,n,x,y,w])=>`<div class="v"><span class="n ${t}">${lab[t]}${i}</span><div><h3>${n}</h3><p>${w}</p></div></div>`).join('');
+
+const F=[
+ ['The TV-to-world loop','No other game can say "what you\'re watching is happening in here, now". Make every Plajah channel a place on the map, and add a "Drive there" button to the TV player.'],
+ ['Artists as live headliners','Mocap or virtual On-Air artists play Chora Fest on a schedule. A first-ever in-game album launch makes the news cycle.'],
+ ['The city that remembers you','The deterministic 62k-resident sim becomes personal: neighbours, regulars at the club, a house you own (with in-game credits only).'],
+ ['Built-with-Plajah proof','Ship the Apex toolchain (procedural city, civil roads, car kit) as Game Studio templates. Apex becomes the showcase that sells the tools.'],
+ ['The seam','A slow-burn Elohim mystery discovered by the community over 2027, paying off in the holiday 2027 season.']];
+document.getElementById('bets').innerHTML=F.map(([t,x])=>`<div class="card"><h3>${t}</h3><p style="margin:0">${x}</p></div>`).join('');
+}
+</script>
+</body>
+</html>

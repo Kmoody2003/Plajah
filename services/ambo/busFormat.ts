@@ -156,3 +156,14 @@ export function mirrorsProgram(
     && JSON.stringify(o.transform ?? null) === JSON.stringify(program.transform ?? null)
     && JSON.stringify(o.mask ?? null) === JSON.stringify(program.mask ?? null);
 }
+
+/**
+ * Whether an output window shows Program by copying the studio's canvas, or renders it itself.
+ *
+ * The Windows app renders its own: the copy runs on a second animation loop that is not locked to
+ * the one drawing the studio canvas, so on a projector frames double and drop (visualizers and
+ * transitions look streamed). Only a camera or app feed held by the studio window still needs it.
+ */
+export function copiesStudioCanvas(o: { mirrorsProgram: boolean; nativeWindow: boolean; needsStudioStream: boolean }): boolean {
+  return o.mirrorsProgram && (!o.nativeWindow || o.needsStudioStream);
+}

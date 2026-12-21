@@ -36,4 +36,5 @@ export const LOOK_TURNTABLES: Record<string, string> = {
   'era-tf-acolyte': 'eratfa01',
   'era-tf-labourer': 'eratfl01',
   'era-tf-ashigaru': 'eratfs01',
+  'era-haru': 'eraharu01',
 };

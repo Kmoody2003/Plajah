@@ -22,7 +22,8 @@ import {
   readOpenerProgramCanvas, reportOutputWindowMetrics, setProgramEpochMs,
 } from '../../services/ambo/programBus';
 import { isNativeLiveInput } from '../../services/ambo/liveInputs';
-import { aspectLabel, busSize, DISPLAY_SCALE_CSS, mirrorsProgram, sameAspect } from '../../services/ambo/busFormat';
+import { aspectLabel, busSize, copiesStudioCanvas, DISPLAY_SCALE_CSS, mirrorsProgram, sameAspect } from '../../services/ambo/busFormat';
+import { isWindowsApp } from '../../services/windowsBridgeService';
 import type { LiveStack } from '../../services/ambo/showModel';
 import type { ProgramTake } from '../../services/ambo/outputRouter';
 
@@ -194,6 +195,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       .some(l => l?.content.kind === 'LIVE' && !isNativeLiveInput(l.content.inputId));
   }, [stack, output]);
   const useRtcLoopback = isProgramMirror && needsStudioStream;
+  const blitFromStudio = copiesStudioCanvas({ mirrorsProgram: isProgramMirror, nativeWindow: isWindowsApp(), needsStudioStream });
 
   // Connect local loopback WebRTC client when window.opener is unavailable (e.g. Native WinUI 3 output window).
   useEffect(() => {
@@ -229,7 +231,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
     if (!c || !output) return;
     const r = new LayerRenderer(c, { w: renderWidth, h: renderHeight });
     r.setOptions({ alpha: output.alpha, outputMask: output.mask, outputTransform: output.transform, fit: output.fit, timers });
-    if (!isProgramMirror || !readOpenerProgramCanvas()) {
+    if (!blitFromStudio || !readOpenerProgramCanvas()) {
       r.start();
     }
     rendererRef.current = r;
@@ -252,12 +254,11 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   const latestLocalRef = useRef<{ stack: LiveStack; output: AmboOutput | null }>({ stack, output });
   latestLocalRef.current = { stack, output };
 
-  // Direct GPU output: blit the Studio Master Program Bus canvas directly onto our full-window
-  // canvas via window.opener (same process — zero streaming, zero encode/decode latency, 1:1 GPU
-  // copy at the display's own vsync). Falls back to local GPU compositing when opener is unavailable
-  // or when this bus has its own independent layers/aspect.
+  // Copying the Studio Master Program Bus canvas via window.opener (browser popups, and the Windows
+  // app only while Program carries a studio-only live feed). Otherwise this window composites Program
+  // itself, so it draws once per frame of its own display (see copiesStudioCanvas).
   useEffect(() => {
-    if (!isProgramMirror) {
+    if (!blitFromStudio) {
       mirroringDirectRef.current = false;
       const r = rendererRef.current;
       const cur = latestLocalRef.current;
@@ -325,7 +326,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       active = false;
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [isProgramMirror, renderWidth, renderHeight]);
+  }, [blitFromStudio, renderWidth, renderHeight]);
 
   // Push each new stack through the reconciler — skipped while directly blitting openerCanvas
   // so no duplicate video decoders or WebGL generators run behind the mirror.
@@ -360,7 +361,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
     >
       <canvas
         ref={canvasRef}
-        data-bus-source={isProgramMirror ? 'master' : 'own'}
+        data-bus-source={blitFromStudio ? 'master' : 'own'}
         // Matching its display the canvas IS the screen's shape. Only a fixed format can differ,
         // and then its own scaling setting decides.
         style={{ width: '100vw', height: '100dvh', objectFit: fixedFormat ? DISPLAY_SCALE_CSS[output?.displayScale ?? 'fit'] : 'fill', display: 'block' }}

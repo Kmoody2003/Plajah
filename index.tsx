@@ -51,6 +51,8 @@ const PrompterScreen = React.lazy(() => import('./components/teleprompter/Prompt
 // lands straight on the review UI and never flashes the marketing/login screen.
 const HqReviewPublic = React.lazy(() => import('./components/HqReviewPublic'));
 const UniversalLibraryLab = React.lazy(() => import('./components/shared/UniversalLibrary/UniversalLibraryLab'));
+// A seat in a game's music venue (?venueTv=opus|blue-lantern): only that channel's player, full screen.
+const TvVenueEmbed = React.lazy(() => import('./components/tv/TvVenueEmbed'));
 // The full platform (App + GlobalPlayerProvider) is code-split so the local-media fast path below
 // can boot without it. Normal launches start fetching it at once (see the final render branch).
 const loadFullApp = () => import('./src/FullApp');
@@ -422,8 +424,17 @@ const amboOutId = search.get('amboOut');
 const isAmboOp = !!search.get('amboOp');
 const isUlLab = search.get('ullab') === '1';
 const isPrompterWindow = search.get('role') === 'prompter';
+const venueTv = search.get('venueTv');
 
-if (amboOutId) {
+if (venueTv === 'opus' || venueTv === 'blue-lantern') {
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#000' }} />}>
+        <TvVenueEmbed channel={venueTv} />
+      </React.Suspense>
+    </ErrorBoundary>
+  );
+} else if (amboOutId) {
   // Stage physical display output — composite / direct GPU mirror only, no platform shell.
   root.render(
     <ErrorBoundary>

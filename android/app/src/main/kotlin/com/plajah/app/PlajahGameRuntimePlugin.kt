@@ -80,6 +80,7 @@ class PlajahGameRuntimePlugin : Plugin() {
             try {
                 act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 if (immersive) {
+                    (act as? MainActivity)?.setNativeSwitchVisible(false)
                     WindowCompat.setDecorFitsSystemWindows(act.window, false)
                     val ctrl = WindowInsetsControllerCompat(act.window, act.window.decorView)
                     ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -119,11 +120,13 @@ class PlajahGameRuntimePlugin : Plugin() {
             try {
                 val ctrl = WindowInsetsControllerCompat(act.window, act.window.decorView)
                 if (immersive) {
+                    (act as? MainActivity)?.setNativeSwitchVisible(false)
                     act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     WindowCompat.setDecorFitsSystemWindows(act.window, false)
                     ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     ctrl.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
+                    (act as? MainActivity)?.setNativeSwitchVisible(true)
                     ctrl.show(WindowInsetsCompat.Type.systemBars())
                 }
                 if (lockLandscape != null) {
@@ -167,6 +170,7 @@ class PlajahGameRuntimePlugin : Plugin() {
         applyGameState(loading = false, gameplayActive = false)
         act?.runOnUiThread {
             try {
+                (act as? MainActivity)?.setNativeSwitchVisible(true)
                 act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 val ctrl = WindowInsetsControllerCompat(act.window, act.window.decorView)
@@ -297,7 +301,7 @@ class PlajahGameRuntimePlugin : Plugin() {
 
     private fun pushEventToWeb(eventName: String, detail: JSONObject) {
         val wv = bridge?.webView ?: return
-        val js = "window.dispatchEvent(new CustomEvent('$eventName',{detail:$detail}));"
+        val js = "(function(){var d=$detail;window.dispatchEvent(new CustomEvent('$eventName',{detail:d}));try{var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){try{fs[i].contentWindow&&fs[i].contentWindow.postMessage({type:'plajah.runtime.event',eventName:'$eventName',detail:d},window.location.origin);}catch(_){}}}catch(_){}})();"
         wv.post { wv.evaluateJavascript(js, null) }
     }
 

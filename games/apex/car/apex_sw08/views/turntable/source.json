@@ -1,0 +1,9 @@
+{
+  "video": "Race_car_rotating_on_turntable_5e0db385.mp4",
+  "frames": {
+    "left": 216
+  },
+  "mirror": {
+    "right": "left"
+  }
+}

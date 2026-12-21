@@ -10,6 +10,7 @@ import { mountMenuNav } from './menuNav';
 import { PrologueCutscene, type PrologueEnterRequest } from './prologueCutscene';
 import { bindFullscreenButton, installInputModeDetector } from '../../../playkit/platform/mobileStandard';
 import type { CampaignHandle } from './campaign';
+import { compareWanted, startEarlyCompare } from './flowFilm';
 
 const params = new URLSearchParams(location.search);
 installInputModeDetector();
@@ -57,6 +58,12 @@ const prologue = new PrologueCutscene({
     if (campaignHandle) {
       campaignHandle.enter(req);
     } else {
+      // the opening's Flow side-by-side needs no GPU: start it now rather than behind the 20-30 s campaign boot
+      if (CH === 0 && !req.continueSaved && !req.skipOpening && params.get('opening') !== '0' && compareWanted(params)) {
+        music.stop();
+        startEarlyCompare(params);
+        prologue.reveal();
+      }
       queuedEnter = req;
     }
   },

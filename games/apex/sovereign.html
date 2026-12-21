@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width, initial-scale=1"><title>Apex | Sovereign GT-R</title>
+<style>body{margin:0;background:#090b0a;color:#ffe7c4;display:grid;place-items:center;height:100vh}main{display:grid;gap:10px}button{font:500 14px system-ui;letter-spacing:.18em;color:inherit;background:none;border:1px solid;padding:20px;cursor:pointer}#teaser{background:#ff6829;color:#090b0a;border-color:#ff6829}small{font:12px system-ui;color:#ccc;text-align:center}</style>
+<main><button id="teaser">▶ TEASER · CLIFF RACEWAY + LIFTOFF &nbsp; 45s</button><button>▶ OPENING · SOVEREIGN GT-R &nbsp; 10.6s</button><small>ESC TO EXIT</small></main>
+<script type="module">
+import {playFilm} from './src/sovereignFilm';
+const menu=document.querySelector('main'),note=document.querySelector('small');
+for(const button of document.querySelectorAll('button')) button.onclick=async()=>{
+  const label=button.textContent;
+  menu.inert=true;
+  button.textContent='LOADING…';
+  const ctx=new AudioContext();
+  try {await ctx.resume();await playFilm(ctx,active=>menu.hidden=active,button.id==='teaser')}
+  catch(error){console.error(error);note.textContent='FILM UNAVAILABLE · '+error}
+  finally {await ctx.close();button.textContent=label;menu.inert=false}
+};
+</script>

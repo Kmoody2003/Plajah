@@ -118,11 +118,20 @@ export function createTelemetry(opts: TelemetryOptions): Telemetry {
   };
 
   // ── session lifecycle ──
-  track('session_start', {
-    mode: opts.mode, w: window.innerWidth, h: window.innerHeight, dpr: Math.round(devicePixelRatio * 100) / 100,
-    lang: navigator.language?.slice(0, 8), gpu: gpuName(), ref: document.referrer ? new URL(document.referrer).hostname.slice(0, 40) : '',
-    embedded: window.parent !== window,
-  });
+  // Defer throwaway WebGL GPU string probe off synchronous module eval (and skip completely when telemetry is off)
+  // so booting games never pay a multi-second GPU context stall at 6%!
+  const emitSessionStart = () => {
+    track('session_start', {
+      mode: opts.mode, w: window.innerWidth, h: window.innerHeight, dpr: Math.round(devicePixelRatio * 100) / 100,
+      lang: navigator.language?.slice(0, 8), gpu: enabled ? gpuName() : '', ref: document.referrer ? new URL(document.referrer).hostname.slice(0, 40) : '',
+      embedded: window.parent !== window,
+    });
+  };
+  if (enabled) {
+    window.setTimeout(emitSessionStart, 2500);
+  } else {
+    emitSessionStart();
+  }
 
   const onVis = () => {
     if (document.visibilityState === 'visible') { if (visibleSince == null) visibleSince = performance.now(); }

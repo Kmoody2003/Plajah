@@ -32,3 +32,5 @@ export * from './world/architecturalForms';
 export * from './world/spatialChunker';
 export * from './adapters/verticalAdapters';
 export * from './adapters/visualOverhaulHooks';
+
+export * from './materials/platformTextures';

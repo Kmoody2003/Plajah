@@ -63,6 +63,8 @@ export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'frenchBraid', name: 'French braid', group: 'Locs & braids', shell: { top: 0.010, fade: 0.05 }, braidStyle: 'french', strands: { kind: 'ribbon', length: 0.34, count: 70, width: 0.022 }, source: 'Women braided updos' }),
   s({ id: 'braidedUpdo', name: 'Braided updo', group: 'Updos', shell: { top: 0.008, fade: 0.1, ridges: 12 }, bun: { size: 0.06, at: 'top' }, source: 'Women braided updos' }),
   s({ id: 'bun', name: 'High bun', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, bun: { size: 0.055, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),
+  // Era Clash Haru (Flow cd4a0112): the whole head combed back hard into a small high knot, no shaved pate
+  s({ id: 'sweptTopknot', name: 'Swept topknot', group: 'Updos', shell: { top: 0.012, fade: 0.05, noise: 0.05, volume: 0.15 }, crest: 'slickback', bun: { size: 0.045, at: 'top' }, source: 'Era Clash Haru Flow turnaround' }),
   s({ id: 'lowbun', name: 'Low bun', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, bun: { size: 0.05, at: 'nape' }, source: 'Women formal updos' }),
   s({ id: 'spaceBuns', name: 'Space buns', group: 'Updos', shell: { top: 0.008, fade: 0.05 }, bun: { size: 0.048, at: 'top', twin: true }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'ponytail', name: 'Ponytail', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.3, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),

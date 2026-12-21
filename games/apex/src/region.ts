@@ -60,6 +60,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { CarProbe, type CarProbeGpuKit } from './carProbe';
+import { installDeferredBuilds, type DeferredBuilds } from './deferredBuilds';
 import { TreeOcclusion, grassBlocks } from './treeOcclusion';
 import { MatrixFreezer } from './matrixFreeze';
 import { superiorRangeLap, escarpmentLap } from './superiorLap';
@@ -104,6 +105,13 @@ import { RoadHaptics, type WheelSample, type HapticSurface } from './roadHaptics
 import { lapsFor, lapInfoFromBrief, defaultLaps, saveLaps, savedLaps, MAX_LAPS } from './raceLaps';
 import { createMenuAvatar } from './menuAvatar';
 import { statValue } from './garage/objectives';
+import { MusicVenues } from './musicVenues';
+import { Career, emptyCareer, ME as CAREER_ME, type GridPlan } from './career/career';
+import { createCareerPanel } from './career/careerUi';
+import { FestTour, emptyTour, type TourEvent } from './garage/festTour';
+import { tourHtml } from './garage/festTourUi';
+import { Story, emptyStory, storyContract, type ChapterOutcome, type StoryEvent } from './career/story';
+import { storyHtml } from './career/storyUi';
 import { garage, cloud, activeSpec, hasCar, RunTracker, PathProgress, refParSec, showBanner, showCard, showRaceResultsOverlay, DeliveryGame, makeSpots, TIER_LIST, type RaceFinishStanding } from './garageGame';
 import { CAR_BY_ID, stockSpec } from './garage/catalog';
 import { medalFor } from './garage/progress';
@@ -597,6 +605,7 @@ if (localRadMap) (window as unknown as { apexLocalRad?: RadianceMap }).apexLocal
 const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuLighting.uniforms, 246, mobileProfile.gpu.leanShaders) : null;
 let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
 let webgpuPost: PlaykitPostHandle | null = null;
+let deferredBuilds: DeferredBuilds | null = null;
 let webgpuReady = !USE_WEBGPU;
 let webgpuTerrainHandle: ApexIronportTerrainTslHandle | null = null;
 /** the Cliff Raceway's ground variant of the terrain material (cliffSurfaces.ts), on the tiles near the raceway only (applyCliffTerrainTiles) */
@@ -5050,6 +5059,17 @@ let postCut = false, lastPostView = -1;
  * Replay: a long TV lens on the car, a shallower field behind it. Dash / Driver: the eye is on the road, the dash and pillars go soft.
  * Motion blur: a short shutter at a crawl, opening toward ~180 degrees at speed (the frame should smear a little at 100+ mph).
  */
+/** a film shoot (regionViewer.filmDetail): the frame governor is held off and the world drawn at its fullest (high tier, full resolution, every plant) */
+let filmDetail = false;
+function applyFilmDetail(): void {
+  if (perfTier !== 'high') applyPerfTier('high');
+  renderScale = 1; applyRenderScale();
+  for (const tf of treeFields) tf.setQuality(1);
+  vegetation?.setQuality(1, true);
+  grassField?.setQuality(1);
+}
+/** a film shot's focus (regionViewer.focus): distance to the sharp plane in metres, the depth either side, far/near blur strength */
+let focusPull: { at: number; depth?: number; far?: number; near?: number; maxPx?: number } | null = null;
 function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number; dofNear: number; dofNearStrength: number; dofMaxPx: number; camera: THREE.Camera; carMatrix: THREE.Matrix4 | null; motion: number; cut: boolean } {
   const view = driving?.camView ?? 0;
   if (view !== lastPostView) { postCut = true; lastPostView = view; }
@@ -5072,6 +5092,11 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
     else if (driving && (view === 3 || view === 4)) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
     else if (driving) o = { dofStrength: 0.16 + 0.06 * fx, dofFarStart: 75 - 20 * fx, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
     else o = { dofStrength: 0.12, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
+  }
+  // a film shot (regionViewer.focus): one plane in focus, soft in front of and behind it by the lens's depth
+  if (focusPull) {
+    const d = Math.max(0.15, focusPull.at), depth = focusPull.depth ?? Math.max(0.12, d * 0.35);
+    o = { dofStrength: focusPull.far ?? 0.22, dofFarStart: d + depth, dofNear: Math.max(0, d - depth * 0.6), dofNearStrength: focusPull.near ?? 0.4, dofMaxPx: focusPull.maxPx ?? 4 };
   }
   const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused || IS_INTEL_IGPU || perfTier !== 'high' ? 0 : 0.4) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
   return { ...o, camera, carMatrix: carVisible ? car!.matrixWorld : null, motion, cut: postCut };
@@ -6752,7 +6777,7 @@ function openBrief(id: string): void {
     <div style="display:flex;gap:10px"><button id="briefGo" style="height:50px;padding:0 32px;background:#FF8C00;color:#14001c;border:0;border-radius:999px;font:800 14px Outfit,sans-serif;letter-spacing:.2em;cursor:pointer;box-shadow:0 0 24px rgba(255,140,0,.45)">START</button>
     <button id="briefBack" style="height:50px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button></div>`;
   briefEl.style.display = 'block';
-  (document.getElementById('briefGo') as HTMLElement).onclick = () => { void startDriveWhenCompiled(b.drive, document.getElementById('briefGo') as HTMLButtonElement); };
+  (document.getElementById('briefGo') as HTMLElement).onclick = () => { careerNow().disarm(); finaleArmed = false; void startDriveWhenCompiled(b.drive, document.getElementById('briefGo') as HTMLButtonElement); };
   const lapSel = document.getElementById('briefLaps') as HTMLSelectElement | null;
   if (lapSel) lapSel.onchange = () => saveLaps(b.drive, parseInt(lapSel.value, 10));
   (document.getElementById('briefBack') as HTMLElement).onclick = () => { if (wxOverride === 'auto') wx.setWeather('partly', false, true); preset('overview'); };
@@ -7779,9 +7804,23 @@ async function buildFurniture(): Promise<void> {
     if (festivalData && !festProg) festProg = createFestProgress({
       festival: festivalData, scenic: scenicData, save: garage.save, persist: () => garage.persist(), banner: (t, k) => showBanner(t, k),
       card: (act) => addMenuCard('CHORA FEST', 'Festival progress', 'Fest Points · Stage Passes · outposts', '#ff2d9a', act),
-      brief: briefEl, hideBrief, back: () => preset('overview'),
+      brief: briefEl, hideBrief, back: () => { briefEl.style.maxHeight = ''; briefEl.style.overflowY = ''; preset('overview'); },
       travel: (p, q) => { freeSpawn = { p, q }; startDrive('free'); },
       cars: () => simLayer?.world.cars ?? [],
+      onEvents: (evs) => {
+        for (const ev of evs) {
+          const w = ev.about?.what;
+          if (ev.kind === 'fp' && w === 'stars') feedTour({ kind: 'stars', n: Math.max(1, Math.round(ev.fp / 100)) });
+          else if (ev.kind === 'fp' && w === 'chain') feedTour({ kind: 'chain', fp: ev.fp });
+          else if (ev.kind === 'discovered' && w === 'site') feedTour({ kind: 'site' });
+          else if (ev.kind === 'discovered' && w === 'road') feedTour({ kind: 'road' });
+          else if (ev.kind === 'opening') feedTour({ kind: 'opening' });
+        }
+      },
+      extra: {
+        html: () => { const t = tourNow(), fp = festProg; const allOpen = !!fp && fp.fest.closed().length === 0; const f = t.finaleOpen(allOpen); return storyHtml(storyNow(), storySnap(), 'festival') + tourHtml(t, Date.now(), { ...f, won: t.save.finaleWon }); },
+        bind: (root) => { const b = root.querySelector<HTMLButtonElement>('.fxt[data-a="finale"]'); if (b) b.onclick = () => { careerNow().disarm(); finaleArmed = true; showBanner('The Chora Fest Finale: win it', 'gold', 3500); void startDriveWhenCompiled(FINALE_CIRCUIT, b); }; },
+      },
       radio: {
         host: () => gameAudio.currentStation.persona ?? onAirNow() ?? HOSTS[0], station: () => gameAudio.currentStation.name.split(' · ')[0],
         duck: (on) => { if (driving) setMusicDuck(on ? 0.35 : 1.0); }, voice: () => (document.getElementById('tHostVoice') as HTMLInputElement | null)?.checked ?? false,
@@ -7824,7 +7863,7 @@ async function buildFurniture(): Promise<void> {
         route: () => satnavUi?.route?.pts ?? null,
         waypoint: () => satnavUi?.route ? satnavUi.route.dest : null,
         onWaypoint: (x, z) => { void ensureSatnav().then((ui) => ui?.setDestination(x, z, 'Waypoint')); },
-        pins: () => { const h = saltMineFound(); return h ? [{ name: 'SALT MINE', x: h.x, z: h.z, color: '#9fe8ff', glyph: '⛏' }] : []; },
+        pins: () => { const h = saltMineFound(); return [...(h ? [{ name: 'SALT MINE', x: h.x, z: h.z, color: '#9fe8ff', glyph: '⛏' }] : []), ...(musicVenues?.pins() ?? [])]; },
       });
       addMenuCard('WORLD MAP', 'Navigation map', 'Festival sites · stunts · fast travel (M)', '#9fe8c8', () => festMap?.open());
       addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !festMap?.isOpen() && !replay.active && !photo.active && !(e.target instanceof HTMLInputElement)) { keys.clear(); festMap?.open(); play.emit('map'); play.emit('map_open'); } });
@@ -9567,6 +9606,57 @@ const RUN_NAMES: Record<string, string> = {
   superior_range_circuit: 'Superior Range Circuit',
   escarpment_circuit: 'Escarpment Circuit',
 };
+// ---------- Apex Career and the festival's long arc (src/career, src/garage/festTour.ts): both saved with the garage ----------
+let careerObj: Career | null = null, tourObj: FestTour | null = null;
+/** the career over the garage's save (a cloud load swaps the save object, so this follows it) */
+function careerNow(): Career { const sv = garage.save.career ?? (garage.save.career = emptyCareer()); if (!careerObj || careerObj.save !== sv) careerObj = new Career(sv, () => garage.persist()); return careerObj; }
+function tourNow(): FestTour { const sv = garage.save.tour ?? (garage.save.tour = emptyTour()); if (!tourObj || tourObj.save !== sv) tourObj = new FestTour(sv, () => garage.persist()); return tourObj; }
+let storyObj: Story | null = null;
+function storyNow(): Story { const sv = garage.save.story ?? (garage.save.story = emptyStory()); if (!storyObj || storyObj.save !== sv) storyObj = new Story(sv, () => garage.persist()); return storyObj; }
+const storySnap = (): { career: ReturnType<typeof careerNow>['save']; tour: ReturnType<typeof tourNow>['save'] } => ({ career: careerNow().save, tour: tourNow().save });
+/** The Long Road: record an event from either half, then pay any chapters it closed (credits, Fest Points, team offers into the career) */
+function storyNote(e: StoryEvent | null): void {
+  const outs: ChapterOutcome[] = e ? storyNow().note(e, storySnap()) : storyNow().check(storySnap());
+  for (const o of outs) {
+    const r = o.reward;
+    if (r.credits) garage.award([{ label: `The Long Road: ${o.chapter.title}`, reward: { credits: r.credits } }]);
+    if (r.fp && festProg) { festProg.fest.award(r.fp, `The Long Road: ${o.chapter.title}`); festProg.refresh(); }
+    const k = r.offer ? storyContract(r.offer) : null;
+    if (k) careerNow().addOffer(k);
+    showBanner(`Chapter closed: ${o.chapter.title}. ${o.chapter.close}`, 'gold', 9000);
+  }
+}
+let careerPlan: GridPlan | null = null;                 // the grid of the career round being raced
+let finaleArmed = false;                                 // the next Superior Range race is the Festival Finale
+const FINALE_CIRCUIT = 'superior_range_circuit';
+/** feed the festival: discipline XP, Fest Points, and any level, season or Finale rewards paid into the garage */
+function feedTour(e: TourEvent): void {
+  const o = tourNow().feed(e, Date.now());
+  if (o.fp > 0 && festProg) {
+    for (const ev of festProg.fest.award(o.fp, e.kind === 'show' ? 'Live show' : e.kind === 'race' ? 'Race result' : 'Festival')) if (ev.kind === 'pass') showBanner(ev.text, 'gold', 4200);
+    festProg.refresh();
+  }
+  const items = o.rewards.map((r) => {
+    if (r.archetype) { const id = garage.rewardCar(r.archetype, r.carTier ?? 'mid'); return id ? { label: r.label, reward: { car: id } } : { label: `${r.label} (credits)`, reward: { credits: 40000 } }; }
+    return { label: r.label, reward: { credits: r.credits ?? 0 } };
+  });
+  if (items.length) garage.award(items);
+  if (o.lines.length) showBanner(o.lines.join(' · '), 'gold', 4200);
+  storyNote({ kind: 'tour', e });
+}
+let tourKm = 0, tourOffKm = 0;
+const careerPanel = createCareerPanel({
+  career: careerNow, brief: briefEl,
+  back: () => preset('overview'),
+  car: () => { const a = garage.active, d = a ? garage.def(a.uid) : undefined; return a && d ? { uid: a.uid, carId: a.carId, pi: carPi(a), name: `${d.make} ${a.nickname ?? d.name}`.trim() } : null; },
+  credits: () => garage.credits,
+  spend: (n, label) => garage.payFee(n, label),
+  start: (circuit, b) => { void startDriveWhenCompiled(circuit, b); },
+  par: (circuit) => { try { const cp = circuitCoursePath(circuit); return cp.pts.length >= 8 ? refParSec(cp.pts, cp.closed, cp.halfWidth) : null; } catch { return null; } },
+  banner: (t, k) => showBanner(t, k ?? '', 3500),
+  story: () => storyHtml(storyNow(), storySnap(), 'career'),
+});
+addMenuCard('CAREER', 'Apex Career', 'Licences · championships · teams', '#ff5d73', () => { hideBrief(); careerPanel.open(); });
 let courierSpots: ReturnType<typeof makeSpots> | null = null;
 function deliverySpots(): ReturnType<typeof makeSpots> {
   if (!courierSpots) courierSpots = makeSpots([meta.coastal_highway.xz.map((p) => ({ x: p[0], z: p[1] })), ...streetRuns.map((r) => r.p.map((p) => ({ x: p[0], z: p[1] })))]);
@@ -10081,6 +10171,36 @@ function mountains(): Mountains {
   if (!mountainsInst) mountainsInst = new Mountains({ scene, ground: groundH, banner: (t, k, ms) => showBanner(t, k, ms), grant: (c, xp) => garage.grant(c, xp), discover: (k) => fishing.journal.discover(k) }, [-4308, -12096]);
   return mountainsInst;
 }
+// ---------- the music venues (src/musicVenues): the real rooms behind Opus 8.4 and Blue Lantern 8.9; the live one lights up, E takes a seat ----------
+let musicVenues: MusicVenues | null = null, musicVenueLine: string | null = null;
+function buildMusicVenues(): void {
+  if (musicVenues || location.search.includes('venues=0')) return;
+  try {
+    musicVenues = new MusicVenues({
+      scene: furnitureGroup,
+      ground: (x, z) => meshH(x, z),
+      open: (x, z) => hAt(x, z) >= 2.5 && !buildingRoadBlocked(x, z, 1) && !insideBuilding(x, z, 2) && !railBlocked(x, z) && !airfieldBlocked(x, z, 1, 30),
+      roadDist,
+      opera: () => { const F = civicSpots['opera forecourt'], D = civicSpots['opera dir']; return F && D ? { forecourt: F, dir: [D[0], D[2]] } : null; },
+      collide: (x, z, rotY, w, d, h) => { extraColliders.push({ kind: 'generic', slug: 'music-venue', x, z, rotY, w, d, h } as CityItem); },
+      banner: (t, k, ms) => showBanner(t, (k ?? '') as 'ok' | 'bad' | 'gold' | '', ms),
+      discover: (k) => { const first = fishing.journal.discover(k); if (first) feedTour({ kind: 'venue' }); return first; },
+      watched: (channel, key) => feedTour({ kind: 'show', channel: channel === 'opus' ? 'opus' : 'blue-lantern', key }),
+      route: (x, z, name) => { void ensureSatnav().then((ui) => ui?.setDestination(x, z, name)); },
+      pause: (on) => {
+        play.coach.setHidden(on);
+        if (driving) { gameAudio.setPaused(on); wx.setPaused(on); driveHud.style.display = on ? 'none' : 'block'; }
+        if (on) keys.clear();
+      },
+    });
+    musicVenues.build();
+    buildCollision();
+    scheduleCullerReindex();
+    if (import.meta.env.DEV) Object.assign(window, { __venues: musicVenues });
+  } catch (e) { console.error('music venues failed', e); }
+}
+// the seat's player (the app's ?venueTv= page) asks to leave with Esc
+addEventListener('message', (e) => { if ((e.data as { type?: string } | null)?.type === 'plajah-venue-leave') musicVenues?.closeSeat(); });
 // ---------- the life layer: the population (src/life) ----------
 // every address has its households, every resident a day; the register is built in a worker from the same data files the server uses. The clock is
 // today's real date with the game's time of day. On foot you see who is out and about, and E at a door shows who lives or works there.
@@ -10319,6 +10439,7 @@ function stepWalker(dt: number): void {
   apexWater?.footStep(dt, walker);                                                     // a splash going in, a wake swimming
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
+  if (musicVenueLine) { msg.textContent = musicVenueLine; return; }
   const who = lifeUi?.nearestName(walker.pos);
   const craft = air?.nearest(walker.pos);
   if (!who && craft && craft.dist < 160) { msg.textContent = craft.dist < 7 ? `${craft.name.toUpperCase()} · F (D-pad ←) get in` : `AIRFIELD · ${craft.name} ${Math.round(craft.dist)} m · walk to it, F (D-pad ←) to get in · W walk · Shift run`; return; }
@@ -10401,6 +10522,7 @@ function satnavPlaces(): Place[] {
   out.push({ name: KIPT.name, x: KIPT_AT[0], z: KIPT_AT[1], kind: 'airport' });
   const head = saltMineFound();
   if (head) out.push({ name: 'Salt Mine · No. 2 Shaft', x: head.x, z: head.z, kind: 'venue' });
+  for (const p of musicVenues?.places() ?? []) out.push({ ...p, kind: 'venue' });
   return out;
 }
 function openSatnav(): void {
@@ -10498,20 +10620,24 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   const isClosed = course.closed;
   const pts = course.pts;
   if (pts.length < 8) return;
-  runTracker = new RunTracker(id, refParSec(pts, isClosed, course.halfWidth));
+  const parSec = refParSec(pts, isClosed, course.halfWidth);
+  runTracker = new RunTracker(id, parSec);
   const vecPts = pts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
   competition = new CompetitionEngine();
   competition.attachNpu(apexNpu);
   const leanAiGrid = USE_WEBGPU && (perfTier !== 'high' || fastHigh);   // 12-17: iGPU pace mode too (a 12-car hero field was ~650 of the race view's draws); gridOpponentIds matches
   const lapBrief = Object.values(BRIEFS).find((b) => b.drive === id);
-  const totalLaps = lapsFor(id, lapBrief ? lapInfoFromBrief(lapBrief.lines[0] ?? '', isClosed) : { lengthM: pathLen(pts), closed: isClosed, oneLap: false });
+  // a career round: the career sets the laps, the named rivals and the player's grid slot from qualifying (career.ts)
+  const cArm = careerNow().save.armed;
+  careerPlan = cArm?.kind === 'round' && cArm.circuit === id ? careerNow().grid(parSec, leanAiGrid ? 6 : 12) : null;
+  const totalLaps = careerPlan?.laps ?? lapsFor(id, lapBrief ? lapInfoFromBrief(lapBrief.lines[0] ?? '', isClosed) : { lengthM: pathLen(pts), closed: isClosed, oneLap: false });
   const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
   // every rival drives its own car's real spec (raceField.ts), the player's slot (last on the grid) the player's car
   const fieldIds = gridOpponentIds(id), fieldSpecs = fieldIds.map(rivalSpec);
   if (fieldIds.length) rollRaceField(fieldIds);                                   // the next race (or a restart) gets a new line-up
   const gridSpecs = fieldIds.length && fieldSpecs.every((sp) => sp) ? [...(fieldSpecs as NonNullable<(typeof fieldSpecs)[number]>[]), SOV_SPEC] : [CARS.kestrel, CARS.aurelia];
   const gridGround = (x: number, z: number): number => circuitGroundH(id, x, z);
-  competition.createGrid(vecPts, gridSpecs, gridGround, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12, halfWidth: course.halfWidth, barrierHalfWidth: course.barrierFace });
+  competition.createGrid(vecPts, gridSpecs, gridGround, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12, halfWidth: course.halfWidth, barrierHalfWidth: course.barrierFace, drivers: careerPlan?.drivers, playerSlot: careerPlan?.playerSlot });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
   let aiVarIdx = 0;
   for (const r of competition.racers) {
@@ -10569,6 +10695,31 @@ function finishRun(timeSec: number, lapsDone = 1): void {
   play.emit('level_done', { level: circuitId, ms: Math.round(totalRaceSec * 1000) });
   const o = garage.recordRun(r);
   const courseName = RUN_NAMES[r.eventId] ?? meta.circuits[r.eventId]?.name ?? r.eventId;
+  // the career: every run is practice (qualifying lap); a licence test or a championship round is scored
+  const cr = careerNow(), arm = cr.save.armed;
+  let careerRace = false;
+  if (garage.active) cr.practiceLap(circuitId, garage.active.uid, bestLapSec);
+  if (arm?.kind === 'licence' && arm.circuit === circuitId) {
+    const lo = cr.licenceRun(arm.series, bestLapSec, r.parSec, r.collisions);
+    o.lines.push({ label: lo.text, credits: 0 });
+    showBanner(lo.text, lo.passed ? 'gold' : 'bad', 5000);
+    if (lo.passed) storyNote(null);
+  } else if (arm?.kind === 'round' && arm.circuit === circuitId && careerPlan && competition) {
+    const plan = careerPlan;
+    const order = [...competition.racers].sort((a, b) => a.position - b.position).map((rc) => (rc.isPlayer ? CAREER_ME : plan.drivers.find((d) => d.name === rc.driverName)?.id ?? '')).filter(Boolean);
+    const ro = cr.recordRound(plan, order);
+    if (ro) {
+      careerRace = true;
+      const ao = garage.award(ro.pay.map((p) => ({ label: p.label, reward: { credits: p.credits } })));
+      o.credits += ao.credits; o.lines.push(...ao.lines);
+      showBanner(ro.lines.join(' · '), ro.pos <= 3 ? 'gold' : 'ok', 6500);
+      storyNote({ kind: 'round', series: ro.series, order: ro.order });
+      if (ro.summary) storyNote({ kind: 'season', summary: ro.summary });
+    }
+  }
+  careerPlan = null;
+  const finale = finaleArmed && circuitId === FINALE_CIRCUIT; finaleArmed = false;
+  feedTour({ kind: 'race', circuit: circuitId, pos: position, field: totalRacers, career: careerRace, finale });
 
   // Enter live 3D Victory Cutscene (cinematic hero orbit around the finishing car) + Post-Race Results & 12s Auto-Replay
   driveHud.style.display = 'none';
@@ -10605,6 +10756,7 @@ function finishRun(timeSec: number, lapsDone = 1): void {
     onContinue: () => {
       clearVictoryCine();
       preset('overview');
+      if (careerRace) setTimeout(() => careerPanel.open(), 0);             // back to the championship table
     },
   });
   victoryCine.dismissUi = ui.dismiss;
@@ -11903,6 +12055,9 @@ function stepDrive(dt: number): void {
   if (challengeMgr) {
     const events = challengeMgr.step(ps, dt);
     if (festProg) { for (const ev of events) festProg.challenge(ev); festProg.step(dt, ps); }
+    { const d = Math.abs(ps.speedMps) * dt / 1000; tourKm += d; if (ps.speedMps > 3 && surfaceAtXZ(ps.pos.x, ps.pos.z) !== 'asphalt') tourOffKm += d;
+      if (tourKm >= 1) { feedTour({ kind: 'km', km: Math.floor(tourKm) }); tourKm -= Math.floor(tourKm); }
+      if (tourOffKm >= 0.5) { feedTour({ kind: 'offroad', km: 0.5 }); tourOffKm -= 0.5; } }
     if (events.length) {
       const ev = events[events.length - 1];
       msg.textContent = `${ev.title} · ${ev.subtitle}`;
@@ -12471,6 +12626,10 @@ addEventListener('keydown', (e) => {
     if ((e.code === 'Escape' || e.code === 'Tab') && settingsEl.style.display !== 'block') { e.preventDefault(); quickMenu.close(); }
     return;
   }
+  if (musicVenues?.isSeated()) {                                                      // in a seat at a venue: E or Esc leaves it
+    if (e.code === 'Escape' || e.code === 'KeyE') { e.preventDefault(); musicVenues.closeSeat(); }
+    return;
+  }
   if (e.isTrusted) flightPadLabels = false;                                           // a real key: keyboard labels (the controller's presses arrive as synthetic keys)
   if (e.code === 'KeyG' && driving && !pursuitMode && !replay.active && (walker.active || air?.flying || !isPlayerPoliceCar())) { e.preventDefault(); toggleWalker(); return; }   // D-pad left: in and out (F on the keyboard)
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
@@ -12494,6 +12653,7 @@ addEventListener('keydown', (e) => {
       e.preventDefault();
       if (interiors?.active) { if (interiors.atFrontDoor(walker.pos)) leaveInterior(); else showBanner('THE WAY OUT IS THE FRONT DOOR', '', 1200); return; }
       if (hoops?.active) { hoops.stop(); showBanner('YOU WALKED OFF', '', 1000); return; }
+      if (!fishing.active && musicVenues?.interact(walker.pos)) return;               // at a music venue's doors: take a seat, or where it's on now
       const cp = lifeUi?.cardPlace;
       if (cp !== null && cp !== undefined && interiors?.enterable(interiors.life.places[cp])) { enterInterior(cp); return; }   // E again at a door: go in
       if (!fishing.active && cp == null && startPickup()) return;                         // on a court: a pickup game
@@ -12737,6 +12897,9 @@ async function boot(): Promise<void> {
           obs.__apexSafe = true;
         }
       }
+      // Streamed instanced chunks build their shaders in the background and sit out until ready, instead of freezing the frame that first draws them
+      // (deferredBuilds.ts). ?syncbuild=1 or regionViewer.asyncBuilds(false) puts three's in-frame builds back (the teaser capture steps a fake clock).
+      if (apexBackend === 'webgpu' && !location.search.includes('syncbuild=1')) deferredBuilds = installDeferredBuilds(renderer);
       if (apexBackend !== 'webgpu') console.warn('[apex-webgpu] no WebGPU device in this browser: running on WebGL2 (fallback)');
       // Probe real WebGPU GPUDevice.adapterInfo + Snapdragon/Adreno SoC + WebNN/Hexagon NPU + thermal headroom
       const gpuDetect = await withBootTimeout(detectWebGpuTierAsync(renderer, TV_MODE), 3500, 'detectWebGpuTierAsync').catch((err) => {
@@ -13757,6 +13920,8 @@ async function boot(): Promise<void> {
       await waitQuiet(gapMs);
       if (startCulturalArchFn) await startCulturalArchFn();
       prefetchedCulPlan = null;
+      await waitQuiet(gapMs);
+      buildMusicVenues();
       if (IS_PHONE) THREE.Cache.clear();
       if (!(IS_PHONE && perfTier === 'low')) {
         await waitQuiet(gapMs);
@@ -13868,7 +14033,7 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
   if (import.meta.env.DEV) (window as any).apexAuditHooks = { paintedRoad, onRoadFoot, insideBuilding, onCourse, grassOk, railBlocked };   // map-wide geometry audit (review scripts)
-  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), strata: ironportArch?.stats.strata(), atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), strata: ironportArch?.stats.strata(), atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -14298,6 +14463,7 @@ if (import.meta.env.DEV && location.hostname === '127.0.0.1' && DEV_Q?.get('capt
 }
 let hudStart = 0, hudFrames = 0;
 function governFrames(nowMs: number): void {
+  if (filmDetail) return;                                                          // a film shoot holds the look (regionViewer.filmDetail): its stepped clock is not a slow GPU
   if (frameHud) {
     const elapsed = nowMs - hudStart;
     hudFrames++;
@@ -14551,13 +14717,37 @@ const blackGuard = new BlackGuard({
 const lat = { changeAt: 0, prevSteer: 0, prevThr: 0, prevBrk: 0, samples: [] as number[], sec: { world: 0, drive: 0, render: 0, n: 0 } };
 addEventListener('keydown', (e: KeyboardEvent) => { if (!e.repeat && /^(Key[WASD]|Arrow|Space)/.test(e.code)) lat.changeAt = lat.changeAt || e.timeStamp; }, { capture: true });
 addEventListener('keyup', (e: KeyboardEvent) => { if (/^(Key[WASD]|Arrow|Space)/.test(e.code)) lat.changeAt = lat.changeAt || e.timeStamp; }, { capture: true });
+let filmPending=false,filmPaused=false;
+window.addEventListener('keydown',async e=>{
+  if(e.code!=='F8'||e.repeat||filmPending||!driving||competition||mapMode||replay.active||quickMenu.isOpen()||cineOn) return;
+  e.preventDefault();
+  filmPending=true;
+  const ctx=new AudioContext();
+  try {
+    await ctx.resume();
+    const {playFilm}=await import('./sovereignFilm');
+    if(!driving||competition||mapMode||replay.active) return;
+    await playFilm(ctx,active=>{
+      filmPaused=active;
+      gameAudio.setPaused(active);
+      setMusicDuck(active?0:1);
+    });
+  } catch(error) {
+    console.error('Sovereign film',error);
+    showBanner('FILM UNAVAILABLE', 'gold', 2400);
+  } finally {
+    filmPending=false;
+    void ctx.close();
+  }
+},true);
 function frame(now: number): void {
+  if(filmPaused){ last=now; requestAnimationFrame(frame); return; }
   frameNo++;
   if ((!bootDismissed && !bootRevealing) || (USE_WEBGPU && !webgpuReady)) { requestAnimationFrame(frame); return; }
   if (TV_MODE && now < tvNext) { requestAnimationFrame(frame); return; }
   if (TV_MODE) tvNext = now + 1000 / 30 - 4;
   // When the opaque 2D interactive World Map is open, pause all 3D world updates & WebGL rendering so the map runs at locked 60+ FPS
-  if (glContextLost || festMap?.isOpen()) {
+  if (glContextLost || festMap?.isOpen() || musicVenues?.isSeated()) {
     countClock = null;                                                  // a paused game does not run the countdown down
     last = now;
     requestAnimationFrame(frame);
@@ -14586,6 +14776,7 @@ function frame(now: number): void {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   const __t0 = performance.now();
+  musicVenueLine = musicVenues ? musicVenues.update(dt, Date.now(), curTod.nightK, driving && walker.active && !interiors?.active ? walker.pos : null) : null;
   if (ASSET_BLOCK) proceduralBlock?.update(camera, dt, sun as unknown as THREE_GPU.DirectionalLight);
   driveInput.tick();
   {

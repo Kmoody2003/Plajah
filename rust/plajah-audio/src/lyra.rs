@@ -1528,6 +1528,35 @@ impl LyraVoice {
         }
     }
 
+    /// Live breath from the player (per-note expression): the physical sax or brass blows harder
+    /// or softer mid-note, so a swell opens the tone as well as the level, and a fade darkens it.
+    /// `d` is the dynamic (0 pp … 1 ff), as velocity voices it. Other models ignore it.
+    pub fn drive_breath(&mut self, d: f32, p: &Params) {
+        let d = d.clamp(0.03, 1.0);
+        if (d - self.dynv).abs() < 0.003 {
+            return;
+        }
+        if self.model == MODEL_SAX && self.sax_live {
+            if let Some(s) = self.sax.as_mut() {
+                s.set_dynamic(d);
+            }
+        } else if (self.model == MODEL_TRUMPET || self.model == MODEL_BRASS) && self.brass_live {
+            if let Some(b) = self.brass.as_mut() {
+                b.set_dynamic(d);
+            }
+            self.vel = d;
+            self.brass_tone(p);
+        } else {
+            return;
+        }
+        self.dynv = d;
+    }
+
+    /// Whether `drive_breath` moves this note (the physical sax or brass is playing it).
+    pub fn breath_driven(&self) -> bool {
+        (self.model == MODEL_SAX && self.sax_live) || ((self.model == MODEL_TRUMPET || self.model == MODEL_BRASS) && self.brass_live)
+    }
+
     /// The physical brass's tone, as heard from the chair: soft notes stay close to a pure tone and
     /// open up as the player leans in; Brightness moves the whole curve. Two gentle poles whose
     /// corner follows the dynamic (≈3 → 24 × f0) and the Brightness knob (live).
@@ -2211,6 +2240,8 @@ impl LyraVoice {
                     self.brass_lp2 += self.brass_lp_k * (self.brass_lp - self.brass_lp2);
                     let y = self.brass_lp2;
                     self.env = if b.is_quiet() { 0.0 } else { 1.0 };
+                    // In-model mics: without taps the mic stage heard nothing (silent horns).
+                    if self.mic_on { self.wind_taps(y); }
                     y
                 }
                 None => 0.0,

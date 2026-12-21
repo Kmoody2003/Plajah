@@ -57,22 +57,40 @@ function fuselage(st0: [number, number, number, number, number?][], paint: Paint
   o.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   // the livery as a texture (crisp stripes and window edges): the paint evaluated per texel at the body point under it
   if (typeof document !== 'undefined') {
-    const TW = 2048, TH = 512, cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
+    const TW = 512, TH = 256, cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
     const g = cv.getContext('2d')!, img = g.createImageData(TW, TH), d = img.data, c3 = new THREE.Color();
+    const cosY = new Float32Array(TH), sinY = new Float32Array(TH);
+    for (let y = 0; y < TH; y++) {
+      const a = ((y + 0.5) / TH) * Math.PI * 2;
+      cosY[y] = Math.cos(a); sinY[y] = Math.sin(a);
+    }
+    // Paint callbacks return only a handful of distinct hex colors per livery: cache sRGB->linear RGB bytes so setHex isn't called millions of times
+    const rgbCache = new Map<number, number>();
     let si = 0;
     for (let x = 0; x < TW; x++) {
       const z = z0 + ((x + 0.5) / TW) * (z1 - z0);
       while (si < st.length - 2 && (z1 < z0 ? st[si + 1][0] > z : st[si + 1][0] < z)) si++;
       const A = st[si], B = st[si + 1], t = Math.max(0, Math.min(1, (z - A[0]) / ((B[0] - A[0]) || 1)));
       const w = A[1] + (B[1] - A[1]) * t, h = A[2] + (B[2] - A[2]) * t, yc = A[3] + (B[3] - A[3]) * t, n = A[4] + (B[4] - A[4]) * t;
+      const exp = 2 / n;
       for (let y = 0; y < TH; y++) {
-        const a = ((y + 0.5) / TH) * Math.PI * 2, cx = se(Math.cos(a), n), sy = se(Math.sin(a), n);
-        p.set(cx * w, yc + sy * h, z); c3.setHex(paint(p, sy, Math.abs(cx)));
-        const q = (y * TW + x) * 4; d[q] = c3.r * 255; d[q + 1] = c3.g * 255; d[q + 2] = c3.b * 255; d[q + 3] = 255;
+        const c0 = cosY[y], s0 = sinY[y];
+        const cx = (c0 < 0 ? -1 : 1) * Math.pow(c0 < 0 ? -c0 : c0, exp);
+        const sy = (s0 < 0 ? -1 : 1) * Math.pow(s0 < 0 ? -s0 : s0, exp);
+        p.set(cx * w, yc + sy * h, z);
+        const hex = paint(p, sy, cx < 0 ? -cx : cx);
+        let packed = rgbCache.get(hex);
+        if (packed === undefined) {
+          c3.setHex(hex);
+          packed = ((c3.r * 255) & 255) | (((c3.g * 255) & 255) << 8) | (((c3.b * 255) & 255) << 16);
+          rgbCache.set(hex, packed);
+        }
+        const q = (y * TW + x) * 4;
+        d[q] = packed & 255; d[q + 1] = (packed >> 8) & 255; d[q + 2] = (packed >> 16) & 255; d[q + 3] = 255;
       }
     }
     g.putImageData(img, 0, 0);
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.flipY = false;
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.flipY = false;
     const tm = (m as THREE.MeshStandardMaterial).clone(); tm.vertexColors = false; tm.map = tex; o.material = tm;
   }
   return o;
@@ -452,7 +470,7 @@ function makeSwift(): AircraftRig {
 }
 
 /** the Heron: the light utility helicopter (sheet: "Light utility helicopter, multi-role utility variant", civil utility livery) */
-export function makeHeliRig(): AircraftRig {
+export function makeHeliRig(sheet=true): AircraftRig {
   const g = new THREE.Group(); g.name = 'heli';
   const YEL = 0xe8b820, SLATE = 0x5d6670, ORANGE = 0xe8652a, GLASS = 0x56748a, SKID = 0x30343a;
   const PM = painted(0.32, 0.15);
@@ -497,7 +515,7 @@ export function makeHeliRig(): AircraftRig {
   const mdisc = add(main, new THREE.CircleGeometry(5.35, 40), new THREE.MeshBasicMaterial({ color: 0x1a1a1a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }), 0, 0.03, 0, -Math.PI / 2, 0, 0);
   mdisc.castShadow = false;
   g.userData.rotor = main;
-  useSheetModel('heron', g, [main], (i) => { if (i.rotor) main.position.y = i.rotor.y + 0.06; });   // the model's own tail rotor stays (static)
+  if(sheet) useSheetModel('heron', g, [main], (i) => { if (i.rotor) main.position.y = i.rotor.y + 0.06; });   // the model's own tail rotor stays (static)
   let spin = 0, rpm = 0;
   return {
     group: g,

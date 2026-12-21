@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Apex career + festival lab</title>
+<style>
+  body { margin: 0; background: radial-gradient(ellipse at 30% 20%, #2a1240, #07030e); color: #fff; font: 13px Inter, system-ui, sans-serif; min-height: 100vh; }
+  #row { display: flex; gap: 24px; padding: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .brief { width: 420px; padding: 22px 24px; background: rgba(26,0,38,.78); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.12); border-radius: 28px; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+  #ctl { padding: 12px 24px 0; display: flex; gap: 8px; }
+  #ctl button { font: 600 12px Outfit, sans-serif; color: #fff; background: #2a2433; border: 1px solid #4a4058; border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="ctl"><button data-s="ladder">Ladder</button><button data-s="season">Mid-season</button><button data-s="offers">After a season</button></div>
+<div id="row"><div class="brief" id="career"></div><div class="brief" id="fest"></div></div>
+<script type="module" src="/src/career/lab.ts"></script>
+</body>
+</html>

@@ -19,6 +19,10 @@ import { createApexEzTreeTslMaterial } from './tsl/worldTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { getDerivedLeafPbrMaps } from './botanicalTextures';
 import { getBotanicalLeafPbrMaps } from '../../../services/vegetation/materials/botanicalPbr';
+import { enhanceMaterialWithPlaykitGi } from '../../../playkit/render/liveLighting';
+import { impostorRingEnabled, impostorRingRadius, neonFoliageEnabled } from './foliage/flags';
+import { createNeonHeroMaterials } from './foliage/neonMaterials';
+import { ImpostorRingField, impostorRingAssets, loadImpostorRingAssets, ringVariantId, setRingRadii, type RingAssets } from './foliage/impostorRingField';
 
 function triMeshToWebGLGeo(m: IndexedTriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -159,6 +163,10 @@ const ENV_LAG = 12;            // camera travel allowed between instance refresh
 const ENV_MIN = 60;
 const liveFields = new Set<EzTreeField>();
 let envelope = NEAR_R;
+// ?impostorRing=1: Neon impostors own [envelope, ringFar]; the cards' ring is pushed out to ringFar (complementary fades both ends).
+// The cards move only once EVERY live field has filled its ring, and come back in to the smallest ring any field actually drew.
+let ringWanted = false;
+let ringOuterR = 640;
 function syncEnvelope(): void {
   let target = Infinity;
   for (const f of liveFields) target = Math.min(target, f.coverR);
@@ -166,13 +174,23 @@ function syncEnvelope(): void {
   target = Math.max(ENV_MIN, target);
   // shrink at once (never leave a hole), grow gently (no visible jump of the hand-over ring)
   envelope = target < envelope ? target : envelope + (target - envelope) * 0.35;
-  cardLodUniforms.uNearR.value = envelope - 14;
+  let cardNear = envelope - 14;
+  if (ringWanted) {
+    let live = liveFields.size > 0, reach = ringOuterR;
+    for (const f of liveFields) { if (!f.ringLive) live = false; else reach = Math.min(reach, f.ringReach); }
+    const far = Math.max(envelope + ENV_BAND, reach) - 14;
+    setRingRadii(envelope - 14, far);
+    if (live) cardNear = far;
+  }
+  cardLodUniforms.uNearR.value = cardNear;
   const tslCtx = getRegionTslContext();
-  if (tslCtx) tslCtx.foliage.uNearR.value = envelope - 14;
+  if (tslCtx) tslCtx.foliage.uNearR.value = cardNear;
   for (const f of liveFields) f.setFade(envelope - ENV_BAND, envelope);
 }
+const RING_STEP = 24;          // camera travel between impostor-ring refreshes (the ring's selection is padded by this on both edges)
+const RING_CAP = 12000;        // most impostors one field draws (all variants); dense fields hand back to cards earlier instead of leaving holes
 /** leaf: an optional per-tree leaf colour (hex), e.g. a street in autumn; it multiplies the leaf material like the usual tint */
-interface Pt { atlas?: boolean; heroLod?: number; flat?: boolean; patch?: readonly [number, number, number]; x: number; z: number; conifer: boolean; k: number; s: number; leaf?: number }
+interface Pt { atlas?: boolean; heroLod?: number; flat?: boolean; patch?: readonly [number, number, number]; x: number; z: number; conifer: boolean; k: number; s: number; leaf?: number; ry?: number; rex?: number }
 
 export class EzTreeField {
   readonly group = new THREE.Group();
@@ -219,6 +237,17 @@ export class EzTreeField {
   private barkTint = new THREE.Color();
   private _pos = new THREE.Vector3();
   private _sc = new THREE.Vector3();
+  /** ?impostorRing=1: this field's far ring (null until the baked atlases load; stays null if they fail, and the cards stay) */
+  private ring: ImpostorRingField | null = null;
+  private ringNearby: Pt[][] = [];
+  private ringCands: { t: Pt; d2: number }[] = [];
+  private readonly ringLast = new THREE.Vector2(1e9, 1e9);
+  private ringEnv = 0;
+  private ringCap = RING_CAP;
+  /** true once this field's ring has been filled at least once (syncEnvelope only moves the cards when every field is live) */
+  ringLive = false;
+  /** how far this field's ring really reaches (its cap may stop it short of the outer radius) */
+  ringReach = Infinity;
 
   constructor(pts: number[][], private hAt: (x: number, z: number) => number, private exag: () => number, syncCardLod = true, private streetGrid?: () => StreetBounce | undefined, private daylight?: () => number, heroes?: HeroLibrary, private streetPlanting=false) {
     void syncCardLod;             // every field now takes part in the shared card hand-over ring (syncEnvelope)
@@ -324,8 +353,15 @@ export class EzTreeField {
     }
     const barkMatByType = new Map<string, THREE.Material>();
     const leafMatByType = new Map<string, THREE.Material>();
+    const neon = neonFoliageEnabled();
     for (const v of variants) {
       const hero = heroes?.get(v.seed ?? -1);
+      // ?neonfoliage=1: the hero buckets draw with Neon's own bark/spray textures + materials (heroTrees kept its pivot/wind/thickness)
+      const neonMats = neon && hero?.neon ? createNeonHeroMaterials(
+        hero.neon,
+        { uTime: this.uTime, uWind: this.uWind, uCam: this.uCam, uFadeStart: this.uFadeStart, uFadeEnd: this.uFadeEnd },
+        tslCtx && this.tslU ? { ...this.tslU, fU: tslCtx.foliage, gi: tslCtx.gi, enhanceGi: enhanceMaterialWithPlaykitGi } : undefined,
+      ) : undefined;
       const buckets: THREE.InstancedMesh[][] = [];
       let bm = barkMatByType.get(v.barkType);
       if (!bm) {
@@ -413,8 +449,8 @@ export class EzTreeField {
           for (const cast of [false,true]) for (const level of hero.levels) {
             const pair: THREE.InstancedMesh[] = [];
             const capacity = cast ? this.shadowCap : this.cap;
-            mkim(level.bark, bm, cast, capacity, pair);
-            mkim(level.leaves, lm, cast, capacity, pair);
+            mkim(level.bark, neonMats?.bark ?? bm, cast, capacity, pair);
+            mkim(level.leaves, neonMats?.leaf ?? lm, cast, capacity, pair);
             buckets.push(pair);
           }
         } else {
@@ -428,7 +464,7 @@ export class EzTreeField {
       let atlas: TreeAtlasBatch | undefined;
       if (hero?.atlas && typeof Image !== 'undefined' && typeof location !== 'undefined' &&
           new URLSearchParams(location.search).get('treeAtlas') !== '0') {
-        atlas = new TreeAtlasBatch(hero,atlasMaps(!v.conifer),this.cap,
+        atlas = new TreeAtlasBatch(hero,atlasMaps(!v.conifer,hero.id),this.cap,
           { uCam:this.uCam,uFadeStart:this.uFadeStart,uFadeEnd:this.uFadeEnd },
           tslCtx && this.tslU ? {uCam:tslCtx.foliage.uCam,uFadeStart:this.tslU.uFadeStart,uFadeEnd:this.tslU.uFadeEnd} : undefined);
         this.group.add(atlas.mesh);
@@ -439,6 +475,70 @@ export class EzTreeField {
     this._sFill = this.sets.map(() => 0);
     this.group.frustumCulled = false;
     liveFields.add(this);
+    if (impostorRingEnabled()) {
+      ringWanted = true;
+      ringOuterR = impostorRingRadius();
+      this.ringCap = Math.min(RING_CAP, Math.max(256, pts.length));
+      const ready = impostorRingAssets();
+      if (ready) this.buildRing(ready);
+      else void loadImpostorRingAssets().then((a) => { if (a && !this.ring && liveFields.has(this)) this.buildRing(a); });
+    }
+  }
+
+  private buildRing(a: RingAssets): void {
+    const tslCtx = getRegionTslContext();
+    this.ring = new ImpostorRingField(this.ringCap, a, tslCtx ? { uTime: tslCtx.foliage.uTime, uWind: tslCtx.foliage.uWind, uWet: tslCtx.foliage.uWet } : undefined);
+    this.group.add(this.ring.group);
+    this.ringLast.set(1e9, 1e9);
+  }
+
+  /** the far ring: every tree point between the 3D envelope and the outer radius as a baked impostor of its own variant */
+  private refreshRing(cam: THREE.Vector3): void {
+    const ring = this.ring!;
+    this.ringLast.set(cam.x, cam.z);
+    this.ringEnv = envelope;
+    const outer = ringOuterR + 14 + RING_STEP, inner = Math.max(0, envelope - ENV_BAND - RING_STEP);
+    const outer2 = outer * outer, inner2 = inner * inner;
+    // pooled candidate records (a dense forest ring is thousands of trees; no garbage per refresh)
+    const pool = this.ringCands;
+    let n = 0;
+    this.grid.query(cam.x, cam.z, outer, this.ringNearby);
+    for (const a of this.ringNearby) for (let j = 0; j < a.length; j++) {
+      const t = a[j], dx = t.x - cam.x, dz = t.z - cam.z, d2 = dx * dx + dz * dz;
+      if (d2 < inner2 || d2 > outer2) continue;
+      const c = pool[n] ??= { t, d2 };
+      c.t = t; c.d2 = d2; n++;
+    }
+    const cands = pool;
+    if (pool.length > n) pool.length = n;
+    this.ringReach = Infinity;
+    if (n > this.ringCap) {
+      cands.sort((p, q) => p.d2 - q.d2);
+      // the first tree left out bounds what this field covers; the cards come back in from there
+      this.ringReach = Math.sqrt(cands[this.ringCap].d2) - RING_STEP;
+      n = this.ringCap;
+    }
+    const oak = this.streetPlanting ? this.broIndices.find(i => this.sets[i].hero && this.sets[i].v.seed === 409) : undefined;
+    const ex = this.exag();
+    ring.begin();
+    for (let i = 0; i < n; i++) {
+      const t = cands[i].t;
+      const hash = ((t.x * 31 + t.z * 17) % 1 + 1) % 1;
+      const species = t.conifer ? this.conIndices : this.broIndices;
+      // the same set update() would plant here, so the impostor is the tree that was standing there in 3D
+      const si = !species.length ? undefined : oak !== undefined && !t.conifer && t.k < .32 ? oak : species[Math.floor(hash * species.length) % species.length];
+      const id = ringVariantId(si === undefined ? undefined : this.sets[si].v.seed, t.conifer, hash, ring.has);
+      if (!id) continue;
+      if (t.rex !== ex || t.ry === undefined) { t.ry = this.hAt(t.x, t.z) * ex - 0.15; t.rex = ex; }
+      const h = (t.conifer ? 19 + t.k * 13 : 12 + t.k * 7) * t.s;
+      const patch = t.patch ??= groveTint(t.x, t.z);
+      const tint = (0.82 + (((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1) * 0.30) * (patch[0] + patch[1] + patch[2]) / 3;
+      ring.add(id, t.x, t.ry, t.z, h, (t.x * 7.3 + t.z * 3.1) % 6.283, tint);
+    }
+    ring.finish();
+    const first = !this.ringLive;
+    this.ringLive = true;
+    if (first) syncEnvelope();
   }
 
   /** 3D trees: full inside `start`, dithered out by `end` (the complement of the card band) */
@@ -483,6 +583,10 @@ export class EzTreeField {
     this.uTime.value += dt;
     this.uCam.value.copy(cam);
     if (this.tslU) this.tslU.uTime.value = this.uTime.value;
+    if (this.ring) {
+      this.ring.tick(this.uTime.value, this.uWind.value);
+      if (Math.hypot(cam.x - this.ringLast.x, cam.z - this.ringLast.y) > RING_STEP || Math.abs(envelope - this.ringEnv) > 6) this.refreshRing(cam);
+    }
     this.accT += dt;
     const moved = Math.hypot(cam.x - this.last.x, cam.z - this.last.y);
     // Update immediately on first frame, then every 6.0 m / 280 ms (prevents WebGPU 54-mesh matrix upload stutter), and at least every 10 m of travel so

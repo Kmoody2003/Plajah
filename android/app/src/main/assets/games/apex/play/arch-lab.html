@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Plajah 605-Model Architecture Lab</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { height: 100%; background: #0a0f18; color: #eef2f7; font-family: Inter, system-ui, -apple-system, sans-serif; overflow: hidden; }
+      #app { display: grid; grid-template-columns: 340px 1fr; grid-template-rows: 58px 1fr; height: 100vh; }
+      header {
+        grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 0 14px; background: rgba(14, 20, 32, 0.96); border-bottom: 1px solid rgba(255,255,255,0.09); overflow: hidden;
+      }
+      header h1 { font-size: 14px; font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; }
+      header .badge { font-size: 10px; color: #fbbf24; font-weight: 700; margin-left: 8px; padding: 3px 8px; border-radius: 999px; background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.35); white-space: nowrap; }
+      .header-controls { display: flex; gap: 5px; align-items: center; flex-wrap: nowrap; }
+      button.ctrl {
+        padding: 5px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); white-space: nowrap;
+        background: rgba(255,255,255,0.06); color: #dce4ef; font-size: 10px; font-weight: 700; cursor: pointer;
+      }
+      button.ctrl.active { background: #f59e0b; color: #0a0f18; border-color: #f59e0b; }
+      button.ctrl:hover:not(.active) { background: rgba(255,255,255,0.12); }
+      aside {
+        display: flex; flex-direction: column; gap: 8px; padding: 12px;
+        background: #0d1422; border-right: 1px solid rgba(255,255,255,0.08); overflow: hidden;
+      }
+      .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+      .tab {
+        padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10);
+        background: rgba(255,255,255,0.03); color: #b6c2d4; font-size: 10px; font-weight: 700; text-align: left; cursor: pointer;
+      }
+      .tab.active { background: #f59e0b; color: #0a0f18; border-color: #f59e0b; }
+      .tab.wide { grid-column: 1 / -1; }
+      input#search {
+        width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.12);
+        background: rgba(0,0,0,0.35); color: #fff; font-size: 12px; outline: none;
+      }
+      #count { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #7e8ea5; }
+      #list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 3px; }
+      .item {
+        padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.07);
+        background: rgba(255,255,255,0.025); color: #e2e8f0; text-align: left; cursor: pointer; transition: background 0.12s;
+      }
+      .item:hover { background: rgba(255,255,255,0.07); }
+      .item.active { border-color: rgba(251,191,36,0.7); background: rgba(245,158,11,0.16); }
+      .item .top { display: flex; justify-content: space-between; align-items: center; font-size: 10px; font-weight: 800; }
+      .item .id { font-family: ui-monospace, SFMono-Regular, monospace; color: #fbbf24; }
+      .item .tag { padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,0.09); color: #cbd5e1; font-size: 9px; }
+      .item .name { font-size: 12px; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .item .meta { font-size: 10px; color: #8c9db5; margin-top: 2px; }
+      main { position: relative; overflow: hidden; background: #080c14; }
+      #viewport { width: 100%; height: 100%; }
+      #info {
+        position: absolute; left: 16px; bottom: 16px; max-width: 480px; padding: 12px 15px;
+        border-radius: 14px; background: rgba(10,15,24,0.82); backdrop-filter: blur(12px);
+        border: 1px solid rgba(255,255,255,0.12); pointer-events: none;
+      }
+      #info .sub { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #fbbf24; }
+      #info h2 { font-size: 17px; font-weight: 800; margin: 2px 0; }
+      #info p { font-size: 11px; color: #a8b7cc; line-height: 1.45; }
+      #nav {
+        position: absolute; right: 16px; bottom: 16px; display: flex; gap: 6px;
+      }
+      .grid-view-overlay {
+        position: absolute; inset: 0; background: rgba(9, 13, 21, 0.96); overflow-y: auto; padding: 16px;
+        display: none; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; align-content: start;
+      }
+      .grid-view-overlay.open { display: grid; }
+      .card {
+        padding: 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.10);
+        background: rgba(255,255,255,0.03); cursor: pointer; text-align: left; color: #e2e8f0;
+      }
+      .card:hover { border-color: #f59e0b; background: rgba(245,158,11,0.1); }
+    </style>
+    <script type="module" crossorigin src="/games/apex/play/assets/archLab-D4I-dIiY.js"></script>
+    <link rel="modulepreload" crossorigin href="/games/apex/play/assets/OrbitControls-C1JZRsHl.js">
+    <link rel="modulepreload" crossorigin href="/games/apex/play/assets/architectureCouncil-DyhFY89s.js">
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <div style="display:flex;align-items:center">
+          <h1>Plajah Architecture Lab</h1>
+          <span class="badge">605 Unique Models</span>
+        </div>
+        <div class="header-controls">
+          <button id="btnNoon" class="ctrl active">Dry Noon</button>
+          <button id="btnGolden" class="ctrl">Golden Hour</button>
+          <button id="btnNight" class="ctrl">Night Lights</button>
+          <button id="btnXray" class="ctrl">Subterranean X-Ray</button>
+          <button id="btnSpin" class="ctrl active">Auto-Orbit</button>
+          <button id="btnLod0" class="ctrl active">LOD0</button>
+          <button id="btnLod1" class="ctrl">LOD1</button>
+          <button id="btnLod2" class="ctrl">LOD2</button>
+          <button id="btnReset" class="ctrl">Reset Cam</button>
+        </div>
+      </header>
+      <aside>
+        <div class="tabs" id="tabs"></div>
+        <input id="search" type="search" placeholder="Search 605 models (IPT, IND, WHS, CUL, shard, mill, opera)..." />
+        <div id="count"></div>
+        <div id="list"></div>
+      </aside>
+      <main>
+        <div id="viewport"></div>
+        <div id="info">
+          <div class="sub" id="infoSub"></div>
+          <h2 id="infoTitle"></h2>
+          <p id="infoMeta"></p>
+        </div>
+        <div id="nav">
+          <button id="btnPrev" class="ctrl">← Prev</button>
+          <button id="btnNext" class="ctrl">Next →</button>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

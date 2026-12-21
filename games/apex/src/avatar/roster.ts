@@ -188,7 +188,7 @@ const fbxCache = new Map<string, Promise<THREE.Group>>();
 const loadFbx = (url: string) => { let p = fbxCache.get(url); if (!p) { p = new FBXLoader().loadAsync(url); p.catch(() => fbxCache.delete(url)); fbxCache.set(url, p); } return p; };
 
 /** A CMU capture baked onto the Plajah body, and the metres a second its feet cover over [t0, t1] at this body's size. */
-async function bakeCmu(model: THREE.Object3D, url: string, name: string): Promise<{ clip: THREE.AnimationClip; stride: (t0: number, t1: number) => number }> {
+export async function bakeCmu(model: THREE.Object3D, url: string, name: string): Promise<{ clip: THREE.AnimationClip; stride: (t0: number, t1: number) => number }> {
   const [{ retarget }, fbx] = await Promise.all([import('../../../era-clash-3d/src/core/character'), loadFbx(url)]);
   // the retarget reads the hips as 'Hips': name the Plajah hips so for the bake, and the clip's track back after
   let hips: THREE.Object3D | null = null;

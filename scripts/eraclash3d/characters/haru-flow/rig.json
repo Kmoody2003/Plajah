@@ -1,0 +1,33 @@
+{
+  "look": "era-haru",
+  "kit": [
+    "do",
+    "watagami",
+    "kusazuri",
+    "sode",
+    "kote",
+    "suneate",
+    "eri",
+    "obi",
+    "katana"
+  ],
+  "colors": {
+    "lacquer": "#6a1611",
+    "lacquerBlack": "#5a1410",
+    "silk": "#1d2545",
+    "silkRed": "#1d2545",
+    "gold": "#a8843c",
+    "lace": "#1d2545"
+  },
+  "arms": [
+    1.05,
+    0.15
+  ],
+  "head": 1,
+  "fit": {
+    "sodeOut": 5,
+    "sodeLameH": 0.04,
+    "sodeW": 0.2,
+    "sodeY": 1.445
+  }
+}

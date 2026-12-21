@@ -113,6 +113,18 @@ export async function engineClipsReady(params: URLSearchParams): Promise<boolean
   } catch { return false; }
 }
 
+/**
+ * The side-by-side started from main.ts the moment the Chronicle ends, before the campaign chunk has booted (it loads
+ * the heroes first, 20-30 s): the Flow edit needs no GPU, so nothing waits on that. campaign.ts adopts it in enter().
+ */
+let early: Promise<{ cmp: FlowCompare; prerendered: boolean }> | null = null;
+export function startEarlyCompare(params: URLSearchParams): void {
+  early ??= engineClipsReady(params).then((prerendered) => ({ cmp: playFlowCompare({ engineClips: prerendered }), prerendered }));
+}
+export function takeEarlyCompare(): Promise<{ cmp: FlowCompare; prerendered: boolean }> | null {
+  const e = early; early = null; return e;
+}
+
 export interface FlowCompare {
   /** Resolves when the Flow edit's last beat ends or the player skips. */
   readonly done: Promise<void>;

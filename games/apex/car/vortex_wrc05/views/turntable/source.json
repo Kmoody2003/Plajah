@@ -1,0 +1,10 @@
+{
+  "video": "Rally_hatchback_race_car_rotating_8a8a76da.mp4",
+  "frames": {
+    "right": 124,
+    "back": 218
+  },
+  "mirror": {
+    "left": "right"
+  }
+}

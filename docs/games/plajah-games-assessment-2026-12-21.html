@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plajah Games: honest assessment of the whole line-up</title>
+<meta name="claude:search" content="A candid portfolio review of Plajah Games: Plajah Motorsport Apex, Era Clash (2D fighter and 3D campaign), Vesselbound, Lexicon, the Kith party games and the Plajah Parlor card, board and live party games. Readiness today against a realistic Q2 2027 target, focus tiers, shared risks, a 2027 calendar, an open-development model with weekly builds like Chromium, and ethical monetization rules.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4f8,#020202);--ink:light-dark(#141018,#f3f1f6);--dim:light-dark(#5a5263,#a9a3b2);
+--glass:light-dark(rgba(20,0,40,.04),rgba(255,255,255,.05));--glass2:light-dark(rgba(20,0,40,.07),rgba(255,255,255,.09));
+--line:light-dark(rgba(20,0,40,.12),rgba(255,255,255,.10));
+--purple:#6B0099;--mag:#D40055;--orange:light-dark(#c25e00,#FF8C00);--cyan:light-dark(#007f8f,#00DAF3);--lilac:light-dark(#6a3fb5,#D0BCFF);--ok:light-dark(#05866a,#06D6A0);
+--grad:linear-gradient(135deg,#6B0099 0%,#D40055 100%)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;margin:0 0 .5em;letter-spacing:-.02em}
+h1{font-size:clamp(34px,5.4vw,54px);font-weight:900}
+h2{font-size:clamp(26px,3.4vw,38px);font-weight:800}
+h3{font-size:19px;font-weight:700;letter-spacing:-.01em}
+p{margin:0 0 1em;max-width:70ch}
+a{color:var(--cyan)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+section{padding:64px 0;border-top:1px solid var(--line)}
+.eye{font:700 13px Outfit,sans-serif;color:var(--orange);margin:0 0 10px}
+.dim{color:var(--dim)}
+.small{font-size:13.5px}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px 20px;max-width:1240px;margin:0 auto;white-space:nowrap}
+nav a{flex:none;font:600 14px Outfit,sans-serif;color:var(--ink);text-decoration:none;padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--line)}
+nav a:hover,nav a:focus-visible{background:var(--glass2);outline:2px solid var(--orange);outline-offset:1px}
+@media(min-width:900px){.bar{position:sticky;top:0;z-index:5;backdrop-filter:blur(16px) saturate(180%);background:light-dark(rgba(246,244,248,.82),rgba(2,2,2,.78));border-bottom:1px solid var(--line)}}
+header.hero{position:relative;overflow:hidden;padding:56px 0 48px;
+ background:radial-gradient(900px 520px at 85% 10%,rgba(212,0,85,.28),transparent 60%),radial-gradient(800px 600px at 5% 100%,rgba(107,0,153,.34),transparent 60%)}
+.brand{display:flex;align-items:center;gap:10px;font:800 15px Outfit,sans-serif;margin-bottom:28px}
+.brand i{width:30px;height:30px;border-radius:10px;background:var(--grad);box-shadow:0 6px 22px rgba(212,0,85,.34);display:inline-block}
+.hgrid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:36px;align-items:center}
+@media(max-width:860px){.hgrid{grid-template-columns:minmax(0,1fr)}}
+.lead{font-size:18px}
+.pill{display:inline-block;font:700 13px Outfit,sans-serif;padding:6px 12px;border-radius:999px;background:var(--glass2);border:1px solid var(--line);margin:0 6px 6px 0}
+.card{background:var(--glass);border:1px solid var(--line);border-radius:24px;padding:22px;backdrop-filter:blur(14px) saturate(180%)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}}
+/* score chart */
+.chart .row{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line)}
+.chart .lab{font:600 14px Outfit,sans-serif}
+.track{position:relative;height:26px;border-radius:999px;background:var(--glass)}
+.dot{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid var(--bg)}
+.dot.apex{width:22px;height:22px;margin:-11px 0 0 -11px;background:var(--grad);box-shadow:0 0 0 3px rgba(212,0,85,.25)}
+.dot.apex b{position:absolute;left:50%;top:-19px;transform:translateX(-50%);font:800 12px Outfit,sans-serif;color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;margin:12px 0 0}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.c-aaa{background:var(--cyan)}.c-astra{background:var(--orange)}.c-spawn{background:var(--lilac)}
+/* blind spots */
+.spot{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}
+.sev{font:800 13px Outfit,sans-serif;border-radius:999px;padding:5px 10px;text-align:center;align-self:start}
+.sev.h{background:var(--mag);color:#fff}.sev.m{background:var(--orange);color:#111}.sev.l{background:var(--glass2)}
+@media(max-width:600px){.spot{grid-template-columns:minmax(0,1fr);gap:6px}.sev{justify-self:start}}
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:700 14px Outfit,sans-serif;color:var(--dim)}
+td b{font-family:Outfit,sans-serif}
+/* map */
+.map{width:100%;height:auto;display:block;border-radius:28px;background:light-dark(#e8e3ee,#0b0712);border:1px solid var(--line)}
+.vlist{display:grid;gap:10px}
+.v{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--line)}
+.v .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 14px Outfit,sans-serif;color:#fff}
+.n.op{background:var(--purple)}.n.bl{background:#1f5fd1}.n.ps{background:var(--mag)}
+.v h3{margin:0 0 2px;font-size:16.5px}
+.v p{margin:0;font-size:14.5px;color:var(--dim)}
+/* plans */
+.plan h3{font-size:22px}
+.plan .tag{font:700 13px Outfit,sans-serif;color:var(--orange)}
+.plan ul,.card ul{padding-left:1.1em;margin:.4em 0 0}
+.plan li,.card li{margin:.3em 0}
+/* roadmap */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-radius:24px;overflow:hidden;border:1px solid var(--line)}
+.steps div{padding:18px;border-right:1px solid var(--line);background:var(--glass)}
+.steps div:last-child{border-right:0;background:linear-gradient(160deg,rgba(107,0,153,.30),rgba(212,0,85,.22))}
+.steps b{display:block;font:800 18px Outfit,sans-serif;margin-bottom:6px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}.steps div{border-right:0;border-bottom:1px solid var(--line)}}
+.big{font:900 clamp(34px,4.6vw,52px)/1 Outfit,sans-serif;letter-spacing:-.03em}
+.cta{display:inline-block;background:var(--grad);color:#fff;font:700 15px Outfit,sans-serif;padding:13px 22px;border-radius:999px;box-shadow:0 6px 22px rgba(212,0,85,.34);text-decoration:none}
+footer{padding:40px 0 60px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim);font-weight:600}.stack td:empty{display:none}}
+html{scroll-padding-top:72px}
+</style>
+<style>.chart .row .track .dot{transition:none} .tl{display:grid;gap:10px} .tl div{display:grid;grid-template-columns:9em minmax(0,1fr);gap:14px;padding:12px 16px;border-radius:16px;background:var(--glass);border:1px solid var(--line)} .tl b{font-family:Outfit,sans-serif} @media(max-width:600px){.tl div{grid-template-columns:minmax(0,1fr)}}</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+ <div class="brand"><i></i>Plajah · Games · internal assessment · 21 Dec 2026</div>
+ <div class="hgrid">
+  <div>
+   <p class="eye">Plajah Games, the whole line-up</p>
+   <h1>Seven games, all early, all original. Q2 2027 is realistic for three of them.</h1>
+   <p class="lead">Every Plajah game has something nobody else has. Apex has the venues that are the real version of the TV channels. Era Clash has heroes from cultures games leave out. Vesselbound has the angel's tournament for souls. Lexicon saves the world by saving its words. Kith reads aloud mid-race. The Parlor brings Spades and Bid Whist to a live stream. The ideas aren't the problem. The problem is that seven fronts are open at once, most of them have never been played by anyone outside, and work stalls for weeks on whichever one isn't in front of you: Lexicon and Vesselbound have both been quiet for three weeks. Developing in the open fixes some of that, but only if each game has a clear next build and a clear gate.</p>
+   <p><span class="pill">Originality: high</span><span class="pill">Fronts open: 7</span><span class="pill">Outside players: none yet</span><span class="pill">Q2 2027: three can be strong</span></p>
+   <p class="small dim">Readiness is my judgement of how close each game is to being something a stranger would enjoy and come back to (0–100), today and at a realistic end of Q2 2027 if the plans in each assessment are followed.</p>
+  </div>
+  <div class="card chart" aria-label="Where it stands, 0 to 100"><h3>Readiness: today and realistic by end of Q2 2027</h3><div class="row"><div class="lab">Parlor</div><div class="track"><span class="dot" style="left:82%;background:var(--cyan)"></span><span class="dot apex" style="left:60%"><b>60</b></span></div></div><div class="row"><div class="lab">Era Clash 2D</div><div class="track"><span class="dot" style="left:76%;background:var(--cyan)"></span><span class="dot apex" style="left:50%"><b>50</b></span></div></div><div class="row"><div class="lab">Apex</div><div class="track"><span class="dot" style="left:66%;background:var(--cyan)"></span><span class="dot apex" style="left:38%"><b>38</b></span></div></div><div class="row"><div class="lab">Kith</div><div class="track"><span class="dot" style="left:64%;background:var(--cyan)"></span><span class="dot apex" style="left:40%"><b>40</b></span></div></div><div class="row"><div class="lab">Lexicon</div><div class="track"><span class="dot" style="left:55%;background:var(--cyan)"></span><span class="dot apex" style="left:25%"><b>25</b></span></div></div><div class="row"><div class="lab">Era Clash 3D</div><div class="track"><span class="dot" style="left:45%;background:var(--cyan)"></span><span class="dot apex" style="left:25%"><b>25</b></span></div></div><div class="row"><div class="lab">Vesselbound</div><div class="track"><span class="dot" style="left:40%;background:var(--cyan)"></span><span class="dot apex" style="left:18%"><b>18</b></span></div></div><div class="key"><span><i style="background:linear-gradient(135deg,#6B0099,#D40055)"></i>Ready today</span><span><i style="background:var(--cyan)"></i>Realistic by end of Q2 2027</span></div></div>
+ </div>
+</div></header>
+<div class="bar"><nav class="scroll" aria-label="Sections"><a href="#lineup">Line-up</a><a href="#focus">Focus</a><a href="#open">Open development</a><a href="#calendar">2027 calendar</a><a href="#risks">Shared risks</a><a href="#money">Money rules</a><a href="#q2">Q2 scorecard</a></nav></div>
+<main><section id="lineup"><div class="wrap"><p class="eye">The line-up</p><h2>Where each game stands, its gate, and its own assessment.</h2><div class="scroll"><table class="stack"><thead><tr><th>Game</th><th>Strongest asset</th><th>The gate</th><th>Q2 2027 target</th><th>Assessment</th></tr></thead><tbody><tr><td><b>Plajah Parlor</b></td><td>Live, fair, Spades and Bid Whist niche, live-stream party games</td><td>Four humans at a table; moderation</td><td>Full tables nightly, safely moderated</td><td><a href="https://claude.ai/artifact/SStQDBcY8KKQCsd2UnYn7S">Parlor</a></td></tr><tr><td><b>Era Clash 2D</b></td><td>15 historical warriors with real styles; Scholar mode</td><td>Rollback netcode and a training room</td><td>Played online every night</td><td><a href="https://claude.ai/artifact/M29Rr45TNqYyfkW5AHRnZc">Era Clash</a></td></tr><tr><td><b>Plajah Motorsport Apex</b></td><td>The world, the venues, festival + career</td><td>Frame rate and the first 20 minutes</td><td>Public moment late May–June</td><td><a href="https://claude.ai/artifact/BbgxbGLzbaquGZLXYvkKQa">Apex</a></td></tr><tr><td><b>Kith</b></td><td>Quest, Racing and Tennis already designed; Voca read-aloud</td><td>Phones as controllers; art</td><td>8 people on phones, one screen</td><td><a href="https://claude.ai/artifact/YKf5dkjwP21vf6SWS7Ljpy">Kith</a></td></tr><tr><td><b>Lexicon</b></td><td>Learning as the rescue mechanic</td><td>Accessibility, content, teacher view</td><td>One accessible chapter in classrooms</td><td><a href="https://claude.ai/artifact/XwBseUZeuV7PJDGfs3tTnR">Lexicon</a></td></tr><tr><td><b>Era Clash 3D</b></td><td>Chapter I: naval battle, harbour city, real mocap</td><td>Performance; one look per character</td><td>Chapter I runs on mid-range</td><td><a href="https://claude.ai/artifact/M29Rr45TNqYyfkW5AHRnZc">Era Clash</a></td></tr><tr><td><b>Vesselbound</b></td><td>The angel's tournament; rhythm shooting</td><td>2.1 GB, long loads, four games in one</td><td>A 30-minute slice that loads fast</td><td><a href="https://claude.ai/artifact/JexkwgAMjBSfRsojYTqrUm">Vesselbound</a></td></tr></tbody></table></div></div></section><section id="focus"><div class="wrap"><p class="eye">Focus</p><h2>Three tiers. Everything stays open, but not everything gets marketing.</h2><div class="grid3"><div class="card"><h3>Lead (market these by Q2)</h3><ul><li><b>Parlor:</b> already live, cheapest to finish, Plajah's core audience.</li><li><b>Era Clash 2D:</b> closest to a real competitive game; February is its month.</li><li><b>Apex:</b> the flagship; the June moment.</li></ul></div><div class="card"><h3>Build (weekly builds, small invites)</h3><ul><li><b>Kith:</b> phones first, then a summer family push.</li><li><b>Lexicon:</b> classroom pilots in spring, summer reading for families.</li></ul></div><div class="card"><h3>Incubate (open, not promoted)</h3><ul><li><b>Era Clash 3D:</b> grows behind the 2D fighter.</li><li><b>Vesselbound:</b> diet the assets, pick the core, story reveal at Easter.</li></ul></div></div><p class="small dim" style="margin-top:14px">Why this order: the first three are the closest to done and each has a natural date in H1 2027. Spreading launch energy across seven would leave all seven half-seen.</p></div></section><section id="open"><div class="wrap"><p class="eye">Developing in the open, Chromium-style</p><h2>Release channels, a public changelog and a lab where players help shape each build.</h2><div class="grid3"><div class="card"><h3>Channels per game</h3><ul><li><b>Dev (weekly):</b> every Friday, labelled "Developer Build N". Anyone can opt in.</li><li><b>Beta (monthly):</b> the best weekly build, after a smoke test on a cheap laptop and a phone.</li><li><b>Stable:</b> what the catalog and TV shelf show by default.</li><li>Kids' accounts only ever see Stable.</li></ul></div><div class="card"><h3>The Plajah Games Lab</h3><ul><li>One page on Plajah: every game's next build, its changelog and what feedback is wanted this week.</li><li>In-game "send feedback" with a screenshot, and opt-in telemetry (the playthrough coach already exists).</li><li>Contributors credited in the game and the changelog; top testers get early-tester cosmetics, never paid perks.</li></ul></div><div class="card"><h3>Rules that keep it honest</h3><ul><li>Every build says what it is and what is broken.</li><li>Clips are real gameplay, labelled with the build number.</li><li>A build that fails the smoke test doesn't ship that week; say so.</li><li>Commit and push each week: today a lot of work sits uncommitted on one branch.</li></ul></div></div></div></section><section id="calendar"><div class="wrap"><p class="eye">The 2027 calendar</p><h2>Each game has its own natural date. Use them instead of one big launch.</h2><div class="tl"><div><b>January</b><span>Weekly Dev builds start for Apex, Era Clash 2D and the Parlor. Forza Horizon 6 arrives on PS5 on 26 January.</span></div><div><b>February</b><span>Black History Month: the Era Clash 2D warriors feature (after cultural review) and a Spades and Bid Whist tournament in the Parlor. Steam Next Fest February is cancelled.</span></div><div><b>March–April</b><span>Vesselbound story reveal at Easter (28 March). Kith "play together" weekend over spring break. Apex Season 0 playtest in April. Lexicon classroom pilots. Injustice 3 lands in April.</span></div><div><b>May–June</b><span>Apex's big moment: Forza Horizon 6's first anniversary (19 May), Summer Game Fest (expected early June), Steam Next Fest 14–21 June. Era Clash community tournament season begins. Kith and Lexicon summer family launch. Juneteenth Parlor events.</span></div><div><b>H2 2027</b><span>October Next Fest as the fallback for anything that slips. Holidays: Project Grace and free festival and Parlor seasons for players you already have, not new launches.</span></div></div></div></section><section id="risks"><div class="wrap"><p class="eye">Shared risks</p><h2>The same five problems show up in every assessment.</h2><div class="spot"><span class="sev h">High</span><div><h3>Performance on ordinary hardware</h3><p>Apex, Era Clash 3D, Vesselbound and Lexicon are all WebGPU-first and all struggle on Intel laptops. A shared performance budget and a shared low tier (the playkit level) would help every game at once.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Never played by outsiders</h3><p>Most systems were checked by bots in hidden windows. The first weekly builds will find problems no test can. That is the point of building in the open, so start in January.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Children&#x27;s safety</h3><p>Kith, Lexicon and the Parlor reach kids: voice consent, play-chip casino games, unmoderated drawings and names. Fix these before inviting strangers.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Respect for real cultures and faith</h3><p>Era Clash's real historical figures and Vesselbound's angels and judgment both need small reader panels from the communities involved.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Uncommitted and forked work</h3><p>Over a hundred uncommitted files on the Era Clash paths, untracked Vesselbound files, Kith only on a feature branch, and the Era Clash 3D engine a copy of Ravencrest's.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>One developer, many fronts</h3><p>With AI sessions the output is huge, but attention is still one person's. The focus tiers exist to protect that.</p></div></div></div></section><section id="money"><div class="wrap"><p class="eye">Money rules for every game</p><h2>The same ethics everywhere, so players can trust every Plajah game.</h2><div class="grid3"><div class="card plan"><p class="tag">Always</p><h3>What every game does</h3><ul><li>Free to start, with a real game, not a demo wall.</li><li>Prices shown plainly; owned purchases stay owned.</li><li>Money goes straight to the creator, artist, team or org it is for; Plajah never holds it.</li></ul></div><div class="card plan"><p class="tag">Never</p><h3>What no game does</h3><ul><li>No loot boxes or random paid packs.</li><li>No selling power in competitive games.</li><li>No chips for money, no paid refills, no tradeable items with cash value.</li><li>No purchases from child accounts.</li></ul></div><div class="card plan"><p class="tag">One pass</p><h3>Plajah+ for games</h3><ul><li>Plajah+ includes cosmetics and expansions across all games, a simple household price.</li><li>Single purchases always available for people who don't subscribe.</li><li>Schools and churches get group access free.</li></ul></div></div></div></section><section id="q2"><div class="wrap"><p class="eye">Q2 2027 scorecard</p><h2>What &quot;going well&quot; should mean by 30 June 2027, game by game.</h2><div class="scroll"><table class="stack"><thead><tr><th>Game</th><th>Going well means</th><th>Watch for</th></tr></thead><tbody><tr><td><b>Parlor</b></td><td>Four-seat tables full every evening; reports reviewed within a day</td><td>Empty tables; any push toward chip sales</td></tr><tr><td><b>Era Clash 2D</b></td><td>Rollback online, training room, a community bracket</td><td>Online complaints about lag</td></tr><tr><td><b>Apex</b></td><td>Steady frame rate on mid-range; the June moment landed</td><td>Freezes in clips; going wide too early</td></tr><tr><td><b>Kith</b></td><td>Phone controllers, three finished courses, summer launch</td><td>Promises of "party" without online</td></tr><tr><td><b>Lexicon</b></td><td>Read-aloud, hundreds of words, classes using the teacher view</td><td>Hardware in classrooms</td></tr><tr><td><b>Era Clash 3D</b></td><td>Chapter I at 30+ fps on mid-range</td><td>Starting Act II before Chapter I runs</td></tr><tr><td><b>Vesselbound</b></td><td>A slice under 300 MB that loads in 30 s</td><td>Adding systems before cutting scope</td></tr></tbody></table></div></div></section></main>
+<footer><div class="wrap small dim">This overview draws on six assessments written the same day: <a href="https://claude.ai/artifact/BbgxbGLzbaquGZLXYvkKQa">Apex</a>, <a href="https://claude.ai/artifact/M29Rr45TNqYyfkW5AHRnZc">Era Clash</a>, <a href="https://claude.ai/artifact/JexkwgAMjBSfRsojYTqrUm">Vesselbound</a>, <a href="https://claude.ai/artifact/XwBseUZeuV7PJDGfs3tTnR">Lexicon</a>, <a href="https://claude.ai/artifact/YKf5dkjwP21vf6SWS7Ljpy">Kith</a>, <a href="https://claude.ai/artifact/SStQDBcY8KKQCsd2UnYn7S">Parlor</a>. Market dates as of 21 Dec 2026 (Forza Horizon 6 PS5 26 Jan 2027; Steam Next Fest Feb 2027 cancelled and June 14–21 listed; Summer Game Fest 2027 not yet officially dated). Prepared by Claude for Plajah, private draft.</div></footer>
+</body>
+</html>

@@ -49,6 +49,7 @@ export class RadioBreaks {
   voice = false;
   constructor(private duck: (on: boolean) => void) {
     this.el = document.createElement('div');
+    this.el.className = 'apex-radio-break';
     this.el.style.cssText = 'position:fixed;left:24px;bottom:150px;max-width:420px;padding:10px 16px 11px;border-radius:18px;background:rgba(20,0,28,.78);backdrop-filter:blur(10px);border:1px solid rgba(255,45,154,.45);color:#fff;font:400 13px Inter,sans-serif;line-height:1.35;opacity:0;transform:translateY(8px);transition:opacity .35s,transform .35s;pointer-events:none;z-index:40';
     document.body.appendChild(this.el);
   }

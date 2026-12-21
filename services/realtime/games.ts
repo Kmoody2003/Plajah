@@ -2,7 +2,7 @@
 // realtime server (services/realtime/server.ts: tick rate, seats, referee). Turn-based games live in
 // services/gamerNet/registry.ts; nothing here is refereed move by move.
 
-import { OpenWorldReferee, RaceReferee, type Referee } from './referee';
+import { PlacingReferee, DuelReferee, OpenWorldReferee, RaceReferee, type Referee } from './referee';
 
 export type RoomMeta = Record<string, string | number | boolean>;
 
@@ -44,6 +44,8 @@ export interface RealtimeGameDef {
   dropIn?: boolean;
   /** Live Game Studio co-building mode: sequenced Op log, late-join project snapshot, and host/builder/player roles. */
   coBuild?: boolean;
+  /** Peer relay: `{t:'relay', d}` is forwarded at once to the other seats (WebRTC signalling, and the input path when a direct link fails). */
+  relay?: boolean;
   /** Server-authoritative result hook for this game. */
   referee(meta?: RoomMeta): Referee;
 }
@@ -51,6 +53,8 @@ export interface RealtimeGameDef {
 export const APEX_RACE = 'apex-race';
 export const APEX_WORLD = 'apex-world';
 export const STUDIO_VIBE = 'studio-vibe';
+export const ERA_CLASH = 'era-clash';
+export const KITH_PARTY = 'kith-party';
 
 /** Per-circuit plausibility caps (laps/s) so longer Ironport tracks aren't checked against the 4.2 km street circuit. */
 const APEX_CIRCUIT_PACE: Readonly<Record<string, { laps: number; maxProgressPerSec: number }>> = {
@@ -115,7 +119,40 @@ const studioVibe: RealtimeGameDef = {
   referee: () => new OpenWorldReferee(),
 };
 
+// Era Clash online duels: the fight runs peer to peer with rollback; the room signals WebRTC, relays inputs if the direct link fails,
+// and settles the result when both fighters report the same winner.
+const eraClash: RealtimeGameDef = {
+  id: ERA_CLASH,
+  title: 'Era Clash · Online Duel',
+  tickHz: 30,
+  minPlayers: 2,
+  maxPlayers: 2,
+  countdownMs: 0,
+  reconnectGraceMs: 15_000,
+  interestRadius: 0,
+  maxStateBytes: 64,
+  relay: true,
+  referee: () => new DuelReferee(),
+};
+
+/** Kith Party online: 2–4 players, each device runs the match with rollback; the room relays inputs and settles on an agreed order. */
+const kithParty: RealtimeGameDef = {
+  id: KITH_PARTY,
+  title: 'Kith Party · Online',
+  tickHz: 30,
+  minPlayers: 2,
+  maxPlayers: 4,
+  countdownMs: 0,
+  reconnectGraceMs: 15_000,
+  interestRadius: 0,
+  maxStateBytes: 64,
+  relay: true,
+  referee: () => new PlacingReferee(),
+};
+
 export const REALTIME_GAMES: Readonly<Record<string, RealtimeGameDef>> = {
+  [kithParty.id]: kithParty,
+  [eraClash.id]: eraClash,
   [apexRace.id]: apexRace,
   [apexWorld.id]: apexWorld,
   [studioVibe.id]: studioVibe,

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kith party games, honest assessment</title>
+<meta name="claude:search" content="A candid review of the Kith party games on Plajah: Kith Racing, Kart Kombat, Kith Tennis, Kith Quest (a 12-stage platformer), Crystal Scramble and Chora&#x27;s Beat Garden. Quality scores against Nintendo party games and AI game builders, blind spots such as no online play and unfinished art, market timing for families, ethical monetization and an open-development plan to Q2 2027.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4f8,#020202);--ink:light-dark(#141018,#f3f1f6);--dim:light-dark(#5a5263,#a9a3b2);
+--glass:light-dark(rgba(20,0,40,.04),rgba(255,255,255,.05));--glass2:light-dark(rgba(20,0,40,.07),rgba(255,255,255,.09));
+--line:light-dark(rgba(20,0,40,.12),rgba(255,255,255,.10));
+--purple:#6B0099;--mag:#D40055;--orange:light-dark(#c25e00,#FF8C00);--cyan:light-dark(#007f8f,#00DAF3);--lilac:light-dark(#6a3fb5,#D0BCFF);--ok:light-dark(#05866a,#06D6A0);
+--grad:linear-gradient(135deg,#6B0099 0%,#D40055 100%)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;margin:0 0 .5em;letter-spacing:-.02em}
+h1{font-size:clamp(34px,5.4vw,54px);font-weight:900}
+h2{font-size:clamp(26px,3.4vw,38px);font-weight:800}
+h3{font-size:19px;font-weight:700;letter-spacing:-.01em}
+p{margin:0 0 1em;max-width:70ch}
+a{color:var(--cyan)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+section{padding:64px 0;border-top:1px solid var(--line)}
+.eye{font:700 13px Outfit,sans-serif;color:var(--orange);margin:0 0 10px}
+.dim{color:var(--dim)}
+.small{font-size:13.5px}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px 20px;max-width:1240px;margin:0 auto;white-space:nowrap}
+nav a{flex:none;font:600 14px Outfit,sans-serif;color:var(--ink);text-decoration:none;padding:8px 14px;border-radius:999px;background:var(--glass);border:1px solid var(--line)}
+nav a:hover,nav a:focus-visible{background:var(--glass2);outline:2px solid var(--orange);outline-offset:1px}
+@media(min-width:900px){.bar{position:sticky;top:0;z-index:5;backdrop-filter:blur(16px) saturate(180%);background:light-dark(rgba(246,244,248,.82),rgba(2,2,2,.78));border-bottom:1px solid var(--line)}}
+header.hero{position:relative;overflow:hidden;padding:56px 0 48px;
+ background:radial-gradient(900px 520px at 85% 10%,rgba(212,0,85,.28),transparent 60%),radial-gradient(800px 600px at 5% 100%,rgba(107,0,153,.34),transparent 60%)}
+.brand{display:flex;align-items:center;gap:10px;font:800 15px Outfit,sans-serif;margin-bottom:28px}
+.brand i{width:30px;height:30px;border-radius:10px;background:var(--grad);box-shadow:0 6px 22px rgba(212,0,85,.34);display:inline-block}
+.hgrid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:36px;align-items:center}
+@media(max-width:860px){.hgrid{grid-template-columns:minmax(0,1fr)}}
+.lead{font-size:18px}
+.pill{display:inline-block;font:700 13px Outfit,sans-serif;padding:6px 12px;border-radius:999px;background:var(--glass2);border:1px solid var(--line);margin:0 6px 6px 0}
+.card{background:var(--glass);border:1px solid var(--line);border-radius:24px;padding:22px;backdrop-filter:blur(14px) saturate(180%)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:860px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}}
+/* score chart */
+.chart .row{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line)}
+.chart .lab{font:600 14px Outfit,sans-serif}
+.track{position:relative;height:26px;border-radius:999px;background:var(--glass)}
+.dot{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid var(--bg)}
+.dot.apex{width:22px;height:22px;margin:-11px 0 0 -11px;background:var(--grad);box-shadow:0 0 0 3px rgba(212,0,85,.25)}
+.dot.apex b{position:absolute;left:50%;top:-19px;transform:translateX(-50%);font:800 12px Outfit,sans-serif;color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;margin:12px 0 0}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.c-aaa{background:var(--cyan)}.c-astra{background:var(--orange)}.c-spawn{background:var(--lilac)}
+/* blind spots */
+.spot{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}
+.sev{font:800 13px Outfit,sans-serif;border-radius:999px;padding:5px 10px;text-align:center;align-self:start}
+.sev.h{background:var(--mag);color:#fff}.sev.m{background:var(--orange);color:#111}.sev.l{background:var(--glass2)}
+@media(max-width:600px){.spot{grid-template-columns:minmax(0,1fr);gap:6px}.sev{justify-self:start}}
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:700 14px Outfit,sans-serif;color:var(--dim)}
+td b{font-family:Outfit,sans-serif}
+/* map */
+.map{width:100%;height:auto;display:block;border-radius:28px;background:light-dark(#e8e3ee,#0b0712);border:1px solid var(--line)}
+.vlist{display:grid;gap:10px}
+.v{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--line)}
+.v .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 14px Outfit,sans-serif;color:#fff}
+.n.op{background:var(--purple)}.n.bl{background:#1f5fd1}.n.ps{background:var(--mag)}
+.v h3{margin:0 0 2px;font-size:16.5px}
+.v p{margin:0;font-size:14.5px;color:var(--dim)}
+/* plans */
+.plan h3{font-size:22px}
+.plan .tag{font:700 13px Outfit,sans-serif;color:var(--orange)}
+.plan ul,.card ul{padding-left:1.1em;margin:.4em 0 0}
+.plan li,.card li{margin:.3em 0}
+/* roadmap */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-radius:24px;overflow:hidden;border:1px solid var(--line)}
+.steps div{padding:18px;border-right:1px solid var(--line);background:var(--glass)}
+.steps div:last-child{border-right:0;background:linear-gradient(160deg,rgba(107,0,153,.30),rgba(212,0,85,.22))}
+.steps b{display:block;font:800 18px Outfit,sans-serif;margin-bottom:6px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}.steps div{border-right:0;border-bottom:1px solid var(--line)}}
+.big{font:900 clamp(34px,4.6vw,52px)/1 Outfit,sans-serif;letter-spacing:-.03em}
+.cta{display:inline-block;background:var(--grad);color:#fff;font:700 15px Outfit,sans-serif;padding:13px 22px;border-radius:999px;box-shadow:0 6px 22px rgba(212,0,85,.34);text-decoration:none}
+footer{padding:40px 0 60px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim);font-weight:600}.stack td:empty{display:none}}
+html{scroll-padding-top:72px}
+</style>
+<style>.chart .row .track .dot{transition:none} .tl{display:grid;gap:10px} .tl div{display:grid;grid-template-columns:9em minmax(0,1fr);gap:14px;padding:12px 16px;border-radius:16px;background:var(--glass);border:1px solid var(--line)} .tl b{font-family:Outfit,sans-serif} @media(max-width:600px){.tl div{grid-template-columns:minmax(0,1fr)}}</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+ <div class="brand"><i></i>Plajah · Games · internal assessment · 21 Dec 2026</div>
+ <div class="hgrid">
+  <div>
+   <p class="eye">Kith Party: Racing, Kart Kombat, Tennis, Quest and the minigames</p>
+   <h1>A real family collection, missing the one thing a party game needs: other people.</h1>
+   <p class="lead">Kith has more finished game design than its looks suggest. <b>Kith Racing</b> has six courses, drifting, tricks, gliders, seven items and ten specials. <b>Kith Tennis</b> has real scoring, spin and doubles. <b>Kith Quest</b> has 12 stages over two worlds, four bosses, 11 playable characters, three difficulty levels and an assist mode. The tests make bots clear every stage. But it is a "party" brand with no online play, no phone controllers and a two-player limit. Art is finished on one of the six courses, and 8 of the 10 Kith are still procedural drawings.</p>
+   <p><span class="pill">Design: strong</span><span class="pill">Art: 1 of 6 courses</span><span class="pill">Multiplayer: couch, 2 max</span><span class="pill">Mascot: unclear</span></p>
+   <p class="small dim">Scores are my judgement on a 0–100 scale, from the code and tests (39 Kith Party, 33 Quest, 11 Tennis, 9 Kombat test cases). Nobody has measured frame rate on real hardware, and Kenne hasn't heard the new scores yet.</p>
+  </div>
+  <div class="card chart" aria-label="Where it stands, 0 to 100"><h3>Where Kith stands</h3><div class="row"><div class="lab">Game design</div><div class="track"><span class="dot" style="left:35%;background:var(--lilac)"></span><span class="dot" style="left:25%;background:var(--orange)"></span><span class="dot" style="left:95%;background:var(--cyan)"></span><span class="dot apex" style="left:68%"><b>68</b></span></div></div><div class="row"><div class="lab">Look + art</div><div class="track"><span class="dot" style="left:40%;background:var(--lilac)"></span><span class="dot" style="left:35%;background:var(--orange)"></span><span class="dot" style="left:95%;background:var(--cyan)"></span><span class="dot apex" style="left:40%"><b>40</b></span></div></div><div class="row"><div class="lab">Content</div><div class="track"><span class="dot" style="left:20%;background:var(--lilac)"></span><span class="dot" style="left:15%;background:var(--orange)"></span><span class="dot" style="left:90%;background:var(--cyan)"></span><span class="dot apex" style="left:55%"><b>55</b></span></div></div><div class="row"><div class="lab">Multiplayer</div><div class="track"><span class="dot" style="left:30%;background:var(--lilac)"></span><span class="dot" style="left:10%;background:var(--orange)"></span><span class="dot" style="left:95%;background:var(--cyan)"></span><span class="dot apex" style="left:18%"><b>18</b></span></div></div><div class="row"><div class="lab">Music + sound</div><div class="track"><span class="dot" style="left:20%;background:var(--lilac)"></span><span class="dot" style="left:20%;background:var(--orange)"></span><span class="dot" style="left:90%;background:var(--cyan)"></span><span class="dot apex" style="left:55%"><b>55</b></span></div></div><div class="row"><div class="lab">Brand clarity</div><div class="track"><span class="dot" style="left:20%;background:var(--lilac)"></span><span class="dot" style="left:15%;background:var(--orange)"></span><span class="dot" style="left:98%;background:var(--cyan)"></span><span class="dot apex" style="left:35%"><b>35</b></span></div></div><div class="row"><div class="lab">Uniqueness</div><div class="track"><span class="dot" style="left:30%;background:var(--lilac)"></span><span class="dot" style="left:25%;background:var(--orange)"></span><span class="dot" style="left:70%;background:var(--cyan)"></span><span class="dot apex" style="left:60%"><b>60</b></span></div></div><div class="key"><span><i style="background:linear-gradient(135deg,#6B0099,#D40055)"></i>Kith today</span><span><i style="background:var(--cyan)"></i>Genre leaders (Mario Kart, Mario Tennis, Rayman)</span><span><i style="background:var(--orange)"></i>Astra-built web demos</span><span><i style="background:var(--lilac)"></i>Spawn games</span></div></div>
+ </div>
+</div></header>
+<div class="bar"><nav class="scroll" aria-label="Sections"><a href="#verdict">Verdict</a><a href="#genre">Vs the genre</a><a href="#blind">Blind spots</a><a href="#market">Market + timing</a><a href="#money">Monetization</a><a href="#open">Open development</a><a href="#q2">Q2 2027</a></nav></div>
+<main><section id="verdict"><div class="wrap"><p class="eye">The verdict</p><h2>Make Kith playable together from phones, then finish the art on what people actually play.</h2><div class="grid3"><div class="card"><h3>What&#x27;s genuinely strong</h3><ul><li>Kith Quest: two worlds, routes, chests, lore, bosses, an adaptive score and an assist mode. A complete game shape.</li><li>Voca Word Boost: say a word aloud for a boost. Reading practice inside a kart racer is a family hook no competitor has.</li><li>One cast (Reello, Chora, Moki, Zippi, Nori, Pippa, Bram, Luma, Tavi, Fenn) across six genres, with ads already cut for all six games.</li><li>Gamepad and touch support, a Party Cup, and a TV shelf that calls it living-room multiplayer.</li></ul></div><div class="card"><h3>What&#x27;s holding it back</h3><ul><li>No online play, no matchmaking, no phone-as-controller, two humans at most; Kith Quest is single-player.</li><li>Art pass done for Crestfall only; the other five courses and eight Kith are placeholders by the benchmark's standard.</li><li>Tutto, the intended mascot, appears only in Quest and on the kids channel; the Tutto model and rename sit on an unmerged branch.</li><li>Three names for the same games in code and UI (Kith Circuit vs Kith Racing, Kith Kombat vs Kart Kombat vs Kith Kart).</li><li>Placeholder sound effects in Quest; Lyria music depends on an experimental outside service.</li></ul></div><div class="card"><h3>The three moves that matter most</h3><ul><li><b>Phones as controllers:</b> join a TV or laptop game by code, up to 8 players. That is what makes it a party game, and Plajah already has join-by-code for live games.</li><li><b>Art where people look:</b> finish two more courses and the four most-played Kith; hide the rest until done.</li><li><b>One brand:</b> decide whether Tutto fronts Kith, merge or drop the branch, and fix the names.</li></ul></div></div></div></section><section id="genre"><div class="wrap"><p class="eye">Against the genre</p><h2>Nintendo sets the bar, so play the angle Nintendo can&#x27;t: free, any device, together.</h2><div class="scroll"><table class="stack"><thead><tr><th></th><th>Kith</th><th>Mario Kart / Mario Party</th><th>Jackbox</th><th>Astra / Spawn web games</th></tr></thead><tbody><tr><td><b>Price to start</b></td><td>Free, browser</td><td>Console + game</td><td>Paid packs</td><td>Free</td></tr><tr><td><b>Players</b></td><td>2 local</td><td>Up to 4 local, 24 online</td><td>Up to 8 on phones</td><td>Usually 1</td></tr><tr><td><b>Content</b></td><td>6 courses, 12 stages, tennis, battle</td><td>Huge</td><td>Many party games</td><td>Small</td></tr><tr><td><b>Learning</b></td><td>Voca read-aloud boost</td><td>None</td><td>None</td><td>None</td></tr><tr><td><b>Art</b></td><td>1 course finished</td><td>Best in class</td><td>Stylised, finished</td><td>Varies</td></tr></tbody></table></div></div></section><section id="blind"><div class="wrap"><p class="eye">Blind spots</p><h2>What a parent, a kid or a reviewer would hit first.</h2><div class="spot"><span class="sev h">High</span><div><h3>Party without the party</h3><p>The concourse says "couch and phone party games", but the code has no phone play and caps at two players. That promise needs to be true or changed.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Children&#x27;s speech consent</h3><p>Voca listens to kids' voices. The consent check exists but GamesView doesn't pass the child profile yet, so it is unclear what happens for a child account today.</p></div></div><div class="spot"><span class="sev h">High</span><div><h3>Nintendo comparison</h3><p>Positioning as "Mario Kart in a browser" invites a comparison Kith will lose. Lead with the read-aloud boost, the cast and free play together.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Unmeasured performance</h3><p>No real-device frame rates; 66 MB of assets for the collection.</p></div></div><div class="spot"><span class="sev m">Medium</span><div><h3>Not on master</h3><p>The Kith work is on the feature branch; whether it is live in production is unverified.</p></div></div><div class="spot"><span class="sev l">Low</span><div><h3>Two fidelity tiers</h3><p>The older 2D minigames look a generation behind the 3D games beside them.</p></div></div></div></section><section id="market"><div class="wrap"><p class="eye">Market and timing</p><h2>Families play together in school holidays. Plan for summer and the holidays.</h2><div class="grid3"><div class="card"><h3>Who it&#x27;s for</h3><p>Families, church youth groups, classrooms on a Friday afternoon, and kids on cheap laptops and tablets. Free and no install is the real advantage over consoles.</p></div><div class="card"><h3>The calendar</h3><p><b>Spring break (March–April)</b> for a first "play together" weekend once phones work. <b>Summer (June–August)</b> for the main family push, paired with Lexicon summer reading. <b>Holidays 2027</b> for the full collection, alongside Project Grace.</p></div><div class="card"><h3>What limits it</h3><p>Kids' games carry the strictest rules: no open chat, consent for voice, no pushy spending. Get these right first and Kith becomes something parents recommend.</p></div></div></div></section><section id="money"><div class="wrap"><p class="eye">Three monetization plans that fit Plajah</p><h2>Kids are never sold to. Parents buy, once, clearly.</h2><div class="grid3"><div class="card plan"><p class="tag">Plan 1 · free collection</p><h3>Everything playable, cosmetics earned</h3><ul><li>All games free, no ads in kids' modes.</li><li>Kart and outfit cosmetics earned by play only for child accounts.</li><li>No purchases at all from a child account.</li></ul></div><div class="card plan"><p class="tag">Plan 2 · family pass</p><h3>One-time expansion packs</h3><ul><li>New courses and Quest worlds sold to parents as one-time packs.</li><li>Family sharing included; no subscription needed.</li><li>Plajah+ households get them included.</li></ul></div><div class="card plan"><p class="tag">Plan 3 · groups</p><h3>Free for churches and classrooms</h3><ul><li>Youth groups and classes play free, with a leader view for party nights.</li><li>Optional donation to the org, paid directly to it.</li><li>Voca reading progress shown to teachers.</li></ul></div></div></div></section><section id="open"><div class="wrap"><p class="eye">Developing in the open</p><h2>Families are good testers if the build is honest about being early.</h2><div class="tl"><div><b>Jan 2027</b><span>Phones as controllers (join by code) for Racing and Tennis, up to 8. Fix names, decide on Tutto. Weekly build with a family-friendly changelog.</span></div><div><b>Feb–Mar</b><span>Art pass on two more courses and four Kith; real sound effects in Quest; device frame-rate check on a cheap laptop and a tablet. First "family game night" test with church groups.</span></div><div><b>Apr–May</b><span>Kith Quest two-player co-op; online racing with friends by code; child voice consent wired end to end.</span></div><div><b>June</b><span>Summer family launch with Lexicon summer reading.</span></div></div></div></section><section id="q2"><div class="wrap"><p class="eye">Where it should be by the end of Q2 2027</p><h2>Realistic target: 8 people on phones racing on one screen, on three finished courses.</h2><div class="grid3"><div class="card"><h3>Achievable</h3><ul><li>Phone controllers, 8 players.</li><li>3 of 6 courses with finished art.</li><li>Kith Quest polished with real SFX.</li><li>One brand and one set of names.</li></ul></div><div class="card"><h3>Stretch</h3><ul><li>Online with friends by code.</li><li>Quest co-op.</li></ul></div><div class="card"><h3>Not by Q2</h3><ul><li>Public matchmaking for kids (needs moderation first).</li><li>All 10 Kith fully modelled.</li></ul></div></div></div></section></main>
+<footer><div class="wrap small dim">Sources: components/kithParty (KithParty.tsx, catalog.ts, race.ts, circuit3d.ts, tennis.ts, kombat.ts, quest/), docs/KITH_QUEST.md, docs/kith-party, tests/kith*, services/gamerNet/registry.ts, Plajah memory notes on Kith. Prepared by Claude for Plajah, private draft.</div></footer>
+</body>
+</html>
