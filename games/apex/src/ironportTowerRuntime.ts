@@ -12,6 +12,7 @@
 
 import * as THREE from 'three';
 import { TowerStream, towerPack, towerRecord } from './ironportStrataStream';
+import { StrataDecoder } from '../../../playkit/world/strata/decoder';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildPart, buildPartSingleLod, type BuiltPart } from '../../../playkit/parts/build';
 import { primGeometry } from '../../../playkit/parts/three';
@@ -89,6 +90,7 @@ export interface IronportArchitectureRuntime {
   construction: ConstructionSitesSystem;
   stats: {
     strata: () => ReturnType<TowerStream["status"]>[];
+    strataNet: () => { latencyMs: number; mbps: number; ranges: boolean | null; requests: number; decodeMs: number; worker: boolean; decodes?: { worker: number; inline: number } } | null;
     towersBuilt: number;
     draws: number;
     triangles: number;
@@ -321,11 +323,15 @@ export async function buildIronportArchitectureRuntime(opts: {
   const partTier: 'low' | 'high' = opts.tier === 'high' ? 'high' : 'low';
   const streams = new Map<string,TowerStream>();
   const pack = opts.strata ? towerPack() : undefined;
+  // one worker decodes every streamed tower off the main thread (falls back to inline if workers are unavailable)
+  const strataDecoder = pack ? new StrataDecoder() : undefined;
+  const camVel = new THREE.Vector3(), lastCam = new THREE.Vector3();
+  let lastCamT = -1;
   if (pack) for (const {entry,groundY} of builtEntries) {
     const record = towerRecord(entry);
     if (!record || entry.reshaped) continue;            // a reshaped tower (towerPodiums.ts) no longer matches its bake
     for (const pm of record.materials) if (!pmById.has(pm.id)) pmById.set(pm.id,pm);
-    streams.set(entry.id,new TowerStream(record,groundY,group,pack,makeMat));
+    streams.set(entry.id,new TowerStream(record,groundY,group,pack,makeMat,strataDecoder));
   }
   const cellMeshes: THREE.Mesh[] = [];
   const shadowMeshes: Array<{ mesh: THREE.Mesh; cx: number; cz: number; r: number }> = [];
@@ -453,7 +459,7 @@ export async function buildIronportArchitectureRuntime(opts: {
     }
   };
 
-  const statsObj = { strata: () => [...streams.values()].map(s=>s.status()), towersBuilt: wave1.length, draws, triangles: Math.round(triangles), buildMs: wave1Ms };
+  const statsObj = { strata: () => [...streams.values()].map(s=>s.status()), strataNet: () => pack ? { latencyMs: Math.round(pack.latencyMs), mbps: +(pack.bytesPerMs * 8 / 1000).toFixed(1), ranges: pack.rangesSupported ?? null, requests: pack.requests, decodeMs: +(strataDecoder?.decodeMs ?? 0).toFixed(2), worker: strataDecoder?.onWorker ?? false, decodes: strataDecoder?.counts } : null, towersBuilt: wave1.length, draws, triangles: Math.round(triangles), buildMs: wave1Ms };
 
   const finalizeWorker = () => {
     if (worker) {
@@ -538,7 +544,14 @@ export async function buildIronportArchitectureRuntime(opts: {
       // Throttle distance shadow-caster toggling (~4 Hz) so rural stages pay ZERO tower shadow-map rasterization
       if (camPos && t - lastShadowCheck > 0.25) {
         lastShadowCheck = t;
-        for (const stream of streams.values()) if (stream.parent.children.length) stream.update(t,camPos,focalPx ?? 1000);
+        // camera velocity over the 4 Hz tick, so Strata can start fetching towers the car is heading for (cuts/teleports reset it)
+        const dtCam = t - lastCamT;
+        if (lastCamT >= 0 && dtCam > 0 && dtCam < 1) {
+          camVel.subVectors(camPos, lastCam).divideScalar(dtCam);
+          if (camVel.lengthSq() > 150 * 150) camVel.set(0, 0, 0);
+        } else camVel.set(0, 0, 0);
+        lastCam.copy(camPos); lastCamT = t;
+        for (const stream of streams.values()) if (stream.parent.children.length) stream.update(t,camPos,focalPx ?? 1000,camVel);
         for (let i = 0; i < shadowMeshes.length; i++) {
           const sm = shadowMeshes[i];
           const d = Math.hypot(camPos.x - sm.cx, camPos.z - sm.cz);
@@ -551,6 +564,7 @@ export async function buildIronportArchitectureRuntime(opts: {
       disposed = true;
       for (const stream of streams.values()) stream.dispose();
       pack?.dispose();
+      strataDecoder?.dispose();
       finalizeWorker();
       construction.dispose();
       streetscape.dispose();

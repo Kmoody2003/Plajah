@@ -61,7 +61,7 @@ window.renderTowers=async()=>{
   }
   const maps=new Set();
   scene.traverse(o=>{for(const k of ['map','roughnessMap','normalMap'])if(o.material?.[k])maps.add(o.material[k])});
-  return {maps:maps.size,ready:[...maps].filter(t=>t.image?.width>32).length,bytes:pack.bytesReceived,gl:renderer.getContext().getError()};
+  return {maps:maps.size,ready:[...maps].filter(t=>t.image?.width>32).length,bytes:pack.bytesReceived,encoding:pack.encoding,cacheHits:pack.cacheHits,gl:renderer.getContext().getError()};
 };`;
 const output=await build({stdin:{contents:entry,resolveDir:process.cwd()},format:'esm',platform:'browser',bundle:true,write:false});
 const executablePath=['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p=>existsSync(p));
@@ -76,11 +76,12 @@ try{
    if(url.origin!=='http://127.0.0.1')return route.abort();
    if(p==='/')return route.fulfill({contentType:'text/html',body:'<body style="margin:0"><script type="module" src="/entry.js"></script>'});
    if(p==='/entry.js')return route.fulfill({contentType:'text/javascript',body:output.outputFiles[0].text});
-   if(p==='/ironportStrata.bin'){
-     const buf=readFileSync('games/apex/src/ironportStrata.bin');
+   // the raw bake or the PJS2 wire pack (towerPack() picks the wire pack when packStrataWire.ts has written it)
+   if(p==='/ironportStrata.bin'||p==='/ironportStrata.wire.bin'){
+     const buf=readFileSync('games/apex/src/'+p.slice(1));
      const range=route.request().headers().range;
      const [start,end]=range.slice(6).split('-').map(Number);
-     ranges.push(range);
+     ranges.push(p.slice(1)+' '+range);
      return route.fulfill({status:206,headers:{'Content-Range':'bytes '+start+'-'+end+'/'+buf.length},body:buf.subarray(start,end+1)});
    }
    if(/^\/games\/apex\/tex\/bld\/[a-z0-9_.-]+$/i.test(p)&&existsSync('public'+p))return route.fulfill({path:path.resolve('public'+p)});
@@ -91,4 +92,12 @@ try{
  console.log(stats,ranges,errors.slice(0,4));
  assert.ok(stats.maps>0);assert.equal(stats.ready,stats.maps);assert.equal(stats.gl,0);assert.equal(ranges.length,6);assert.equal(errors.length,0);
  if(process.argv[2])await page.screenshot({path:process.argv[2]});
+ if(process.argv.includes('--revisit')){
+   // a returning player: the same page again must stream every tower from Cache Storage, with no network ranges
+   const before=ranges.length;
+   await page.reload();
+   const again=await page.evaluate(()=>window.renderTowers());
+   console.log('revisit',again,'new ranges',ranges.length-before);
+   assert.equal(ranges.length,before);assert.equal(again.bytes,0);assert.equal(again.gl,0);
+ }
 }finally{await browser.close()}

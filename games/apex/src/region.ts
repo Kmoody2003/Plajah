@@ -1,7 +1,8 @@
 import { FrameBudget } from '../../../playkit/world/renderBudget';
 import { DistrictLight } from '../../../playkit/world/radiance/districtLight';
-import { RadianceMap, STREET_SAMPLE_HEIGHT } from '../../../playkit/world/radiance/radianceMap';
-import { gridGroundAt } from '../../../playkit/world/radiance/localRadiance';
+import { RadianceMap } from '../../../playkit/world/radiance/radianceMap';
+import { StreetCellSampler } from '../../../playkit/world/radiance/streetCell';
+import { RadianceFeed } from '../../../playkit/world/radiance/radianceFeed';
 import { createLocalRadianceGi } from '../../../playkit/render/localRadianceGi';
 // Region terrain viewer: height field + satellite albedo + circuits, for design review.
 import * as THREE from 'three';
@@ -287,7 +288,7 @@ import { buildWildlifeWorld, type WildlifeWorld } from './wildlifeWorld';
 loadRoadPbr();
 import { SprayFx, DustFx, puddleDepth, PUDDLE_GLSL } from './spray';
 import { TreeField, cardLod } from './trees';
-// EzTreeField (@dgreenheck/ez-tree) inlines ~4 MB of base64 bark/leaf images; lazy-loaded on first forest/streetscape build so the boot JS bundle stays lean!
+// EzTreeField is lazy-loaded on first forest/streetscape build. Its ez-tree dependency is built from source without the library's own images (vite.config.mjs `apex-ez-tree-lean`): ~78 KB, not 4 MB.
 import { GrassField } from './grass';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { AoPass } from './ao';
@@ -446,10 +447,10 @@ let streetBounce: StreetBounce | undefined;
 const streetBands = new Float32Array(9).fill(1);
 let streetActive = false;
 if (HERO.probes) void StreetBounce.load(BASE + 'ironport-bounce')
-  .then(grid => { streetBounce = grid; localRadMap?.invalidate(); }).catch(e => console.warn('[Apex] using regional lighting', e));
+  .then(grid => { streetBounce = grid; radCells.street = grid; radFeed?.setStreet(grid); localRadMap?.invalidate(); }).catch(e => console.warn('[Apex] using regional lighting', e));
 if (HERO.probes) {
   const base = new URL('./probes/', location.href).href;
-  fetch(base + 'index.json').then((r) => (r.ok ? r.json() : { blocks: [] })).then((m: { blocks?: string[] }) => Promise.all((m.blocks ?? []).map((b) => ProbeGrid.load(base + b).then((g) => { probeGrids.add(g); localRadMap?.invalidate(); }).catch((e) => console.warn('[apex] probe grid', b, e)))))
+  fetch(base + 'index.json').then((r) => (r.ok ? r.json() : { blocks: [] })).then((m: { blocks?: string[] }) => Promise.all((m.blocks ?? []).map((b) => ProbeGrid.load(base + b).then((g) => { probeGrids.add(g); radCells.grids.push(g); radFeed?.addGrid(g); localRadMap?.invalidate(); }).catch((e) => console.warn('[apex] probe grid', b, e)))))
     .catch(() => { /* no grids baked yet */ });
 }
 /** per GI colour: the controller's own value (base), what we last wrote, and the smoothed grid ratio */
@@ -475,7 +476,9 @@ function stepProbeGrids(dt: number, focus: THREE.Vector3): void {
     if (Math.abs(dl - localRadDaylight) > 1 / 32) { localRadDaylight = dl; localRadMap.invalidate(); }
     localRadMap.recentre(camera.position.x, camera.position.z);
     const off = mapMode || !probeGridOn;
-    localRadMap.step(off ? 0 : 48);
+    // time-budgeted (frameBudget.workMs): fast CPUs fill the window in a few frames, slow ones keep their frame time; ?adaptiveDetail=0 keeps 1 ms
+    // on a worker when there is one (radianceFeed.ts: the main thread only posts cell ids and writes values back); else time-budgeted here
+    if (!off) { if (radFeed?.alive) radFeed.pump(localRadMap, dl); else localRadMap.stepFor(adaptiveDetail ? frameBudget.workMs : 1); }
     if (off) localRadMap.focus.fill(1); else localRadMap.setFocus(focus.x, focus.z);
     localRadGi?.upload(); localRadGl?.upload();
   }
@@ -588,19 +591,20 @@ if (webgpuLighting) webgpuLighting.uniforms.directional = createDirectionalBounc
 // 12-19 radiance prototype: `?radiance=local` gives every surface its own baked lighting (street bounce grid, plus district probe blocks
 // where baked) instead of the focus' (playkit/world/radiance/radianceMap.ts). WebGPU only; off by default; the focus path stays underneath.
 let localRadDaylight = -1;
-const _radStreet = new Float32Array(9), _radDistrict = new DistrictLight();
+/** the same sources the radiance worker holds (street bounce + district grids), for the focus and the main-thread fallback */
+const radCells = new StreetCellSampler();
 /** one street-level map cell: the same blend the focus uses (detailed grid where a block is baked, street bounce elsewhere) */
 function localRadCell(x: number, z: number, out: Float32Array): void {
-  const dl = daylightWeight();
-  if (!streetBounce || !streetBounce.sample(x, z, dl, _radStreet)) _radStreet.fill(1);
-  const hit = probeGrids.at(x, z);
-  out.set(hit ? _radDistrict.sample(hit.grid, x, gridGroundAt(hit.grid, x, z) + STREET_SAMPLE_HEIGHT, z, dl, _radStreet) : _radStreet);
+  radCells.daylight = daylightWeight();
+  radCells.sample(x, z, out);
 }
 const localRadMap = HERO.probes && location.search.includes('radiance=local') ? new RadianceMap(64, 4, localRadCell) : null;
 /** WebGL side: the same map as a half-float texture, merged into apexLighting.uniforms right after it's made (before materials compile) */
 const localRadGl = !USE_WEBGPU && localRadMap ? createWebglLocalRadiance(localRadMap) : null;
 const localRadGi = USE_WEBGPU && webgpuLighting && localRadMap ? createLocalRadianceGi(localRadMap) : null;
 if (webgpuLighting && localRadGi) webgpuLighting.uniforms.localRadiance = localRadGi;
+/** samples the map off the main thread (`?radianceWorker=0` keeps it on the main thread) */
+const radFeed = localRadMap && new URLSearchParams(location.search).get('radianceWorker') !== '0' ? RadianceFeed.create() : null;
 if (localRadMap) (window as unknown as { apexLocalRad?: RadianceMap }).apexLocalRad = localRadMap;   // dev/capture hook
 const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuLighting.uniforms, 246, mobileProfile.gpu.leanShaders) : null;
 let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
@@ -14033,7 +14037,7 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
   if (import.meta.env.DEV) (window as any).apexAuditHooks = { paintedRoad, onRoadFoot, insideBuilding, onCourse, grassOk, railBlocked };   // map-wide geometry audit (review scripts)
-  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), strata: ironportArch?.stats.strata(), atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));

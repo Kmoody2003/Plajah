@@ -283,3 +283,110 @@ Kenne: the geometry along the roads looked rudimentary. In-game raycasts named t
   and outer (~626 m) dithered seams, far-ring sparkle (atlases have no mips by design), SSS/wet brightness on spray, WebGL2 ring
   colours (its own sun preset; only sun direction + FogExp2 are synced). Autumn street-tree leaf colours are not carried into the ring.
 - Assets: src/foliage/generated/impostors/ and generated/textures/ are untracked in git; they must ship with any build that uses these flags.
+
+## Session 4 (2026-12-21): Strata delivery and Radiance scaling (uncommitted)
+
+Kenne's goal: the densest games in a browser at a 60 fps baseline, tuned for delivery over the internet, scaling up by itself on stronger GPUs, and running on MediaTek, Qualcomm, Apple, Intel, AMD and NVIDIA. This session targets network latency and main-thread stalls.
+
+- **`playkit/world/strata/pack.ts`, rewritten:**
+  - Reads stay serialised until the host answers. A 200 (no range support) still serves every queued read from one body.
+  - After a 206, up to 4 reads run in parallel and share one HTTP/2 or HTTP/3 connection.
+  - Identical ranges in flight are shared.
+  - Each read carries a Fetch Priority: `high` for a swap the camera needs, `low` for a prefetch. High reads go ahead of queued low ones.
+  - Time to first byte and throughput are tracked as moving averages (`latencyMs`, `bytesPerMs`, `leadSeconds(bytes)`).
+  - `dispose()` rejects queued reads instead of leaving them hanging.
+- **Decoding:**
+  - `strata/decode.ts` (pure) merges every leaf of a material into one batch, so a tower costs one draw per material instead of one per cluster.
+  - It validates as it reads, with one NaN/Infinity test per vertex and an index bound check, and throws on a corrupt pack.
+  - `strata/decoder.ts` + `decodeWorker.ts` run it on one module worker. Bytes are copied, so the pack's cached file is never detached. If the worker dies, decoding falls back to the main thread.
+- **`ironportStrataStream.ts`:**
+  - `TowerStream.update(t, cam, focalPx, velocity?)` prefetches a tower the camera is heading for. The lead time is round trip + transfer + decode + 0.25 s, bounded to 0.25–3 s.
+  - The swap still follows the current camera, so nothing shows early.
+  - `status()` adds `prefetched` and `draws`.
+  - `detailedTower` (sync) is kept for tests and tools.
+- **`ironportTowerRuntime.ts`:** shares one `StrataDecoder`, computes camera velocity on the 4 Hz tick (a jump over 150 m/s counts as a cut and gives zero velocity), and adds `stats.strataNet()`.
+- **Radiance:**
+  - `RadianceMap.stepFor(budgetMs)` samples until a time budget runs out instead of a fixed 48 cells, and tracks `cellsPerMs`.
+  - `FrameBudget.workMs` is 2 / 0.8 / 0.3 ms at pressure 0 / 1 / 2.
+  - region.ts uses it (`?adaptiveDetail=0` gives a fixed 1 ms). Faster CPUs fill the map in fewer frames.
+- **`frameStats()`** adds `strataNet` and `radiance {pending, cellsPerMs}`.
+- **Tests:**
+  - new `tests/strataDelivery.test.ts`: 5/5.
+  - `ironportStrata` 4/4, `strata` 6/6, `radianceMap` 4/4, `localRadiance` 9/9, `renderBudget` 4/4.
+  - Targeted tsc is clean on the touched files.
+- **Live checks:**
+  - `smokeStrata.mjs`: all 6 ranges over HTTP, 39/39 maps, 0 GL errors, and the towers render intact (`D:/plajah-tmp/strata-v2.png`).
+  - In-game: WebGPU loads with the worker decoder started (`strataNet.worker: true`). The browser pane was hidden, so the loop didn't tick and no in-game streaming or FPS was measured.
+- **Next:** check in Edge on real hardware that `frameStats().strataNet` and `radiance` fill during an Ironport lap. Then move the radiance sampler itself to a worker, or WebGPU compute.
+
+### Session 4b (2026-12-21): Radiance sampling moved to a worker (uncommitted)
+
+- **New files:**
+  - `playkit/world/radiance/streetCell.ts`: `StreetCellSampler` is the one shared cell blend (the district grid through DistrictLight, the street bounce elsewhere). The main thread and the worker both use it.
+  - `radianceWorker.ts`: holds its own copies of the street grid and probe grids and answers batches of cell centres with luma triples.
+  - `radianceFeed.ts`: the main-thread client.
+    - Batch size follows the worker's measured speed (about 6 ms of work per batch, 2 batches in flight, 32 to 1024 cells).
+    - If the worker fails, the cells it held are queued again, `alive` goes false, and the main thread takes over.
+- **RadianceMap:** new `takeCells`, `applyCells` and `requeueCells`. `applyCells` skips cells whose owner changed while they were out, so cells keep their re-dirty and recentre guarantees. `luma` is exported.
+- **region.ts:**
+  - `localRadCell` now uses `radCells` (a StreetCellSampler).
+  - Grid and street loads also feed the worker.
+  - `stepProbeGrids` pumps the feed and only falls back to `stepFor` when there is no worker.
+  - `?radianceWorker=0` forces the main thread.
+  - `frameStats().radiance` adds `worker`, `workerCellsPerMs` and `workerLanded`.
+- **Tests:**
+  - new `tests/radianceWorker.test.ts`, 3/3:
+    - the shared sampler gives exactly the old ProbeGridSet + DistrictLight + StreetBounce blend;
+    - a worker-filled map matches the main-thread map bit for bit (real Ironport street grid plus a real bake);
+    - cells whose owner changed while they were out are dropped, and when the worker dies the main thread takes over.
+  - Every other radiance and strata test is still green. Targeted tsc is clean.
+- **Live check:** headless, `?radiance=local&tier=low`, free roam at Ironport.
+  - The worker filled all 4,096 cells; the main thread sampled 0 cells; 0 errors.
+  - The worker ran at about 680 cells/ms on street-grid-only data; no district blocks are baked yet.
+  - Headless fell back to software WebGL2, so its fps is meaningless.
+- **Still open:** the focus sample (one per frame) stays on the main thread on purpose. Measure in Edge on real hardware.
+
+### Session 4c (2026-12-21): smaller Strata delivery and an on-device cache (uncommitted)
+
+- **PJS2 wire format** (`playkit/world/strata/packCodec.ts`), lossless:
+  - leaf clusters only;
+  - 8 vertex lanes as delta-coded float bits;
+  - byte-planed streams;
+  - delta-coded indices;
+  - raw DEFLATE, decoded by the platform's own `DecompressionStream` (browsers and workers).
+  - Range responses from a CDN carry no HTTP compression, so before this the raw pack crossed the wire at full size.
+- **Result:** 1,264,280 → 281,713 bytes (4.49×). IPT-111 alone is 8.8×.
+- **Tool:** `games/apex/tools/packStrataWire.ts` writes `src/ironportStrata.wire.bin` and adds `wire {offset, bytes}` per record plus `wire {encoding, totalBytes}` to `ironportStrata.json`. It refuses to write unless every leaf round-trips byte for byte. **Re-run it after every `bakeStrataTowers.ts` bake.** Lossy quantization was considered and rejected: UVs are in world metres up to 374, and lossless already gets 4.5×.
+- **Decoder and worker:** decode the `packed` form (unpack, then the usual validating `decodeTower`).
+- **`StrataPack`:**
+  - `encoding` field.
+  - Optional `persist` cache name: every range is kept in Cache Storage, keyed by the content-hashed pack URL plus `?pjr=a-b`.
+  - Other pack URLs in that cache are cleared on first open; a wrong-length entry is dropped and fetched again; quota errors skip the cache.
+  - `cacheHits` counter.
+- **`towerPack()`:** uses the wire pack (cache `plajah-strata`) when the index has it and `DecompressionStream` exists, and falls back to the raw `.bin`.
+- **Tests:** `strataDelivery.test.ts` 8/8:
+  - lossless across all six towers (identical draw arrays);
+  - corrupt or truncated input rejected;
+  - a wire tower streams end to end, with only the packed bytes on the network;
+  - a cache revisit uses no network, old versions are cleared, and a damaged entry is re-fetched.
+  - Also `ironportStrata` 4/4 and `strata` 6/6.
+- **Live, headless Chrome:** `smokeStrata.mjs <png> first --revisit`, extended to serve both packs and to add a revisit pass:
+  - first visit: 6 wire ranges, 281,713 bytes, 39/39 maps, 0 GL errors;
+  - revisit: **0 network bytes**, 6 cache hits;
+  - the render is pixel-identical to the raw-pack render (0 differing bytes against `D:/plajah-tmp/strata-v2.png`).
+- **Production build:** `npm run apex:build` to a temp dir exits 0 and emits `ironportStrata.wire-*.bin`, `decodeWorker-*.js` and `radianceWorker-*.js`. The temp output was deleted (D: has 17 GB free).
+
+### Session 4d (2026-12-21): tree bundle 4 MB → 78 KB (uncommitted)
+
+- **Cause:** Apex uses `@dgreenheck/ez-tree` (MIT) only to grow branch and leaf geometry. EzTreeField draws that geometry with our own bark and leaf textures from `public/games/apex/tex`. The package's prebuilt file inlined its 20 images as base64 and decoded all of them on import, and Apex never used any of them.
+- **Fix:** `games/apex/vite.config.mjs` adds the plugin `apex-ez-tree-lean`:
+  - it resolves the package to `src/lib/index.js` (its ES source);
+  - it swaps the library's `./textures` for `src/ezTreeNoTextures.ts` (empty textures);
+  - `optimizeDeps.exclude` keeps the dev prebundle from inlining the images again;
+  - the steady config inherits it. Ravencrest and Era Clash are untouched.
+- **Size:** the `ezforest` chunk goes from 4,021,674 to 77,572 bytes (gzip 3,010,966 → 24,825), with 0 data-URI images and no image assets emitted.
+- **Tests:**
+  - new `tests/ezTreeLean.test.ts`: every preset × 3 seeds grows identical bark and leaf geometry (positions, UVs, indices) through the prebuilt package and the lean build;
+  - `heroTrees`, `neonFoliage`, `foliage`, `fronds` and `treeAtlas` all green.
+- **Live, headless, low tier, free roam at Ironport:** the tree field builds from the source modules plus the stub, with 0 errors.
+- **If ez-tree is upgraded:** re-run `ezTreeLean.test.ts`. The plugin depends on the package keeping `src/lib/index.js` and `./textures`.

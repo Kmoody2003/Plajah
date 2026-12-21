@@ -18,7 +18,8 @@ import {
 /** Fills `out` (9 floats: up, down, horizon RGB ratios, 1 = neutral) for street level at (x, z). */
 export type BandSampler = (x: number, z: number, out: Float32Array) => void;
 
-const luma = (b: Float32Array, i: number) => 0.2126 * b[i * 3] + 0.7152 * b[i * 3 + 1] + 0.0722 * b[i * 3 + 2];
+/** luminance of band i (0 up, 1 down, 2 horizon) of 9 RGB band floats */
+export const luma = (b: Float32Array, i: number) => 0.2126 * b[i * 3] + 0.7152 * b[i * 3 + 1] + 0.0722 * b[i * 3 + 2];
 /** street level: layered grids are sampled this far above the terrain */
 export const STREET_SAMPLE_HEIGHT = 3;
 
@@ -98,6 +99,68 @@ export class RadianceMap {
     }
     if (done) this.version++;
     return done;
+  }
+
+  /** cells sampled per millisecond, smoothed: what this device's CPU actually manages (for reports and budgeting) */
+  cellsPerMs = 0;
+  /**
+   * Sample queued cells until `budgetMs` has passed (checking the clock every few cells), nearest first; returns how many.
+   * A time budget instead of a cell count is what lets the map scale with the hardware: a fast desktop CPU fills the whole window in a
+   * few frames, a phone takes longer but never misses its frame. `maxCells` caps one call (default: the whole map).
+   */
+  stepFor(budgetMs: number, now: () => number = () => performance.now(), maxCells = this.n * this.n): number {
+    if (!(budgetMs > 0) || !this.queue.length) return 0;
+    const start = now(), deadline = start + budgetMs;
+    let done = 0;
+    do done += this.step(Math.min(4, maxCells - done));
+    while (done < maxCells && this.queue.length && now() < deadline);
+    const ms = now() - start;
+    if (done >= 8 && ms > 0) this.cellsPerMs += (done / ms - this.cellsPerMs) * (this.cellsPerMs ? 0.2 : 1);
+    return done;
+  }
+
+  // ── Off-thread sampling (radianceFeed.ts): hand out cells, take values back ──────────────────────────────────────────────
+
+  /**
+   * Take up to `max` queued cells (nearest first) for sampling elsewhere: [texel, worldCellX, worldCellZ] per cell. They leave the
+   * queue; if anything re-dirties them before the values come back (a recentre, a new grid, the daylight moving), they queue again.
+   */
+  takeCells(max: number): Int32Array {
+    const out: number[] = [];
+    while (out.length < max * 3 && this.queue.length) {
+      const t = this.queue.pop()!;
+      if (!this.isDirty[t]) continue;
+      this.isDirty[t] = 0;
+      out.push(t, this.owner[t * 2], this.owner[t * 2 + 1]);
+    }
+    return Int32Array.from(out);
+  }
+
+  /** street-level centre of a taken cell, world metres */
+  cellCentre(cells: Int32Array, i: number): [number, number] {
+    return [(cells[i * 3 + 1] + 0.5) * this.cell, (cells[i * 3 + 2] + 0.5) * this.cell];
+  }
+
+  /** write the (up, down, horizon) luma ratios sampled for `cells`; cells that changed owner meanwhile are skipped. Returns how many landed. */
+  applyCells(cells: Int32Array, lumas: Float32Array): number {
+    let n = 0;
+    for (let i = 0; i * 3 < cells.length; i++) {
+      const t = cells[i * 3];
+      if (this.owner[t * 2] !== cells[i * 3 + 1] || this.owner[t * 2 + 1] !== cells[i * 3 + 2]) continue;
+      for (let b = 0; b < 3; b++) { const v = lumas[i * 3 + b]; this.data[t * 4 + b] = Number.isFinite(v) ? v : 1; }
+      n++;
+    }
+    if (n) this.version++;
+    return n;
+  }
+
+  /** cells that were taken but will never come back (a worker died): queue them again */
+  requeueCells(cells: Int32Array): void {
+    for (let i = 0; i * 3 < cells.length; i++) {
+      const t = cells[i * 3];
+      if (this.owner[t * 2] === cells[i * 3 + 1] && this.owner[t * 2 + 1] === cells[i * 3 + 2]) this.isDirty[t] = 1;
+    }
+    this.rebuildQueue();
   }
 
   private readonly focusTmp = new Float32Array(4);

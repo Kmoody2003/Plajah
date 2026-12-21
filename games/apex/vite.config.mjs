@@ -82,8 +82,29 @@ function currentVersionOnly() {
   };
 }
 
+/**
+ * Apex uses @dgreenheck/ez-tree only to grow branch/leaf geometry; EzTreeField (src/ezforest.ts) draws it with Plajah's own bark and
+ * leaf textures. The package's prebuilt file inlines its 20 images as base64 (~4 MB of JS) and decodes them all on import, so Apex
+ * builds the package from its ES source instead, with its texture module swapped for src/ezTreeNoTextures.ts. Other games are untouched.
+ */
+const EZ_TREE_LIB = path.resolve(here, '../../node_modules/@dgreenheck/ez-tree/src/lib');
+function ezTreeLean() {
+  const norm = (p) => p.replace(/\\/g, '/').toLowerCase();
+  const lib = norm(EZ_TREE_LIB);
+  return {
+    name: 'apex-ez-tree-lean',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (id === '@dgreenheck/ez-tree') return path.join(EZ_TREE_LIB, 'index.js');
+      if (importer && norm(importer).startsWith(lib) && /^\.\/textures(\.js)?$/.test(id)) return path.resolve(here, 'src/ezTreeNoTextures.ts');
+      return null;
+    },
+  };
+}
+
 export default defineConfig(({ command }) => ({
   plugins: [
+    ezTreeLean(),
     {
       name: 'apex-local-frame-samples',
       configureServer(server) {
@@ -139,6 +160,8 @@ export default defineConfig(({ command }) => ({
   optimizeDeps: {
     entries: [path.resolve(here, 'index.html')],
     include: ['three', 'three/webgpu', 'three/tsl', 'three/addons/csm/CSMShadowNode.js'],
+    // served from source through apex-ez-tree-lean (no prebundle, which would inline the base64 build again)
+    exclude: ['@dgreenheck/ez-tree'],
   },
   server: {
     host: '127.0.0.1',

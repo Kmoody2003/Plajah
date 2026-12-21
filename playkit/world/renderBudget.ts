@@ -28,13 +28,18 @@ export class FrameBudget {
   }
 
   get uploads() { return this.pressure ? 1 : 2; }
+  /**
+   * Milliseconds of main-thread background work (lighting maps, streaming bookkeeping) a frame may spend under the current pressure.
+   * A time allowance, not an item count, so faster silicon simply gets more done per frame.
+   */
+  get workMs() { return this.pressure === 0 ? 2 : this.pressure === 1 ? 0.8 : 0.3; }
   get probeStride() { return 3 + this.pressure * 2; }
   report() {
     const a = this.samples.slice(0, this.count).sort();
     const p = (q: number) => a[Math.ceil(a.length * q) - 1] ?? 0;
     return { frames: a.length, p50: p(.50), p95: p(.95), p99: p(.99),
       fps: a.length ? 1000 * a.length / a.reduce((s,x) => s+x,0) : 0,
-      pressure: this.pressure, uploads: this.uploads, probeStride: this.probeStride };
+      pressure: this.pressure, uploads: this.uploads, probeStride: this.probeStride, workMs: this.workMs };
   }
 }
 
