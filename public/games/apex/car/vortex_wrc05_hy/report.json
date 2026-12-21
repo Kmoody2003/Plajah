@@ -1,0 +1,64 @@
+{
+  "id": "vortex_wrc05",
+  "bounds": [
+    [
+      -0.94,
+      0.0,
+      -2.1
+    ],
+    [
+      0.94,
+      1.513,
+      2.1
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.268,
+    "rearZ": -1.24,
+    "frontX": 0.753,
+    "rearX": 0.753,
+    "scale": 1.003,
+    "discardR": 0.374,
+    "centreY": 0.356,
+    "tyreR": 0.356,
+    "rimR": 0.249,
+    "style": "forged",
+    "_frontZr": 0.356,
+    "_rearZr": 0.356
+  },
+  "lods": {
+    "lod0": {
+      "paint": 5411,
+      "trim": 65500,
+      "glass": 4562,
+      "head": 2168,
+      "tail": 670,
+      "chrome": 134
+    },
+    "lod1": {
+      "paint": 1829,
+      "trim": 25008,
+      "glass": 1552,
+      "head": 921,
+      "tail": 261,
+      "chrome": 40
+    },
+    "lod2": {
+      "paint": 363,
+      "trim": 9058,
+      "glass": 517,
+      "head": 220,
+      "tail": 87
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 63.4
+}

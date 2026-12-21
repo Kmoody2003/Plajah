@@ -1,0 +1,13 @@
+{
+  "source": "Muscle_race_car_asset_sheet_d2003e10.jpg",
+  "width": 880,
+  "u2net": true,
+  "minArea": 0.20,
+  "topRotate": -90,
+  "views": {
+    "0": ["front", 40, 56, 176, 148],
+    "3": ["right", 190, 56, 464, 148],
+    "4": ["back", 470, 56, 610, 148],
+    "7": ["top", 618, 44, 854, 156]
+  }
+}

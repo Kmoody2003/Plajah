@@ -1,0 +1,56 @@
+{
+  "id": "vortex_f27",
+  "bounds": [
+    [
+      -1.0,
+      0.0,
+      -2.7
+    ],
+    [
+      1.0,
+      1.155,
+      2.7
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.43,
+    "rearZ": -1.881,
+    "frontX": 0.807,
+    "rearX": 0.803,
+    "scale": 1.025,
+    "discardR": 0.382,
+    "centreY": 0.364,
+    "tyreR": 0.364,
+    "rimR": 0.255,
+    "style": "forged-dark",
+    "_frontZr": 0.488,
+    "_rearZr": 0.472
+  },
+  "lods": {
+    "lod0": {
+      "paint": 2745,
+      "trim": 71669,
+      "chrome": 517
+    },
+    "lod1": {
+      "paint": 847,
+      "trim": 28063,
+      "chrome": 201
+    },
+    "lod2": {
+      "paint": 95,
+      "trim": 9510,
+      "chrome": 80
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 77.5
+}

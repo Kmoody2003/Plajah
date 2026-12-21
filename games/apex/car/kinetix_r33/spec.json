@@ -1,0 +1,112 @@
+{
+  "id": "kinetix_r33",
+  "name": "Kinetix Spec-33 Road Racer",
+  "glb": "/games/apex/car/kinetix_r33_hy/zones/lod0.glb",
+  "paint": "0xb5bbc2",
+  "accent": "0xc49532",
+  "openWheel": true,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=5.02m W=1.94m H=1.171m, rightFlank=sheet)",
+  "wheels": {
+    "frontZ": 1.307,
+    "rearZ": -1.581,
+    "frontX": 0.796,
+    "rearX": 0.773,
+    "scale": 0.98,
+    "discardR": 0.365,
+    "centreY": 0.348,
+    "tyreR": 0.348,
+    "rimR": 0.244,
+    "style": "forged-dark"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.726,
+    "roofEdge": 1.077,
+    "pillarBase": 0.904,
+    "pillarTop": 0.201,
+    "doorFront": 0.904,
+    "doorRear": -0.904,
+    "windBase": 0.904,
+    "windTop": 0.201,
+    "rearTop": -0.904,
+    "rearBase": -1.707,
+    "rearBase2": -1.606,
+    "sideWindow": [
+      [
+        -0.5,
+        0.761
+      ],
+      [
+        0.4,
+        0.761
+      ],
+      [
+        0.2,
+        1.054
+      ],
+      [
+        -0.4,
+        1.054
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.644
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": -0.85,
+    "layout": "mid-v8",
+    "arch": "v10",
+    "texUrl": "/games/apex/tex/engines/supercar_v10.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "xOffset": -0.4,
+    "yOffset": -0.36,
+    "zOffset": 0.32
+  },
+  "exhaust": {
+    "z": -2.28,
+    "y": 0.34,
+    "xs": [
+      0.0
+    ]
+  },
+  "lamps": {
+    "tail": {
+      "x": 0.0,
+      "y": 0.34,
+      "len": 0.12,
+      "style": "twin-bar"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/kinetix_r33_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  },
+  "kit": {
+    "cockpit": false
+  }
+}

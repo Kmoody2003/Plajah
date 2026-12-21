@@ -1,0 +1,36 @@
+{
+  "sheetKey": "1377050e718a05b8b653b0f4a345288d067bc38eb336449b52dba1db50090462",
+  "cutouts": true,
+  "source": "Race_car_asset_sheet_6f8bbfd8.jpg",
+  "views": {
+    "0": [
+      "front",
+      46,
+      322,
+      258,
+      462
+    ],
+    "3": [
+      "right",
+      252,
+      134,
+      628,
+      256
+    ],
+    "4": [
+      "back",
+      328,
+      322,
+      550,
+      462
+    ],
+    "7": [
+      "top",
+      84,
+      62,
+      222,
+      314
+    ]
+  },
+  "status": "reference only, geometry review pending"
+}

@@ -1,0 +1,36 @@
+{
+  "sheetKey": "730fe8c294d4015a980869b0cd000c70aec7ee5afbc7d9e22948f3132412f16f",
+  "cutouts": true,
+  "source": "Race_car_production_asset_sheet_7cfef771.jpg",
+  "views": {
+    "0": [
+      "front",
+      54,
+      354,
+      250,
+      474
+    ],
+    "3": [
+      "right",
+      45,
+      246,
+      488,
+      352
+    ],
+    "4": [
+      "back",
+      274,
+      354,
+      482,
+      474
+    ],
+    "7": [
+      "top",
+      45,
+      68,
+      488,
+      245
+    ]
+  },
+  "status": "reference only, geometry review pending"
+}

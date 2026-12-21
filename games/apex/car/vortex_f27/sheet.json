@@ -1,0 +1,13 @@
+{
+  "source": "Formula_1_car_asset_sheet_55caba71.jpg",
+  "width": 880,
+  "u2net": true,
+  "minArea": 0.14,
+  "topRotate": -90,
+  "views": {
+    "0": ["front", 558, 58, 748, 180],
+    "3": ["right", 32, 208, 438, 304],
+    "4": ["back", 558, 204, 748, 304],
+    "7": ["top", 32, 56, 438, 204]
+  }
+}

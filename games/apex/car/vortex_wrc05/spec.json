@@ -1,0 +1,116 @@
+{
+  "id": "vortex_wrc05",
+  "name": "Vortex AWD-05 Rally Hatch",
+  "glb": "/games/apex/car/vortex_wrc05_hy/zones/lod0.glb",
+  "paint": "0xeef2f6",
+  "accent": "0x0ca6d8",
+  "openWheel": false,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=4.2m W=1.88m H=1.513m, rightFlank=sheet)",
+  "wheels": {
+    "frontZ": 1.268,
+    "rearZ": -1.24,
+    "frontX": 0.753,
+    "rearX": 0.753,
+    "scale": 1.003,
+    "discardR": 0.374,
+    "centreY": 0.356,
+    "tyreR": 0.356,
+    "rimR": 0.249,
+    "style": "forged"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.938,
+    "roofEdge": 1.392,
+    "pillarBase": 0.756,
+    "pillarTop": 0.168,
+    "doorFront": 0.756,
+    "doorRear": -0.756,
+    "windBase": 0.756,
+    "windTop": 0.168,
+    "rearTop": -0.756,
+    "rearBase": -1.428,
+    "rearBase2": -1.344,
+    "sideWindow": [
+      [
+        -0.5,
+        0.983
+      ],
+      [
+        0.4,
+        0.983
+      ],
+      [
+        0.2,
+        1.362
+      ],
+      [
+        -0.4,
+        1.362
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.832
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": 1.18,
+    "layout": "front-v8",
+    "arch": "i5-turbo",
+    "texUrl": "/games/apex/tex/engines/turbo_i5.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "yOffset": 0.04,
+    "zOffset": -0.08
+  },
+  "exhaust": {
+    "z": -2.02,
+    "y": 0.24,
+    "xs": [
+      -0.46,
+      0.46
+    ]
+  },
+  "lamps": {
+    "head": {
+      "x": 0.58,
+      "y": 0.72,
+      "w": 0.36,
+      "h": 0.14,
+      "style": "u-drl"
+    },
+    "tail": {
+      "x": 0.64,
+      "y": 0.84,
+      "len": 0.32,
+      "style": "double-u"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/vortex_wrc05_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  }
+}

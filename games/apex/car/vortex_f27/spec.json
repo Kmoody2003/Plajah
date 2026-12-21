@@ -1,0 +1,112 @@
+{
+  "id": "vortex_f27",
+  "name": "Vortex F1-27 Grand Prix",
+  "glb": "/games/apex/car/vortex_f27_hy/zones/lod0.glb",
+  "paint": "0xe6ebf0",
+  "accent": "0x0c7a6e",
+  "openWheel": true,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=5.4m W=2.0m H=1.155m, rightFlank=sheet)",
+  "wheels": {
+    "frontZ": 1.43,
+    "rearZ": -1.881,
+    "frontX": 0.807,
+    "rearX": 0.803,
+    "scale": 1.025,
+    "discardR": 0.382,
+    "centreY": 0.364,
+    "tyreR": 0.364,
+    "rimR": 0.255,
+    "style": "forged-dark"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.716,
+    "roofEdge": 1.063,
+    "pillarBase": 0.972,
+    "pillarTop": 0.216,
+    "doorFront": 0.972,
+    "doorRear": -0.972,
+    "windBase": 0.972,
+    "windTop": 0.216,
+    "rearTop": -0.972,
+    "rearBase": -1.836,
+    "rearBase2": -1.728,
+    "sideWindow": [
+      [
+        -0.5,
+        0.751
+      ],
+      [
+        0.4,
+        0.751
+      ],
+      [
+        0.2,
+        1.04
+      ],
+      [
+        -0.4,
+        1.04
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.635
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": -0.9,
+    "layout": "mid-v8",
+    "arch": "v12",
+    "texUrl": "/games/apex/tex/engines/supercar_v12.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "xOffset": -0.4,
+    "yOffset": -0.38,
+    "zOffset": 0.3
+  },
+  "exhaust": {
+    "z": -2.4,
+    "y": 0.42,
+    "xs": [
+      0.0
+    ]
+  },
+  "lamps": {
+    "tail": {
+      "x": 0.0,
+      "y": 0.34,
+      "len": 0.12,
+      "style": "twin-bar"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/vortex_f27_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  },
+  "kit": {
+    "cockpit": false
+  }
+}

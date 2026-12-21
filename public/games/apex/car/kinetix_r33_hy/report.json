@@ -1,0 +1,56 @@
+{
+  "id": "kinetix_r33",
+  "bounds": [
+    [
+      -0.97,
+      0.0,
+      -2.51
+    ],
+    [
+      0.97,
+      1.171,
+      2.51
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.307,
+    "rearZ": -1.581,
+    "frontX": 0.796,
+    "rearX": 0.773,
+    "scale": 0.98,
+    "discardR": 0.365,
+    "centreY": 0.348,
+    "tyreR": 0.348,
+    "rimR": 0.244,
+    "style": "forged-dark",
+    "_frontZr": 0.569,
+    "_rearZr": 0.458
+  },
+  "lods": {
+    "lod0": {
+      "paint": 1468,
+      "trim": 70748,
+      "glass": 2908
+    },
+    "lod1": {
+      "paint": 369,
+      "trim": 27595,
+      "glass": 1058
+    },
+    "lod2": {
+      "paint": 7,
+      "trim": 9451,
+      "glass": 240
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 46.7
+}

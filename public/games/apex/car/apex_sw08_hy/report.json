@@ -1,0 +1,59 @@
+{
+  "id": "apex_sw08",
+  "bounds": [
+    [
+      -0.97,
+      0.0,
+      -2.56
+    ],
+    [
+      0.97,
+      1.211,
+      2.56
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.288,
+    "rearZ": -1.641,
+    "frontX": 0.793,
+    "rearX": 0.771,
+    "scale": 0.992,
+    "discardR": 0.37,
+    "centreY": 0.352,
+    "tyreR": 0.352,
+    "rimR": 0.246,
+    "style": "forged-dark",
+    "_frontZr": 0.569,
+    "_rearZr": 0.522
+  },
+  "lods": {
+    "lod0": {
+      "paint": 11697,
+      "trim": 69914,
+      "glass": 1329,
+      "chrome": 163
+    },
+    "lod1": {
+      "paint": 3891,
+      "trim": 27782,
+      "glass": 482,
+      "chrome": 54
+    },
+    "lod2": {
+      "paint": 1024,
+      "trim": 9640,
+      "glass": 76,
+      "chrome": 5
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 77.1
+}

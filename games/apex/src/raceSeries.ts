@@ -5,6 +5,7 @@ export const series = [
   {id:'arrow_27',kind:'speedway',make:'Arrow',name:'27 Speedway',color:0x1476bb,pi:953,hp:720,kg:835,engine:'2.2L twin-turbo V6',bank:'v6_sedan',rpm:12000,aero:1.85,summary:'Open wheels, a protective aeroscreen and a low-drag speedway wing.'},
   {id:'meridian_f9',kind:'formula',make:'Meridian',name:'F9 Grand Prix',color:0x049a83,pi:997,hp:985,kg:806,engine:'1.6L turbo hybrid V6',bank:'sports_sedan_20t',rpm:13700,aero:2.55,summary:'A halo-equipped single-seater with an eight-speed gearbox and high cornering downforce.'},
   {id:'vesper_24',kind:'endurance',make:'Vesper',name:'24 Endurance',color:0xffb221,pi:969,hp:680,kg:1030,engine:'3.8L twin-turbo V8',bank:'hypercar_tt_v8',rpm:8500,aero:2.04,summary:'A closed-cockpit distance racer with covered wheels, a dorsal fin and a long diffuser.'},
+  {id:'vesper_51',kind:'endurance',make:'Vesper',name:'51 Prototype',color:0x09603a,pi:969,hp:680,kg:1030,engine:'3.8L twin-turbo V8',bank:'hypercar_tt_v8',rpm:8500,aero:2.04,summary:'An emerald long-distance prototype with a central driving position, raised fenders and a roof-fed twin-turbo V8.'},
 ];
 export const raceDesign = (id:string) => series.find(d=>d.id===id);
 function card(d:typeof series[number]) {
@@ -15,7 +16,8 @@ function card(d:typeof series[number]) {
 }
 export const seriesCars:CarDef[]=series.map(d=>({
   id:d.id,make:d.make,name:d.name,pi:d.pi,drivetrain:'RWD',powertrain:'ice',aspiration:d.kind==='stock'?'Naturally Aspirated':'Twin-Turbo',
-  hp:d.hp,kg:d.kg,engineText:d.engine,soundBank:d.bank,archetype:'track',body:'procedural',price:0,unlock:{kind:'start'},summary:d.summary,sheetUrl:card(d)
+  hp:d.hp,kg:d.kg,engineText:d.engine,soundBank:d.bank,archetype:'track',body:d.id==='vesper_51'?'scan':'procedural',price:0,unlock:{kind:'start'},summary:d.summary,
+  sheetUrl:d.id==='vesper_51'?'/games/apex/car/vesper_51_hy/card.jpg':card(d)
 }));
 export const seriesPhysics:Record<string,RaceSignature>=Object.fromEntries(series.map(d=>[d.id,{
   character:d.summary,tyre:'semiSlick',fw:d.kind==='stock'?0.52:0.44,redline:d.rpm,aero:d.aero,grip:d.kind==='stock'?1:1.12,cg:d.kind==='stock'?0.45:0.30,lsd:0.62,

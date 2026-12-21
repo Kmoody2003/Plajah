@@ -1,0 +1,63 @@
+{
+  "id": "vesper_51",
+  "bounds": [
+    [
+      -1.0,
+      0.0,
+      -2.104
+    ],
+    [
+      1.0,
+      1.134,
+      2.104
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.228,
+    "rearZ": -1.305,
+    "frontX": 0.803,
+    "rearX": 0.804,
+    "scale": 0.975,
+    "discardR": 0.363,
+    "centreY": 0.346,
+    "tyreR": 0.346,
+    "rimR": 0.242,
+    "style": "forged-dark"
+  },
+  "lods": {
+    "lod0": {
+      "paint": 15425,
+      "trim": 62037,
+      "glass": 3238,
+      "head": 405,
+      "tail": 664,
+      "chrome": 638
+    },
+    "lod1": {
+      "paint": 5693,
+      "trim": 23861,
+      "glass": 1152,
+      "head": 130,
+      "tail": 247,
+      "chrome": 250
+    },
+    "lod2": {
+      "paint": 1998,
+      "trim": 8606,
+      "glass": 399,
+      "head": 12,
+      "tail": 86,
+      "chrome": 74
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 115.5
+}

@@ -26,14 +26,14 @@ export type InteriorClass = 'track' | 'gt' | 'muscle' | 'classic' | 'luxury' | '
 
 /** class per textured car (spec ids); anything unlisted is a street car */
 const CLASS_OF: Record<string, InteriorClass> = {
-  apex_tcr: 'track', solstice_r: 'track',
+  apex_tcr: 'track', solstice_r: 'track', vesper_51: 'track', vortex_f27: 'track', vortex_gt42: 'track', apex_sw08: 'track', kinetix_r33: 'track',
   aurelia: 'gt', kuronuma: 'gt', sidewinder: 'gt', solstice: 'gt', sovereign: 'gt', kestrel: 'gt', vanguard: 'gt', veloce: 'gt', corsair: 'gt',
   aureon_seraph: 'luxury', aureon_luxury_suv: 'luxury', aureon_prestige: 'luxury', aureon_lx750: 'luxury',
   aurelia_monarch: 'luxury', vanguard_pinnacle: 'luxury', vanguard_sovereign_xl: 'luxury', velox_estate: 'luxury',
   zephyr_majestic_ev: 'luxury', zephyr_titan_ev: 'luxury', kestrel_vantage: 'luxury', vanguard_crest: 'luxury',
-  continental: 'classic', legacy_gtr: 'classic',
+  continental: 'classic', legacy_gtr: 'classic', transam_19: 'classic',
   ironhide: 'muscle',
-  dunerunner: 'rally', terracorsa: 'rally', stratos_wrc: 'rally', badlands: 'rally',
+  dunerunner: 'rally', terracorsa: 'rally', stratos_wrc: 'rally', badlands: 'rally', kronos_88: 'rally', vortex_wrc05: 'rally',
   nexis_e03: 'ev', voltstrike: 'ev', zephyr_ecrossover: 'ev', zephyr_emotion: 'ev', zephyr_terra: 'ev', nexis_city: 'ev',
 };
 export function interiorClassOf(id: string): InteriorClass { return CLASS_OF[id] ?? 'street'; }

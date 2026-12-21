@@ -1,0 +1,117 @@
+{
+  "id": "vesper_51",
+  "name": "Vesper 51 Prototype",
+  "glb": "/games/apex/car/vesper_51_hy/zones/lod0.glb",
+  "paint": "0x0e5e3b",
+  "accent": "0x9be319",
+  "openWheel": false,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=4.208m W=2.0m H=1.134m, rightFlank=turntable)",
+  "wheels": {
+    "frontZ": 1.228,
+    "rearZ": -1.305,
+    "frontX": 0.803,
+    "rearX": 0.804,
+    "scale": 0.975,
+    "discardR": 0.363,
+    "centreY": 0.346,
+    "tyreR": 0.346,
+    "rimR": 0.242,
+    "style": "forged-dark"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.703,
+    "roofEdge": 1.043,
+    "pillarBase": 0.757,
+    "pillarTop": 0.168,
+    "doorFront": 0.757,
+    "doorRear": -0.757,
+    "windBase": 0.757,
+    "windTop": 0.168,
+    "rearTop": -0.757,
+    "rearBase": -1.431,
+    "rearBase2": -1.347,
+    "sideWindow": [
+      [
+        -0.5,
+        0.737
+      ],
+      [
+        0.4,
+        0.737
+      ],
+      [
+        0.2,
+        1.021
+      ],
+      [
+        -0.4,
+        1.021
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.624
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": -0.75,
+    "layout": "mid-v8",
+    "arch": "v8-tt",
+    "texUrl": "/games/apex/tex/engines/hypercar_tt_v8.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "xOffset": -0.24,
+    "yOffset": -0.22,
+    "zOffset": 0.26
+  },
+  "exhaust": {
+    "z": -2.06,
+    "y": 0.42,
+    "xs": [
+      -0.11,
+      0.11
+    ]
+  },
+  "lamps": {
+    "head": {
+      "x": 0.74,
+      "y": 0.35,
+      "w": 0.18,
+      "h": 0.28,
+      "style": "blade"
+    },
+    "tail": {
+      "x": 0.55,
+      "y": 0.48,
+      "len": 0.72,
+      "style": "full-blade"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/vesper_51_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  }
+}

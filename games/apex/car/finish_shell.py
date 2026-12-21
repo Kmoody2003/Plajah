@@ -82,8 +82,10 @@ def main():
         hv[seam, 0] = 0.0
         half.vertices = hv
         other = half.copy()
-        other.apply_transform(np.diag([-1, 1, 1, 1]))
-        other.invert()                                                       # the reflection turns faces inside out
+        ov = np.asarray(other.vertices).copy()
+        ov[:, 0] *= -1.0
+        other.vertices = ov
+        other.faces = other.faces[:, [0, 2, 1]]                              # single reflection flips winding once
         m = trimesh.util.concatenate([half, other])
         m.merge_vertices()
         report['mirrored'] = 'left' if keep > 0 else 'right'

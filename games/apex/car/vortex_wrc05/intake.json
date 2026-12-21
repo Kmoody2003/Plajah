@@ -1,0 +1,36 @@
+{
+  "sheetKey": "ca01141ef453fc06e1e2394d16b20485283451a1f4fd3151af3f58d80edb772c",
+  "cutouts": true,
+  "source": "Rally_car_production_asset_sheet_dd1b52a2.jpg",
+  "views": {
+    "0": [
+      "front",
+      46,
+      76,
+      196,
+      192
+    ],
+    "3": [
+      "right",
+      210,
+      76,
+      514,
+      192
+    ],
+    "4": [
+      "back",
+      526,
+      76,
+      678,
+      192
+    ],
+    "7": [
+      "top",
+      50,
+      224,
+      192,
+      466
+    ]
+  },
+  "status": "reference only, geometry review pending"
+}

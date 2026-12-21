@@ -56,6 +56,15 @@ const STOCK_BANK_BY_CAR: Record<string, string> = {
   kestrel_defender: 'v8_lux_suv', // 5.0L Twin-Turbo Armored SUV
   vectis_urban12: 'diesel_semi',  // 8.9L Heavy Transit Bus Diesel
   valkyrie_semi: 'diesel_semi',   // 14.8L Class-8 Semi Tractor Diesel
+  // New Multi-View Race Fleet (8 championship cars)
+  vesper_51: 'hypercar_tt_v8',    // 3.8L Twin-Turbo LMH Endurance V8
+  vortex_f27: 'supercar_v12',     // 1.6L High-Rev Formula 1 Hybrid V6/V12 shriek
+  vortex_gt42: 'muscle_v8',       // 5.2L Flat-Plane / Cross-Plane Trans-Am V8 GT
+  apex_sw08: 'v6_suv_sport',      // 2.2L Twin-Turbo Speedway Open-Wheel V6
+  kinetix_r33: 'supercar_v10',    // 2.2L High-Rev Road-Course Open-Wheel
+  transam_19: 'muscle_v8',        // 5.0L Classic Trans-Am Pushrod V8
+  kronos_88: 'turbo_i5',          // 2.1L Group-B 5-Cylinder Turbo Rally Bark
+  vortex_wrc05: 'turbo_i5',       // 1.6L WRC Anti-Lag Turbo Hatch
 };
 
 /** Per-car deterministic acoustic DNA so EVERY one of the 81 cars has a distinct exhaust tone, pitch, and mechanical character. */
@@ -98,6 +107,14 @@ const HERO_DNA_OVERRIDES: Record<string, Partial<CarAcousticDna>> = {
   veloce:         { pitchScale: 1.14, exhaustShift: 1.22, intakeShift: 1.18, brightTilt: 0.28, lopeMult: 0.75, popDelta: 0.25, pulsesOverride: 4.0, subOrderOverride: 1.0 }, // crisp flat-plane V8!
   vanguard:       { pitchScale: 1.12, exhaustShift: 1.24, intakeShift: 1.20, brightTilt: 0.30, lopeMult: 0.8, popDelta: 0.28 },
   aurelia:        { pitchScale: 1.06, exhaustShift: 1.18, intakeShift: 1.16, brightTilt: 0.26, lopeMult: 0.85, popDelta: 0.26 },
+  vesper_51:      { pitchScale: 1.13, exhaustShift: 1.20, intakeShift: 1.18, brightTilt: 0.26, lopeMult: 0.78, popDelta: 0.30, pulsesOverride: 4.0, subOrderOverride: 1.0 },
+  vortex_f27:     { pitchScale: 1.18, exhaustShift: 1.28, intakeShift: 1.25, brightTilt: 0.32, lopeMult: 0.55, popDelta: 0.32 },
+  vortex_gt42:    { pitchScale: 0.94, exhaustShift: 0.88, intakeShift: 0.96, brightTilt: 0.08, lopeMult: 1.75, popDelta: 0.28 },
+  apex_sw08:      { pitchScale: 1.16, exhaustShift: 1.22, intakeShift: 1.20, brightTilt: 0.28, lopeMult: 0.62, popDelta: 0.26 },
+  kinetix_r33:    { pitchScale: 1.15, exhaustShift: 1.24, intakeShift: 1.22, brightTilt: 0.30, lopeMult: 0.60, popDelta: 0.28 },
+  transam_19:     { pitchScale: 0.86, exhaustShift: 0.80, intakeShift: 0.86, brightTilt: -0.10, lopeMult: 2.05, popDelta: 0.24 },
+  kronos_88:      { pitchScale: 1.09, exhaustShift: 1.14, intakeShift: 1.16, brightTilt: 0.26, lopeMult: 1.45, popDelta: 0.35 },
+  vortex_wrc05:   { pitchScale: 1.11, exhaustShift: 1.16, intakeShift: 1.18, brightTilt: 0.28, lopeMult: 1.35, popDelta: 0.35 },
   terracorsa:     { pitchScale: 1.10, exhaustShift: 1.16, intakeShift: 1.14, brightTilt: 0.22, lopeMult: 1.1, popDelta: 0.24, pulsesOverride: 3.0, subOrderOverride: 0.667 }, // iconic 4.0L Flat-6 wail!
   legacy_gtr:     { pitchScale: 1.02, exhaustShift: 1.04, intakeShift: 1.10, brightTilt: 0.18, lopeMult: 1.4, popDelta: 0.22, pulsesOverride: 3.0, subOrderOverride: 0.5 },
   kuronuma:       { pitchScale: 0.98, exhaustShift: 1.06, intakeShift: 1.02, brightTilt: 0.14, lopeMult: 1.0, popDelta: 0.28 },

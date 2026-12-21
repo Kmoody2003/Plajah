@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--car', choices=['corsair', 'vanguard', 'aurelia', 'ironhide', 'badlands', 'sovereign'])
+    parser.add_argument('--car', help='car subfolder name under games/apex/car/')
     parser.add_argument('--frame', type=int, choices=range(8), default=0)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--views', help='multi-view shell from cleaned frames, e.g. left=3,back=4,right=6 (Hunyuan3D-2mv)')
@@ -51,7 +51,7 @@ def main():
         return
     if not args.car:
         parser.error('--car is required for generation')
-    if tela.DEVICE != 'cuda' or not readiness['hunyuanInstalled']:
+    if tela.DEVICE != 'cuda' or (not args.views and not readiness['hunyuanInstalled']):
         raise RuntimeError('The documented CUDA Hunyuan backend is not ready; no fallback shell will be generated')
     if readiness['vramFreeMb'] < 4800:
         raise RuntimeError('Hunyuan needs about 4.5 GB free VRAM; another GPU job may be resident')
@@ -96,8 +96,12 @@ def multiview(tela, folder, args):
     output = folder / f'hunyuan_mv_{args.tag}.glb'
     if output.exists():
         raise FileExistsError(f'Refusing to overwrite review shell: {output}')
-    views = {tag: 'data:image/png;base64,' + base64.b64encode((folder / 'views' / f'cut{int(i)}.png').read_bytes()).decode('ascii')
-             for tag, i in pairs.items()}
+    views = {}
+    for tag, i in pairs.items():
+        if tag not in ('front','back','left','right'):
+            raise ValueError(tag)
+        source = folder / 'views' / ('turntable/'+tag+'.png' if i=='video' else f'cut{int(i)}.png')
+        views[tag] = 'data:image/png;base64,' + base64.b64encode(source.read_bytes()).decode('ascii')
     print(f'{args.car}: multi-view shell from {pairs}', flush=True)
     result = tela.multiview_to_mesh({'views': views, 'options': {
         'alreadyCut': True, 'steps': args.steps, 'octreeResolution': args.octree, 'faceLimit': args.faces}})

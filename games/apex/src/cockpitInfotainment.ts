@@ -44,7 +44,7 @@ export interface CockpitTheme {
   ambientIntensity: number;
 }
 
-const CLASSIC_IDS = new Set(['continental', 'legacy_gtr', 'ironhide']);
+const CLASSIC_IDS = new Set(['continental', 'legacy_gtr', 'ironhide', 'transam_19']);
 const LUXURY_IDS = new Set([
   'aureon_seraph', 'aureon_luxury_suv', 'aureon_prestige', 'aureon_lx750',
   'aurelia_monarch', 'vanguard_pinnacle', 'vanguard_sovereign_xl',
@@ -53,6 +53,7 @@ const LUXURY_IDS = new Set([
 ]);
 const MOTORSPORT_IDS = new Set([
   'apex_tcr', 'stratos_wrc', 'terracorsa', 'dunerunner', 'badlands', 'solstice_r',
+  'vesper_51', 'vortex_f27', 'vortex_gt42', 'apex_sw08', 'kinetix_r33', 'kronos_88', 'vortex_wrc05',
 ]);
 
 export function cockpitStyleOf(id: string, archetype?: string): CockpitStyle {
@@ -83,6 +84,14 @@ const CAR_INTERIOR_PROFILES: Record<string, Partial<CockpitTheme>> = {
   terracorsa:           { label: 'Terra Corsa Rally Amber',  dashTop: 0x1c1d21, fascia: 0x26282e, seatBase: 0x24262c, seatInsert: 0x3b3528, accent: 0xf59e0b, ambientDefault: 0xf59e0b, screenAspect: [0.23, 0.14], clusterSize: [0.35, 0.12] },
   stratos_wrc:          { label: 'Stratos WRC Navy',         dashTop: 0x141824, fascia: 0x1c2233, seatBase: 0x192030, seatInsert: 0x26324d, accent: 0xff3b30, ambientDefault: 0xff3b30, screenAspect: [0.21, 0.13], clusterSize: [0.34, 0.115] },
   vanguard:             { label: 'Vanguard Emerald GT',      dashTop: 0x141816, fascia: 0x1e2420, seatBase: 0x1b221e, seatInsert: 0x28352e, metal: 0xc4b898, accent: 0x10b981, ambientDefault: 0x10b981, screenAspect: [0.31, 0.175], clusterSize: [0.42, 0.13] },
+  vesper_51:            { label: 'Vesper 51 LMH Carbon',     dashTop: 0x0f1412, fascia: 0x151c18, seatBase: 0x121815, seatInsert: 0x1a2a20, accent: 0x9be319, ambientDefault: 0x9be319, screenAspect: [0.20, 0.12], clusterSize: [0.32, 0.11] },
+  vortex_f27:           { label: 'Vortex F1-27 Monocoque',   dashTop: 0x111518, fascia: 0x161c20, seatBase: 0x121619, seatInsert: 0x162b28, accent: 0x0c9a86, ambientDefault: 0x0c9a86, screenAspect: [0.18, 0.11], clusterSize: [0.30, 0.10] },
+  vortex_gt42:          { label: 'Vortex 42 Trans-Am Cage',  dashTop: 0x111722, fascia: 0x192334, seatBase: 0x141b28, seatInsert: 0x243045, accent: 0xf09a18, ambientDefault: 0xf09a18, screenAspect: [0.22, 0.13], clusterSize: [0.35, 0.12] },
+  apex_sw08:            { label: 'Apex 08 Speedway Carbon',  dashTop: 0x101622, fascia: 0x162033, seatBase: 0x121926, seatInsert: 0x1f2d47, accent: 0xf56614, ambientDefault: 0xf56614, screenAspect: [0.18, 0.11], clusterSize: [0.30, 0.10] },
+  kinetix_r33:          { label: 'Kinetix 33 Carbon Gold',   dashTop: 0x141517, fascia: 0x1d1e22, seatBase: 0x18191c, seatInsert: 0x2e281d, accent: 0xc49532, ambientDefault: 0xc49532, screenAspect: [0.18, 0.11], clusterSize: [0.30, 0.10] },
+  transam_19:           { label: 'Trans-Am 19 Oxblood Steel',dashTop: 0x1c1715, fascia: 0x3b2226, seatBase: 0x24181a, seatInsert: 0x3b1e23, wood: null, metal: 0xd8dce2, accent: 0xc94a38, ambientDefault: 0xffa64d, wheelRim: 0x1e1917, wheelSpoke: 0xd0d4da, headliner: 0x9b9284, plush: false, screenAspect: [0.18, 0.11] },
+  kronos_88:            { label: 'Kronos 88 Group-B Cage',   dashTop: 0x161618, fascia: 0x212124, seatBase: 0x1c1a18, seatInsert: 0x382819, accent: 0xe88b1e, ambientDefault: 0xe88b1e, screenAspect: [0.20, 0.12], clusterSize: [0.34, 0.115] },
+  vortex_wrc05:         { label: 'Vortex AWD-05 Rally Spec', dashTop: 0x12181e, fascia: 0x19232c, seatBase: 0x151e26, seatInsert: 0x1a3040, accent: 0x0ca6d8, ambientDefault: 0x0ca6d8, screenAspect: [0.21, 0.125], clusterSize: [0.34, 0.115] },
   aureon_seraph:        { label: 'Seraph Cream Walnut',      dashTop: 0x241c16, fascia: 0x4d311c, seatBase: 0xcab092, seatInsert: 0xdcc6aa, doorCard: 0x8f6b4e, headliner: 0xd8cfc2, metal: 0xc8aa74, wood: 0x54341d, accent: 0xf4cf84, ambientDefault: 0xffc978 },
   aureon_luxury_suv:    { label: 'Aureon Cognac Ebony',      dashTop: 0x1a1715, fascia: 0x2c231e, seatBase: 0x8f502a, seatInsert: 0xa66136, doorCard: 0x6b3b1e, headliner: 0xc8bfb2, metal: 0xcfa468, wood: 0x3b2a1e, accent: 0xffc270, ambientDefault: 0xffb85c },
   aureon_prestige:      { label: 'Prestige Truffle Rose',    dashTop: 0x211a18, fascia: 0x4a2920, seatBase: 0x5c463c, seatInsert: 0x73594c, doorCard: 0x45342d, headliner: 0xd2c4ba, metal: 0xd4a498, wood: 0x522a1f, accent: 0xf0b5a4, ambientDefault: 0xf2b8a8 },

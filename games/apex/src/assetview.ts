@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const PROPS = ['start_gantry', 'light_gantry', 'grandstand_modular', 'grandstand_steel', 'concrete_barrier', 'catch_fence', 'tire_barrier', 'pit_equipment', 'festival_props', 'food_booths', 'urban_furniture', 'rural_props', 'tree_hero', 'forest_flora', 'wetland_foliage', 'beach_grass', 'dead_pines', 'crops', 'brake_rotor', 'brake_assembly'];
-const CARS = ['kestrel', 'aurelia', 'vanguard', 'helios', 'corsair', 'veloce', 'voltstrike', 'solstice', 'ironhide', 'continental', 'badlands', 'kodiak', 'sidewinder', 'terracorsa', 'kuronuma', 'apex_tcr', 'stratos_wrc', 'titan_fx4', 'dunerunner', 'legacy_gtr', 'overland_suv', 'solstice_r', 'zephyr_emotion'];
+const CARS = ['kestrel', 'aurelia', 'vanguard', 'helios', 'corsair', 'veloce', 'voltstrike', 'solstice', 'ironhide', 'continental', 'badlands', 'kodiak', 'sidewinder', 'terracorsa', 'kuronuma', 'apex_tcr', 'stratos_wrc', 'titan_fx4', 'dunerunner', 'legacy_gtr', 'overland_suv', 'solstice_r', 'zephyr_emotion', 'vesper_51', 'vortex_f27', 'vortex_gt42', 'apex_sw08', 'kinetix_r33', 'transam_19', 'kronos_88', 'vortex_wrc05'];
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(innerWidth, innerHeight);

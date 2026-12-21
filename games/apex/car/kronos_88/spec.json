@@ -1,0 +1,115 @@
+{
+  "id": "kronos_88",
+  "name": "Kronos 88 Group-B Coupe",
+  "glb": "/games/apex/car/kronos_88_hy/zones/lod0.glb",
+  "paint": "0xe88b1e",
+  "accent": "0xf2efe9",
+  "openWheel": false,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=4.24m W=1.9m H=1.508m, rightFlank=turntable)",
+  "wheels": {
+    "frontZ": 1.2,
+    "rearZ": -1.222,
+    "frontX": 0.721,
+    "rearX": 0.72,
+    "scale": 0.997,
+    "discardR": 0.372,
+    "centreY": 0.354,
+    "tyreR": 0.354,
+    "rimR": 0.248,
+    "style": "forged"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.935,
+    "roofEdge": 1.387,
+    "pillarBase": 0.763,
+    "pillarTop": 0.17,
+    "doorFront": 0.763,
+    "doorRear": -0.763,
+    "windBase": 0.763,
+    "windTop": 0.17,
+    "rearTop": -0.763,
+    "rearBase": -1.442,
+    "rearBase2": -1.357,
+    "sideWindow": [
+      [
+        -0.5,
+        0.98
+      ],
+      [
+        0.4,
+        0.98
+      ],
+      [
+        0.2,
+        1.357
+      ],
+      [
+        -0.4,
+        1.357
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.829
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": 1.15,
+    "layout": "front-v8",
+    "arch": "i5-turbo",
+    "texUrl": "/games/apex/tex/engines/turbo_i5.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "yOffset": 0.02,
+    "zOffset": -0.08
+  },
+  "exhaust": {
+    "z": -2.04,
+    "y": 0.24,
+    "xs": [
+      -0.36
+    ]
+  },
+  "lamps": {
+    "head": {
+      "x": 0.55,
+      "y": 0.66,
+      "w": 0.42,
+      "h": 0.14,
+      "style": "u-drl"
+    },
+    "tail": {
+      "x": 0.62,
+      "y": 0.72,
+      "len": 0.36,
+      "style": "twin-bar"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/kronos_88_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  }
+}

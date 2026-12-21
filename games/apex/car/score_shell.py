@@ -15,6 +15,7 @@ The gate is 95 on every frame (docs/apex-elohim/car-pipeline.md). Score the old 
 comparing: a number from a different scorer is not comparable.
 """
 import json
+from functools import lru_cache
 import math
 import sys
 from pathlib import Path
@@ -82,7 +83,7 @@ def main():
     elev = math.radians(float(sys.argv[sys.argv.index('--elev') + 1]) if '--elev' in sys.argv else 8)
     mesh = load_mesh(glb)
     # vertices plus points spread over every face: a dense cloud whose splat, closed and hole-filled, is the silhouette
-    pts, _ = trimesh.sample.sample_surface_even(mesh, 120000) if len(mesh.faces) else (mesh.vertices, None)
+    pts, _ = trimesh.sample.sample_surface_even(mesh, 120000, seed=51) if len(mesh.faces) else (mesh.vertices, None)
     v = np.vstack([np.asarray(mesh.vertices), np.asarray(pts)]) - mesh.bounds.mean(0)
     # glTF is y-up and both Hunyuan and orient.py write y-up; the flip loop below covers an upside-down shell
     f = np.asarray(mesh.faces)
@@ -93,18 +94,40 @@ def main():
     else:
         refs = {f'frame{i}': mask_from_cut(folder / 'views' / f'cut{i}.png') for i in frames}
     out = {}
-    for flip in (1, -1):                                                 # the shell may be upside down
+    # For registered sheets use one orientation for every camera. Nose +Z,
+    # right elevation faces left and the top view has the nose down.
+    registered = '--sheet-yaw' in sys.argv
+    if registered:
+        if '--views' not in sys.argv:
+            raise ValueError('--sheet-yaw requires --views')
+        yaw = float(sys.argv[sys.argv.index('--sheet-yaw') + 1])
+        angles = {'front': 0, 'right': -90, 'left': 90, 'back': 180, 'top': 0}
+        refs.update({p.stem: mask_from_cut(p) for p in vd.glob('top_f*.png')})
+        for key, ref in refs.items():
+            view = key.split('_f')[0]
+            angle = (yaw + angles[view]) % 360
+            sil = silhouette(v, f, math.radians(angle), math.pi/2 if view == 'top' else 0)
+            score = 100 * (sil & ref).sum() / max(1, (sil | ref).sum())
+            out[key] = {'score': round(float(score), 1), 'yaw': angle, 'flip': 1}
+        if not {'front','back','top'} <= {k.split('_f')[0] for k in refs} or not any(k.startswith(('right_', 'left_')) for k in refs):
+            raise ValueError('Sheet scoring requires front, back, top and a side')
+    for flip in (() if registered else (1, -1)):
         vv = v * np.array([1, flip, 1])
+        # Cache only this orientation. A 256-square boolean mask costs 64 KiB.
+        @lru_cache(maxsize=0 if '--uncached' in sys.argv else 180)
+        def projected(deg):
+            return silhouette(vv, f, math.radians(deg), elev)
+
         for i, ref in refs.items():
             best = (0, 0)
             for deg in range(0, 360, 4):
-                sil = silhouette(vv, f, math.radians(deg), elev)
+                sil = projected(deg)
                 iou = (sil & ref).sum() / max(1, (sil | ref).sum())
                 if iou > best[0]:
                     best = (iou, deg)
             lo, hi = int(best[1]) - 4, int(best[1]) + 4                            # refine to 0.5°
             for d10 in range(lo * 2, hi * 2 + 1):
-                sil = silhouette(vv, f, math.radians(d10 / 2), elev)
+                sil = projected(d10 / 2)
                 iou = (sil & ref).sum() / max(1, (sil | ref).sum())
                 if iou > best[0]:
                     best = (iou, d10 / 2)

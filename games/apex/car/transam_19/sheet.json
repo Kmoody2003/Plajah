@@ -1,0 +1,12 @@
+{
+  "source": "Race_car_asset_sheet_6f8bbfd8.jpg",
+  "width": 880,
+  "u2net": true,
+  "minArea": 0.20,
+  "views": {
+    "0": ["front", 46, 322, 258, 462],
+    "3": ["right", 252, 134, 628, 256],
+    "4": ["back", 328, 322, 550, 462],
+    "7": ["top", 84, 62, 222, 314]
+  }
+}

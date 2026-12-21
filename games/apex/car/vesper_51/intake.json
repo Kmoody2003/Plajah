@@ -1,0 +1,36 @@
+{
+  "sheetKey": "cfaff5fc033c610cfd5227db4122fce45a2de2162ca3400829489d0356db5ea4",
+  "cutouts": true,
+  "source": "Hypercar_blueprint_asset_sheet_88787093.jpg",
+  "views": {
+    "0": [
+      "front",
+      523,
+      164,
+      673,
+      253
+    ],
+    "3": [
+      "right",
+      201,
+      163,
+      500,
+      253
+    ],
+    "4": [
+      "back",
+      694,
+      164,
+      845,
+      253
+    ],
+    "7": [
+      "top",
+      54,
+      68,
+      177,
+      306
+    ]
+  },
+  "status": "reference only, geometry review pending"
+}

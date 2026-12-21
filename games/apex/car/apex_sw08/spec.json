@@ -1,0 +1,112 @@
+{
+  "id": "apex_sw08",
+  "name": "Apex 08 Speedway",
+  "glb": "/games/apex/car/apex_sw08_hy/zones/lod0.glb",
+  "paint": "0x0e54a8",
+  "accent": "0xf56614",
+  "openWheel": true,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=5.12m W=1.94m H=1.211m, rightFlank=turntable)",
+  "wheels": {
+    "frontZ": 1.288,
+    "rearZ": -1.641,
+    "frontX": 0.793,
+    "rearX": 0.771,
+    "scale": 0.992,
+    "discardR": 0.37,
+    "centreY": 0.352,
+    "tyreR": 0.352,
+    "rimR": 0.246,
+    "style": "forged-dark"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.751,
+    "roofEdge": 1.114,
+    "pillarBase": 0.922,
+    "pillarTop": 0.205,
+    "doorFront": 0.922,
+    "doorRear": -0.922,
+    "windBase": 0.922,
+    "windTop": 0.205,
+    "rearTop": -0.922,
+    "rearBase": -1.741,
+    "rearBase2": -1.638,
+    "sideWindow": [
+      [
+        -0.5,
+        0.787
+      ],
+      [
+        0.4,
+        0.787
+      ],
+      [
+        0.2,
+        1.09
+      ],
+      [
+        -0.4,
+        1.09
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.666
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": -0.85,
+    "layout": "mid-v8",
+    "arch": "v6-tt",
+    "texUrl": "/games/apex/tex/engines/v6_suv_sport.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "xOffset": -0.4,
+    "yOffset": -0.34,
+    "zOffset": 0.32
+  },
+  "exhaust": {
+    "z": -2.3,
+    "y": 0.34,
+    "xs": [
+      0.0
+    ]
+  },
+  "lamps": {
+    "tail": {
+      "x": 0.0,
+      "y": 0.34,
+      "len": 0.12,
+      "style": "twin-bar"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/apex_sw08_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  },
+  "kit": {
+    "cockpit": false
+  }
+}

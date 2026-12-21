@@ -1,0 +1,62 @@
+{
+  "id": "transam_19",
+  "bounds": [
+    [
+      -0.94,
+      0.0,
+      -2.34
+    ],
+    [
+      0.94,
+      1.372,
+      2.34
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.349,
+    "rearZ": -1.35,
+    "frontX": 0.799,
+    "rearX": 0.8,
+    "scale": 0.986,
+    "discardR": 0.367,
+    "centreY": 0.35,
+    "tyreR": 0.35,
+    "rimR": 0.245,
+    "style": "classic",
+    "_frontZr": 0.35,
+    "_rearZr": 0.35
+  },
+  "lods": {
+    "lod0": {
+      "paint": 9859,
+      "trim": 66003,
+      "glass": 2694,
+      "head": 1239,
+      "tail": 475
+    },
+    "lod1": {
+      "paint": 3492,
+      "trim": 25393,
+      "glass": 1081,
+      "head": 456,
+      "tail": 158
+    },
+    "lod2": {
+      "paint": 831,
+      "trim": 9150,
+      "glass": 327,
+      "head": 111,
+      "tail": 53
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 59.8
+}

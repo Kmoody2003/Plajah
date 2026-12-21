@@ -1,0 +1,64 @@
+{
+  "id": "vortex_gt42",
+  "bounds": [
+    [
+      -1.01,
+      0.0,
+      -2.4
+    ],
+    [
+      1.01,
+      1.401,
+      2.4
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.345,
+    "rearZ": -1.275,
+    "frontX": 0.812,
+    "rearX": 0.815,
+    "scale": 1.025,
+    "discardR": 0.382,
+    "centreY": 0.364,
+    "tyreR": 0.364,
+    "rimR": 0.255,
+    "style": "forged-dark",
+    "_frontZr": 0.364,
+    "_rearZr": 0.364
+  },
+  "lods": {
+    "lod0": {
+      "paint": 9348,
+      "trim": 63423,
+      "glass": 6297,
+      "head": 206,
+      "tail": 1005,
+      "chrome": 431
+    },
+    "lod1": {
+      "paint": 3084,
+      "trim": 24426,
+      "glass": 2303,
+      "head": 30,
+      "tail": 382,
+      "chrome": 103
+    },
+    "lod2": {
+      "paint": 918,
+      "trim": 8788,
+      "glass": 716,
+      "tail": 132,
+      "chrome": 54
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 61.7
+}

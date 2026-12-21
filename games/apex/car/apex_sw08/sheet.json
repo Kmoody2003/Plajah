@@ -1,0 +1,14 @@
+{
+  "source": "Race_car_production_asset_sheet_7cfef771.jpg",
+  "width": 880,
+  "u2net": false,
+  "threshold": 175,
+  "minArea": 0.14,
+  "topRotate": -90,
+  "views": {
+    "0": ["front", 54, 354, 250, 474],
+    "3": ["right", 45, 246, 488, 352],
+    "4": ["back", 274, 354, 482, 474],
+    "7": ["top", 45, 68, 488, 245]
+  }
+}

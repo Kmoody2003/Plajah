@@ -1,0 +1,36 @@
+{
+  "sheetKey": "8a3f14a9fad67ac8497e01cd22a59308557c5c229b3334fdff1afc47965ccd5b",
+  "cutouts": true,
+  "source": "Muscle_race_car_asset_sheet_d2003e10.jpg",
+  "views": {
+    "0": [
+      "front",
+      40,
+      56,
+      176,
+      148
+    ],
+    "3": [
+      "right",
+      190,
+      56,
+      464,
+      148
+    ],
+    "4": [
+      "back",
+      470,
+      56,
+      610,
+      148
+    ],
+    "7": [
+      "top",
+      618,
+      44,
+      854,
+      156
+    ]
+  },
+  "status": "reference only, geometry review pending"
+}

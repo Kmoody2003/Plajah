@@ -1,0 +1,13 @@
+{
+  "source": "Rally_coupe_vehicle_asset_sheet_940ff097.jpg",
+  "width": 880,
+  "u2net": true,
+  "minArea": 0.20,
+  "topRotate": -90,
+  "views": {
+    "0": ["front", 52, 74, 226, 224],
+    "3": ["right", 252, 74, 628, 224],
+    "4": ["back", 652, 74, 828, 224],
+    "7": ["top", 248, 254, 628, 438]
+  }
+}

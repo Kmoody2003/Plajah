@@ -1,0 +1,36 @@
+{
+  "sheetKey": "0fd4051952c980643f53ed300b704099c8145dfc5dbdf6fe5473db598aab0145",
+  "cutouts": true,
+  "source": "Formula_1_car_asset_sheet_55caba71.jpg",
+  "views": {
+    "0": [
+      "front",
+      558,
+      58,
+      748,
+      180
+    ],
+    "3": [
+      "right",
+      32,
+      208,
+      438,
+      304
+    ],
+    "4": [
+      "back",
+      558,
+      204,
+      748,
+      304
+    ],
+    "7": [
+      "top",
+      32,
+      56,
+      438,
+      204
+    ]
+  },
+  "status": "reference only, geometry review pending"
+}

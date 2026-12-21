@@ -1,0 +1,63 @@
+{
+  "id": "kronos_88",
+  "bounds": [
+    [
+      -0.95,
+      0.0,
+      -2.12
+    ],
+    [
+      0.95,
+      1.508,
+      2.12
+    ]
+  ],
+  "wheels": {
+    "frontZ": 1.2,
+    "rearZ": -1.222,
+    "frontX": 0.721,
+    "rearX": 0.72,
+    "scale": 0.997,
+    "discardR": 0.372,
+    "centreY": 0.354,
+    "tyreR": 0.354,
+    "rimR": 0.248,
+    "style": "forged",
+    "_frontZr": 0.354,
+    "_rearZr": 0.354
+  },
+  "lods": {
+    "lod0": {
+      "paint": 9893,
+      "trim": 63645,
+      "glass": 7849,
+      "head": 719,
+      "tail": 409,
+      "chrome": 33
+    },
+    "lod1": {
+      "paint": 3296,
+      "trim": 24607,
+      "glass": 2878,
+      "head": 232,
+      "tail": 167
+    },
+    "lod2": {
+      "paint": 628,
+      "trim": 8874,
+      "glass": 953,
+      "head": 22,
+      "tail": 81
+    }
+  },
+  "ktx": {
+    "base_2048": "ok",
+    "nrm_2048": "ok",
+    "mr_2048": "ok",
+    "base_1024": "ok",
+    "nrm_1024": "ok",
+    "mr_1024": "ok"
+  },
+  "card": true,
+  "elapsedSec": 60.0
+}

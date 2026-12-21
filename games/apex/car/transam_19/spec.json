@@ -1,0 +1,116 @@
+{
+  "id": "transam_19",
+  "name": "Meridian 19 Classic Trans-Am",
+  "glb": "/games/apex/car/transam_19_hy/zones/lod0.glb",
+  "paint": "0xe5decb",
+  "accent": "0x661e28",
+  "openWheel": false,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=4.68m W=1.88m H=1.372m, rightFlank=turntable)",
+  "wheels": {
+    "frontZ": 1.349,
+    "rearZ": -1.35,
+    "frontX": 0.799,
+    "rearX": 0.8,
+    "scale": 0.986,
+    "discardR": 0.367,
+    "centreY": 0.35,
+    "tyreR": 0.35,
+    "rimR": 0.245,
+    "style": "classic"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.851,
+    "roofEdge": 1.262,
+    "pillarBase": 0.842,
+    "pillarTop": 0.187,
+    "doorFront": 0.842,
+    "doorRear": -0.842,
+    "windBase": 0.842,
+    "windTop": 0.187,
+    "rearTop": -0.842,
+    "rearBase": -1.591,
+    "rearBase2": -1.498,
+    "sideWindow": [
+      [
+        -0.5,
+        0.892
+      ],
+      [
+        0.4,
+        0.892
+      ],
+      [
+        0.2,
+        1.235
+      ],
+      [
+        -0.4,
+        1.235
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.755
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": 1.28,
+    "layout": "front-v8",
+    "arch": "v8-na",
+    "texUrl": "/games/apex/tex/engines/muscle_v8.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "yOffset": -0.08,
+    "zOffset": -0.06
+  },
+  "exhaust": {
+    "z": -2.24,
+    "y": 0.22,
+    "xs": [
+      -0.46,
+      0.46
+    ]
+  },
+  "lamps": {
+    "head": {
+      "x": 0.66,
+      "y": 0.65,
+      "w": 0.3,
+      "h": 0.1,
+      "style": "u-drl"
+    },
+    "tail": {
+      "x": 0.64,
+      "y": 0.68,
+      "len": 0.3,
+      "style": "double-u"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/transam_19_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  }
+}

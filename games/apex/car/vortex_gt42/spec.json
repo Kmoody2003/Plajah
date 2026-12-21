@@ -1,0 +1,116 @@
+{
+  "id": "vortex_gt42",
+  "name": "Vortex 42 Trans-Am GT",
+  "glb": "/games/apex/car/vortex_gt42_hy/zones/lod0.glb",
+  "paint": "0x183050",
+  "accent": "0xf09a18",
+  "openWheel": false,
+  "cuts": false,
+  "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
+  "measuredFrom": "Multi-view Hunyuan3D-2mv shell (fitted_video.glb, L=4.8m W=2.02m H=1.401m, rightFlank=turntable)",
+  "wheels": {
+    "frontZ": 1.345,
+    "rearZ": -1.275,
+    "frontX": 0.812,
+    "rearX": 0.815,
+    "scale": 1.025,
+    "discardR": 0.382,
+    "centreY": 0.364,
+    "tyreR": 0.364,
+    "rimR": 0.255,
+    "style": "forged-dark"
+  },
+  "panels": {},
+  "glass": {
+    "belt": 0.869,
+    "roofEdge": 1.289,
+    "pillarBase": 0.864,
+    "pillarTop": 0.192,
+    "doorFront": 0.864,
+    "doorRear": -0.864,
+    "windBase": 0.864,
+    "windTop": 0.192,
+    "rearTop": -0.864,
+    "rearBase": -1.632,
+    "rearBase2": -1.536,
+    "sideWindow": [
+      [
+        -0.5,
+        0.911
+      ],
+      [
+        0.4,
+        0.911
+      ],
+      [
+        0.2,
+        1.261
+      ],
+      [
+        -0.4,
+        1.261
+      ]
+    ],
+    "handle": [
+      -0.2,
+      0.771
+    ]
+  },
+  "front": {
+    "openings": []
+  },
+  "engine": {
+    "z": 1.3,
+    "layout": "front-v8",
+    "arch": "v8-na",
+    "texUrl": "/games/apex/tex/engines/muscle_v8.jpg"
+  },
+  "trunk": false,
+  "cabin": {
+    "yOffset": -0.1,
+    "zOffset": -0.06
+  },
+  "exhaust": {
+    "z": -2.3,
+    "y": 0.22,
+    "xs": [
+      -0.55,
+      0.55
+    ]
+  },
+  "lamps": {
+    "head": {
+      "x": 0.68,
+      "y": 0.66,
+      "w": 0.32,
+      "h": 0.09,
+      "style": "swept"
+    },
+    "tail": {
+      "x": 0.62,
+      "y": 0.76,
+      "len": 0.38,
+      "style": "twin-bar"
+    }
+  },
+  "textured": {
+    "dir": "/games/apex/car/vortex_gt42_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        16,
+        "lod1"
+      ],
+      [
+        48,
+        "lod2"
+      ]
+    ],
+    "zones": "zones/",
+    "liveryAtlas": true,
+    "roughnessScale": 1.0
+  }
+}

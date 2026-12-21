@@ -40,11 +40,13 @@ import corsairSpec from '../car/corsair/spec.json';
 import vanguardSpec from '../car/vanguard/spec.json';
 
 export interface ScanSpec {
-  id: string; glb: string; paint: string; accent?: string; body?: 'modelled'; cuts?: boolean; traffic?: boolean;
+  id: string; glb: string; paint: string; accent?: string; body?: 'modelled'; cuts?: boolean; traffic?: boolean; openWheel?: boolean;
   /** a textured, game-ready shell (car/game_ready.py): its own PBR maps, LODs by distance, real wheels. ?scanshell=1 forces the old repainted shell */
   textured?: { dir: string; lods: [number, string][]; maxAnisotropy?: number; /** generated maps run too smooth (paint ~0.11): the roughness map is multiplied by this */ roughnessScale?: number;
     /** car_zones.py output folder under dir (e.g. 'zones/'): the LODs cut into paint / glass / trim / chrome / head / tail primitives, normals baked */
     zones?: string;
+    /** Multi-view projected race livery atlas: keeps trim colours un-delit and un-split on both WebGL2 and WebGPU. */
+    liveryAtlas?: boolean;
     /** Offline paint/trim cuts; retain runtime glass and lamp sorting. */
     racePaint?: string;
     panelDir?: string;
@@ -61,7 +63,7 @@ export interface ScanSpec {
   front: { openings: Opening[] };
   engine?: { z: number; layout?: 'front-v8' | 'mid-v8' | 'ev'; arch?: EngineArch; texUrl?: string };
   trunk?: boolean;
-  cabin?: { yOffset?: number; zOffset?: number; cowlZ?: number; cowlY?: number };
+  cabin?: { xOffset?: number; yOffset?: number; zOffset?: number; cowlZ?: number; cowlY?: number };
   exhaust?: { z: number; y: number; xs: number[] };
   aero?: {
     splitterZ?: number; splitterW?: number; splitterY?: number; splitterStruts?: boolean; canards?: boolean;
@@ -622,6 +624,7 @@ function buildLeanCabinAndDriver(accentHex = 0xb9531a, cabin?: ScanSpec['cabin']
   const vs = new THREE.Mesh(new THREE.SphereGeometry(0.156, 16, 10, Math.PI / 2 - 0.95, 1.9, 1.2, 0.5), visor);
   vs.position.set(X, 1.14, -0.46); vs.scale.set(0.93, 1.0, 1.11); dg.add(vs);
   addD(new THREE.BoxGeometry(0.035, 0.018, 0.24), acc, X, 1.28, -0.46);
+  if (cabin?.xOffset) g.position.x += cabin.xOffset;
   if (cabin?.yOffset) g.position.y += cabin.yOffset;
   if (cabin?.zOffset) g.position.z += cabin.zOffset;
   return g;
@@ -1718,6 +1721,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   const texSize = lean ? 1024 : 2048;
   const coachwork = T.zones === 'coachwork/' && !carZonesOff();
   const solid = !!T.solidMaterials;
+  const liveryAtlas = !!T.liveryAtlas;
   const panelDir = T.panelDir && (solid || !carZonesOff()) ? T.dir + T.panelDir : null;
   const panelSpecs = (lean || (T.panelDir && !panelDir) || (T.zones === 'coachwork/' && !coachwork) ? {} : (T.panels ?? {})) as Record<string, TexturedPanel>;
   const pnames = Object.keys(panelSpecs);
@@ -1739,10 +1743,12 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   const trimSplit = paintSplit && zoneDir ? shellPaintSplit(new THREE.Color(0x0b0b0c), Number(spec.paint)) : paintSplit;
   const residue = zoneDir && spec.id === 'sovereign' ? 'yellow' : racePaint && spec.id === 'veloce' ? 'red' : undefined;
   const livePigment = paintSplit?.color ?? new THREE.Color(0xffffff);
-  const trimMat = (solid ? new THREE.MeshStandardMaterial({color:0x17191c,metalness:0.31,roughness:0.44}) : getRegionTslContext()
+  const trimMat = (solid ? new THREE.MeshStandardMaterial({color:0x17191c,metalness:0.31,roughness:0.44})
+    : liveryAtlas ? new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, clearcoat: 0.26, clearcoatRoughness: 0.18, envMapIntensity: 1.0, side })
+    : getRegionTslContext()
     ? createShellTrimTslMaterial(trimParams, delightKeys, SHELL_DELIGHT, racePaint ? undefined : trimSplit ?? undefined, residue, livePigment)
     : new THREE.MeshStandardMaterial(trimParams)) as unknown as THREE.MeshStandardMaterial;
-  if (!solid && !getRegionTslContext()) {
+  if (!solid && !liveryAtlas && !getRegionTslContext()) {
     trimMat.onBeforeCompile = (sh) => {
       sh.uniforms.uDelightKey = { value: delightKeys };
       let correction = '';
@@ -1855,7 +1861,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     noCabin: OLD_PANEL_CABIN && pnames.some((n) => n.startsWith('door')),       // the panel cars (garage) get the fitted cabin too; ?oldcabin=1 = the old buildCabin
   }));
   trimMat.map = map; trimMat.normalMap = nrm; trimMat.roughnessMap = mr; trimMat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
-  if (map && paintSplit && paintNode && !(map as THREE.DataTexture).isDataTexture && files.length
+  if (map && !liveryAtlas && paintSplit && paintNode && !(map as THREE.DataTexture).isDataTexture && files.length
     && Object.keys(files[0][1]).some((k) => /(^|_)paint$/.test(k.split('#')[0]))) {
     if (racePaint) paintSplit.on.value = 0; // the paint cut excludes red lamps and badges
     else if (zoneDir) trimSplit!.on.value = 1;                                          // zones: the paint stays pure shader
@@ -2092,6 +2098,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     const w = wheel(front, left, W.style, lean);
     w.root.position.set(x, baseY, z);
     w.root.scale.setScalar(W.scale);
+    if (spec.openWheel) w.root.scale.x *= front ? 1.08 : 1.22;
     g.add(w.root);
     WH.push({ root: w.root, baseY, spin: w.spin, steer: w.steer, discMat: w.discMat, front, left });
   }
@@ -2139,7 +2146,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   if (!drv) {
     drv = new THREE.Group();
     drv.name = 'driver';
-    drv.position.set(0, -0.06 + (spec.cabin?.yOffset ?? 0), spec.cabin?.zOffset ?? 0);
+    drv.position.set(spec.cabin?.xOffset ?? 0, -0.06 + (spec.cabin?.yOffset ?? 0), spec.cabin?.zOffset ?? 0);
     g.add(drv);
   }
   if (!location.search.includes('nobatch')) {
@@ -2174,8 +2181,9 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.lining && !m.userData.sharedShell && m.parent?.parent instanceof THREE.LOD) bodyMeshes.push(m); });
   const kitSpec = (spec as unknown as { kit?: { cockpit?: false | Record<string, number> } }).kit;
   const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit, carId: spec.id });
+  if (spec.openWheel || spec.id === 'vesper_51') kit.suspension.group.visible = false;
   g.userData.kit = kit;
-  if (!NO_INTERIOR) g.add(interior.lod);
+  if (!NO_INTERIOR && !spec.openWheel) g.add(interior.lod);
   if (interior.driver && !NO_INTERIOR) drv.add(interior.driver);                                  // the AI / traffic stand-in; the player's avatar hides it
   const kitCol = interior.steeringWheel && !NO_INTERIOR ? kit.cockpit?.steeringWheel.parent : null;
   if (kitCol) { kitCol.position.copy(interior.wheelPos); kitCol.rotation.x = interior.wheelTilt; }   // the avatar grips the wheel the cabin shows
@@ -2268,6 +2276,8 @@ const CIRCUIT_OPP_CANDIDATES = [
   'veloce', 'voltstrike', 'kestrel', 'kuronuma', 'sidewinder',
   'corsair', 'apex_tcr', 'zephyr_emotion', 'ironhide',
   'stratos_wrc', 'terracorsa', 'legacy_gtr', 'continental',
+  'vesper_51', 'vortex_f27', 'vortex_gt42', 'apex_sw08',
+  'kinetix_r33', 'transam_19', 'kronos_88', 'vortex_wrc05',
 ];
 
 /** Built high-performance scan cars automatically used as AI race opponents on street circuits */
@@ -2284,9 +2294,10 @@ export function hasScanCar(id: string): boolean {
 }
 
 export function loadScanCarById(id: string): Promise<CarRig> {
+  if (id in SCAN_SPECS) return loadScanCar(SCAN_SPECS[id]);
   const design = raceDesign(id);
   if (design) return Promise.resolve(buildSeriesCar(id,buildDriver(design.color)));
-  return loadScanCar(SCAN_SPECS[id] ?? SCAN_SPECS.kestrel);
+  return loadScanCar(SCAN_SPECS.kestrel);
 }
 
 export function loadSovereignScan(): Promise<CarRig> {
@@ -2607,7 +2618,7 @@ export async function loadScanOpponentCar(
   paintHex: number | string,
   quality: 'hero' | 'traffic' = 'hero',
 ): Promise<THREE.Group> {
-  if (raceDesign(id)) {
+  if (!(id in SCAN_SPECS) && raceDesign(id)) {
     const rig=buildSeriesCar(id,new THREE.Group(),true);
     rig.paint?.set({color:new THREE.Color(paintHex).getHex()});
     rig.group.userData.update=rig.update;
