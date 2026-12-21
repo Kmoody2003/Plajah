@@ -474,7 +474,8 @@ export interface InteriorInput {
   id: string;
   probe: ShellProbe;
   wheels: { frontZ: number; rearZ: number; frontX: number; rearX: number; centreY: number; tyreR?: number; scale?: number; style?: string };
-  cabin?: { yOffset?: number; zOffset?: number; cowlZ?: number; cowlY?: number };
+  fitHelmet?: boolean;
+  cabin?: { xOffset?: number; yOffset?: number; zOffset?: number; cowlZ?: number; cowlY?: number };
   belt?: number;
   accent: number;
   /** skip the cabin (the car brings its own: panel cars' buildCabin) */
@@ -509,7 +510,16 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
   soft.append(lin); fill.append(lin);                                      // the mid level keeps the liners too
 
   const yOff = I.cabin?.yOffset ?? 0, zOff = I.cabin?.zOffset ?? 0;
-  const D = new THREE.Vector3(0, -0.06 + yOff, zOff);                    // the driver group's origin (scancar buildDriver frame)
+  const D = new THREE.Vector3(I.cabin?.xOffset ?? 0, -0.06 + yOff, zOff);
+  if(I.fitHelmet){
+    // Keep the entire helmet under the measured roof, including on fastbacks.
+    // Lower the seat, steering column and avatar mount together.
+    for(const dz of [-.10,0,.10])for(const dx of [-.085,0,.085]){
+      const roof=topAt(P,D.z-.47+dz,D.x+.4+dx);
+      if(Number.isFinite(roof)&&roof>.89)
+        D.y=Math.min(D.y,Math.max(-.37,roof-1.328+1.8*(dx*dx+dz*dz)));
+    }
+  }
   const dp = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(D.x + x, D.y + y, D.z + z);
   const height = P.yMax;
   const cowlZ = I.cabin?.cowlZ ?? 0.9, cowlY = I.cabin?.cowlY ?? 0;
@@ -690,7 +700,7 @@ export function buildInteriorParts(I: InteriorInput): InteriorParts {
       soft.add(new THREE.BoxGeometry(0.4, 0.045, 0.006), M(c.x, sy + 0.04, z + 0.02, -1.2), T.harness);
     }
   };
-  seat(1, true); seat(-1, false);
+  seat(1, true); if(I.id!=='vesper_51')seat(-1, false);
   if (rearSeats) {
     const bz = pelvis.z - 0.85, by = Math.max(pelvis.y - 0.02, floorY + 0.25), bw = Math.min(innerHW(bz, by + 0.1) - 0.06, 0.66);
     if (bw > 0.3) {

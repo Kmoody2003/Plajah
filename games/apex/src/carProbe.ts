@@ -18,16 +18,24 @@ export class CarProbe {
   private pmrem: THREE.PMREMGenerator;
   private env: THREE.WebGLRenderTarget | null = null;
   private face = 0;
+  private readonly captureOrigin = new THREE.Vector3();
+  private readonly previousSample = new THREE.Vector3();
+  private published = false;
   private applied = new WeakSet<THREE.Material>();
   /** false: apply() hands out nothing (WebGPU runs the probe only while a replay plays) */
-  active = true;
+  private enabled = true;
+  get active() { return this.enabled; }
+  set active(value: boolean) {
+    if (!value) { this.face = 0; this.published = false; }
+    this.enabled = value;
+  }
   /** the environment texture the car should use, or null until the first full capture */
-  get texture(): THREE.Texture | null { return this.active && this.env ? this.env.texture : null; }
+  get texture(): THREE.Texture | null { return this.active && this.published && this.env ? this.env.texture : null; }
 
   constructor(renderer: AnyRenderer, size = 128, gpuKit?: CarProbeGpuKit, far = 380) {
     // Use HalfFloatType on WebGL2 when half-float render targets are supported so dry-sun & skyline highlights keep HDR gleam,
     // falling back cleanly to UnsignedByteType otherwise. WebGPU always has half-float targets.
-    const canHalfFloat = !!gpuKit || Boolean(renderer.capabilities?.isWebGL2 && renderer.extensions?.has?.('EXT_color_buffer_half_float'));
+    const canHalfFloat = !!gpuKit || Boolean(renderer.capabilities?.isWebGL2 && (renderer.extensions?.has?.('EXT_color_buffer_float') || renderer.extensions?.has?.('EXT_color_buffer_half_float')));
     const opts: THREE.RenderTargetOptions = { type: canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType, generateMipmaps: false };
     this.rt = gpuKit ? new gpuKit.CubeRenderTarget(size, opts) : new THREE.WebGLCubeRenderTarget(size, opts);
     this.cube = new THREE.CubeCamera(0.5, far, this.rt);
@@ -73,8 +81,13 @@ export class CarProbe {
 
   /** capture `faces` faces around `pos` (1 = a sixth of the cube); `hide` is drawn out of the capture (the car itself, grass, spray). Returns true when a new environment is ready. */
   step(renderer: AnyRenderer, scene: THREE.Scene, pos: THREE.Vector3, hide: THREE.Object3D[], faces = 1): boolean {
-    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return false;
-    this.cube.position.copy(pos);
+    if (!this.active || !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return false;
+    // All six directions share an optical centre, even if warm() repositions
+    // the camera mid-cycle. Drop partial captures after a cut or teleport.
+    if (this.face && pos.distanceToSquared(this.previousSample) > 48 * 48) this.face = 0;
+    this.previousSample.copy(pos);
+    if (!this.face) this.captureOrigin.copy(pos);
+    this.cube.position.copy(this.captureOrigin);
     this.cube.updateMatrixWorld(true);
     const cams = this.cube.children as THREE.PerspectiveCamera[];
     if (cams.length < 6) { this.cube.update(renderer, scene); return false; }
@@ -85,21 +98,27 @@ export class CarProbe {
     const xr = (renderer as unknown as { xr?: { enabled: boolean } }).xr;
     const prevXr = xr?.enabled ?? false; if (xr) xr.enabled = false;
     const prevShadowAuto = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
-    let done = false;
-    for (let f = 0; f < Math.max(1, Math.min(6, faces)); f++) {
-      renderer.setRenderTarget(this.rt, this.face);
-      renderer.render(scene, cams[this.face]);
-      this.face = (this.face + 1) % 6;
-      if (this.face === 0) { done = true; break; }
+    try {
+      for (let f = 0; f < Math.max(1, Math.min(6, faces)); f++) {
+        renderer.setRenderTarget(this.rt, this.face);
+        renderer.render(scene, cams[this.face]);
+        this.face = (this.face + 1) % 6;
+        if (!this.face) break;
+      }
+      if (this.face) return false;
+      renderer.setRenderTarget(prevTarget, prevFace, prevMip);
+      this.env = this.pmrem.fromCubemap(this.rt.texture, this.env ?? undefined);
+      this.published = true;
+      return true;
+    } catch (error) {
+      this.face = 0;
+      throw error;
+    } finally {
+      renderer.shadowMap.autoUpdate = prevShadowAuto;
+      if (xr) xr.enabled = prevXr;
+      hide.forEach((o, i) => { o.visible = was[i]; });
+      renderer.setRenderTarget(prevTarget, prevFace, prevMip);
     }
-    renderer.setRenderTarget(prevTarget, prevFace, prevMip);
-    renderer.shadowMap.autoUpdate = prevShadowAuto;
-    if (xr) xr.enabled = prevXr;
-    hide.forEach((o, i) => { o.visible = was[i]; });
-    if (!done) return false;
-    this.env = this.pmrem.fromCubemap(this.rt.texture, this.env ?? undefined);       // blur levels for every roughness, written into the same target each time
-    renderer.setRenderTarget(prevTarget, prevFace, prevMip);
-    return true;
   }
 
   /** point every lit material in `root` at the probe (materials that already have their own envMap are left alone) */

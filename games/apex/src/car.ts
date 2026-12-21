@@ -10,7 +10,7 @@ export interface CarRig {
   group: THREE.Group;
   /** rigs also take (..., wheelComp: each wheel's travel, m, + up into the arch, FL FR RL RR; wheelSpeed: each tyre's tread speed, m/s, 0 = locked;
    *  brakeHeat: rotor heat 0..1) as optional trailing arguments */
-  update: (speed: number, steer: number, dt: number, lights?: boolean, brake?: number, wetNight?: number) => void;
+  update: (speed: number, steer: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly [number,number,number,number]) => void;
   /** scan cars: live paint (colour, optional pearl shift colour + amount, metallic flake 0..1, finish 0 gloss / 1 satin / 2 matte / 3 chrome) */
   paint?: { set: (o: { color?: number; pearl?: number; pearlAmount?: number; flake?: number; finish?: number }) => void };
   /** scan cars: panels that open (doors, hood, trunk); toggle or set a target 0..1 */

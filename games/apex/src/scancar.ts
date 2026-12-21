@@ -1,3 +1,8 @@
+import {fitSovereignPanels} from './sovereignPanels';
+import {fitChampionship,formRaceJoints,hasRaceJoints} from './championshipFit';
+import {metallicEnamel,enamelProbe} from '../../../playkit/materials/automotive';
+import {projectSovereignLights,sovereignOptics,fitSovereignOutlets,fitHeroPlate} from './sovereignOptics';
+import {cutSideGlass} from './sideGlass';
 import { fitSovereignMirrors } from './sovereignMirrors';
 import { refineGtr } from './gtrRefinement';
 import { gtrDoorCard } from './gtrDoorCard';
@@ -1704,7 +1709,7 @@ function loadPixels(url: string): Promise<{ d: Uint8ClampedArray; w: number; h: 
       } catch { res(null); }
     };
     img.onerror = () => res(null);
-    img.src = url;
+    img.src = THREE.DefaultLoadingManager.resolveURL(url);
   });
 }
 // 12-13: every race rival, free-roam car and cop drives a textured shell, so the same car can be on the road a dozen times. Its maps, model
@@ -1714,10 +1719,10 @@ const _glbShared = new Map<string, Promise<{ scene: THREE.Object3D }>>();
 const _pxShared = new Map<string, ReturnType<typeof loadPixels>>();
 const _nrmShared = new Map<string, Record<string, Float32Array>>();
 const _palShared = new Map<string, THREE.Vector3[]>();
-async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = false): Promise<CarRig> {
+async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = false, film = false): Promise<CarRig> {
   const T = spec.textured!;
   const W = spec.wheels;
-  const lean = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high' && !/showroom|garage|car\.html/i.test(location.pathname);
+  const lean = !film && typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high' && !/showroom|garage|car\.html/i.test(location.pathname);
   const texSize = lean ? 1024 : 2048;
   const coachwork = T.zones === 'coachwork/' && !carZonesOff();
   const solid = !!T.solidMaterials;
@@ -1734,14 +1739,14 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   const delightKeys = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const trimParams = { color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0, side };
   // 12-17: per-texel paint / trim edge on WebGPU (carPaintTsl.ts shellPaintMask): the triangle split saw-toothed window surrounds and livery lines
-  const paintSplit = getRegionTslContext() && !location.search.includes('paintsplit=0') ? shellPaintSplit(new THREE.Color(0xffffff), Number(spec.paint)) : null;
+  const paintSplit = !liveryAtlas && getRegionTslContext() && !location.search.includes('paintsplit=0') ? shellPaintSplit(new THREE.Color(0xffffff), Number(spec.paint)) : null;
   // 12-18 material zones (car_zones.py): the paint, glass, lamps and chrome are their own cut geometry, so the paint is pure shader (no map,
   // crisp at any distance). Paint texels left on the trim are the generator's copper speckle in the black aero (the paint itself is cut out
   // to its own zone): there they turn trim-black (its own switch), a thin dark line where they border the paint
   const racePaint = T.racePaint && !carZonesOff() ? T.dir + T.racePaint : null;
   const zoneDir = solid ? panelDir : T.zones && !carZonesOff() ? T.dir + T.zones : null;
   const trimSplit = paintSplit && zoneDir ? shellPaintSplit(new THREE.Color(0x0b0b0c), Number(spec.paint)) : paintSplit;
-  const residue = zoneDir && spec.id === 'sovereign' ? 'yellow' : racePaint && spec.id === 'veloce' ? 'red' : undefined;
+  const residue = zoneDir && spec.id === 'sovereign' ? 'yellow' : racePaint && spec.id === 'veloce' ? 'red' : racePaint && spec.id === 'voltstrike' ? 'violet' : undefined;
   const livePigment = paintSplit?.color ?? new THREE.Color(0xffffff);
   const trimMat = (solid ? new THREE.MeshStandardMaterial({color:0x17191c,metalness:0.31,roughness:0.44})
     : liveryAtlas ? new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, clearcoat: 0.26, clearcoatRoughness: 0.18, envMapIntensity: 1.0, side })
@@ -1757,14 +1762,18 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         sh.vertexShader = 'varying float vShellZ;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvShellZ=position.z;');
         sh.fragmentShader = 'uniform vec3 uLivePigment; varying float vShellZ;\n' + sh.fragmentShader;
         // Use the original linear texel, before de-lighting. Exclude the red lamp band.
-        correction = residue === 'red'
+        // Voltstrike's rear carbon wing and diffuser retain violet paint from the scan.
+        correction = residue === 'violet'
+          ? 'smoothstep(0.003,0.035,rawShell.b-1.3*max(rawShell.r,rawShell.g))*(1.0-smoothstep(-1.55,-1.3,vShellZ))'
+          : residue === 'red'
           ? 'smoothstep(0.012,0.065,rawShell.r-1.55*max(rawShell.g,rawShell.b))*smoothstep(-1.85,-1.73,vShellZ)'
           : 'smoothstep(0.04,0.17,min(rawShell.r,rawShell.g)-1.6*rawShell.b)*smoothstep(-0.22,-0.12,vShellZ)';
       }
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>\n${SHELL_DELIGHT_GLSL}`)
         .replace('#include <map_fragment>', '#include <map_fragment>\nvec3 rawShell=diffuseColor.rgb; diffuseColor.rgb = apexDelight(rawShell);' +
-          (correction ? 'diffuseColor.rgb=mix(diffuseColor.rgb,uLivePigment,'+correction+');' : ''));
+          (residue === 'violet' ? 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.2126,.7152,.0722))),'+correction+');'
+          : correction ? 'diffuseColor.rgb=mix(diffuseColor.rgb,uLivePigment,'+correction+');' : ''));
     };
     trimMat.customProgramCacheKey = () => 'apex-shell-delight-v2-' + (residue ?? 'none');
   }
@@ -1778,11 +1787,21 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   const paintMat = paintNode ? paintNode.mat as unknown as THREE.MeshPhysicalMaterial : new THREE.MeshPhysicalMaterial(paintParams);
   paintMat.color = livePigment;                             // one Color: the trim's paint texels follow every recolour
   paintMat.name = `${spec.id}-paint`;
-  // under a local reflection probe (the live high-tier probe, replays) the gloss paint gets an automotive coat: full clearcoat, near-mirror
-  // (carProbe.ts applies it with the probe and puts the light coat back on release). Satin, matte and chrome finishes keep their own values.
-  const GLOSS_PROBE_LOOK = { clearcoat: 0.94, clearcoatRoughness: 0.155 };
+  const GLOSS_PROBE_LOOK = enamelProbe;
+  Object.assign(paintMat,metallicEnamel);
+  paintMat.userData.allowCarProbe = true;
   paintMat.userData.probeLook = GLOSS_PROBE_LOOK;
-  const setPaintColor = (hex: number): void => { paintMat.color.setHex(hex); };
+  const gloss = [metallicEnamel.roughness,metallicEnamel.clearcoat,metallicEnamel.clearcoatRoughness];
+  let baseMetalness=paintMat.metalness, chromeFinish=false;
+  let liveryMap: THREE.Texture | null = null;
+  const setPaintColor = (hex: number): void => {
+    const stockLivery = liveryAtlas && hex === Number(spec.paint);
+    paintMat.color.setHex(stockLivery ? 0xffffff : hex);
+    if (liveryAtlas) {
+      const nextMap = stockLivery ? liveryMap : null;
+      if (paintMat.map !== nextMap) { paintMat.map = nextMap; paintMat.needsUpdate = true; }
+    }
+  };
   setPaintColor(Number(spec.paint));
   // glTF UVs put v = 0 at the top of the image. KTX2 textures cannot be flipped on upload, so every map keeps
   // flipY off and the flip happens in the texture transform instead: identical for KTX2 and JPG, WebGL and WebGPU.
@@ -1809,7 +1828,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     && (CIRCUIT_OPP_CANDIDATES.includes(spec.id) || spec.id === 'sovereign' || Boolean(T.racePaint || T.zones)));
   const levels = skipTop ? T.lods.filter((_, i) => i > 0 || T.lods.length === 1) : T.lods;
   // per LOD file: geometry by primitive name, in the car frame
-  const align = T.align;
+  const align = panelDir && T.panelDir === 'refit/' ? undefined : T.align;
   const alignMat = align && (align.yawDeg || align.shiftX || align.shiftZ)
     ? new THREE.Matrix4().makeTranslation(align.shiftX ?? 0, 0, align.shiftZ ?? 0)
         .multiply(new THREE.Matrix4().makeRotationY((align.yawDeg ?? 0) * Math.PI / 180))
@@ -1829,12 +1848,22 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     });
     // zone files ship their normals faired offline (car_zones.py: same radius in metres on every LOD, trim kept crisp)
     if (coachwork && spec.id === 'legacy_gtr') refineGtr(parts,file);
-    if (zoneDir && spec.id === 'sovereign') fitSovereignMirrors(parts,file);
-    if (zoneDir) return parts;
+    if (zoneDir && spec.id === 'sovereign') { fitSovereignPanels(parts,file); fitSovereignMirrors(parts,file); projectSovereignLights(parts); fitSovereignOutlets(parts,file); fitHeroPlate(parts,file); }
+    if (zoneDir && !liveryAtlas) return parts;
     // seam-welded, faired normals (fairShellNormals): worked out once per file, each car gets its own copy (dents tilt one car's normals)
     let faired = _nrmShared.get(url);
     if (!faired) {
-      fairShellNormals(Object.values(parts));
+      // Keep hard trim edges from pulling the clearcoat normals across paint seams.
+      if (liveryAtlas) {
+        fairShellNormals([parts.paint,parts.trim],file==='lod0'?4:2);
+        if(parts.glass)fairShellNormals([parts.glass],5);
+      } else if (racePaint) {
+        const panels = Object.entries(parts);
+        for (const paint of [true,false]) {
+          const surfaces = panels.filter(([key]) => /(^|_)paint$/.test(key.split('#')[0]) === paint).map(([,g])=>g);
+          if (surfaces.length) fairShellNormals(surfaces,paint && file==='lod0' ? 4 : 2);
+        }
+      } else fairShellNormals(Object.values(parts));
       faired = {};
       for (const [k, geo] of Object.entries(parts)) faired[k] = (geo.getAttribute('normal') as THREE.BufferAttribute).array as Float32Array;
       _nrmShared.set(url, faired);
@@ -1845,16 +1874,18 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         if (f && f.length === (geo.getAttribute('position') as THREE.BufferAttribute).count * 3) geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(f), 3));
       }
     }
+    if(liveryAtlas)fitChampionship(spec,parts,file);
+    if(liveryAtlas||racePaint)formRaceJoints(spec,parts,file);
     return parts;
   };
   const [files, map, nrm, mr] = await Promise.all([
     Promise.all(levels.map(async ([dist, file]) => [dist, await loadParts(file)] as [number, Record<string, THREE.BufferGeometry>])),
-    solid ? null : load('base', true), solid ? null : load('nrm', false), solid ? null : load('mr', false),
+    solid ? null : load('base', true), solid ? null : load('nrm', false), solid || liveryAtlas ? null : load('mr', false),
   ]);
   // wheel-arch liners + the fitted cabin (carInterior.ts), measured on lod1 before any panel is moved onto its hinge; built once per model
   const movingCards = (coachwork || !!panelDir) && pnames.includes('doorL') && !NO_INTERIOR && !OLD_PANEL_CABIN;
   const interior = createCarInterior(movingCards ? spec.id + ':hinged' : spec.id, lean, () => ({
-    movingCards,
+    movingCards, fitHelmet: !spec.openWheel && (liveryAtlas || hasRaceJoints(spec)),
     id: spec.id, wheels: W, cabin: spec.cabin, accent: Number(spec.accent ?? spec.paint), lean,
     probe: measureShell(Object.values((files[levels.findIndex((l) => l[1] === 'lod1')] ?? files[0])[1]), [W.frontZ, W.rearZ]),
     belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY,
@@ -1895,6 +1926,8 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     headMat.emissive.setHex(0xffe7bb);
     headMat.emissiveIntensity = 0.04;
   }
+  const heroLights = zoneDir && spec.id === 'sovereign';
+  if (heroLights) { sovereignOptics(headMat,false); sovereignOptics(tailMat,true); }
   headMat.name = `${spec.id}-headlamp`;
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdfe2e6, roughness: 0.12, metalness: 1, envMapIntensity: 1.25, side });
   if (coachwork) { chromeMat.roughness = 0.21; chromeMat.color.setHex(0xb4bac0); }
@@ -1952,11 +1985,24 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   };
   // The segmented paint is a solid pigment. The scan's lighting and trim normals
   // contain baked highlights and compression islands that move with the car.
-  paintMat.map = null; paintMat.normalMap = null;
+  liveryMap = liveryAtlas ? map : null;
+  paintMat.map = liveryMap; paintMat.normalMap = null;
+  if(liveryAtlas){
+    paintMat.color.setHex(0xffffff);
+    trimMat.metalnessMap=null;
+    trimMat.roughnessMap=null;
+    trimMat.roughness=.36;
+    trimMat.metalness=.29;
+    glassMat.opacity=.86;
+    glassMat.roughness=.096;
+    glassMat.clearcoat=.34;
+    glassMat.envMapIntensity=.78;
+  }
   // Keep stamped panel detail below the clear layer. The scan also contains baked lighting noise.
   paintMat.normalScale.setScalar(0.14);
-  trimMat.normalScale.setScalar(0.65);
-  paintMat.clearcoat = (racePaint || zoneDir) ? 0.78 : 0.55; paintMat.clearcoatRoughness = 0.14; paintMat.roughness = 0.30; paintMat.specularIntensity = 0.85;
+  trimMat.normalScale.setScalar(liveryAtlas?.11:.65);
+  [paintMat.roughness,paintMat.clearcoat,paintMat.clearcoatRoughness]=gloss;
+
   trimMat.needsUpdate = paintMat.needsUpdate = true;
   // which part a primitive belongs to: 'paint' / 'trim' are the body, '<panel>_paint' a panel (folded into the body when it has no hinge)
   const partOf = (key: string): { part: string; paint: boolean; kind: string } => {
@@ -1965,10 +2011,12 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     const part = i > 0 ? k.slice(0, i) : 'body', kind = i > 0 ? k.slice(i + 1) : k;
     return { part: pnames.includes(part) ? part : 'body', paint: kind === 'paint', kind: kind === 'paint' || (kind === 'seal' && panelDir) || zoneMats[kind] && zoneDir ? kind : 'trim' };
   };
-  if (coachwork || panelDir) {
+  if (coachwork || panelDir || heroLights) {
     zoneMats.seal = new THREE.MeshStandardMaterial({name: 'panel-welting', color: 0x101316, roughness: 0.76, side: THREE.DoubleSide});
   }
-  const kinds = zoneDir || panelDir ? ['paint', 'trim', 'glass', 'tail', 'head', 'chrome', 'seal'] : ['paint', 'trim'];
+  if (heroLights) zoneMats.gunmetal = new THREE.MeshStandardMaterial({name:'grille-graphite',color:0x343a40,metalness:.78,roughness:.30,side:THREE.DoubleSide});
+  if(liveryAtlas)zoneMats.gunmetal=new THREE.MeshStandardMaterial({name:'race-carbon',vertexColors:true,metalness:.26,roughness:.39});
+  const kinds = zoneDir || panelDir ? ['paint', 'trim', 'glass', 'tail', 'head', 'chrome', 'seal', 'gunmetal'] : ['paint', 'trim'];
   /** one LOD level of `part` from one file's primitives; `refCls` carries the part's glass / lamp sort from the best level (null: sort this one) */
   const buildLevel = (part: string, hinge: THREE.Vector3, parts: Record<string, THREE.BufferGeometry>, refCls: TriClassIndex | null): { lvl: THREE.Group; ref: TriClassIndex | null } => {
     const lvl = new THREE.Group();
@@ -1992,8 +2040,9 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         if (!refCls) { cls = own; if (own) ref = buildTriClassIndex(geo, own); }
         else cls = transferTriClass(geo, refCls, 0.12, own);
       }
-      if (paint && !coachwork && !panelDir) {
-        const detail = bodyDetail(spec, [geo], origin, part, !pnames.length, true);
+      if ((panelDir||liveryAtlas) && (kind==='paint'||kind==='trim')) cls=cutSideGlass(geo,spec.id,cls);
+      if (paint && !coachwork && !panelDir && !liveryAtlas && !(racePaint&&hasRaceJoints(spec))) {
+        const detail = bodyDetail(spec, [geo], origin, part, !pnames.length, true, !!parts['hood_paint#hem']);
         if (detail) { detail.position.copy(hinge).negate(); lvl.add(detail); }
       }
       if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
@@ -2013,7 +2062,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
       const m = new THREE.Mesh(base, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
       lvl.add(m);
       if (pnames.length && (!(coachwork || panelDir) || part !== 'body')) {                    // shares the geometry, so dents carry over
-        const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true; ln.userData.cabinLiner = true;
+        const ln = new THREE.Mesh(base, liningMat); ln.receiveShadow = true; ln.userData.lining = true; ln.userData.cabinLiner = true;
         lvl.add(ln);
       }
     }
@@ -2062,7 +2111,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
       baseLevels.clear();
     });
   }
-  if (!solid && texSize < 2048) {
+  if (map && nrm && (mr || liveryAtlas) && texSize < 2048) {
     type Key = 'map' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'emissiveMap';
     const upgrade = (name: string, color: boolean, base: THREE.Texture, keys: Key[]) => {
       const bindings: [THREE.MeshStandardMaterial, Key][] = [];
@@ -2072,6 +2121,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
       if (!bindings.length) return;
       let current = base;
       const bind = (next: THREE.Texture) => {
+        if (name === 'base' && liveryMap === current) liveryMap = next;
         for (const [mat, key] of bindings) {
           if (mat[key] === current) { mat[key] = next; mat.needsUpdate = true; }
         }
@@ -2081,7 +2131,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     };
 
     upgrade('base', true, map, ['map', 'emissiveMap']);
-    upgrade('mr', false, mr, ['roughnessMap', 'metalnessMap']);
+    if(mr)upgrade('mr', false, mr, ['roughnessMap', 'metalnessMap']);
     upgrade('nrm', false, nrm, ['normalMap']);
   }
   const g = new THREE.Group();
@@ -2146,7 +2196,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   if (!drv) {
     drv = new THREE.Group();
     drv.name = 'driver';
-    drv.position.set(spec.cabin?.xOffset ?? 0, -0.06 + (spec.cabin?.yOffset ?? 0), spec.cabin?.zOffset ?? 0);
+    drv.position.copy(interior.wheelPos).sub(new THREE.Vector3(.4,.9,.38));
     g.add(drv);
   }
   if (!location.search.includes('nobatch')) {
@@ -2169,6 +2219,13 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         const height = shape.beltY - shape.y[0];
         card.scale.set(Math.abs(hinge.x)/0.785,height/0.66,(shape.z[1]-shape.z[0])/1.43);
         card.position.y = shape.y[0] - 0.315*card.scale.y;
+        // The coupe's waist curves inside the hinge line at both ends.
+        if (spec.id === 'sidewinder' || spec.id === 'terracorsa') {
+          // The rally car's hinge is on the flared arch, well outside its door skin.
+          card.position.x = -Math.sign(hinge.x) * (spec.id === 'terracorsa' ? .186 : .095);
+          card.scale.z *= 0.86;
+          card.position.z = (shape.z[0]+shape.z[1])/2 - hinge.z - (0.094-hinge.z)*card.scale.z;
+        }
       }
       pivot.add(card);
     }
@@ -2204,14 +2261,17 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     paint: {
       set: (o) => {
         if (o.color !== undefined) setPaintColor(o.color);
-        if (o.flake !== undefined) paintMat.metalness = 0.12 + Math.max(0, Math.min(1, o.flake)) * 0.8;
+        if (o.flake !== undefined) baseMetalness = 0.12 + Math.max(0, Math.min(1, o.flake)) * 0.8;
         if (o.finish !== undefined) {
           // 0 gloss, 1 satin, 2 matte, 3 chrome
-          const f = [[0.3, 0.55, 0.085], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
+          const finish=Math.max(0,Math.min(3,Math.round(o.finish)));
+          const f = [gloss, [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][finish];
           paintMat.roughness = f[0]; paintMat.clearcoat = f[1]; paintMat.clearcoatRoughness = f[2];
-          paintMat.userData.probeLook = Math.round(o.finish) === 0 ? GLOSS_PROBE_LOOK : null;
-          if (o.finish === 3) paintMat.metalness = 1;
+          paintMat.userData.probeLook = finish === 0 ? GLOSS_PROBE_LOOK : null;
+          chromeFinish=finish===3;
+          paintMat.needsUpdate=true;
         }
+        paintMat.metalness=chromeFinish ? 1 : baseMetalness;
         if (o.pearl !== undefined && (o.pearlAmount ?? 0) > 0) {                // a pearl shift reads as a sheen of the second colour
           paintMat.sheen = Math.min(1, o.pearlAmount ?? 0); paintMat.sheenColor.setHex(o.pearl); paintMat.sheenRoughness = 0.4;
         } else if (o.pearlAmount === 0) paintMat.sheen = 0;
@@ -2230,7 +2290,8 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
       const tailWant = 0.12 + beamDrive * 1.1 + Math.min(1, brake * 1.6) * 5.2;
       tailGlow += (tailWant - tailGlow) * Math.min(1, dt * 22);
       tailMat.emissiveIntensity = tailGlow;
-      if (solid || (coachwork && spec.id === 'legacy_gtr')) headMat.emissiveIntensity = lights ? 0.68 : 0.04;
+      if (heroLights) headMat.emissiveIntensity = lights ? 2.1 : 0.48;
+      else if (solid || (coachwork && spec.id === 'legacy_gtr')) headMat.emissiveIntensity = lights ? 0.68 : 0.04;
       driveLightPools(lightPools, !!lights, wetNight, brake, true);
       setLampState(lampGlow, dt, !!lights, brake, speed);
       for (let wi = 0; wi < WH.length; wi++) {
@@ -2300,7 +2361,8 @@ export function loadScanCarById(id: string): Promise<CarRig> {
   return loadScanCar(SCAN_SPECS.kestrel);
 }
 
-export function loadSovereignScan(): Promise<CarRig> {
+export function loadSovereignScan(film = false): Promise<CarRig> {
+  if(film) return loadTexturedScanCar(SCAN_SPECS.kestrel,true,false,true);
   return loadScanCar(SCAN_SPECS.kestrel);
 }
 

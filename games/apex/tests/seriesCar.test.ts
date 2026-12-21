@@ -25,3 +25,12 @@ test('tunnel wall has no directional light input and has two bright portals',()=
   assert.ok(tl, 'tunnel lining should carry baked lamp/portal attribute tl');
   assert.ok(tl.getY(0)>tl.getY(30) && tl.getY(60)>tl.getY(30));
 });
+
+test('closed race bodies have an actual aperture behind the grille',async()=>{
+  const {closedBody}=await import('../src/seriesCar');
+  const g=closedBody(1.4,false,[[.2,.4],[.4,.5]]);
+  const body=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));
+  const hits=(x:number)=>new T.Raycaster(new T.Vector3(x,.31,3),new T.Vector3(0,0,-1),0,1).intersectObject(body);
+  assert.equal(hits(0).length,0);
+  assert.ok(hits(.7).length);
+});

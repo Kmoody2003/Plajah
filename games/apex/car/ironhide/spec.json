@@ -367,7 +367,7 @@
         ]
       }
     },
-    "panelDir": "panels/"
+    "panelDir": "refit/"
   },
   "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.034 profile error)"
 }

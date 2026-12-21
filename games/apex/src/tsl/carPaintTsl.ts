@@ -440,14 +440,18 @@ export function shellDelightColorNode(keys: THREE.Vector3[], strength: number, b
 
 /** The shell's trim / unsplit body material on WebGPU: a standard PBR material whose base map is de-lit (shellDelightColorNode). */
 export function createShellTrimTslMaterial(params: { roughness: number; envMapIntensity: number; side: THREE.Side },
-  keys: THREE.Vector3[], strength: number, paint?: ShellPaintSplit, residue?: 'yellow' | 'red', pigment?: THREE.Color): THREE.MeshStandardNodeMaterial {
+  keys: THREE.Vector3[], strength: number, paint?: ShellPaintSplit, residue?: 'yellow' | 'red' | 'violet', pigment?: THREE.Color): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: params.roughness, metalness: 1, envMapIntensity: params.envMapIntensity, side: params.side });
   const delit = shellDelightColorNode(keys, strength);
   // paint texels on trim triangles take the live paint colour (shellPaintMask)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const raw: any = (materialColor as any).rgb;
   let rgb: any = paint ? mix(delit.rgb, uniform(paint.color), shellPaintMask(raw, paint).mul(paint.on)) : delit.rgb;
-  if (residue && pigment) {
+  if (residue === 'violet') {
+    const mask = smoothstep(.003,.035,raw.b.sub(max(raw.r,raw.g).mul(1.3))).mul(float(1).sub(smoothstep(-1.55,-1.3,positionLocal.z)));
+    const luma = rgb.r.mul(.2126).add(rgb.g.mul(.7152)).add(rgb.b.mul(.0722));
+    rgb = mix(rgb,vec3(luma,luma,luma),mask);
+  } else if (residue && pigment) {
     const edge = residue === 'red'
       ? smoothstep(0.012, 0.065, raw.r.sub(max(raw.g,raw.b).mul(1.55))).mul(smoothstep(-1.85,-1.73,positionLocal.z))
       : smoothstep(0.04,0.17,min(raw.r,raw.g).sub(raw.b.mul(1.6))).mul(smoothstep(-0.22,-0.12,positionLocal.z));

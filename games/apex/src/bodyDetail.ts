@@ -3,7 +3,7 @@ import type { ScanSpec } from './scancar';
 
 // Project the panel paths onto the actual skin. Bin the rays by longitudinal
 // position so we walk the scan once, even on the showroom mesh.
-export function bodyDetail(spec: ScanSpec, skins: T.BufferGeometry[], origin: T.Vector3, part: string, folded: boolean, textured: boolean) {
+export function bodyDetail(spec: ScanSpec, skins: T.BufferGeometry[], origin: T.Vector3, part: string, folded: boolean, textured: boolean, physicalHood=false) {
   const bins = new Map<number, T.Ray[]>();
   const depth = new Map<T.Ray, T.Vector3>();
   const bin = (z: number) => Math.floor(z * 32);
@@ -38,7 +38,7 @@ export function bodyDetail(spec: ScanSpec, skins: T.BufferGeometry[], origin: T.
     const y = Math.min(belt-0.14,w.centreY+0.32);
     ducts.push([[0,0],[0,1],[-0.22,0.72],[-0.22,0.08]].map(([dy,k])=>sample(side,y+dy,start+span*k)));
   }
-  if (folded || part === 'hood') {
+  if (!physicalHood && (folded || part === 'hood')) {
     const [lo,hi] = panels?.hood?.box ?? spec.panelBoxes?.hood ?? [[-0.74,0.78,gl.windBase+0.04],[0.74,1.3,2.02]];
     const l=lo[0]+0.004, r=hi[0]-0.004, back=lo[2]+0.004, front=hi[2]-0.004;
     line(0,l,back,l,front); line(0,r,back,r,front);

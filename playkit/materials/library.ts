@@ -100,3 +100,5 @@ export async function materialSet(ids: MaterialId[], tier: MaterialTier = 'high'
   const out = await Promise.all(ids.map((id) => materialMaps(id, tier)));
   return new Map(ids.map((id, i) => [id, out[i]]));
 }
+
+export * from './platformTextures';
