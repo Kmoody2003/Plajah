@@ -13,6 +13,17 @@ Production build, `pjpkRace.mjs`, tier low, Ironport Grand Circuit, a 20 s sampl
 | NVIDIA 4070, stream on | nvidia lovelace | 111 s | 1.5 | 17.8 s | 5.1 s |
 | NVIDIA 4070, stream off | nvidia lovelace | 118 s | 0.25 | 17.1 s | 5.9 s |
 
+Rerun at 14:21 on the same build with DaVinci Resolve closed and the NVIDIA GPU idle at the start (0 %, 130 MiB), because Resolve holds NVIDIA memory and CPU and may have been open for the first round:
+
+| Run | GO | fps | long tasks in sample | longest |
+|---|---|---|---|---|
+| Arc, stream on | 109 s | 3.2 | 12.5 s | 3.4 s |
+| Arc, stream off | 90 s | 0.7 | 19.7 s | 8.1 s |
+| NVIDIA 4070, stream on | 118 s | 4.4 | 13.8 s | 0.7 s |
+| NVIDIA 4070, stream off | 141 s | 1.8 | 17.4 s | 8.3 s |
+
+With nothing else on the GPU, NVIDIA and Arc land in the same range. The first round's "NVIDIA worse" was noise or background load, not the card. The conclusion stands: the main thread is blocked for 12–20 s of every 20 s sample on either GPU. Single multi-second tasks (up to 8 s) decide each run's fps.
+
 - The discrete GPU is not faster, and streaming on vs off changes little. The stall is **main-thread CPU**, not GPU load, the driver or delivery. The earlier 0.40 fps was a genuine hardware-WebGPU run, not a software fallback.
 - Run-to-run variance is large (0.25–5 fps) because the result depends on which builder happens to be holding the thread during the 20 s window.
 - Triangles at the low tier: 3.8–8.4 M. Biggest meshes: yards (362k + 177k + 137k), trackkit tyres (239k), parked cars (110–150k each), street canopies (141k).
