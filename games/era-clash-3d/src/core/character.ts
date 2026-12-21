@@ -795,6 +795,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     model.updateMatrixWorld(true);
     return chestBone.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(headBone.getWorldQuaternion(new THREE.Quaternion()));
   })();
+  const neckOnChest = chestBone && neckBone ? (model.updateMatrixWorld(true), chestBone.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(neckBone.getWorldQuaternion(new THREE.Quaternion()))) : null;
   /** Turn bone `b` in the world by the part `k` of the turn that would bring `ref`'s world rotation onto `target`. */
   const turnToward = (b: THREE.Object3D, ref: THREE.Object3D, target: THREE.Quaternion, k: number) => {
     ref.getWorldQuaternion(_gq); _gr.copy(target).multiply(_gq.invert());                 // the world turn still needed
@@ -846,11 +847,14 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     // guard the neck and head go back to sitting on the chest as in the bind pose (the neck half,
     // the head the rest). Held to the chest, not the world: a world-level head kinked the neck 48° on the walk and
     // pushed it 9 cm sideways in jōdan.
-    if (held > 0.001 && neckBone && headBone && chestBone && headOnChest) {
+    // And through a katana cut: the captures come from one camera, which never sees the neck, so the solve bent it
+    // 50-85° off the chest mid-swing (the head 20-46°). The cut keeps the neck's own line; the trunk and arms are the capture's.
+    const neckW = Math.max(held, acting && acting.name.startsWith('blade') ? ow : 0);
+    if (neckW > 0.001 && neckBone && headBone && chestBone && headOnChest && neckOnChest) {
       model.updateMatrixWorld(true);
-      const target = chestBone.getWorldQuaternion(new THREE.Quaternion()).multiply(headOnChest);
-      turnToward(neckBone, headBone, target, held * 0.5);
-      turnToward(headBone, headBone, target, held);
+      const chestQ = chestBone.getWorldQuaternion(new THREE.Quaternion());
+      turnToward(neckBone, neckBone, chestQ.clone().multiply(neckOnChest), neckW);   // the neck on the chest, as built
+      turnToward(headBone, headBone, chestQ.multiply(headOnChest), neckW);           // the head on the neck
     }
     if (held > 0) procDirty = true;
     return held;
