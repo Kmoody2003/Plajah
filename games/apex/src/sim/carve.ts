@@ -1,4 +1,4 @@
-import { type P2, Grid, distToPoly } from './geom';
+import { type P2, pointInPoly } from './geom';
 import type { AirportLayout } from './airport';
 import type { RailProfile } from './railProfile';
 import { GRID } from '../grid';
@@ -17,56 +17,239 @@ export const railFlat = (double: boolean): number => (double ? 17 : 14);
 const RAIL_REACH = 38;
 
 export function carveRail(heights: Float32Array, W: number, H: number, mpp: number, lines: RailCarve[]): number {
-  const pts = new Grid<{ x: number; z: number; y: number; flat: number }>(24);
-  let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9, n = 0;
+  const CELL = 24;
+  const R = 17 + RAIL_REACH;
+  const radCells = Math.ceil(R / CELL);
+  const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
+  // Flat stride-4 arrays per 24 m cell: [x, z, y, flat, ...] — zero per-sample object GC
+  const cells = new Map<number, number[]>();
+  const occX: number[] = [], occZ: number[] = [];
+  let n = 0;
   for (const l of lines) {
     const P = l.profile, flat = railFlat(l.double);
     for (let i = 0; i < P.pts.length; i++) {
       // only where the track is on the ground (a bridge or tunnel leaves the terrain alone; cuttings up to 7 m and banks up to 8 m are graded); interpolate between samples so there are no gaps
       if (P.mode[i] !== 'ground') continue;
       const j = Math.min(P.pts.length - 1, i + 1);
-      for (let k = 0; k < (P.mode[j] === 'ground' && j > i ? 3 : 1); k++) {
-        const t = k / 3, x = P.pts[i][0] + (P.pts[j][0] - P.pts[i][0]) * t, z = P.pts[i][1] + (P.pts[j][1] - P.pts[i][1]) * t, y = P.y[i] + (P.y[j] - P.y[i]) * t;
-        pts.add(x, z, { x, z, y, flat }); n++;
-        mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mnz = Math.min(mnz, z); mxz = Math.max(mxz, z);
+      const sub = P.mode[j] === 'ground' && j > i ? 3 : 1;
+      for (let k = 0; k < sub; k++) {
+        const t = k / 3;
+        const x = P.pts[i][0] + (P.pts[j][0] - P.pts[i][0]) * t;
+        const z = P.pts[i][1] + (P.pts[j][1] - P.pts[i][1]) * t;
+        const y = P.y[i] + (P.y[j] - P.y[i]) * t;
+        const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+        const key = cellKey(cx, cz);
+        let arr = cells.get(key);
+        if (!arr) { arr = []; cells.set(key, arr); occX.push(cx); occZ.push(cz); }
+        arr.push(x, z, y, flat);
+        n++;
       }
     }
   }
   if (!n) return 0;
-  const R = 17 + RAIL_REACH, x0 = Math.max(0, Math.floor(((mnx - R) - GRID.ox) / mpp + W / 2)), x1 = Math.min(W - 1, Math.ceil(((mxx + R) - GRID.ox) / mpp + W / 2));
-  const z0 = Math.max(0, Math.floor(((mnz - R) - GRID.oz) / mpp + H / 2)), z1 = Math.min(H - 1, Math.ceil(((mxz + R) - GRID.oz) / mpp + H / 2));
+
+  // Expand only occupied 24 m rail cells by ±radCells instead of scanning millions of empty bbox pixels
+  const active = new Set<number>();
+  const actX: number[] = [], actZ: number[] = [];
+  for (let o = 0; o < occX.length; o++) {
+    const ox = occX[o], oz = occZ[o];
+    for (let dz = -radCells; dz <= radCells; dz++) {
+      for (let dx = -radCells; dx <= radCells; dx++) {
+        const cx = ox + dx, cz = oz + dz;
+        const key = cellKey(cx, cz);
+        if (!active.has(key)) { active.add(key); actX.push(cx); actZ.push(cz); }
+      }
+    }
+  }
+
   let touched = 0;
-  // process cell by cell, but only those near a line
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
-    const x = (((ix - W / 2) * mpp) + GRID.ox), z = (((iz - H / 2) * mpp) + GRID.oz);
-    let best = 1e9, by = 0, bflat = 0;
-    pts.query(x - R, z - R, x + R, z + R, (p) => { const d = Math.hypot(p.x - x, p.z - z); if (d < best) { best = d; by = p.y; bflat = p.flat; } });
-    if (best > bflat + RAIL_REACH) continue;
-    const w = 1 - smooth((best - bflat) / RAIL_REACH), k = iz * W + ix;
-    if (heights[k] < 2.6) continue;                                           // never fill the river: a rail crossing water is a bridge or a tunnel, not a bank across it
-    heights[k] = heights[k] * (1 - w) + (by - 0.25) * w; touched++;
+  const maxR2 = R * R;
+  const cand: number[] = [];
+  for (let a = 0; a < actX.length; a++) {
+    const cx = actX[a], cz = actZ[a];
+    const minWx = cx * CELL, maxWx = minWx + CELL;
+    const minWz = cz * CELL, maxWz = minWz + CELL;
+    const ix0 = Math.max(0, Math.floor((minWx - GRID.ox) / mpp + W / 2));
+    const ix1 = Math.min(W - 1, Math.ceil((maxWx - GRID.ox) / mpp + W / 2));
+    const iz0 = Math.max(0, Math.floor((minWz - GRID.oz) / mpp + H / 2));
+    const iz1 = Math.min(H - 1, Math.ceil((maxWz - GRID.oz) / mpp + H / 2));
+    if (ix0 > ix1 || iz0 > iz1) continue;
+
+    cand.length = 0;
+    for (let dz = -radCells; dz <= radCells; dz++) {
+      for (let dx = -radCells; dx <= radCells; dx++) {
+        const arr = cells.get(cellKey(cx + dx, cz + dz));
+        if (!arr) continue;
+        for (let m = 0; m < arr.length; m++) cand.push(arr[m]);
+      }
+    }
+    const cLen = cand.length;
+    if (!cLen) continue;
+
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = ((iz - H / 2) * mpp) + GRID.oz;
+      if (Math.floor(z / CELL) !== cz) continue;
+      const row = iz * W;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const x = ((ix - W / 2) * mpp) + GRID.ox;
+        if (Math.floor(x / CELL) !== cx) continue;
+        const k = row + ix;
+        if (heights[k] < 2.6) continue;                                       // never fill the river: a rail crossing water is a bridge or a tunnel, not a bank across it
+        let best2 = maxR2 + 1e-3, by = 0, bflat = 0;
+        for (let m = 0; m < cLen; m += 4) {
+          const ddx = cand[m] - x, ddz = cand[m + 1] - z;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 < best2) { best2 = d2; by = cand[m + 2]; bflat = cand[m + 3]; }
+        }
+        const lim = bflat + RAIL_REACH;
+        if (best2 > lim * lim) continue;
+        const best = Math.sqrt(best2);
+        const w = 1 - smooth((best - bflat) / RAIL_REACH);
+        heights[k] = heights[k] * (1 - w) + (by - 0.25) * w;
+        touched++;
+      }
+    }
   }
   return touched;
 }
 
-/** shapes that make up the airfield, with how far past each the ground is levelled */
-function footprint(L: AirportLayout): ((x: number, z: number) => number)[] {
-  const sh: ((x: number, z: number) => number)[] = [];
+interface BoundedShape {
+  x0: number; z0: number; x1: number; z1: number;
+  fn: (x: number, z: number) => number;
+}
+
+/** Zero-allocation point-to-polygon distance (identical math to geom.distToPoly, without allocating arrays or cumLen). */
+function distToPolyFast(poly: P2[], x: number, z: number): number {
+  if (pointInPoly(poly, x, z)) return 0;
+  const n = poly.length;
+  let best2 = Infinity;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1;
+    let t = ((x - a[0]) * dx + (z - a[1]) * dz) / l2;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = a[0] + dx * t - x, ez = a[1] + dz * t - z;
+    const d2 = ex * ex + ez * ez;
+    if (d2 < best2) best2 = d2;
+  }
+  return Math.sqrt(best2);
+}
+
+function polyBounds(poly: P2[], pad = 0): [number, number, number, number] {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const x = poly[i][0], z = poly[i][1];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  return [x0 - pad, z0 - pad, x1 + pad, z1 + pad];
+}
+
+function obbBounds(ax: number, az: number, ux: number, uz: number, vx: number, vz: number, u0: number, u1: number, v0: number, v1: number): [number, number, number, number] {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const u of [u0, u1]) for (const v of [v0, v1]) {
+    const x = ax + ux * u + vx * v, z = az + uz * u + vz * v;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  return [x0, z0, x1, z1];
+}
+
+/** shapes that make up the airfield, with conservative AABBs and how far past each the ground is levelled */
+function footprint(L: AirportLayout): BoundedShape[] {
+  const sh: BoundedShape[] = [];
   const hw = 140, ext = 260;
-  sh.push((x, z) => { const u = (x - L.a[0]) * L.ux + (z - L.a[1]) * L.uz, v = (x - L.a[0]) * L.vx + (z - L.a[1]) * L.vz; return Math.hypot(Math.max(0, -ext - u, u - (L.len + ext)), Math.max(0, Math.abs(v) - hw)); });
-  for (const t of L.taxiways) sh.push((x, z) => { let d = 1e9; for (let i = 0; i < t.length - 1; i++) { const a = t[i], b = t[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)); d = Math.min(d, Math.hypot(a[0] + dx * k - x, a[1] + dz * k - z)); } return Math.max(0, d - 45); });
-  if (L.apron.length >= 3) sh.push((x, z) => distToPoly(L.apron, x, z));
-  if (L.terminal.length >= 3) sh.push((x, z) => Math.max(0, distToPoly(L.terminal, x, z) - 70));
-  for (const h of L.hangars) if (h.length >= 3) sh.push((x, z) => Math.max(0, distToPoly(h, x, z) - 50));
+  {
+    const [x0, z0, x1, z1] = obbBounds(L.a[0], L.a[1], L.ux, L.uz, L.vx, L.vz, -ext, L.len + ext, -hw, hw);
+    sh.push({
+      x0, z0, x1, z1,
+      fn: (x, z) => {
+        const u = (x - L.a[0]) * L.ux + (z - L.a[1]) * L.uz, v = (x - L.a[0]) * L.vx + (z - L.a[1]) * L.vz;
+        const du = Math.max(0, -ext - u, u - (L.len + ext)), dv = Math.max(0, Math.abs(v) - hw);
+        return du === 0 && dv === 0 ? 0 : Math.hypot(du, dv);
+      },
+    });
+  }
+  for (const t of L.taxiways) {
+    if (t.length < 2) continue;
+    const [x0, z0, x1, z1] = polyBounds(t, 45);
+    const segs = new Float64Array((t.length - 1) * 5);
+    for (let i = 0; i < t.length - 1; i++) {
+      const a = t[i], b = t[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], invL2 = 1 / (dx * dx + dz * dz || 1);
+      segs[i * 5] = a[0]; segs[i * 5 + 1] = a[1]; segs[i * 5 + 2] = dx; segs[i * 5 + 3] = dz; segs[i * 5 + 4] = invL2;
+    }
+    sh.push({
+      x0, z0, x1, z1,
+      fn: (x, z) => {
+        let best2 = Infinity;
+        for (let i = 0; i < segs.length; i += 5) {
+          const ax = segs[i], az = segs[i + 1], dx = segs[i + 2], dz = segs[i + 3];
+          let k = ((x - ax) * dx + (z - az) * dz) * segs[i + 4];
+          if (k < 0) k = 0; else if (k > 1) k = 1;
+          const ex = ax + dx * k - x, ez = az + dz * k - z, d2 = ex * ex + ez * ez;
+          if (d2 < best2) best2 = d2;
+        }
+        return best2 <= 45 * 45 ? 0 : Math.sqrt(best2) - 45;
+      },
+    });
+  }
+  if (L.apron.length >= 3) {
+    const [x0, z0, x1, z1] = polyBounds(L.apron, 0);
+    sh.push({ x0, z0, x1, z1, fn: (x, z) => distToPolyFast(L.apron, x, z) });
+  }
+  if (L.terminal.length >= 3) {
+    const [x0, z0, x1, z1] = polyBounds(L.terminal, 70);
+    sh.push({ x0, z0, x1, z1, fn: (x, z) => Math.max(0, distToPolyFast(L.terminal, x, z) - 70) });
+  }
+  for (const h of L.hangars) if (h.length >= 3) {
+    const [x0, z0, x1, z1] = polyBounds(h, 50);
+    sh.push({ x0, z0, x1, z1, fn: (x, z) => Math.max(0, distToPolyFast(h, x, z) - 50) });
+  }
   if (L.halcyon) {
     // the other runways, every apron, building and landside site (garages, lots, the rental centre, the terminal roads)
     for (const R of L.runways.slice(1)) {
       const rh = R.use === 'ga' ? 90 : hw, re = R.use === 'ga' ? 150 : ext;
-      sh.push((x, z) => { const u = (x - R.a[0]) * R.ux + (z - R.a[1]) * R.uz, v = (x - R.a[0]) * R.vx + (z - R.a[1]) * R.vz; return Math.hypot(Math.max(0, -re - u, u - (R.len + re)), Math.max(0, Math.abs(v) - rh, v - (R.taxiV + 40))); });
+      const [x0, z0, x1, z1] = obbBounds(R.a[0], R.a[1], R.ux, R.uz, R.vx, R.vz, -re, R.len + re, -rh, rh);
+      sh.push({
+        x0, z0, x1, z1,
+        fn: (x, z) => {
+          const u = (x - R.a[0]) * R.ux + (z - R.a[1]) * R.uz, v = (x - R.a[0]) * R.vx + (z - R.a[1]) * R.vz;
+          const du = Math.max(0, -re - u, u - (R.len + re)), dv = Math.max(0, Math.abs(v) - rh, v - (R.taxiV + 40));
+          return du === 0 && dv === 0 ? 0 : Math.hypot(du, dv);
+        },
+      });
     }
-    for (const a of L.aprons) if (a.length >= 3) sh.push((x, z) => distToPoly(a, x, z));
-    for (const b of [...L.buildings, ...landsideSites()]) sh.push((x, z) => Math.hypot(Math.max(0, b.x0 - x, x - b.x1), Math.max(0, b.z0 - z, z - b.z1)));
-    for (const r of landsideRoads()) if (r.id !== 'kipt-freeway' && r.id !== 'kipt-east-access') for (let i = 0; i < r.xz.length - 1; i++) { const a = r.xz[i], b = r.xz[i + 1]; sh.push((x, z) => { const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)); return Math.max(0, Math.hypot(a[0] + dx * k - x, a[1] + dz * k - z) - r.half - 6); }); }
+    for (const a of L.aprons) if (a.length >= 3) {
+      const [x0, z0, x1, z1] = polyBounds(a, 0);
+      sh.push({ x0, z0, x1, z1, fn: (x, z) => distToPolyFast(a, x, z) });
+    }
+    for (const b of [...L.buildings, ...landsideSites()]) {
+      sh.push({
+        x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1,
+        fn: (x, z) => {
+          const dx = Math.max(0, b.x0 - x, x - b.x1), dz = Math.max(0, b.z0 - z, z - b.z1);
+          return dx === 0 && dz === 0 ? 0 : Math.hypot(dx, dz);
+        },
+      });
+    }
+    for (const r of landsideRoads()) if (r.id !== 'kipt-freeway' && r.id !== 'kipt-east-access') {
+      const pad = r.half + 6;
+      const pad2 = pad * pad;
+      for (let i = 0; i < r.xz.length - 1; i++) {
+        const a = r.xz[i], b = r.xz[i + 1];
+        const ax = a[0], az = a[1], dx = b[0] - ax, dz = b[1] - az, invL2 = 1 / (dx * dx + dz * dz || 1);
+        sh.push({
+          x0: Math.min(ax, b[0]) - pad, z0: Math.min(az, b[1]) - pad,
+          x1: Math.max(ax, b[0]) + pad, z1: Math.max(az, b[1]) + pad,
+          fn: (x, z) => {
+            let k = ((x - ax) * dx + (z - az) * dz) * invL2;
+            if (k < 0) k = 0; else if (k > 1) k = 1;
+            const ex = ax + dx * k - x, ez = az + dz * k - z, d2 = ex * ex + ez * ez;
+            return d2 <= pad2 ? 0 : Math.sqrt(d2) - pad;
+          },
+        });
+      }
+    }
   }
   return sh;
 }
@@ -81,19 +264,46 @@ export function carveAirport(heights: Float32Array, W: number, H: number, mpp: n
   const pad = reach + 300;
   const x0 = Math.max(0, Math.floor(((mnx - pad) - GRID.ox) / mpp + W / 2)), x1 = Math.min(W - 1, Math.ceil(((mxx + pad) - GRID.ox) / mpp + W / 2));
   const z0 = Math.max(0, Math.floor(((mnz - pad) - GRID.oz) / mpp + H / 2)), z1 = Math.min(H - 1, Math.ceil(((mxz + pad) - GRID.oz) / mpp + H / 2));
-  const dist = (x: number, z: number): number => { let d = 1e9; for (const f of sh) d = Math.min(d, f(x, z)); return d; };
-  // the level: the average of the ground under the footprint itself
+
+  // Evaluate distance ONCE per pixel with AABB lower-bound rejection and immediate exit at d === 0
+  const bw = x1 - x0 + 1, bh = z1 - z0 + 1;
+  const dists = new Float32Array(bw * bh);
+  const shLen = sh.length;
+  const cap = reach + 1;
   let sum = 0, cnt = 0;
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
-    const x = (((ix - W / 2) * mpp) + GRID.ox), z = (((iz - H / 2) * mpp) + GRID.oz);
-    if (dist(x, z) <= 0) { sum += heights[iz * W + ix]; cnt++; }
+  for (let iz = z0; iz <= z1; iz++) {
+    const z = (((iz - H / 2) * mpp) + GRID.oz);
+    const dRow = (iz - z0) * bw;
+    const hRow = iz * W;
+    for (let ix = x0; ix <= x1; ix++) {
+      const x = (((ix - W / 2) * mpp) + GRID.ox);
+      let best = cap;
+      for (let s = 0; s < shLen; s++) {
+        const item = sh[s];
+        const bx = x < item.x0 ? item.x0 - x : x > item.x1 ? x - item.x1 : 0;
+        if (bx >= best) continue;
+        const bz = z < item.z0 ? item.z0 - z : z > item.z1 ? z - item.z1 : 0;
+        if (bz >= best || bx * bx + bz * bz >= best * best) continue;
+        const d = item.fn(x, z);
+        if (d < best) {
+          best = d;
+          if (best <= 0) { best = 0; break; }
+        }
+      }
+      dists[dRow + (ix - x0)] = best;
+      if (best <= 0) { sum += heights[hRow + ix]; cnt++; }
+    }
   }
   const level = cnt ? sum / cnt : 0;
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
-    const x = (((ix - W / 2) * mpp) + GRID.ox), z = (((iz - H / 2) * mpp) + GRID.oz), d = dist(x, z);
-    if (d > reach) continue;
-    const w = 1 - smooth(d / reach), k = iz * W + ix;
-    heights[k] = heights[k] * (1 - w) + (level - 0.3) * w;
+  for (let iz = z0; iz <= z1; iz++) {
+    const dRow = (iz - z0) * bw;
+    const hRow = iz * W;
+    for (let ix = x0; ix <= x1; ix++) {
+      const d = dists[dRow + (ix - x0)];
+      if (d > reach) continue;
+      const w = 1 - smooth(d / reach), k = hRow + ix;
+      heights[k] = heights[k] * (1 - w) + (level - 0.3) * w;
+    }
   }
   L.elevation = level;
   return level;

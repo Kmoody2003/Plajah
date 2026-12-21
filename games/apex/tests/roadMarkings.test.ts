@@ -102,3 +102,22 @@ test('crosswalks as drawn: none in a divided avenue\'s median, none where paint 
   for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) closest = Math.min(closest, Math.hypot(all[i][0] - all[k][0], all[i][1] - all[k][1]));
   assert.ok(closest > 1.0, `closest two bars ${closest.toFixed(2)} m apart`);
 });
+
+test('stop lines: unpaved dirt approaches keep stop signs without painted white stop lines', async () => {
+  const g2d = new Proxy({}, { get: () => () => ({ addColorStop: () => {} }), set: () => true });
+  (globalThis as unknown as { document?: unknown }).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => g2d }) };
+  const { buildIntersections } = await import('../src/intersections');
+  const g = buildRoadGraph([
+    line('main', 'street', [[0, 0], [400, 0]]),
+    line('track', 'dirt', [[200, 0], [200, 120]]),
+  ]);
+  const s = new SignalSystem(g);
+  const L = buildIntersections(s, g, () => 0);
+  let lineCount = 0, signCount = 0;
+  L.group.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh && o.name === 'junction-line') lineCount += o.count;
+    if (o instanceof THREE.InstancedMesh && o.name === 'junction-sign') signCount += o.count;
+  });
+  assert.equal(lineCount, 0, 'dirt track must not draw a painted white stop line');
+  assert.ok(signCount >= 1, 'dirt track keeps its stop sign');
+});

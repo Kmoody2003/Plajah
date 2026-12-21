@@ -303,6 +303,70 @@ export function gradeRoads(
   preLock?: Uint8Array,
   fixed: GradeFix[] = [],
 ): GradeStats {
+  const ctx = initGradeRoads(heights, W, H, mpp, roads, locked, preLock, fixed);
+  for (let i = 0; i < ctx.list.length; i++) gradeOneRoad(ctx, ctx.list[i]);
+  return finishGradeRoads(ctx);
+}
+
+/** Browser-friendly async variant of gradeRoads that yields every ~25 ms across the road list so boot never stalls. */
+export async function gradeRoadsAsync(
+  heights: Float32Array,
+  W: number,
+  H: number,
+  mpp: number,
+  roads: GradeRoad[],
+  locked: (x: number, z: number) => boolean,
+  preLock?: Uint8Array,
+  fixed: GradeFix[] = [],
+  yieldFn?: () => Promise<void>,
+): Promise<GradeStats> {
+  const ctx = initGradeRoads(heights, W, H, mpp, roads, locked, preLock, fixed);
+  let sliceStart = performance.now();
+  for (let i = 0; i < ctx.list.length; i++) {
+    gradeOneRoad(ctx, ctx.list[i]);
+    if (yieldFn && (i & 15) === 15 && performance.now() - sliceStart > 26) {
+      await yieldFn();
+      sliceStart = performance.now();
+    }
+  }
+  return finishGradeRoads(ctx);
+}
+
+interface GradeRoadsCtx {
+  t0: number;
+  heights: Float32Array;
+  W: number;
+  H: number;
+  mpp: number;
+  invMpp: number;
+  halfW: number;
+  halfH: number;
+  ox: number;
+  oz: number;
+  locked: (x: number, z: number) => boolean;
+  lock: Uint8Array;
+  surf: Float32Array;
+  bestD: Float32Array;
+  bestI: Int32Array;
+  lockedCell: Uint8Array;
+  fixedCell: Uint8Array;
+  list: GradeRoad[];
+  steepBefore: Record<string, number>;
+  steepAfter: Record<string, number>;
+  cells: number;
+  done: number;
+}
+
+function initGradeRoads(
+  heights: Float32Array,
+  W: number,
+  H: number,
+  mpp: number,
+  roads: GradeRoad[],
+  locked: (x: number, z: number) => boolean,
+  preLock?: Uint8Array,
+  fixed: GradeFix[] = [],
+): GradeRoadsCtx {
   const t0 = performance.now();
   const lock = preLock ? preLock.slice() : new Uint8Array(W * H);              // 1 = fixed: an earlier road's carriageway, or (preLock) a scenic road's flat band
   const surf = new Float32Array(W * H).fill(NaN);                               // the finished road surface over each fixed cell (a designed road joins it there)
@@ -310,26 +374,6 @@ export function gradeRoads(
   const lockedCell = new Uint8Array(W * H);                                      // 0 unknown, 1 free, 2 locked (cached corridor test)
   const order: Record<GradeClass, number> = { freeway: 0, highway: 1, street: 2, rural: 3, lane: 4, drive: 5 };
   const list = roads.filter((r) => r.xz.length > 1).sort((a, b) => order[a.cls] - order[b.cls]);
-  const idx = (x: number, z: number): number => {
-    const i = Math.min(W - 1, Math.max(0, Math.round((x - GRID.ox) / mpp + W / 2)));
-    const j = Math.min(H - 1, Math.max(0, Math.round((z - GRID.oz) / mpp + H / 2)));
-    return j * W + i;
-  };
-  const sample = (x: number, z: number): number => {
-    const fx = Math.min(W - 1.001, Math.max(0, (x - GRID.ox) / mpp + W / 2));
-    const fz = Math.min(H - 1.001, Math.max(0, (z - GRID.oz) / mpp + H / 2));
-    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
-    return (
-      heights[j * W + i] * (1 - u) * (1 - v) +
-      heights[j * W + i + 1] * u * (1 - v) +
-      heights[(j + 1) * W + i] * (1 - u) * v +
-      heights[(j + 1) * W + i + 1] * u * v
-    );
-  };
-  const steepBefore: Record<string, number> = {}, steepAfter: Record<string, number> = {};
-  let cells = 0, done = 0;
-  // the fixed patches first: their cells are taken and carry the finished surface, so a designed road holds that height there (it ramps to it on its
-  // vertical curves), and the ground under them is set just below it (no road's earthworks touch it after)
   const fixedCell = new Uint8Array(fixed.length ? W * H : 1);
   for (const f of fixed) {
     const R = Math.hypot(f.along, f.across), ci = Math.round((f.x - GRID.ox) / mpp + W / 2), cj = Math.round((f.z - GRID.oz) / mpp + H / 2), rc = Math.ceil(R / mpp) + 1;
@@ -341,117 +385,162 @@ export function gradeRoads(
       if (!f.deck && heights[k] >= WATER) heights[k] = f.y + f.slope * a - 0.04;     // the ground under the deck too: a street laid on the terrain meets it flush
     }
   }
+  return {
+    t0, heights, W, H, mpp, invMpp: 1 / mpp, halfW: W / 2, halfH: H / 2, ox: GRID.ox, oz: GRID.oz,
+    locked, lock, surf, bestD, bestI, lockedCell, fixedCell, list,
+    steepBefore: {}, steepAfter: {}, cells: 0, done: 0,
+  };
+}
 
-  for (const r of list) {
-    const R = RULES[r.cls];
-    // samples every 6 m (a designed road: exactly 6 m along its whole length, so the grade cap and the vertical curves hold between
-    // every pair; per segment, a short segment or a curve's 8 m chords put samples 1.5 to 9 m apart)
-    const S: number[][] = [];
-    if (r.design) {
-      let carry = 0; S.push([r.xz[0][0], r.xz[0][1]]);
-      for (let i = 0; i < r.xz.length - 1; i++) {
-        const a = r.xz[i], b = r.xz[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        let d = STEP - carry;
-        while (d < L) { S.push([a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L]); d += STEP; }
-        carry = L - (d - STEP);
-      }
-      const e = r.xz[r.xz.length - 1], q = S[S.length - 1];
-      if (Math.hypot(e[0] - q[0], e[1] - q[1]) < STEP * 0.4 && S.length > 1) S[S.length - 1] = e; else S.push(e);
-    } else {
-      for (let i = 0; i < r.xz.length - 1; i++) {
-        const a = r.xz[i], b = r.xz[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / STEP));
-        for (let k = 0; k < n; k++) S.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
-      }
-      S.push(r.xz[r.xz.length - 1]);
+function gradeOneRoad(ctx: GradeRoadsCtx, r: GradeRoad): void {
+  const { heights, W, H, mpp, invMpp, halfW, halfH, ox, oz, locked, lock, surf, bestD, bestI, lockedCell, fixedCell, steepBefore, steepAfter } = ctx;
+  const idx = (x: number, z: number): number => {
+    const i = Math.min(W - 1, Math.max(0, Math.round((x - ox) * invMpp + halfW)));
+    const j = Math.min(H - 1, Math.max(0, Math.round((z - oz) * invMpp + halfH)));
+    return j * W + i;
+  };
+  const sample = (x: number, z: number): number => {
+    const fx = Math.min(W - 1.001, Math.max(0, (x - ox) * invMpp + halfW));
+    const fz = Math.min(H - 1.001, Math.max(0, (z - oz) * invMpp + halfH));
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+    const row0 = j * W + i, row1 = row0 + W;
+    return (
+      heights[row0] * (1 - u) * (1 - v) +
+      heights[row0 + 1] * u * (1 - v) +
+      heights[row1] * (1 - u) * v +
+      heights[row1 + 1] * u * v
+    );
+  };
+  const R = RULES[r.cls];
+  // samples every 6 m (a designed road: exactly 6 m along its whole length, so the grade cap and the vertical curves hold between
+  // every pair; per segment, a short segment or a curve's 8 m chords put samples 1.5 to 9 m apart)
+  const S: number[][] = [];
+  if (r.design) {
+    let carry = 0; S.push([r.xz[0][0], r.xz[0][1]]);
+    for (let i = 0; i < r.xz.length - 1; i++) {
+      const a = r.xz[i], b = r.xz[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      let d = STEP - carry;
+      while (d < L) { S.push([a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L]); d += STEP; }
+      carry = L - (d - STEP);
     }
-    const n = S.length; if (n < 3) continue;
-    // an overpass: the samples over the freeway are fixed at its surface plus the clearance, and kept off the ground (no earthworks under the deck)
-    const overY = S.map((p) => {
-      for (const o of r.over ?? []) {
-        if (Math.hypot(p[0] - o.x, p[1] - o.z) > (o.r ?? 18)) continue;
-        const sv = surf[idx(o.x, o.z)];
-        return (Number.isNaN(sv) ? sample(o.x, o.z) : sv) + (o.clear ?? 7.2);
-      }
-      return NaN;
-    });
-    const skip = S.map((p, i) => !Number.isNaN(overY[i]) || locked(p[0], p[1]));
-    const raw = S.map((p) => sample(p[0], p[1]));
-    const hard = S.map((p, i) => !Number.isNaN(overY[i]) || lock[idx(p[0], p[1])] === 1);
-    const wet = raw.map((h) => h < WATER);
-    const bed = r.design ? roadBed(r.half) : 0.15;
-    // a designed road meets the road it crosses at that road's surface (not its bed); over water its profile keeps a deck's clearance
-    // and where it runs through a corridor the grade pass may not touch (a bridge approach, a scenic road) the ground there is a floor:
-    // the road keeps its curves and never dips into it (where it runs well above it, the road mesh bridges the gap)
-    const gin = raw.map((h, i) => {
-      if (!Number.isNaN(overY[i])) return overY[i] - SURFACE_LIFT;
-      const k = idx(S[i][0], S[i][1]);
-      if (fixedCell[k]) return surf[k] - (r.design ? SURFACE_LIFT : 0.03);         // a level crossing: flush with the rails, whatever the road
-      if (r.design && hard[i]) { const sv = surf[k]; return Number.isNaN(sv) ? h + 0.15 : sv - SURFACE_LIFT; }
-      return h;
-    });
-    const floor = r.design && skip.some(Boolean) ? raw.map((h, i) => (skip[i] && !wet[i] && Number.isNaN(overY[i]) ? h + 0.12 : -Infinity)) : undefined;
-    // over water the road is a span (the profile runs between the banks); 5-sample smoothing (30 m) ignores the
-    // map's small bumps; fixed points keep their height; the grade never passes the class's maximum; designed roads get vertical curves
-    // (a designed road may cut half as deep again as the class's limit: its cuts are daylighted at 1:2, 1:1.5 in rock, not walled)
-    let { y } = designProfile({ ground: gin, step: STEP, rule: R, hard, wet, floor, waterLevel: WATER, smooth: r.design ? 3 : 2, curves: r.design, cut: r.design ? R.cut * 1.5 : undefined });
-    if (r.design && wet.some(Boolean)) {
-      // a creek or river crossing: the deck clears the water by 4.4 m, the approaches run up to it on vertical curves
-      const DECK = 4.4, lifted = y.map((v, i) => (wet[i] ? Math.max(v, DECK) : v));
-      y = designProfile({ ground: lifted, step: STEP, rule: R, hard: hard.map((h, i) => h || wet[i]), smooth: 0, curves: true, floor }).y;
+    const e = r.xz[r.xz.length - 1], q = S[S.length - 1];
+    if (Math.hypot(e[0] - q[0], e[1] - q[1]) < STEP * 0.4 && S.length > 1) S[S.length - 1] = e; else S.push(e);
+  } else {
+    for (let i = 0; i < r.xz.length - 1; i++) {
+      const a = r.xz[i], b = r.xz[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / STEP));
+      for (let k = 0; k < n; k++) S.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
     }
-    r.onProfile?.(Float32Array.from(S.flatMap((p, i) => [p[0], p[1], y[i] + SURFACE_LIFT])), Uint8Array.from(S.map((_, i) => (skip[i] ? 1 : 0) | (hard[i] ? 2 : 0) | (wet[i] ? 4 : 0))));   // flags: 1 locked corridor, 2 on an earlier road, 4 water
-    for (let i = 1; i < n; i++) {
-      const d = Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1]) || 1;
-      if (!wet[i] && !wet[i - 1] && Math.abs(raw[i] - raw[i - 1]) / d > R.g + 0.01) steepBefore[r.cls] = (steepBefore[r.cls] ?? 0) + 1;
-      if (Math.abs(y[i] - y[i - 1]) / d > R.g + 0.01) steepAfter[r.cls] = (steepAfter[r.cls] ?? 0) + 1;
+    S.push(r.xz[r.xz.length - 1]);
+  }
+  const n = S.length; if (n < 3) return;
+  // an overpass: the samples over the freeway are fixed at its surface plus the clearance, and kept off the ground (no earthworks under the deck)
+  const overY = S.map((p) => {
+    for (const o of r.over ?? []) {
+      if (Math.hypot(p[0] - o.x, p[1] - o.z) > (o.r ?? 18)) continue;
+      const sv = surf[idx(o.x, o.z)];
+      return (Number.isNaN(sv) ? sample(o.x, o.z) : sv) + (o.clear ?? 7.2);
     }
-    // carve: nearest sample decides the target (stamped around each sample, nearest wins); carriageway + shoulder take it fully, the blend band eases back
-    const DL = 60, reach = r.design ? r.half + R.sh + DL : earthworkReach(r.half, R), rc = Math.ceil(reach / mpp), touched: number[] = [];
-    for (let q = 0; q < n; q++) {
-      if (skip[q] || wet[q]) continue;
-      const ci = Math.round((S[q][0] - GRID.ox) / mpp + W / 2), cj = Math.round((S[q][1] - GRID.oz) / mpp + H / 2);
-      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let i = Math.max(0, ci - rc); i <= Math.min(W - 1, ci + rc); i++) {
-        const k = j * W + i; if (lock[k]) continue;
-        const wx = ((i - W / 2) * mpp) + GRID.ox, wz = ((j - H / 2) * mpp) + GRID.oz;
-        const d = Math.hypot(wx - S[q][0], wz - S[q][1]); if (d > reach) continue;
+    return NaN;
+  });
+  const skip = S.map((p, i) => !Number.isNaN(overY[i]) || locked(p[0], p[1]));
+  const raw = S.map((p) => sample(p[0], p[1]));
+  const hard = S.map((p, i) => !Number.isNaN(overY[i]) || lock[idx(p[0], p[1])] === 1);
+  const wet = raw.map((h) => h < WATER);
+  const bed = r.design ? roadBed(r.half) : 0.15;
+  // a designed road meets the road it crosses at that road's surface (not its bed); over water its profile keeps a deck's clearance
+  // and where it runs through a corridor the grade pass may not touch (a bridge approach, a scenic road) the ground there is a floor:
+  // the road keeps its curves and never dips into it (where it runs well above it, the road mesh bridges the gap)
+  const gin = raw.map((h, i) => {
+    if (!Number.isNaN(overY[i])) return overY[i] - SURFACE_LIFT;
+    const k = idx(S[i][0], S[i][1]);
+    if (fixedCell[k]) return surf[k] - (r.design ? SURFACE_LIFT : 0.03);         // a level crossing: flush with the rails, whatever the road
+    if (r.design && hard[i]) { const sv = surf[k]; return Number.isNaN(sv) ? h + 0.15 : sv - SURFACE_LIFT; }
+    return h;
+  });
+  const floor = r.design && skip.some(Boolean) ? raw.map((h, i) => (skip[i] && !wet[i] && Number.isNaN(overY[i]) ? h + 0.12 : -Infinity)) : undefined;
+  let { y } = designProfile({ ground: gin, step: STEP, rule: R, hard, wet, floor, waterLevel: WATER, smooth: r.design ? 3 : 2, curves: r.design, cut: r.design ? R.cut * 1.5 : undefined });
+  if (r.design && wet.some(Boolean)) {
+    const DECK = 4.4, lifted = y.map((v, i) => (wet[i] ? Math.max(v, DECK) : v));
+    y = designProfile({ ground: lifted, step: STEP, rule: R, hard: hard.map((h, i) => h || wet[i]), smooth: 0, curves: true, floor }).y;
+  }
+  if (r.onProfile) {
+    const ptsOut = new Float32Array(n * 3);
+    const flagsOut = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      ptsOut[i * 3] = S[i][0]; ptsOut[i * 3 + 1] = S[i][1]; ptsOut[i * 3 + 2] = y[i] + SURFACE_LIFT;
+      flagsOut[i] = (skip[i] ? 1 : 0) | (hard[i] ? 2 : 0) | (wet[i] ? 4 : 0);
+    }
+    r.onProfile(ptsOut, flagsOut);   // flags: 1 locked corridor, 2 on an earlier road, 4 water
+  }
+  for (let i = 1; i < n; i++) {
+    const d = Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1]) || 1;
+    if (!wet[i] && !wet[i - 1] && Math.abs(raw[i] - raw[i - 1]) / d > R.g + 0.01) steepBefore[r.cls] = (steepBefore[r.cls] ?? 0) + 1;
+    if (Math.abs(y[i] - y[i - 1]) / d > R.g + 0.01) steepAfter[r.cls] = (steepAfter[r.cls] ?? 0) + 1;
+  }
+  // carve: nearest sample decides the target (squared-distance stamping avoids tens of millions of Math.hypot calls)
+  const DL = 60, reach = r.design ? r.half + R.sh + DL : earthworkReach(r.half, R), reach2 = reach * reach, rc = Math.ceil(reach * invMpp), touched: number[] = [];
+  for (let q = 0; q < n; q++) {
+    if (skip[q] || wet[q]) continue;
+    const sx = S[q][0], sz = S[q][1];
+    const ci = Math.round((sx - ox) * invMpp + halfW), cj = Math.round((sz - oz) * invMpp + halfH);
+    const jMin = Math.max(0, cj - rc), jMax = Math.min(H - 1, cj + rc);
+    const iMin = Math.max(0, ci - rc), iMax = Math.min(W - 1, ci + rc);
+    const wxStart = (iMin - halfW) * mpp + ox;
+    for (let j = jMin; j <= jMax; j++) {
+      const wz = (j - halfH) * mpp + oz;
+      const dz = wz - sz, dz2 = dz * dz;
+      if (dz2 > reach2) continue;
+      const row = j * W;
+      let wx = wxStart;
+      for (let i = iMin; i <= iMax; i++, wx += mpp) {
+        const k = row + i;
+        if (lock[k]) continue;
+        const dx = wx - sx, d2 = dx * dx + dz2;
+        if (d2 > reach2) continue;
+        const prev = bestD[k];
+        const d2p = d2 + 1;
+        if (prev !== 0 && d2p >= prev) continue;
         if (lockedCell[k] === 0) lockedCell[k] = locked(wx, wz) ? 2 : 1;
         if (lockedCell[k] === 2) continue;
-        if (bestD[k] === 0) { touched.push(k); bestD[k] = d + 1; bestI[k] = q; } else if (d + 1 < bestD[k]) { bestD[k] = d + 1; bestI[k] = q; }
+        if (prev === 0) touched.push(k);
+        bestD[k] = d2p;
+        bestI[k] = q;
       }
     }
-    const mine: number[] = [];
-    for (const k of touched) {
-      const bd = bestD[k] - 1, bi = bestI[k]; bestD[k] = 0;
-      const h = heights[k]; if (h < WATER) continue;                          // never fill water
-      // the design height here, interpolated along the road (not the nearest 6 m sample's: that left a 0.6 m staircase on a 10 % grade)
-      let yy = y[bi];
-      if (r.design) {
-        const b2 = Math.min(n - 1, bi + 1), a2 = Math.max(0, bi - 1);
-        const tx = S[b2][0] - S[a2][0], tz = S[b2][1] - S[a2][1], tl = Math.hypot(tx, tz) || 1;
-        const wx = ((k % W) - W / 2) * mpp + GRID.ox, wz = (Math.floor(k / W) - H / 2) * mpp + GRID.oz;
-        const along = ((wx - S[bi][0]) * tx + (wz - S[bi][1]) * tz) / tl;
-        yy = along >= 0 ? y[bi] + (y[b2] - y[bi]) * Math.min(1, along / STEP) : y[bi] + (y[a2] - y[bi]) * Math.min(1, -along / STEP);
-      }
-      if (r.design) {
-        // the road bed flat across the carriageway and shoulders at the design height, then cut and fill slopes daylighted to the land
-        heights[k] = daylightAt(h, yy - bed, bd - (r.half + R.sh), { reach: DL, ditch: 6 });   // a 6 m ditch bench in cuts: the 12 m terrain mesh then has no vertex up the cut slope beside the pavement
-      } else {
-        // at most the class's cut or fill; the side slope widens with its height (embankments ~1:2, cuts ~1:1.2)
-        heights[k] = earthworkAt(h, y[bi] - 0.15, bd - (r.half + R.sh), R);
-      }
-      cells++;
-      // the carriageway and shoulders are fixed for every road graded after; a designed road's ditch bench too (a later road's slopes
-      // reshaping it put the 12 m terrain mesh up through the pavement)
-      const bench = r.design && bd <= r.half + R.sh + 6 && Math.abs(heights[k] - (yy - bed)) < 0.05;
-      if (bd <= Math.max(r.half + R.sh, mpp * 0.75) || bench) {
-        mine.push(k);
-        surf[k] = (r.design ? yy : y[bi]) + (r.design ? SURFACE_LIFT : 0.03);
-      }
-    }
-    for (const k of mine) lock[k] = 1;
-    done++;
   }
-  return { roads: done, cells, steepBefore, steepAfter, ms: Math.round(performance.now() - t0) };
+  const mine: number[] = [];
+  const halfSh = r.half + R.sh;
+  const lockLim = Math.max(halfSh, mpp * 0.75);
+  for (let ti = 0; ti < touched.length; ti++) {
+    const k = touched[ti];
+    const bd = Math.sqrt(bestD[k] - 1), bi = bestI[k]; bestD[k] = 0;
+    const h = heights[k]; if (h < WATER) continue;                          // never fill water
+    let yy = y[bi];
+    if (r.design) {
+      const b2 = Math.min(n - 1, bi + 1), a2 = Math.max(0, bi - 1);
+      const tx = S[b2][0] - S[a2][0], tz = S[b2][1] - S[a2][1], tl = Math.hypot(tx, tz) || 1;
+      const wx = ((k % W) - halfW) * mpp + ox, wz = (Math.floor(k / W) - halfH) * mpp + oz;
+      const along = ((wx - S[bi][0]) * tx + (wz - S[bi][1]) * tz) / tl;
+      yy = along >= 0 ? y[bi] + (y[b2] - y[bi]) * Math.min(1, along / STEP) : y[bi] + (y[a2] - y[bi]) * Math.min(1, -along / STEP);
+    }
+    if (r.design) {
+      heights[k] = daylightAt(h, yy - bed, bd - halfSh, { reach: DL, ditch: 6 });   // a 6 m ditch bench in cuts: the 12 m terrain mesh then has no vertex up the cut slope beside the pavement
+    } else {
+      heights[k] = earthworkAt(h, y[bi] - 0.15, bd - halfSh, R);
+    }
+    ctx.cells++;
+    const bench = r.design && bd <= halfSh + 6 && Math.abs(heights[k] - (yy - bed)) < 0.05;
+    if (bd <= lockLim || bench) {
+      mine.push(k);
+      surf[k] = (r.design ? yy : y[bi]) + (r.design ? SURFACE_LIFT : 0.03);
+    }
+  }
+  for (let mi = 0; mi < mine.length; mi++) lock[mine[mi]] = 1;
+  ctx.done++;
+}
+
+function finishGradeRoads(ctx: GradeRoadsCtx): GradeStats {
+  return { roads: ctx.done, cells: ctx.cells, steepBefore: ctx.steepBefore, steepAfter: ctx.steepAfter, ms: Math.round(performance.now() - ctx.t0) };
 }
 
 /** a quick corridor test: points with a radius, hashed on a 40 m grid */

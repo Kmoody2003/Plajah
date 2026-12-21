@@ -1,3 +1,4 @@
+import { surfaceVisibility } from '../../../../playkit/world/viewDetail';
 // games/apex/src/tsl/apexMaterialsTsl.ts
 //
 // Unified WebGPU / TSL Material Factory for Plajah Motorsport: Apex.
@@ -253,9 +254,12 @@ function tslHashCell(p: any) {
   return float(fract(b.x.add(b.y).mul(b.z)));
 }
 
+/** `?paintglass=0`: windows painted into ordinary facade sheets stay paint (the pre-12-17 look), for A/B */
+const PAINTED_GLASS = typeof location === 'undefined' || !location.search.includes('paintglass=0');
+
 /** Procedural architectural sky-dome + wispy cloud + canyon + golden sun glint reflection in TSL. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: any, overcast: any): any {
+function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: any, overcast: any, glint = 1): any {
   const ry = reflDir.y;
   const sunElev = clamp(sunDir.y.mul(1.7), 0.0, 1.0);
   const goldAmt = smoothstep(float(0.02), float(0.14), sunDir.y).mul(float(1.0).sub(smoothstep(float(0.24), float(0.46), sunDir.y)));
@@ -268,7 +272,10 @@ function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: 
   let skyCol = mix(horizDay, zenithDay, smoothstep(-0.02, 0.52, ry));
 
   // Soft sunlit cloud bands mirrored across skyscraper glass (fast trig cloud weave: 10x faster than 3D simplex noise on iGPUs!)
-  const clUv = reflDir.xz.div(max(ry.add(0.24), float(0.14))).mul(0.65).add(paneRand.mul(0.05));
+  // world-anchored: follow the reflected ray up to a cloud deck 1.5 km up, so each pane shows its own part of one big sky that moves like a real
+  // mirror image. The old direction-only lookup (plus a per-pane offset) put the same cloud bands in every window and slid them all together.
+  void paneRand;
+  const clUv = positionWorld.xz.add(reflDir.xz.mul(min(float(3200.0), float(1500).sub(positionWorld.y).div(max(ry, float(0.22)))))).div(1100);
   const cw1 = sin(clUv.x.mul(2.3).add(sin(clUv.y.mul(1.7)).mul(0.9))).mul(0.5).add(0.5);
   const cw2 = sin(clUv.y.mul(3.1).sub(clUv.x.mul(1.4)).add(1.3)).mul(0.5).add(0.5);
   const clNoise = cw1.mul(0.62).add(cw2.mul(0.38));
@@ -288,7 +295,7 @@ function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: 
   const cloudSky = mix(vec3(0.43, 0.47, 0.52), vec3(0.19, 0.23, 0.28), smoothstep(0, 0.65, ry));
   const diffuseSky = mix(envDay, cloudSky, overcast.mul(smoothstep(-0.08, 0.06, ry)));
   const sunVisible = float(1).sub(overcast).mul(smoothstep(-0.04, 0.08, sunDir.y));
-  return mix(diffuseSky.add(sunGlint.mul(sunVisible)), envNight, nightK);
+  return mix(glint > 0 ? diffuseSky.add(sunGlint.mul(sunVisible).mul(glint)) : diffuseSky, envNight, nightK);
 }
 
 export interface ApexFacadeTslOptions {
@@ -452,7 +459,8 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const v4Ao = clamp(orm.r, 0.28, 1.0);
     rough = clamp(orm.g, 0.04, 0.97);
     metal = clamp(orm.b, 0.0, 1.0);
-    col = col.mul(mix(float(0.58), float(1.05), v4Ao));
+    col = col.mul(mix(float(surfaceVisibility.masonry.directFloor), float(1.05), v4Ao));
+    mat.aoNode = mix(float(surfaceVisibility.masonry.ambientFloor), float(1), v4Ao);
   } else {
     // Without _orm: brick, stone and render stay properly rough (bright stone was reading as satin plastic);
     // metal cladding / trim sets are smooth and metallic.
@@ -468,7 +476,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // both come from mip-filtered texels, so the mask itself never shimmers.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let paintedGlass: any = float(0);
-  if (!isHero && !opts.leanGi) {
+  if (!isHero && !opts.leanGi && PAINTED_GLASS) {
     const rawL = luminance(rawTex);
     const blueGlass = smoothstep(1.1, 1.4, rawTex.b.div(max(rawTex.r, float(0.04)))).mul(float(1).sub(smoothstep(0.32, 0.6, rawL)));
     paintedGlass = wall.mul(opts.ormMap
@@ -477,20 +485,22 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const gNp = normalize(vec3(normalWorldGeometry.x, float(0), normalWorldGeometry.z).add(vec3(1e-5, 0, 0)));
     const rdP = normalize(positionWorld.sub(cameraPosition));
     const fresP = float(0.04).add(pow(float(1).sub(clamp(dot(gNp, rdP.negate()), 0.0, 1.0)), float(5)).mul(0.96));
-    const skyP = archSkyReflectionTsl(reflect(rdP, gNp), opts.shared.uSunDir, opts.shared.uNight, vec2(bSeed, bAge), opts.shared.uOvercast);
+    const skyP = archSkyReflectionTsl(reflect(rdP, gNp), opts.shared.uSunDir, opts.shared.uNight, vec2(bSeed, bAge), opts.shared.uOvercast, 0);
     // the paint stands in for what is seen through the pane: darker and cooler behind the glass
     const behind = col.mul(vec3(0.42, 0.46, 0.52));
     // low in the street canyon a pane mirrors the buildings opposite, not open sky
     const canyonRefl = mix(float(0.32), float(0.5), smoothstep(3.0, 40.0, levelY));
     col = mix(col, mix(behind, skyP.mul(canyonRefl), clamp(fresP.mul(1.6).add(0.22), 0.0, 0.92)), paintedGlass.mul(0.9));
-    rough = mix(rough, float(0.06), paintedGlass);
+    // 0.06 made the real sun's highlight a pinpoint that jumped window to window as the car moved (every pane seemed to flash); a slightly
+    // softer pane spreads it into one sheen that drifts across the building, like real office glass
+    rough = mix(rough, float(0.16), paintedGlass);
     metal = mix(metal, float(0.0), paintedGlass);
   }
 
   // Warm street-level sodium/amber bounce on lower walls (0..14 m) at night + real 3D car headlight sweep on building walls!
   const isWallMask = wall;
   const streetUplight = float(1.0).sub(smoothstep(float(1.5), float(14.5), levelY)).mul(opts.shared.uNight).mul(isWallMask);
-  const nightStreetBounce = col.mul(vec3(0.24, 0.15, 0.075)).mul(streetUplight).add(apexHeadlightSpotTsl(opts.shared, col).mul(0.60));
+  const nightStreetBounce = col.mul(vec3(0.24, 0.15, 0.075)).mul(streetUplight).add(apexHeadlightSpotTsl(opts.shared, col).mul(0.60).mul(float(1.0).sub(paintedGlass)));
 
   // Hero architectural glass separation: smooth reflective windows + natural warm evening office glow
   if (isHero) {
@@ -516,7 +526,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const rdW = normalize(positionWorld.sub(cameraPosition));
     const pRand = vec2(tslHash2(bayId.add(vec2(4.3, 1.1))), tslHash2(bayId.add(vec2(11.7, 3.9))));
     const ndv = clamp(dot(gN, rdW.negate()), 0.0, 1.0);
-    const fres = float(0.24).add(pow(float(1.0).sub(ndv), float(2.5)).mul(0.76));
+    const fres = float(0.045).add(pow(float(1.0).sub(ndv), float(3.8)).mul(0.78));
     const skyRefl = archSkyReflectionTsl(reflect(rdW, gN), opts.shared.uSunDir, opts.shared.uNight, pRand, opts.shared.uOvercast);
     // Natural clustered floor occupancy + 3D interior parallax depth + ceiling fixture falloff + Venetian blind variation (never flat 2D boxes!)
     const floorSuiteH = tslHash2(vec2(floor(bayId.x.div(8)), bayId.y.add(11.0)));
@@ -643,7 +653,7 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
 
   const rdW = normalize(positionWorld.sub(cameraPosition));
   const ndv = clamp(dot(warpN, rdW.negate()), 0.0, 1.0);
-  const fres = float(0.22).add(pow(float(1.0).sub(ndv), float(2.6)).mul(0.78));
+  const fres = float(0.045).add(pow(float(1.0).sub(ndv), float(3.8)).mul(0.78));
   const reflSky = archSkyReflectionTsl(reflect(rdW, warpN), opts.shared.uSunDir, opts.shared.uNight, pRand, opts.shared.uOvercast).mul(tintVec).mul(float(0.955).add(pRand.x.mul(0.09)));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -729,7 +739,7 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
 
   const glassCanyonAO = mix(float(0.62), float(1.0), smoothstep(float(0.0), float(18.0), levelY));
   const faceSunScale = mix(float(0.56), float(1.08), smoothstep(float(-0.22), float(0.68), dot(gN, normalize(opts.shared.uSunDir))));
-  const glassCol = mix(roomCol, reflSky.mul(faceSunScale), clamp(fres.mul(0.84), 0.28, 0.86)).mul(glassCanyonAO);
+  const glassCol = mix(roomCol, reflSky.mul(faceSunScale), clamp(fres.mul(0.84), 0.10, 0.84)).mul(glassCanyonAO);
   const spandCol = mix(vec3(0.042, 0.056, 0.082).mul(tintVec), reflSky.mul(0.42), clamp(fres.mul(0.54), 0.14, 0.48)).mul(glassCanyonAO);
   const aluCol = vec3(0.068, 0.078, 0.096).mul(glassCanyonAO);
   // A recessed edge darkens near the gasket, with reflected room light on its inner lip.

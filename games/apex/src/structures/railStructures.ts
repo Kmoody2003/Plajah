@@ -37,7 +37,7 @@ export function bridgeType(line: RailLine, b: { from: number; to: number; water:
   const P = line.profile;
   let h = 0; for (let i = b.from; i <= b.to; i++) h = Math.max(h, P.y[i] - Math.max(P.g[i], 0));
   if (h > 45) return { type: 'truss', height: h };
-  if (line.city && !b.water) return { type: 'city', height: h };
+  if (line.city) return { type: 'city', height: h };
   if (line.scenic && h > 12) return { type: 'arch', height: h };
   return { type: 'girder', height: h };
 }
@@ -103,10 +103,27 @@ export function planRailStructures(net: RailNetwork): RailStructurePlan {
             const bx = P.pts[k2][0] + f1.nx * sd * edgeOff, bz = P.pts[k2][1] + f1.nz * sd * edgeOff;
             // Heavy riveted lower plate girder
             out.beams.push({ a: [ax, y0, az], b: [bx, y1, bz], t: 0.78 });
-            // Upper NYC El handrail top chord & diagonal lattice web truss bracing
-            out.beams.push({ a: [ax, r0, az], b: [bx, r1, bz], t: 0.24 });
-            out.beams.push({ a: [ax, y0 + 0.35, az], b: [bx, r1 - 0.1, bz], t: 0.16 });
-            out.beams.push({ a: [ax, r0 - 0.1, az], b: [bx, y1 + 0.35, bz], t: 0.16 });
+            // Short lattice panels follow the girder grade. Put transverse
+            // floor beams below the tracks so the underside reads from the road.
+            const bays = Math.max(1, Math.ceil(Math.hypot(bx-ax,bz-az)/3.6));
+            const point = (j:number, high:boolean): [number,number,number] => {
+              const u=j/bays;
+              return [ax+(bx-ax)*u, high ? r0+(r1-r0)*u : y0+(y1-y0)*u+.34, az+(bz-az)*u];
+            };
+            out.beams.push({a:point(0,true),b:point(bays,true),t:.13});
+            for(let j=0;j<bays;j++){
+              out.beams.push({a:point(j,false),b:point(j,true),t:.11});
+              out.beams.push({a:point(j,!!(j%2)),b:point(j+1,!(j%2)),t:.095});
+              if(sd===1){
+                const u=j/bays;
+                const end=(sign:number):[number,number,number]=>[
+                  P.pts[k][0]*(1-u)+P.pts[k2][0]*u+sign*edgeOff*(f0.nx*(1-u)+f1.nx*u),
+                  y0+(y1-y0)*u-.39,
+                  P.pts[k][1]*(1-u)+P.pts[k2][1]*u+sign*edgeOff*(f0.nz*(1-u)+f1.nz*u)];
+                out.beams.push({a:end(-1),b:end(1),t:.32});
+              }
+            }
+            if(k2===e)out.beams.push({a:point(bays,false),b:point(bays,true),t:.11});
           }
         }
       }

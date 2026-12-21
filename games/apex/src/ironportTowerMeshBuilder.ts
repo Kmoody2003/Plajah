@@ -82,6 +82,7 @@ export function buildIronportTowerWave(opts: {
   lodProfile: TowerLodProfile;
   cellSize: number;
   suffix: string;
+  isolate?: string[];
 }): TowerWaveResult {
   const t0 = performance.now();
   const buckets = new Map<string, IndexedAccum>();
@@ -113,10 +114,11 @@ export function buildIronportTowerWave(opts: {
     const tz = entry.z;
     const cellX = Math.floor(tx / cellSize);
     const cellZ = Math.floor(tz / cellSize);
+    const cell = opts.isolate?.includes(entry.id) ? entry.id : `${cellX},${cellZ}`;
 
     for (const prim of fast.prims) {
       if (prim.group === 'subterranean') continue;
-      const key = `${cellX},${cellZ}|${prim.mat}`;
+      const key = `${cell}|${prim.mat}`;
       let b = buckets.get(key);
       if (!b) {
         b = {

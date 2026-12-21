@@ -25,6 +25,7 @@ export interface VegetationOpts {
   albedoUrl: string;                                       // the map texture, for the colour of the ground a plant stands on
   ground: (x: number, z: number) => number;                // the drawn terrain surface
   ok: (x: number, z: number) => boolean;                   // not a road, pavement, building or water
+  maxDim?: number;                                         // optional max pixel edge for decoded landclass/albedo on mobile
 }
 
 export interface VegetationStats { cells: number; instances: Record<string, number>; genMs: number; drawCalls: number }
@@ -210,7 +211,8 @@ export class Vegetation {
   constructor(private o: VegetationOpts) {
     this.group.name = 'vegetation';
     this.group.userData.veg = this;                                                    // review scripts read the live fade bands and stats
-    void Promise.all([terrainPixels(o.classUrl), terrainPixels(o.albedoUrl)]).then(([c, a]) => { this.cls = c; this.alb = a; this.dirty = true; }).catch((e) => console.warn('vegetation data failed', e));
+    const md = o.maxDim ?? 0;
+    void Promise.all([terrainPixels(o.classUrl, md), terrainPixels(o.albedoUrl, md)]).then(([c, a]) => { this.cls = c; this.alb = a; this.dirty = true; }).catch((e) => console.warn('vegetation data failed', e));
     this.build();
   }
 
@@ -306,7 +308,8 @@ export class Vegetation {
           float onScreen = (vClip.z < -12.0 || abs(vClip.x) > vClip.w + 18.0) ? 0.0 : 1.0;
           // Keep grass 100% constant height across its ring (ZERO height sprouting/popping as you drive closer — pure smooth IGN dither crossfade!)
           float hScale = aRS.y * onScreen;
-          vec3 vp = vec3(position.x * uSpread, position.y, position.z * uSpread) * hScale;
+          float footprint = max(hScale, 0.20 * onScreen);
+          vec3 vp = position * vec3(uSpread * footprint, hScale, uSpread * footprint);
           if (vfade <= 0.002) vp = vec3(0.0);
           vec3 rotP = vec3(vp.x * vc + vp.z * vs, vp.y, -vp.x * vs + vp.z * vc);
           if (vfade > 0.002 && onScreen > 0.5) {
@@ -453,8 +456,8 @@ export class Vegetation {
 
   private build(): void {
     // True curved 3D tapered multi-blade strand clusters (3 overlapping tiers reaching 265 m across the full camera frame!)
-    const nearBladeGeo = buildCurvedBladeClusterGeo(6, 4);
-    const midBladeGeo = buildCurvedBladeClusterGeo(4, 2);
+    const nearBladeGeo = buildCurvedBladeClusterGeo(9, 3, true);
+    const midBladeGeo = buildCurvedBladeClusterGeo(4, 2, true);
     const farBladeGeo = buildCurvedBladeClusterGeo(3, 1);
     // Tall arching roadside meadow/fescue grass + growing corn/wheat crop stalks!
     const tallVergeGeo = buildCurvedBladeClusterGeo(5, 3);
@@ -503,7 +506,7 @@ export class Vegetation {
         if (dens < ihash(i, j, 3)) return null;
         const dry = Math.max(s.sand * 0.65, s.field * ihash(i, j, 9) * 0.28);
         const baseH = pop
-          ? (0.11 + ihash(i, j, 4) * 0.06 + patch * 0.04)
+          ? (0.105 + ihash(i, j, 4) * 0.022 + patch * 0.018)
           : (0.17 + ihash(i, j, 4) * 0.11 + patch * 0.07) * (s.sand > 0.45 ? 1.2 : 1);
         return { scale: baseH, col: grassCol(x, z, s, pop ? dry * 0.30 : dry) };
       },
@@ -519,7 +522,7 @@ export class Vegetation {
         const dens = Math.min(1.0, (pop ? 0.86 : 0.92) + s.field * 0.16 + patch * 0.14) * (1 - s.sand * 0.28);
         if (dens < ihash(i, j, 3)) return null;
         const h = pop
-          ? (0.14 + ihash(i, j, 4) * 0.06 + patch * 0.04)
+          ? (0.105 + ihash(i, j, 4) * 0.022 + patch * 0.018)
           : (0.22 + ihash(i, j, 4) * 0.12 + patch * 0.08);
         return { scale: h, col: grassCol(x, z, s, pop ? 0.08 : Math.max(s.sand * 0.65, s.field * 0.20)) };
       },

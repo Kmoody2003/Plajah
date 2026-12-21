@@ -15,6 +15,7 @@ import {
   pow, smoothstep, uniform, vec3,
 } from 'three/tsl';
 import { ClusteredLightManager, type ClusterBinningResult, type DynamicLight } from './clusteredLights';
+import type { LocalRadianceGi } from './localRadianceGi';
 import { IrradianceProbeVolume } from './probesGi';
 import { FROXEL_TIER_CONFIGS, type FroxelGridConfig } from './froxelFog';
 import { bakeIrradianceProbes, type BakedIrradianceProbe } from '../../services/gamestudio/compiler/lightBaker';
@@ -86,6 +87,8 @@ export function createDirectionalBounce() {
 
 export interface PlaykitGiUniforms {
   directional?: ReturnType<typeof createDirectionalBounce>;
+  /** per-place baked lighting (playkit/render/localRadianceGi.ts); set before materials are built, off by default */
+  localRadiance?: LocalRadianceGi;
   /** Sky/canopy upper hemisphere GI bounce (RGB linear). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   uGiUpper: any;
@@ -521,6 +524,8 @@ export interface SurfaceEnhanceOptions {
   giBounceStrength?: number;
   /** Opt in per material, keeping existing art direction for other scenes. */
   directionalBounce?: boolean;
+  /** false: skip the per-place lighting lookup (a material already at WebGPU's 16-texture limit) */
+  localRadiance?: boolean;
   /** Optional subtle translucent edge rim (moss/foliage/organic SSS). */
   sssColorHex?: number;
   sssStrength?: number;
@@ -563,7 +568,14 @@ export function enhanceMaterialWithPlaykitGi(
   //    CRITICAL: hoist `mat.colorNode` into a single WGSL local variable via `.toVar()` so referencing it in `emissiveNode`
   //    NEVER duplicates the entire albedo shader graph (terrain noise/biomes, facade parallax, foliage textures) twice per pixel!
   const upT = normalWorld.y.mul(0.5).add(0.5).clamp(0.0, 1.0);
-  const hemiGi = mix(gi.uGiLower.rgb as THREE.Node<'vec3'>, gi.uGiUpper.rgb as THREE.Node<'vec3'>, upT);
+  // per-place baked lighting: this pixel's own up / down / horizon ratio over the focus' (1 at the focus, so today's look there)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rel: any = gi.localRadiance && opts.localRadiance !== false ? gi.localRadiance.relNode().toVar() : null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const giUp: any = rel ? (gi.uGiUpper.rgb as any).mul(rel.x) : gi.uGiUpper.rgb;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const giDown: any = rel ? (gi.uGiLower.rgb as any).mul(rel.y) : gi.uGiLower.rgb;
+  const hemiGi = mix(giDown as THREE.Node<'vec3'>, giUp as THREE.Node<'vec3'>, upT);
   const warmInt = vec3(0.55, 0.34, 0.14);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let surfAlb: any;
@@ -581,7 +593,7 @@ export function enhanceMaterialWithPlaykitGi(
     // Match Playkit WebGL's horizon lobe. Conductors reflect their surroundings
     // through the specular path and should receive little diffuse fill.
     const facing = dot(normalWorld, light.direction).mul(0.5).add(0.5).clamp(0, 1);
-    incident = mix(hemiGi, light.horizon.rgb, facing.mul(0.34));
+    incident = mix(hemiGi, rel ? light.horizon.rgb.mul(rel.z) : light.horizon.rgb, facing.mul(0.34));
     const metal = (mat.metalnessNode as THREE.Node<'float'> | null) ?? float(mat.metalness);
     surfAlb = surfAlb.mul(float(1).sub(metal.clamp(0, 1).mul(0.75))).mul(light.weight);
   }

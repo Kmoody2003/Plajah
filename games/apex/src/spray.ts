@@ -267,7 +267,9 @@ export class SprayFx {
     if (speed > 10 && Math.random() < k * dt * 36) this.emit(x, y + 0.25, z, vx * 0.32, 0.7 + Math.random() * 0.9, vz * 0.32, 0.65 + Math.random() * 0.6, 0.85 + Math.random() * 0.6, 0.065 * Math.min(1, k), 0.12);
   }
 
-  update(dt: number): void {
+  /** `cam`: the camera position, so a plume right in front of the lens (a rival's spray when cars bunch up in rain) is capped at 0.6x its distance
+   *  and fades out inside ~2 m: without it a few 4 m plumes at the lens were full-screen blended layers, the frame drop when cars came close */
+  update(dt: number, cam?: { x: number; y: number; z: number }): void {
     const decay = Math.exp(-dt * 0.9);
     const wx = this.wind.x, wz = this.wind.y;
     for (let i = 0; i < N; i++) {
@@ -282,6 +284,11 @@ export class SprayFx {
       this.rot[i] += this.rotV[i] * dt;
       this.alpha[i] = this.alpha0[i] * Math.min(1, t * 2.2) * (1 - (1 - t) * 0.3);
       this.size[i] = this.size0[i] * (1 + (1 - t) * (this.grav[i] < 1 ? 2.6 : 0.45));
+      if (cam) {
+        const dx = this.pos[i * 3] - cam.x, dy = this.pos[i * 3 + 1] - cam.y, dz = this.pos[i * 3 + 2] - cam.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (this.size[i] > d * 0.6) this.size[i] = d * 0.6;
+        if (d < 2.2) this.alpha[i] *= Math.max(0, (d - 0.6) / 1.6);
+      }
     }
     this.posAttr.needsUpdate = true;
     this.sizeAttr.needsUpdate = true;

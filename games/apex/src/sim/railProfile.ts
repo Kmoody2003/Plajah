@@ -88,7 +88,9 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
   for (const sp of spans) {
     const spanLen = (sp.b - sp.a + 1) * STEP;
     const bankA = g[Math.max(0, sp.a - 1)], bankB = g[Math.min(n - 1, sp.b + 1)];
-    if (spanLen < (opts.tunnelWater ?? TUNNEL_MIN_SPAN)) {
+    // Authored crossings override the generic shipping-channel rule.
+    const crossing = opts.forced?.find(f => f.from <= sp.b * STEP && f.to >= sp.a * STEP);
+    if (crossing ? crossing.mode === 'viaduct' : spanLen < (opts.tunnelWater ?? TUNNEL_MIN_SPAN)) {
       // creeks and narrow channels: a bridge
       const deck = Math.max(bankA, bankB, 1) + BRIDGE_CLEAR;
       for (let i = 0; i < n; i++) { const d = i < sp.a ? sp.a - i : i > sp.b ? i - sp.b : 0; lb[i] = Math.max(lb[i], deck - gr * d); }

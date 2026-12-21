@@ -1,3 +1,4 @@
+import { metroCar } from './metroCar';
 import * as THREE from 'three';
 import type { RailLine, RailNetwork, Train, TrainSim } from './sim/rail';
 import { type RailProfile, profileModeAt } from './sim/railProfile';
@@ -697,7 +698,8 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       let mesh: THREE.Object3D;
       const L = t.carLen - 0.6;
       const lastCar = k === numCars - 1;
-      const sheet = t.kind === 'passenger' ? stockCar(k === 0 || lastCar ? 'cabcar' : 'coach', L, lastCar && k > 0)
+      const city = net.lines[t.line].city && t.kind === 'passenger';
+      const sheet = city ? metroCar(L,k===0?'front':lastCar?'rear':'middle') : t.kind === 'passenger' ? stockCar(k === 0 || lastCar ? 'cabcar' : 'coach', L, lastCar && k > 0)
         : k === 0 ? stockCar('loco', 22)
         : lastCar ? stockCar('caboose', 12)
         : stockCar((['hopper', 'hopper', 'tanker', 'boxcar', 'boxcar', 'flatcar', 'wellcar', 'autorack'] as const)[Math.floor(r() * 8)], L);

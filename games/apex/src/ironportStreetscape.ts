@@ -122,18 +122,26 @@ interface Placed {
 
 export function buildIronportStreetscape(
   entries: Array<{ entry: PersistentTowerEntry; groundY: number }>,
-  opts: { maxTexAniso?: number } = {},
+  opts: {
+    material?: (id:string)=>THREE.Material;
+    maxTexAniso?: number;
+    /** true where (x, z) within r of a road / race course: a plaza piece there is skipped (the Duomo's front bollards stood in the racing line) */
+    onRoad?: (x: number, z: number, r: number) => boolean;
+    /** the drawn ground: a piece out in front of a building on a slope sits on the ground where it lands (the steps and planters were 1-2 m under it) */
+    groundAt?: (x: number, z: number) => number;
+  } = {},
 ): StreetscapeSystem {
   const group = new THREE.Group();
   group.name = 'ironport-streetscape-plazas';
 
-  const paverTex = makePaverTexture();
-  paverTex.anisotropy = opts.maxTexAniso ?? 2;
+  const paverTex = opts.material ? null : makePaverTexture();
+  if(paverTex) paverTex.anisotropy = opts.maxTexAniso ?? 2;
   const doorTex = makeRollupDoorTexture();
 
   const buckets = {
     apron: [] as Placed[],
     walkStep: [] as Placed[],
+    marble: [] as Placed[],
     planter: [] as Placed[],
     shrub: [] as Placed[],
     trunk: [] as Placed[],
@@ -164,6 +172,13 @@ export function buildIronportStreetscape(
     baseQ.setFromAxisAngle(up, rotY);
     localV.set(lx, ly, lz).applyQuaternion(baseQ);
     pos.set(bx + localV.x, by + localV.y, bz + localV.z);
+    // nothing from a building's plaza stands on a road: the clamp on the apron size uses the distance from the building's centre, which can't see
+    // which face fronts the course, so a close building (31 m) got steps and lit bollards out in the racing line. The apron is ground paving and
+    // stays (its size is clamped already); every other piece is checked where it actually lands.
+    if (opts.onRoad && list !== buckets.apron && opts.onRoad(pos.x, pos.z, Math.max(sx, sz) * 0.5 + 0.8)) return;
+    // the plaza is laid at the building's base: where the ground in front rises above it, lift the piece by the rise (never lower it: down-slope the
+    // apron's deep footing shows as a plinth, as built)
+    if (opts.groundAt && list !== buckets.apron) { const rise = opts.groundAt(pos.x, pos.z) - by; if (rise > 0.05) pos.y += rise; }
     scl.set(sx, sy, sz);
     const m = new THREE.Matrix4().compose(pos, baseQ, scl);
     list.push(color !== undefined ? { m, c: new THREE.Color(color) } : { m });
@@ -179,21 +194,40 @@ export function buildIronportStreetscape(
     const hd = d * 0.5;
     // Clamp apron overhang strictly clear of the Grand Circuit asphalt edge!
     const dist = Number.isFinite(entry.circuitDist) ? entry.circuitDist : 40;
-    const pad = Math.min(isCathedral ? 8.5 : 5.8, Math.max(2.2, dist - Math.max(hw, hd) - 1.5));
-    const frontPad = Math.max(2.6, Math.min(isCathedral ? 10.5 : 7.0, pad * 1.25));
-    const backPad = Math.max(2.6, Math.min(isCathedral ? 5.0 : 5.8, pad));
+    let pad = Math.min(isCathedral ? 8.5 : 5.8, Math.max(2.2, dist - Math.max(hw, hd) - 1.5));
+    let frontPad = Math.max(2.6, Math.min(isCathedral ? 10.5 : 7.0, pad * 1.25));
+    let backPad = Math.max(2.6, Math.min(isCathedral ? 5.0 : 5.8, pad));
+    // the centre distance can't tell which face fronts a road: shrink the paving until no corner or edge midpoint of it lands on one
+    if (opts.onRoad) {
+      const c = Math.cos(entry.rotY), s = Math.sin(entry.rotY);
+      const hits = () => {
+        for (const [lx, lz] of [[-1, 1], [0, 1], [1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0]] as const) {
+          const px = lx * (hw + pad), pz = lz > 0 ? hd + frontPad : lz < 0 ? -hd - backPad : 0;
+          if (opts.onRoad!(entry.x + px * c + pz * s, entry.z - px * s + pz * c, 0.5)) return true;
+        }
+        return false;
+      };
+      for (let k = 0; k < 8 && hits(); k++) { pad *= 0.6; frontPad *= 0.6; backPad *= 0.6; }
+    }
     const totalW = w + pad * 2;
     const totalD = d + frontPad + backPad;
     const midZ = (frontPad - backPad) * 0.5;
 
     // 1. Paved city-block granite/concrete plaza apron seated deep into slopes so ZERO green grass shows underneath!
     const apronTone = isCathedral ? 0xaba294 : isHistoric ? 0x9b968d : (i % 3 === 0 ? 0x8d9196 : 0x96989b);
-    pushBox(buckets.apron, entry.x, groundY, entry.z, entry.rotY, 0, -0.34, midZ, totalW, 0.88, totalD, apronTone);
+    // a level slab only where the ground under it is level: on a sloping street the terrain cut through it and the paving showed in scallops
+    let apronLevel = true;
+    if (opts.groundAt) {
+      const c = Math.cos(entry.rotY), s = Math.sin(entry.rotY); let lo = Infinity, hi = -Infinity;
+      for (const u of [-0.5, 0, 0.5]) for (const v of [-0.5, 0, 0.5]) { const px = u * totalW, pz = midZ + v * totalD, g = opts.groundAt(entry.x + px * c + pz * s, entry.z - px * s + pz * c); lo = Math.min(lo, g); hi = Math.max(hi, g); }
+      apronLevel = hi - lo <= 0.35;
+    }
+    if (apronLevel) pushBox(buckets.apron, entry.x, groundY, entry.z, entry.rotY, 0, -0.34, midZ, totalW, 0.88, totalD, apronTone);
 
     // 2. Front walk-up pedestrian plaza terrace & wide entry steps (+Z face)
     const entryW = Math.min(w * 0.62, isCathedral ? 22 : 16);
     pushBox(buckets.walkStep, entry.x, groundY, entry.z, entry.rotY, 0, 0.16, hd + 1.35, entryW + 2.4, 0.24, 2.7, isCathedral ? 0xc2b8a8 : 0xb2ada4);
-    pushBox(buckets.walkStep, entry.x, groundY, entry.z, entry.rotY, 0, 0.28, hd + 0.65, entryW + 0.8, 0.24, 1.3, isCathedral ? 0xc8bfb0 : 0xb9b4ab);
+    pushBox(isCathedral || isHistoric ? buckets.marble : buckets.walkStep, entry.x, groundY, entry.z, entry.rotY, 0, 0.28, hd + 0.65, entryW + 0.8, 0.24, 1.3, isCathedral ? 0xc8bfb0 : 0xb9b4ab);
 
     // Walkway strip reaching forward to the sidewalk edge
     const pathLen = Math.max(2.2, frontPad - 1.2);
@@ -204,6 +238,15 @@ export function buildIronportStreetscape(
       const canopyW = Math.min(w * 0.44, 13.5);
       const canopyY = 4.55;
       pushBox(buckets.canopy, entry.x, groundY, entry.z, entry.rotY, 0, canopyY, hd + 1.55, canopyW, 0.34, 3.1, isHistoric ? 0x3b352c : 0x262d36);
+      // Flush transom and jambs with a paired entrance at the centre.
+      const half=canopyW*.41;
+      const frame=(x:number,y:number,w:number,h:number,z=.43)=>pushBox(buckets.canopy,entry.x,groundY,entry.z,entry.rotY,x,y,hd+z,w,h,.10,0xbec5cb);
+      for(const x of [-half,-1.12,0,1.12,half])frame(x,2.24,.078,3.74);
+      frame(0,2.94,2*half,.105);
+      for(const sign of [-1,1]){
+        frame(sign*.17,1.53,.041,.76,.54);
+        for(const y of [1.2,1.86])frame(sign*.17,y,.043,.044,.45);
+      }
       pushBox(buckets.lobby, entry.x, groundY, entry.z, entry.rotY, 0, 2.15, hd + 0.18, canopyW * 0.82, 3.9, 0.42);
     } else {
       // Cathedral grand entry doors warm glow + plaza lantern bollards
@@ -245,7 +288,9 @@ export function buildIronportStreetscape(
 
         // Plaza bench along wide front walkways
         if (frontPad >= 4.0 && pW >= 3.0 && !isCathedral) {
-          pushBox(buckets.bench, entry.x, groundY, entry.z, entry.rotY, px * 0.85, 0.38, pOffZ + pD * 0.5 + 0.65, 1.95, 0.48, 0.58, 0x5c432d);
+          const x=px*.85,z=pOffZ+pD*.5+.65;
+          for(const dz of [-.2,0,.2])pushBox(buckets.bench,entry.x,groundY,entry.z,entry.rotY,x,.53,z+dz,1.95,.068,.178,0x885f40);
+          for(const offset of [-.74,.74])pushBox(buckets.canopy,entry.x,groundY,entry.z,entry.rotY,x+offset,.30,z,.08,.40,.5,0x535960);
         }
       }
     }
@@ -293,7 +338,11 @@ export function buildIronportStreetscape(
     im.receiveShadow = optsInst?.receive !== false;
     for (let i = 0; i < items.length; i++) {
       im.setMatrixAt(i, items[i].m);
-      if (items[i].c) im.setColorAt(i, items[i].c!);
+      if (items[i].c) {
+        const tone=items[i].c!;
+        if(opts.material && ['apron','planters','walk-steps','marble'].includes(name)) tone.lerp(new THREE.Color(0xffffff),.65);
+        im.setColorAt(i,tone);
+      }
     }
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -303,7 +352,7 @@ export function buildIronportStreetscape(
     geos.push(geo);
   };
 
-  // Shared materials (11 draw calls total for ALL 650 buildings!)
+  // Shared materials, one instanced draw per populated bucket.
   const apronMat = new THREE.MeshStandardMaterial({ map: paverTex, color: 0xffffff, roughness: 0.88, metalness: 0.04 });
   const stepMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0.04 });
   const planterMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02 });
@@ -332,14 +381,17 @@ export function buildIronportStreetscape(
 
   mats.push(apronMat, stepMat, planterMat, shrubMat, trunkMat, crownMat, canopyMat, lobbyMat, bollardLitMat, dockDoorMat, dockBollardMat, serviceMat, benchMat);
 
-  buildInst('apron', new THREE.BoxGeometry(1, 1, 1), apronMat, buckets.apron, { cast: false, receive: true });
-  buildInst('walk-steps', new THREE.BoxGeometry(1, 1, 1), stepMat, buckets.walkStep, { cast: false, receive: true });
-  buildInst('planters', new THREE.BoxGeometry(1, 1, 1), planterMat, buckets.planter, { cast: false, receive: true });
+  // Shared maps and wetness uniforms are owned by the tower runtime.
+  const surface=(id:string,fallback:THREE.Material)=>opts.material?.('street_'+id) ?? fallback;
+  if(buckets.marble.length)buildInst('marble',new THREE.BoxGeometry(),surface('entry',stepMat),buckets.marble);
+  buildInst('apron', new THREE.BoxGeometry(1, 1, 1), surface('plaza',apronMat), buckets.apron, { cast: false, receive: true });
+  buildInst('walk-steps', new THREE.BoxGeometry(1, 1, 1), surface('curb',stepMat), buckets.walkStep, { cast: false, receive: true });
+  buildInst('planters', new THREE.BoxGeometry(1, 1, 1), surface('plaza',planterMat), buckets.planter, { cast: false, receive: true });
   buildInst('shrubs', new THREE.BoxGeometry(1, 1, 1), shrubMat, buckets.shrub, { cast: false, receive: true });
   buildInst('tree-trunks', new THREE.CylinderGeometry(0.32, 0.5, 1, 6), trunkMat, buckets.trunk, { cast: false, receive: true });
   buildInst('tree-crowns', makePlazaCrownGeometry(), crownMat, buckets.crown, { cast: false, receive: true });
-  buildInst('canopies', new THREE.BoxGeometry(1, 1, 1), canopyMat, buckets.canopy, { cast: false, receive: true });
-  buildInst('lobby-glass', new THREE.BoxGeometry(1, 1, 1), lobbyMat, buckets.lobby, { cast: false, receive: false });
+  buildInst('canopies', new THREE.BoxGeometry(1, 1, 1), surface('frame',canopyMat), buckets.canopy, { cast: false, receive: true });
+  buildInst('lobby-glass', new THREE.BoxGeometry(1, 1, 1), opts.material?.('b_glass') ?? lobbyMat, buckets.lobby, { cast: false, receive: false });
   buildInst('bollards-lit', new THREE.CylinderGeometry(0.38, 0.45, 1, 8), bollardLitMat, buckets.bollardLit, { cast: false, receive: true });
   buildInst('dock-doors', new THREE.BoxGeometry(1, 1, 1), dockDoorMat, buckets.dockDoor, { cast: false, receive: true });
   buildInst('dock-bollards', new THREE.CylinderGeometry(0.45, 0.5, 1, 8), dockBollardMat, buckets.dockBollard, { cast: false, receive: true });
@@ -358,7 +410,7 @@ export function buildIronportStreetscape(
     dispose() {
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
-      paverTex.dispose();
+      paverTex?.dispose();
       doorTex.dispose();
       group.clear();
     },

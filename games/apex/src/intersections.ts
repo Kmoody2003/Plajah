@@ -110,6 +110,7 @@ export function buildIntersections(sig: SignalSystem, g: RoadGraph, ground: (x: 
     if (j.control === 'none') return;
     j.approaches.forEach((a, ai) => {
       if (!(a.stopSign || j.control === 'signal')) return;
+      if (a.cls === 'dirt') return; // unpaved farm/dirt tracks carry no painted white stop line
       boxStats.lines++;
       const e = g.edges[a.edge], sm = sampleAt(e.pts, e.cum, a.stopS), one = e.twin < 0;
       const from = nodeJ.get(e.a);

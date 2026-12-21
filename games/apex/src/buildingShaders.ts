@@ -1,3 +1,4 @@
+import { surfaceVisibility } from '../../../playkit/world/viewDetail';
 /**
  * buildingShaders.ts — Next-Gen Architectural Photorealism Shaders for Ironport & Regional Towns.
  *
@@ -20,7 +21,7 @@
  */
 import * as THREE from 'three';
 import {
-  PK_WEBGL_GI_PARS,
+  pkWebglGiPars,
   buildPlaykitGiInjectGlsl,
   type PlaykitWebGLGiUniforms,
 } from '../../../playkit/render/webglLighting';
@@ -34,7 +35,7 @@ float bvn(vec3 p) {
              mix(mix(bh3(i + vec3(0, 0, 1)), bh3(i + vec3(1, 0, 1)), f.x), mix(bh3(i + vec3(0, 1, 1)), bh3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 // Procedural sky + wispy cloud + city-canyon reflection + warm sun-disk glint for architectural glass
-vec3 archSkyReflection(vec3 refl, vec3 sunDir, float nightK, vec2 paneRand) {
+vec3 archSkyReflection(vec3 refl, vec3 sunDir, float nightK, vec2 paneRand, vec3 wp) {
   float ry = refl.y;
   // Below horizon: reflected dark urban canyon & warm sunlit street bounce (never empty void!)
   vec3 canyon = mix(vec3(0.06, 0.075, 0.095), vec3(0.24, 0.22, 0.20), smoothstep(-0.45, 0.0, ry));
@@ -44,7 +45,9 @@ vec3 archSkyReflection(vec3 refl, vec3 sunDir, float nightK, vec2 paneRand) {
   vec3 skyCol = mix(horizDay, zenithDay, smoothstep(0.0, 0.62, ry));
   // Soft sunlit cloud bands mirrored across tall glass facades
   if (ry > 0.02) {
-    vec2 clUv = refl.xz / (ry + 0.22) * 0.65 + paneRand * 0.05;
+    // world-anchored & grazing-clamped: follow the reflected ray up to a cloud deck 1.5 km up (capped at 3.2 km so
+    // street-level grazing angles don't slide 25 km across the sky when the car turns)
+    vec2 clUv = (wp.xz + refl.xz * min(3200.0, (1500.0 - wp.y) / max(ry, 0.22))) / 2600.0;
     float cl = bvn(vec3(clUv * 1.8, 1.7)) * 0.62 + bvn(vec3(clUv * 4.3, 4.1)) * 0.38;
     float clMask = smoothstep(0.46, 0.78, cl) * smoothstep(0.02, 0.24, ry);
     vec3 clCol = mix(vec3(0.95, 0.90, 0.84), vec3(1.0, 0.97, 0.92), clamp(sunDir.y * 1.4, 0.0, 1.0));
@@ -199,7 +202,7 @@ export function patchFacadeMasonry(
   v4?: FacadeV4Maps,
   gi?: PlaykitWebGLGiUniforms
 ): void {
-  if (isHero) mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1.0, 2.6);
+  if (isHero) mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1.0, 1.35);
   const sDirU = sunDirU ?? { value: new THREE.Vector3(-0.7, 0.45, -0.2).normalize() };
   const hMap = v4?.heightMap ?? null;
   const oMap = v4?.ormMap ?? null;
@@ -329,7 +332,7 @@ export function patchFacadeMasonry(
         float v4Rgh = clamp(v4Orm.g, 0.03, 0.98);
         float v4Mtl = clamp(v4Orm.b, 0.0, 1.0);` : '';
 
-    const giPars = hasGi ? PK_WEBGL_GI_PARS : '';
+    const giPars = hasGi ? pkWebglGiPars(gi) : '';
     let fs = sh.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vFW;\nvarying vec3 vFWN;\nuniform float uWetF, uNightF;\nuniform vec3 uSunF;\n${giPars}${v4UniformDecls}${SHARED_GLSL}`)
       .replace('#include <logdepthbuf_fragment>', `#include <logdepthbuf_fragment>\n${pomBlock}`);
@@ -357,11 +360,11 @@ export function patchFacadeMasonry(
             vec2 pRand = vec2(bh2(bIdH + 4.3), bh2(bIdH + 11.7));
             vec3 warpNH = normalize(gNH + vec3((pRand.x - 0.5) * 0.08, (pRand.y - 0.5) * 0.06, (0.5 - pRand.x) * 0.08));
             float ndvH = clamp(dot(warpNH, -rdH), 0.0, 1.0);
-            float fresH = 0.24 + 0.76 * pow(1.0 - ndvH, 2.5);
-            vec3 skyReflH = archSkyReflection(reflect(rdH, warpNH), uSunF, uNightF, pRand);
+            float fresH = 0.045 + 0.78 * pow(1.0 - ndvH, 3.8);
+            vec3 skyReflH = archSkyReflection(reflect(rdH, warpNH), uSunF, uNightF, pRand, vFW);
             float warmLitH = step(0.64, bh2(bIdH + 17.3));
             vec3 deepRoom = mix(vec3(0.06, 0.08, 0.11), vec3(0.32, 0.25, 0.17), warmLitH * (0.45 + 0.55 * uNightF));
-            heroGlassCol = mix(deepRoom, skyReflH, clamp(fresH * 0.88, 0.30, 0.92));
+            heroGlassCol = mix(deepRoom, skyReflH, clamp(fresH * 0.88, 0.10, 0.86));
           }
         }` : '';
 
@@ -369,7 +372,7 @@ export function patchFacadeMasonry(
       .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace(/vMapUv/g, 'pUv') + ormSample + heroDetect + `
         float bldDist = length(vViewPosition);
         vec3 weathered = facadeWeatherAAA(diffuseColor.rgb, vFW, normalize(vFWN), bldDist, uWetF, fMicro);
-        ${hasO ? 'weathered *= mix(0.58, 1.06, v4Ao);' : ''}
+        ${hasO ? `weathered *= mix(${surfaceVisibility.masonry.directFloor}, 1.06, v4Ao);` : ''}
         weathered *= pomShadow;
         diffuseColor.rgb = mix(
           weathered,
@@ -403,7 +406,8 @@ export function patchFacadeMasonry(
           reflectedLight.indirectSpecular += skyFill * fresB * (0.045 + 0.14 * uWetF) * (1.0 - heroGlass * 0.65);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * warmBounce * 0.11 * (1.0 - heroGlass);
         }
-        ${hasGi ? buildPlaykitGiInjectGlsl('1.0 - heroGlass * 0.72') : ''}`)
+        ${hasGi ? buildPlaykitGiInjectGlsl('1.0 - heroGlass * 0.72') : ''}
+        ${hasO ? `reflectedLight.indirectDiffuse *= mix(${surfaceVisibility.masonry.ambientFloor}, 1.0, v4Ao);` : ''}`)
       .replace('#include <dithering_fragment>', `
         gl_FragColor.rgb = applyAerialDepth(gl_FragColor.rgb, vFW, uSunF, length(vViewPosition), uNightF);
         #include <dithering_fragment>`);
@@ -441,8 +445,8 @@ export function patchGlassInterior(
   gi?: PlaykitWebGLGiUniforms
 ): void {
   mat.metalness = 0.14;
-  mat.roughness = 0.032;
-  mat.envMapIntensity = 4.2;
+  mat.roughness = 0.055;
+  mat.envMapIntensity = 1.15;
   mat.color.setHex(0xffffff);
   const sDirU = sunDirU ?? { value: new THREE.Vector3(-0.7, 0.45, -0.2).normalize() };
   const hasGi = !!gi;
@@ -482,7 +486,7 @@ export function patchGlassInterior(
         varying vec3 vGW; varying float vBayHeight; varying vec3 vGN;
         uniform float uNightG, uCurtain, uIsV3;
         uniform vec3 uSunG;
-        ${hasGi ? PK_WEBGL_GI_PARS : ''}
+        ${hasGi ? pkWebglGiPars(gi) : ''}
         ${SHARED_GLSL}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec3 gNorm = normalize(vGN);
@@ -537,24 +541,24 @@ export function patchGlassInterior(
             rCol = mix(vec3(0.08, 0.11, 0.15), rEmis * 0.65 + vec3(0.18, 0.16, 0.14), litD);
           }
 
-          // Physical Schlick Fresnel + luminous sky/cloud/sun-glint mirror reflection
+          // Physical Schlick Fresnel (F0=0.045) + luminous sky/cloud reflection (single-counted, no daytime emissive glare!)
           float ndv = clamp(dot(warpN, -rdW), 0.0, 1.0);
-          float fres = 0.22 + 0.78 * pow(1.0 - ndv, 2.6);
+          float fres = 0.045 + 0.78 * pow(1.0 - ndv, 3.8);
           float topShade = 0.72 + 0.28 * smoothstep(0.0, 0.14, 1.0 - winUv.y);
-          vec3 reflSky = archSkyReflection(reflect(rdW, warpN), uSunG, uNightG, pRand) * ${tintVec} * (0.955 + 0.09 * pRand.x);
-          vec3 glassCol = mix(rCol * topShade, reflSky, clamp(fres * 0.92, 0.28, 0.94));
+          vec3 reflSky = archSkyReflection(reflect(rdW, warpN), uSunG, uNightG, pRand, vGW) * ${tintVec} * (0.955 + 0.09 * pRand.x);
+          vec3 glassCol = mix(rCol * topShade, reflSky, clamp(fres * 0.88, 0.10, 0.86));
 
           // Polished spandrel glass (reflective dark back-painted glass, not flat matte charcoal!)
-          vec3 spandCol = mix(vec3(0.10, 0.12, 0.15) * ${tintVec}, reflSky * 0.52, clamp(fres * 0.65, 0.18, 0.62));
+          vec3 spandCol = mix(vec3(0.10, 0.12, 0.15) * ${tintVec}, reflSky * 0.52, clamp(fres * 0.65, 0.12, 0.56));
           vec3 aluCol = vec3(0.22, 0.24, 0.27);
           vec3 cwFinal = mix(glassCol, spandCol, spand);
           cwFinal = mix(cwFinal, aluCol, bars);
 
           diffuseColor.rgb = mix(diffuseColor.rgb, cwFinal, gWall);
-          gRough = mix(mix(0.028, 0.14, spand), 0.26, bars);
+          gRough = mix(mix(0.055, 0.14, spand), 0.26, bars);
           gMetal = mix(mix(0.16, 0.28, spand), 0.82, bars);
-          gEmis = (rEmis * (0.85 + 0.45 * (1.0 - fres)) + reflSky * (0.28 * fres * (1.0 - uNightG))) * gGlass * gWall;
-          gPaneJitter = (pRand - 0.5) * 0.055 * gGlass * gWall;
+          gEmis = (rEmis * (0.85 + 0.45 * (1.0 - fres)) + reflSky * (0.12 * fres * smoothstep(0.15, 0.90, uNightG))) * gGlass * gWall;
+          gPaneJitter = (pRand - 0.5) * 0.022 * gGlass * gWall;
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, gRough, gWall);`)
@@ -687,10 +691,10 @@ export function patchPunchedInterior(
               float topRecess = 0.28 + 0.72 * smoothstep(0.0, 0.22, 1.0 - wUv.y);
               float sideRecess = 0.72 + 0.28 * smoothstep(0.0, 0.14, min(wUv.x, 1.0 - wUv.x));
               float ndv = clamp(dot(gN, -rdW), 0.0, 1.0);
-              float fres = 0.22 + 0.78 * pow(1.0 - ndv, 2.6);
+              float fres = 0.045 + 0.78 * pow(1.0 - ndv, 3.8);
               vec2 pRand = vec2(bh2(rId + 7.1), bh2(rId + 19.7));
-              vec3 skyGlass = archSkyReflection(reflect(rdW, gN), uSunP, uNightG, pRand);
-              vec3 paneCol = mix(rCol * topRecess * sideRecess, skyGlass, clamp(fres * 0.86, 0.26, 0.90));
+              vec3 skyGlass = archSkyReflection(reflect(rdW, gN), uSunP, uNightG, pRand, vPW);
+              vec3 paneCol = mix(rCol * topRecess * sideRecess, skyGlass, clamp(fres * 0.86, 0.10, 0.86));
               vec3 sashCol = vec3(0.075, 0.08, 0.09);
               vec3 finalWin = mix(paneCol, sashCol, metalBar);
 

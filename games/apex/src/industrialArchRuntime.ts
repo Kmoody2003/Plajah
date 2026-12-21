@@ -60,32 +60,35 @@ function makeIndexedGeo(c: IndustrialChunkPayload): THREE.BufferGeometry {
 
 function createApronTexture(aniso: number): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
-  const W = 512, H = 512;
+  const W = aniso <= 1 ? 256 : 512, H = W;
+  const S = W / 512;
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
-  ctx.fillStyle = '#5c5a55';
-  ctx.fillRect(0, 0, W, H);
-  // Concrete expansion slabs + weathered oil stains & grit speckle
+  // Fast ImageData concrete aggregate fill (replaces 6,000 ctx.fillRect calls)
   let s = 8821;
   const rnd = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
-  for (let i = 0; i < 6000; i++) {
-    const g = 65 + Math.floor(rnd() * 48);
-    ctx.fillStyle = `rgba(${g},${g - 2},${g - 5},0.22)`;
-    ctx.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 4, 1 + rnd() * 4);
+  const img = ctx.createImageData(W, H);
+  const px = img.data;
+  for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const v = 84 + ((s >>> 27) - 12);
+    px[p] = v; px[p + 1] = v - 2; px[p + 2] = v - 6; px[p + 3] = 255;
   }
-  for (let i = 0; i < 24; i++) {
-    const ox = rnd() * W, oy = rnd() * H, rr = 14 + rnd() * 38;
-    const gr = ctx.createRadialGradient(ox, oy, 2, ox, oy, rr);
+  ctx.putImageData(img, 0, 0);
+  for (let i = 0; i < 20; i++) {
+    const ox = rnd() * W, oy = rnd() * H, rr = (14 + rnd() * 38) * S;
+    const gr = ctx.createRadialGradient(ox, oy, 2 * S, ox, oy, rr);
     gr.addColorStop(0, 'rgba(26,24,20,0.28)');
     gr.addColorStop(1, 'rgba(26,24,20,0)');
     ctx.fillStyle = gr;
     ctx.fillRect(ox - rr, oy - rr, rr * 2, rr * 2);
   }
   ctx.strokeStyle = 'rgba(28,27,25,0.48)';
-  ctx.lineWidth = 3;
-  for (let p = 0; p < W; p += 128) {
+  ctx.lineWidth = Math.max(1.5, 3 * S);
+  const step = Math.max(64, Math.round(128 * S));
+  for (let p = 0; p < W; p += step) {
     ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, H); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(W, p); ctx.stroke();
   }

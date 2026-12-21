@@ -29,71 +29,178 @@ const surf = (r: ScenicRoad, i: number, s: number): number => r.y[i] - s * Math.
 /** carve the scenic roads into the height grid; returns the cells of their flat band (carriageway, shoulder, mesh-cell clearance): the passes after it
  *  (the road grade pass) must leave those alone */
 export function carveScenicRoads(heights: Float32Array, W: number, H: number, mpp: number, roads: ScenicRoad[]): Uint8Array {
-  // Pass 1: every grid cell within reach of a road is given to its NEAREST road (over all roads), then graded (fill & cut) to that road's banked surface.
-  // Pass 2 (civil-engineering switchback cut): cut-only envelope across all roads so an upper hairpin leg's fill can NEVER spill dirt onto a lower leg,
-  // and deep mountain ridges (Escarpment Stair / Crest) are cleanly excavated well past stride-2 (12 m) terrain mesh triangles.
+  return carveScenicRoadsCore(heights, W, H, mpp, roads);
+}
+
+/** Browser-friendly async variant of carveScenicRoads that yields every ~25 ms so boot never stalls the main thread. */
+export async function carveScenicRoadsAsync(
+  heights: Float32Array,
+  W: number,
+  H: number,
+  mpp: number,
+  roads: ScenicRoad[],
+  yieldFn?: () => Promise<void>,
+): Promise<Uint8Array> {
+  if (!yieldFn) return carveScenicRoadsCore(heights, W, H, mpp, roads);
+  const { fr, full, viaduct, bestD, bestI, bestS, bestR, touched } = initScenicCarve(heights, W, H, mpp, roads);
+  let sliceStart = performance.now();
+  const halfW = W / 2, halfH = H / 2, ox = GRID.ox, oz = GRID.oz, invMpp = 1 / mpp;
+  for (let ri = 0; ri < roads.length; ri++) {
+    const r = roads[ri];
+    const { nx, nz } = fr[ri], reach = full[ri] + Math.max(BLEND, MAX_FILL * FILL_RUN, 72), reach2 = reach * reach, rc = Math.ceil(reach * invMpp);
+    for (let q = 0; q < r.xz.length; q++) {
+      stampScenicPass1Sample(r, ri, q, nx[q], nz[q], reach2, rc, W, H, mpp, invMpp, halfW, halfH, ox, oz, bestD, bestI, bestS, bestR, touched);
+      if ((q & 63) === 63 && performance.now() - sliceStart > 26) { await yieldFn(); sliceStart = performance.now(); }
+    }
+  }
+  const flat = applyScenicPass1(heights, roads, full, viaduct, bestD, bestI, bestS, bestR, touched);
+  await yieldFn();
+  sliceStart = performance.now();
+  for (let ri = 0; ri < roads.length; ri++) {
+    const r = roads[ri];
+    const { nx, nz } = fr[ri];
+    const fBand = full[ri], fBand2 = fBand * fBand, cutReach = fBand + 46, cutReach2 = cutReach * cutReach, rc = Math.ceil(cutReach * invMpp);
+    const halfSh = r.half + SHOULDER;
+    for (let q = 0; q < r.xz.length; q++) {
+      if (viaduct[ri][q]) continue;
+      stampScenicPass2Sample(heights, flat, r, q, nx[q], nz[q], fBand, fBand2, cutReach2, halfSh, rc, W, H, mpp, invMpp, halfW, halfH, ox, oz);
+      if ((q & 63) === 63 && performance.now() - sliceStart > 26) { await yieldFn(); sliceStart = performance.now(); }
+    }
+  }
+  return flat;
+}
+
+function initScenicCarve(heights: Float32Array, W: number, H: number, mpp: number, roads: ScenicRoad[]) {
   const bestD = new Float32Array(W * H), bestI = new Int32Array(W * H), bestS = new Float32Array(W * H), bestR = new Int16Array(W * H), touched: number[] = [];
-  // flat to the road surface 2.5 height-grid cells (>1 full stride-2 12 m terrain triangle) past the shoulder so cut-slope vertices NEVER bulge through the deck
   const fr = roads.map((r) => frames(r)), full = roads.map((r) => r.half + SHOULDER + mpp * 2.5);
-  // where the road itself is on a viaduct (its centre more than MAX_FILL over the uncarved ground) the hollow under it stays; anywhere else a gully
-  // beside the road is filled as embankment (it used to stay a pit just past the shoulder, which a wheel dropped into)
   const viaduct = roads.map((r) => r.xz.map((p, q) => {
     const i = Math.round((p[0] - GRID.ox) / mpp + W / 2), j = Math.round((p[1] - GRID.oz) / mpp + H / 2);
     return i >= 0 && j >= 0 && i < W && j < H && surf(r, q, 0) - heights[j * W + i] > MAX_FILL;
   }));
-  roads.forEach((r, ri) => {
-    const { nx, nz } = fr[ri], reach = full[ri] + Math.max(BLEND, MAX_FILL * FILL_RUN, 72), rc = Math.ceil(reach / mpp);
-    for (let q = 0; q < r.xz.length; q++) {
-      const ci = Math.round((r.xz[q][0] - GRID.ox) / mpp + W / 2), cj = Math.round((r.xz[q][1] - GRID.oz) / mpp + H / 2);
-      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let i = Math.max(0, ci - rc); i <= Math.min(W - 1, ci + rc); i++) {
-        const k = j * W + i, dx = (((i - W / 2) * mpp) + GRID.ox) - r.xz[q][0], dz = (((j - H / 2) * mpp) + GRID.oz) - r.xz[q][1], d = Math.hypot(dx, dz);
-        if (d > reach) continue;
-        if (bestD[k] === 0) touched.push(k);
-        if (bestD[k] === 0 || d + 1 < bestD[k]) { bestD[k] = d + 1; bestI[k] = q; bestS[k] = dx * nx[q] + dz * nz[q]; bestR[k] = ri; }
+  return { fr, full, viaduct, bestD, bestI, bestS, bestR, touched };
+}
+
+function stampScenicPass1Sample(
+  r: ScenicRoad, ri: number, q: number, nxq: number, nzq: number, reach2: number, rc: number,
+  W: number, H: number, mpp: number, invMpp: number, halfW: number, halfH: number, ox: number, oz: number,
+  bestD: Float32Array, bestI: Int32Array, bestS: Float32Array, bestR: Int16Array, touched: number[],
+): void {
+  const px = r.xz[q][0], pz = r.xz[q][1];
+  const ci = Math.round((px - ox) * invMpp + halfW), cj = Math.round((pz - oz) * invMpp + halfH);
+  const jMin = Math.max(0, cj - rc), jMax = Math.min(H - 1, cj + rc);
+  const iMin = Math.max(0, ci - rc), iMax = Math.min(W - 1, ci + rc);
+  const dxStart = ((iMin - halfW) * mpp + ox) - px;
+  for (let j = jMin; j <= jMax; j++) {
+    const dz = ((j - halfH) * mpp + oz) - pz;
+    const dz2 = dz * dz;
+    if (dz2 > reach2) continue;
+    const row = j * W;
+    let dx = dxStart;
+    for (let i = iMin; i <= iMax; i++, dx += mpp) {
+      const d2 = dx * dx + dz2;
+      if (d2 > reach2) continue;
+      const k = row + i;
+      const prev = bestD[k];
+      const d2p = d2 + 1;
+      if (prev === 0) {
+        touched.push(k);
+        bestD[k] = d2p; bestI[k] = q; bestS[k] = dx * nxq + dz * nzq; bestR[k] = ri;
+      } else if (d2p < prev) {
+        bestD[k] = d2p; bestI[k] = q; bestS[k] = dx * nxq + dz * nzq; bestR[k] = ri;
       }
     }
-  });
-  const flat = new Uint8Array(W * H);
-  for (const k of touched) {
-    const r = roads[bestR[k]], d = bestD[k] - 1, q = bestI[k], s = Math.max(-r.half - SHOULDER, Math.min(r.half + SHOULDER, bestS[k]));   // beyond the shoulder the ground holds the shoulder's height
+  }
+}
+
+function applyScenicPass1(
+  heights: Float32Array, roads: ScenicRoad[], full: number[], viaduct: boolean[][],
+  bestD: Float32Array, bestI: Int32Array, bestS: Float32Array, bestR: Int16Array, touched: number[],
+): Uint8Array {
+  const flat = new Uint8Array(heights.length);
+  for (let ti = 0; ti < touched.length; ti++) {
+    const k = touched[ti];
+    const ri = bestR[k], r = roads[ri], d = Math.sqrt(bestD[k] - 1), q = bestI[k];
+    const s = Math.max(-r.half - SHOULDER, Math.min(r.half + SHOULDER, bestS[k]));   // beyond the shoulder the ground holds the shoulder's height
     const h = heights[k], tgt = surf(r, q, s) - 0.44;
-    if (viaduct[bestR[k]][q]) continue;                                                 // a viaduct carries the road here: the hollow stays
+    if (viaduct[ri][q]) continue;                                                    // a viaduct carries the road here: the hollow stays
     const t = Math.min(h + MAX_FILL, Math.max(h - MAX_CUT, tgt));
     const bl = Math.max(BLEND, Math.min(72, Math.abs(t - h) * (t > h ? FILL_RUN : CUT_RUN)));
-    const out = d - full[bestR[k]], w = out <= 0 ? 1 : out >= bl ? 0 : 1 - (out / bl) ** 2 * (3 - 2 * out / bl);
+    const out = d - full[ri], w = out <= 0 ? 1 : out >= bl ? 0 : 1 - (out / bl) ** 2 * (3 - 2 * out / bl);
     heights[k] = h + (t - h) * w;
     if (out <= 0) flat[k] = 1;
   }
-  // Pass 2: cut-only clearance envelope across all scenic roads (lower road cut always wins over upper switchback fill or ridge bulge)
-  roads.forEach((r, ri) => {
-    const { nx, nz } = fr[ri];
-    const fBand = full[ri], cutReach = fBand + 46, rc = Math.ceil(cutReach / mpp);
-    for (let q = 0; q < r.xz.length; q++) {
-      if (viaduct[ri][q]) continue;
-      const px = r.xz[q][0], pz = r.xz[q][1];
-      const ci = Math.round((px - GRID.ox) / mpp + W / 2), cj = Math.round((pz - GRID.oz) / mpp + H / 2);
-      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let i = Math.max(0, ci - rc); i <= Math.min(W - 1, ci + rc); i++) {
-        const k = j * W + i, dx = (((i - W / 2) * mpp) + GRID.ox) - px, dz = (((j - H / 2) * mpp) + GRID.oz) - pz, d = Math.hypot(dx, dz);
-        if (d > cutReach) continue;
-        const s = Math.max(-r.half - SHOULDER, Math.min(r.half + SHOULDER, dx * nx[q] + dz * nz[q]));
-        const tgt = surf(r, q, s) - 0.44;
-        const h = heights[k];
-        if (h <= tgt) continue;
-        const out = d - fBand;
-        if (out <= 0) {
-          heights[k] = tgt;
-          flat[k] = 1;
-        } else if (!flat[k]) {
-          const bl = Math.max(16, Math.min(46, (h - tgt) * CUT_RUN));
-          if (out < bl) {
-            const u = out / bl, w = 1 - u * u * (3 - 2 * u);
-            const nh = h + (tgt - h) * w;
-            if (nh < h) heights[k] = nh;
-          }
+  return flat;
+}
+
+function stampScenicPass2Sample(
+  heights: Float32Array, flat: Uint8Array, r: ScenicRoad, q: number, nxq: number, nzq: number,
+  fBand: number, fBand2: number, cutReach2: number, halfSh: number, rc: number,
+  W: number, H: number, mpp: number, invMpp: number, halfW: number, halfH: number, ox: number, oz: number,
+): void {
+  const px = r.xz[q][0], pz = r.xz[q][1];
+  const yq = r.y[q], tanB = Math.tan(r.bank[q]);
+  const minTgt = yq - halfSh * Math.abs(tanB) - 0.44;
+  const ci = Math.round((px - ox) * invMpp + halfW), cj = Math.round((pz - oz) * invMpp + halfH);
+  const jMin = Math.max(0, cj - rc), jMax = Math.min(H - 1, cj + rc);
+  const iMin = Math.max(0, ci - rc), iMax = Math.min(W - 1, ci + rc);
+  const dxStart = ((iMin - halfW) * mpp + ox) - px;
+  for (let j = jMin; j <= jMax; j++) {
+    const dz = ((j - halfH) * mpp + oz) - pz;
+    const dz2 = dz * dz;
+    if (dz2 > cutReach2) continue;
+    const row = j * W;
+    let dx = dxStart;
+    for (let i = iMin; i <= iMax; i++, dx += mpp) {
+      const d2 = dx * dx + dz2;
+      if (d2 > cutReach2) continue;
+      const k = row + i;
+      const h = heights[k];
+      if (h <= minTgt) continue;
+      if (d2 > fBand2 && flat[k]) continue;
+      let s = dx * nxq + dz * nzq;
+      if (s < -halfSh) s = -halfSh; else if (s > halfSh) s = halfSh;
+      const tgt = yq - s * tanB - 0.44;
+      if (h <= tgt) continue;
+      if (d2 <= fBand2) {
+        heights[k] = tgt;
+        flat[k] = 1;
+      } else {
+        const out = Math.sqrt(d2) - fBand;
+        const bl = Math.max(16, Math.min(46, (h - tgt) * CUT_RUN));
+        if (out < bl) {
+          const u = out / bl, w = 1 - u * u * (3 - 2 * u);
+          const nh = h + (tgt - h) * w;
+          if (nh < h) heights[k] = nh;
         }
       }
     }
-  });
+  }
+}
+
+function carveScenicRoadsCore(heights: Float32Array, W: number, H: number, mpp: number, roads: ScenicRoad[]): Uint8Array {
+  // Pass 1: every grid cell within reach of a road is given to its NEAREST road (over all roads), then graded (fill & cut) to that road's banked surface.
+  // Pass 2 (civil-engineering switchback cut): cut-only envelope across all roads so an upper hairpin leg's fill can NEVER spill dirt onto a lower leg,
+  // and deep mountain ridges (Escarpment Stair / Crest) are cleanly excavated well past stride-2 (12 m) terrain mesh triangles.
+  const { fr, full, viaduct, bestD, bestI, bestS, bestR, touched } = initScenicCarve(heights, W, H, mpp, roads);
+  const halfW = W / 2, halfH = H / 2, ox = GRID.ox, oz = GRID.oz, invMpp = 1 / mpp;
+  for (let ri = 0; ri < roads.length; ri++) {
+    const r = roads[ri];
+    const { nx, nz } = fr[ri], reach = full[ri] + Math.max(BLEND, MAX_FILL * FILL_RUN, 72), reach2 = reach * reach, rc = Math.ceil(reach * invMpp);
+    for (let q = 0; q < r.xz.length; q++) {
+      stampScenicPass1Sample(r, ri, q, nx[q], nz[q], reach2, rc, W, H, mpp, invMpp, halfW, halfH, ox, oz, bestD, bestI, bestS, bestR, touched);
+    }
+  }
+  const flat = applyScenicPass1(heights, roads, full, viaduct, bestD, bestI, bestS, bestR, touched);
+  for (let ri = 0; ri < roads.length; ri++) {
+    const r = roads[ri];
+    const { nx, nz } = fr[ri];
+    const fBand = full[ri], fBand2 = fBand * fBand, cutReach = fBand + 46, cutReach2 = cutReach * cutReach, rc = Math.ceil(cutReach * invMpp);
+    const halfSh = r.half + SHOULDER;
+    for (let q = 0; q < r.xz.length; q++) {
+      if (viaduct[ri][q]) continue;
+      stampScenicPass2Sample(heights, flat, r, q, nx[q], nz[q], fBand, fBand2, cutReach2, halfSh, rc, W, H, mpp, invMpp, halfW, halfH, ox, oz);
+    }
+  }
   return flat;
 }
 

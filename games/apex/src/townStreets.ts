@@ -12,6 +12,10 @@ import { loadPbr1K } from './roadpbr';
  * One mesh for the walks and one for the curbs, whatever the number of streets.
  */
 const CURB_H = 0.15, CURB_TOP = 0.2, WALK = 1.5, STEP = 4, CORNER_R = 4.5;     // a residential corner: 4.5 m curb radius
+/** a walk sits on its ground: it stands at most this far off the grass either side (the step is closed by the slab's own concrete edge); more, and the
+ *  ground there is a bank, where a town builds no sidewalk. Shorter pieces than MIN_WALK / MIN_CURB (what the junctions and drives leave between them) are
+ *  not laid: a scrap of walk alone in a lawn is not a sidewalk. */
+const WALK_STEP = 0.4, MIN_WALK = 6, MIN_CURB = 3;     // 6 samples: 20 m of walk at the least
 
 interface Run { line: Pt[]; ys: number[]; half: number; town: boolean; lawn: number; cum: number[] }
 
@@ -90,7 +94,49 @@ export function buildTownSidewalks(
     for (const side of [-1, 1]) {
       if (side === inner) continue;
       const o0 = r.half + CURB_TOP + r.lawn, o1 = o0 + WALK;      // sidewalk band, from the centreline
-      let prevW: number[] | null = null, prevC: number[] | null = null;
+      // the walk is laid a run at a time: each sample's two edges, the ground under them, and the distance along the street
+      let wRun: { A: number[]; B: number[]; gA: number; gB: number; s: number }[] = [];
+      let cRun: number[][] = [];
+      const flushWalk = (): void => {
+        if (wRun.length >= MIN_WALK) {
+          for (let k = 1; k < wRun.length; k++) {
+            const P = wRun[k - 1], Q = wRun[k], b0 = wPos.length / 3;
+            wPos.push(...P.A, ...P.B, ...Q.A, ...Q.B);
+            wUv.push(0, P.s, 1, P.s, 0, Q.s, 1, Q.s);
+            wIdx.push(b0, b0 + 1, b0 + 2, b0 + 1, b0 + 3, b0 + 2);
+            if (side < 0) { const t = wIdx.length - 6; [wIdx[t + 1], wIdx[t + 2]] = [wIdx[t + 2], wIdx[t + 1]]; [wIdx[t + 4], wIdx[t + 5]] = [wIdx[t + 5], wIdx[t + 4]]; }
+            // the slab's edges, down to the grass each side (a sidewalk is a 10 cm slab: where the lawn is lower its edge shows, it does not float)
+            for (const [e, g] of [['A', 'gA'], ['B', 'gB']] as const) {
+              const p0 = P[e], q0 = Q[e], gp = Math.min(P[g], p0[1] - 0.1), gq = Math.min(Q[g], q0[1] - 0.1);
+              const n = cPos.length / 3;
+              cPos.push(p0[0], p0[1], p0[2], q0[0], q0[1], q0[2], q0[0], gq, q0[2], p0[0], gp, p0[2]);
+              cIdx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+            }
+            walkM += STEP;
+          }
+          // and its two ends
+          for (const E of [wRun[0], wRun[wRun.length - 1]]) {
+            const n = cPos.length / 3;
+            cPos.push(E.A[0], E.A[1], E.A[2], E.B[0], E.B[1], E.B[2], E.B[0], Math.min(E.gB, E.B[1] - 0.1), E.B[2], E.A[0], Math.min(E.gA, E.A[1] - 0.1), E.A[2]);
+            cIdx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+          }
+        }
+        wRun = [];
+      };
+      const flushCurb = (): void => {
+        if (cRun.length >= MIN_CURB) {
+          const P = (k: number, arr: number[]): number[] => arr.slice(k * 3, k * 3 + 3);
+          for (let k = 1; k < cRun.length; k++) {
+            const prev = cRun[k - 1], cur = cRun[k];
+            const face = (a0: number, a1: number): void => { if (side > 0) quadC(P(a0, prev), P(a0, cur), P(a1, cur), P(a1, prev)); else quadC(P(a0, prev), P(a1, prev), P(a1, cur), P(a0, cur)); };
+            face(0, 1); face(1, 2); face(2, 3);
+            curbM += STEP;
+          }
+          // the curb's ends: the stone stops square, its end face closed
+          for (const [E, sgn] of [[cRun[0], 1], [cRun[cRun.length - 1], -1]] as [number[], number][]) { if (side * sgn > 0) quadC(P(0, E), P(3, E), P(2, E), P(1, E)); else quadC(P(0, E), P(1, E), P(2, E), P(3, E)); }
+        }
+        cRun = [];
+      };
       for (let i = 0; i < n; i++) {
         const p = r.line[i], pa = r.line[Math.max(0, i - 1)], pb = r.line[Math.min(n - 1, i + 1)];
         let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
@@ -106,25 +152,17 @@ export function buildTownSidewalks(
           if (R.lawn && !owns(ri, q) && d < R.half + CURB_TOP + R.lawn + WALK + 0.2) { walk = false; break; }  // the corner belongs to the cross street's walk
         }
         if (walk) {
-          const yaRaw = o.ground(p.x + nx * o0, p.z + nz * o0) + 0.07;
-          const ybRaw = o.ground(p.x + nx * o1, p.z + nz * o1) + 0.07;
+          const gA = o.ground(p.x + nx * o0, p.z + nz * o0), gB = o.ground(p.x + nx * o1, p.z + nz * o1);
           // Civil-engineered sidewalk cross-slope cap: keep walk within realistic bounds of curb & max 8% transverse tilt
-          const ya = Math.max(y + 0.02, Math.min(y + 0.65, yaRaw));
-          const yb = Math.max(ya - 0.14, Math.min(ya + 0.14, ybRaw));
-          const A = [p.x + nx * o0, ya, p.z + nz * o0], B = [p.x + nx * o1, yb, p.z + nz * o1];
-          if (prevW) {
-            const b0 = wPos.length / 3;
-            wPos.push(...prevW, ...A, ...B);
-            const s0 = r.cum[i - 1] / 1.5, s1 = r.cum[i] / 1.5;
-            wUv.push(0, s0, 1, s0, 0, s1, 1, s1);
-            wIdx.push(b0, b0 + 1, b0 + 2, b0 + 1, b0 + 3, b0 + 2);
-            // keep winding the same on both sides (the normal points up)
-            if (side < 0) { const t = wIdx.length - 6; [wIdx[t + 1], wIdx[t + 2]] = [wIdx[t + 2], wIdx[t + 1]]; [wIdx[t + 4], wIdx[t + 5]] = [wIdx[t + 5], wIdx[t + 4]]; }
-            walkM += STEP;
+          const ya = Math.max(y + 0.02, Math.min(y + 0.65, gA + 0.07));
+          const yb = Math.max(ya - 0.14, Math.min(ya + 0.14, gB + 0.07));
+          if (Math.abs(ya - gA) > WALK_STEP || Math.abs(yb - gB) > WALK_STEP) walk = false;     // on a bank: no walk
+          else {
+            wRun.push({ A: [p.x + nx * o0, ya, p.z + nz * o0], B: [p.x + nx * o1, yb, p.z + nz * o1], gA: gA - 0.05, gB: gB - 0.05, s: r.cum[i] / 1.5 });
+            if (i % 3 === 0) walkPts.push(wx, wz);
           }
-          prevW = [...A, ...B];
-          if (i % 3 === 0) walkPts.push(wx, wz);
-        } else prevW = null;
+        }
+        if (!walk) flushWalk();
         // ---- curb sample ----
         const cx = p.x + nx * r.half, cz = p.z + nz * r.half;
         let curb = !deck && !(o.water?.(cx, cz)) && !(o.painted?.(cx, cz)) && !nearMouth(cx, cz, 2.4);
@@ -136,17 +174,10 @@ export function buildTownSidewalks(
         if (curb) {
           const base = [cx, y, cz], top = [cx, y + CURB_H, cz], back = [cx + nx * CURB_TOP, y + CURB_H, cz + nz * CURB_TOP];
           const gyb = o.ground(cx + nx * (CURB_TOP + 0.05), cz + nz * (CURB_TOP + 0.05)) + 0.02, foot = [cx + nx * CURB_TOP, Math.min(gyb, y + CURB_H - 0.02), cz + nz * CURB_TOP];
-          const cur = [...base, ...top, ...back, ...foot];
-          if (prevC) {
-            const P = (k: number, arr: number[]): number[] => arr.slice(k * 3, k * 3 + 3);
-            const s = side > 0;
-            const face = (a0: number, a1: number): void => { if (s) quadC(P(a0, prevC!), P(a0, cur), P(a1, cur), P(a1, prevC!)); else quadC(P(a0, prevC!), P(a1, prevC!), P(a1, cur), P(a0, cur)); };
-            face(0, 1); face(1, 2); face(2, 3);
-            curbM += STEP;
-          }
-          prevC = cur;
-        } else prevC = null;
+          cRun.push([...base, ...top, ...back, ...foot]);
+        } else flushCurb();
       }
+      flushWalk(); flushCurb();
     }
   });
   // ---- corner arcs: between each pair of neighbouring arms of two town streets at a junction, a curb of radius CORNER_R tangent to both curb lines ----

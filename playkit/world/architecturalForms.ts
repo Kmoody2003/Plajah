@@ -411,7 +411,8 @@ export function buildPlaykitGrownTreeVariantMeshes(
     const stride = segs + 1;
     for (let k = 0; k < segs; k++) {
       const a = base + k, b = base + k + 1, c = base + stride + k, d = base + stride + k + 1;
-      bIdx.push(a, c, b, b, c, d);
+      // Tangent crossed with the stem axis points outwards.
+      bIdx.push(a, b, c, b, d, c);
     }
   }
 

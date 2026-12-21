@@ -128,36 +128,76 @@ export function carveShoreline(heights: Float32Array, W: number, H: number, mpp:
   { let run = 0; for (let i = 0; i < line.length; i++) { run = line[i].gal ? run + 6 : 0; fade[i] = run; }
     run = 0; for (let i = line.length - 1; i >= 0; i--) { run = line[i].gal ? run + 6 : 0; const t = Math.min(1, Math.min(fade[i], run) / 60); fade[i] = line[i].gal ? t * t * (3 - 2 * t) : 0; } }
   const cell = 24, hash = new Map<number, number[]>();
-  line.forEach((p, i) => { const k = Math.floor(p.x / cell) * 8192 + Math.floor(p.z / cell); const a = hash.get(k) ?? []; a.push(i); hash.set(k, a); });
+  const activeCells = new Set<number>();
+  const activeList: [number, number][] = [];
+  const radCells = 4; // 4 * 24 m = 96 m >= GR (90 m)
+  line.forEach((p, i) => {
+    const cx = Math.floor(p.x / cell), cz = Math.floor(p.z / cell);
+    const k = cx * 8192 + cz;
+    const a = hash.get(k);
+    if (a) a.push(i); else hash.set(k, [i]);
+    for (let dx = -radCells; dx <= radCells; dx++) {
+      for (let dz = -radCells; dz <= radCells; dz++) {
+        const ax = cx + dx, az = cz + dz, ak = ax * 8192 + az;
+        if (!activeCells.has(ak)) { activeCells.add(ak); activeList.push([ax, az]); }
+      }
+    }
+  });
   const R = 84, FLAT = 26;   // the terrain mesh has a vertex every 24 m: the flat bed must reach past the next vertex on each side or a slope vertex lifts the road under the ground
   const GR = 90;             // the gallery's cliff reaches this far each side
-  let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
-  for (const p of line) { mnx = Math.min(mnx, p.x); mxx = Math.max(mxx, p.x); mnz = Math.min(mnz, p.z); mxz = Math.max(mxz, p.z); }
-  const x0 = Math.max(0, Math.floor(((mnx - GR) - GRID.ox) / mpp + W / 2)), x1 = Math.min(W - 1, Math.ceil(((mxx + GR) - GRID.ox) / mpp + W / 2));
-  const z0 = Math.max(0, Math.floor(((mnz - GR) - GRID.oz) / mpp + H / 2)), z1 = Math.min(H - 1, Math.ceil(((mxz + GR) - GRID.oz) / mpp + H / 2));
+  const GR2 = GR * GR;
   const ss = (a: number, b: number, v: number): number => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
-    const x = (((ix - W / 2) * mpp) + GRID.ox), z = (((iz - H / 2) * mpp) + GRID.oz);
-    let best = 1e9, bi = -1; const cx = Math.floor(x / cell), cz = Math.floor(z / cell);
-    for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) { const l = hash.get((cx + a) * 8192 + cz + b); if (!l) continue; for (const i of l) { const d = Math.hypot(line[i].x - x, line[i].z - z); if (d < best) { best = d; bi = i; } } }
-    if (bi < 0) continue;
-    const k = iz * W + ix, nat = heights[k], bed = line[bi].y - 0.25, f = fade[bi];
-    // the ordinary road: a flat bed, cut or filled to meet the hillside over R
-    let road = nat;
-    if (best <= R) { const w = 1 - ss(FLAT, R, best); road = nat * (1 - w) + bed * w; }
-    if (f <= 0) { heights[k] = road; continue; }
-    // the gallery: the road is a ledge cut into a cliff. Inland the rock rises straight up behind the gallery roof to ~26 m over the road and only then gives way to
-    // the hill; on the lake side the ledge stands on a steep rock face that drops ~22 m towards the beach.
-    let gal: number;
-    if (best > GR) gal = nat;
-    else if (x > line[bi].x) {                                                 // inland
-      const cliff = best <= 6 ? bed : Math.max(nat, bed + 34.25 * ss(6, 17, best));
-      gal = best <= 6 ? bed : cliff * (1 - ss(55, GR, best)) + nat * ss(55, GR, best);
-    } else {                                                                   // lake side
-      const face = best <= 8 ? bed : Math.min(nat, bed - 22 * ss(8, 20, best));
-      gal = best <= 8 ? bed : face * (1 - ss(46, GR, best)) + nat * ss(46, GR, best);
+  // Process ONLY heightmap pixels inside the active corridor cells (~100x fewer pixels than scanning the full diagonal bbox!)
+  for (let ci = 0; ci < activeList.length; ci++) {
+    const [cx, cz] = activeList[ci];
+    const wx0 = cx * cell, wx1 = wx0 + cell;
+    const wz0 = cz * cell, wz1 = wz0 + cell;
+    const ix0 = Math.max(0, Math.floor((wx0 - GRID.ox) / mpp + W / 2));
+    const ix1 = Math.min(W - 1, Math.ceil((wx1 - GRID.ox) / mpp + W / 2));
+    const iz0 = Math.max(0, Math.floor((wz0 - GRID.oz) / mpp + H / 2));
+    const iz1 = Math.min(H - 1, Math.ceil((wz1 - GRID.oz) / mpp + H / 2));
+    // Collect candidate line indices once per 24x24 m cell instead of 81 Map.get() calls per pixel!
+    const cand: number[] = [];
+    for (let a = -radCells; a <= radCells; a++) {
+      for (let b = -radCells; b <= radCells; b++) {
+        const l = hash.get((cx + a) * 8192 + cz + b);
+        if (l) for (let m = 0; m < l.length; m++) cand.push(l[m]);
+      }
     }
-    heights[k] = road * (1 - f) + gal * f;
+    if (!cand.length) continue;
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = ((iz - H / 2) * mpp) + GRID.oz;
+      if (z < wz0 || z >= wz1) continue;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const x = ((ix - W / 2) * mpp) + GRID.ox;
+        if (x < wx0 || x >= wx1) continue;
+        let best2 = GR2, bi = -1;
+        for (let m = 0; m < cand.length; m++) {
+          const idx = cand[m], p = line[idx];
+          const dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz;
+          if (d2 < best2) { best2 = d2; bi = idx; }
+        }
+        if (bi < 0) continue;
+        const best = Math.sqrt(best2);
+        const k = iz * W + ix, nat = heights[k], bed = line[bi].y - 0.25, f = fade[bi];
+        // the ordinary road: a flat bed, cut or filled to meet the hillside over R
+        let road = nat;
+        if (best <= R) { const w = 1 - ss(FLAT, R, best); road = nat * (1 - w) + bed * w; }
+        if (f <= 0) { heights[k] = road; continue; }
+        // the gallery: the road is a ledge cut into a cliff. Inland the rock rises straight up behind the gallery roof to ~26 m over the road and only then gives way to
+        // the hill; on the lake side the ledge stands on a steep rock face that drops ~22 m towards the beach.
+        let gal: number;
+        if (best > GR) gal = nat;
+        else if (x > line[bi].x) {                                               // inland
+          const cliff = best <= 6 ? bed : Math.max(nat, bed + 34.25 * ss(6, 17, best));
+          gal = best <= 6 ? bed : cliff * (1 - ss(55, GR, best)) + nat * ss(55, GR, best);
+        } else {                                                                 // lake side
+          const face = best <= 8 ? bed : Math.min(nat, bed - 22 * ss(8, 20, best));
+          gal = best <= 8 ? bed : face * (1 - ss(46, GR, best)) + nat * ss(46, GR, best);
+        }
+        heights[k] = road * (1 - f) + gal * f;
+      }
+    }
   }
 }
 
@@ -365,6 +405,8 @@ export function buildCountryScenes(o: {
   shoreline?: Shoreline;
   /** 0..1 at a point: a level railway crossing, where the pavement's crown and banking run out so the road lies flat in the rail plane */
   flatAt?: (x: number, z: number) => number;
+  /** a dry-land bridge pier may stand at (x, z): not on a course, a road or a railway passing under the deck */
+  pierClear?: (x: number, z: number) => boolean;
 }): CountryScenes {
   const group = new THREE.Group(); group.name = 'country-scenes';
   let mist: THREE.Mesh | null = null;
@@ -741,7 +783,8 @@ export function buildCountryScenes(o: {
       }
       if (r.kind === 'paved' && !r.town) delineate(line, ys, along, span, half);
       // Add feathered crushed-limestone gravel & dirt roadside shoulders along every rural paved road (blending asphalt -> gravel -> grass!)
-      if (r.kind === 'paved') {
+      // (every ribbon gets the skirt: a dirt track or a drive laid on its own lift otherwise shows a raw edge standing off the grass)
+      {
         const skBase = a.v;
         const skirtOut = 0.65;
         for (let i = 0; i < line.length; i++) {
@@ -750,17 +793,38 @@ export function buildCountryScenes(o: {
           const xl = p.x - dz * half, zl = p.z + dx * half, xr = p.x + dz * half, zr = p.z - dx * half;
           const xlo = p.x - dz * (half + skirtOut), zlo = p.z + dx * (half + skirtOut);
           const xro = p.x + dz * (half + skirtOut), zro = p.z - dx * (half + skirtOut);
-          const ylo = Math.min(yLeft[i] - 0.08, o.ground(xlo, zlo) - 0.24);
-          const yro = Math.min(yRight[i] - 0.08, o.ground(xro, zro) - 0.24);
+          // the skirt tucks the asphalt's edge into the verge; it never hangs more than 1.5 m (over a bridge, an underpass or a course below it was a
+          // curtain from the deck to the ground: the spikes in the Ironworks' start-line overpass, standing in the course)
+          const ylo = Math.max(yLeft[i] - 1.5, Math.min(yLeft[i] - 0.08, o.ground(xlo, zlo) - 0.24));
+          const yro = Math.max(yRight[i] - 1.5, Math.min(yRight[i] - 0.08, o.ground(xro, zro) - 0.24));
           a.pos.push(xl, yLeft[i], zl, xlo, ylo, zlo, xr, yRight[i], zr, xro, yro, zro);
           a.uv.push(0, i * 0.5, 0.12, i * 0.5, 1, i * 0.5, 0.88, i * 0.5);
         }
         for (let i = 0; i < line.length - 1; i++) {
+          if (span[i] || span[i + 1]) continue;                    // a bridge's own fascia and soffit finish its edges
           const q = skBase + i * 4;
           a.idx.push(q, q + 1, q + 4, q + 1, q + 5, q + 4);
           a.idx.push(q + 2, q + 6, q + 3, q + 3, q + 6, q + 7);
         }
         a.v += line.length * 4;
+        // a dead end (not at a junction) is tucked in the same way, so a track or a drive does not stop on a cut-off slab
+        for (const e of [0, line.length - 1]) {
+          const p = line[e], q = line[e === 0 ? 1 : e - 1];
+          if (span[e] || nearJunction(p.x, p.z)) continue;
+          let ox = p.x - q.x, oz = p.z - q.z; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
+          const dx = -oz, dz = ox;                                  // across the road (either way round: the quad is drawn from both sides' winding below)
+          const xl = p.x + dx * half, zl = p.z + dz * half, xr = p.x - dx * half, zr = p.z - dz * half;
+          const yl = yLeft[e], yr = yRight[e];
+          const drop = (x: number, z: number, y: number): number => Math.max(y - 1.5, Math.min(y - 0.08, o.ground(x, z) - 0.24));
+          const xlo = xl + ox * 0.9, zlo = zl + oz * 0.9, xro = xr + ox * 0.9, zro = zr + oz * 0.9;
+          const b = a.v;
+          a.pos.push(xl, yl, zl, xr, yr, zr, xlo, drop(xlo, zlo, yl), zlo, xro, drop(xro, zro, yr), zro);
+          a.uv.push(0, 0, 1, 0, 0, 0.3, 1, 0.3);
+          a.idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3, b, b + 1, b + 2, b + 1, b + 3, b + 2);
+          a.v += 4;
+        }
+      }
+      if (r.kind === 'paved') {
 
         // Crushed gravel & dusty dirt shoulder verges on rural paved roads (skipped on elevated bridges & curbed town streets)
         if (!r.town) {
@@ -1025,6 +1089,16 @@ export function buildCountryScenes(o: {
           idx.push(b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3);
           acc += l;
           if (acc >= 22 && br.gy[i] < 2.5) { acc = 0; piers.push([p.x, p.z, br.ys[i] - 0.9, Math.atan2(dx, dz), br.half * 2 + 0.8, Math.min(br.gy[i], 0) - 1.5]); }
+          else if (acc >= 22 && o.pierClear && br.ys[i] - br.gy[i] > 2.5) {
+            // over dry land (a road, a course or a railway under the deck): a wall pier where the whole of it stands clear of what passes beneath, so the
+            // deck is carried, not hung in the air; it is solid to a car
+            const e3 = br.half + 0.4, clear = [-1, -0.5, 0, 0.5, 1].every((f) => o.pierClear!(p.x + nx * e3 * f, p.z + nz * e3 * f));
+            if (clear) {
+              acc = 0; const gb = Math.min(br.gy[i], o.ground(p.x + nx * e3, p.z + nz * e3), o.ground(p.x - nx * e3, p.z - nz * e3)) - 0.6;
+              piers.push([p.x, p.z, br.ys[i] - 0.9, Math.atan2(dx, dz), br.half * 2 + 0.8, gb]);
+              barrier(p.x + nx * e3, p.z + nz * e3, p.x - nx * e3, p.z - nz * e3, 0.8, gb, br.ys[i] - 0.9);
+            }
+          }
         }
       }
       const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); bg.setIndex(idx); bg.computeVertexNormals();

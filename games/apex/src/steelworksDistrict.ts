@@ -786,7 +786,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
   // ---- the works floor: hardstanding, compacted gravel and slag in place of lawn, black and red with coal and ore dust by the stockyards, furnace and
   // ovens (one draped mesh, vertex coloured, one draw); the strip by the barriers stays verge ----
   {
-    const C = 8, cells = new Set<number>(), key = (i: number, j: number): number => i * 65536 + j;
+    const C = 8, cells = new Set<number>(), key = (i: number, j: number): number => (i + 32768) * 65536 + (j + 32768);   // offset: a cell south or west of the origin (negative j) must not wrap
     const mark = (r: Rect, grow: number): void => {
       const R = Math.hypot(r.hw + grow, r.hd + grow), g2 = { ...r, hw: r.hw + grow, hd: r.hd + grow };
       for (let i = Math.floor((r.x - R) / C); i <= Math.floor((r.x + R) / C); i++) for (let j = Math.floor((r.z - R) / C); j <= Math.floor((r.z + R) / C); j++) if (inRect(g2, (i + 0.5) * C, (j + 0.5) * C)) cells.add(key(i, j));
@@ -812,7 +812,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
       return v;
     };
     for (const k of cells) {
-      const i = Math.floor(k / 65536), j = k - i * 65536, cx = (i + 0.5) * C, cz = (j + 0.5) * C;
+      const i = Math.floor(k / 65536) - 32768, j = (k % 65536) - 32768, cx = (i + 0.5) * C, cz = (j + 0.5) * C;
       if (o.water(cx, cz) || nearCourse(cx, cz, 30).d < 10 || o.blocked(cx, cz, -7.9)) continue;   // (blocked at r -7.9: streets and the world's buildings, not the course's own margin)
       const a = vert(i, j), b = vert(i + 1, j), c = vert(i + 1, j + 1), d = vert(i, j + 1);
       idx.push(a, d, c, a, c, b);

@@ -1,0 +1,395 @@
+{
+  "capturedAt": "2026-12-20T02:26:24.091Z",
+  "shots": [
+    {
+      "name": "pair_10m_sun.png",
+      "query": "mode=pair&dist=10&weather=sun&lod=0",
+      "mode": "pair",
+      "dist": 10,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 0,
+        "deciduous_white_oak": 0
+      },
+      "triangles": 16728,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 18
+    },
+    {
+      "name": "pair_35m_sun.png",
+      "query": "mode=pair&dist=35&weather=sun&lod=1",
+      "mode": "pair",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 1,
+        "deciduous_white_oak": 1
+      },
+      "triangles": 11144,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 18
+    },
+    {
+      "name": "pair_90m_sun.png",
+      "query": "mode=pair&dist=90&weather=sun&lod=2",
+      "mode": "pair",
+      "dist": 90,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 2,
+        "deciduous_white_oak": 2
+      },
+      "triangles": 4280,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 18
+    },
+    {
+      "name": "pair_200m_sun.png",
+      "query": "mode=pair&dist=200&weather=sun&lod=3",
+      "mode": "pair",
+      "dist": 200,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 3,
+        "deciduous_white_oak": 3
+      },
+      "triangles": 966,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 8
+    },
+    {
+      "name": "pair_10m_rain.png",
+      "query": "mode=pair&dist=10&weather=rain&lod=0",
+      "mode": "pair",
+      "dist": 10,
+      "weather": "rain",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 0,
+        "deciduous_white_oak": 0
+      },
+      "triangles": 16730,
+      "calls": 8,
+      "geometries": 8,
+      "textures": 18
+    },
+    {
+      "name": "pair_35m_rain.png",
+      "query": "mode=pair&dist=35&weather=rain&lod=1",
+      "mode": "pair",
+      "dist": 35,
+      "weather": "rain",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 1,
+        "deciduous_white_oak": 1
+      },
+      "triangles": 11146,
+      "calls": 8,
+      "geometries": 8,
+      "textures": 18
+    },
+    {
+      "name": "pair_90m_rain.png",
+      "query": "mode=pair&dist=90&weather=rain&lod=2",
+      "mode": "pair",
+      "dist": 90,
+      "weather": "rain",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 2,
+        "deciduous_white_oak": 2
+      },
+      "triangles": 4282,
+      "calls": 8,
+      "geometries": 8,
+      "textures": 18
+    },
+    {
+      "name": "pair_200m_rain.png",
+      "query": "mode=pair&dist=200&weather=rain&lod=3",
+      "mode": "pair",
+      "dist": 200,
+      "weather": "rain",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 3,
+        "deciduous_white_oak": 3
+      },
+      "triangles": 968,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 8
+    },
+    {
+      "name": "_tmp_conifer_0.png",
+      "query": "mode=side&species=conifer&weather=sun&yaw=0",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 0
+      },
+      "triangles": 10698,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_conifer_90.png",
+      "query": "mode=side&species=conifer&weather=sun&yaw=90",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 90,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 0
+      },
+      "triangles": 10698,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_conifer_180.png",
+      "query": "mode=side&species=conifer&weather=sun&yaw=180",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 180,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 0
+      },
+      "triangles": 10698,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_conifer_270.png",
+      "query": "mode=side&species=conifer&weather=sun&yaw=270",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 270,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 0
+      },
+      "triangles": 10698,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_deciduous_0.png",
+      "query": "mode=side&species=deciduous&weather=sun&yaw=0",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "deciduous_white_oak": 0
+      },
+      "triangles": 6992,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_deciduous_90.png",
+      "query": "mode=side&species=deciduous&weather=sun&yaw=90",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 90,
+      "timeSec": 0,
+      "activeLods": {
+        "deciduous_white_oak": 0
+      },
+      "triangles": 6992,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_deciduous_180.png",
+      "query": "mode=side&species=deciduous&weather=sun&yaw=180",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 180,
+      "timeSec": 0,
+      "activeLods": {
+        "deciduous_white_oak": 0
+      },
+      "triangles": 6992,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "_tmp_deciduous_270.png",
+      "query": "mode=side&species=deciduous&weather=sun&yaw=270",
+      "mode": "side",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 270,
+      "timeSec": 0,
+      "activeLods": {
+        "deciduous_white_oak": 0
+      },
+      "triangles": 6992,
+      "calls": 4,
+      "geometries": 4,
+      "textures": 11
+    },
+    {
+      "name": "lod0_vs_impostor_conifer.png",
+      "query": "mode=impostor&species=conifer&weather=sun&yaw=0",
+      "mode": "impostor",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 3
+      },
+      "triangles": 10700,
+      "calls": 5,
+      "geometries": 5,
+      "textures": 13
+    },
+    {
+      "name": "lod0_vs_impostor_deciduous.png",
+      "query": "mode=impostor&species=deciduous&weather=sun&yaw=90",
+      "mode": "impostor",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 90,
+      "timeSec": 0,
+      "activeLods": {
+        "deciduous_white_oak": 3
+      },
+      "triangles": 6994,
+      "calls": 5,
+      "geometries": 5,
+      "textures": 13
+    },
+    {
+      "name": "grove_sun.png",
+      "query": "mode=grove&weather=sun&time=0.4",
+      "mode": "grove",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0.4,
+      "activeLods": {
+        "deciduous_white_oak": 2,
+        "deciduous_white_oak_b": 2,
+        "conifer_douglas_fir_b": 1,
+        "conifer_douglas_fir": 1
+      },
+      "triangles": 28134,
+      "calls": 21,
+      "geometries": 21,
+      "textures": 64
+    },
+    {
+      "name": "grove_rain.png",
+      "query": "mode=grove&weather=rain&time=0.8",
+      "mode": "grove",
+      "dist": 35,
+      "weather": "rain",
+      "yawDeg": 0,
+      "timeSec": 0.8,
+      "activeLods": {
+        "deciduous_white_oak_b": 1,
+        "deciduous_white_oak": 1,
+        "conifer_douglas_fir": 1,
+        "conifer_douglas_fir_b": 1
+      },
+      "triangles": 28134,
+      "calls": 21,
+      "geometries": 21,
+      "textures": 64
+    },
+    {
+      "name": "_tmp_wind_0.png",
+      "query": "mode=wind&weather=sun&time=0",
+      "mode": "wind",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 0,
+      "activeLods": {
+        "conifer_douglas_fir": 1,
+        "deciduous_white_oak": 1
+      },
+      "triangles": 11144,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 18
+    },
+    {
+      "name": "_tmp_wind_1.png",
+      "query": "mode=wind&weather=sun&time=1.3",
+      "mode": "wind",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 1.3,
+      "activeLods": {
+        "conifer_douglas_fir": 1,
+        "deciduous_white_oak": 1
+      },
+      "triangles": 11144,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 18
+    },
+    {
+      "name": "_tmp_wind_2.png",
+      "query": "mode=wind&weather=sun&time=2.6",
+      "mode": "wind",
+      "dist": 35,
+      "weather": "sun",
+      "yawDeg": 0,
+      "timeSec": 2.6,
+      "activeLods": {
+        "conifer_douglas_fir": 1,
+        "deciduous_white_oak": 1
+      },
+      "triangles": 11144,
+      "calls": 6,
+      "geometries": 6,
+      "textures": 18
+    }
+  ],
+  "windDiff": {
+    "t0_vs_t1_3_pct": 10.88,
+    "t0_vs_t2_6_pct": 9.3
+  },
+  "errors": []
+}

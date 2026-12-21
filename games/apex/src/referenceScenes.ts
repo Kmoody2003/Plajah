@@ -62,9 +62,12 @@ export const REF_SCENES: RefScene[] = [
   { n: 12, id: 'hero-block', name: 'Hero block: Leverette x Trumbull 4-way stop', cam: [7020.1, 4.8, -15.9], at: [7007.2, 1.2, 15.6], rel: true, look: { tod: 'clear', weather: 'clear' } },
 ];
 
-export interface RefDressing { group: THREE.Group; update: (t: number) => void; counts: Record<string, number> }
+export interface RefDressing { group: THREE.Group; update: (t: number) => void; counts: Record<string, number>; /** the Millbrook ridge's turbine sites, built here or not */ turbineSites: [number, number][] }
 
 export function buildReferenceDressing(o: {
+  /** the utility grid (utilityGrid.ts) builds the real thing: the wind farm on these sites (connected to the grid) and the street's poles (on its feeder),
+   *  so the dressing leaves its own turbines and poles out */
+  utilityGrid?: boolean;
   ground: (x: number, z: number) => number;
   water: (x: number, z: number) => boolean;
   /** inside a building footprint, with margin */
@@ -88,6 +91,7 @@ export function buildReferenceDressing(o: {
   let seed = 4421; const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
   const counts: Record<string, number> = {};
+  const turbineSites: [number, number][] = [];
   const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, list: { x: number; y: number; z: number; ry?: number; rx?: number; rz?: number; sx?: number; sy?: number; sz?: number; c?: number }[], name: string, shadow = true): void => {
     if (!list.length) return;
     const m = new THREE.InstancedMesh(geo, mat, list.length);
@@ -164,6 +168,8 @@ export function buildReferenceDressing(o: {
     cand.sort((a, b) => b.h - a.h);
     const sites: { x: number; z: number; h: number }[] = [];
     for (const c of cand) { if (sites.length >= 6) break; if (sites.every((s2) => Math.hypot(s2.x - c.x, s2.z - c.z) > 170)) sites.push(c); }
+    turbineSites.push(...sites.map((t) => [t.x, t.z] as [number, number]));
+    if (!o.utilityGrid) {
     const white = new THREE.MeshStandardMaterial({ color: 0xeef0f0, roughness: 0.5, metalness: 0.1 });
     const towerGeo = new THREE.CylinderGeometry(1.4, 2.4, 78, 14); towerGeo.translate(0, 39, 0);
     const nacGeo = new THREE.BoxGeometry(3.4, 3.6, 10); nacGeo.translate(0, 0, -2.5);
@@ -184,6 +190,7 @@ export function buildReferenceDressing(o: {
     counts.turbines = sites.length;
     console.log('turbines at', JSON.stringify(sites.map((t) => [Math.round(t.x), Math.round(t.h), Math.round(t.z)])));
     updates.push((t) => { rotors.forEach((r, k) => { r.rotation.z = k * 0.7 + t * (1.35 + (k % 3) * 0.08); }); });
+    }
   }
 
   // ---- 3: sand drifting onto the shoreline highway along the dunes ----
@@ -264,7 +271,7 @@ export function buildReferenceDressing(o: {
     // utility poles on the west side, 38 m apart, three wires sagging between them
     const poles: { x: number; y: number; z: number; ry: number }[] = [];
     const PO = HALF + 0.2 + 2.2 + 1.5 + 0.6;                                                 // just behind the sidewalk
-    for (let t = -30; t < L + 30; t += 38) {
+    for (let t = -30; t < L + 30 && !o.utilityGrid; t += 38) {
       const x = AUTUMN.a.x + ux * t - nx * PO, z = AUTUMN.a.z + uz * t - nz * PO;
       if (o.water(x, z) || o.building(x, z, 1) || near(o.mouths, x, z, 3)) continue;
       poles.push({ x, y: o.ground(x, z), z, ry: Math.atan2(ux, uz) });
@@ -380,7 +387,7 @@ export function buildReferenceDressing(o: {
     counts.plane = 1;
   }
 
-  return { group, update: (t) => { for (const u of updates) u(t); }, counts };
+  return { group, update: (t) => { for (const u of updates) u(t); }, counts, turbineSites };
 }
 
 /** Natural multi-card leafy botanical hedge cluster (replaces flat polyhedron icosahedron blobs!). */

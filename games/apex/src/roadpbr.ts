@@ -130,32 +130,46 @@ export type UsRoadVariant = '2lane' | '4lane' | 'plain' | '2lane-pass' | '2lane-
 export function createUsRoadTexture(variant: UsRoadVariant): THREE.CanvasTexture {
   const cached = usRoadTexCache.get(variant);
   if (cached) return cached;
-  // Crisp 1024x1024 US MUTCD dry asphalt (fine dark mineral aggregate + sharp lane paint + rubber wheel tracks + shoulder curb grime)
+  // Crisp US MUTCD dry asphalt (512px on mobile phones to save 4x VRAM, 1024px on desktop)
+  const isCompactMobile = typeof window !== 'undefined' && typeof matchMedia === 'function'
+    && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
+    && Math.min(window.innerWidth || 9999, window.innerHeight || 9999) <= 900;
   const pass = variant === '2lane-pass' || variant === '2lane-pass1';
   const two = variant === '2lane' || pass;
   // the passing tiles cover 12 m, not 8: 1.5x as tall, so the grit keeps the 2lane tile's density per metre and a zone change shows no seam in grain
-  const W = 1024, H = pass ? 1536 : 1024, area = H / 1024;
+  const W = isCompactMobile ? 512 : 1024;
+  const H = pass ? (W * 3) >> 1 : W;
+  const S = W / 1024;
+  const area = H / W;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d')!;
 
-  // Base weathered Michigan dry asphalt aggregate (balanced charcoal-slate so golden hour never crushes to black)
-  g.fillStyle = '#3c3f46';
-  g.fillRect(0, 0, W, H);
-  // Deterministic fine mineral aggregate & micro-tar variation
+  // Deterministic fast ImageData asphalt aggregate & mineral flecks (~50x faster than 48k+ ctx.fillRect calls!)
   let s = variant === '2lane' ? 1337 : variant === '4lane' ? 4242 : variant === '2lane-pass' ? 2121 : variant === '2lane-pass1' ? 3131 : 7777;
   const rnd = (): number => { s = (s * 1664525 + 1013904223) >>> 0; return s / 0x100000000; };
-  for (let i = 0; i < 42000 * area; i++) {
-    const v = 42 + Math.floor(rnd() * 44);
-    g.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-    g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2.4, 1 + rnd() * 2.4);
+  const img = g.createImageData(W, H);
+  const px = img.data;
+  const totalPx = W * H;
+  for (let i = 0, p = 0; i < totalPx; i++, p += 4) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const r0 = s >>> 24;
+    // Balanced weathered Michigan dry charcoal-slate aggregate with occasional bright mineral stone flecks
+    let r = 56 + ((r0 & 31) - 14);
+    let gr = r + 3;
+    let b = r + 9;
+    if (r0 > 246) {
+      const f = 94 + (r0 & 15) * 2;
+      r = (r * 164 + f * 92) >> 8;
+      gr = (gr * 164 + f * 92) >> 8;
+      b = (b * 164 + (f - 2) * 92) >> 8;
+    } else if (r0 < 22) {
+      r -= 8; gr -= 8; b -= 7;
+    }
+    px[p] = r; px[p + 1] = gr; px[p + 2] = b; px[p + 3] = 255;
   }
-  // Subtle lighter mineral stone flecks (gives dry tarmac photoreal sparkle/grit under sun!)
-  for (let i = 0; i < 6500 * area; i++) {
-    const v = 86 + Math.floor(rnd() * 38);
-    g.fillStyle = `rgba(${v},${v},${v - 2},0.36)`;
-    g.fillRect(rnd() * W, rnd() * H, 1.2, 1.2);
-  }
+  g.putImageData(img, 0, 0);
+
   // Longitudinal darker rubber tire-wear polishing tracks inside each driving lane
   const trackXs = variant === '4lane'
     ? [0.13, 0.21, 0.34, 0.42, 0.58, 0.66, 0.79, 0.87]
@@ -184,31 +198,31 @@ export function createUsRoadTexture(variant: UsRoadVariant): THREE.CanvasTexture
 
   // Subtle tar-sealed longitudinal & transverse asphalt cracks
   g.strokeStyle = 'rgba(16,17,20,0.44)';
-  g.lineWidth = 1.8;
+  g.lineWidth = Math.max(1, 1.8 * S);
   for (let k = 0; k < 10 * area; k++) {
     g.beginPath();
     let cx = rnd() * W, cy = rnd() * H;
     g.moveTo(cx, cy);
-    for (let j = 0; j < 8; j++) { cx += (rnd() - 0.5) * 44; cy += 18 + rnd() * 36; g.lineTo(cx, cy); }
+    for (let j = 0; j < 8; j++) { cx += (rnd() - 0.5) * 44 * S; cy += (18 + rnd() * 36) * S; g.lineTo(cx, cy); }
     g.stroke();
   }
 
   if (variant !== 'plain') {
     const edgeOff = variant === '4lane' ? 0.036 : 0.052;
-    const edgeW = variant === '4lane' ? 11 : 14;
+    const edgeW = (variant === '4lane' ? 11 : 14) * S;
     // US MUTCD Solid White Outer Fog Lines (both shoulders)
     g.fillStyle = '#e5e5dd';
     g.fillRect(W * edgeOff - edgeW * 0.5, 0, edgeW, H);
     g.fillRect(W * (1 - edgeOff) - edgeW * 0.5, 0, edgeW, H);
 
     // US MUTCD Double Solid Amber-Yellow Centerline (crisp high-res painted lines!)
-    const yGap = variant === '4lane' ? 13 : 16;
-    const yW = variant === '4lane' ? 10 : 12;
+    const yGap = (variant === '4lane' ? 13 : 16) * S;
+    const yW = (variant === '4lane' ? 10 : 12) * S;
     g.fillStyle = '#e8ac22';
     if (variant === '2lane-pass') {
-      // one broken line on the crown: a 3 m dash in each 12 m tile (128 px a metre along V here)
+      // one broken line on the crown: a 3 m dash in each 12 m tile
       const dash = Math.round(H * 3 / PASS_TILE_M);
-      g.fillRect(W * 0.5 - 7, Math.round(H * 0.125), 14, dash);
+      g.fillRect(W * 0.5 - 7 * S, Math.round(H * 0.125), 14 * S, dash);
     } else if (variant === '2lane-pass1') {
       // solid on the no-passing side, broken on the passing side, the pair's usual spacing
       const dash = Math.round(H * 3 / PASS_TILE_M);
@@ -225,22 +239,23 @@ export function createUsRoadTexture(variant: UsRoadVariant): THREE.CanvasTexture
       const dashH = Math.round(H * 0.34);
       const dashY = Math.round(H * 0.14);
       for (const lx of [0.27, 0.73]) {
-        g.fillRect(W * lx - 5, dashY, 10, dashH);
+        g.fillRect(W * lx - 5 * S, dashY, 10 * S, dashH);
       }
     }
 
     // Fine aggregate wear speckles over paint so markings feel bonded into real tarmac
-    for (let i = 0; i < 2400 * area; i++) {
-      const px = rnd() * W, py = rnd() * H;
-      g.fillStyle = 'rgba(42,44,48,0.34)';
-      g.fillRect(px, py, 2.2, 2.2);
+    g.fillStyle = 'rgba(42,44,48,0.34)';
+    const speckN = Math.round((isCompactMobile ? 450 : 1400) * area);
+    const speckSz = Math.max(1.2, 2.2 * S);
+    for (let i = 0; i < speckN; i++) {
+      g.fillRect(rnd() * W, rnd() * H, speckSz, speckSz);
     }
   }
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = isCompactMobile ? 4 : 8;
   tex.needsUpdate = true;
   usRoadTexCache.set(variant, tex);
   return tex;

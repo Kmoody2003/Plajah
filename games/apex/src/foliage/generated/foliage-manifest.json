@@ -1,0 +1,1291 @@
+{
+  "version": 1,
+  "units": "meters",
+  "upAxis": "Y",
+  "colorSpace": "linear-srgb",
+  "generatedAt": "2026-12-20T01:58:30.447Z",
+  "sourceRights": [
+    {
+      "asset": "conifer_douglas_fir / conifer_douglas_fir_b / deciduous_white_oak / deciduous_white_oak_b (.bin)",
+      "origin": "Original Plajah procedural generator (games/apex/tools/foliage/generateAssets.ts)",
+      "license": "First-party / CC0 internal asset — no external geometry imported",
+      "notes": "Deterministic seeded bough/scaffold growth with 3 matching LODs, baked AO, thickness, and pivot wind attributes."
+    },
+    {
+      "asset": "textures/{conifer,deciduous}_{spray,bark}_*.png",
+      "origin": "Original Plajah procedural texture generator (games/apex/tools/foliage/proceduralTextures.ts)",
+      "license": "First-party / CC0 internal asset — no external image scans required",
+      "notes": "512x512 RGBA sprays with RGB dilation + coverage-preserving mipmaps; 512x512 seamless periodic bark normal/roughness sets."
+    }
+  ],
+  "mipCoverage": {
+    "conifer_spray": [
+      {
+        "level": 0,
+        "width": 512,
+        "height": 512,
+        "coverage": 0.3269,
+        "alphaScale": 1
+      },
+      {
+        "level": 1,
+        "width": 256,
+        "height": 256,
+        "coverage": 0.3272,
+        "alphaScale": 0.7615
+      },
+      {
+        "level": 2,
+        "width": 128,
+        "height": 128,
+        "coverage": 0.3272,
+        "alphaScale": 1.0127
+      },
+      {
+        "level": 3,
+        "width": 64,
+        "height": 64,
+        "coverage": 0.3271,
+        "alphaScale": 0.9717
+      },
+      {
+        "level": 4,
+        "width": 32,
+        "height": 32,
+        "coverage": 0.3281,
+        "alphaScale": 0.9819
+      },
+      {
+        "level": 5,
+        "width": 16,
+        "height": 16,
+        "coverage": 0.3281,
+        "alphaScale": 0.9375
+      },
+      {
+        "level": 6,
+        "width": 8,
+        "height": 8,
+        "coverage": 0.3281,
+        "alphaScale": 1.0469
+      }
+    ],
+    "deciduous_spray": [
+      {
+        "level": 0,
+        "width": 512,
+        "height": 512,
+        "coverage": 0.4303,
+        "alphaScale": 1
+      },
+      {
+        "level": 1,
+        "width": 256,
+        "height": 256,
+        "coverage": 0.4305,
+        "alphaScale": 0.7803
+      },
+      {
+        "level": 2,
+        "width": 128,
+        "height": 128,
+        "coverage": 0.4305,
+        "alphaScale": 0.9922
+      },
+      {
+        "level": 3,
+        "width": 64,
+        "height": 64,
+        "coverage": 0.4314,
+        "alphaScale": 0.9478
+      },
+      {
+        "level": 4,
+        "width": 32,
+        "height": 32,
+        "coverage": 0.4307,
+        "alphaScale": 0.9648
+      },
+      {
+        "level": 5,
+        "width": 16,
+        "height": 16,
+        "coverage": 0.4297,
+        "alphaScale": 0.9238
+      },
+      {
+        "level": 6,
+        "width": 8,
+        "height": 8,
+        "coverage": 0.4375,
+        "alphaScale": 1.0059
+      }
+    ]
+  },
+  "variants": [
+    {
+      "id": "conifer_douglas_fir",
+      "species": "conifer",
+      "displayName": "Great Lakes Douglas Fir (Hero)",
+      "seed": 107,
+      "isHero": true,
+      "binaryFile": "conifer_douglas_fir.bin",
+      "totalBytes": 2028320,
+      "bounds": {
+        "min": [
+          -7.73,
+          -0.433,
+          -8.409
+        ],
+        "max": [
+          8.404,
+          25.648,
+          8.379
+        ],
+        "sphere": [
+          0.337,
+          12.608,
+          -0.015,
+          13.194
+        ],
+        "heightM": 25.648,
+        "crownRadiusM": 8.409
+      },
+      "lods": [
+        {
+          "level": 0,
+          "minDistanceM": 0,
+          "maxDistanceM": 26,
+          "bark": {
+            "byteOffset": 0,
+            "vertexCount": 6140,
+            "indexCount": 14952,
+            "triangleCount": 4984,
+            "posOffset": 0,
+            "nrmOffset": 73680,
+            "uvOffset": 147360,
+            "aoOffset": 196480,
+            "thickOffset": 221040,
+            "pivotOffset": 245600,
+            "windOffset": 319280,
+            "idxOffset": 417520
+          },
+          "leaves": {
+            "byteOffset": 477328,
+            "vertexCount": 7128,
+            "indexCount": 14256,
+            "triangleCount": 4752,
+            "posOffset": 0,
+            "nrmOffset": 85536,
+            "uvOffset": 171072,
+            "aoOffset": 228096,
+            "thickOffset": 256608,
+            "pivotOffset": 285120,
+            "windOffset": 370656,
+            "idxOffset": 484704
+          },
+          "totalTriangles": 9736,
+          "bounds": {
+            "min": [
+              -7.73,
+              -0.433,
+              -8.409
+            ],
+            "max": [
+              8.404,
+              25.648,
+              8.379
+            ],
+            "sphere": [
+              0.337,
+              12.608,
+              -0.015,
+              13.194
+            ],
+            "heightM": 25.648,
+            "crownRadiusM": 8.409
+          }
+        },
+        {
+          "level": 1,
+          "minDistanceM": 26,
+          "maxDistanceM": 68,
+          "bark": {
+            "byteOffset": 1019056,
+            "vertexCount": 5918,
+            "indexCount": 14286,
+            "triangleCount": 4762,
+            "posOffset": 0,
+            "nrmOffset": 71016,
+            "uvOffset": 142032,
+            "aoOffset": 189376,
+            "thickOffset": 213048,
+            "pivotOffset": 236720,
+            "windOffset": 307736,
+            "idxOffset": 402424
+          },
+          "leaves": {
+            "byteOffset": 1478624,
+            "vertexCount": 3564,
+            "indexCount": 7128,
+            "triangleCount": 2376,
+            "posOffset": 0,
+            "nrmOffset": 42768,
+            "uvOffset": 85536,
+            "aoOffset": 114048,
+            "thickOffset": 128304,
+            "pivotOffset": 142560,
+            "windOffset": 185328,
+            "idxOffset": 242352
+          },
+          "totalTriangles": 7138,
+          "bounds": {
+            "min": [
+              -7.816,
+              -0.433,
+              -8.974
+            ],
+            "max": [
+              8.904,
+              25.582,
+              8.875
+            ],
+            "sphere": [
+              0.544,
+              12.575,
+              -0.05,
+              13.196
+            ],
+            "heightM": 25.582,
+            "crownRadiusM": 8.974
+          }
+        },
+        {
+          "level": 2,
+          "minDistanceM": 68,
+          "maxDistanceM": 145,
+          "bark": {
+            "byteOffset": 1749488,
+            "vertexCount": 2684,
+            "indexCount": 6468,
+            "triangleCount": 2156,
+            "posOffset": 0,
+            "nrmOffset": 32208,
+            "uvOffset": 64416,
+            "aoOffset": 85888,
+            "thickOffset": 96624,
+            "pivotOffset": 107360,
+            "windOffset": 139568,
+            "idxOffset": 182512
+          },
+          "leaves": {
+            "byteOffset": 1957872,
+            "vertexCount": 952,
+            "indexCount": 1428,
+            "triangleCount": 476,
+            "posOffset": 0,
+            "nrmOffset": 11424,
+            "uvOffset": 22848,
+            "aoOffset": 30464,
+            "thickOffset": 34272,
+            "pivotOffset": 38080,
+            "windOffset": 49504,
+            "idxOffset": 64736
+          },
+          "totalTriangles": 2632,
+          "bounds": {
+            "min": [
+              -7.551,
+              -0.432,
+              -8.581
+            ],
+            "max": [
+              9.46,
+              25.41,
+              9.091
+            ],
+            "sphere": [
+              0.954,
+              12.489,
+              0.255,
+              13.494
+            ],
+            "heightM": 25.41,
+            "crownRadiusM": 9.46
+          }
+        }
+      ],
+      "textures": {
+        "bark": {
+          "albedo": "textures/conifer_bark_col.png",
+          "normal": "textures/conifer_bark_nrm.png",
+          "roughness": "textures/conifer_bark_rgh.png",
+          "width": 512,
+          "height": 512
+        },
+        "leaves": {
+          "albedo": "textures/conifer_spray_col.png",
+          "normal": "textures/conifer_spray_nrm.png",
+          "roughness": "textures/conifer_spray_rgh.png",
+          "thickness": "textures/conifer_spray_thick.png",
+          "width": 512,
+          "height": 512,
+          "alphaCutoff": 0.38
+        }
+      },
+      "impostor": {
+        "level": 3,
+        "minDistanceM": 145,
+        "frames": 8,
+        "atlasSize": 1024,
+        "cellSize": 128,
+        "albedoFile": "impostors/conifer_douglas_fir_impostor_col.png",
+        "normalFile": "impostors/conifer_douglas_fir_impostor_nrm.png",
+        "radius": 13.5899,
+        "centerY": 12.6077,
+        "triangleCount": 2,
+        "frameCoverages": [
+          0.2477,
+          0.2496,
+          0.2499,
+          0.251,
+          0.2512,
+          0.2552,
+          0.2563,
+          0.2583,
+          0.2462,
+          0.2668,
+          0.2662,
+          0.2621,
+          0.2617,
+          0.269,
+          0.2742,
+          0.2551,
+          0.2488,
+          0.2611,
+          0.2333,
+          0.2208,
+          0.2253,
+          0.246,
+          0.2715,
+          0.2531,
+          0.2529,
+          0.2597,
+          0.2242,
+          0.2057,
+          0.2113,
+          0.2339,
+          0.2676,
+          0.2516,
+          0.2516,
+          0.261,
+          0.2237,
+          0.2085,
+          0.2114,
+          0.2303,
+          0.2657,
+          0.253,
+          0.2527,
+          0.2642,
+          0.2401,
+          0.2286,
+          0.2262,
+          0.235,
+          0.2622,
+          0.2488,
+          0.2551,
+          0.27,
+          0.2709,
+          0.2659,
+          0.2626,
+          0.2611,
+          0.2621,
+          0.2462,
+          0.2582,
+          0.2564,
+          0.2552,
+          0.2511,
+          0.251,
+          0.2499,
+          0.2496,
+          0.2477
+        ],
+        "avgCoverage": 0.2494,
+        "dilatedRgb": true
+      }
+    },
+    {
+      "id": "conifer_douglas_fir_b",
+      "species": "conifer",
+      "displayName": "Great Lakes Douglas Fir (Variant B)",
+      "seed": 211,
+      "isHero": false,
+      "binaryFile": "conifer_douglas_fir_b.bin",
+      "totalBytes": 2025984,
+      "bounds": {
+        "min": [
+          -6.5,
+          -0.435,
+          -6.509
+        ],
+        "max": [
+          7.008,
+          23.148,
+          6.85
+        ],
+        "sphere": [
+          0.254,
+          11.357,
+          0.171,
+          12.004
+        ],
+        "heightM": 23.148,
+        "crownRadiusM": 7.008
+      },
+      "lods": [
+        {
+          "level": 0,
+          "minDistanceM": 0,
+          "maxDistanceM": 26,
+          "bark": {
+            "byteOffset": 0,
+            "vertexCount": 6192,
+            "indexCount": 15132,
+            "triangleCount": 5044,
+            "posOffset": 0,
+            "nrmOffset": 74304,
+            "uvOffset": 148608,
+            "aoOffset": 198144,
+            "thickOffset": 222912,
+            "pivotOffset": 247680,
+            "windOffset": 321984,
+            "idxOffset": 421056
+          },
+          "leaves": {
+            "byteOffset": 481584,
+            "vertexCount": 7092,
+            "indexCount": 14184,
+            "triangleCount": 4728,
+            "posOffset": 0,
+            "nrmOffset": 85104,
+            "uvOffset": 170208,
+            "aoOffset": 226944,
+            "thickOffset": 255312,
+            "pivotOffset": 283680,
+            "windOffset": 368784,
+            "idxOffset": 482256
+          },
+          "totalTriangles": 9772,
+          "bounds": {
+            "min": [
+              -6.5,
+              -0.435,
+              -6.509
+            ],
+            "max": [
+              7.008,
+              23.148,
+              6.85
+            ],
+            "sphere": [
+              0.254,
+              11.357,
+              0.171,
+              12.004
+            ],
+            "heightM": 23.148,
+            "crownRadiusM": 7.008
+          }
+        },
+        {
+          "level": 1,
+          "minDistanceM": 26,
+          "maxDistanceM": 68,
+          "bark": {
+            "byteOffset": 1020576,
+            "vertexCount": 5880,
+            "indexCount": 14196,
+            "triangleCount": 4732,
+            "posOffset": 0,
+            "nrmOffset": 70560,
+            "uvOffset": 141120,
+            "aoOffset": 188160,
+            "thickOffset": 211680,
+            "pivotOffset": 235200,
+            "windOffset": 305760,
+            "idxOffset": 399840
+          },
+          "leaves": {
+            "byteOffset": 1477200,
+            "vertexCount": 3552,
+            "indexCount": 7104,
+            "triangleCount": 2368,
+            "posOffset": 0,
+            "nrmOffset": 42624,
+            "uvOffset": 85248,
+            "aoOffset": 113664,
+            "thickOffset": 127872,
+            "pivotOffset": 142080,
+            "windOffset": 184704,
+            "idxOffset": 241536
+          },
+          "totalTriangles": 7100,
+          "bounds": {
+            "min": [
+              -6.781,
+              -0.435,
+              -6.009
+            ],
+            "max": [
+              7.334,
+              23.425,
+              7.208
+            ],
+            "sphere": [
+              0.276,
+              11.495,
+              0.6,
+              12.202
+            ],
+            "heightM": 23.425,
+            "crownRadiusM": 7.334
+          }
+        },
+        {
+          "level": 2,
+          "minDistanceM": 68,
+          "maxDistanceM": 145,
+          "bark": {
+            "byteOffset": 1747152,
+            "vertexCount": 2684,
+            "indexCount": 6468,
+            "triangleCount": 2156,
+            "posOffset": 0,
+            "nrmOffset": 32208,
+            "uvOffset": 64416,
+            "aoOffset": 85888,
+            "thickOffset": 96624,
+            "pivotOffset": 107360,
+            "windOffset": 139568,
+            "idxOffset": 182512
+          },
+          "leaves": {
+            "byteOffset": 1955536,
+            "vertexCount": 952,
+            "indexCount": 1428,
+            "triangleCount": 476,
+            "posOffset": 0,
+            "nrmOffset": 11424,
+            "uvOffset": 22848,
+            "aoOffset": 30464,
+            "thickOffset": 34272,
+            "pivotOffset": 38080,
+            "windOffset": 49504,
+            "idxOffset": 64736
+          },
+          "totalTriangles": 2632,
+          "bounds": {
+            "min": [
+              -7.677,
+              -0.435,
+              -6.836
+            ],
+            "max": [
+              7.446,
+              23.732,
+              7.78
+            ],
+            "sphere": [
+              -0.115,
+              11.649,
+              0.472,
+              12.15
+            ],
+            "heightM": 23.732,
+            "crownRadiusM": 7.78
+          }
+        }
+      ],
+      "textures": {
+        "bark": {
+          "albedo": "textures/conifer_bark_col.png",
+          "normal": "textures/conifer_bark_nrm.png",
+          "roughness": "textures/conifer_bark_rgh.png",
+          "width": 512,
+          "height": 512
+        },
+        "leaves": {
+          "albedo": "textures/conifer_spray_col.png",
+          "normal": "textures/conifer_spray_nrm.png",
+          "roughness": "textures/conifer_spray_rgh.png",
+          "thickness": "textures/conifer_spray_thick.png",
+          "width": 512,
+          "height": 512,
+          "alphaCutoff": 0.38
+        }
+      },
+      "impostor": {
+        "level": 3,
+        "minDistanceM": 145,
+        "frames": 8,
+        "atlasSize": 1024,
+        "cellSize": 128,
+        "albedoFile": "impostors/conifer_douglas_fir_b_impostor_col.png",
+        "normalFile": "impostors/conifer_douglas_fir_b_impostor_nrm.png",
+        "radius": 12.3638,
+        "centerY": 11.3567,
+        "triangleCount": 2,
+        "frameCoverages": [
+          0.25,
+          0.2496,
+          0.2498,
+          0.2501,
+          0.2484,
+          0.2462,
+          0.2467,
+          0.2492,
+          0.2504,
+          0.2537,
+          0.2505,
+          0.2476,
+          0.2529,
+          0.2557,
+          0.2571,
+          0.2502,
+          0.2512,
+          0.2525,
+          0.2118,
+          0.194,
+          0.1996,
+          0.2217,
+          0.2534,
+          0.2497,
+          0.253,
+          0.2464,
+          0.1938,
+          0.1622,
+          0.1713,
+          0.2098,
+          0.2574,
+          0.249,
+          0.249,
+          0.2474,
+          0.1931,
+          0.164,
+          0.1732,
+          0.215,
+          0.2581,
+          0.2531,
+          0.2496,
+          0.2527,
+          0.2112,
+          0.1976,
+          0.2072,
+          0.2241,
+          0.2609,
+          0.2512,
+          0.2502,
+          0.2537,
+          0.2469,
+          0.2467,
+          0.2537,
+          0.2568,
+          0.2607,
+          0.2504,
+          0.2493,
+          0.2468,
+          0.2462,
+          0.2484,
+          0.25,
+          0.2497,
+          0.2496,
+          0.2499
+        ],
+        "avgCoverage": 0.2375,
+        "dilatedRgb": true
+      }
+    },
+    {
+      "id": "deciduous_white_oak",
+      "species": "deciduous",
+      "displayName": "Great Lakes White Oak (Hero)",
+      "seed": 409,
+      "isHero": true,
+      "binaryFile": "deciduous_white_oak.bin",
+      "totalBytes": 1034576,
+      "bounds": {
+        "min": [
+          -11.856,
+          -0.741,
+          -11.883
+        ],
+        "max": [
+          11.146,
+          22.205,
+          12.963
+        ],
+        "sphere": [
+          -0.355,
+          10.732,
+          0.54,
+          14.95
+        ],
+        "heightM": 22.205,
+        "crownRadiusM": 12.963
+      },
+      "lods": [
+        {
+          "level": 0,
+          "minDistanceM": 0,
+          "maxDistanceM": 26,
+          "bark": {
+            "byteOffset": 0,
+            "vertexCount": 3020,
+            "indexCount": 7686,
+            "triangleCount": 2562,
+            "posOffset": 0,
+            "nrmOffset": 36240,
+            "uvOffset": 72480,
+            "aoOffset": 96640,
+            "thickOffset": 108720,
+            "pivotOffset": 120800,
+            "windOffset": 157040,
+            "idxOffset": 205360
+          },
+          "leaves": {
+            "byteOffset": 236104,
+            "vertexCount": 5202,
+            "indexCount": 10404,
+            "triangleCount": 3468,
+            "posOffset": 0,
+            "nrmOffset": 62424,
+            "uvOffset": 124848,
+            "aoOffset": 166464,
+            "thickOffset": 187272,
+            "pivotOffset": 208080,
+            "windOffset": 270504,
+            "idxOffset": 353736
+          },
+          "totalTriangles": 6030,
+          "bounds": {
+            "min": [
+              -11.856,
+              -0.741,
+              -11.883
+            ],
+            "max": [
+              11.146,
+              22.205,
+              12.963
+            ],
+            "sphere": [
+              -0.355,
+              10.732,
+              0.54,
+              14.95
+            ],
+            "heightM": 22.205,
+            "crownRadiusM": 12.963
+          }
+        },
+        {
+          "level": 1,
+          "minDistanceM": 26,
+          "maxDistanceM": 68,
+          "bark": {
+            "byteOffset": 631456,
+            "vertexCount": 1574,
+            "indexCount": 3924,
+            "triangleCount": 1308,
+            "posOffset": 0,
+            "nrmOffset": 18888,
+            "uvOffset": 37776,
+            "aoOffset": 50368,
+            "thickOffset": 56664,
+            "pivotOffset": 62960,
+            "windOffset": 81848,
+            "idxOffset": 107032
+          },
+          "leaves": {
+            "byteOffset": 754184,
+            "vertexCount": 2604,
+            "indexCount": 5208,
+            "triangleCount": 1736,
+            "posOffset": 0,
+            "nrmOffset": 31248,
+            "uvOffset": 62496,
+            "aoOffset": 83328,
+            "thickOffset": 93744,
+            "pivotOffset": 104160,
+            "windOffset": 135408,
+            "idxOffset": 177072
+          },
+          "totalTriangles": 3044,
+          "bounds": {
+            "min": [
+              -12.201,
+              -0.749,
+              -12.464
+            ],
+            "max": [
+              11.751,
+              22.62,
+              13.061
+            ],
+            "sphere": [
+              -0.225,
+              10.936,
+              0.299,
+              15.469
+            ],
+            "heightM": 22.62,
+            "crownRadiusM": 13.061
+          }
+        },
+        {
+          "level": 2,
+          "minDistanceM": 68,
+          "maxDistanceM": 145,
+          "bark": {
+            "byteOffset": 952088,
+            "vertexCount": 420,
+            "indexCount": 1050,
+            "triangleCount": 350,
+            "posOffset": 0,
+            "nrmOffset": 5040,
+            "uvOffset": 10080,
+            "aoOffset": 13440,
+            "thickOffset": 15120,
+            "pivotOffset": 16800,
+            "windOffset": 21840,
+            "idxOffset": 28560
+          },
+          "leaves": {
+            "byteOffset": 984848,
+            "vertexCount": 672,
+            "indexCount": 1008,
+            "triangleCount": 336,
+            "posOffset": 0,
+            "nrmOffset": 8064,
+            "uvOffset": 16128,
+            "aoOffset": 21504,
+            "thickOffset": 24192,
+            "pivotOffset": 26880,
+            "windOffset": 34944,
+            "idxOffset": 45696
+          },
+          "totalTriangles": 686,
+          "bounds": {
+            "min": [
+              -12.566,
+              -0.741,
+              -11.907
+            ],
+            "max": [
+              10.777,
+              22.605,
+              12.561
+            ],
+            "sphere": [
+              -0.894,
+              10.932,
+              0.327,
+              14.519
+            ],
+            "heightM": 22.605,
+            "crownRadiusM": 12.566
+          }
+        }
+      ],
+      "textures": {
+        "bark": {
+          "albedo": "textures/deciduous_bark_col.png",
+          "normal": "textures/deciduous_bark_nrm.png",
+          "roughness": "textures/deciduous_bark_rgh.png",
+          "width": 512,
+          "height": 512
+        },
+        "leaves": {
+          "albedo": "textures/deciduous_spray_col.png",
+          "normal": "textures/deciduous_spray_nrm.png",
+          "roughness": "textures/deciduous_spray_rgh.png",
+          "thickness": "textures/deciduous_spray_thick.png",
+          "width": 512,
+          "height": 512,
+          "alphaCutoff": 0.38
+        }
+      },
+      "impostor": {
+        "level": 3,
+        "minDistanceM": 145,
+        "frames": 8,
+        "atlasSize": 1024,
+        "cellSize": 128,
+        "albedoFile": "impostors/deciduous_white_oak_impostor_col.png",
+        "normalFile": "impostors/deciduous_white_oak_impostor_nrm.png",
+        "radius": 15.3983,
+        "centerY": 10.7322,
+        "triangleCount": 2,
+        "frameCoverages": [
+          0.2257,
+          0.2344,
+          0.2451,
+          0.2523,
+          0.253,
+          0.2424,
+          0.238,
+          0.239,
+          0.225,
+          0.2683,
+          0.279,
+          0.2819,
+          0.272,
+          0.2629,
+          0.2603,
+          0.2454,
+          0.2328,
+          0.2773,
+          0.3118,
+          0.3251,
+          0.3243,
+          0.309,
+          0.2675,
+          0.2578,
+          0.2502,
+          0.2781,
+          0.3165,
+          0.3313,
+          0.3322,
+          0.312,
+          0.2675,
+          0.2596,
+          0.2606,
+          0.2711,
+          0.3229,
+          0.337,
+          0.3343,
+          0.3121,
+          0.2625,
+          0.2495,
+          0.2589,
+          0.2713,
+          0.3213,
+          0.3252,
+          0.3185,
+          0.3044,
+          0.2501,
+          0.232,
+          0.2463,
+          0.2624,
+          0.2717,
+          0.2759,
+          0.2689,
+          0.2499,
+          0.2333,
+          0.2245,
+          0.2401,
+          0.2387,
+          0.2432,
+          0.2536,
+          0.2525,
+          0.2451,
+          0.2341,
+          0.2251
+        ],
+        "avgCoverage": 0.2699,
+        "dilatedRgb": true
+      }
+    },
+    {
+      "id": "deciduous_white_oak_b",
+      "species": "deciduous",
+      "displayName": "Great Lakes White Oak (Variant B)",
+      "seed": 521,
+      "isHero": false,
+      "binaryFile": "deciduous_white_oak_b.bin",
+      "totalBytes": 1069152,
+      "bounds": {
+        "min": [
+          -12.309,
+          -0.622,
+          -10.646
+        ],
+        "max": [
+          10.06,
+          20.682,
+          15.649
+        ],
+        "sphere": [
+          -1.125,
+          10.03,
+          2.502,
+          14.629
+        ],
+        "heightM": 20.682,
+        "crownRadiusM": 15.649
+      },
+      "lods": [
+        {
+          "level": 0,
+          "minDistanceM": 0,
+          "maxDistanceM": 26,
+          "bark": {
+            "byteOffset": 0,
+            "vertexCount": 3020,
+            "indexCount": 7656,
+            "triangleCount": 2552,
+            "posOffset": 0,
+            "nrmOffset": 36240,
+            "uvOffset": 72480,
+            "aoOffset": 96640,
+            "thickOffset": 108720,
+            "pivotOffset": 120800,
+            "windOffset": 157040,
+            "idxOffset": 205360
+          },
+          "leaves": {
+            "byteOffset": 235984,
+            "vertexCount": 5478,
+            "indexCount": 10956,
+            "triangleCount": 3652,
+            "posOffset": 0,
+            "nrmOffset": 65736,
+            "uvOffset": 131472,
+            "aoOffset": 175296,
+            "thickOffset": 197208,
+            "pivotOffset": 219120,
+            "windOffset": 284856,
+            "idxOffset": 372504
+          },
+          "totalTriangles": 6204,
+          "bounds": {
+            "min": [
+              -12.309,
+              -0.622,
+              -10.646
+            ],
+            "max": [
+              10.06,
+              20.682,
+              15.649
+            ],
+            "sphere": [
+              -1.125,
+              10.03,
+              2.502,
+              14.629
+            ],
+            "heightM": 20.682,
+            "crownRadiusM": 15.649
+          }
+        },
+        {
+          "level": 1,
+          "minDistanceM": 26,
+          "maxDistanceM": 68,
+          "bark": {
+            "byteOffset": 652312,
+            "vertexCount": 1570,
+            "indexCount": 3912,
+            "triangleCount": 1304,
+            "posOffset": 0,
+            "nrmOffset": 18840,
+            "uvOffset": 37680,
+            "aoOffset": 50240,
+            "thickOffset": 56520,
+            "pivotOffset": 62800,
+            "windOffset": 81640,
+            "idxOffset": 106760
+          },
+          "leaves": {
+            "byteOffset": 774720,
+            "vertexCount": 2742,
+            "indexCount": 5484,
+            "triangleCount": 1828,
+            "posOffset": 0,
+            "nrmOffset": 32904,
+            "uvOffset": 65808,
+            "aoOffset": 87744,
+            "thickOffset": 98712,
+            "pivotOffset": 109680,
+            "windOffset": 142584,
+            "idxOffset": 186456
+          },
+          "totalTriangles": 3132,
+          "bounds": {
+            "min": [
+              -12.756,
+              -0.62,
+              -11.213
+            ],
+            "max": [
+              10.078,
+              20.838,
+              16.226
+            ],
+            "sphere": [
+              -1.339,
+              10.109,
+              2.506,
+              15.101
+            ],
+            "heightM": 20.838,
+            "crownRadiusM": 16.226
+          }
+        },
+        {
+          "level": 2,
+          "minDistanceM": 68,
+          "maxDistanceM": 145,
+          "bark": {
+            "byteOffset": 983112,
+            "vertexCount": 420,
+            "indexCount": 1050,
+            "triangleCount": 350,
+            "posOffset": 0,
+            "nrmOffset": 5040,
+            "uvOffset": 10080,
+            "aoOffset": 13440,
+            "thickOffset": 15120,
+            "pivotOffset": 16800,
+            "windOffset": 21840,
+            "idxOffset": 28560
+          },
+          "leaves": {
+            "byteOffset": 1015872,
+            "vertexCount": 720,
+            "indexCount": 1080,
+            "triangleCount": 360,
+            "posOffset": 0,
+            "nrmOffset": 8640,
+            "uvOffset": 17280,
+            "aoOffset": 23040,
+            "thickOffset": 25920,
+            "pivotOffset": 28800,
+            "windOffset": 37440,
+            "idxOffset": 48960
+          },
+          "totalTriangles": 710,
+          "bounds": {
+            "min": [
+              -11.368,
+              -0.62,
+              -11.347
+            ],
+            "max": [
+              9.143,
+              20.986,
+              14.224
+            ],
+            "sphere": [
+              -1.113,
+              10.183,
+              1.438,
+              13.691
+            ],
+            "heightM": 20.986,
+            "crownRadiusM": 14.224
+          }
+        }
+      ],
+      "textures": {
+        "bark": {
+          "albedo": "textures/deciduous_bark_col.png",
+          "normal": "textures/deciduous_bark_nrm.png",
+          "roughness": "textures/deciduous_bark_rgh.png",
+          "width": 512,
+          "height": 512
+        },
+        "leaves": {
+          "albedo": "textures/deciduous_spray_col.png",
+          "normal": "textures/deciduous_spray_nrm.png",
+          "roughness": "textures/deciduous_spray_rgh.png",
+          "thickness": "textures/deciduous_spray_thick.png",
+          "width": 512,
+          "height": 512,
+          "alphaCutoff": 0.38
+        }
+      },
+      "impostor": {
+        "level": 3,
+        "minDistanceM": 145,
+        "frames": 8,
+        "atlasSize": 1024,
+        "cellSize": 128,
+        "albedoFile": "impostors/deciduous_white_oak_b_impostor_col.png",
+        "normalFile": "impostors/deciduous_white_oak_b_impostor_nrm.png",
+        "radius": 15.0684,
+        "centerY": 10.0301,
+        "triangleCount": 2,
+        "frameCoverages": [
+          0.2308,
+          0.2414,
+          0.2537,
+          0.2589,
+          0.2573,
+          0.2512,
+          0.2505,
+          0.2476,
+          0.2261,
+          0.2615,
+          0.2675,
+          0.2642,
+          0.2614,
+          0.262,
+          0.2518,
+          0.2533,
+          0.2338,
+          0.2678,
+          0.3171,
+          0.3247,
+          0.3239,
+          0.3127,
+          0.2527,
+          0.2608,
+          0.2479,
+          0.2788,
+          0.3278,
+          0.3325,
+          0.3307,
+          0.3105,
+          0.261,
+          0.2585,
+          0.2587,
+          0.3026,
+          0.3322,
+          0.3252,
+          0.3254,
+          0.2985,
+          0.2643,
+          0.2475,
+          0.2608,
+          0.3018,
+          0.3274,
+          0.3183,
+          0.3055,
+          0.286,
+          0.246,
+          0.2335,
+          0.2532,
+          0.2927,
+          0.296,
+          0.2951,
+          0.2861,
+          0.2694,
+          0.2475,
+          0.2256,
+          0.2479,
+          0.2502,
+          0.2509,
+          0.2568,
+          0.2586,
+          0.2531,
+          0.2409,
+          0.2302
+        ],
+        "avgCoverage": 0.2729,
+        "dilatedRgb": true
+      }
+    }
+  ]
+}

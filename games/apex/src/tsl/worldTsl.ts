@@ -1,3 +1,4 @@
+import { surfaceVisibility } from '../../../../playkit/world/viewDetail';
 // games/apex/src/tsl/worldTsl.ts
 //
 // Unified WebGPU / TSL ports of Apex's world environment custom shaders:
@@ -797,7 +798,7 @@ export function createApexEzTreeTslMaterial(opts: {
     const satLeaf = mix(vec3(leafLum, leafLum, leafLum), texS.rgb, float(1.08));
     const leafThick = clamp(leafLum.mul(1.35), 0.28, 1.0);
     const shaded = satLeaf.mul(baseC).mul(tint)
-      .mul(mix(float(0.32), float(0.76), cavity))
+      .mul(mix(float(surfaceVisibility.canopy.directFloor * 0.76), float(0.76), cavity))
       .mul(float(1.0).sub(opts.fU.uWet.mul(0.22)));
 
     // Strictly sun-backlit SSS + tiny underside transmission (zero unshadowed front-lit emissive glow in clear daylight!)
@@ -821,6 +822,7 @@ export function createApexEzTreeTslMaterial(opts: {
     const transmit = shaded.mul(vec3(0.88, 1.02, 0.48)).mul(opts.fU.uSunCol)
       .mul(transK.mul(0.045)).mul(float(0.40).add(leafThick.mul(0.60))).mul(cavity).mul(dayK);
 
+    mat.aoNode = mix(float(surfaceVisibility.canopy.ambientFloor), float(1), cavity);
     mat.colorNode = shaded;
     if (opts.roughnessMap) {
       const rSamp = tslTexture(opts.roughnessMap, uv()).r;

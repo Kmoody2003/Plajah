@@ -61,3 +61,23 @@ test('grid set finds the block and fades at its edge', () => {
   assert.ok(mid && mid.weight > 0.4);
   assert.equal(set.at(100, 204)!.weight, 0);
 });
+
+import { RadianceSample } from '../../../playkit/world/radianceSample';
+test('one interpolation for six directions, invalidated on movement, source and light changes', () => {
+  const grid = makeGrid([0.2,1], 0.4), sample = new RadianceSample();
+  const rgb: [number,number,number] = [1,1,1];
+  let calls = 0;
+  const source = { sampleSH(...args: Parameters<ProbeGrid['sampleSH']>) { calls++; return grid.sampleSH(...args); } };
+  for (const n of [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]] as [number,number,number][]) {
+    sample.update(source,104,11,204,rgb,rgb);
+    assert.deepEqual(sample.irradiance(n),grid.irradiance(104,11,204,n,rgb,rgb));
+  }
+  assert.equal(calls,1);
+  rgb[0] = 0.5;
+  sample.update(source,104,11,204,rgb,rgb);
+  sample.update(source,104,12,204,rgb,rgb);
+  sample.update({...source},104,12,204,rgb,rgb);
+  sample.invalidate();
+  assert.throws(()=>sample.irradiance(rgb));
+  assert.equal(calls,4);
+});

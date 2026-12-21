@@ -1,3 +1,11 @@
+import { atlasMaps, TreeAtlasBatch, useAtlas } from './foliage/treeAtlas';
+import { heroLevel, type HeroTree, type HeroLibrary } from './foliage/heroTrees';
+import { flattenFronds, useFlatFronds } from '../../../playkit/world/strata/fronds';
+import { GroveLight } from '../../../playkit/world/radiance/districtLight';
+import type { StreetBounce } from '../../../playkit/lighting/streetBounce';
+import { groveTint } from '../../../playkit/world/renderBudget';
+import { InstanceClusters } from '../../../playkit/world/instanceClusters';
+import { detailCost, surfaceVisibility } from '../../../playkit/world/viewDetail';
 // The high-quality trees from Ravencrest and Era Clash, ported to this WebGL scene: real branch skeletons grown by ez-tree (pines, oaks, ash, aspen), the same
 // bark scans (colour, normal, roughness) and painted leaf cards, swaying in the wind. They stand wherever the camera is within NEAR_R of a tree point (the
 // forest, the street trees, the course verges); beyond that the photographic cards take over.
@@ -47,7 +55,7 @@ function copyGeo(src: Src): THREE.BufferGeometry {
   return g;
 }
 
-interface Variant { conifer: boolean; bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry | null; barkType: string; leafType: string; width: number; hasVertexAo?: boolean }
+interface Variant { seed?: number; distant?: THREE.BufferGeometry; error?: number; conifer: boolean; bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry | null; barkType: string; leafType: string; width: number; hasVertexAo?: boolean }
 const PRESETS: [boolean, string, number][] = [
   [false, 'Oak Medium', 61], [false, 'Ash Medium', 71], [false, 'Aspen Medium', 83],
 ];
@@ -81,10 +89,19 @@ function makeVariants(): Variant[] {
     try {
       const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, maxCards);
       if (!grown) continue;
+      const leaves = triMeshToWebGLGeo(grown.leaves);
+      const flat = typeof location !== 'undefined' && new URLSearchParams(location.search).get('treeLod') === '0'
+        ? undefined : flattenFronds(grown.leaves.positions, grown.leaves.indices);
+      let distant: THREE.BufferGeometry | undefined;
+      if (flat) {
+        distant = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(leaves.attributes)) distant.setAttribute(name, attr);
+        distant.setIndex(new THREE.BufferAttribute(flat.index, 1));
+      }
       VARIANTS.push({
-        conifer: grown.conifer,
+        seed, conifer: grown.conifer,
         bark: triMeshToWebGLGeo(grown.bark),
-        leaves: triMeshToWebGLGeo(grown.leaves),
+        leaves, distant, error: flat?.error,
         barkType: grown.barkType,
         leafType: grown.leafType,
         width: grown.widthRatio,
@@ -155,15 +172,20 @@ function syncEnvelope(): void {
   for (const f of liveFields) f.setFade(envelope - ENV_BAND, envelope);
 }
 /** leaf: an optional per-tree leaf colour (hex), e.g. a street in autumn; it multiplies the leaf material like the usual tint */
-interface Pt { x: number; z: number; conifer: boolean; k: number; s: number; leaf?: number }
+interface Pt { atlas?: boolean; heroLod?: number; flat?: boolean; patch?: readonly [number, number, number]; x: number; z: number; conifer: boolean; k: number; s: number; leaf?: number }
 
 export class EzTreeField {
   readonly group = new THREE.Group();
   count = 0;
-  private grid = new Map<number, Pt[]>();
-  private cell = 80;
+  private grid = new InstanceClusters<Pt>();
+  private nearby: Pt[][] = [];
   /** Near-corridor trees cast crisp alpha-tested dappled shadows (`shadowMeshes`); outer 3D trees skip shadow pass (`meshes`). */
-  private sets: { v: Variant; shadowMeshes: THREE.InstancedMesh[]; meshes: THREE.InstancedMesh[] }[] = [];
+  private lastFocal = 0;
+  private lastStreet?: StreetBounce;
+  private lastDaylight = 0;
+  private lastCameraY = 0;
+  private readyAtlases = 0;
+  private sets: { v: Variant; atlas?: TreeAtlasBatch; hero?: HeroTree; buckets: THREE.InstancedMesh[][]; far?: THREE.InstancedMesh; farCount: number; shadowMeshes: THREE.InstancedMesh[]; meshes: THREE.InstancedMesh[] }[] = [];
   private last = new THREE.Vector2(1e9, 1e9);
   private accT = 0;
   private uTime = { value: 0 };
@@ -186,24 +208,27 @@ export class EzTreeField {
   private broIndices: number[] = [];
   private _fill: number[] = [];
   private _sFill: number[] = [];
-  private _cands: { t: Pt; d2: number; si: number }[] = [];
+  private _cands: { t: Pt; d2: number; si: number; cost: number; shadow: boolean }[] = [];
+  private readonly shadowOrder: typeof this._cands = [];
+  private readonly lastView = new THREE.Vector3();
   private _m4 = new THREE.Matrix4();
   private _q = new THREE.Quaternion();
   private _up = new THREE.Vector3(0, 1, 0);
   private _col = new THREE.Color();
+  private groveLight = new GroveLight();
+  private barkTint = new THREE.Color();
   private _pos = new THREE.Vector3();
   private _sc = new THREE.Vector3();
 
-  constructor(pts: number[][], private hAt: (x: number, z: number) => number, private exag: () => number, syncCardLod = true) {
+  constructor(pts: number[][], private hAt: (x: number, z: number) => number, private exag: () => number, syncCardLod = true, private streetGrid?: () => StreetBounce | undefined, private daylight?: () => number, heroes?: HeroLibrary, private streetPlanting=false) {
     void syncCardLod;             // every field now takes part in the shared card hand-over ring (syncEnvelope)
     // these instances move with the camera: the static SpatialCuller / chunkInstanced must never index them (a stale bounding sphere hid whole tree sets)
     this.group.userData.dynamicInstanced = true;
     const variants = makeVariants();
+    this.group.userData.heroCounts = [0,0,0];
     if (!variants.length) throw new Error('no tree variants');
     for (const p of pts) {
-      const k = Math.floor(p[0] / this.cell) * 4096 + Math.floor(p[1] / this.cell);
-      let a = this.grid.get(k); if (!a) { a = []; this.grid.set(k, a); }
-      a.push({ x: p[0], z: p[1], conifer: !!p[2], k: p[3], s: p[4] ?? 1, leaf: p[5] });
+      this.grid.add({ x: p[0], z: p[1], conifer: !!p[2], k: p[3], s: p[4] ?? 1, leaf: p[5] });
     }
     const sway = (m: THREE.Material, key: string): void => {
       m.onBeforeCompile = (sh) => {
@@ -251,7 +276,7 @@ export class EzTreeField {
             // Natural botanical variation per tree (warm sunlit olive vs deep forest emerald) + interior crown depth shading
             vec3 warmTint = vec3(1.06, 1.00, 0.80);
             vec3 coolTint = vec3(0.80, 0.96, 0.84);
-            diffuseColor.rgb *= mix(coolTint, warmTint, vTreeRand) * mix(0.46, 0.82, smoothstep(0.18, 0.95, vCrownAO * 0.65 + vTreeH * 0.35));`)
+            diffuseColor.rgb *= mix(coolTint, warmTint, vTreeRand) * mix(${surfaceVisibility.canopy.directFloor * 0.82}, 0.82, smoothstep(0.18, 0.95, vCrownAO * 0.65 + vTreeH * 0.35));`)
             .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             // The vertex normal here is the smoothed crown-out field, not the card's own facing, so a back face must NOT flip it: DOUBLE_SIDED
             // turned every card seen from its back (half of them, and most of them looking up from below) inward, into black slabs.
@@ -262,7 +287,7 @@ export class EzTreeField {
             normal = normalize(normal + normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) * 0.35);`)
             .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
             // Volumetric canopy interior AO + warm golden backlit leaf translucency
-            float aoCrown = mix(0.64, 1.04, clamp(vCrownAO * 0.60 + vTreeH * 0.48, 0.0, 1.0));
+            float aoCrown = mix(${surfaceVisibility.canopy.ambientFloor}, 1.0, clamp(vCrownAO * 0.60 + vTreeH * 0.48, 0.0, 1.0));
             reflectedLight.indirectDiffuse *= aoCrown;
             #if NUM_DIR_LIGHTS > 0
             {
@@ -300,6 +325,8 @@ export class EzTreeField {
     const barkMatByType = new Map<string, THREE.Material>();
     const leafMatByType = new Map<string, THREE.Material>();
     for (const v of variants) {
+      const hero = heroes?.get(v.seed ?? -1);
+      const buckets: THREE.InstancedMesh[][] = [];
       let bm = barkMatByType.get(v.barkType);
       if (!bm) {
         if (tslCtx && this.tslU) {
@@ -335,8 +362,11 @@ export class EzTreeField {
         out.push(im);
         return im;
       };
-      mkim(v.bark, bm, true, this.shadowCap, shadowMeshes);
-      mkim(v.bark, bm, false, this.cap, meshes);
+      if (!hero) {
+        mkim(v.bark, bm, true, this.shadowCap, shadowMeshes);
+        mkim(v.bark, bm, false, this.cap, meshes);
+      }
+      let far: THREE.InstancedMesh | undefined;
       if (v.leaves) {
         const leafKey = `${v.leafType}|${v.hasVertexAo ? 'ao' : 'noao'}`;
         let lm = leafMatByType.get(leafKey);
@@ -378,12 +408,32 @@ export class EzTreeField {
           }
           leafMatByType.set(leafKey, lm);
         }
-        mkim(v.leaves, lm, true, this.shadowCap, shadowMeshes);
-        mkim(v.leaves, lm, false, this.cap, meshes);
+        if (hero) {
+          // Keep shadow eligibility independent of the selected mesh level.
+          for (const cast of [false,true]) for (const level of hero.levels) {
+            const pair: THREE.InstancedMesh[] = [];
+            const capacity = cast ? this.shadowCap : this.cap;
+            mkim(level.bark, bm, cast, capacity, pair);
+            mkim(level.leaves, lm, cast, capacity, pair);
+            buckets.push(pair);
+          }
+        } else {
+          mkim(v.leaves, lm, true, this.shadowCap, shadowMeshes);
+          mkim(v.leaves, lm, false, this.cap, meshes);
+          if (v.distant) far = mkim(v.distant, lm, false, this.cap, []);
+        }
       }
       const si = this.sets.length;
       if (v.conifer) this.conIndices.push(si); else this.broIndices.push(si);
-      this.sets.push({ v, shadowMeshes, meshes });
+      let atlas: TreeAtlasBatch | undefined;
+      if (hero?.atlas && typeof Image !== 'undefined' && typeof location !== 'undefined' &&
+          new URLSearchParams(location.search).get('treeAtlas') !== '0') {
+        atlas = new TreeAtlasBatch(hero,atlasMaps(!v.conifer),this.cap,
+          { uCam:this.uCam,uFadeStart:this.uFadeStart,uFadeEnd:this.uFadeEnd },
+          tslCtx && this.tslU ? {uCam:tslCtx.foliage.uCam,uFadeStart:this.tslU.uFadeStart,uFadeEnd:this.tslU.uFadeEnd} : undefined);
+        this.group.add(atlas.mesh);
+      }
+      this.sets.push({ v, hero, atlas, buckets, shadowMeshes, meshes, far, farCount: 0 });
     }
     this._fill = this.sets.map(() => 0);
     this._sFill = this.sets.map(() => 0);
@@ -429,7 +479,7 @@ export class EzTreeField {
     }
   }
 
-  update(dt: number, cam: THREE.Vector3): void {
+  update(dt: number, cam: THREE.Vector3, view?: THREE.Vector3, focalPx = 0): void {
     this.uTime.value += dt;
     this.uCam.value.copy(cam);
     if (this.tslU) this.tslU.uTime.value = this.uTime.value;
@@ -437,11 +487,34 @@ export class EzTreeField {
     const moved = Math.hypot(cam.x - this.last.x, cam.z - this.last.y);
     // Update immediately on first frame, then every 6.0 m / 280 ms (prevents WebGPU 54-mesh matrix upload stutter), and at least every 10 m of travel so
     // the instance set never lags the hand-over ring by more than ENV_LAG at speed
-    if (this.last.x < 1e8 && moved < 10.0 && (this.accT < 0.28 || moved < 6.0)) return;
+    const turned = view && this.accT >= 0.20 && this.lastView.distanceToSquared(view) > 0.12;
+    const street = this.streetGrid?.(), daylight = this.daylight?.() ?? 0;
+    const relight = street !== this.lastStreet || (street && Math.abs(daylight - this.lastDaylight) > 0.08 && this.accT > 0.5);
+    const zoom = Math.abs(focalPx - this.lastFocal) > Math.max(1, this.lastFocal * 0.15) && this.accT > 0.2;
+    let ready = 0;
+    for (const set of this.sets) if (set.atlas?.maps.ready) ready++;
+    const refreshAtlas = ready !== this.readyAtlases || (ready && Math.abs(cam.y-this.lastCameraY)>6);
+    if (!refreshAtlas && !turned && !relight && !zoom && this.last.x < 1e8 && moved < 10.0 && (this.accT < 0.28 || moved < 6.0)) return;
+    if (view) this.lastView.copy(view);
     this.accT = 0; this.last.set(cam.x, cam.z);
+    this.lastCameraY = cam.y;
+    this.readyAtlases = ready;
+    this.lastStreet = street;
+    this.lastDaylight = daylight;
+    this.lastFocal = focalPx;
+    this.groveLight.begin(street, cam.x, cam.z, daylight);
+    const heroCounts: number[] = this.group.userData.heroCounts;
+    heroCounts.fill(0);
+    this.group.userData.atlasTrees = 0;
+    for (const set of this.sets) {
+      set.farCount = 0;
+      if (set.atlas) set.atlas.mesh.count = 0;
+      for (const pair of set.buckets) for (const im of pair) im.count = 0;
+    }
     const R = this.effRadius, R2 = R * R, shR2 = this.effShadowRadius * this.effShadowRadius;
-    const c0 = Math.floor((cam.x - R) / this.cell), c1 = Math.floor((cam.x + R) / this.cell), d0 = Math.floor((cam.z - R) / this.cell), d1 = Math.floor((cam.z + R) / this.cell);
+    this.grid.query(cam.x, cam.z, R, this.nearby);
     const con = this.conIndices, bro = this.broIndices;
+    const oak = this.streetPlanting ? bro.find(i => this.sets[i].hero && this.sets[i].v.seed===409) : undefined;
     const fill = this._fill; fill.fill(0);
     const sFill = this._sFill; sFill.fill(0);
     const maxCap = this.effCap;
@@ -450,8 +523,9 @@ export class EzTreeField {
     // Collect candidates within radius and sort nearest-first: guarantees nearby trees NEVER pop out or get evicted when grid cells shift!
     const cands = this._cands;
     cands.length = 0;
-    for (let cx = c0; cx <= c1; cx++) for (let cz = d0; cz <= d1; cz++) {
-      const a = this.grid.get(cx * 4096 + cz); if (!a) continue;
+    const casters = this.shadowOrder;
+    casters.length = 0;
+    for (const a of this.nearby) {
       for (let j = 0; j < a.length; j++) {
         const t = a[j];
         const dx = t.x - cam.x, dz = t.z - cam.z;
@@ -460,13 +534,28 @@ export class EzTreeField {
         const pool = t.conifer ? con : bro;
         if (!pool.length) continue;
         const hash = ((t.x * 31 + t.z * 17) % 1 + 1) % 1;
-        const si = pool[Math.floor(hash * pool.length) % pool.length];
-        cands.push({ t, d2, si });
+        // Stable planting by site. Reserve room for other species and avoid
+        // overfilling a single instance batch in dense downtown blocks.
+        const si = oak!==undefined && !t.conifer && t.k<.32 ? oak : pool[Math.floor(hash * pool.length) % pool.length];
+        const cost = view && d2 <= shR2 ? detailCost(d2, dx * view.x + dz * view.z, 24) : d2;
+        const candidate = { t, d2, si, cost, shadow: false };
+        cands.push(candidate);
+        if (d2 <= shR2) casters.push(candidate);
       }
     }
     cands.sort((a, b) => a.d2 - b.d2);
     let total = 0;
-    let totalShadow = 0;
+    // Only reorder shadow detail. The card boundary requires radial geometry coverage.
+    if (casters.length > this.effShadowTotalCap) casters.sort((a, b) => a.cost - b.cost);
+    let remaining = this.effShadowTotalCap;
+    for (const c of casters) {
+      if (remaining === 0) break;
+      if (sFill[c.si] >= this.shadowCap) continue;
+      c.shadow = true;
+      sFill[c.si]++;
+      remaining--;
+    }
+    sFill.fill(0);
     let farthestDrawnD2 = R2;
     let cappedOut = false;
     for (let ci = 0; ci < cands.length; ci++) {
@@ -480,27 +569,63 @@ export class EzTreeField {
       q.setFromAxisAngle(up, (t.x * 7.3 + t.z * 3.1) % 6.283);
       pos.set(t.x, this.hAt(t.x, t.z) * ex - 0.15, t.z); sc.set(h, h, h);
       m4.compose(pos, q, sc);
-      const tint = 0.82 + (((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1) * 0.30;
+      const tint = (0.82 + (((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1) * 0.30) * this.groveLight.factor(t.x, t.z, d2);
 
+      const patch = t.patch ??= groveTint(t.x, t.z);
+      const barkTint = this.barkTint.setScalar(tint);
+      const foliage = t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setRGB(tint * patch[0], tint * patch[1], tint * patch[2]);
       // Route near-corridor trees into shadow-casting instanced meshes; distant trees into non-shadow meshes!
-      if (d2 <= shR2 && totalShadow < this.effShadowTotalCap && sFill[si] < this.shadowCap) {
+      const variant = this.sets[si];
+      if (variant.hero) {
+        const cast = cands[ci].shadow;
+        if (!cast && fill[si] >= maxCap) {
+          if (!cappedOut) { cappedOut = true; farthestDrawnD2 = d2; }
+          continue;
+        }
+        if (cast) sFill[si]++; else fill[si]++;
+        const zoom = focalPx > 0 ? Math.max(.65, Math.min(2, focalPx / 1000)) : 1;
+        const atlas = variant.atlas;
+        t.atlas = !!(atlas?.maps.ready && !cast && useAtlas(Math.sqrt(d2),zoom,variant.hero.atlas!.minDistanceM,!!t.atlas));
+        if (atlas && t.atlas) {
+          atlas.add(pos,h,(t.x * 7.3 + t.z * 3.1) % 6.283,cam,foliage);
+          this.group.userData.atlasTrees++;
+          total++;
+          continue;
+        }
+        const lod = t.heroLod = heroLevel(variant.hero, Math.sqrt(d2) / zoom, t.heroLod);
+        const pair = variant.buckets[lod + (cast ? 3 : 0)];
+        for (const im of pair) {
+          im.setMatrixAt(im.count, m4);
+          im.setColorAt(im.count++, im === pair[0] ? barkTint : foliage);
+        }
+        heroCounts[lod]++;
+        total++;
+        continue;
+      }
+      if (cands[ci].shadow) {
         const idx = sFill[si];
         this.sets[si].shadowMeshes.forEach((im, mi) => {
           im.setMatrixAt(idx, m4);
-          im.setColorAt(idx, mi > 0 && t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setScalar(tint));
+          im.setColorAt(idx, mi > 0 ? foliage : barkTint);
         });
-        sFill[si]++; totalShadow++; total++;
+        sFill[si]++; total++;
       } else {
         if (fill[si] >= maxCap) {
           if (!cappedOut) { cappedOut = true; farthestDrawnD2 = d2; }
           continue;
         }
-        const idx = fill[si];
-        this.sets[si].meshes.forEach((im, mi) => {
-          im.setMatrixAt(idx, m4);
-          im.setColorAt(idx, mi > 0 && t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setScalar(tint));
-        });
-        fill[si]++; total++;
+        const set = this.sets[si];
+        const idx = fill[si]++;
+        set.meshes[0].setMatrixAt(idx, m4);
+        set.meshes[0].setColorAt(idx, barkTint);
+        if (set.meshes[1]) {
+          t.flat = !!set.far && useFlatFronds(Math.sqrt(d2), h, set.v.error!, focalPx, !!t.flat);
+          const leaves = t.flat ? set.far! : set.meshes[1];
+          const slot = t.flat ? set.farCount++ : idx - set.farCount;
+          leaves.setMatrixAt(slot, m4);
+          leaves.setColorAt(slot, foliage);
+        }
+        total++;
       }
     }
     // The true drawn envelope: every tree closer than the first one the caps skipped is in 3D. No 120 m floor (that claimed coverage the caps never drew,
@@ -509,6 +634,14 @@ export class EzTreeField {
     this.coverR = actualR - ENV_LAG;
     syncEnvelope();
     for (let i = 0; i < this.sets.length; i++) {
+      this.sets[i].atlas?.finish();
+      for (const pair of this.sets[i].buckets) for (const im of pair) {
+        im.visible = im.count > 0;
+        if (im.visible) {
+          im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        }
+      }
       const scCount = sFill[i];
       for (const im of this.sets[i].shadowMeshes) {
         im.count = scCount;
@@ -518,8 +651,18 @@ export class EzTreeField {
           if (im.instanceColor) im.instanceColor.needsUpdate = true;
         }
       }
-      const c = fill[i];
-      for (const im of this.sets[i].meshes) {
+      const set = this.sets[i];
+      const far = set.far;
+      if (far) {
+        far.count = set.farCount;
+        far.visible = far.count > 0;
+        if (far.visible) {
+          far.instanceMatrix.needsUpdate = true;
+          if (far.instanceColor) far.instanceColor.needsUpdate = true;
+        }
+      }
+      for (const im of set.meshes) {
+        const c = im === set.meshes[0] ? fill[i] : fill[i] - set.farCount;
         im.count = c;
         im.visible = c > 0;
         if (c > 0) {
@@ -529,5 +672,6 @@ export class EzTreeField {
       }
     }
     this.count = total;
+    this.group.userData.flatTrees = this.sets.reduce((n,s) => n + s.farCount, 0);
   }
 }

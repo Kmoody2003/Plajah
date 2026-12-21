@@ -11,6 +11,7 @@
 //     Architecture Council inspection!
 
 import * as THREE from 'three';
+import { TowerStream, towerPack, towerRecord } from './ironportStrataStream';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildPart, buildPartSingleLod, type BuiltPart } from '../../../playkit/parts/build';
 import { primGeometry } from '../../../playkit/parts/three';
@@ -37,6 +38,8 @@ import {
 import { buildIronportStreetscape } from './ironportStreetscape';
 
 export interface PersistentTowerEntry {
+  /** set when the game reshaped it (a podium or a traditional setback tower, towerPodiums.ts): the Strata bake no longer matches */
+  reshaped?: 'podium' | 'traditional';
   kind: 'showcase_325' | 'showcase_200' | 'showcase_100' | 'procedural_persisted';
   id: string;
   slug: string;
@@ -85,6 +88,7 @@ export interface IronportArchitectureRuntime {
   plan: PersistentIronportPlan;
   construction: ConstructionSitesSystem;
   stats: {
+    strata: () => ReturnType<TowerStream["status"]>[];
     towersBuilt: number;
     draws: number;
     triangles: number;
@@ -94,7 +98,7 @@ export interface IronportArchitectureRuntime {
   setSubterraneanVisible(on: boolean): void;
   /** Add a brand-new Council-approved tower live in-game and persist it to localStorage overlay */
   addLiveTower(entry: PersistentTowerEntry, groundY: number): void;
-  update(t: number, nightK: number, sun?: THREE.DirectionalLight, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState): void;
+  update(t: number, nightK: number, sun?: THREE.DirectionalLight, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState, focalPx?: number): void;
   dispose(): void;
 }
 
@@ -205,15 +209,22 @@ export async function buildIronportArchitectureRuntime(opts: {
   tier: MaterialTier;
   /** Fine-grained device perf profile ('low' | 'mid' | 'high') driving LOD, texture size, anisotropy & shadow distance */
   perfTier?: TowerLodProfile;
+  strata?: boolean;
+  strataCamera?: THREE.Camera;
   /** Cap PBR texture edge in px (1024 on integrated Arc mid, 512 on low/phone, 2048 on high discrete) */
   maxTexSize?: number;
   /** Texture anisotropy (2 on Arc/mid, 1 on low, 4 on high discrete) */
   anisotropy?: number;
   groundAt: (x: number, z: number) => number;
   envIntensity?: number;
-  /** Cap how many persisted procedural infill towers build on low-end mobile devices (all 325 showcase towers always load!) */
+  /** Cap how many persisted towers build on low-end/mobile devices (prioritizes circuit front row & cathedrals first) */
   maxTowers?: number;
+  /** Optional delay in ms before streaming Wave 2 outer skyline so boot & menu open without contention */
+  deferWave2Ms?: number;
   onCollisionBox?: (x: number, z: number, hw: number, hd: number, rotY: number) => void;
+  /** road / course test for the plaza pieces (steps, bollards, planters, docks): any that would land on a road is left out */
+  onRoad?: (x: number, z: number, r: number) => boolean;
+  onWave1Ready?: () => void;
   onWaveComplete?: () => void;
 }): Promise<IronportArchitectureRuntime> {
   const t0 = performance.now();
@@ -238,9 +249,21 @@ export async function buildIronportArchitectureRuntime(opts: {
     }
   }
 
-  // 2. Select towers to build (all 325 showcase buildings + dense persisted procedural infill up to maxTowers)
-  const limit = opts.maxTowers ?? opts.plan.towers.length;
-  const targetTowers = opts.plan.towers.slice(0, Math.max(325, limit));
+  // 2. Select towers to build: honor maxTowers strictly on mobile/low-RAM (front-row circuit & cathedrals prioritized first!)
+  const limit = Math.max(40, Math.min(opts.plan.towers.length, opts.maxTowers ?? opts.plan.towers.length));
+  const targetTowers = limit < opts.plan.towers.length
+    ? [...opts.plan.towers]
+        .sort((a, b) => {
+          const aCat = a.collection === 'catholic_cathedrals' || a.style.startsWith('cathedral_') ? 1 : 0;
+          const bCat = b.collection === 'catholic_cathedrals' || b.style.startsWith('cathedral_') ? 1 : 0;
+          const aFront = a.circuitDist < 85 ? 1 : 0;
+          const bFront = b.circuitDist < 85 ? 1 : 0;
+          if (aFront !== bFront) return bFront - aFront;
+          if (aCat !== bCat) return bCat - aCat;
+          return a.circuitDist - b.circuitDist;
+        })
+        .slice(0, limit)
+    : opts.plan.towers;
 
   // Shared Photoreal v4 World-Space Metric Architectural Materials (deduped cache + capped res + lean aniso!)
   const matCache = new Map<string, THREE.Material>();
@@ -296,6 +319,14 @@ export async function buildIronportArchitectureRuntime(opts: {
   }
 
   const partTier: 'low' | 'high' = opts.tier === 'high' ? 'high' : 'low';
+  const streams = new Map<string,TowerStream>();
+  const pack = opts.strata ? towerPack() : undefined;
+  if (pack) for (const {entry,groundY} of builtEntries) {
+    const record = towerRecord(entry);
+    if (!record || entry.reshaped) continue;            // a reshaped tower (towerPodiums.ts) no longer matches its bake
+    for (const pm of record.materials) if (!pmById.has(pm.id)) pmById.set(pm.id,pm);
+    streams.set(entry.id,new TowerStream(record,groundY,group,pack,makeMat));
+  }
   const cellMeshes: THREE.Mesh[] = [];
   const shadowMeshes: Array<{ mesh: THREE.Mesh; cx: number; cz: number; r: number }> = [];
   let draws = 0;
@@ -303,7 +334,7 @@ export async function buildIronportArchitectureRuntime(opts: {
   let disposed = false;
 
   // Ground-plane pedestrian plazas, landscaping beds, walk-up entries & rear loading docks (13 instanced draws total!)
-  const streetscape = buildIronportStreetscape(builtEntries, { maxTexAniso: anisotropy });
+  const streetscape = buildIronportStreetscape(builtEntries, { material: makeMat, maxTexAniso: anisotropy, onRoad: opts.onRoad, groundAt: opts.groundAt });
   group.add(streetscape.group);
   draws += streetscape.draws;
 
@@ -325,7 +356,7 @@ export async function buildIronportArchitectureRuntime(opts: {
     suffix: string,
   ): Promise<TowerWaveResult | null> => {
     if (!entries.length || disposed) return null;
-    const payload = { entries, groundYs, partTier, lodProfile, cellSize, suffix };
+    const payload = { entries, groundYs, partTier, lodProfile, cellSize, suffix, isolate: [...streams.keys()] };
     if (worker) {
       try {
         return await runWaveInWorker(worker, reqId++, payload);
@@ -359,7 +390,9 @@ export async function buildIronportArchitectureRuntime(opts: {
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
-      group.add(mesh);
+      const stream = streams.get(c.key.split('|',1)[0]);
+      (stream?.parent ?? group).add(mesh);
+      if(stream && opts.useWebGpu && opts.strataCamera) stream.observe(mesh,opts.strataCamera);
       cellMeshes.push(mesh);
       if (isCaster) shadowMeshes.push({ mesh, cx: c.cx, cz: c.cz, r: c.radius });
       draws++;
@@ -373,6 +406,7 @@ export async function buildIronportArchitectureRuntime(opts: {
   const w1Res = await runWave(wave1, wave1GroundY, 50000, 'w1');
   attachWave(w1Res, true);
   const wave1Ms = Math.round(performance.now() - t0);
+  opts.onWave1Ready?.();
 
   // Lazy subterranean X-Ray mesh builder (only pays cost if user opens Foundation X-Ray mode!)
   let subBuilt = false;
@@ -419,7 +453,7 @@ export async function buildIronportArchitectureRuntime(opts: {
     }
   };
 
-  const statsObj = { towersBuilt: wave1.length, draws, triangles: Math.round(triangles), buildMs: wave1Ms };
+  const statsObj = { strata: () => [...streams.values()].map(s=>s.status()), towersBuilt: wave1.length, draws, triangles: Math.round(triangles), buildMs: wave1Ms };
 
   const finalizeWorker = () => {
     if (worker) {
@@ -430,25 +464,32 @@ export async function buildIronportArchitectureRuntime(opts: {
 
   // Stream Wave 2 (outer dense metropolis blocks) off-thread with ZERO main-thread frame hitch!
   if (wave2.length > 0) {
-    void runWave(wave2, wave2GroundY, 50000, 'w2').then((w2Res) => {
+    const startWave2 = () => {
       if (disposed) { finalizeWorker(); return; }
-      attachWave(w2Res, false);
-      finalizeWorker();
-      statsObj.towersBuilt = builtEntries.length;
-      statsObj.draws = draws;
-      statsObj.triangles = Math.round(triangles);
-      statsObj.buildMs = Math.round(performance.now() - t0);
-      opts.onWaveComplete?.();
-      console.log(
-        '[Ironport Plajah Architecture]',
-        `FULL DENSE SKYLINE READY [${lodProfile}, ${maxTexSize}px, ${anisotropy}x aniso]: ${builtEntries.length} unique buildings (${opts.plan.stats.showcaseTowers} showcase + ${Math.max(0, builtEntries.length - opts.plan.stats.showcaseTowers)} persisted infill) + ${opts.plan.constructionSites.length} construction sites -> ${draws} draws, ${shadowMeshes.length} shadow casters, ${Math.round(triangles).toLocaleString()} tris (Wave 1: ${wave1Ms} ms, Total: ${statsObj.buildMs} ms)`,
-      );
-    }).catch((err) => {
-      finalizeWorker();
-      console.warn('[Ironport Plajah Architecture] Wave 2 failed:', err);
-    });
+      void runWave(wave2, wave2GroundY, 50000, 'w2').then((w2Res) => {
+        if (disposed) { finalizeWorker(); return; }
+        attachWave(w2Res, false);
+        finalizeWorker();
+        statsObj.towersBuilt = builtEntries.length;
+        statsObj.draws = draws;
+        statsObj.triangles = Math.round(triangles);
+        statsObj.buildMs = Math.round(performance.now() - t0);
+        opts.onWaveComplete?.();
+        console.log(
+          '[Ironport Plajah Architecture]',
+          `FULL DENSE SKYLINE READY [${lodProfile}, ${maxTexSize}px, ${anisotropy}x aniso]: ${builtEntries.length} unique buildings (${opts.plan.stats.showcaseTowers} showcase + ${Math.max(0, builtEntries.length - opts.plan.stats.showcaseTowers)} persisted infill) + ${opts.plan.constructionSites.length} construction sites -> ${draws} draws, ${shadowMeshes.length} shadow casters, ${Math.round(triangles).toLocaleString()} tris (Wave 1: ${wave1Ms} ms, Total: ${statsObj.buildMs} ms)`,
+        );
+      }).catch((err) => {
+        finalizeWorker();
+        console.warn('[Ironport Plajah Architecture] Wave 2 failed:', err);
+      });
+    };
+    const delayMs = opts.deferWave2Ms ?? 0;
+    if (delayMs > 0) setTimeout(startWave2, delayMs);
+    else startWave2();
   } else {
     finalizeWorker();
+    opts.onWaveComplete?.();
     console.log(
       '[Ironport Plajah Architecture]',
       `${builtEntries.length} unique buildings -> ${draws} draws, ${Math.round(triangles).toLocaleString()} tris in ${wave1Ms} ms`,
@@ -485,7 +526,7 @@ export async function buildIronportArchitectureRuntime(opts: {
       group.add(holder);
       if (opts.onCollisionBox) opts.onCollisionBox(entry.x, entry.z, entry.w * 0.5, entry.d * 0.5, entry.rotY);
     },
-    update(t: number, nightK: number, sun?: THREE.DirectionalLight, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState) {
+    update(t: number, nightK: number, sun?: THREE.DirectionalLight, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState, focalPx?: number) {
       construction.update(t, nightK);
       streetscape.update(nightK);
       if (opts.useWebGpu) {
@@ -497,6 +538,7 @@ export async function buildIronportArchitectureRuntime(opts: {
       // Throttle distance shadow-caster toggling (~4 Hz) so rural stages pay ZERO tower shadow-map rasterization
       if (camPos && t - lastShadowCheck > 0.25) {
         lastShadowCheck = t;
+        for (const stream of streams.values()) if (stream.parent.children.length) stream.update(t,camPos,focalPx ?? 1000);
         for (let i = 0; i < shadowMeshes.length; i++) {
           const sm = shadowMeshes[i];
           const d = Math.hypot(camPos.x - sm.cx, camPos.z - sm.cz);
@@ -507,6 +549,8 @@ export async function buildIronportArchitectureRuntime(opts: {
     },
     dispose() {
       disposed = true;
+      for (const stream of streams.values()) stream.dispose();
+      pack?.dispose();
       finalizeWorker();
       construction.dispose();
       streetscape.dispose();

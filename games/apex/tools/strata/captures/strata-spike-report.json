@@ -1,0 +1,163 @@
+{
+  "capturedAt": "2026-12-20T04:12:34.466Z",
+  "shots": [
+    {
+      "file": "tower_far.png",
+      "mode": "far",
+      "totalClusters": 284,
+      "selectedClusters": 8,
+      "totalTriangles": 498,
+      "renderTriangles": 500,
+      "calls": 9,
+      "residentBytes": 1200204,
+      "totalAssetBytes": 1200204,
+      "usedDeviceLossFallback": false,
+      "completeness": {
+        "valid": true,
+        "holes": [],
+        "overlaps": []
+      },
+      "levelsUsed": {
+        "1": 4,
+        "2": 1,
+        "3": 2,
+        "4": 1
+      },
+      "gpuProbe": {
+        "available": false,
+        "measuredOnGpu": false,
+        "reason": "navigator.gpu missing"
+      }
+    },
+    {
+      "file": "tower_mid.png",
+      "mode": "mid",
+      "totalClusters": 284,
+      "selectedClusters": 212,
+      "totalTriangles": 17032,
+      "renderTriangles": 17034,
+      "calls": 213,
+      "residentBytes": 1200204,
+      "totalAssetBytes": 1200204,
+      "usedDeviceLossFallback": false,
+      "completeness": {
+        "valid": true,
+        "holes": [],
+        "overlaps": []
+      },
+      "levelsUsed": {
+        "0": 212
+      },
+      "gpuProbe": {
+        "available": true,
+        "measuredOnGpu": true,
+        "exactMatch": true,
+        "dispatchMs": 187.3,
+        "gpuClusterCount": 212,
+        "cpuClusterCount": 212
+      }
+    },
+    {
+      "file": "tower_near.png",
+      "mode": "near",
+      "totalClusters": 284,
+      "selectedClusters": 212,
+      "totalTriangles": 17032,
+      "renderTriangles": 14907,
+      "calls": 187,
+      "residentBytes": 1200204,
+      "totalAssetBytes": 1200204,
+      "usedDeviceLossFallback": false,
+      "completeness": {
+        "valid": true,
+        "holes": [],
+        "overlaps": []
+      },
+      "levelsUsed": {
+        "0": 212
+      },
+      "gpuProbe": {
+        "available": false,
+        "measuredOnGpu": false,
+        "reason": "navigator.gpu missing"
+      }
+    },
+    {
+      "file": "tower_heatmap.png",
+      "mode": "heatmap",
+      "totalClusters": 284,
+      "selectedClusters": 212,
+      "totalTriangles": 17032,
+      "renderTriangles": 17034,
+      "calls": 213,
+      "residentBytes": 1200204,
+      "totalAssetBytes": 1200204,
+      "usedDeviceLossFallback": false,
+      "completeness": {
+        "valid": true,
+        "holes": [],
+        "overlaps": []
+      },
+      "levelsUsed": {
+        "0": 212
+      },
+      "gpuProbe": {
+        "available": false,
+        "measuredOnGpu": false,
+        "reason": "navigator.gpu missing"
+      }
+    },
+    {
+      "file": "tower_seam.png",
+      "mode": "seam",
+      "totalClusters": 284,
+      "selectedClusters": 212,
+      "totalTriangles": 17032,
+      "renderTriangles": 7795,
+      "calls": 98,
+      "residentBytes": 1200204,
+      "totalAssetBytes": 1200204,
+      "usedDeviceLossFallback": false,
+      "completeness": {
+        "valid": true,
+        "holes": [],
+        "overlaps": []
+      },
+      "levelsUsed": {
+        "0": 212
+      },
+      "gpuProbe": {
+        "available": false,
+        "measuredOnGpu": false,
+        "reason": "navigator.gpu missing"
+      }
+    },
+    {
+      "file": "tower_deviceloss.png",
+      "mode": "deviceloss",
+      "totalClusters": 284,
+      "selectedClusters": 4,
+      "totalTriangles": 276,
+      "renderTriangles": 278,
+      "calls": 5,
+      "residentBytes": 0,
+      "totalAssetBytes": 1200204,
+      "usedDeviceLossFallback": true,
+      "completeness": {
+        "valid": true,
+        "holes": [],
+        "overlaps": []
+      },
+      "levelsUsed": {
+        "3": 3,
+        "4": 1
+      },
+      "gpuProbe": {
+        "available": false,
+        "measuredOnGpu": false,
+        "reason": "navigator.gpu missing"
+      }
+    }
+  ],
+  "errors": []
+}

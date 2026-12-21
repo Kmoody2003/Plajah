@@ -212,7 +212,57 @@ uniform vec3 uPkGiHorizon;
 uniform vec3 uPkGiBounceDir;
 uniform float uPkGiInteriorMix;
 uniform float uPkGiStrength;
+#ifdef PK_LOCAL_RAD
+uniform sampler2D uPkRadMap;
+uniform float uPkRadSize;
+uniform vec2 uPkRadCentre;
+uniform vec3 uPkRadFocus;
+#endif
 `;
+
+/** The radiance-map uniforms (WebGL side of playkit/render/localRadianceGi.ts). Merge into the GI uniform object before materials compile. */
+export interface PlaykitWebGLLocalRadiance {
+  uPkRadMap: { value: THREE.DataTexture };
+  uPkRadSize: { value: number };
+  uPkRadCentre: { value: THREE.Vector2 };
+  uPkRadFocus: { value: THREE.Vector3 };
+}
+
+/**
+ * GI declarations for a material: PK_WEBGL_GI_PARS, plus `#define PK_LOCAL_RAD` when the GI uniform object carries a radiance map.
+ * Only sites that call this opt in (generic GI materials, building facades and glass); the terrain shader, already short of texture
+ * units, keeps plain PK_WEBGL_GI_PARS.
+ */
+export function pkWebglGiPars(gi?: object | null): string {
+  return (gi && 'uPkRadMap' in gi ? '#define PK_LOCAL_RAD\n' : '') + PK_WEBGL_GI_PARS;
+}
+
+/** A half-float texture of a playkit/world/radiance/radianceMap.ts map for WebGL2 (16F is filterable in WebGL2 core). */
+export function createWebglLocalRadiance(map: {
+  n: number; size: number; data: Float32Array; version: number; centreX: number; centreZ: number; focus: readonly number[];
+}): { uniforms: PlaykitWebGLLocalRadiance; upload(): void } {
+  const half = new Uint16Array(map.n * map.n * 4);
+  const tex = new THREE.DataTexture(half, map.n, map.n, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  const uniforms: PlaykitWebGLLocalRadiance = {
+    uPkRadMap: { value: tex }, uPkRadSize: { value: map.size },
+    uPkRadCentre: { value: new THREE.Vector2() }, uPkRadFocus: { value: new THREE.Vector3(1, 1, 1) },
+  };
+  let uploaded = -1;
+  const upload = () => {
+    uniforms.uPkRadCentre.value.set(map.centreX, map.centreZ);
+    uniforms.uPkRadFocus.value.set(map.focus[0], map.focus[1], map.focus[2]);
+    if (uploaded === map.version) return;
+    uploaded = map.version;
+    for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(map.data[i]);
+    tex.needsUpdate = true;
+  };
+  upload();
+  return { uniforms, upload };
+}
 
 /**
  * Physically-modulated Playkit L2 SH9 hemisphere + L1 directional bounce injection.
@@ -228,9 +278,18 @@ export function buildPlaykitGiInjectGlsl(scaleExpr = '1.0'): string {
   if (pkStr > 0.001) {
     vec3 pkWn = normalize(inverseTransformDirection(geometryNormal, viewMatrix));
     float pkUp = clamp(pkWn.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 pkHemi = mix(uPkGiLower, uPkGiUpper, pkUp);
+#ifdef PK_LOCAL_RAD
+    // per-place baked lighting: this pixel's up / down / horizon ratio over the focus' (1 at the focus); neutral before the map's wrap
+    vec3 pkWp = cameraPosition + (vec4(-vViewPosition, 0.0) * viewMatrix).xyz;
+    vec2 pkRd = abs(pkWp.xz - uPkRadCentre);
+    float pkRFade = 1.0 - smoothstep(uPkRadSize * 0.35, uPkRadSize * 0.46, max(pkRd.x, pkRd.y));
+    vec3 pkRel = clamp(mix(vec3(1.0), texture2D(uPkRadMap, pkWp.xz / uPkRadSize).xyz / max(uPkRadFocus, vec3(0.05)), pkRFade), 0.25, 4.0);
+#else
+    vec3 pkRel = vec3(1.0);
+#endif
+    vec3 pkHemi = mix(uPkGiLower * pkRel.y, uPkGiUpper * pkRel.x, pkUp);
     float pkSide = clamp(dot(pkWn, uPkGiBounceDir) * 0.5 + 0.5, 0.0, 1.0);
-    vec3 pkBounce = mix(pkHemi, uPkGiHorizon, pkSide * 0.34);
+    vec3 pkBounce = mix(pkHemi, uPkGiHorizon * pkRel.z, pkSide * 0.34);
     vec3 pkInterior = mix(vec3(0.46, 0.31, 0.16), vec3(0.72, 0.50, 0.24), pkUp);
     vec3 pkFinalGi = mix(pkBounce, pkInterior, clamp(uPkGiInteriorMix * 0.72, 0.0, 0.85));
     // Energy-conserving diffuse GI (dielectrics get full bounce, bare metals stay clean)
@@ -909,7 +968,7 @@ export function enhanceStandardMaterialWithPlaykitGi(
     if (shader.fragmentShader.includes('uPkGiUpper')) return;
     Object.assign(shader.uniforms, gi);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${PK_WEBGL_GI_PARS}`)
+      .replace('#include <common>', `#include <common>\n${pkWebglGiPars(gi)}`)
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>\n${buildPlaykitGiInjectGlsl(scaleTag)}`,

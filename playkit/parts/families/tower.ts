@@ -277,6 +277,9 @@ export const TOWER: PartFamily = {
     { key: 'floorH', label: 'Typical Floor Height', kind: 'number', min: 3.2, max: 4.6, step: 0.05, def: 3.7, unit: 'm' },
     { key: 'podiumFloors', label: 'Podium Storeys', kind: 'number', min: 1, max: 5, step: 1, def: 2 },
     { key: 'podiumH', label: 'Lobby Height', kind: 'number', min: 4.6, max: 7.2, step: 0.1, def: 5.8, unit: 'm' },
+    // the tower's share of the lot above the podium: 1 = the shaft rises flush from the base (as before); 0.55 = a slim tower set back on a broad
+    // retail / atrium podium that fills the block (width and depth are the podium's)
+    { key: 'shaftScale', label: 'Tower Share of Podium', kind: 'number', min: 0.45, max: 1, step: 0.01, def: 1 },
     { key: 'tiers', label: 'Setback Tiers', kind: 'number', min: 1, max: 5, step: 1, def: 3 },
     { key: 'setbackRatio', label: 'Setback Taper Ratio', kind: 'number', min: 0.54, max: 0.92, step: 0.02, def: 0.78 },
     { key: 'bay', label: 'Structural Bay', kind: 'number', min: 2.8, max: 7.4, step: 0.1, def: 4.4, unit: 'm' },
@@ -895,8 +898,9 @@ function generateTower(p: Record<string, number | string | boolean>, ctx: GenCon
   if (rem > 0) tierFloors[tierFloors.length - 1] += rem;
 
   let curY = podiumTop;
-  let curHw = hw * (style === 'nyc_slender_pencil' ? 0.76 : 0.92);
-  let curHd = hd * (style === 'nyc_slender_pencil' ? 0.76 : 0.92);
+  const shaftScale = Math.max(0.45, Math.min(1, Number.isFinite(num(p, 'shaftScale')) ? num(p, 'shaftScale') : 1));
+  let curHw = hw * (style === 'nyc_slender_pencil' ? 0.76 : 0.92) * shaftScale;
+  let curHd = hd * (style === 'nyc_slender_pencil' ? 0.76 : 0.92) * shaftScale;
   let curOx = 0;
   let curOz = 0;
 

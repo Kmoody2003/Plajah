@@ -1,3 +1,4 @@
+import {industrialMaps} from '../../../playkit/materials/platformTextures';
 import * as THREE from 'three';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { createApexBarrierTslMaterial } from './tsl/apexMaterialsTsl';
@@ -9,7 +10,7 @@ function loadStructTex(file: string, srgb: boolean, repeat = 1): THREE.Texture {
   const hit = _structTexCache.get(key);
   if (hit) return hit;
   const tl = new THREE.TextureLoader();
-  const tx = tl.load(`/games/apex/tex/bld/${file}`);
+  const tx = tl.load(file.startsWith("/") ? file : `/games/apex/tex/bld/${file}`);
   tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
   tx.repeat.set(repeat, repeat);
   tx.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -735,6 +736,9 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     const scuppers: THREE.Matrix4[] = [], joints: THREE.Matrix4[] = [];
     const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     let lastPier = -1e9, lastJoint = -1e9, dist = 0;
+    // the deck's top sits well under the course's own asphalt (it was 6 cm under: the two fought in the depth buffer and the far road shimmered, a second
+    // surface 'moving with the car'); the asphalt ribbon is the surface, the deck is the structure under it
+    const DECK_TOP = 0.3;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n, { tx, tz } = tan(i), nx = -tz, nz = tx, p = P[i], q = P[j], { tx: tx2, tz: tz2 } = tan(j), nx2 = -tz2, nz2 = tx2;
       const segLen = Math.hypot(q.x - p.x, q.z - p.z);
@@ -749,8 +753,8 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         const walled = !!o.polish && Math.max(y - g, y2 - g2) < 5.5 && !(o.grade ?? []).some((f) => f.kind === 'bridge' && Math.hypot(p.x - f.at[0], p.z - f.at[1]) < 45);
         for (const [px, pz, yy, ax, az] of [[p.x, p.z, y, nx, nz], [q.x, q.z, y2, nx2, nz2]] as number[][]) {
           const bl = walled ? Math.min(yy - 1.3, o.ground(px + ax * W2, pz + az * W2) - 0.4) : yy - 1.3, br = walled ? Math.min(yy - 1.3, o.ground(px - ax * W2, pz - az * W2) - 0.4) : yy - 1.3;
-          deckPos.push(px + ax * W2, yy - 0.06, pz + az * W2, px - ax * W2, yy - 0.06, pz - az * W2, px + ax * W2, bl, pz + az * W2, px - ax * W2, br, pz - az * W2);
-          drop.push((yy - 0.06 - bl) / 1.24 * 0.35, (yy - 0.06 - br) / 1.24 * 0.35);                    // the face's texture keeps its scale down a wall
+          deckPos.push(px + ax * W2, yy - DECK_TOP, pz + az * W2, px - ax * W2, yy - DECK_TOP, pz - az * W2, px + ax * W2, bl, pz + az * W2, px - ax * W2, br, pz - az * W2);
+          drop.push((yy - DECK_TOP - bl) / 1.24 * 0.35, (yy - DECK_TOP - br) / 1.24 * 0.35);                    // the face's texture keeps its scale down a wall
         }
         const u0 = dPrev * 0.18, u1 = dist * 0.18;
         deckUv.push(u0, 0, u0, 1.5, u0, drop[0], u0, 1.5 + drop[1], u1, 0, u1, 1.5, u1, drop[2], u1, 1.5 + drop[3]);
@@ -801,8 +805,8 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         const b = wallPos.length / 3;
         const topA = Math.max(y, ga) + 0.9, topB = Math.max(y2, gb) + 0.9;
         wallPos.push(ax, y - 0.3, az, ax, topA, az, bx, y2 - 0.3, bz, bx, topB, bz);
-        const wLen = Math.hypot(bx - ax, bz - az) * 0.19;
-        wallUv.push(0, 0, 0, (topA - (y - 0.3)) * 0.19, wLen, 0, wLen, (topB - (y2 - 0.3)) * 0.19);
+        const u = dist * 0.19, wLen = (dist + segLen) * 0.19;
+        wallUv.push(u, 0, u, (topA - (y - 0.3)) * 0.19, wLen, 0, wLen, (topB - (y2 - 0.3)) * 0.19);
         wallIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
       }
     }
@@ -816,7 +820,15 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     };
     const dm = concreteStructMat(true);
     mk(deckPos, deckUv, deckIdx, dm, 'industrial-bridge-deck');
-    mk(wallPos, wallUv, wallIdx, dm, 'industrial-retaining-walls');
+    if (wallIdx.length) {
+      const maps = industrialMaps('board-concrete');
+      const wall = new THREE.MeshStandardMaterial({
+        map:loadStructTex(maps.base,true), normalMap:loadStructTex(maps.normal,false),
+        normalScale:new THREE.Vector2(.72,.72),roughnessMap:loadStructTex(maps.roughness,false),
+        roughness:1,metalness:0,side:THREE.DoubleSide,
+      });
+      mk(wallPos,wallUv,wallIdx,wall,'industrial-retaining-walls');
+    }
     const inst = (geo: THREE.BufferGeometry, list: THREE.Matrix4[], m: THREE.Material, name: string): void => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, m, list.length); list.forEach((x, k) => im.setMatrixAt(k, x)); im.name = name; im.castShadow = im.receiveShadow = true; group.add(im); };
     inst(pierGeo, piers, conc, 'industrial-bridge-piers');
     inst(footingGeo, footings, conc, 'industrial-bridge-footings');

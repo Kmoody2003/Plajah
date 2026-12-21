@@ -58,14 +58,38 @@ export function buildRiverBridges(o: { ground: (x: number, z: number) => number;
     // the hero bridge draws its own deck over the main span: this ribbon is what the car drives on there, and the visible road on both approaches
     const road = new THREE.Mesh(g, asphalt); road.receiveShadow = true; road.name = br.name + ' road'; group.add(road); decks.push(road);
 
-    // parapets and piers along the approaches (the span has its own)
-    const barrierGeo = new THREE.BoxGeometry(2.0, 1.1, 0.5);
-    const nb = pts.length;
-    const rails = new THREE.InstancedMesh(barrierGeo, rail, nb * 2), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(1, 1, 1), tp = new THREE.Vector3();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(1, 1, 1), tp = new THREE.Vector3();
     q.setFromAxisAngle(up, Math.atan2(-uz, ux));
-    let k = 0;
-    pts.forEach((p, i) => { if (i % 1 === 0 && (p.y < br.deck - 0.2 || true)) for (const s of [-1, 1]) { tp.set(p.x + nx * s * (br.width / 2 + 0.2), p.y + 0.55, p.z + nz * s * (br.width / 2 + 0.2)); rails.setMatrixAt(k++, m4.compose(tp, q, sc)); } });
-    rails.count = k; rails.castShadow = true; group.add(rails);
+    // the parapets along the road: a continuous concrete wall on each side (0.95 m, a 0.45 m footing tapering to a 0.25 m top) with a steel top rail. Blocks
+    // spaced every 10 m read as posts with the guardrail missing; a viaduct's edge is a wall the whole way
+    {
+      const P: number[] = [], R: number[] = [], wall = (arr: number[], a: number[], b: number[], c: number[], d: number[]): void => { arr.push(...a, ...b, ...c, ...a, ...c, ...d); };
+      for (const s of [-1, 1]) for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i], p1 = pts[i + 1], e = br.width / 2;
+        const at = (p: { x: number; z: number; y: number }, off: number, h: number): number[] => [p.x + nx * s * (e + off), p.y + h, p.z + nz * s * (e + off)];
+        // inner face (sloped), top, outer face, the rail on two short posts' worth of height above
+        wall(P, at(p0, 0, -0.05), at(p1, 0, -0.05), at(p1, 0.1, 0.95), at(p0, 0.1, 0.95));
+        wall(P, at(p0, 0.1, 0.95), at(p1, 0.1, 0.95), at(p1, 0.35, 0.95), at(p0, 0.35, 0.95));
+        wall(P, at(p0, 0.35, 0.95), at(p1, 0.35, 0.95), at(p1, 0.45, -1.2), at(p0, 0.45, -1.2));
+        wall(R, at(p0, 0.16, 1.22), at(p1, 0.16, 1.22), at(p1, 0.3, 1.22), at(p0, 0.3, 1.22));
+        wall(R, at(p0, 0.16, 1.12), at(p1, 0.16, 1.12), at(p1, 0.16, 1.22), at(p0, 0.16, 1.22));
+        wall(R, at(p0, 0.3, 1.22), at(p1, 0.3, 1.22), at(p1, 0.3, 1.12), at(p0, 0.3, 1.12));
+      }
+      const mk = (arr: number[], mat: THREE.Material, nm: string): void => {
+        const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); g2.computeVertexNormals();
+        const m = new THREE.Mesh(g2, mat); m.name = nm; m.castShadow = true; m.receiveShadow = true; group.add(m);
+      };
+      mk(P, new THREE.MeshStandardMaterial({ color: 0xa7a59f, roughness: 0.9, side: THREE.DoubleSide }), br.name + ' parapet');
+      mk(R, new THREE.MeshStandardMaterial({ color: 0xb8bdc2, metalness: 0.6, roughness: 0.45, side: THREE.DoubleSide }), br.name + ' top rail');
+      // the rail's posts, every 2.5 m along the wall's top
+      const nPost = Math.ceil(pts.length * AP_STEP / 2.5) * 2, posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.28, 0.1), rail, nPost), one = new THREE.Vector3(1, 1, 1), q0 = new THREE.Quaternion();
+      let k = 0;
+      for (const s of [-1, 1]) for (let i = 0; i < pts.length - 1; i++) for (let f = 0; f < 1 - 1e-6 && k < nPost; f += 0.25) {
+        const p0 = pts[i], p1 = pts[i + 1], x = p0.x + (p1.x - p0.x) * f, z = p0.z + (p1.z - p0.z) * f, y = p0.y + (p1.y - p0.y) * f, e = br.width / 2 + 0.23;
+        posts.setMatrixAt(k++, m4.compose(tp.clone().set(x + nx * s * e, y + 1.08, z + nz * s * e), q0, one));
+      }
+      posts.count = k; posts.name = br.name + ' rail posts'; group.add(posts);
+    }
     const piers: { x: number; z: number; top: number; botL: number; botR: number }[] = [];
     const legMinGround = (lx: number, lz: number): number => {
       // Sample 5 points around the pier footing pad so a column on a steep riverbank or cut NEVER floats in mid-air!

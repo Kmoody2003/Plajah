@@ -4,26 +4,22 @@
 import type { CarSpec } from './manufacturers';
 import { CAR_BY_ID, stockSpec } from './garage/catalog';
 import { RACE_OPPONENT_SCAN_IDS } from './scancar';
+import { pickField } from './raceFieldPick';
 
 const OFFROAD = new Set(['rally', 'buggy', 'truck', 'suv']);
 
 /** the rival car ids for `count` grid slots, front to back (the player starts behind them), none more than `maxAbove` PI past the player's car
- *  (the rival level sets it). Deterministic for a given player PI. */
-export function raceFieldIds(count: number, playerPi: number, maxAbove = 999): string[] {
+ *  (the rival level sets it). Deterministic for a given player PI and `seed`. With a seed the field is drawn at random from a band of cars around
+ *  the player's (closer in PI = likelier), so every race brings a different line-up until class racing exists; `avoid` (last race's field) are
+ *  drawn less often. Without a seed: the nearest cars, as before. */
+export function raceFieldIds(count: number, playerPi: number, maxAbove = 999, seed?: number, avoid: readonly string[] = []): string[] {
   // circuit races are on tarmac: rally and off-road builds sit them out
   const all = RACE_OPPONENT_SCAN_IDS.filter((id) => CAR_BY_ID[id] && !OFFROAD.has(CAR_BY_ID[id].archetype));
   const capped = all.filter((id) => CAR_BY_ID[id].pi <= playerPi + maxAbove);
   const pool = capped.length >= Math.min(count, 4) ? capped : all;
   if (!pool.length || count <= 0) return [];
   // nearest to a point a little above the player's car: the field has cars that out-spec it, and some it can beat
-  const centre = playerPi + 25;
-  const picked = [...pool].sort((a, b) => Math.abs(CAR_BY_ID[a].pi - centre) - Math.abs(CAR_BY_ID[b].pi - centre) || a.localeCompare(b)).slice(0, Math.min(count, pool.length));
-  // grid order: quicker cars ahead, but swapped in pairs so the best driver (slot 0) is not always in the best car
-  picked.sort((a, b) => CAR_BY_ID[b].pi - CAR_BY_ID[a].pi);
-  for (let i = 1; i + 1 < picked.length; i += 2) [picked[i], picked[i + 1]] = [picked[i + 1], picked[i]];
-  const out: string[] = [];
-  for (let i = 0; i < count; i++) out.push(picked[i % picked.length]);
-  return out;
+  return pickField(pool.map((id) => ({ id, pi: CAR_BY_ID[id].pi })), count, playerPi, seed, avoid);
 }
 
 const specCache = new Map<string, CarSpec>();

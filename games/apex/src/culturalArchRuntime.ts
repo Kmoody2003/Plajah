@@ -13,7 +13,7 @@ import {
 import type { MaterialTier } from '../../../playkit/materials/library';
 import type { PartMaterial } from '../../../playkit/parts/materials';
 import {
-  buildCulturalBatch,
+  buildCulturalBatchSliced,
   type CulturalChunkPayload,
   type PersistentCulturalEntry,
   type PersistentCulturalPlan,
@@ -195,7 +195,7 @@ export async function buildCulturalArchitectureRuntime(opts: {
     : ((webglMatSet = createPhotorealWebGLArchMaterials({ texBase: '/games/apex/tex/bld/', maxTexSize, anisotropy })),
        (id: string) => webglMatSet!.getMaterial(id, pmById.get(id)));
 
-  const res = buildCulturalBatch({ entries, groundYs, partTier, lodProfile });
+  const res = await buildCulturalBatchSliced({ entries, groundYs, partTier, lodProfile }, lodProfile === 'low' ? 6 : 10);
   for (const pm of res.materials) if (!pmById.has(pm.id)) pmById.set(pm.id, pm);
 
   const meshes: THREE.Mesh[] = [];

@@ -88,6 +88,8 @@ export class WeatherRig {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private mistTintU: any = null;
   private mistInit = false;
+  /** how many mist sheets draw (the tier's budget, `?mist=0` none): the rest get size 0, which costs no fill */
+  private mistActive = typeof location !== 'undefined' && location.search.includes('mist=0') ? 0 : 36;
 
   constructor(scene: THREE.Scene) {
     this.off = new Float32Array(this.N * 3);
@@ -235,6 +237,8 @@ export class WeatherRig {
   setAudioLevel(v: number): void { this.level = v; }
   /** how many rain drops to simulate at full rain (the graphics tier's budget): 9000 high, fewer on the lower tiers */
   setBudget(n: number): void { this.budget = Math.max(500, Math.min(this.N, Math.floor(n))); }
+  /** mist sheets for the graphics tier (36 high): each is a big blended sprite, so fewer on the GPUs that are short of fill rate */
+  setMistBudget(n: number): void { if (this.mistActive > 0) this.mistActive = Math.max(0, Math.min(this.mistCount, Math.floor(n))); }
 
   /**
    * Build the rain's GPU pipeline now (the menu / the pre-race intro), not the first frame it rains: returns the rain mesh made visible around the
@@ -368,8 +372,13 @@ export class WeatherRig {
           my = cam.y + (Math.random() - 0.15) * 14;
         }
         this.mistPos[i * 3] = mx; this.mistPos[i * 3 + 1] = my; this.mistPos[i * 3 + 2] = mz;
-        this.mistSize[i] = (20 + this.mistSeed[i * 3] * 24) * (0.75 + 0.45 * mStr);
-        this.mistAlpha[i] = (0.045 + this.mistSeed[i * 3 + 1] * 0.055) * mStr;
+        // a sheet's size is capped by its distance from the camera (half of it): a 20-44 m sheet a few metres away covered the whole screen, and a
+        // dozen of those stacked up were full-screen blended layers every frame (rain's big frame drop on iGPUs); from further off nothing changes
+        const cdx = mx - cam.x, cdy = my - cam.y, cdz = mz - cam.z, cd = Math.sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
+        const on = i < this.mistActive ? 1 : 0;
+        this.mistSize[i] = Math.min((20 + this.mistSeed[i * 3] * 24) * (0.75 + 0.45 * mStr), Math.max(3, cd * 0.5)) * on;
+        // fade a sheet as it nears the camera too, so the cap never shows as a pop
+        this.mistAlpha[i] = (0.045 + this.mistSeed[i * 3 + 1] * 0.055) * mStr * Math.min(1, Math.max(0, (cd - 4) / 14)) * on;
         this.mistRot[i] += dt * (0.04 + this.mistSeed[i * 3 + 2] * 0.05) * (i % 2 === 0 ? 1 : -1);
       }
       this.mistInit = true;
