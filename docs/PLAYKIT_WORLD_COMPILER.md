@@ -86,3 +86,46 @@ Meanwhile the "Fast browser game delivery" session is slicing the same post-boot
 | Largest single upload | under 2 ms | 180–260 ms |
 
 Headless runs check the harness only. Real fps comes from a headed run on each device.
+
+## Step 1 detail: where the multi-second blocks are (December 21, current tree)
+
+Dev server, installed Chrome, NVIDIA, tier low. Every main-thread long task from the menu to 30 s into the race was matched against a 1 ms CPU profile. Tool: scratchpad `longTasks.mjs`.
+
+With the other session's builder slicing in the tree, the race itself is mostly clear: 0.6–1.8 s of long tasks in 30 s, longest 1.2 s. The blocks have moved into the **countdown** (startDrive → GO), 25–28 s of long tasks there:
+
+| Cause | Countdown time | Where |
+|---|---|---|
+| First frames of the race view | 11–13 s in 2–3 tasks (up to 11.4 s) | inside `renderer.render` |
+| ↳ shader node builds for non-instanced meshes (synchronous; deferredBuilds covers instanced only) | 4.1 s | three `getForRender` |
+| ↳ bind groups and texture views | 2.1 s | `createBindGroup`/`createView`; varies 0.03–2 s between runs, GPU-process back-pressure |
+| ↳ texture uploads | 2.1 s | `copyExternalImageToTexture` from `<img>` |
+| ↳ bounding spheres computed on first cull | 1.8 s | `computeBoundingSphere` |
+| Player avatar (driver) build | 5–6.5 s | `createPlayerAvatar`: garments `smoothFields` 1.5–2 s, `getAaaHairAtlas` 1.2 s, `refineHead` 0.9–1.1 s, skin pores |
+| Town sidewalks, tree variants, city batch flushes | 0.4–1.1 s each | post-boot queue still running |
+
+Trial fix landed behind a flag, **`?bitmaps=1`** (`games/apex/src/bitmapTextures.ts`): on WebGPU, TextureLoader fetches and decodes to an ImageBitmap off the main thread.
+- Measured: an `<img>` upload costs ~14–16 ms per megapixel even when pre-decoded with `img.decode()`; an ImageBitmap costs ~1.8 ms.
+- A/B, same build: uploads in countdown plus race went from 2.55 s to 0.84 s, and race-time uploads from 0.70 s to 0.01 s.
+- 183 textures went through the new path, 0 fell back, and 43 duplicate URLs shared one decode.
+- Race screenshots look right (orientation, colour). This was a spot check, not a pixel compare.
+- Still on `<img>`: the sky and landclass maps, which load before the renderer exists or through other loaders.
+- Keep the flag off until there is a headed look on Arc.
+
+Next, by size:
+1. Defer the countdown's synchronous shader builds for non-instanced meshes, and hold GO until pending builds reach 0, so the countdown absorbs them without freezing.
+2. Prebuild the driver avatar while the menu is idle, or cache its hair atlas and garment fields.
+3. Give merged geometry its bounding sphere where it is built (sliced), not on first cull.
+
+## Countdown shader builds (December 21, later)
+
+**Drive-time deferral** (`deferredBuilds.deferMesh` plus a GO hold in region.ts):
+- While driving, ordinary world meshes also build their shaders off the frame. The player's car and anything outside the world scene are never deferred.
+- The countdown waits up to 10 s for pending builds before GO.
+- A/B on the same tree: countdown long tasks went from 20.4 s to 15.9 s, and render-frame time inside them from ~8.5 s to ~3.9 s.
+- **Black cars, fixed; now on by default (`?syncdrive=1` turns it off).**
+  - Cause: build starts were capped at 3 per frame. The countdown's frames were ~1 s apart with 300–1,200 first-time shaders waiting, so most meshes sat out: AI car bodies, the grandstand, fences, start lights.
+  - Fix: what a frame can't start is queued with the renderer view pinned at its draw. A MessageChannel pump starts the queue between frames in slices (12 ms in the countdown, 4 ms racing), and GO holds while builds are pending or queued (cap 10 s).
+  - Result: 300–500 builds finish before GO (was ~120). Render-checked on high&pace=1, high and low plus WebGL2: everything drawn and coloured.
+  - A/B on a loaded machine: countdown long tasks 54.9 → 43.9 s, race 10.7 → 9.5 s.
+
+**ImageBitmap textures are now on by default** (`?bitmaps=0` turns them off). Render-checked on tier high&pace=1, high and low (WebGPU) plus WebGL2, which doesn't install it: correct orientation and colour, 0 fallbacks.

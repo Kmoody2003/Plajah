@@ -21,8 +21,20 @@ export interface DeferredBuilds {
   enabled: boolean;
   /** new builds started per frame (each start runs the material's setup synchronously, a few ms); a capture that waits for builds can raise it */
   startsPerFrame: number;
-  /** builds started / finished / failed (failed ones fall back to the normal synchronous build) and draws skipped while waiting */
-  stats(): { started: number; done: number; failed: number; skipped: number; pending: number; buildMs: number };
+  /**
+   * Also defer ordinary (non-instanced) meshes this predicate accepts. Their builds are shared through three's cache key (material + geometry layout),
+   * so one deferred build serves every mesh that uses it. Off (null) by default: a mesh that sits out pops in a few frames later, so the game turns it
+   * on only where that beats a freeze — the race's countdown and the race (2026-12-21: 4.1 s of synchronous builds in the countdown's first frames).
+   * Never accept full-screen post quads or anything outside the world scene: a pass that sits out leaves its target black.
+   */
+  deferMesh: ((object: THREE.Object3D, scene: unknown) => boolean) | null;
+  /** milliseconds of build starts allowed per frame (each start runs the material's setup synchronously); both this and startsPerFrame apply */
+  startBudgetMs: number;
+  /** ordinary meshes the frame had no budget for start between frames, in slices of this many milliseconds */
+  sliceMs: number;
+  /** builds started / finished / failed (failed ones fall back to the normal synchronous build), draws skipped while waiting, and builds queued to start
+   *  between frames (non-zero means a backlog) */
+  stats(): { started: number; done: number; failed: number; skipped: number; pending: number; buildMs: number; queued: number; startMs: number; maxStartMs: number; frames: number };
 }
 
 
@@ -33,9 +45,36 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
   const orig = renderer._renderObjectDirect as ((...a: unknown[]) => void) | undefined;
   if (!nodes || !objects || typeof orig !== 'function' || typeof nodes._createNodeBuilder !== 'function' || typeof nodes._createNodeBuilderState !== 'function') return null;
 
-  const st = { started: 0, done: 0, failed: 0, skipped: 0, pending: 0, buildMs: 0 };
-  let startsThisFrame = 0, frameId = -1;
-  const api: DeferredBuilds = { enabled: true, startsPerFrame: 3, stats: () => ({ ...st }) };
+  const st = { started: 0, done: 0, failed: 0, skipped: 0, pending: 0, buildMs: 0, queued: 0, startMs: 0, maxStartMs: 0, frames: 0 };
+  let startsThisFrame = 0, frameId = -1, startMsThisFrame = 0;
+  const plainBuilt = new WeakMap<object, unknown>();
+  // Builds the frame had no budget for wait here, each with the renderer view pinned at its draw, and start in short slices between frames: on a
+  // slow countdown (frames ~1 s apart, 300+ first-time shaders) a per-frame allowance alone drained 2–3 a second and left whole cars undrawn.
+  const queue: { ro: AnyObj; data: AnyObj; view: AnyObj }[] = [];
+  let pumping = false;
+  const tick = new MessageChannel();
+  const pump = (): void => {
+    const until = performance.now() + api.sliceMs;
+    while (queue.length && performance.now() < until) {
+      const q = queue.shift()!;
+      q.data.__dbQueued = false;
+      if (q.data.nodeBuilderState !== undefined || q.data.__dbPending || q.data.__dbFailed) continue;
+      if (nodes.nodeBuilderCache.get(nodes.getForRenderCacheKey(q.ro)) !== undefined) continue;   // another build made it meanwhile: the draw takes it
+      const t0 = performance.now();
+      try { start(q.ro, q.data, q.view); } catch { q.data.__dbFailed = true; }
+      const dt = performance.now() - t0; st.startMs += dt; st.maxStartMs = Math.max(st.maxStartMs, dt);
+    }
+    if (queue.length) tick.port2.postMessage(0); else pumping = false;
+  };
+  tick.port1.onmessage = pump;
+  const enqueue = (ro: AnyObj, data: AnyObj): void => {
+    if (data.__dbQueued) return;
+    data.__dbQueued = true;
+    queue.push({ ro, data, view: pinned() });
+    if (!pumping) { pumping = true; tick.port2.postMessage(0); }
+  };
+  const api: DeferredBuilds = { enabled: true, startsPerFrame: 3, startBudgetMs: Infinity, sliceMs: 6, deferMesh: null,
+    stats: () => ({ ...st, queued: queue.length }) };
 
   /** the renderer as the draw saw it: target, MRT and cube face fixed, everything else read live */
   const pinned = (): AnyObj => {
@@ -50,10 +89,10 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
     });
   };
 
-  const start = (ro: AnyObj, data: AnyObj): void => {
+  const start = (ro: AnyObj, data: AnyObj, view: AnyObj = pinned()): void => {
     const key = nodes.getForRenderCacheKey(ro);
     const builder = nodes._createNodeBuilder(ro, ro.material) as AnyObj;
-    builder.renderer = pinned();
+    builder.renderer = view;
     data.__dbPending = true;
     st.started++; st.pending++;
     const t0 = performance.now();
@@ -77,17 +116,28 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
   };
 
   renderer._renderObjectDirect = function (this: AnyObj, object: AnyObj, material: AnyObj, scene: unknown, camera: unknown, lightsNode: unknown, group: unknown, clippingContext: unknown, passId: unknown) {
-    if (api.enabled && (object.isInstancedMesh === true || object.count > 1) && this._currentRenderBundle === null) {
+    const inst = object.isInstancedMesh === true || object.count > 1;
+    // ordinary meshes: only while the game asks (deferMesh), and once a mesh has drawn with its shader it is remembered, so the steady state adds one
+    // WeakMap lookup per draw rather than a render-object lookup
+    const plain = !inst && api.deferMesh !== null && object.isMesh === true && plainBuilt.get(object) !== material && api.deferMesh(object as THREE.Object3D, scene);
+    if (api.enabled && this._currentRenderBundle === null && (inst || plain)) {
       const ro = objects!.get(object, material, scene, camera, lightsNode, this._currentRenderContext, clippingContext, passId) as AnyObj;
-      if (!ro._nodeBuilderState) {                                    // null until three builds it
+      if (plain && (ro._nodeBuilderState || nodes.get(ro).nodeBuilderState !== undefined)) plainBuilt.set(object, material);
+      else if (!ro._nodeBuilderState) {                               // null until three builds it
         const data = nodes.get(ro) as AnyObj;
         if (data.nodeBuilderState === undefined && !data.__dbFailed) {
           const cached = nodes.nodeBuilderCache.get(nodes.getForRenderCacheKey(ro));
           if (cached === undefined) {
-            if (!data.__dbPending) {
+            if (!data.__dbPending && !data.__dbQueued) {
               const fid = nodes.nodeFrame?.frameId ?? 0;
-              if (fid !== frameId) { frameId = fid; startsThisFrame = 0; }
-              if (startsThisFrame < api.startsPerFrame) { startsThisFrame++; start(ro, data); }
+              if (fid !== frameId) { frameId = fid; st.frames++; startsThisFrame = 0; startMsThisFrame = 0; }
+              // a time budget, not only a count: the countdown's frames can be a second long while hundreds of meshes wait, and a fixed 3 starts per
+              // frame left the grandstand, fences, lights and AI car bodies undrawn for over a minute (2026-12-21)
+              if (startsThisFrame < api.startsPerFrame && startMsThisFrame < api.startBudgetMs) {
+                const t0 = performance.now();
+                startsThisFrame++; start(ro, data);
+                const dt = performance.now() - t0; startMsThisFrame += dt; st.startMs += dt; st.maxStartMs = Math.max(st.maxStartMs, dt);
+              } else if (plain) enqueue(ro, data);           // ordinary meshes queue for the between-frames pump; instanced chunks keep their old pace
             }
             st.skipped++;
             return;                                             // sits out until its shader is built
