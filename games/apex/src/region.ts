@@ -13581,8 +13581,14 @@ async function boot(): Promise<void> {
         pts.forEach((q, i) => { const key = Math.floor(q.x / C) + ',' + Math.floor(q.z / C); (cell.get(key) ?? cell.set(key, []).get(key)!).push(i); });
         // the earthworks: a cutting or an embankment more than 1.2 m deep, out to its slope's toe (1:2 and the formation's 20 m flat), takes no trees
         const g0 = pts.map((q) => hAt(q.x, q.z));
+        // nothing beyond 60 m of the course can be in an earthwork (the reach is capped at 60 below): every tree and grass candidate on the map asks,
+        // and the 49-cell probe cost ~0.8 s per 15 s of racing while vegetation streamed in, so the far map answers from the box alone
+        let ewX0 = Infinity, ewX1 = -Infinity, ewZ0 = Infinity, ewZ1 = -Infinity;
+        for (const q of pts) { ewX0 = Math.min(ewX0, q.x); ewX1 = Math.max(ewX1, q.x); ewZ0 = Math.min(ewZ0, q.z); ewZ1 = Math.max(ewZ1, q.z); }
+        ewX0 -= 60; ewX1 += 60; ewZ0 -= 60; ewZ1 += 60;
         industrialEarthwork = (x, z) => {
           const ys = industrialYs; if (!ys) return false;
+          if (x < ewX0 || x > ewX1 || z < ewZ0 || z > ewZ1) return false;
           const cx = Math.floor(x / C), cz = Math.floor(z / C);
           for (let a = -3; a <= 3; a++) for (let b2 = -3; b2 <= 3; b2++) for (const i of cell.get((cx + a) + ',' + (cz + b2)) ?? []) {
             const dh = Math.abs(ys[i] + 0.42 - g0[i]); if (dh < 1.2) continue;
