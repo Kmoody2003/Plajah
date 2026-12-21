@@ -23,6 +23,9 @@ export interface MoveDef {
   pre: number; post: number;
   /** A one-camera capture of footwork that stays on the floor (sword cuts, stances): pin the lower foot to it (groundClip). */
   ground?: boolean;
+  /** The second in the take where the blow lands, when the peak finder would pick the wrong moment (long takes);
+   *  the cut is also turned to face ahead at that moment. */
+  at?: number;
 }
 export interface CutMove { clip: THREE.AnimationClip; hitAt: number }
 
@@ -44,6 +47,35 @@ export function loadTake(id: string) {
  *  (Haru's cut floated 40 cm off the floor, hips at 1.24 m). For footwork that never leaves the floor, each frame's
  *  hips go down (or up) by however far its lower foot sits from the floor, the lowest 5% of the take, eased over
  *  ±3 keys so a foot's step isn't a jolt. The stance's depth and the swing are the performer's; only the drift goes. */
+/** groundClip on the fighter's own skeleton (after retarget): his lower foot held to the clip's floor, measured in the
+ *  world, the hips lowered along world-down whichever local axis the armature calls up. */
+export function groundOnModel(model: THREE.Object3D, clip: THREE.AnimationClip): THREE.AnimationClip {
+  const bone = (n: string) => { let b: THREE.Object3D | undefined; model.traverse((o) => { if (!b && (o as THREE.Bone).isBone && o.name.replace(/^mixamorig:?/, '').replace(/_\d+$/, '') === n) b = o; }); return b; };
+  const hips = bone('Hips'), lf = bone('LeftFoot'), rf = bone('RightFoot');
+  const pt = hips && clip.tracks.find((k) => k.name === `${hips.name}.position`) as THREE.VectorKeyframeTrack | undefined;
+  if (!hips?.parent || !lf || !rf || !pt) return clip;
+  const saved = new Map<THREE.Object3D, [THREE.Vector3, THREE.Quaternion]>();
+  model.traverse((o) => { if ((o as THREE.Bone).isBone) saved.set(o, [o.position.clone(), o.quaternion.clone()]); });
+  const w = new THREE.Vector3(), low: number[] = [];
+  model.updateMatrixWorld(true);
+  const stand = Math.min(lf.getWorldPosition(w).y, rf.getWorldPosition(w).y);   // his ankle over the floor, standing
+  const mixer = new THREE.AnimationMixer(model), act = mixer.clipAction(clip); act.play();
+  for (const t of pt.times) { mixer.setTime(t); model.updateMatrixWorld(true); low.push(Math.min(lf.getWorldPosition(w).y, rf.getWorldPosition(w).y)); }
+  act.stop(); mixer.uncacheRoot(model);
+  for (const [o, [p, q]] of saved) { o.position.copy(p); o.quaternion.copy(q); }
+  model.updateMatrixWorld(true);
+  // one world metre down, in the hips' parent space
+  const o0 = hips.parent.worldToLocal(new THREE.Vector3()), down = hips.parent.worldToLocal(new THREE.Vector3(0, -1, 0)).sub(o0);
+  // the floor is his own: the lower foot at his standing ankle height (the capture's hips may sit too high for his legs)
+  const v = pt.values.slice();
+  for (let i = 0; i < low.length; i++) {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - 3); j <= Math.min(low.length - 1, i + 3); j++) { sum += low[j] - stand; n++; }
+    const k = sum / n; v[i * 3] += down.x * k; v[i * 3 + 1] += down.y * k; v[i * 3 + 2] += down.z * k;
+  }
+  return new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.map((t) => (t === pt ? new THREE.VectorKeyframeTrack(pt.name, Array.from(pt.times), Array.from(v)) : t)));
+}
+
 export function groundClip(root: THREE.Object3D, clip: THREE.AnimationClip): THREE.AnimationClip {
   const pt = clip.tracks.find((k) => k.name === 'hip.position') as THREE.VectorKeyframeTrack | undefined;
   const lf = root.getObjectByName('lFoot'), rf = root.getObjectByName('rFoot');
@@ -70,6 +102,16 @@ export interface CapturedMove { name: string; start: number; end: number; hit?: 
 /** A capture's hips can face anywhere (the performer turned during the kata); turn the whole move about the
  *  vertical so the hips face +Z (the rest facing, which the retargeter maps onto the warrior) at contact time `t`.
  *  The BVH root sits directly under the loader's group, so a world yaw on its rotation and position is exact. */
+/** A one-camera solve lets the hips wander across the room: keep `keep` of their travel on the floor (from the first
+ *  frame), so a cut steps in rather than slides; the height is left alone. */
+function stayPut(clip: THREE.AnimationClip, keep: number): THREE.AnimationClip {
+  const pt = clip.tracks.find((k) => /^hip\.position$|Hips\.position$/.test(k.name)) as THREE.VectorKeyframeTrack | undefined;
+  if (!pt) return clip;
+  const p = Array.from(pt.values), x0 = p[0], z0 = p[2];
+  for (let k = 0; k < p.length; k += 3) { p[k] = x0 + (p[k] - x0) * keep * 0.5; p[k + 2] = z0 + (p[k + 2] - z0) * keep; }   // sideways halved again
+  return new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.map((k) => (k === pt ? new THREE.VectorKeyframeTrack(k.name, Array.from(k.times), p) : k)));
+}
+
 function faceForwardAt(clip: THREE.AnimationClip, t: number): THREE.AnimationClip {
   const qt = clip.tracks.find((k) => k.name === 'hip.quaternion') as THREE.QuaternionKeyframeTrack | undefined;
   const pt = clip.tracks.find((k) => k.name === 'hip.position') as THREE.VectorKeyframeTrack | undefined;
@@ -90,6 +132,29 @@ function faceForwardAt(clip: THREE.AnimationClip, t: number): THREE.AnimationCli
     tracks[tracks.indexOf(pt)] = new THREE.VectorKeyframeTrack(pt.name, Array.from(pt.times), Array.from(p));
   }
   return new THREE.AnimationClip(clip.name, clip.duration, tracks);
+}
+
+/** A held guard: one moment of a capture as local bone rotations on `model` (by bone name), plus the hips' local position. */
+export interface GuardPose { q: Record<string, [number, number, number, number]>; hip: [number, number, number] | null }
+/** The guard at `sec` of a capture (captures/<name>.bvh): a second around it is floor-pinned (groundClip), turned to
+ *  face +Z at that moment, retargeted onto `model` like the strikes, and sampled there. */
+export async function guardPose(model: THREE.Object3D, take: string, sec: number): Promise<GuardPose> {
+  const fbx = await loadTake(take);
+  const src = fbx.animations[0];
+  const t0 = src.tracks[0].times, fps = Math.round(1 / Math.max(1e-4, t0[1] - t0[0]));   // the Seki takes are 24 fps
+  const a = Math.max(0, Math.round((sec - 0.5) * fps)), b = Math.min(Math.floor(src.duration * fps), Math.round((sec + 0.5) * fps));
+  const at = sec - a / fps;
+  let sub = THREE.AnimationUtils.subclip(src, 'guard_src', a, b, fps);
+  sub = faceForwardAt(groundClip(fbx, sub), at);
+  const clip = retarget(model, fbx, sub, 'guard', CMU_TO_CONTRACT, fps);
+  const out: GuardPose = { q: {}, hip: null };
+  for (const tr of clip.tracks) {
+    const dot = tr.name.lastIndexOf('.'), bone = tr.name.slice(0, dot), prop = tr.name.slice(dot + 1);
+    const v = tr.createInterpolant().evaluate(Math.min(at, clip.duration));
+    if (prop === 'quaternion') out.q[bone] = [v[0], v[1], v[2], v[3]];
+    else if (prop === 'position') out.hip = [v[0], v[1], v[2]];
+  }
+  return out;
 }
 
 /** Haru's slots filled from a camera capture: its clearest hand strikes become punch_0…, its kicks kick_0…. */
@@ -174,12 +239,14 @@ export async function cutMove(model: THREE.Object3D, name: string, d: MoveDef): 
   const fbx = await loadTake(d.take);
   const src = fbx.animations[0]; if (!src) return null;
   const fps = 30;
-  const pk = peaks(fbx, src, d.eff, fps)[d.pick];
+  const pk = d.at !== undefined ? { f: Math.round(d.at * fps) } : peaks(fbx, src, d.eff, fps)[d.pick];
   if (!pk) return null;
   const a = Math.max(0, pk.f - Math.round(d.pre * fps)), b = Math.min(Math.floor(src.duration * fps), pk.f + Math.round(d.post * fps));
   let sub = THREE.AnimationUtils.subclip(src, `${name}_src`, a, b, fps);
   if (d.ground) sub = groundClip(fbx, sub);
-  const clip = retarget(model, fbx, sub, name, CMU_TO_CONTRACT);
+  if (d.at !== undefined) sub = stayPut(faceForwardAt(sub, (pk.f - a) / fps), 0.35);
+  let clip = retarget(model, fbx, sub, name, CMU_TO_CONTRACT);
+  if (d.ground) clip = groundOnModel(model, clip);   // the capture's legs fold differently on his: once more on his own
   return { clip, hitAt: (pk.f - a) / Math.max(1, b - a) };
 }
 
@@ -196,8 +263,11 @@ export const HARU_MOVES: Record<string, MoveDef> = {
   kick_1: { take: '135_07', eff: F, pick: 0, pre: 0.46, post: 0.5 },
   kick_2: { take: '135_11', eff: F, pick: 0, pre: 0.5, post: 0.55 },
   // katana: three cuts from the swordplay takes
-  blade_0: { take: '02_07', eff: RH, pick: 0, pre: 0.4, post: 0.42 },
-  blade_1: { take: '02_08', eff: RH, pick: 0, pre: 0.4, post: 0.45 },
+  // the first two katana blows: iaidō cuts from a kendō/iaidō lesson (MONONOFU TV vol. 13), captured from one camera
+  // in the Motion Capture room: a straight shōmen cut from both hands overhead, and a kesa cut down from the right
+  // shoulder; floor-pinned, the hilt held two-handed (hiltGrip.ts), each starting from the guard he holds
+  blade_0: { take: 'captures/mononofu_249.bvh', eff: RH, pick: 0, at: 3.72, pre: 0.65, post: 0.3, ground: true },
+  blade_1: { take: 'captures/mononofu_654.bvh', eff: RH, pick: 0, at: 10.97, pre: 0.55, post: 0.3, ground: true },
   // the finisher: an armoured swordsman's stepping cut into a deep lunge (Katchū battō-jutsu, Kobudō demonstration,
   // captured from one camera in the Motion Capture room; the floor pinned by groundClip, the hilt held two-handed)
   blade_2: { take: 'captures/katchu_115.bvh', eff: RH, pick: 0, pre: 0.7, post: 0.8, ground: true },

@@ -32,7 +32,7 @@ import { Mob, preloadMobs, type MobKind } from './core/mobs';
 import { CAST_RIG, NAMED, tickCastRigs } from './core/castRig';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
-import { cutMove, captureMoves, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
+import { cutMove, captureMoves, guardPose, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
 import { goldenHour } from './look';
 import { Townsfolk } from './townsfolk';
 import { Quests } from './quests';
@@ -472,6 +472,25 @@ const heroReady = heroLoad.then(async (c) => {
     try { const m = await cutMove(c.model, k, d); if (m) { c.addMove(k, m.clip); mocapMoves.set(k, m); } } catch (e) { console.warn('[eraclash3d] move', k, e); }
   }));
   console.info(`[eraclash3d] ${mocapMoves.size}/${Object.keys(HARU_MOVES).length} motion-capture strikes`);
+  // the kamae, from the Motion Capture room: jōdan from Mallmann's armoured hold, chūdan from Seki Sensei's seigan, gedan
+  // his gedan arms over FikShun's deep stance. The blade's line per guard (model space, +Z ahead): jōdan up and back
+  // over the head, chūdan at the throat, gedan low at the knee. setStance switches them (1 / 2 / 3).
+  try {
+    const C = 'captures/';
+    const [hi, mid, lowArms, lowLegs] = await Promise.all([
+      guardPose(c.model, `${C}mallmann_jodan_cut.bvh`, 3.5), guardPose(c.model, `${C}seki_seigan.bvh`, 11),
+      guardPose(c.model, `${C}seki_gedan.bvh`, 9), guardPose(c.model, `${C}fikshun_deep_stance.bvh`, 1.3),
+    ]);
+    const leg = (n: string) => /Hips|UpLeg|Leg|Foot|Toe/.test(n);
+    const arms = (n: string) => /Shoulder|Arm|Hand/.test(n);
+    const mix = (base: typeof mid, from: typeof mid, take: (n: string) => boolean) => ({ q: { ...base.q, ...Object.fromEntries(Object.entries(from.q).filter(([n]) => take(n))) }, hip: base.hip });
+    const low = mix(lowLegs, lowArms, (n) => !leg(n));
+    // Mallmann's one-camera jōdan leans the chest ~19° back: his arms over Seki Sensei's upright trunk
+    const high = { ...mix(mid, hi, arms), hip: null };   // Seki Sensei's hips sit 7 cm higher than Haru's legs reach: the idle's height
+    // the sword hand where each kamae holds it (metres, on his ground frame, +Z ahead): over the brow, at the navel, at the knee
+    c.setGuards({ HIGH: { pose: high, blade: [0, 0.62, -0.78], hand: [0.04, 1.66, 0.26] }, MID: { pose: { ...mid, hip: null }, blade: [0, 0.3, 0.95], hand: [0.03, 1.0, 0.34] }, LOW: { pose: low, blade: [0, -0.45, 0.9], hand: [0.05, 0.86, 0.3] } });
+    c.guard('MID');
+  } catch (e) { console.warn('[eraclash3d] guards', e); }
   // ?capture=<name>: strikes recorded in the Motion Capture room replace the CMU ones slot by slot
   const cap = params.get('capture');
   if (cap) await useCapture(cap);
@@ -898,6 +917,7 @@ let stance: Stance = 'MID';
 function setStance(st: Stance) {
   if (stance === st) return;
   stance = st;
+  haru?.guard(st);
   $('stance').textContent = STANCE[st].name; ($('stance') as HTMLElement).style.color = STANCE[st].col;
   if (mode === 'play') { floatText(player.object.position, STANCE[st].name, STANCE[st].col); sfx('swing', 0.4); }
 }

@@ -13,6 +13,7 @@ import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
 import { addFaceCoords, livingSkinMaterial } from '../../../../playkit/character/livingSkin';
 import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
 import { reachTwoBone, hiltPoint } from './hiltGrip';
+import type { GuardPose } from '../moves';
 import { fromFacs } from '../../../../playkit/head/faceRig';
 
 // Jack: the Tripo/Meshy image-to-3D build (default — the user's pick; its texture's stray
@@ -79,6 +80,10 @@ export interface Character {
   footLock?: { on: boolean; ground: number };
   /** A blow taken: the chest and neck snap away from `from` (world point) and spring back; 0…1. */
   hurt?(from: THREE.Vector3, amount: number): void;
+  /** The guards (kamae) this fighter can hold: a captured pose each and the line its blade holds (model space). */
+  setGuards(g: Record<string, { pose: GuardPose; blade: [number, number, number]; hand?: [number, number, number] }>): void;
+  /** Hold a guard (eased in over ~0.25 s, the last one eased out), or none. */
+  guard(name: string | null): void;
 }
 
 /** Bone-name match, ignoring Mixamo prefixes and GLTFLoader's de-duplication suffix (_1, _2…). */
@@ -514,6 +519,8 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   const leftArm0 = (['LeftArm', 'LeftForeArm', 'LeftHand'] as const).map((n) => findBone(model, n));
   const leftArm = leftArm0.every(Boolean) ? (leftArm0 as THREE.Object3D[]) : null;
   const _hilt = new THREE.Vector3();
+  const rightArm0 = (['RightArm', 'RightForeArm', 'RightHand'] as const).map((n) => findBone(model, n));
+  const rightArm = rightArm0.every(Boolean) ? (rightArm0 as THREE.Object3D[]) : null;
   const forge = forged ? forgeRig(model) ?? undefined : undefined;
   // a living face: blinks, the eyes' small jumps, and the fight in it (faceDriver.ts → the ARKit shapes, livingSkin.ts)
   const faceMeshes: THREE.Mesh[] = [];
@@ -771,6 +778,75 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       b.quaternion.premultiply(_iQp.clone().invert().multiply(_iQ).multiply(_iQp));
     }
   };
+  // ── Guard (kamae): the stance's held pose over locomotion. The trunk and arms hold it whenever no blow runs (a blow
+  //    fades in from it and back out to it); the legs and hips take its depth only while he stands, so the walk and
+  //    run stay their own. The sword hand turns the blade onto the guard's line; the left hand holds the hilt. ──
+  const GUARD_UP = ['Spine', 'Spine1', 'Spine2', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand'];
+  const GUARD_LOW = ['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'];
+  type Held = { up: [THREE.Object3D, THREE.Quaternion][]; low: [THREE.Object3D, THREE.Quaternion][]; hip: THREE.Vector3 | null; blade: THREE.Vector3; hand: THREE.Vector3 | null; w: number };
+  const guards: Record<string, Held> = {};
+  let guardOn: string | null = null;
+  const hipsBone = findBone(model, 'Hips'), neckBone = findBone(model, 'Neck');
+  const _gq = new THREE.Quaternion(), _gr = new THREE.Quaternion(), _gd = new THREE.Vector3(), _gb = new THREE.Vector3();
+  const _gLook = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.1);   // eyes a little down, on the foe
+  /** Turn bone `b` in the world by the part `k` of the turn that would bring `ref`'s world rotation onto `target`. */
+  const turnToward = (b: THREE.Object3D, ref: THREE.Object3D, target: THREE.Quaternion, k: number) => {
+    ref.getWorldQuaternion(_gq); _gr.copy(target).multiply(_gq.invert());                 // the world turn still needed
+    _gq.identity().slerp(_gr, k);
+    b.getWorldQuaternion(_gr); b.parent!.getWorldQuaternion(_iQp);
+    b.quaternion.copy(_iQp.invert().multiply(_gq).multiply(_gr)).normalize();
+    b.updateMatrixWorld(true);
+  };
+  const setGuards = (g: Record<string, { pose: GuardPose; blade: [number, number, number]; hand?: [number, number, number] }>) => {
+    const held = (names: string[], pose: GuardPose) => names.map((n) => findBone(model, n)).filter((b): b is THREE.Bone => !!b && !!pose.q[b.name])
+      .map((b) => [b, new THREE.Quaternion().fromArray(pose.q[b.name])] as [THREE.Object3D, THREE.Quaternion]);
+    for (const [k, v] of Object.entries(g)) guards[k] = { up: held(GUARD_UP, v.pose), low: held(GUARD_LOW, v.pose), hip: v.pose.hip ? new THREE.Vector3(...v.pose.hip) : null, blade: new THREE.Vector3(...v.blade).normalize(), hand: v.hand ? new THREE.Vector3(...v.hand) : null, w: guards[k]?.w ?? 0 };
+  };
+  const guard = (name: string | null) => { guardOn = name && guards[name] ? name : null; };
+  /** Lay the guards over the pose; returns how much of a guard the arms now hold (for the hilt grip). */
+  const applyGuards = (dt: number, ow: number) => {
+    let held = 0;
+    for (const [k, gd] of Object.entries(guards)) {
+      gd.w = THREE.MathUtils.clamp(gd.w + (k === guardOn ? dt : -dt) / 0.25, 0, 1);
+      if (gd.w <= 0.001) continue;
+      const e = gd.w * gd.w * (3 - 2 * gd.w);                     // eased
+      const up = e * (1 - ow), low = e * (1 - ow) * w.idle;
+      for (const [b, q] of gd.up) b.quaternion.slerp(q, up);
+      for (const [b, q] of gd.low) b.quaternion.slerp(q, low);
+      // the stance's depth: only the hips' height in the world (the rigs' armatures differ in which local axis is up)
+      if (hipsBone?.parent && gd.hip && low > 0.001) {
+        hipsBone.parent.updateMatrixWorld(true);
+        const cur = hipsBone.parent.localToWorld(_gb.copy(hipsBone.position)), want = hipsBone.parent.localToWorld(_gd.copy(gd.hip));
+        cur.y += (want.y - cur.y) * low;
+        hipsBone.position.copy(hipsBone.parent.worldToLocal(cur));
+      }
+      // the sword hand where the kamae holds it (model space; a one-camera capture leaves the hands off-centre)
+      if (gd.hand && rightArm && up > 0.001) {
+        model.updateMatrixWorld(true);
+        reachTwoBone(rightArm[0], rightArm[1], rightArm[2], _gd.copy(gd.hand).applyMatrix4(root.matrixWorld), up);   // metres on the fighter's own ground frame
+      }
+      // the blade onto the guard's line (model space → world), turning the sword hand about its wrist
+      if (blade && hand && up > 0.001) {
+        model.updateMatrixWorld(true);
+        blade.tip.getWorldPosition(_gd).sub(blade.base.getWorldPosition(_gb)).normalize();
+        _gb.copy(gd.blade).transformDirection(model.matrixWorld);
+        _gq.setFromUnitVectors(_gd, _gb); _gr.identity().slerp(_gq, up);
+        hand.getWorldQuaternion(_gq); hand.parent!.getWorldQuaternion(_iQp);
+        hand.quaternion.copy(_iQp.invert().multiply(_gr).multiply(_gq)).normalize();
+      }
+      held = Math.max(held, up);
+    }
+    // the head on the foe: the idle's neck turn countered a chest twist the guard takes away, so over a guard the
+    // neck and head turn back square to the body's heading (the neck half, the head the rest)
+    if (held > 0.001 && neckBone && headBone) {
+      model.updateMatrixWorld(true);
+      const target = model.getWorldQuaternion(new THREE.Quaternion()).multiply(_gLook);
+      turnToward(neckBone, headBone, target, held * 0.5);
+      turnToward(headBone, headBone, target, held);
+    }
+    if (held > 0) procDirty = true;
+    return held;
+  };
   const origUpdate = mixer.update.bind(mixer);
   mixer.update = (dt: number) => {
     // A one-shot fades in over 80 ms and out over its last 180 ms; locomotion fills the rest.
@@ -844,11 +920,27 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
         if (validQ(outQ)) q.copy(outQ);
       }
     } else if (!acting) exRef = null;
-    if (!manual) { applyHurt(dt); plant(dt); }
-    // a katana cut is two-handed: the left hand onto the hilt below the right (hiltGrip.ts), over the clip's own arm
-    if (acting && blade && leftArm && acting.name.startsWith('blade') && ow > 0.01) {
+    const guardHeld = manual ? 0 : applyGuards(dt, ow);
+    // a cut's blade continues the arms (shoulders → hands): one camera never sees the wrists turn, so the captured
+    // wrist leaves the blade standing up at the hit; the arms' line is where a kendōka's sword points
+    if (!manual && acting && blade && hand && rightArm && leftArm && acting.name.startsWith('blade') && ow > 0.01) {
       model.updateMatrixWorld(true);
-      reachTwoBone(leftArm[0], leftArm[1], leftArm[2], hiltPoint(blade.base, blade.tip, 0.28, _hilt), ow);
+      const sh = rightArm[0].getWorldPosition(_gb).add(leftArm[0].getWorldPosition(_hilt)).multiplyScalar(0.5);
+      const want = hand.getWorldPosition(_gd).sub(sh); want.y += 0.12 * want.length();   // the point a little above the arms
+      blade.tip.getWorldPosition(_hilt).sub(blade.base.getWorldPosition(sh));
+      if (want.lengthSq() > 1e-4 && _hilt.lengthSq() > 1e-6) {
+        _gq.setFromUnitVectors(_hilt.normalize(), want.normalize()); _gr.identity().slerp(_gq, ow * 0.85);
+        hand.getWorldQuaternion(_gq); hand.parent!.getWorldQuaternion(_iQp);
+        hand.quaternion.copy(_iQp.invert().multiply(_gr).multiply(_gq)).normalize();
+        procDirty = true;
+      }
+    }
+    if (!manual) { applyHurt(dt); plant(dt); }
+    // a katana cut is two-handed, and so is every guard: the left hand onto the hilt below the right (hiltGrip.ts)
+    const gripW = Math.max(acting && acting.name.startsWith('blade') ? ow : 0, guardHeld);
+    if (blade && leftArm && gripW > 0.01) {
+      model.updateMatrixWorld(true);
+      reachTwoBone(leftArm[0], leftArm[1], leftArm[2], hiltPoint(blade.base, blade.tip, 0.28, _hilt), gripW);
       procDirty = true;
     }
     // Final finite-pose safeguard before springs/cloth/skinning consume the skeleton
@@ -869,7 +961,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     return r;
   };
   return {
-    root, mixer, play, setLocomotion, act, cancel, hand, blade, hair, hero, addMove, model, forge, face, footLock, hurt,
+    root, mixer, play, setLocomotion, act, cancel, hand, blade, hair, hero, addMove, model, forge, face, footLock, hurt, setGuards, guard,
     get acting() { return acting ? { name: acting.name, t: acting.t, dur: acting.dur } : null; },
   };
 }
