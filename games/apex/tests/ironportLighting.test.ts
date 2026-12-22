@@ -7,7 +7,7 @@ import {
   createApexWorldTriplanarPbrMaterial, createApexTslSharedUniforms,
 } from '../src/tsl/apexMaterialsTsl';
 import { createDirectionalBounce, enhanceMaterialWithPlaykitGi } from '../../../playkit/render/liveLighting';
-import { createPhotorealWebGPUArchMaterial, updatePhotorealWebGPUAtmosphere } from '../../../playkit/parts/photorealArchMaterials';
+import { createPhotorealWebGPUArchMaterial, getArchWallTint, getPhotorealTexSpec, updatePhotorealWebGPUAtmosphere } from '../../../playkit/parts/photorealArchMaterials';
 
 // Generate WGSL without requiring a GPU device. Device validation and timings still require a browser.
 function shader(material: T.MeshStandardNodeMaterial) {
@@ -83,4 +83,65 @@ test('photoreal Ironport tower materials (opaque, glass, stained) generate WGSL 
   } finally {
     (globalThis as { document?: unknown }).document = prevDoc;
   }
+});
+
+// three.js compiles one shader for materials with the same key and texture file, then updates its nodes for each object drawn.
+test('tower materials that share a shader keep their own tint, scale and finish', () => {
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
+    createElement: () => ({ width: 1, height: 1, getContext: () => ({ fillStyle: '', fillRect() {} }) }),
+  };
+  try {
+    for (const [idA, idB] of [['b_glass_blue', 'b_glass_green'], ['b_limestone', 'b_granite']]) {
+      const a = createPhotorealWebGPUArchMaterial(idA), b = createPhotorealWebGPUArchMaterial(idB);
+      const specA = getPhotorealTexSpec(idA), specB = getPhotorealTexSpec(idB);
+      assert.notEqual(specA.tint, specB.tint);
+      assert.equal(a.customProgramCacheKey() === b.customProgramCacheKey(), specA.file === specB.file, 'one shader per texture file');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const refs = new Map<string, any>();
+      for (const root of [a.colorNode, a.normalNode, a.roughnessNode, a.metalnessNode, a.emissiveNode]) root!.traverse((n) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const r = n as any; if (r.isMaterialReferenceNode && r.property) refs.set(r.property, r);
+      });
+      for (const name of ['pjInvTile', 'color', 'normalScale', 'pjPhys']) assert.ok(refs.has(name), `${idA} reads ${name}`);
+      for (const [name, node] of refs) {
+        assert.ok(node.updateReference({ material: a }) === a, name);
+        assert.ok(node.updateReference({ material: b }) === b, `${name} comes from the material being drawn`);   // not equal(): a failure would print both materials
+        assert.ok(node.updateReference({ material: new T.NodeMaterial() }) === a, `${name} in the shadow pass`);
+      }
+    }
+  } finally {
+    (globalThis as { document?: unknown }).document = prevDoc;
+  }
+});
+
+test('tower rooms, panes and courses use the wall normal, not the bumped one', () => {
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
+    createElement: () => ({ width: 1, height: 1, getContext: () => ({ fillStyle: '', fillRect() {} }) }),
+  };
+  try {
+    for (const id of ['b_glass_blue', 'b_limestone']) {
+      const m = createPhotorealWebGPUArchMaterial(id), src = shader(m);
+      assert.match(src, /normalWorldGeometry/, id);
+      assert.doesNotMatch(src, /\bnormalWorld\b/, id);
+    }
+  } finally {
+    (globalThis as { document?: unknown }).document = prevDoc;
+  }
+});
+
+test('tower walls reflect a believable share of light, and night uplights keep their level', () => {
+  const luma = (c: T.Color): number => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  // the granite photo is a neutral 14% grey, so its tint must bring it into the real 20-30% range
+  const granite = luma(getArchWallTint('b_granite').tint) * 0.1425;
+  assert.ok(granite > 0.2 && granite < 0.3, `granite ${granite}`);
+  for (const id of ['b_brick_buff', 'b_terracotta', 'b_gold_trim', 'b_limestone']) {
+    const { gain } = getArchWallTint(id);
+    assert.ok(gain > 1 && gain < 12, `${id} ${gain}`);
+  }
+  assert.equal(getArchWallTint('b_marble').gain, 1);
+  assert.equal(getArchWallTint('b_glass_blue').gain, 1);
 });

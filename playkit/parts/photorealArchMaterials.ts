@@ -26,11 +26,10 @@ import {
   float,
   floor,
   fract,
-  materialReference,
   max,
   min,
   mix,
-  normalWorld,
+  normalWorldGeometry,
   normalize,
   positionWorld,
   pow,
@@ -44,6 +43,19 @@ import {
   vec4,
 } from 'three/tsl';
 import type { PartMaterial } from './materials';
+
+// Materials with the same shader key share one compiled shader, and with it these nodes. So the value must come from the
+// material being drawn: a node tied to the material that built the shader gives its tint to every other one.
+// The shadow pass draws with its own material, which has none of these properties; there it reads `own`.
+class ArchMaterialReference extends THREE_GPU.MaterialReferenceNode {
+  static get type() { return 'ArchMaterialReference'; }
+  constructor(property: string, inputType: string, private own: THREE.Material) { super(property, inputType); }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  updateReference(state: any) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return ((this as any).reference = state.material?.pjPhys ? state.material : this.own);
+  }
+}
 
 export type ArchLightRole = 'heritage' | 'patina' | 'modern_metal' | 'glass' | 'stained' | 'roof_organic' | 'beacon';
 
@@ -169,6 +181,51 @@ const FALLBACK_SPEC: PhotorealTexSpec = ARCH_TEX_MAP.b_limestone;
 
 export function getPhotorealTexSpec(matId: string): PhotorealTexSpec {
   return ARCH_TEX_MAP[matId] ?? FALLBACK_SPEC;
+}
+
+/** Average colour of each wall photo (linear RGB, measured from its _base.jpg). */
+const ARCH_PHOTO_MEAN: Record<string, readonly [number, number, number]> = {
+  'tex-shared-01-red-brick': [0.179, 0.084, 0.060],
+  'tex-shared-02-weathered-brick': [0.111, 0.074, 0.058],
+  'tex-shared-03-orange-brick': [0.123, 0.052, 0.033],
+  'tex-shared-04-limestone': [0.478, 0.393, 0.294],
+  'tex-shared-06-granite': [0.142, 0.143, 0.142],
+  'tex-shared-10-terracotta': [0.250, 0.095, 0.046],
+  'tex-shared-12-bronze-metal': [0.117, 0.039, 0.016],
+  'tex-shared-14-steel-panel': [0.179, 0.188, 0.192],
+  'tex-shared-15-concrete-boardformed': [0.273, 0.270, 0.251],
+  'tex-shared-16-concrete-weathered': [0.201, 0.201, 0.181],
+  'tex-shared-17-white-stucco': [0.444, 0.426, 0.378],
+  'tex-shared-18-timber-siding': [0.099, 0.080, 0.064],
+  'tex-shared-23-slate-roof': [0.028, 0.030, 0.034],
+  'tex-shared-24-stone-rubble': [0.115, 0.088, 0.059],
+};
+/**
+ * The colour each tower material should average (sRGB). The photos are already dark and coloured, so photo x tint alone gave buff brick and
+ * granite 4% reflectance (real ones are 20-40%): walls went near-black in shade and heavily saturated in sun. WebGPU towers only.
+ */
+const ARCH_WALL_COLOR: Record<string, number> = {
+  b_limestone: 0xb8ad9b, b_carved_limestone: 0xb0a592, b_gothic_stone: 0xa09888, b_travertine: 0xbcae98, b_aged_granite: 0x7d7a74,
+  b_cast_stone: 0xb5ab9c, b_sandstone: 0xb79f7c, b_granite: 0x868a8e, b_terracotta: 0xb5866a, b_terracotta_red: 0x9a5240,
+  b_tank_wood: 0x7d6a56, b_timber_louver: 0x8c6b4c, b_brick_red: 0x8f5a49, b_brick_buff: 0xb39a7c, b_brick_brown: 0x7a6254,
+  b_precast: 0xaaa59b, b_boardformed: 0xa09c93, b_concrete: 0x9c9890, b_foundation: 0x8a877f, b_stucco: 0xb9b2a4,
+  b_slate: 0x565c64, b_roof: 0x5a5c60,
+  b_bronze: 0x8a6a4a, b_champagne_metal: 0xb8a888, b_copper_bright: 0xb57a58, b_gold_trim: 0xa38c62, b_copper_patina: 0x7ba08e,
+  b_gunmetal: 0x666c74, b_steel_frame: 0xa0a5ab, b_metal_panel: 0xa4a9ae, b_metal_dark: 0x4c5056, b_spandrel: 0x747c85,
+  b_titanium: 0xb4b7ba, b_alu: 0xb2b6ba,
+};
+/** `?wallcolor=0`: the old photo x tint colours, for A/B */
+const OLD_WALL_COLOR = typeof location !== 'undefined' && /[?&]wallcolor=0/.test(location.search);
+
+/** The multiplier that brings a material's photo to its wall colour, and how much brighter that is than the old tint. */
+export function getArchWallTint(matId: string): { tint: THREE.Color; gain: number } {
+  const spec = getPhotorealTexSpec(matId), old = new THREE.Color(spec.tint), target = ARCH_WALL_COLOR[matId], mean = ARCH_PHOTO_MEAN[spec.file];
+  if (OLD_WALL_COLOR || target === undefined || !mean) return { tint: old, gain: 1 };
+  const t = new THREE.Color(target), luma = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return {
+    tint: new THREE.Color(t.r / mean[0], t.g / mean[1], t.b / mean[2]),
+    gain: luma(t.r, t.g, t.b) / luma(old.r * mean[0], old.g * mean[1], old.b * mean[2]),
+  };
 }
 
 interface LoadedTriplet {
@@ -923,13 +980,14 @@ export function createPhotorealWebGPUArchMaterial(
   mat.name = `photoreal-gpu-${matId}`;
   mat.envMapIntensity = spec.envIntensity * envScale;
   // Bind real per-material textures & scalar properties onto the material object and read them via
-  // `materialReference(...)` (exact Three.js pattern for displacementMap/matcap/gradientMap!).
+  // ArchMaterialReference.
   // Result: ALL ~45 materials keep 100% unique textures, tints, roughness, metalness, patina & tile
   // scales while compiling into ONLY 3 shared WebGPU WGSL pipelines (opaque / glass / stained)!
   mat.map = tr.base;
   mat.normalMap = tr.nrm;
   mat.roughnessMap = tr.rgh;
-  mat.color.setHex(spec.tint);
+  const wall = getArchWallTint(matId);
+  mat.color.copy(wall.tint);
   mat.normalScale.set(spec.normalScale, spec.normalScale);
   // Keep built-in scalar keys uniform across the shared pipeline; actual physical values live in pjPhys!
   mat.roughness = 0.5;
@@ -942,20 +1000,19 @@ export function createPhotorealWebGPUArchMaterial(
   mAny.pjPhys = new THREE.Vector4(spec.roughness, spec.metalness, spec.weatherStrength, spec.role === 'patina' ? 1.0 : 0.0);
   mAny.pjFlags = new THREE.Vector4(
     spec.keepTopColor ? 0.0 : 1.0,
-    spec.role === 'heritage' || spec.role === 'patina' ? 1.0 : 0.0,
+    spec.role === 'heritage' || spec.role === 'patina' ? 1.0 / wall.gain : 0.0,   // the uplights multiply the wall colour: keep the night level
     !opts.disableCrownLed && spec.role === 'modern_metal' ? 1.0 : 0.0,
     0.0,
   );
   mAny.pjBaseEm = new THREE.Color(baseEmHex).multiplyScalar(baseEmInt);
   mAny.pjReflTint = new THREE.Color(spec.glassReflectTint ?? spec.tint);
 
-  // Bind `mat` explicitly so Three.js WebGPU ShadowMaterial passes (which copy `colorNode.a` onto `overrideMaterial`)
-  // NEVER resolve `pjInvTile`/`pjBaseEm`/`color`/`normalScale` against `ShadowMaterial` (where they are undefined!).
-  const uInvTile: N = materialReference('pjInvTile', 'vec2', mat);
-  const uTint: N = materialReference('color', 'color', mat);
-  const uNormalScale: N = materialReference('normalScale', 'vec2', mat);
-  const uPhys: N = materialReference('pjPhys', 'vec4', mat); // x=rough, y=metal, z=weatherStr, w=isPatina
-  const uFlags: N = materialReference('pjFlags', 'vec4', mat); // x=addBallast, y=isHeritage, z=isModernMetal
+  const ref = (property: string, type: string): N => new ArchMaterialReference(property, type, mat);
+  const uInvTile: N = ref('pjInvTile', 'vec2');
+  const uTint: N = ref('color', 'color');
+  const uNormalScale: N = ref('normalScale', 'vec2');
+  const uPhys: N = ref('pjPhys', 'vec4'); // x=rough, y=metal, z=weatherStr, w=isPatina
+  const uFlags: N = ref('pjFlags', 'vec4'); // x=addBallast, y=heritage uplight, z=isModernMetal
   const uRough: N = uPhys.x;
   const uMetal: N = uPhys.y;
   const uWs: N = uPhys.z;
@@ -963,11 +1020,11 @@ export function createPhotorealWebGPUArchMaterial(
   const uAddBallast: N = uFlags.x;
   const uIsHeritage: N = uFlags.y;
   const uIsModernMetal: N = uFlags.z;
-  const uBaseEmCol: N = materialReference('pjBaseEm', 'color', mat);
-  const uReflTint: N = materialReference('pjReflTint', 'color', mat);
+  const uBaseEmCol: N = ref('pjBaseEm', 'color');
+  const uReflTint: N = ref('pjReflTint', 'color');
 
   const p: N = positionWorld;
-  const Nrm: N = normalWorld.normalize();
+  const Nrm: N = normalWorldGeometry.normalize();   // the wall's own normal: normalWorld is the bumped one once normalNode is set, which speckled the rooms and panes
   const wallMask: N = float(1.0).sub(Nrm.y.abs()).clamp(0, 1);
   const topMask: N = smoothstep(float(0.68), float(0.90), Nrm.y);
   const bCell: N = floor(p.xz.div(44.0));
@@ -1008,7 +1065,7 @@ export function createPhotorealWebGPUArchMaterial(
     mat.emissiveNode = litJewel.mul(glassMask).mul(mix(float(0.03), float(1.25), smoothstep(float(0.18), float(0.92), WEBGPU_GLASS_NIGHT)));
     mat.roughnessNode = float(0.15);
     mat.metalnessNode = float(0.14);
-    mat.customProgramCacheKey = () => 'pj-arch-tsl-v6-stained';
+    mat.customProgramCacheKey = () => 'pj-arch-tsl-v7-stained';
   } else if (spec.isGlass) {
     // Facade-tangent architectural bays + world-anchored clamped clouds + ALU 3D ray-box interior mapping
     // + physical dielectric Fresnel (F0=0.045) with zero unshadowed daytime emissive sky/sun double-counting!
@@ -1081,7 +1138,7 @@ export function createPhotorealWebGPUArchMaterial(
     const activeLit: N = max(roomLit, lobbyLit).clamp(0, 1);
     const officeCol: N = mix(color(0xffd694), color(0xd6ecff), smoothstep(float(0.58), float(0.92), h3));
     const lampCol: N = mix(officeCol, color(0xffd18f), isGroundG.mul(0.65));
-    const dayIn: N = float(0.28).add(isGroundG.mul(0.22)).mul(float(1.0).sub(WEBGPU_GLASS_NIGHT.mul(0.84))).mul(float(1.0).sub(WEBGPU_ARCH_OVERCAST.mul(0.25)));
+    const dayIn: N = float(0.44).add(isGroundG.mul(0.22)).mul(float(1.0).sub(WEBGPU_GLASS_NIGHT.mul(0.84))).mul(float(1.0).sub(WEBGPU_ARCH_OVERCAST.mul(0.25)));
     const lampK: N = activeLit.mul(float(0.20).add(WEBGPU_GLASS_NIGHT.mul(1.15))).mul(float(0.55).add(h2.mul(0.45)));
     const roomBase: N = boxShade.mul(lampCol.mul(lampK).add(dayIn)).add(lampCol.mul(troffer).mul(lampK).mul(0.95));
     const roomCol: N = mix(roomBase, color(0xf2e8db).mul(slat).mul(lampCol.mul(lampK.mul(0.5)).add(dayIn.add(0.18))), inBlind);
@@ -1091,7 +1148,7 @@ export function createPhotorealWebGPUArchMaterial(
     const paneNrm: N = Nrm.add(paneTilt).normalize();
     const Rv: N = V.sub(paneNrm.mul(V.dot(paneNrm).mul(2)));
     const ndv: N = float(1.0).sub(V.dot(paneNrm).abs()).clamp(0, 1);
-    const fres: N = float(0.045).add(pow(ndv, float(4.2)).mul(0.72)).clamp(0.04, 0.80);
+    const fres: N = float(0.11).add(pow(ndv, float(4.2)).mul(0.69)).clamp(0.04, 0.80);   // coated double glazing mirrors about 11% head-on, not 4.5%
 
     const sunElevG: N = clamp(WEBGPU_GLASS_SUN.y.mul(1.7), 0.0, 1.0);
     const goldAmtG: N = smoothstep(float(0.02), float(0.14), WEBGPU_GLASS_SUN.y).mul(float(1.0).sub(smoothstep(float(0.24), float(0.48), WEBGPU_GLASS_SUN.y)));
@@ -1108,7 +1165,9 @@ export function createPhotorealWebGPUArchMaterial(
     const skyClouds: N = mix(skyBase, mix(color(0xf5c898), color(0xf2f6fa), sunElevG), smoothstep(float(0.48), float(0.80), cloudBand).mul(smoothstep(float(0.06), float(0.28), Rv.y)).mul(0.42));
     const overcastSky: N = mix(color(0x6e7884), color(0x363e49), smoothstep(float(0.0), float(0.62), Rv.y));
     const skyWx: N = mix(skyClouds, overcastSky, WEBGPU_ARCH_OVERCAST);
-    const canyonRefl: N = mix(color(0x0a0c0f), color(0x201d1a), smoothstep(float(-0.35), float(0.08), Rv.y));
+    // by day the street and the walls opposite are lit: panes near the ground mirror them, not a black void
+    const canyonDay: N = mix(color(0x3a3e42), color(0x6e6a64), smoothstep(float(-0.35), float(0.08), Rv.y));
+    const canyonRefl: N = mix(canyonDay, mix(color(0x0a0c0f), color(0x201d1a), smoothstep(float(-0.35), float(0.08), Rv.y)), max(WEBGPU_GLASS_NIGHT, WEBGPU_ARCH_OVERCAST.mul(0.45)));
     const canyonVis: N = mix(float(0.28), float(0.88), smoothstep(float(3.0), float(38.0), p.y));
     const refl: N = mix(canyonRefl, skyWx, smoothstep(mix(float(0.14), float(-0.02), canyonVis), mix(float(0.36), float(0.12), canyonVis), Rv.y));
 
@@ -1129,7 +1188,8 @@ export function createPhotorealWebGPUArchMaterial(
     const lightGain: N = mix(float(0.08), float(1.25), nightSmooth);
     const interiorGlow: N = mix(boxShade.mul(lampCol).mul(lampK).mul(0.90).add(lampCol.mul(troffer).mul(lampK).mul(0.75)),
       lampCol.mul(lampK).mul(slat).mul(0.40), inBlind).mul(slabBand).mul(verticalWallG).mul(lightGain).mul(jamb);
-    const skyAmbRim: N = refl.mul(sheenTint).mul(fres).mul(mix(mix(float(0.22), float(0.46), canyonVis), float(0.14), smoothstep(float(0.18), float(0.90), WEBGPU_GLASS_NIGHT))).mul(slabBand).mul(verticalWallG).mul(jamb);
+    // a mirror shows the lit street whether or not the sun reaches the pane; coated glass mirrors nearly neutral, whatever its body colour
+    const skyAmbRim: N = refl.mul(mix(sheenTint, color(0xd8dee4), float(0.5))).mul(fres).mul(mix(mix(float(0.95), float(0.62), canyonVis), float(0.14), smoothstep(float(0.18), float(0.90), WEBGPU_GLASS_NIGHT))).mul(slabBand).mul(verticalWallG).mul(jamb);
 
     // Signature modern glass crown accent (~28% of towers)
     const isSigMod: N = smoothstep(float(0.71), float(0.73), bHash);
@@ -1140,7 +1200,7 @@ export function createPhotorealWebGPUArchMaterial(
     mat.emissiveNode = interiorGlow.add(sigGlow).add(skyAmbRim);
     mat.roughnessNode = mix(rghTex.g.mul(uRough.mul(1.25)).clamp(0.06, 0.30), float(0.045), WEBGPU_ARCH_WET.mul(0.65));
     mat.metalnessNode = uMetal.mul(0.35);
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v9-glass-${spec.file}`;
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v12-glass-${spec.file}`;
   } else {
     // Opaque Photoreal Masonry, Stone, Patina & Architectural Metals — keyed per texture triplet so every material samples its real maps!
     // Dominant-plane world-space metric sampling (zero UV stretch on domes/spires/buttresses, 3× fewer texture taps than 3-axis blend!)
@@ -1211,7 +1271,7 @@ export function createPhotorealWebGPUArchMaterial(
 
     const beaconEm: N = uBaseEmCol.mul(mix(float(0.25), float(1.35), nightSmooth));
     mat.emissiveNode = heritageEm.add(metalEm).add(beaconEm);
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v7-opaque-${spec.file}`;
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v8-opaque-${spec.file}`;
   }
 
   return mat;
