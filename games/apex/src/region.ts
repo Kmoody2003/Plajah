@@ -4656,7 +4656,7 @@ async function buildCity(): Promise<void> {
         if (/^.*__v4_/.test(m.name) || (kind === 'generic' && (m.geometry.boundingSphere?.radius ?? 5) < 2.8)) drop.push(m);
       });
       for (const trim of closeTrim) trim.removeFromParent();
-      for (const d of drop) { d.parent?.remove(d); d.geometry.dispose(); }
+      for (const d of drop) d.parent?.remove(d);                    // removed, not disposed: the geometry is shared with the prototype's other variants (carBatch SHARED_GEOMETRY)
       mergeByMaterial(proto);
       for (const trim of closeTrim) proto.add(trim);
       proto.userData._mergedByMat = true;

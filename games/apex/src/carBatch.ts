@@ -8,6 +8,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const NO_PATCH = THREE.Material.prototype.onBeforeCompile;
+// SHARED_GEOMETRY: the merges below take their source meshes out but never dispose their geometries. A geometry here is often shared (a city building
+// prototype's variants and the copies already placed share it: variantProto; GLTF clones; library pieces), and dispose() frees the GPU buffers of every
+// mesh using it, so those went on drawing from destroyed buffers ("[Buffer] used in submit while destroyed", 368 writes in one race start, 2026-12-21).
+// Unreferenced, a geometry is collected with its buffers like any other object.
 
 export interface BatchStats { before: number; after: number; groups: number }
 
@@ -73,7 +77,7 @@ export function mergeByMaterial(root: THREE.Object3D, cell = 0): { before: numbe
       const first = group[0];
       const mesh = new THREE.Mesh(merged, first.material);
       mesh.name = 'merged'; mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
-      for (const m of group) { m.parent?.remove(m); m.geometry.dispose(); }
+      for (const m of group) m.parent?.remove(m);                 // taken out, not disposed: see SHARED_GEOMETRY
       root.add(mesh);
     } catch (e) { console.warn('mergeByMaterial: left a group unmerged', e); }
   }
@@ -132,7 +136,7 @@ export function mergeStaticScenery(
       const first = group[0];
       const mesh = new THREE.Mesh(merged, first.material);
       mesh.name = 'merged-scenery'; mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
-      for (const m of group) { m.parent?.remove(m); m.geometry.dispose(); }
+      for (const m of group) m.parent?.remove(m);                 // taken out, not disposed: see SHARED_GEOMETRY
       root.add(mesh);
     } catch (e) { console.warn('mergeStaticScenery: left a group unmerged', e); }
   }
@@ -167,7 +171,7 @@ function mergeInto(into: THREE.Object3D, list: THREE.Mesh[], rel: (m: THREE.Mesh
       const first = group[0];
       const mesh = new THREE.Mesh(merged, first.material);
       mesh.name = 'batched'; mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder; mesh.frustumCulled = first.frustumCulled;
-      for (const m of group) { m.parent?.remove(m); m.geometry.dispose(); }
+      for (const m of group) m.parent?.remove(m);                 // taken out, not disposed: see SHARED_GEOMETRY
       for (const g of geos) g.dispose();
       into.add(mesh);
       made++;

@@ -17,6 +17,14 @@ import { locomotive as libLocomotive, wagon as libWagon, type WagonKind } from '
  * as everywhere else (so the trains run where they always did). Set before the rail scenes are built (region.ts).
  */
 let carriedBridges: { line: number; from: number; to: number }[] = [];
+
+/** a departure board's canvas, painted dark until the camera comes near and draws the timetable: a canvas with no 2D context yet has no pixels, so its
+ *  first upload failed ("CopyExternalImageToTexture(): Browser fails extracting valid resource", ~25 a race start, 2026-12-21) */
+function blankBoard(cv: HTMLCanvasElement): void {
+  const g = cv.getContext('2d');
+  if (g) { g.fillStyle = '#05080d'; g.fillRect(0, 0, cv.width, cv.height); }
+}
+
 export function setCarriedRailBridges(list: { line: number; from: number; to: number }[]): void { carriedBridges = list; }
 
 interface Acc { pos: number[]; uv: number[]; idx: number[]; v: number }
@@ -516,7 +524,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
         }
         // Underground Station Timetable Departure Screen on Platform 1!
         if (o.sim) {
-          const cvd = document.createElement('canvas'); cvd.width = 512; cvd.height = 288;
+          const cvd = document.createElement('canvas'); cvd.width = 512; cvd.height = 288; blankBoard(cvd);
           const txd = new THREE.CanvasTexture(cvd); txd.colorSpace = THREE.SRGBColorSpace;
           const G2 = new THREE.Group(); G2.position.copy(UG.position); G2.rotation.copy(UG.rotation); depGroup.add(G2);
           const scr = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.7), new THREE.MeshBasicMaterial({ map: txd, side: THREE.DoubleSide, toneMapped: false }));
@@ -606,7 +614,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       const board = add(new THREE.PlaneGeometry(9, 1.7), new THREE.MeshBasicMaterial({ map: tx, side: THREE.DoubleSide }), 0, 6.4, 0); board.castShadow = false; board.rotation.y = Math.PI / 2;
       // the departure board on the platform: clock times from the timetable, redrawn while the camera is near
       if (len && o.sim) {
-        const cvd = document.createElement('canvas'); cvd.width = 512; cvd.height = 288;
+        const cvd = document.createElement('canvas'); cvd.width = 512; cvd.height = 288; blankBoard(cvd);
         const txd = new THREE.CanvasTexture(cvd); txd.colorSpace = THREE.SRGBColorSpace;
         const G2 = new THREE.Group(); G2.position.copy(G.position); G2.rotation.copy(G.rotation); depGroup.add(G2);
         const px = sides[0] * ((dbl ? line.trackSpacing / 2 : 0) + 1.7 + 2.1);
