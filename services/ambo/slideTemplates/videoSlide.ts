@@ -17,7 +17,8 @@
 // other window plays muted.
 import { fontCss } from '../../tela/telaFonts';
 import { setProgramVideoAudible } from '../audioPriority';
-import { attachVideo } from '../videoSync';
+import { takeWarmVideo } from '../mediaWarm';
+import { attachVideo, getVideoSyncRole } from '../videoSync';
 import { registerLiveDrawer, onHostDispose, type LiveEnv, type SlideHost } from './live';
 import type { SlideObj, SlideTheme } from './types';
 import { frameNowSec } from '../frameClock';
@@ -201,7 +202,8 @@ function runtimeFor(host: SlideHost, s: VideoSettings): Runtime | null {
   let rt = runtimes.get(host.id);
   if (rt && rt.url === s.url) return rt;
   if (rt) release(host.id);
-  const v = document.createElement('video');
+  const warm = host.audible || getVideoSyncRole() === 'follower' ? takeWarmVideo(s.url) : null;   // loaded while cued; Program's, never a monitor's
+  const v = warm ?? document.createElement('video');
   v.crossOrigin = 'anonymous';
   v.playsInline = true;
   v.preload = 'auto';
@@ -244,7 +246,8 @@ function runtimeFor(host: SlideHost, s: VideoSettings): Runtime | null {
   });
   const start = () => {
     if (runtimes.get(host.id) !== r) return;
-    v.src = s.url + (s.inSec > 0 && !/#t=/.test(s.url) ? `#t=${s.inSec}` : '');
+    if (warm) { if (s.inSec > 0 && Math.abs(v.currentTime - s.inSec) > .05) { try { v.currentTime = s.inSec; } catch { /* */ } } }
+    else v.src = s.url + (s.inSec > 0 && !/#t=/.test(s.url) ? `#t=${s.inSec}` : '');
     play();
   };
   if (host.audible && !s.muted) {

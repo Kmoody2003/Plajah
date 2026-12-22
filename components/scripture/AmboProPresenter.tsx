@@ -84,7 +84,7 @@ import { setLyricsProgram } from '../../services/ambo/lyricsProgram';
 import { lyricsFor } from '../../services/ambo/lyricFeed';
 import { startTypoTextDriver, publishScriptureToTypo, setTypoTextDemand } from '../../services/ambo/typoTextDriver';
 import { getVizParams, getVizApplyTarget, lastChangedVizMode, subscribeVizParams, numericVizParams } from '../../services/ambo/visualizerParams';
-import { prewarmStageLooks, TYPO_PREFIX, prewarmStageVisualizers } from '../../services/ambo/layerSources';
+import { prerollCue, prerollImages, prewarmStageLooks, TYPO_PREFIX, prewarmStageVisualizers } from '../../services/ambo/layerSources';
 import { ASPECT_PRESETS, aspectLabel, busAspect, busRenderSize, monitorSize, normalizeBus, setBusAspect } from '../../services/ambo/busFormat';
 import {
   registerProgramBusCanvas, notifyProgramBusFrame, subscribeProgramBusFollower,
@@ -2900,6 +2900,32 @@ useEffect(() => {
     }
     return base;
   }, [live, previewSlide, previewBackgroundOverride, previewScriptureOverride, previewClearingMask]);
+
+  // Load what may be taken next, here and in every output window, so a take only has to show it:
+  // the cue in Preview first, then the slide after it, then the slide after the one on air.
+  const cueStacks = useMemo(() => {
+    const at = slides.findIndex(x => x.id === liveSlideId);
+    const after = [slides[selected + 1], at >= 0 ? slides[at + 1] : undefined];
+    return [previewStack, ...after.filter((s, i): s is Slide => !!s && after.indexOf(s) === i).map(s => applySlide({}, s, 0))];
+  }, [previewStack, slides, selected, liveSlideId]);
+  const showMedia = useMemo(() => {
+    const images = new Set<string>(), modes = new Set<string>();
+    for (const sl of slides) for (const ly of sl.layers || []) {
+      const c = ly.content;
+      if (c.kind === 'IMAGE' && c.src && !c.src.startsWith('data:') && images.size < 24) images.add(c.src);
+      else if (c.kind === 'GENERATOR') modes.add(c.mode);
+    }
+    return { images: [...images], modes: [...modes] };
+  }, [slides]);
+  useEffect(() => {
+    // Let a burst of edits or arrow keys settle; the take itself never waits for this.
+    const t = setTimeout(() => {
+      prerollCue(cueStacks, effectiveLiveStackRef.current, masterBusSize);
+      prerollImages(showMedia.images);
+      routerRef.current?.cue({ stacks: cueStacks, ...showMedia });
+    }, 80);
+    return () => clearTimeout(t);
+  }, [cueStacks, showMedia, masterBusSize, openWindowCount]);
 
   // Program wins; otherwise the clip cued in Preview. Looks in EVERY slot and inside
   // video slide templates, so slide videos and Reello/Taleo/Chora clips are all controllable.

@@ -1,0 +1,22 @@
+// CPU profile of the FIRST take in the real studio: what blocks the thread between click and send.
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: process.env.CH || 'msedge', headless: false, args: ['--use-angle=d3d11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-features=CalculateNativeWinOcclusion'] });
+const ctx = await b.newContext({ viewport: { width: 1600, height: 950 } });
+const s = await ctx.newPage();
+await s.goto('http://127.0.0.1:3211/stage-bus-lab.html?real=1', { waitUntil: 'commit' });
+await s.waitForFunction(() => /PRV|TAKE/.test(document.body?.innerText || ''), null, { timeout: 30000 });
+const o = await ctx.newPage();
+await o.goto('http://127.0.0.1:3211/stage-bus-lab.html?amboOut=out_program', { waitUntil: 'commit' });
+await s.waitForTimeout(Number(process.env.SETTLE || 12000));
+const prof = async (p, name) => { const c = await ctx.newCDPSession(p); await c.send('Profiler.enable'); await c.send('Profiler.setSamplingInterval', { interval: 500 }); await c.send('Profiler.start');
+  return async () => { const { profile } = await c.send('Profiler.stop'); const byId = new Map(profile.nodes.map(n => [n.id, n])), parent = new Map(); profile.nodes.forEach(n => n.children?.forEach(c => parent.set(c, n.id)));
+    const self = new Map(), total = new Map();
+    profile.samples.forEach((id, i) => { const dt = profile.timeDeltas[i] / 1000; const nm = n => `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop().split('?')[0]}:${n.callFrame.lineNumber + 1}`;
+      const n = byId.get(id); self.set(nm(n), (self.get(nm(n)) || 0) + dt); const seen = new Set(); for (let k = id; k; k = parent.get(k)) { const x = nm(byId.get(k)); if (!seen.has(x)) { seen.add(x); total.set(x, (total.get(x) || 0) + dt); } } });
+    const top = (m, k) => [...m].filter(([n]) => !/^\((idle|root|program)\)/.test(n)).sort((a, b) => b[1] - a[1]).slice(0, k).map(([n, v]) => `${v.toFixed(0).padStart(6)} ms  ${n}`).join('\n');
+    console.log(`== ${name} self\n${top(self, 12)}\n== ${name} total\n${top(total, 34)}`); }; };
+const a = await prof(s, 'studio'), d = await prof(o, 'output');
+const r = await s.evaluate(() => new Promise(res => { const ch = new BroadcastChannel('ambo-output-v1'); const t0 = performance.now(); let last = t0, gap = 0; const f = t => { gap = Math.max(gap, t - last); last = t; if (t - t0 < 1500) requestAnimationFrame(f); else res({ sent, gap, click }); }; let sent = -1, click;
+  ch.onmessage = e => { if (e.data?.take && sent < 0) sent = performance.now() - t0; }; requestAnimationFrame(f);
+  [...document.querySelectorAll('button')].find(x => (/^\s*TAKE\b/.test(x.textContent) || /PRV . PGM/.test(x.textContent)) && x.offsetParent).click(); click = performance.now() - t0; }));
+console.log(r); await a(); await d(); await b.close();

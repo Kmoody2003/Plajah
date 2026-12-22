@@ -179,7 +179,7 @@ export function stackForOutput(
 // ── The wire ─────────────────────────────────────────────────────────────────
 
 export interface OutputMessage {
-  type: 'STATE' | 'PING' | 'HELLO' | 'CLOSE';
+  type: 'STATE' | 'PING' | 'HELLO' | 'CLOSE' | 'CUE';
   /** Monotonic — a late window can tell it has stale state. */
   seq: number;
   stack?: LiveStack;
@@ -192,7 +192,18 @@ export interface OutputMessage {
   take?: ProgramTake;
   /** The studio's Program clock origin, so an output compositing for itself runs its looks in step. */
   epochMs?: number;
+  /** CUE only: what may be taken next, so the window loads it now. Never changes the picture. */
+  cue?: CueSet;
   at: number;
+}
+
+/** What the operator is likely to take next, most likely first. */
+export interface CueSet {
+  stacks: LiveStack[];
+  /** Pictures used anywhere in the open show. */
+  images?: string[];
+  /** Visualizer modes used anywhere in the open show. */
+  modes?: string[];
 }
 
 /** One TAKE to program, numbered so every renderer transitions exactly once per take. */
@@ -216,6 +227,7 @@ export class OutputRouter {
   private lastStack: LiveStack = {};
   private lastTimers?: Record<string, number>;
   private lastTake?: ProgramTake;
+  private lastCue?: CueSet;
   private peerSeen = false;
   private seq = 0;
   outputs: AmboOutput[] = [];
@@ -297,6 +309,20 @@ export class OutputRouter {
     this.post();
   }
 
+  /** Tell the output windows what is coming, so a take finds its media already loaded there. */
+  cue(cue: CueSet | LiveStack[]): void {
+    this.lastCue = Array.isArray(cue) ? { stacks: cue } : cue;
+    this.postCue();
+  }
+
+  private postCue(): void {
+    const c = this.lastCue;
+    if (!c || (this.openCount() === 0 && !this.peerSeen)) return;
+    try {
+      this.channel?.postMessage({ type: 'CUE', seq: ++this.seq, cue: { ...c, stacks: c.stacks.map(wireSafeStack) }, at: Date.now() } satisfies OutputMessage);
+    } catch { /* a cue is only a head start */ }
+  }
+
   /** Lightweight 1 Hz timer tick — updates stage/timer readouts without cloning the full stack. */
   sendTimers(timers: Record<string, number>): void {
     this.lastTimers = timers;
@@ -346,6 +372,7 @@ export class OutputRouter {
     if ((e.data as { type?: string } | null)?.type === 'HELLO') {
       this.peerSeen = true;
       this.post();
+      this.postCue();
     }
   };
 
@@ -519,7 +546,7 @@ export function subscribeToStudio(onState: Listener): () => void {
     const m = e.data as OutputMessage;
     if (!m) return;
     if (m.type === 'STATE') { gotState = true; onState(m); }
-    else if (m.type === 'CLOSE' || (m as any).type === 'IDENTIFY_DISPLAY') onState(m);
+    else if (m.type === 'CUE' || m.type === 'CLOSE' || (m as any).type === 'IDENTIFY_DISPLAY') onState(m);
   };
   ch.addEventListener('message', handler);
   // Ask for the current state — this window may have opened after the last

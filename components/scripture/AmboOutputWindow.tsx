@@ -15,6 +15,7 @@ import {
   type AmboOutput, type OutputMessage,
 } from '../../services/ambo/outputRouter';
 import { LayerRenderer } from '../../services/ambo/layerRenderer';
+import { prerollCue, prerollImages, prewarmStageLooks, prewarmStageVisualizers } from '../../services/ambo/layerSources';
 import { installRemoteAmboAnalyser } from '../../services/ambo/amboAudioEngine';
 import { setVideoSyncRole } from '../../services/ambo/videoSync';
 import {
@@ -49,6 +50,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
   const mirroringDirectRef = useRef(false);
+  const warmedModesRef = useRef('');
   const [identifyLabel, setIdentifyLabel] = useState<string | null>(null);
   const [clock, setClock] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -86,6 +88,18 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
           vids.forEach((el: any) => { el.pause?.(); el.src = ''; el.load?.(); });
         } catch {}
         try { window.close(); } catch {}
+        return;
+      }
+      if (m.type === 'CUE') {
+        // Load what may be taken next, at this window's own size. A window copying the studio's
+        // canvas has nothing of its own to load.
+        const cur = latestLocalRef.current;
+        if (!m.cue || !cur.output || mirroringDirectRef.current) return;
+        const out = cur.output;
+        prerollCue(m.cue.stacks.map(s => stackForOutput(s, out)), stackForOutput(cur.stack, out), cur.frame);
+        if (m.cue.images) prerollImages(m.cue.images);
+        const modes = (m.cue.modes ?? []).join('|');
+        if (modes && modes !== warmedModesRef.current) { warmedModesRef.current = modes; void prewarmStageVisualizers(m.cue.modes); }
         return;
       }
       markConnected();
@@ -233,6 +247,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
     r.setOptions({ alpha: output.alpha, outputMask: output.mask, outputTransform: output.transform, fit: output.fit, timers });
     if (!blitFromStudio || !readOpenerProgramCanvas()) {
       r.start();
+      prewarmStageLooks(renderWidth, renderHeight);
     }
     rendererRef.current = r;
     return () => { r.dispose(); rendererRef.current = null; };
@@ -251,8 +266,8 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
 
   // Keep a ref to latest stack/output so if direct opener mirror ever pauses (e.g. aspect mismatch
   // while bus resizes), the local renderer immediately picks up the current stack without going black.
-  const latestLocalRef = useRef<{ stack: LiveStack; output: AmboOutput | null }>({ stack, output });
-  latestLocalRef.current = { stack, output };
+  const latestLocalRef = useRef<{ stack: LiveStack; output: AmboOutput | null; frame: { w: number; h: number } }>({ stack, output, frame: { w: renderWidth, h: renderHeight } });
+  latestLocalRef.current = { stack, output, frame: { w: renderWidth, h: renderHeight } };
 
   // Copying the Studio Master Program Bus canvas via window.opener (browser popups, and the Windows
   // app only while Program carries a studio-only live feed). Otherwise this window composites Program

@@ -11,7 +11,7 @@
 // what lets Pixels' GL generators, Fabula video, dotLottie and plain text share
 // one stack. Individual sources use the GPU internally where it matters.
 
-import { compositeOrder, type LayerSlot, type LiveStack, type MaskSpec, type TransformSpec } from './showModel';
+import { compositeOrder, type LayerSlot, type LiveLayer, type LiveStack, type MaskSpec, type TransformSpec } from './showModel';
 import { canUpdateInPlace, createSource, type LayerSource } from './layerSources';
 import { isMediaTemplate } from './telaTemplateSource';
 import { computePlacement, defaultFitMode, drawBackdrop, normalizeFit, BACKDROP_SLOTS, type FitSpec, type BackdropScratch } from './outputFit';
@@ -25,6 +25,10 @@ export interface RenderFrame { w: number; h: number; }
 interface Entry {
   source: LayerSource;
   content: LayerContent;
+  /** The layer as last set (its transform and mask), so a held layer keeps its own placement. */
+  layer: LiveLayer;
+  /** Set while this source is still loading, or fading in after it loaded late. */
+  handover?: Handover;
   /** When the layer went live — a re-take of a media slide (same content, new since) restarts it. */
   since?: number;
   /** Last frame of a heavy procedural layer, reused on the frames the render budget skips. */
@@ -39,8 +43,27 @@ interface Entry {
  */
 const HEAVY_KINDS = new Set(['LYRICS', 'SCRIPTURE']);
 
-/** Longest a transition holds the outgoing picture while the incoming sources load. */
-const OUTGOING_HOLD_MAX_MS = 4000;
+/**
+ * A take never waits. The dissolve starts on the next frame, and a layer whose media is not loaded
+ * yet changes over by itself: its slot keeps the picture it had, and swaps when the new one can draw.
+ * (The whole frame, words included, used to be frozen until the slowest layer had loaded.)
+ */
+interface Handover {
+  /** What this slot showed before, still playing underneath until the new source has a picture. */
+  prev: Entry | null;
+  since: number;
+  ms: number;
+  /** When the new source had its first picture and began to fade in; 0 = still loading. */
+  inAt: number;
+  /** When the old picture began to fade out without a replacement (failed or too slow); 0 = held. */
+  outAt: number;
+}
+
+/** Kinds that load something before they can draw. */
+const LOADING_KINDS = new Set(['IMAGE', 'VIDEO', 'LIVE', 'LOTTIE', 'GENERATOR', 'SHADER']);
+
+/** Longest a slot keeps its old picture for media that is still loading. */
+const SLOT_HOLD_MAX_MS = 4000;
 
 export interface RendererOptions {
   /** Transparent background for a switcher key. Otherwise the frame is black. */
@@ -79,7 +102,9 @@ export function isCutTransition(t: TakeTransition | null | undefined): boolean {
 
 export class LayerRenderer {
   /** Frozen last frame of the outgoing look, faded out over the new stack during a transition. */
-  private outgoing: { canvas: HTMLCanvasElement; start: number; ms: number; kind: string; armedAt: number; waitFor: LayerSource[] } | null = null;
+  private outgoing: { canvas: HTMLCanvasElement; start: number; ms: number; kind: string } | null = null;
+  /** Length of the last take's transition: a layer that loads late fades in over the same time. */
+  private takeMs = 0;
   private entries = new Map<LayerSlot, Entry>();
   private raf = 0;
   private startedAt = 0;
@@ -119,6 +144,7 @@ export class LayerRenderer {
     this.canvas.height = nh;
     for (const entry of this.entries.values()) {
       entry.source.resize?.(nw, nh);
+      entry.handover?.prev?.source.resize?.(nw, nh);
     }
   }
 
@@ -128,6 +154,7 @@ export class LayerRenderer {
    * what keeps the reconciler's "a background survives the slide change" rule intact.
    */
   beginTransition(t: TakeTransition | null | undefined) {
+    this.takeMs = isCutTransition(t) ? 0 : t!.durationSec * 1000;
     if (isCutTransition(t) || typeof document === 'undefined') { this.outgoing = null; return; }
     const { w, h } = this.frame;
     const snap = this.outgoing?.canvas ?? document.createElement('canvas');
@@ -138,8 +165,8 @@ export class LayerRenderer {
     sctx.globalAlpha = 1;
     sctx.clearRect(0, 0, w, h);
     try { sctx.drawImage(this.canvas, 0, 0, w, h); } catch { return; }
-    // start = 0: the dissolve begins once the incoming sources have a picture (see drawFrame).
-    this.outgoing = { canvas: snap, start: 0, ms: t!.durationSec * 1000, kind: t!.kind, armedAt: this.running && this.frameTs ? this.frameTs : performance.now(), waitFor: [] };
+    // start = 0: the dissolve begins on the next frame drawn.
+    this.outgoing = { canvas: snap, start: 0, ms: t!.durationSec * 1000, kind: t!.kind };
   }
 
   /**
@@ -161,15 +188,20 @@ export class LayerRenderer {
         const s: any = existing.source;
         if (typeof s.update === 'function') s.update(layer.content);
         existing.content = layer.content;
+        existing.layer = layer;
         existing.since = layer.since;
         existing.cache = undefined; // new words/fields show on the very next frame
         continue;
       }
 
-      this.retire(existing);
       const source = createSource(layer.content, this.frame, this.opts.timers, this.opts.audioEnabled);
+      const loading = !!source && LOADING_KINDS.has(layer.content.kind as string) && !safely(() => source.ready());
+      const prev = this.release(existing, loading);
       if (source) {
-        this.entries.set(slot, { source, content: layer.content, since: layer.since });
+        this.entries.set(slot, {
+          source, content: layer.content, since: layer.since, layer,
+          handover: loading ? { prev, since: this.clock(), ms: this.takeMs, inAt: 0, outAt: 0 } : undefined,
+        });
         rebuilt.push(slot);
       } else {
         this.entries.delete(slot);
@@ -180,18 +212,34 @@ export class LayerRenderer {
     // cleared video from holding a decoder open for the rest of the service.
     for (const slot of [...this.entries.keys()]) {
       if (!seen.has(slot)) {
-        this.retire(this.entries.get(slot));
+        this.release(this.entries.get(slot), false);
         this.entries.delete(slot);
       }
     }
 
     this.stack = stack;
-    // A take that built new sources (a visualizer, a video) dissolves only once they can draw, so
-    // the fade goes old picture → new picture, never through black or a "Loading visual…" card.
-    if (this.outgoing && !this.outgoing.start) {
-      for (const slot of rebuilt) { const e = this.entries.get(slot); if (e) this.outgoing.waitFor.push(e.source); }
-    }
     return rebuilt;
+  }
+
+  /** This frame's vsync time while running (see frameTs), otherwise now. */
+  private clock() { return this.running && this.frameTs ? this.frameTs : performance.now(); }
+
+  /**
+   * Let go of a slot's entry. With `hold`, returns the picture the slot is showing right now so it
+   * can stay up while the replacement loads; everything else is torn down.
+   */
+  private release(entry: Entry | undefined, hold: boolean): Entry | null {
+    if (!entry) return null;
+    const h = entry.handover;
+    entry.handover = undefined;
+    if (h?.prev) {
+      // Replaced before it ever had a picture: the slot is still showing the one before it.
+      if (hold && !h.inAt && !h.outAt) { entry.source.dispose(); return h.prev; }
+      h.prev.source.dispose();
+    }
+    if (hold && entry.content.kind !== 'AUDIO' && !(h && !h.inAt)) return entry;
+    this.retire(entry);
+    return null;
   }
 
   /**
@@ -262,7 +310,7 @@ export class LayerRenderer {
   dispose() {
     this.stop();
     this.outgoing = null;
-    for (const e of this.entries.values()) e.source.dispose();
+    for (const e of this.entries.values()) { e.source.dispose(); e.handover?.prev?.source.dispose(); }
     this.entries.clear();
   }
 
@@ -285,46 +333,32 @@ export class LayerRenderer {
 
     const every = heavyFrameDivisor(this.opts.role);
     const fresh = this.frameNo++ % every === 0;
+    const clock = this.clock();
     for (const { slot, layer } of compositeOrder(this.stack)) {
       const entry = this.entries.get(slot);
       if (!entry) continue;
-      // A source may supply PARTS (e.g. a look's background art with its own
-      // blend mode, then its text) so art composes onto the layers beneath
-      // while the words stay crisp.
-      const heavy = every > 1 && HEAVY_KINDS.has(entry.content.kind as string);
-      let parts: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null | undefined;
-      let img: CanvasImageSource | null;
-      if (heavy && !fresh && entry.cache) {
-        // Skipped frame: the source's canvas still holds its last render — composite that.
-        ({ parts, img } = entry.cache);
-      } else {
-        parts = (entry.source as any).parts?.(timeSec);
-        img = parts ? null : entry.source.frame(timeSec);
-        entry.cache = heavy ? { parts: parts ?? null, img } : undefined;
+      const h = entry.handover;
+      if (!h) { this.drawEntry(ctx, entry, layer, slot, timeSec, 1, every, fresh); continue; }
+
+      // Loading: keep asking for a frame (visualizers only count as ready once they have drawn one).
+      if (!h.inAt) {
+        safely(() => entry.source.frame(timeSec));
+        if (safely(() => entry.source.ready())) h.inAt = clock;
+        else if (!h.outAt && (safely(() => entry.source.failed?.() ?? false) || clock - h.since > SLOT_HOLD_MAX_MS)) h.outAt = clock;
       }
-      if (!parts && !img) continue;
-
-      ctx.save();
-      applyTransform(ctx, layer.transform, w, h);
-      const baseAlpha = layer.transform?.opacity ?? 1;
-      ctx.globalAlpha = baseAlpha;
-      if (layer.transform?.blend) ctx.globalCompositeOperation = layer.transform.blend as GlobalCompositeOperation;
-
-      const natural = entry.source.size();
-      if (parts) {
-        for (const part of parts) {
-          ctx.save();
-          if (part.blend) ctx.globalCompositeOperation = part.blend;
-          ctx.globalAlpha = baseAlpha * (part.alpha ?? 1);
-          this.drawFitted(ctx, part.img, natural, layer, slot, entry.content, timeSec);
-          ctx.restore();
-        }
-      } else if (img) {
-        this.drawFitted(ctx, img, natural, layer, slot, entry.content, timeSec);
+      const ramp = (from: number) => (h.ms > 0 ? smooth(Math.min(1, (clock - from) / h.ms)) : 1);
+      const fadeIn = h.inAt ? ramp(h.inAt) : 0;
+      if (h.prev) {
+        // A background covers the frame, so the old one stays solid underneath: no dip to black in
+        // the middle. Anything else (a prop, a picture in a corner) has to fade out as well.
+        const left = h.outAt ? 1 - ramp(h.outAt) : h.inAt && slot !== 'background' ? 1 - fadeIn : 1;
+        if (left > 0 && fadeIn < 1) this.drawEntry(ctx, h.prev, h.prev.layer, slot, timeSec, left, every, fresh);
+        else { h.prev.source.dispose(); h.prev = null; }
       }
-
-      if (layer.mask) applyMask(ctx, layer.mask, w, h);
-      ctx.restore();
+      if (h.inAt) {
+        this.drawEntry(ctx, entry, layer, slot, timeSec, fadeIn, every, fresh);
+        if (fadeIn >= 1) entry.handover = undefined;
+      }
     }
 
     for (const g of this.ghosts) {
@@ -333,18 +367,12 @@ export class LayerRenderer {
     }
     ctx.restore();
 
-    const clock = this.running && this.frameTs ? this.frameTs : performance.now();
-    if (this.outgoing && !this.outgoing.start) {
-      const now = clock;
-      const waiting = this.outgoing.waitFor.some(src => { try { return !src.ready(); } catch { return false; } });
-      // Never hold Program hostage: after 4 s the dissolve runs regardless.
-      if (!waiting || now - this.outgoing.armedAt > OUTGOING_HOLD_MAX_MS) { this.outgoing.start = now; this.outgoing.waitFor = []; }
-    }
+    if (this.outgoing && !this.outgoing.start) this.outgoing.start = clock;
     if (this.outgoing) {
-      const p = this.outgoing.start ? (clock - this.outgoing.start) / this.outgoing.ms : 0;
+      const p = (clock - this.outgoing.start) / this.outgoing.ms;
       if (p >= 1) this.outgoing = null;
       else {
-        const eased = p * p * (3 - 2 * p); // smoothstep: no hard edge at either end
+        const eased = smooth(p);
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.globalCompositeOperation = 'source-over';
@@ -361,6 +389,51 @@ export class LayerRenderer {
     }
 
     this.opts.onFrame?.(this.canvas);
+  }
+
+  /** Draw one layer's current picture, faded by `fade`. */
+  private drawEntry(
+    ctx: CanvasRenderingContext2D, entry: Entry, layer: LiveLayer, slot: LayerSlot,
+    timeSec: number, fade: number, every: number, fresh: boolean,
+  ) {
+    const { w, h } = this.frame;
+    // A source may supply PARTS (e.g. a look's background art with its own
+    // blend mode, then its text) so art composes onto the layers beneath
+    // while the words stay crisp.
+    const heavy = every > 1 && HEAVY_KINDS.has(entry.content.kind as string);
+    let parts: Array<{ img: CanvasImageSource; blend?: GlobalCompositeOperation; alpha?: number }> | null | undefined;
+    let img: CanvasImageSource | null;
+    if (heavy && !fresh && entry.cache) {
+      // Skipped frame: the source's canvas still holds its last render — composite that.
+      ({ parts, img } = entry.cache);
+    } else {
+      parts = (entry.source as any).parts?.(timeSec);
+      img = parts ? null : entry.source.frame(timeSec);
+      entry.cache = heavy ? { parts: parts ?? null, img } : undefined;
+    }
+    if (!parts && !img) return;
+
+    ctx.save();
+    applyTransform(ctx, layer.transform, w, h);
+    const baseAlpha = (layer.transform?.opacity ?? 1) * fade;
+    ctx.globalAlpha = baseAlpha;
+    if (layer.transform?.blend) ctx.globalCompositeOperation = layer.transform.blend as GlobalCompositeOperation;
+
+    const natural = entry.source.size();
+    if (parts) {
+      for (const part of parts) {
+        ctx.save();
+        if (part.blend) ctx.globalCompositeOperation = part.blend;
+        ctx.globalAlpha = baseAlpha * (part.alpha ?? 1);
+        this.drawFitted(ctx, part.img, natural, layer, slot, entry.content, timeSec);
+        ctx.restore();
+      }
+    } else if (img) {
+      this.drawFitted(ctx, img, natural, layer, slot, entry.content, timeSec);
+    }
+
+    if (layer.mask) applyMask(ctx, layer.mask, w, h);
+    ctx.restore();
   }
 
   /**
@@ -408,6 +481,11 @@ export class LayerRenderer {
   /** The live canvas — captureStream() on this feeds NDI/WebRTC/recording. */
   get element() { return this.canvas; }
 }
+
+/** smoothstep: no hard edge at either end */
+const smooth = (p: number) => p * p * (3 - 2 * p);
+
+function safely<T>(fn: () => T): T | undefined { try { return fn(); } catch { return undefined; } }
 
 const TEXT_KINDS = new Set(['TEXT', 'SCRIPTURE', 'LYRICS', 'TELA_TEMPLATE', 'CLOCK', 'TIMER']);
 

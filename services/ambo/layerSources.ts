@@ -40,6 +40,9 @@ import {
 
 import { FabulaGraphicSource, FabulaCgLiveSource } from './fabulaCgSource';
 import { SharedVisualSource } from './sharedVisualSource';
+import { takeWarmVideo, warmImage, warmVideos, type WarmImage } from './mediaWarm';
+import { parseVideoFields } from './slideTemplates/videoSlide';
+import type { LayerSlot, LiveStack } from './showModel';
 
 export interface LayerSource {
   readonly kind: string;
@@ -49,6 +52,8 @@ export interface LayerSource {
   size(): { w: number; h: number } | null;
   /** True once there is something worth showing. */
   ready(): boolean;
+  /** True when it will never have a picture (missing file, blocked host): stop waiting for it. */
+  failed?(): boolean;
   /** Update internal render target dimensions in-place without rebuilding state. */
   resize?(w: number, h: number): void;
   dispose(): void;
@@ -459,20 +464,16 @@ export class ScriptureSource implements LayerSource {
 
 export class ImageSource implements LayerSource {
   readonly kind = 'IMAGE';
-  private el = new Image();
-  private ok = false;
+  /** Shared with every renderer in this window, and usually decoded already: it was cued first. */
+  private img: WarmImage;
 
-  constructor(src: string) {
-    this.el.crossOrigin = 'anonymous';
-    this.el.onload = () => { this.ok = true; };
-    this.el.onerror = () => { this.ok = false; };
-    this.el.src = src;
-  }
+  constructor(src: string) { this.img = warmImage(src); }
 
-  frame() { return this.ok ? this.el : null; }
-  size() { return this.ok ? { w: this.el.naturalWidth, h: this.el.naturalHeight } : null; }
-  ready() { return this.ok; }
-  dispose() { this.el.src = ''; }
+  frame() { return this.img.ok ? this.img.el : null; }
+  size() { return this.img.ok ? { w: this.img.el.naturalWidth, h: this.img.el.naturalHeight } : null; }
+  ready() { return this.img.ok; }
+  failed() { return this.img.failed; }
+  dispose() { /* the warm cache owns the element */ }
 }
 
 // ── Video ────────────────────────────────────────────────────────────────────
@@ -486,9 +487,10 @@ export class VideoSource implements LayerSource {
   private detachSync: () => void = () => {};
 
   constructor(content: Extract<LayerContent, { kind: 'VIDEO' }>, audioEnabled = false) {
-    const v: HTMLVideoElement = typeof document !== 'undefined'
+    const warm = audioEnabled || getVideoSyncRole() === 'follower' ? takeWarmVideo(content.src) : null; // Program's, never a monitor's
+    const v: HTMLVideoElement = warm ?? (typeof document !== 'undefined'
       ? document.createElement('video')
-      : ({ crossOrigin: '', playsInline: true, loop: true, muted: true, volume: 0, src: '', currentTime: 0, readyState: 0, videoWidth: 1920, videoHeight: 1080, play: () => Promise.resolve(), pause: () => {}, load: () => {} } as any);
+      : ({ crossOrigin: '', playsInline: true, loop: true, muted: true, volume: 0, src: '', currentTime: 0, readyState: 0, videoWidth: 1920, videoHeight: 1080, play: () => Promise.resolve(), pause: () => {}, load: () => {} } as any));
     v.crossOrigin = 'anonymous';
     v.playsInline = true;
     v.loop = content.loop ?? true;
@@ -502,8 +504,8 @@ export class VideoSource implements LayerSource {
     // SHADOW of the first: silent and unrouted, so the room never hears it twice.
     const shadow = audioEnabled && hasVideoMaster(content.src);
     if (audioEnabled && !shadow && typeof document !== 'undefined') this.routed = amboAudio.attachElement(v, 'video');
-    this.setSrc(v, content.src);
-    if (content.inSec) v.currentTime = content.inSec;
+    if (!warm) this.setSrc(v, content.src);
+    if (content.inSec && Math.abs(v.currentTime - content.inSec) > 0.05) v.currentTime = content.inSec;
     void v.play().catch(() => { /* autoplay blocked until a gesture */ });
     // ONE clock: the audible studio Program clip is the authority; output windows
     // follow it; the studio preview free-runs but stays commandable by the transport bar.
@@ -545,6 +547,7 @@ export class VideoSource implements LayerSource {
   frame() { return this.el.readyState >= 2 ? this.el : null; }
   size() { return this.el.videoWidth ? { w: this.el.videoWidth, h: this.el.videoHeight } : null; }
   ready() { return this.el.readyState >= 2; }
+  failed() { return !!this.el.error; }
   dispose() {
     this.disposed = true;
     this.detachSync();
@@ -1324,6 +1327,7 @@ export class ShaderSource implements LayerSource {
   private uPRes: WebGLUniformLocation | null = null;
   private path: 'pending' | 'shadertoy' | 'raw' | 'fallback' = 'pending';
   private checked = false;
+  private compiled = false;
   private disposed = false;
   private note = 'Shader unavailable';
   bornAt = Date.now();
@@ -1404,6 +1408,8 @@ export class ShaderSource implements LayerSource {
       if (this.path === 'shadertoy' && this.gl && this.renderer && this.prog) {
         const gl = this.gl;
         if (gl.isContextLost()) { this.toFallback('Graphics context lost'); return this.frame(timeSec); }
+        // Compile without blocking: a synchronous compile froze this window's whole picture.
+        if (!this.compiled && !(this.compiled = this.renderer.warm(this.content.src))) return pendingFrame(this, timeSec, 'Shader');
         const analyser: AnalyserNode | null = this.externalAnalyser !== undefined ? this.externalAnalyser
           : (typeof window !== 'undefined' ? (window as any).getAmboMasterAnalyser?.() : null) ?? null;
         feedAudioTexture(this.audio, analyser, timeSec);
@@ -1457,7 +1463,10 @@ export class ShaderSource implements LayerSource {
   }
 
   size() { return { w: this.w, h: this.h }; }
-  ready() { return this.path !== 'pending'; }
+  ready() {
+    if (this.path === 'shadertoy' && !this.compiled) this.compiled = !!this.renderer?.warm(this.content.src);
+    return this.path !== 'pending' && (this.path !== 'shadertoy' || this.compiled);
+  }
   resize(fw: number, fh: number) {
     const { w, h } = scaleVisualizerSize(fw, fh);
     if (w === this.w && h === this.h) return;
@@ -1887,6 +1896,85 @@ export function prewarmStageLooks(w = 1920, h = 1080): void {
       s.dispose();
     } catch { /* warming is best effort */ }
   });
+  // Plain text: fitting the first slide to its box measured fonts for ~85 ms, on the take's own frame.
+  warm({ kind: 'TEXT', blocks: [{ text: 'Welcome to our service', role: 'title' }, { text: 'We are so glad you are here today', role: 'body' }] } as LayerContent);
   warm({ kind: 'SCRIPTURE', refId: 'warm', reference: 'John 3:16', lines: ['For God so loved the world'] } as LayerContent);
   warm({ kind: 'LYRICS', lines: [{ time: 0, text: 'Great is Thy faithfulness' }], styleId: 'sanctuary', clock: { anchorMs: Date.now(), anchorPos: 0, rate: 1, playing: true } } as LayerContent);
+}
+
+// ── Preroll ──────────────────────────────────────────────────────────────────
+// Everything a cue will need, loaded in THIS window before the take: pictures decoded, clips
+// paused on their first frame, visualizers compiled and drawn once, template fonts and images in.
+// The studio calls it for its own Program bus, and every output window calls it on a CUE message.
+
+const VISUAL_WARM_MAX = 3;
+const VISUAL_WARM_TIMEOUT_MS = 10000;
+const warmVisuals = new Map<string, { src: LayerSource; wantedAt: number }>();
+const warmedTemplates = new Set<string>();
+
+/** Draw a warming visualizer until it has its first picture, then leave it idle (it costs nothing). */
+function pumpVisual(key: string) {
+  const t0 = performance.now();
+  const step = (ts: number) => {
+    const v = warmVisuals.get(key);
+    if (!v || ts - t0 > VISUAL_WARM_TIMEOUT_MS) return;
+    try { v.src.frame(ts / 1000); if (v.src.ready()) return; } catch { return; }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+export function prerollCue(stacks: LiveStack[], live: LiveStack, frame: { w: number; h: number }): void {
+  if (typeof document === 'undefined') return;
+  const now = Date.now();
+  const clips: Array<{ src: string; inSec?: number }> = [];
+  const visuals = new Set<string>();
+  for (const stack of stacks) {
+    for (const slot of Object.keys(stack) as LayerSlot[]) {
+      const c = stack[slot]?.content as LayerContent | undefined;
+      const on = live[slot]?.content;
+      // Already on air in this slot: the take keeps the running source.
+      if (!c || (on && canUpdateInPlace(on, c) && !(c.kind === 'TELA_TEMPLATE'))) continue;
+      try {
+        if (c.kind === 'IMAGE') warmImage(c.src);
+        else if (c.kind === 'VIDEO') clips.push({ src: c.src, inSec: c.inSec });
+        else if (c.kind === 'LOTTIE') { void import('@lottiefiles/dotlottie-web'); if (!warmedTemplates.has(c.src)) { warmedTemplates.add(c.src); void fetch(c.src).catch(() => {}); } }
+        else if (c.kind === 'GENERATOR' || c.kind === 'SHADER') {
+          const key = JSON.stringify([c, frame.w, frame.h]);
+          visuals.add(key);
+          const have = warmVisuals.get(key);
+          if (have) { have.wantedAt = now; continue; }
+          if (visuals.size > VISUAL_WARM_MAX) continue;
+          const src = createSource(c, frame);
+          if (src) { warmVisuals.set(key, { src, wantedAt: now }); pumpVisual(key); }
+        } else if (c.kind === 'TELA_TEMPLATE') {
+          if (isMediaTemplate(c.templateId)) {
+            const v = parseVideoFields(c.fields || {});
+            if (v.url) clips.push({ src: v.url, inSec: v.inSec || undefined });
+            continue;
+          }
+          const key = JSON.stringify([c, frame.w, frame.h]);
+          if (warmedTemplates.has(key)) continue;
+          if (warmedTemplates.size > 200) warmedTemplates.clear();
+          warmedTemplates.add(key);
+          // Building it asks for its fonts; one frame asks for its pictures. Both are cached per window.
+          const t = createSource(c, frame);
+          t?.frame(0); t?.dispose();
+        }
+      } catch { /* warming is best effort */ }
+    }
+  }
+  warmVideos(clips);
+  // Let go of looks nobody has cued for a few seconds (long enough for a take in flight to claim them).
+  for (const [key, v] of [...warmVisuals]) {
+    if (visuals.has(key) || (now - v.wantedAt < 4000 && warmVisuals.size <= VISUAL_WARM_MAX * 2)) continue;
+    warmVisuals.delete(key);
+    try { v.src.dispose(); } catch { /* */ }
+  }
+}
+
+/** Pictures the rest of the show uses, so jumping to any slide is as quick as taking the cued one. */
+export function prerollImages(srcs: string[]): void {
+  if (typeof document === 'undefined') return;
+  for (const s of srcs) if (s) warmImage(s);
 }

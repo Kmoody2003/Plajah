@@ -7,7 +7,7 @@
 // butterchurn/milkdrop). A "generator clip" can thus carry a built-in mode OR a
 // shader; both render everywhere.
 
-import { GL, RenderTarget, createProgram, createFullscreenQuad, makeTarget } from './glUtil';
+import { GL, RenderTarget, createProgram, startProgram, programDone, finishProgram, createFullscreenQuad, makeTarget, type PendingProgram } from './glUtil';
 import { AudioTexture } from './audioTexture';
 
 const VS = `#version 300 es
@@ -53,16 +53,32 @@ export class ShaderRenderer {
   // seen shader is then instant). null program = a source that failed to compile.
   private progs = new Map<string, { p: WebGLProgram | null; u: Record<string, WebGLUniformLocation | null> }>();
   private pool = new Map<string, RenderTarget>();
+  /** Shaders compiling in the background (see warm). */
+  private pending = new Map<string, PendingProgram>();
+  private parallel: { COMPLETION_STATUS_KHR: number } | null | undefined;
 
   constructor(private gl: GL) {
     this.quad = createFullscreenQuad(gl);
+  }
+
+  /** Compile without blocking the thread. True once render() can draw it (or knows it is broken). */
+  warm(src: string): boolean {
+    if (this.progs.has(src)) return true;
+    if (this.parallel === undefined) this.parallel = this.gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
+    let pp = this.pending.get(src);
+    if (!pp) { pp = startProgram(this.gl, VS, HEADER + '\n' + src + '\n' + MAIN); this.pending.set(src, pp); }
+    if (!programDone(this.gl, pp, this.parallel)) return false;
+    this.program(src);
+    return true;
   }
 
   private program(src: string) {
     let entry = this.progs.get(src);
     if (!entry) {
       let p: WebGLProgram | null = null;
-      try { p = createProgram(this.gl, VS, HEADER + '\n' + src + '\n' + MAIN); }
+      const pp = this.pending.get(src);
+      this.pending.delete(src);
+      try { p = pp ? finishProgram(this.gl, pp) : createProgram(this.gl, VS, HEADER + '\n' + src + '\n' + MAIN); }
       catch (e) { console.warn('[ShaderRenderer] compile failed:', (e as Error)?.message || e); p = null; }
       const u: Record<string, WebGLUniformLocation | null> = {};
       if (p) for (const n of U_NAMES) u[n] = this.gl.getUniformLocation(p, n);
