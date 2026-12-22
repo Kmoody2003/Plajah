@@ -168,3 +168,19 @@ Measured on NVIDIA with `?previews=0`, development build, with a 10 s CPU profil
 
 - **City cells.** The bounds of each city cell now come from the vertex pass that already writes `cityHeight`. Each part also drops its copied bounds before `applyMatrix4`, which otherwise recomputed them for every part. `computeBoundingSphere` went from 1.04 s to nothing.
 - **Shader builds.** These are about 60 builds per 10 s. three r184 puts `object.uuid` in the cache key of every instanced or morphing mesh (`RenderObject.getDynamicCacheKey`), because the built node graph holds that object's own instance buffer. So every new InstancedMesh builds its own shader. The biggest sources are parked cars (9 objects, 4 materials), track tyres (9 objects, 3 materials), forest (7 objects) and the shadow pass of merged meshes. Fix: fewer, larger InstancedMeshes per material, or prebuild them before GO.
+
+## Race started straight from the menu (December 21)
+
+`startDrive('ironworks_industrial_circuit')` as soon as the menu appears, development build, low tier: 42–50 s from START to GO, 25–30 s of it in long tasks, and single frames of 5–9 s (`startProfile.mjs` in the scratchpad).
+
+| Start to GO | Before | After |
+|---|---|---|
+| Texture uploads over 3 ms | 4.6 s | 1.4 s |
+| Driver body morph texture | 4096×8×212 float, 111 MB, 1.2 s | 4096×8×37, 19 MB, 0.65 s |
+| Race-suit morph texture | 4096×2×175 float, 23 MB, 0.27 s | gone (no face shapes) |
+| Synchronous shader builds (player car, cockpit, driver) | 2.1 s | 1.9 s (unchanged by design) |
+
+- **Driver morphs.** three keeps every morph target of a mesh in one float texture, uploads it with the first frame and walks it in the vertex shader every frame. The seated driver's body sliders and sculpt (`body_*`, `sculpt_*`) never change in a race. `bakeStaticMorphs()` in `avatar/playerAvatar.ts` folds their weights into the driver's own position and normal arrays and keeps only the face shapes FaceDriver animates. The template geometry is still shared and untouched. `?fullmorphs=1` turns it off. The countdown close-up of the driver's face is identical with and without the bake.
+- **Compressed texture.** One run showed a 1024² BPTC texture taking 2.2 s to upload. It did not recur.
+- **Still open:** the remaining 1.9 s of synchronous shader builds is the player's car and driver, which never defer. A 24-megapixel `<img>` texture outside TextureLoader takes 0.3 s.
+- **Destroyed-buffer warning.** The "[Buffer] used in submit while destroyed" warning seen in the other session's runs did not show in 3 runs here.

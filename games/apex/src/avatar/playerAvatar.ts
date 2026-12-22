@@ -167,6 +167,59 @@ const SEAT: SeatTargets = {
 const WHEEL_R = 0.175;                                  // carKit cockpit rim radius
 const _g = new THREE.Vector3();
 
+/** a face shape the FaceDriver animates (ARKit names: eyeBlinkLeft, mouthPressRight, browInnerUp, jawOpen, ...) */
+const FACE_SHAPE = /^(eye|brow|mouth|jaw|cheek|nose|tongue)[A-Z]/;
+/**
+ * The seated driver keeps only the face shapes it animates. Body sliders and sculpt (body_*, sculpt_*: 121 of the body's targets, 170+
+ * with the garments' copies) are set once when the avatar is built and never move in a race, so their current weights are baked into
+ * the vertices. three keeps every morph target as one float texture that each vertex reads every frame: 212 targets made the body's
+ * 111 MB, uploaded with the first race frame (1.2 s, plus 0.27 s for the suit; 2026-12-21), and walked in the vertex shader every frame.
+ * The mesh gets its own geometry (the template's is shared by every avatar); only position and normal are copied, the rest is shared.
+ */
+const KEEP_ALL_MORPHS = typeof location !== 'undefined' && /[?&]fullmorphs=1/.test(location.search);   // ?fullmorphs=1: the off switch (A/B)
+function bakeStaticMorphs(m: THREE.Mesh): void {
+  if (KEEP_ALL_MORPHS) return;
+  const g = m.geometry, mp = g.morphAttributes.position, dict = m.morphTargetDictionary, inf = m.morphTargetInfluences;
+  if (!mp || !dict || !inf || g.morphAttributes.color || !g.morphTargetsRelative) return;
+  const names: string[] = [];
+  for (const [n, i] of Object.entries(dict)) names[i] = n;
+  if (names.length !== mp.length || names.some((n) => n === undefined)) return;
+  const keep: number[] = [], bake: number[] = [];
+  for (let i = 0; i < mp.length; i++) (FACE_SHAPE.test(names[i]) ? keep : bake).push(i);
+  if (bake.length === 0) return;
+  const mn = g.morphAttributes.normal;
+  const pos = g.getAttribute('position') as THREE.BufferAttribute, nrm = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if ((pos as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute || (nrm as unknown as { isInterleavedBufferAttribute?: boolean } | undefined)?.isInterleavedBufferAttribute) return;
+  const P = new Float32Array(pos.array as ArrayLike<number>), N = nrm ? new Float32Array(nrm.array as ArrayLike<number>) : null;
+  for (const i of bake) {
+    const w = inf[i];
+    if (!w) continue;
+    const d = mp[i].array as ArrayLike<number>;
+    for (let k = 0; k < P.length; k++) P[k] += d[k] * w;
+    const dn = N && mn?.[i]?.array as ArrayLike<number> | undefined;
+    if (N && dn) for (let k = 0; k < N.length; k++) N[k] += dn[k] * w;
+  }
+  if (N) for (let k = 0; k < N.length; k += 3) { const l = Math.hypot(N[k], N[k + 1], N[k + 2]) || 1; N[k] /= l; N[k + 1] /= l; N[k + 2] /= l; }
+  const ng = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(g.attributes)) ng.setAttribute(name, a);
+  ng.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  if (N) ng.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  if (g.index) ng.setIndex(g.index);
+  for (const gr of g.groups) ng.addGroup(gr.start, gr.count, gr.materialIndex);
+  ng.morphTargetsRelative = true;
+  if (keep.length) {
+    for (const [key, list] of Object.entries(g.morphAttributes)) ng.morphAttributes[key] = keep.map((i) => list[i]);
+  }
+  ng.userData = g.userData;
+  ng.name = g.name;
+  m.geometry = ng;
+  // the kept shapes, renumbered; their current weights carry over
+  const nd: Record<string, number> = {}, ni: number[] = [];
+  keep.forEach((i, j) => { nd[names[i]] = j; ni.push(inf[i]); });
+  m.morphTargetDictionary = nd;
+  m.morphTargetInfluences = ni;
+}
+
 interface Seated { av: PlayerAvatar; sx: number }
 const seated = new WeakMap<THREE.Object3D, Seated>();
 
@@ -190,6 +243,7 @@ function seat(driverGroup: THREE.Object3D): Seated | null {
     av.root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
+      bakeStaticMorphs(m);
       m.frustumCulled = false;
       if (m.geometry.boundingSphere === null && m.geometry.morphAttributes.position) m.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.1);
     });
