@@ -171,7 +171,7 @@ export function getWoodlandFernPbr(): BotanicalPbrSet {
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', { willReadFrequently: true })!;   // read back below: drawn on the CPU, not waiting ~0.6 s on the GPU
   g.clearRect(0, 0, W, H);
 
   // Draw 3 layered overlapping graceful fern fronds radiating from the base
@@ -283,7 +283,7 @@ export function getMeadowWildflowerPbr(): BotanicalPbrSet {
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', { willReadFrequently: true })!;   // as the fern: read back below
   g.clearRect(0, 0, W, H);
 
   let s = 31337;

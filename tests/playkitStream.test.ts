@@ -439,3 +439,34 @@ test('terrain LOD shares topology, keeps independent bounds, and covers uneven b
   assert.notEqual(mesh(0,0).geometry.index,original);
   material.dispose();
 });
+
+test('boot previews: small copy before the menu, original after, anything missing loads normally', async () => {
+  const { BootPreviews, encodePreviews, decodePreviews } = await import('../playkit/stream/bootPreviews');
+  const pack = encodePreviews(new Map([['a/x.png', new Uint8Array([1, 2, 3])], ['b.jpg', new Uint8Array([9])]]));
+  const buf = pack.buffer.slice(pack.byteOffset, pack.byteOffset + pack.byteLength) as ArrayBuffer;
+  assert.deepEqual([...decodePreviews(buf).get('a/x.png')!], [1, 2, 3]);
+  assert.throws(() => decodePreviews(buf.slice(0, buf.byteLength - 1)));
+  assert.throws(() => decodePreviews(new ArrayBuffer(4)));
+
+  const p = new BootPreviews(Promise.resolve(buf), { load: 1, show: 1 });
+  assert.equal((await p.preview('/a/x.png?v=2'))?.size, 3);
+  assert.equal(await p.preview('/other.png'), null);
+  const order: string[] = [];
+  let tries = 0;
+  const load = async () => { if (++tries === 1) throw new Error('network'); return new Blob(['x']); };
+  const one = p.upgrade('/a/x.png', load, async () => { order.push('one'); });
+  const same = p.upgrade('/a/x.png', load, async () => { order.push('same'); });
+  const two = p.upgrade('/b.jpg', async () => new Blob(['y']), async () => { order.push('two'); });
+  const bad = p.upgrade('/gone.jpg', async () => { throw new Error('404'); }, async () => { order.push('never'); });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(order, []);
+  p.open();
+  await Promise.all([one, same, two, bad]);
+  assert.deepEqual([...order].sort(), ['one', 'same', 'two']);
+  assert.equal(tries, 2);   // one retry, and one download for both textures of the file
+  assert.deepEqual(p.stats, { previews: 1, originals: 3, failed: 1 });
+  assert.equal(await p.preview('/a/x.png'), null);
+
+  assert.equal(await new BootPreviews(Promise.reject(new Error('offline'))).preview('/a/x.png'), null);
+  assert.equal(await new BootPreviews(new Promise(() => {}), undefined, 5).preview('/a/x.png'), null);
+});

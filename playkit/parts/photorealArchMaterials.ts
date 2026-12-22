@@ -13,6 +13,7 @@
 //       * ~30% Quiet Residential / Dark-Sky Towers: cozy sparse warm apartment windows & restrained silhouettes
 //       * Cathedral Stained Glass: deep dark leaded antique glass by day -> warm candlelit ruby/amber/sapphire by night
 
+import { bootPreviews } from '../stream/bootPreviews';
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
 import {
@@ -220,9 +221,7 @@ function loadTex(
     tx.magFilter = THREE.LinearFilter;
     tx.needsUpdate = true;
 
-    void fetch(url)
-      .then((res) => (res.ok ? res.blob() : null))
-      .then(async (blob) => {
+    const show = async (blob: Blob | null): Promise<void> => {
         if (!blob) throw new Error('Missing architecture map');
         // ImageBitmap ignores Texture.flipY. Match the full-resolution TextureLoader orientation.
         const raw = await createImageBitmap(blob, { imageOrientation: 'flipY' });
@@ -232,12 +231,20 @@ function loadTex(
           const rh = Math.max(1, Math.round(raw.height * scale));
           const resized = await createImageBitmap(raw, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high' });
           raw.close();
+          tx.dispose();   // another size needs another GPU texture
           tx.image = resized;
         } else {
+          tx.dispose();
           tx.image = raw;
         }
         tx.needsUpdate = true;
-      })
+    };
+    const load = (): Promise<Blob> => fetch(url).then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.blob(); });
+    const original = (): Promise<void> => load().then(show);
+    const previews = bootPreviews();
+    void (previews
+      ? previews.preview(url).then((small) => small ? show(small).then(() => { void previews.upgrade(url, load, show); }) : original())
+      : original())
       .catch(error => {
         console.warn('Retrying architecture texture via image loader', url, error);
         new THREE.ImageLoader().load(url, image => {

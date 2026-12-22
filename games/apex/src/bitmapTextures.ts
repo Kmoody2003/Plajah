@@ -10,6 +10,8 @@
  * Game code that reads texture.image only uses width/height and drawImage, which ImageBitmap supports.
  */
 import * as THREE from 'three';
+import { bootPreviews } from '../../../playkit/stream/bootPreviews';
+import type { FrameUploads } from '../../../playkit/stream/frameUploads';
 
 type Load = THREE.TextureLoader['load'];
 const decoded = new Map<string, Promise<ImageBitmap>>();
@@ -17,6 +19,40 @@ let installed = false;
 const stats = { bitmaps: 0, fallbacks: 0, shared: 0 };
 
 export function bitmapTextureStats(): typeof stats & { installed: boolean } { return { ...stats, installed }; }
+
+let uploadQueue: FrameUploads | null = null;
+let initTexture: ((t: THREE.Texture) => void) | null = null;
+/** Originals replacing previews go to the GPU through this queue, one a frame. */
+export function setPreviewUploads(queue: FrameUploads, init: (t: THREE.Texture) => void): void { uploadQueue = queue; initTexture = init; }
+
+/** Copies of a texture share its picture but are flagged and freed on their own, so the swap below has to reach each one. */
+function trackClones(texture: THREE.Texture, family: Set<THREE.Texture>): void {
+  family.add(texture);
+  texture.clone = function (this: THREE.Texture) {
+    const copy = THREE.Texture.prototype.clone.call(this) as THREE.Texture;
+    trackClones(copy, family);
+    return copy;
+  } as typeof texture.clone;
+}
+
+/** originals already decoded for another texture of the same file */
+const originals = new WeakMap<Blob, Promise<ImageBitmap>>();
+const blobOf = (full: string, credentials: RequestCredentials, headers: HeadersInit): Promise<Blob> => fetch(full, { credentials, headers })
+  .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${full}`); return r.blob(); });
+const bitmapOf = (full: string, credentials: RequestCredentials, headers: HeadersInit): Promise<ImageBitmap> => {
+  let job = decoded.get(full);
+  if (job) { stats.shared++; return job; }
+  job = blobOf(full, credentials, headers).then(toBitmap);
+  decoded.set(full, job);
+  // a decoded bitmap is held only while loads are in flight: the GPU copy is what lives on
+  job.then(() => setTimeout(() => decoded.delete(full), 0), () => decoded.delete(full));
+  return job;
+};
+// colour conversion as an <img> gets it; alpha kept straight so cut-out foliage keeps its RGB under transparent texels
+const toBitmap = (blob: Blob): Promise<ImageBitmap> => createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'default' });
+
+// A caller with an onLoad may read the pixels, so it gets the original, except the city and library sets, whose onLoad only shares the texture.
+const SHARES_ONLY = /\/ironport\/textures-v[34]\//;
 
 /** Returns false (and changes nothing) where createImageBitmap or fetch is missing. */
 export function installBitmapTextures(): boolean {
@@ -29,17 +65,33 @@ export function installBitmapTextures(): boolean {
     const texture = new THREE.Texture() as THREE.Texture<HTMLImageElement>;   // typed as three types it; holds an ImageBitmap once loaded
     const manager = this.manager;
     const credentials: RequestCredentials = this.crossOrigin === 'use-credentials' ? 'include' : 'same-origin';
-    let job = decoded.get(full);
-    if (job) stats.shared++;
-    else {
-      job = fetch(full, { credentials, headers: this.requestHeader as HeadersInit })
-        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${full}`); return r.blob(); })
-        // colour conversion as an <img> gets it; alpha kept straight so cut-out foliage keeps its RGB under transparent texels
-        .then((blob) => createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'default' }));
-      decoded.set(full, job);
-      // a decoded bitmap is held only while loads are in flight: the GPU copy is what lives on
-      job.then(() => setTimeout(() => decoded.delete(full), 0), () => decoded.delete(full));
-    }
+    const headers = this.requestHeader as HeadersInit;
+    const original_ = (): Promise<ImageBitmap> => bitmapOf(full, credentials, headers);
+    const previews = !onLoad || SHARES_ONLY.test(full) ? bootPreviews() : null;
+    const family = new Set<THREE.Texture>();
+    if (previews) trackClones(texture, family);
+    const job = previews
+      ? previews.preview(full).then((small) => small ? toBitmap(small).then((bitmap) => {
+        void previews.upgrade(full, () => blobOf(full, credentials, headers), async (blob) => {
+          let shared = originals.get(blob);
+          if (!shared) { shared = toBitmap(blob); originals.set(blob, shared); }
+          const big = await shared;
+          for (const t of [...family]) {
+            const swap = (): void => {
+              // a new size needs a new GPU texture; the same Texture object keeps its materials, wrap, repeat and colour space
+              t.dispose();
+              t.source = texture.source;
+              t.image = big as unknown as HTMLImageElement;
+              t.needsUpdate = true;
+              initTexture?.(t);
+            };
+            if (uploadQueue) await uploadQueue.enqueue(swap); else swap();
+          }
+          family.clear();
+        });
+        return bitmap;
+      }, original_) : original_())
+      : original_();
     manager.itemStart(full);
     job.then((bitmap) => {
       stats.bitmaps++;

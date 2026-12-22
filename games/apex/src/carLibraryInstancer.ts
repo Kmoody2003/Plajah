@@ -6,6 +6,7 @@
 // (~1,100–1,400 clean smooth-shaded tris preserving exact fenders, roofline, hood, and wheel
 // arches) and rendered with a shared instanced OEM metallic-paint + smoked-glass + lamps
 // material driven by per-instance color — 1 draw call per vehicle class at 60 FPS!
+import { bootPreviews } from '../../../playkit/stream/bootPreviews';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
@@ -267,6 +268,7 @@ export function loadCarLibraryModels(): Promise<Map<LibraryVehicleRole, Decimate
   if (libraryPromise) return libraryPromise;
   const loader = new GLTFLoader();
   libraryPromise = (async () => {
+    await bootPreviews()?.opened;                                          // 15 MB of traffic and parked cars: after the menu, not before it
     const map = new Map<LibraryVehicleRole, DecimatedLibraryVehicle>();
     await Promise.all(
       LIBRARY_DEFS.map(async (def) => {
