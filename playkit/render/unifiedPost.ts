@@ -29,6 +29,7 @@ import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { gsrUpscale, type GsrUpscale } from './gsrUpscale';
+import { temporalUpscale, type TemporalUpscaleNode } from './temporalUpscale';
 import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { contactShadow, type ContactShadowOptions } from './contactShadow';
@@ -81,6 +82,11 @@ export interface PlaykitPostOptions {
    * a plain copy at scale 1. 'bilinear': the old filtered read. ?post=nogsr turns it off too.
    */
   upscaler?: 'gsr' | 'bilinear';
+  /**
+   * With TRAA on: resolve to the output size from a jitter that spans one internal pixel (temporalUpscale.ts) instead of anti-aliasing at
+   * the internal size and stretching. Default: on when the pipeline starts below scale 1; ?post=tup forces it, ?post=notup turns it off.
+   */
+  temporalUpscale?: boolean;
   /** gsr sharpening, 0..1 (default 0.2: higher lifts film grain and noise along with detail) */
   upscaleSharpness?: number;
   /** Bloom quality: 'full' (5-mip UnrealBloom), 'lean' (quarter-res Gaussian), or false. */
@@ -399,12 +405,15 @@ export function createPlaykitPostPipeline(
     let composed: any = vec4(c.rgb.mul(vig), float(1.0));
 
     // 7. Optional TRAA (shimmer-free foliage/cables) or FXAA + Optional FSR1/RCAS upscale
+    let tup: TemporalUpscaleNode | null = null;
     if (useTraa) {
       try {
-        const t = traa(toInternalRtt(composed) as never, depthTex, scenePass.getTextureNode('velocity'), camera);
+        const wantTup = !dbg.includes('notup') && (dbg.includes('tup') || (opts.temporalUpscale ?? ((opts.internalScale ?? 1) < 0.99)));
+        if (wantTup) { tup = temporalUpscale(toInternalRtt(composed), depthTex, scenePass.getTextureNode('velocity'), camera); tup.scale = opts.internalScale ?? 1; }
+        const t = tup ?? traa(toInternalRtt(composed) as never, depthTex, scenePass.getTextureNode('velocity'), camera);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         composed = (t as any).getTextureNode();
-        activePasses.push('traa');
+        activePasses.push(tup ? 'temporal-upscale' : 'traa');
         if (opts.finish) { composed = opts.finish(composed); activePasses.push('finish'); }
       } catch (err) {
         console.warn('[playkit-post] TRAA skipped:', err);
@@ -426,7 +435,7 @@ export function createPlaykitPostPipeline(
       } catch (err) {
         console.warn('[playkit-post] FSR1 skipped:', err);
       }
-    } else if ((opts.upscaler ?? 'gsr') === 'gsr' && !dbg.includes('nogsr')) {
+    } else if (!tup && (opts.upscaler ?? 'gsr') === 'gsr' && !dbg.includes('nogsr')) {
       // free when the chain already ends in an internal-size texture (FXAA, TRAA without a finish stage); otherwise one internal-size
       // bake, taken only when the game starts below scale 1 (a 1:1 game keeps its direct output)
       const startScale = opts.internalScale ?? 1;
@@ -470,6 +479,7 @@ export function createPlaykitPostPipeline(
         const s = Math.max(0.4, Math.min(1, scale));
         scenePass.setResolutionScale(s);
         gsr?.setScale(s);
+        if (tup) tup.scale = s;
       },
       warm: (sc: THREE.Object3D, cam: THREE.Camera): Promise<void> => {
         // the target format PassNode.setup() gives it on the pass's first render: the pipeline is keyed on it, and the pass may not have rendered yet
