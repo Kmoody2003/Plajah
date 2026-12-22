@@ -308,6 +308,11 @@ function classifyQualcommTier(combined: string, socModel: string, ramGb: number)
  * Pure deterministic silicon & hardware profile classifier shared across every Plajah game.
  * Safe in Node tests, Desktop, Mobile Web, and Android APK.
  */
+function armHost(): boolean {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return /\b(aarch64|arm64)\b/i.test(ua);
+}
+
 export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFirstProfile {
   const hw = input.androidHw ?? null;
   const xbox = input.xbox === undefined ? detectXboxBrowser() : input.xbox;
@@ -351,13 +356,19 @@ export function classifySiliconProfile(input: SiliconProbeInput = {}): MobileFir
     siliconClass = xbox === 'one' ? 'console-xbox-one' : 'console-xbox-series';
   } else if (/swiftshader|llvmpipe|softpipe|microsoft basic/.test(s)) {
     siliconClass = 'software';
-  } else if (/\b(gb10|blackwell|nvidia spark)\b/.test(s)) {
+  } else if (/\b(gb10|nvidia spark)\b/.test(s) || (/\bblackwell\b/.test(s) && armHost())) {
+    // Chrome's WebGPU adapter often gives only vendor + architecture ("nvidia" "blackwell"): an RTX 50-series reads the
+    // same as a Spark, so architecture alone means Spark only on an ARM host
     siliconClass = 'desktop-spark-gb10';
   } else if (isQualcomm && /adreno\s*x[12]|snapdragon\s*x\s*(elite|plus)|x1[ep]-/.test(s)) {
     siliconClass = 'windows-arm-adreno';
   } else if (isQualcomm) {
     siliconClass = classifyQualcommTier(s, hw?.socModel ?? '', totalRamGb);
-  } else if (/\b(rtx|gtx|radeon rx|arc a7[57]0|arc b5[78]0|geforce|quadro|radeon pro)\b/.test(s) && !isMobile) {
+  } else if (!isMobile && (/\b(rtx|gtx|radeon rx|arc a7[57]0|arc b5[78]0|geforce|quadro|radeon pro)\b/.test(s)
+    // WebGPU adapter info without a description: NVIDIA on a desktop is discrete (Tegra and Spark are caught above);
+    // Intel's discrete Arc parts report gen-12hp / xe-hpg / xe-2hpg, its integrated ones gen-12lp / xe-lpg / xe-2lpg
+    || (/\bnvidia\b/.test(s) && !/\btegra\b/.test(s))
+    || /\b(gen-12hp|xe-hpg|xe-2hpg|xe2-hpg)\b/.test(s))) {
     siliconClass = 'desktop-discrete';
   } else if (/apple m[1-9]/.test(s) && !isMobile) {
     siliconClass = 'apple-silicon';

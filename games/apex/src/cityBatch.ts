@@ -227,13 +227,19 @@ export class CityCellBatches {
       return ng;
     };
 
+    // bounds of the bucket being filled, gathered in the per-vertex pass below: the merged geometry then needs no bounds
+    // passes of its own (computeBoundingSphere + computeBoundingBox walked every vertex three times: ~1 s per 10 s of
+    // racing through the city, 2026-12-21). The sphere encloses the box, slightly looser than three's but only culling uses it.
+    const bMin = new THREE.Vector3(), bMax = new THREE.Vector3();
+    const resetBounds = (): void => { bMin.set(Infinity, Infinity, Infinity); bMax.set(-Infinity, -Infinity, -Infinity); };
+    resetBounds();
     const flush = (geos: THREE.BufferGeometry[], material: THREE.Material, castShadow: boolean, maxDist: number): void => {
       if (!geos.length) return;
       try {
         const merged = mergeGeometries(geos, false);
         if (merged) {
-          merged.computeBoundingSphere();
-          merged.computeBoundingBox();
+          merged.boundingBox = new THREE.Box3(bMin.clone(), bMax.clone());
+          merged.boundingSphere = merged.boundingBox.getBoundingSphere(new THREE.Sphere());
           const mesh = new THREE.Mesh(merged, material);
           mesh.name = 'city-cell';
           mesh.castShadow = castShadow;
@@ -249,6 +255,7 @@ export class CityCellBatches {
         console.warn('CityCellBatches: skipped bucket', e);
       }
       for (const g of geos) g.dispose();
+      resetBounds();
     };
 
     const bucketList = [...buckets.values()];
@@ -268,14 +275,26 @@ export class CityCellBatches {
           vSum = 0;
         }
         const clone = ng.clone();
+        clone.boundingBox = null;                                   // or applyMatrix4 recomputes both for every part
+        clone.boundingSphere = null;
         clone.applyMatrix4(it.matrix);
         // Preserve height above this building's base after batching into world space.
         // A per-building seed rides in the same float as whole CITY_SEED_STEP multiples (constant per triangle, so it
         // survives interpolation exactly); the facade shader splits it back out. No extra vertex attribute.
-        const pos = clone.getAttribute('position'), height = new Float32Array(vc);
+        const pos = clone.getAttribute('position') as THREE.BufferAttribute, height = new Float32Array(vc);
         const me = it.matrix.elements;
         const sd = Math.floor((Math.abs(Math.sin(me[12] * 12.9898 + me[14] * 78.233) * 43758.5453) % 1) * CITY_SEED_LEVELS);
-        for (let v = 0; v < vc; v++) height[v] = pos.getY(v) - me[13] + sd * CITY_SEED_STEP;
+        const yOff = sd * CITY_SEED_STEP - me[13];
+        const pa = pos.array as ArrayLike<number>;
+        let x0 = bMin.x, y0 = bMin.y, z0 = bMin.z, x1 = bMax.x, y1 = bMax.y, z1 = bMax.z;
+        for (let v = 0, o = 0; v < vc; v++, o += 3) {
+          const x = pa[o], y = pa[o + 1], z = pa[o + 2];
+          height[v] = y + yOff;
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        bMin.set(x0, y0, z0); bMax.set(x1, y1, z1);
         clone.setAttribute('cityHeight', new THREE.BufferAttribute(height, 1));
         geos.push(clone);
         vSum += vc;

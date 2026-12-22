@@ -88,6 +88,11 @@ test('Cross-vendor mobile & desktop silicon classification (Immortalis, Xclipse,
   assert.equal(classifySiliconProfile({ gpuString: 'Intel(R) Arc(TM) Graphics Xe-LPG', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-igpu');
   assert.equal(classifySiliconProfile({ gpuString: 'NVIDIA GeForce RTX 4070', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-discrete');
   assert.equal(classifySiliconProfile({ gpuString: 'NVIDIA GB10 Blackwell', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-spark-gb10');
+  // WebGPU adapter info with no description: vendor + architecture only
+  assert.equal(classifySiliconProfile({ vendor: 'nvidia', architecture: 'lovelace', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-discrete');
+  assert.equal(classifySiliconProfile({ vendor: 'nvidia', architecture: 'blackwell', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-discrete');
+  assert.equal(classifySiliconProfile({ vendor: 'intel', architecture: 'gen-12hp', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-discrete');
+  assert.equal(classifySiliconProfile({ vendor: 'intel', architecture: 'xe-lpg', isMobile: false, hasWebGpu: true }).siliconClass, 'desktop-igpu');
 });
 
 test('Mobile-first 60 FPS tier parity in pickTier and PlaykitEngine', () => {

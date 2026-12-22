@@ -136,3 +136,35 @@ Of the ~1.8 s spent computing bounding spheres in the countdown, 1.43 s was the 
 - three's renderer depth-sorts by `geometry.boundingSphere` and computes it on first draw, walking every morph target. The body alone took 1.2 s.
 - `seat()` in `avatar/playerAvatar.ts` now gives morphing driver geometry a fixed person-sized sphere and turns off culling. The driver is always in view in the player's car.
 - Countdown bounds time went from 1.86 s to 0.69 s. The rest is ordinary geometry at 10–30 ms each, plus cityBatch's already-sliced flushes.
+
+## Re-baseline (December 21, evening)
+
+Build: HEAD ebceba49f plus the GPU-class fix, production build, Resolve closed, no other session running. 20 s race sample after GO, `tests/pjpkRace.mjs`.
+
+| Run | Time to GO | Long tasks in 20 s | Longest task | Headless fps* |
+|---|---|---|---|---|
+| Arc, stream off | 125.6 s | 8.0 s | 0.75 s | 1.1 |
+| Arc, stream on | 122.8 s | 14.9 s | 1.59 s | 2.3 |
+| NVIDIA, stream off | 123.0 s | 15.4 s | 1.64 s | 2.7 |
+| NVIDIA, stream on | 133.4 s | 8.0 s | 1.66 s | 0.2 |
+
+\* Headless frame pacing only proves the harness ran; it is not a real fps figure.
+
+- The earlier round blocked 12.5–19.7 s in every run, so the long tasks are lower. The spread between runs (8–15 s) is now larger than the difference between GPUs or between stream on and off.
+- The race is still CPU-bound right after GO. The whole frame function is most of the time, up to 5.7 s in a single frame.
+- Uploads are no longer the stall: the peak is 277 ms, with previews swapped in later.
+
+## Race frame 25 s after GO (December 21)
+
+Measured on NVIDIA with `?previews=0`, development build, with a 10 s CPU profile (`raceLoop.mjs` in the scratchpad). The median frame is about 150 ms, and the renderer's own work (traversal, bindings, draw encoding) is only about 20 ms of it. The rest is the world still being built while the car moves:
+
+| Work per 10 s | Before | After |
+|---|---|---|
+| City cells (`cityBatch` append and flush) | 2.42 s | 1.23 s |
+| Shader node builds (`buildAsync`) | 1.7–2.3 s | same |
+| Verges (`buildVerges` → `groundH` / `surfaceTop`) | 0.75–1.5 s | the other session's surfGrid work |
+| Grass and vegetation cells (`genCell`, `grassOk`) | 0.7–0.85 s | World Compiler bake |
+| Shadow pass | 0.7 s | — |
+
+- **City cells.** The bounds of each city cell now come from the vertex pass that already writes `cityHeight`. Each part also drops its copied bounds before `applyMatrix4`, which otherwise recomputed them for every part. `computeBoundingSphere` went from 1.04 s to nothing.
+- **Shader builds.** These are about 60 builds per 10 s. three r184 puts `object.uuid` in the cache key of every instanced or morphing mesh (`RenderObject.getDynamicCacheKey`), because the built node graph holds that object's own instance buffer. So every new InstancedMesh builds its own shader. The biggest sources are parked cars (9 objects, 4 materials), track tyres (9 objects, 3 materials), forest (7 objects) and the shadow pass of merged meshes. Fix: fewer, larger InstancedMeshes per material, or prebuild them before GO.
