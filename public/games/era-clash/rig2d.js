@@ -141,7 +141,7 @@
 
   /* ---------------------------------------------------------------- WebGL */
   var gl = null, glc = null, prog = null, loc = {}, failed = false;
-  var PADX = 0.45 * H, PADT = 0.16 * H, PADB = 0.06 * H, RES = 0.6;
+  var PADX = 0.62 * H, PADT = 0.34 * H, PADB = 0.12 * H, RES = 0.95;
 
   function initGL() {
     if (gl || failed) return !!gl;
@@ -150,13 +150,29 @@
       gl = glc.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true });
     } catch (e) { gl = null; }
     if (!gl) { failed = true; return false; }
-    var vs = 'attribute vec2 p;attribute vec3 bi;attribute vec3 bw;uniform vec4 B[' + (NB * 2) + '];uniform vec4 V;varying vec2 uv;uniform vec2 S;' +
-      'vec2 xf(int i,vec2 q){vec4 m=B[i*2];vec4 t=B[i*2+1];return vec2(m.x*q.x+m.z*q.y+t.x,m.y*q.x+m.w*q.y+t.y);}' +
-      'vec2 pick(float f,vec2 q){int i=int(f+0.5);' + Array.apply(null, Array(NB)).map(function (_, i) { return 'if(i==' + i + ')return xf(' + i + ',q);'; }).join('') + 'return q;}' +
-      'void main(){vec2 q=pick(bi.x,p)*bw.x+pick(bi.y,p)*bw.y+pick(bi.z,p)*bw.z;uv=p/S;vec2 c=(q-V.xy)/V.zw;gl_Position=vec4(c.x*2.0-1.0,1.0-c.y*2.0,0.0,1.0);}';
-    var fs = 'precision mediump float;varying vec2 uv;uniform sampler2D T;uniform sampler2D L;uniform float part;uniform float backing;uniform float flash;' +
+    /* Vertex: skin to the bones, then three things a stiff cut-out never does. SMEAR: on a fast blow, bands of the limb hang back toward
+       where it was a moment ago, like the dry-brush smear frames of hand-drawn animation. CLOTH: skirts, capes, plumes and hair (found
+       from where they sit on the painting) lag behind the body and ripple in the wind. SPIN: the card turns about its own axis. */
+    var vs = 'attribute vec2 p;attribute vec3 bi;attribute vec3 bw;uniform vec4 B[' + (NB * 2) + '];uniform vec4 O[' + (NB * 2) + '];uniform vec4 V;varying vec2 uv;varying float lim;uniform vec2 S;uniform vec4 C;uniform vec4 G;uniform vec2 K;uniform mediump float part;' +
+      'vec2 xf(vec4 m,vec4 t,vec2 q){return vec2(m.x*q.x+m.z*q.y+t.x,m.y*q.x+m.w*q.y+t.y);}' +
+      'vec4 pick(float f,vec2 q){int i=int(f+0.5);' + Array.apply(null, Array(NB)).map(function (_, i) { return 'if(i==' + i + ')return vec4(xf(B[' + i * 2 + '],B[' + (i * 2 + 1) + '],q),xf(O[' + i * 2 + '],O[' + (i * 2 + 1) + '],q));'; }).join('') + 'return vec4(q,q);}' +
+      'void main(){vec4 a=pick(bi.x,p)*bw.x+pick(bi.y,p)*bw.y+pick(bi.z,p)*bw.z;vec2 q=a.xy;' +
+      'float n=0.5+0.5*sin(p.x*0.115+p.y*0.083+sin(p.y*0.05)*2.0);float limb=step(2.5,part);vec2 d=a.zw-a.xy;float dl=length(d);' +
+      'if(dl>1.0)q+=d*min(1.0,190.0/dl)*n*n*K.x*mix(0.25,1.0,limb);' +
+      'float w=0.0;if(part<1.5){w=smoothstep(G.x,G.x+0.24*G.w,p.y);float cape=smoothstep(G.y,G.y-0.2*G.w,p.x)*smoothstep(G.z,G.z+0.3*G.w,p.y);w=max(w,cape*0.9);}' +
+      'else if(part<2.5){w=smoothstep(G.z,G.z-0.26*G.w,p.y)*0.35+smoothstep(G.y+0.02*G.w,G.y-0.16*G.w,p.x)*0.75;}' +
+      'float t=C.z;q+=w*(C.xy+vec2(sin(t*3.1+p.y*0.021)*(3.0+abs(C.w)*9.0)+C.w*10.0,sin(t*2.3+p.x*0.03)*2.0));' +
+      'q.x=(q.x-K.y)*V.w+K.y;' +
+      'uv=p/S;lim=limb;vec2 c=(q-V.xy)/G.w;gl_Position=vec4(c.x*2.0*C2X-1.0,1.0-c.y*2.0*C2Y,0.0,1.0);}';
+    vs = vs.replace('C2X', '(G.w/VS.x)').replace('C2Y', '(G.w/VS.y)').replace('uniform vec2 K;', 'uniform vec2 K;uniform vec2 VS;');
+    /* Fragment: the painting, plus a rim of the arena's own light along the edge that faces it and a little of its colour in the shade,
+       so a warrior painted on a blank sheet stands IN the scene. */
+    var fs = 'precision mediump float;varying vec2 uv;varying float lim;uniform sampler2D T;uniform sampler2D L;uniform float part;uniform float backing;uniform float flash;uniform vec4 R;uniform vec4 A;uniform vec2 RD;' +
       'void main(){float l=floor(texture2D(L,uv).r*255.0+0.5);bool ok=abs(l-part)<0.5||(backing>0.5&&(abs(l-5.0)<0.5||abs(l-6.0)<0.5));if(!ok)discard;' +
-      'vec4 c=texture2D(T,uv);if(c.a<0.004)discard;c.rgb=mix(c.rgb,vec3(c.a),flash);gl_FragColor=c;}';
+      'vec4 c=texture2D(T,uv);if(c.a<0.004)discard;' +
+      'float e=1.0-texture2D(T,uv+RD).a;float e2=1.0-texture2D(T,uv+RD*2.4).a;float lum=dot(c.rgb,vec3(0.3,0.59,0.11));' +
+      'c.rgb=mix(c.rgb,c.rgb*A.rgb*1.25,A.a);c.rgb+=R.rgb*c.a*(e*0.75+e2*0.3)*R.a*(0.35+lum);' +
+      'c.rgb=mix(c.rgb,vec3(c.a),flash);gl_FragColor=c;}';
     function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
     try {
       prog = gl.createProgram();
@@ -165,7 +181,7 @@
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     } catch (e) { console.warn('[EraRig] shader', e); gl = null; failed = true; return false; }
     ['p', 'bi', 'bw'].forEach(function (n) { loc[n] = gl.getAttribLocation(prog, n); });
-    ['B', 'V', 'S', 'T', 'L', 'part', 'backing', 'flash'].forEach(function (n) { loc[n] = gl.getUniformLocation(prog, n); });
+    ['B', 'O', 'V', 'VS', 'S', 'C', 'G', 'K', 'R', 'A', 'RD', 'T', 'L', 'part', 'backing', 'flash'].forEach(function (n) { loc[n] = gl.getUniformLocation(prog, n); });
     return true;
   }
 
@@ -308,6 +324,7 @@
         F: bendSign(r.shF, r.elF, r.haF), R: bendSign(r.shR, r.elR, r.haR),
         LF: bendSign(r.hipF, r.knF, r.anF), LB: bendSign(r.hipB, r.knB, r.anB)
       } };
+    rig.cache = {}; rig.restF = polar(r.shF, r.haF, rig.L.uaF + rig.L.faF); rig.restR = polar(r.shR, r.haR, rig.L.uaR + rig.L.faR);
     return (built[id] = rig);
   }
   function bendSign(a, b, c) { var u = sub(b, a), v = sub(c, b); return (u[0] * v[1] - u[1] * v[0]) >= 0 ? 1 : -1; }
@@ -410,7 +427,83 @@
     return p;
   }
 
+  /* ---------------------------------------------------------------- choreography (motion2d.js)
+     A spec is turned into a pose for this painting. Free feet are aimed in body space (they turn with a cartwheel), planted feet stay on
+     the floor. Blending two specs swings limbs along arcs, because arms and legs turn about joints. */
+  function polar(o, p, L) { return [ang(o, p), len(sub(p, o)) / L]; }
+  function specN(rig, s) {
+    var r = rig.r, L = rig.L, n = { x: s.x || 0, y: s.y || 0, b: s.b || 0, t: s.t || 0, h: s.h || 0, turn: s.turn || 0 };
+    n.F = s.F || rig.restF; n.R = s.R || rig.restR;
+    n.root = mMul([1, 0, 0, 1, n.x * H, n.y * H], mRot(r.pelvis[0], r.pelvis[1], n.b));
+    function foot(sp, w, an, hip, Lg) { var p = [an[0] + (w ? w[0] * H : 0), an[1] + (w ? w[1] * H : 0)]; return sp ? { free: 1, p: sp } : { free: 0, w: p, p: polar(hip, mInvApply(n.root, p), Lg) }; }
+    n.f = foot(s.f, s.fw, r.anF, r.hipF, L.thF + L.shF); n.g = foot(s.g, s.gw, r.anB, r.hipB, L.thB + L.shB);
+    return n;
+  }
+  function specPose(rig, a, b, u) {
+    var r = rig.r, L = rig.L, o = base();
+    if (!b) { b = a; u = 0; }
+    o.hip = [lerp(a.x, b.x, u), lerp(a.y, b.y, u)]; o.body = lerp(a.b, b.b, u); o.torso = lerp(a.t, b.t, u); o.head = lerp(a.h, b.h, u); o.turn = lerp(a.turn, b.turn, u);
+    function sw(p, q) { var d = q - p; return p + (Math.abs(d) > 4 ? wrap(d) : d) * u; } /* hands take the short way round only when the long way would be a windmill */
+    o.hF = reach(r.shF, sw(a.F[0], b.F[0]), lerp(a.F[1], b.F[1], u), L.uaF + L.faF); o.hR = reach(r.shR, sw(a.R[0], b.R[0]), lerp(a.R[1], b.R[1], u), L.uaR + L.faR);
+    var root = mMul([1, 0, 0, 1, o.hip[0] * H, o.hip[1] * H], mRot(r.pelvis[0], r.pelvis[1], o.body));
+    function foot(x, y, hip, Lg) { return !x.free && !y.free ? lp(x.w, y.w, u) : mApply(root, reach(hip, lerp(x.p[0], y.p[0], u), lerp(x.p[1], y.p[1], u), Lg)); }
+    o.fF = foot(a.f, b.f, r.hipF, L.thF + L.shF); o.fB = foot(a.g, b.g, r.hipB, L.thB + L.shB);
+    return o;
+  }
+  function compile(rig, keys, id) {
+    var c = rig.cache[id]; if (c) return c;
+    c = [[0, specN(rig, {})]];
+    keys.forEach(function (k) { c.push([k[0], specN(rig, k[1])]); });
+    var last = c[c.length - 1][1], z = specN(rig, {}), tau = 2 * Math.PI;
+    z.b = Math.round(last.b / tau) * tau; z.turn = Math.round(last.turn);
+    c.end = z; return rig.cache[id] = c;
+  }
+  /* T: 0..1 wind-up, 1..2 blow, 2..3 recovery. The blow accelerates in and overshoots a hair; everything else eases. */
+  function playKeys(rig, keys, id, T, end) {
+    var c = compile(rig, keys, id), n = c.length, i = 1;
+    while (i < n && T > c[i][0]) i++;
+    if (i >= n) { var a = c[n - 1]; return specPose(rig, a[1], c.end, smooth(a[0], end, T)); }
+    var A = c[i - 1], Bk = c[i], u = clamp01((T - A[0]) / (Bk[0] - A[0]));
+    u = Bk[0] > 1 && Bk[0] <= 1.42 ? easeOutBack(u) * 0.6 + u * u * 0.4 : u * u * (3 - 2 * u);
+    return specPose(rig, A[1], Bk[1], u);
+  }
+  function moveClock(mv, t) { return t < mv.startup ? t / mv.startup : t < mv.startup + mv.active ? 1 + (t - mv.startup) / mv.active : 2 + Math.min(1, (t - mv.startup - mv.active) / mv.recovery); }
+  var ALIAS = { haymaker: 'spPunch2', axeKick: 'spKick2', roundhouse: 'spKick1', flurry: 'spPunch1' };
+  function motionOf(move, mv) {
+    var EM = window.EraMotion; if (!EM) return null;
+    if (EM.MOVES[move]) return move;
+    var s = mv && mv._sig; return s && s.id && EM.MOVES[s.id] ? s.id : null;
+  }
+
   function poseFor(rig, f, mv, time) {
+    var EM = window.EraMotion, sty = EM && EM.STANCE[f.char && f.char.id];
+    if (EM && f.state === 'grapple' && f.gr) {
+      var th = EM.THROWS[f.char.id] && EM.THROWS[f.char.id][f.gr.k];
+      if (th) return playKeys(rig, th.m, 'th_' + f.gr.k, f.gr.t / th.d, 1.12);
+    }
+    if (EM && f.state === 'held') {
+      var fl = f.stateT * 17;
+      return specPose(rig, specN(rig, { b: f.grot || 0, t: 0.12 * Math.sin(fl * 0.6), h: 0.25 * Math.sin(fl * 0.5), F: [-0.5 + 0.7 * Math.sin(fl), 0.85], R: [2.6 + 0.6 * Math.sin(fl * 0.9 + 1), 0.8], f: [0.95 + 0.35 * Math.sin(fl * 0.8), 0.85], g: [1.75 + 0.4 * Math.sin(fl * 0.7 + 2), 0.8] }));
+    }
+    if (EM && f.state === 'attack' && mv) {
+      var mid = motionOf(f.move, mv);
+      if (mid) return playKeys(rig, EM.MOVES[mid], mid, moveClock(mv, f.stateT || 0), 3);
+    }
+    if (sty && f.onGround !== false) {
+      var spec = null, st0 = f.state, T0 = time + ((f.slot || 1) - 1) * 1.7;
+      if (st0 === 'idle' || st0 === 'intro' || !st0) spec = sty.idle(T0);
+      else if (st0 === 'win') spec = sty.win(T0);
+      else if (st0 === 'block') { spec = Object.assign({}, sty.guard); var jl = Math.max(0, 1 - (f.stateT || 0) / 0.14); spec.x = (spec.x || 0) - 0.02 * jl; spec.t = (spec.t || 0) - 0.09 * jl; }
+      else if (st0 === 'walk') {
+        var W = sty.walk, w0 = f.walkPh || 0, s0 = Math.sin(w0), c0 = Math.cos(w0), back = (f.vx || 0) * (f.facing || 1) < -20, run = f.running ? 1 : 0, idl = sty.idle(T0);
+        spec = { x: (W.sway || 0) * s0, y: W.y - 0.008 * Math.abs(c0) - 0.006 * run, t: W.t * (back ? -0.4 : 1) + 0.12 * run + (W.roll || 0) * s0, h: W.h || 0, F: [idl.F ? idl.F[0] + 0.1 * s0 + run * 0.7 * s0 : rig.restF[0], idl.F ? idl.F[1] : rig.restF[1]], R: [idl.R ? idl.R[0] - 0.1 * s0 - run * 0.8 * s0 : rig.restR[0], idl.R ? idl.R[1] : rig.restR[1]],
+          fw: [s0 * W.step * (1 + run * 0.7), -Math.max(0, c0) * W.lift * (1 + run)], gw: [-s0 * W.step * (1 + run * 0.7), -Math.max(0, -c0) * W.lift * (1 + run)] };
+      }
+      if (spec) return specPose(rig, specN(rig, spec));
+    }
+    return poseClassic(rig, f, mv, time);
+  }
+  function poseClassic(rig, f, mv, time) {
     var r = rig.r, L = rig.L, armF = L.uaF + L.faF, armR = L.uaR + L.faR, legF = L.thF + L.shF;
     var pose = base();
     var restF = r.haF, restR = r.haR;
@@ -466,7 +559,7 @@
       pose.hF = reach(r.shF, -1.45 + 0.05 * b, 0.97, armF); pose.hR = [restR[0], restR[1] + 0.04 * H];
       pose.fF = plantF; pose.fB = plantB;
     } else if (st === 'attack' && mv) {
-      attackPose(rig, f, (mv && mv.pose) || f.move, mv, t, pose, plantF, plantB, armF, armR, legF);
+      attackPose(rig, f, (mv && mv.pose) || (mv && mv._sig && (ALIAS[mv._sig.base] || mv._sig.base)) || f.move, mv, t, pose, plantF, plantB, armF, armR, legF);
     } else {
       pose.fF = plantF; pose.fB = plantB;
     }
@@ -682,11 +775,14 @@
      cutting into the next, struck mid-swing, landing) used to jump. The pose actually shown is remembered,
      and when the state or move changes the body blends from it to the new pose over a few frames: fast into
      strikes and reactions so they stay sharp, slower back to the stance. */
-  var FADE = { attack: 0.035, hit: 0.03, block: 0.06, dash: 0.05, jump: 0.08, walk: 0.11, idle: 0.13, win: 0.2, down: 0.06, ko: 0.06 };
+  var FADE = { grapple: 0.06, held: 0.05, attack: 0.045, hit: 0.03, block: 0.06, dash: 0.05, jump: 0.08, walk: 0.11, idle: 0.13, win: 0.2, down: 0.06, ko: 0.06 };
   function lp2(a, b, t) { return a && b ? lp(a, b, t) : b; }
+  var LIVE = {};      /* display memory per seat: last pose, cloth and smear. Never on the fighter, so online snapshots don't carry it. */
+  function live(f) { if (!f.slot) return f._live || (Object.defineProperty(f, '_live', { value: {}, enumerable: false, writable: true }), f._live); var k = f.slot + f.char.id; return LIVE[k] || (LIVE[k] = {}); }
   function settle(rig, f, pose, time) {
+    var V = live(f);
     var key = f.state + '|' + (f.state === 'attack' ? f.move + (f.chainN || 0) : f.state === 'hit' ? (f.react || '') + (f.hitVar || 0) : '') + (f.onGround ? '' : '^');
-    var c = f._rig || (f._rig = { key: key, from: null, t0: 0, dur: 0, last: null });
+    var c = V.fade || (V.fade = { key: key, from: null, t0: 0, dur: 0, last: null });
     if (c.key !== key) {
       c.key = key; c.from = c.last; c.t0 = time;
       c.dur = f.state === 'getup' ? 0 : (FADE[f.state] != null ? FADE[f.state] : 0.08);
@@ -694,7 +790,7 @@
     var out = pose;
     if (c.from && c.dur > 0 && time - c.t0 < c.dur && time >= c.t0) {
       var u = easeOut((time - c.t0) / c.dur), a = c.from, b = pose;
-      out = { hip: lp(a.hip, b.hip, u), body: lerp(a.body || 0, b.body || 0, u), torso: lerp(a.torso || 0, b.torso || 0, u), head: lerp(a.head || 0, b.head || 0, u),
+      out = { turn: b.turn || 0, hip: lp(a.hip, b.hip, u), body: b.body + wrap((a.body || 0) - (b.body || 0)) * (1 - u) || 0, torso: lerp(a.torso || 0, b.torso || 0, u), head: lerp(a.head || 0, b.head || 0, u),
         hF: lp2(a.hF || rig.r.haF, b.hF || rig.r.haF, u), hR: lp2(a.hR || rig.r.haR, b.hR || rig.r.haR, u), fF: lp2(a.fF, b.fF, u), fB: lp2(a.fB, b.fB, u) };
     } else c.from = null;
     c.last = out;
@@ -704,7 +800,7 @@
   /* ---------------------------------------------------------------- draw */
   /* Renders into the bottom-left vw×vh of the shared canvas at `res` (device px per painting px), so a
      warrior far from the camera costs what it shows; the canvas only ever grows. Returns [vw, vh]. */
-  function render(rig, M, flash, res) {
+  function render(rig, M, flash, res, fx) {
     var W = rig.W, vw = Math.ceil((W + 2 * PADX) * res), vh = Math.ceil((H + PADT + PADB) * res);
     if (glc.width < vw || glc.height < vh) { glc.width = Math.max(glc.width, vw); glc.height = Math.max(glc.height, vh); }
     gl.viewport(0, 0, vw, vh);
@@ -715,7 +811,16 @@
     var B = new Float32Array(NB * 8);
     for (var i = 0; i < NB; i++) { var m = M[i] || M[0]; B.set([m[0], m[1], m[2], m[3], m[4], m[5], 0, 0], i * 8); }
     gl.uniform4fv(loc.B, B);
-    gl.uniform4f(loc.V, -PADX, -PADT, W + 2 * PADX, H + PADT + PADB);
+    fx = fx || {};
+    var Bo = B; if (fx.prev) { Bo = new Float32Array(NB * 8); for (var o = 0; o < NB; o++) { var mo = fx.prev[o] || fx.prev[0]; Bo.set([mo[0], mo[1], mo[2], mo[3], mo[4], mo[5], 0, 0], o * 8); } }
+    gl.uniform4fv(loc.O, Bo);
+    var env = window.EraRig.env, piv = mApply(M[0], rig.r.pelvis)[0], fc = fx.facing || 1;
+    gl.uniform4f(loc.V, -PADX, -PADT, 0, fx.spin == null ? 1 : fx.spin); gl.uniform2f(loc.VS, W + 2 * PADX, H + PADT + PADB);
+    gl.uniform4f(loc.C, fx.lagX || 0, fx.lagY || 0, fx.time || 0, (env.wind || 0) * fc);
+    gl.uniform4f(loc.G, rig.r.pelvis[1], rig.r.shR[0], rig.r.neck[1], H);
+    gl.uniform2f(loc.K, fx.smear || 0, piv);
+    gl.uniform4f(loc.R, env.rim[0], env.rim[1], env.rim[2], env.rimK); gl.uniform4f(loc.A, env.amb[0], env.amb[1], env.amb[2], env.ambK);
+    gl.uniform2f(loc.RD, env.dir[0] * fc * 7 / W, env.dir[1] * 7 / H);
     gl.uniform2f(loc.S, W, H);
     gl.uniform1f(loc.flash, flash || 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rig.tex); gl.uniform1i(loc.T, 0);
@@ -739,11 +844,31 @@
     var rig = build(f.char.id, img);
     if (!rig) return null;
     var pose = (opts && opts.pose) || poseFor(rig, f, mv, time);
-    if (!(opts && (opts.pose || opts.alpha != null || opts.noBlend))) pose = settle(rig, f, pose, time);
+    var blendOn = !(opts && (opts.pose || opts.alpha != null || opts.noBlend));
+    if (blendOn) pose = settle(rig, f, pose, time);
     var M = solve(rig, pose);
+    var fx = { time: time, facing: f.facing || 1, spin: 1 };
+    if (pose.turn) { var cs = Math.cos(pose.turn * Math.PI * 2); fx.spin = Math.abs(cs) < 0.16 ? (cs < 0 ? -0.16 : 0.16) : cs; }
+    if (!(opts && opts.alpha != null)) {
+      /* cloth: a damped spring chases the hips and the body's travel; smear: the pose from ~2 frames ago */
+      var V = live(f), dtL = Math.min(0.05, Math.max(0, time - (V.t || time))), hipX = pose.hip[0] * H + (f.x || 0) * (H / dstH) * (f.facing || 1), hipY = pose.hip[1] * H + (f.y || 0) * (H / dstH) + (pose.torso || 0) * 40;
+      if (V.t == null || time < V.t || time - V.t > 0.3) { V.lx = V.ly = V.vx = V.vy = 0; V.hist = []; V.hx = hipX; V.hy = hipY; }
+      if (dtL > 0) {
+        var ix = Math.max(-60, Math.min(60, V.hx - hipX)), iy = Math.max(-40, Math.min(40, V.hy - hipY));
+        V.lx += ix * 0.55; V.ly += iy * 0.45;
+        for (var st2 = 0; st2 < 2; st2++) { var hd = dtL / 2; V.vx += (-V.lx * 190 - V.vx * 13) * hd; V.vy += (-V.ly * 190 - V.vy * 13) * hd; V.lx += V.vx * hd; V.ly += V.vy * hd; }
+        V.lx = Math.max(-46, Math.min(46, V.lx)); V.ly = Math.max(-34, Math.min(30, V.ly));
+        V.hx = hipX; V.hy = hipY; V.hist.push({ t: time, M: M }); if (V.hist.length > 6) V.hist.shift();
+      }
+      V.t = time; fx.lagX = V.lx; fx.lagY = V.ly;
+      if (f.state === 'attack' && mv && (f.stateT || 0) >= mv.startup * 0.8 && f.stateT <= mv.startup + mv.active * 0.8 && V.hist.length > 1) {
+        for (var hi = V.hist.length - 1; hi >= 0; hi--) if (time - V.hist[hi].t >= 0.026) { fx.prev = V.hist[hi].M; break; }
+        fx.smear = fx.prev ? 0.85 : 0;
+      }
+    }
     var tf = ctx.getTransform ? ctx.getTransform() : null, devScale = tf ? Math.hypot(tf.a, tf.b) : 1;
     var res = Math.max(0.12, Math.min(RES, dstH * devScale / H * 1.25));
-    var v = render(rig, M, opts && opts.flash, res);
+    var v = render(rig, M, opts && opts.flash, res, fx);
     var k = dstH / H, W = rig.W, sy = glc.height - v[1];
     var dx = -dstW * 0.5 - PADX * k, dy = -dstH - PADT * k, dw = (W + 2 * PADX) * k, dh = (H + PADT + PADB) * k;
     if (opts && opts.ghost) { ctx.globalAlpha = opts.ghost; ctx.drawImage(glc, 0, sy, v[0], v[1], dx - (opts.ghostDx || 18), dy, dw, dh); ctx.globalAlpha = 1; }
@@ -755,10 +880,17 @@
     var e0 = mApply(M[P.faF], rig.r.elF);
     var turn = wrap(ang(e0, hand) - ang(rig.r.elF, rig.r.haF));
     var foot = mApply(M[P.shF], rig.r.toeF || rig.r.anF);
+    /* everything a trail can follow, turned with a spin */
+    var pv = mApply(M[0], rig.r.pelvis)[0];
+    function loc2(p) { return [-dstW * 0.5 + ((p[0] - pv) * fx.spin + pv) * k, -dstH + p[1] * k]; }
+    var limbs = { F: [loc2(e0), loc2(hand)], R: [loc2(mApply(M[P.faR], rig.r.elR)), loc2(mApply(M[P.faR], rig.r.haR))],
+      f: [loc2(mApply(M[P.shF], rig.r.knF)), loc2(foot)], g: [loc2(mApply(M[P.shB], rig.r.knB)), loc2(mApply(M[P.shB], rig.r.toeB || rig.r.anB))],
+      H: [loc2(mApply(M[P.torso], rig.r.shF)), loc2(mApply(M[P.head], rig.r.top))] };
     return { hand: [-dstW * 0.5 + hand[0] * k, -dstH + hand[1] * k], foot: [-dstW * 0.5 + foot[0] * k, -dstH + foot[1] * k],
-      weaponTurn: turn, pose: pose, M: M, rig: rig };
+      weaponTurn: turn, pose: pose, M: M, rig: rig, limbs: limbs, spin: fx.spin };
   }
 
-  window.EraRig = { draw: draw, RIGS: RIGS, P: P, build: build, poseFor: poseFor, solve: solve, H: H,
+  /* the arena's light, set by arena25.js: rim colour + strength, where it comes from, ambient colour, wind */
+  window.EraRig = { env: { rim: [1, 0.8, 0.55], rimK: 0.5, dir: [0.7, -0.7], amb: [1, 0.92, 0.85], ambK: 0.2, wind: 0 }, motionOf: motionOf, draw: draw, RIGS: RIGS, P: P, build: build, poseFor: poseFor, solve: solve, H: H,
     capsules: capsules, joints: joints, get canvas() { return glc; }, get ok() { return initGL(); } };
 })();

@@ -107,7 +107,7 @@
   };
 
   /* ---------------- inputs ---------------- */
-  var BTN = [["punch", "P"], ["kick", "K"], ["spPunch1", "S1"], ["spPunch2", "S2"], ["spKick1", "S3"], ["spKick2", "S4"], ["uppercut", "UP"], ["sweep", "SW"], ["weapon", "W"], ["super", "SU"], ["dash", "D"]];
+  var BTN = [["punch", "P"], ["kick", "K"], ["spPunch1", "S1"], ["spPunch2", "S2"], ["spKick1", "S3"], ["spKick2", "S4"], ["uppercut", "UP"], ["sweep", "SW"], ["special", "SP"], ["throw", "TH"], ["weapon", "W"], ["super", "SU"], ["dash", "D"]];
   function inputLabel(inp){
     var f = game.p1 ? game.p1.facing : 1;
     var fwd = f > 0 ? inp.right : inp.left, back = f > 0 ? inp.left : inp.right;
@@ -224,13 +224,13 @@
   if (modeBtn) modeBtn.addEventListener("click", function(){ audio(); game.mode = "training"; sfx("click"); openSelect(); });
 
   /* ---------------- per-fighter move list ---------------- */
-  var SLOT_KEYS = { spPunch1: ["Num 4 / R", "LB"], spPunch2: ["Num 5 / T", "LT"], spKick1: ["Num 6 / C", "RB"], spKick2: ["Num 8 / V", "RT"] };
-  var SLOT_ORDER = ["spPunch1", "spPunch2", "spKick1", "spKick2"];
+  var SLOT_KEYS = { spPunch1: ["Special (Num + / B)", "RB"], spPunch2: ["away + Special", "\u2190 RB"], spKick1: ["toward + Special", "\u2192 RB"], spKick2: ["down + Special", "\u2193 RB"], air: ["Special in the air", "RB air"] };
+  var SLOT_ORDER = ["spPunch1", "spKick1", "spPunch2", "spKick2", "air"];
   var COMMANDS = [
     ["punch", "Punch", "X"], ["kick", "Kick", "A"], ["hook", "toward + Punch", "\u2192 X"], ["highKick", "toward + Kick", "\u2192 A"],
     ["backfist", "away + Punch", "\u2190 X"], ["pushKick", "away + Kick", "\u2190 A"], ["bodyBlow", "guard + Punch", "B + X"], ["lowKick", "guard + Kick", "B + A"],
     ["uppercut", "guard + toward + Punch, or jump + Punch", "B \u2192 X / L3"], ["sweep", "guard + toward + Kick", "B \u2192 A / R3"],
-    ["throw", "Sweep up close", "R3 close"], ["airPunch", "Punch in the air", "X air"], ["flyKick", "Kick in the air", "A air"],
+    ["airPunch", "Punch in the air", "X air"], ["flyKick", "Kick in the air", "A air"],
     ["risingKick", "jump + Kick together", "Y + A"], ["weapon", "Weapon (Level 2; always in Training)", "LB + RB"]
   ];
   function tags(sp, M, key){
@@ -241,6 +241,7 @@
       if (sp.guardBreak) t.push("Guard break");
       if (sp.knockdown) t.push("Knockdown");
       if (sp.evade) t.push("Evasive");
+      if (sp.air) t.push("In the air");
       if ((sp.lunge || 0) >= 380) t.push("Long lunge");
       if (sp.up && sp.up <= -300) t.push("Launcher");
     } else if (M){
@@ -268,6 +269,15 @@
       else h += row(MOVES[slot].name, k[0] + " \u00b7 " + k[1], slot, null);
     });
     h += "</table>";
+    var TH = window.EraMotion && EraMotion.THROWS[cid];
+    if (TH){
+      h += '<div class="fm-sec">THROWS</div>' + head;
+      [["F", "Throw (Num . / Z) \u00b7 LB"], ["B", "away + Throw \u00b7 \u2190 LB"]].forEach(function(t){
+        var key = "th" + t[0] + "_" + cid, g = moveFrames("grab");
+        h += "<tr><td><b>" + esc(MOVES[key].name) + '</b><br><span class="fm-tag">Beats a guard</span></td><td>' + t[1] + '</td><td class="n">' + MOVES[key].dmg + '</td><td class="n">' + g.s + " / " + g.a + " / " + g.r + "</td></tr>";
+      });
+      h += "</table>";
+    }
     h += '<div class="fm-sec">METER</div>' + head;
     if (SG && SG.exId) h += row(MOVES[SG.exId].name, "Punch + Kick at half meter", SG.exId, MOVES[SG.exId]._sig);
     h += "<tr><td><b>" + esc(F.superName || "Super") + '</b><br><span class="fm-tag">Cinematic</span></td><td>Punch + Kick at full meter (Level 4)</td><td class="n">' + MOVES["super"].dmg + '</td><td class="n">' + fr(MOVES["super"].startup) + " / " + fr(MOVES["super"].active) + " / " + fr(MOVES["super"].recovery) + "</td></tr>";

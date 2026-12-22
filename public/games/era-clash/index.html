@@ -168,7 +168,19 @@
       @media (max-height: 500px) and (orientation: landscape) {
         .wrap { padding: 4px 6px 16px; }
         .toolbar { padding-bottom: 6px; }
-        body.in-fight .stage-wrap { height: calc(100dvh - 8px); aspect-ratio: auto; }
+        /* held sideways the fight owns the whole screen, and the bars sit between the shoulder buttons */
+        body.in-fight { overflow: hidden; }
+        body.in-fight .toolbar, body.in-fight .info-grid, body.in-fight footer { display: none; }
+        body.in-fight .wrap { padding: 0; max-width: none; }
+        body.in-fight .stage-wrap { height: 100dvh; aspect-ratio: auto; border: 0; border-radius: 0; margin: 0; }
+        body.in-fight canvas#game { object-fit: cover; object-position: center bottom; }
+        html.plajah-input-touch body.in-fight .pjx-util { top: 74px !important; bottom: auto !important; transform: translateX(-50%) scale(.8) !important; opacity: .8; }
+        html.plajah-input-touch body.in-fight .flvl { display: none; }
+        html.plajah-input-touch body.in-fight .hud-top { left: 158px; right: 158px; top: 6px; }
+        html.plajah-input-touch body.in-fight .fighter-tag img { width: 28px; height: 28px; }
+        html.plajah-input-touch body.in-fight .hp-track { height: 13px; margin-top: 4px; }
+        html.plajah-input-touch body.in-fight .meter-track { height: 6px; }
+        html.plajah-input-touch body.in-fight #modeTag { display: none; }
         .game-title { font-size: 30px; }
         .game-sub { margin-bottom: 8px; }
         .mode-row { flex-direction: row; }
@@ -741,6 +753,10 @@
           <div class="moves-panel" id="movesPanel">
             <h3>MOVE LIST — EVERY WARRIOR, FROM LEVEL 1</h3>
             <table>
+              <tr><td>Special</td><td>P1: Num + / B</td><td>P2: K</td><td>One button, five arts: press it alone, with toward, away or down, or in the air. Touch: SPECIAL · Pad: RB</td></tr>
+              <tr><td>Throw</td><td>P1: Num . / Z</td><td>P2: L</td><td>Goes through a guard. Hold away to throw them behind you. Press Throw as you are grabbed to break free. Touch: THROW · Pad: LB</td></tr>
+              <tr><td>Flow combo</td><td colspan="2">Hold punch or kick once a blow lands</td><td>The string runs on by itself and ends on a signature art</td></tr>
+              <tr><td>Pursuit</td><td colspan="2">Jump as a launcher lands</td><td>Follow them up and carry on in the air</td></tr>
               <tr><td>Hook</td><td>P1: toward + Num 1</td><td>P2: toward + ,</td><td>Roundhouse punch — spins the foe round. Toward + PUNCH</td></tr>
               <tr><td>High Kick</td><td>P1: toward + Num 2</td><td>P2: toward + .</td><td>Head-height snap kick. Toward + KICK</td></tr>
               <tr><td>Spinning Backfist</td><td>P1: away + Num 1</td><td>P2: away + ,</td><td>Whips round and cracks the foe sideways. Away + PUNCH</td></tr>
@@ -760,14 +776,14 @@
               <tr><td>Stage Crash</td><td colspan="2">Throw or launch a foe hard into the arena's edge</td><td>They smash through and the fight moves to another part of the arena</td></tr>
               <tr><td>Weather</td><td colspan="2">Wind and storms roll in</td><td>Wind pushes anyone in the air. Rain or snow makes the floor slick: blows slide further and low strikes sweep the legs.</td></tr>
               <tr><td>Short hop / Run</td><td colspan="2">Let go of jump early · keep holding after a dash</td><td>A lower jump · a running charge</td></tr>
-              <tr><td>Signature Art I</td><td>P1: Num 4 / R</td><td>P2: ; / U</td><td>Fast signature style strike or dash art (varies by warrior). Touch: FLUR · Pad: LB</td></tr>
-              <tr><td>Signature Art II</td><td>P1: Num 5 / T</td><td>P2: ' / I</td><td>Heavy signature power art or ranged projection (varies by warrior). Touch: HAYM · Pad: LT</td></tr>
-              <tr><td>Signature Kick I</td><td>P1: Num 6 / C</td><td>P2: [ / N</td><td>Agile style kick, pounce, or whirlwind (varies by warrior). Touch: RNDH · Pad: RB</td></tr>
-              <tr><td>Signature Kick II</td><td>P1: Num 8 / V</td><td>P2: ] / M</td><td>Crushing overhead drop, stomp, or launcher (varies by warrior). Touch: AXEK · Pad: RT</td></tr>
+              <tr><td>Signature Art I</td><td>P1: Num 4 / R</td><td>P2: ; / U</td><td>Fast signature style strike or dash art (varies by warrior). Pad: RB</td></tr>
+              <tr><td>Signature Art II</td><td>P1: Num 5 / T</td><td>P2: ' / I</td><td>Heavy signature power art or ranged projection (varies by warrior). Pad: away + RB</td></tr>
+              <tr><td>Signature Kick I</td><td>P1: Num 6 / C</td><td>P2: [ / N</td><td>Agile style kick, pounce, or whirlwind (varies by warrior). Pad: toward + RB</td></tr>
+              <tr><td>Signature Kick II</td><td>P1: Num 8 / V</td><td>P2: ] / M</td><td>Crushing overhead drop, stomp, or launcher (varies by warrior). Pad: down + RB</td></tr>
               <tr><td>EX Overdrive (50% Meter)</td><td colspan="2">Punch + Kick together (or Super key) at 50%+ meter</td><td>Instant Level-1+ Signature EX Burst with super-armor &amp; shockwave! At Level 4 &amp; 100% triggers Cinematic Super.</td></tr>
-              <tr><td>Rising Uppercut</td><td>P1: Num 7 / Q</td><td>P2: P</td><td>Leaping anti-air uppercut — launches and floors. Touch: UPC · Pad: L3</td></tr>
-              <tr><td>Low Sweep / Throw</td><td>P1: Num 9 / X</td><td>P2: O</td><td>Tripping sweep — point-blank it becomes an unblockable throw. Touch: SWP · Pad: R3</td></tr>
-              <tr><td>Dash / Dash-Attack</td><td>P1: E / Num Enter or double-tap A/D</td><td>P2: double-tap ←/→</td><td>Quick burst of movement; press Attack mid-dash for a rushing strike. Touch: DASH · Pad: View</td></tr>
+              <tr><td>Rising Uppercut</td><td>P1: Num 7 / Q</td><td>P2: P</td><td>Leaping anti-air uppercut — launches and floors. Pad: L3</td></tr>
+              <tr><td>Low Sweep / Throw</td><td>P1: Num 9 / X</td><td>P2: O</td><td>Tripping sweep — point-blank it becomes an unblockable throw. Pad: R3</td></tr>
+              <tr><td>Dash / Dash-Attack</td><td>P1: E / Num Enter or double-tap A/D</td><td>P2: double-tap ←/→</td><td>Quick burst of movement; press Attack mid-dash for a rushing strike. Touch: DASH · Pad: LT</td></tr>
             </table>
             <p class="mp-note">Player 1 attacks live on the number pad (Num 1 punch · Num 2 kick · Num 3 weapon · Num 0 super). No number pad? The right half of the keyboard does the same job outside Local Versus — , punch · . kick · / weapon · Right Shift super — and the old F/G/H/J keys still work too. Weapons join at Level 2 and Supers at Level 4 with a full meter. Taps are buffered — press the next move a beat early and it fires the instant you're free.</p>
           </div>
@@ -922,6 +938,7 @@
                   <tr><td>Num 0</td><td>Super (Level 4, full meter)</td></tr>
                   <tr><td>Num 4 / Num 5</td><td>Flurry Jab / Haymaker</td></tr>
                   <tr><td>Num 6 / Num 8</td><td>Roundhouse / Axe Kick</td></tr>
+                  <tr><td>Num + / Num .</td><td>Special (add a direction) / Throw</td></tr>
                   <tr><td>Num 7</td><td>Rising Uppercut</td></tr>
                   <tr><td>Num 9</td><td>Low Sweep / Throw (close)</td></tr>
                   <tr><td>Num Enter</td><td>Dash (or double-tap A/D)</td></tr>
@@ -954,7 +971,7 @@
                   <tr><td>B</td><td>Block (hold)</td></tr>
                   <tr><td>LB + RB</td><td>Weapon (Level 2)</td></tr>
                   <tr><td>LT + RT</td><td>Super (Level 4, full meter)</td></tr>
-                  <tr><td>LB / LT</td><td>Flurry Jab / Haymaker</td></tr>
+                  <tr><td>RB / LB</td><td>Special (add a direction) / Throw</td></tr>
                   <tr><td>RB / RT</td><td>Roundhouse / Axe Kick</td></tr>
                   <tr><td>L3 / R3</td><td>Rising Uppercut / Low Sweep</td></tr>
                   <tr><td>R-stick flick</td><td>Dash (or double-tap the stick, or View)</td></tr>
@@ -1004,10 +1021,12 @@
                 <tr><td>Brutality</td><td>5+ hit string ending in a knockdown</td><td>cut-away</td></tr>
                 <tr><td>Relics</td><td>walk into one</td><td>1+ per round</td></tr>
                 <tr><td>Stage Crash</td><td>throw into the arena edge</td><td>new area</td></tr>
-                <tr><td>Flurry Jab</td><td>Num 4 / ;</td><td>LB</td></tr>
-                <tr><td>Haymaker</td><td>Num 5 / '</td><td>LT</td></tr>
-                <tr><td>Roundhouse</td><td>Num 6 / [</td><td>RB</td></tr>
-                <tr><td>Axe Kick</td><td>Num 8 / ]</td><td>RT</td></tr>
+                <tr><td>Special</td><td>Num + / K</td><td>RB</td></tr>
+                <tr><td>Throw</td><td>Num . / L</td><td>LB</td></tr>
+                <tr><td>Flurry Jab</td><td>Num 4 / ;</td><td>RB</td></tr>
+                <tr><td>Haymaker</td><td>Num 5 / '</td><td>away + RB</td></tr>
+                <tr><td>Roundhouse</td><td>Num 6 / [</td><td>toward + RB</td></tr>
+                <tr><td>Axe Kick</td><td>Num 8 / ]</td><td>down + RB</td></tr>
                 <tr><td>Rising Uppercut</td><td>Num 7 / P</td><td>L3</td></tr>
                 <tr><td>Sweep / Throw</td><td>Num 9 / O</td><td>R3</td></tr>
                 <tr><td>Dash</td><td>Num Enter / I, or double-tap move</td><td>View</td></tr>
@@ -1080,15 +1099,15 @@
                   </g>
                   <g font-family="Alegreya, serif" font-size="13" fill="#f0dfb4">
                     <g text-anchor="end">
-                      <text x="196" y="26">Haymaker</text>
-                      <text x="196" y="47">Flurry Jab</text>
+                      <text x="196" y="26">Dash</text>
+                      <text x="196" y="47">Throw</text>
                       <text x="200" y="97">Move · ↑ Jump · ↓ Block</text>
                       <text x="200" y="112" font-size="11" fill="#cdb684">flick twice: Dash · click: Uppercut</text>
                       <text x="200" y="156">D-pad: Move</text>
                     </g>
                     <g text-anchor="start">
-                      <text x="464" y="26">Axe Kick</text>
-                      <text x="464" y="47">Roundhouse</text>
+                      <text x="464" y="26">Super / EX Art</text>
+                      <text x="464" y="47">Special + direction</text>
                       <text x="456" y="66">Punch</text>
                       <text x="456" y="84">Jump</text>
                       <text x="456" y="103">Block (hold)</text>
@@ -1119,6 +1138,7 @@
 
     </div>
 
+    <script src="motion2d.js"></script>
     <script src="rig2d.js"></script>
     <!-- Playthrough tutorial + telemetry (playkit/playthrough; bundle built by npm run build:playthrough; docs/GAME_TELEMETRY.md) -->
     <script src="/games/shared/plajah-playthrough.js"></script>
@@ -1580,7 +1600,7 @@
     }
 
     /* ============================== INPUT ============================== */
-    function blankInput(){ return { up:false, down:false, jump2:false, block2:false, left:false, right:false, jump:false, block:false, punch:false, kick:false, weapon:false, super:false, spPunch1:false, spPunch2:false, spKick1:false, spKick2:false, dash:false, uppercut:false, sweep:false }; }
+    function blankInput(){ return { up:false, down:false, jump2:false, block2:false, left:false, right:false, jump:false, block:false, punch:false, kick:false, weapon:false, super:false, spPunch1:false, spPunch2:false, spKick1:false, spKick2:false, dash:false, throw:false, special:false, uppercut:false, sweep:false }; }
     var kbP1 = blankInput(), kbP2 = blankInput(), touchIn = blankInput();
     /* Player 1 attacks live on the number pad (right hand), left hand on
        A/D/W/S. No number pad? Two fallbacks, both always live: the classic
@@ -1592,6 +1612,7 @@
       ["Numpad1","P1","punch"],["Numpad2","P1","kick"],["Numpad3","P1","weapon"],["Numpad0","P1","super"],
       ["Numpad4","P1","spPunch1"],["Numpad5","P1","spPunch2"],["Numpad6","P1","spKick1"],["Numpad8","P1","spKick2"],
       ["Numpad7","P1","uppercut"],["Numpad9","P1","sweep"],["NumpadEnter","P1","dash"],
+      ["NumpadAdd","P1","special"],["NumpadDecimal","P1","throw"],["KeyB","P1","special"],["KeyZ","P1","throw"],["KeyK","AUTO","special"],["KeyL","AUTO","throw"],
       ["KeyF","P1","punch"],["KeyG","P1","kick"],["KeyH","P1","weapon"],["KeyJ","P1","super"],
       ["KeyE","P1","dash"],["KeyR","P1","spPunch1"],["KeyT","P1","spPunch2"],
       ["KeyC","P1","spKick1"],["KeyV","P1","spKick2"],["KeyQ","P1","uppercut"],["KeyX","P1","sweep"],
@@ -1646,13 +1667,13 @@
     /* per-pad state: chord resolution for the shoulder pairs, right-stick flick,
        and a hold-off so the A that confirmed a menu doesn't also throw a kick */
     var padSt = [{}, {}];
-    /* Pairs (LB+RB weapon, LT+RT super) resolve over a 55 ms window, so pressing
+    /* The LB+RB weapon pair resolves over a 34 ms window, so pressing
        both together never leaks a single special first. */
     function padPair(st, a, b, now){
       if (!a && !b){ st.m = null; return 0; }
       if (!st.m){ st.m = "wait"; st.t0 = now; }
       if (a && b) st.m = "both";
-      else if (st.m === "wait" && now - st.t0 >= 55) st.m = "one";
+      else if (st.m === "wait" && now - st.t0 >= 34) st.m = "one";
       if (st.m === "both") return 3;
       if (st.m === "one") return (a ? 1 : 0) | (b ? 2 : 0);
       return 0;
@@ -1683,12 +1704,12 @@
       if (pressed(2)) out.punch = true;                        /* X */
       if (pressed(0)) out.kick = true;                         /* A */
       if (pressed(1)) out.block = true;                        /* B (hold) */
+      /* one thumb on the face buttons, one finger a job: RB Special (a direction picks which), LB Throw, RT Super / EX, LT Dash */
       var sh = padPair(st.sh || (st.sh = {}), btn(4), btn(5), now);
       if (sh === 3) out.weapon = true;                         /* LB+RB: draw weapon (Lv 2) */
-      else { if (sh & 1) out.spPunch1 = true; if (sh & 2) out.spKick1 = true; }  /* Flurry Jab / Roundhouse */
-      var tr = padPair(st.tr || (st.tr = {}), btn(6), btn(7), now);
-      if (tr === 3) out.super = true;                          /* LT+RT: super (Lv 4, full meter) */
-      else { if (tr & 1) out.spPunch2 = true; if (tr & 2) out.spKick2 = true; }  /* Haymaker / Axe Kick */
+      else { if (sh & 1) out.throw = true; if (sh & 2) out.special = true; }
+      if (btn(6)) out.dash = true;
+      if (btn(7)) out.super = true;
       if (pressed(10)) out.uppercut = true;                    /* L3 */
       if (pressed(11)) out.sweep = true;                       /* R3 */
       if (pressed(8)) out.dash = true;                         /* View */
@@ -1784,17 +1805,10 @@
             B: { label: "BLOCK", haptic: "light", onDown: function(){ touchIn.block = true; }, onUp: function(){ touchIn.block = false; } },
             Y: { label: "JUMP", haptic: "light", onDown: function(){ touchIn.jump = true; }, onUp: function(){ touchIn.jump = false; } },
             LB: { label: "DASH", haptic: "light", onDown: function(){ touchIn.dash = true; }, onUp: function(){ touchIn.dash = false; } },
-            LT: { label: "UPPER", haptic: "medium", onDown: function(){ touchIn.uppercut = true; }, onUp: function(){ touchIn.uppercut = false; } },
-            RB: { label: "WEAPON", accent: "gold", haptic: "medium", onDown: function(){ touchIn.weapon = true; }, onUp: function(){ touchIn.weapon = false; } },
-            RT: {
-              label: "SUPER", accent: "danger", haptic: "impact",
-              onDown: function(){
-                if (superReady2d) touchIn.super = true;
-                else touchIn.spPunch1 = true;
-              },
-              onUp: function(){ touchIn.super = false; touchIn.spPunch1 = false; }
-            },
-            VIEW: { label: "SWEEP", haptic: "light", onDown: function(){ touchIn.sweep = true; }, onUp: function(){ touchIn.sweep = false; } },
+            LT: { label: "THROW", haptic: "medium", onDown: function(){ touchIn.throw = true; }, onUp: function(){ touchIn.throw = false; } },
+            RB: { label: "SPECIAL", accent: "gold", haptic: "medium", onDown: function(){ touchIn.special = true; }, onUp: function(){ touchIn.special = false; } },
+            RT: { label: "SUPER", accent: "danger", haptic: "impact", onDown: function(){ if (superReady2d) touchIn.super = true; else touchIn.spPunch2 = true; }, onUp: function(){ touchIn.super = false; touchIn.spPunch2 = false; } },
+            VIEW: { label: "WEAPON", haptic: "light", onDown: function(){ touchIn.weapon = true; }, onUp: function(){ touchIn.weapon = false; } },
             MENU: { label: "PAUSE", haptic: "light", onTap: function(){ if (typeof game !== "undefined" && game.mode !== "online" && game.screen === "fight") togglePause(); } }
           }
         });
@@ -1998,7 +2012,7 @@
     function startRound(){
       if (game.cine) musicMuffle(false); game.cine = null; game.comboShow = null; game.pops = [];
       [game.p1, game.p2].forEach(function(f, i){
-        f.comboN = 0; f.chainN = 0; f.mashT = []; f.swoosh = []; f.aiMashT = 0; f.comboMoves = [];
+        f.comboN = 0; f.chainN = 0; f.mashT = []; f.aiMashT = 0; f.comboMoves = [];
         f.pw = null; f.pwT = 0; f.pwCharges = 0; f.relicGot = false; f.giftSent = false; f.trail = [];
         f.hp = f.maxHp; f.x = i===0 ? 420 : 1080; f.y = GROUND; f.vx = 0; f.vy = 0;
         f.facing = i===0 ? 1 : -1; f.state = "idle"; f.stateT = 0; f.move = null; f.dead = false; f.superFx = 0;
@@ -2007,7 +2021,8 @@
       });
       game.projectiles = []; game.hitFlashes = []; game.hitstop = 0; game.koSlow = 0; game.slowmo = 1;
       game.relics = []; game.bolts = []; game.roundT = 0; game.relicNext = 7 + Math.random() * 3;
-      game.zone = 0; game.lastCrash = -99; weatherRoll();
+      if (game.round === 1) game.zone = 0;            /* a new area stays won: the next round is fought where the last one ended */
+      game.brk = [0, 0]; game.lastCrash = -99; weatherRoll();
       [game.p1, game.p2].forEach(function(f){ f.running = false; f.crashable = false; });
       game.timer = 60; game.phase = "intro"; game.phaseT = 0;
       announce("ROUND " + game.round, 650); sfx("round");
@@ -2134,7 +2149,7 @@
       if (!blocked) noteCombo(def, att);
       if (finalOfMulti || (!blocked && def.comboN >= 4 && knock)) popText(att, def.comboN >= 4 ? def.comboN + "-HIT FINISHER!" : "", att.char.accent);
       /* a super that connects plays out as a cinematic: cut-in camera angles, then the launch */
-      if (moveKey === "super" && !blocked && !(net.active && net.role === "guest")) startCine(att, def);
+      if (moveKey === "super" && !blocked && !(net.active && !net.rb && net.role === "guest")) startCine(att, def);
       sfx(blocked ? "block" : (heavyHitSfx(moveKey, dmg) ? "hitHard" : "hit"), def.x);
       /* ck/ct/sh let an online guest replay the same camera kick and shake (slow-mo arrives in the host's own snapshot pace) */
       events.push({ e: blocked ? "block" : "hit", x: def.x, y: def.y - 78, c: att.char.id, big: moveKey==="super" || moveKey==="weapon",
@@ -2142,7 +2157,7 @@
       /* BRUTALITY: five-plus hits ending in a knockdown, or a combo of three-plus that takes the round */
       /* a mash special alone doesn't count: the string needs real, separate strikes in it */
       var strikes = (def.comboMoves || []).filter(function(k){ return MOVES[k] && !MOVES[k].hits; }).length;
-      var isBrutal = !blocked && moveKey !== "super" && !game.cine && !(net.active && net.role === "guest") &&
+      var isBrutal = !blocked && moveKey !== "super" && !game.cine && !(net.active && !net.rb && net.role === "guest") &&
         /* in the campaign only the hero's own strings cut away, so the warband's fights don't keep freezing the field */
         !(game.mode === "campaign" && brawl && att !== brawl.player) &&
         ((def.comboN >= 5 && strikes >= 4 && knock) || (def.hp <= 0 && def.comboN >= 3 && strikes >= 3)) && game.time - (att.brutalT || -99) > 4;
@@ -2192,14 +2207,14 @@
       else if (key === "punch" && awayHeld && f.onGround) key = "backfist";
       else if (key === "kick" && awayHeld && f.onGround) key = "pushKick";
       /* Low Sweep up close becomes a Throw: unblockable, biggest shove. */
-      if (key === "sweep" && foe && Math.abs(foe.x - f.x) < (styleOf(f).throwRange || 62) && Math.abs(foe.y - f.y) < 50) key = "throw";
+      if (key === "sweep" && foe && Math.abs(foe.x - f.x) < (styleOf(f).throwRange || 62) && Math.abs(foe.y - f.y) < 50) key = game.mode === "campaign" ? "throw" : "grab";
       if (key === "weapon" && !f.canWeapon){ if (f === controlledFighter()) toast("Weapons unlock at Level 2 — keep fighting to level up"); return; }
       var fsty = styleOf(f);
       if (fsty.moveMap && fsty.moveMap[key]) key = fsty.moveMap[key];
       /* Kushite archery: an arrow across the arena (short cooldown) */
       if (key === "arrowShot"){
         if (game.time - (f.arrowAt || -9) < 0.7) return;
-        f.arrowAt = game.time; f.state = "attack"; f.stateT = 0; f.move = "arrowShot"; f.hasHit = true; f.connected = false; f.swoosh = [];
+        f.arrowAt = game.time; f.state = "attack"; f.stateT = 0; f.move = "arrowShot"; f.hasHit = true; f.connected = false;
         game.projectiles.push({ x: f.x + f.facing * 40, y: f.y - 96, vx: f.facing * 760, owner: f, kind: "arrow", life: 1.4, move: "arrowShot" });
         sfx("swing", f.x); events.push({ e: "super", x: f.x, y: f.y - 96, c: f.char.id });
         return;
@@ -2207,7 +2222,7 @@
       /* Shawnee tomahawk: the weapon attack is thrown */
       if (key === "weapon" && fsty.thrownWeapon){
         if (game.time - (f.axeAt || -9) < 1.0) return;
-        f.axeAt = game.time; f.state = "attack"; f.stateT = 0; f.move = "weapon"; f.hasHit = true; f.connected = false; f.swoosh = [];
+        f.axeAt = game.time; f.state = "attack"; f.stateT = 0; f.move = "weapon"; f.hasHit = true; f.connected = false;
         game.projectiles.push({ x: f.x + f.facing * 40, y: f.y - 100, vx: f.facing * 640, owner: f, kind: "axe", life: 1.2, move: "weapon" });
         sfx("swingHeavy", f.x);
         return;
@@ -2231,7 +2246,7 @@
           return;
         }
       }
-      f.state = "attack"; f.stateT = 0; f.move = key; f.hasHit = false; f.hitIdx = 0; f.connected = false; f.swoosh = [];
+      f.state = "attack"; f.stateT = 0; f.move = key; f.hasHit = false; f.hitIdx = 0; f.connected = false;
       sfx(key === "punch" || key === "kick" || key === "spPunch1" || key === "spKick1" || key === "lowKick" || key === "hook" || key === "flyKick" || key === "bodyBlow" || key === "airPunch" ? "swing" : "swingHeavy", f.x);
       if (key === "flyKick") f.vx = f.facing * 260;
       if (STEP_IN[key] && f.onGround && !(foe && Math.abs(foe.x - f.x) < 58)) f.vx = f.facing * STEP_IN[key];
@@ -2344,7 +2359,7 @@
           if (held){ f.running = true; f.runDir = f.dashDir; }
         }
       } else if (!busy){
-        var lowTap = inp.block && f.onGround && (edgeKey === "kick" || edgeKey === "punch" || (f.bufferT > 0 && (f.bufferMove === "kick" || f.bufferMove === "punch")));
+        var lowTap = inp.block && f.onGround && (edgeKey === "kick" || edgeKey === "punch" || edgeKey === "special" || edgeKey === "throw" || (f.bufferT > 0 && (f.bufferMove === "kick" || f.bufferMove === "punch" || f.bufferMove === "special" || f.bufferMove === "throw")));
         var wantBlock = inp.block && f.onGround && !lowTap;
         if (wantBlock){ if (f.state !== "block"){ f.state = "block"; f.guardAt = game.time; } f.vx = 0; }
         else {
@@ -2816,7 +2831,7 @@
         }
       }
       var posed = rigOn ? EraRig.draw(ctx, f, img, f.state === "attack" ? MOVES[f.move] : null, game.time, w, h,
-        { flash: f.hurtFlash > 0 ? clamp(f.hurtFlash, 0, 1) * 0.55 : 0, ghost: f.state === "dash" ? 0.28 : 0, noBlend: !!game.cine }) : null;
+        { flash: f.hurtFlash > 0 ? clamp(f.hurtFlash, 0, 1) * 0.3 : 0, ghost: f.state === "dash" ? 0.28 : 0, noBlend: !!game.cine }) : null;
       if (!posed){
         /* dash after-image */
         if (f.state === "dash"){
@@ -2850,30 +2865,8 @@
         ctx.globalAlpha = 1;
       }
       ctx.restore();
-      /* Swoosh: the striking fist or foot leaves a bright tapered arc while the blow is live */
-      var sw = f.swoosh || (f.swoosh = []);
-      var mvS = f.state === "attack" ? MOVES[f.move] : null;
-      if (posed && mvS && f.stateT > mvS.startup * 0.5 && f.stateT < mvS.startup + mvS.active + 0.05){
-        var lim = KICK_MOVES[f.move] && posed.foot ? posed.foot : posed.hand;
-        if (f.move === "weapon" || f.move === "super") lim = posed.tip || posed.hand;
-        sw.push({ x: f.x + f.facing * lim[0], y: f.y + lim[1], t: game.time });
-      }
-      while (sw.length && (game.time - sw[0].t > 0.11 || sw.length > 10)) sw.shift();
-      if (sw.length > 2) drawSwoosh(sw, c.accent, mvS && (mvS.dmg >= 10 || mvS.hits));
-    }
-    function drawSwoosh(pts, color, heavy){
-      var n = pts.length, wMax = heavy ? 15 : 10;
-      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.lineCap = "round"; ctx.lineJoin = "round";
-      for (var pass = 0; pass < 2; pass++){
-        for (var i = 1; i < n; i++){
-          var k = i / (n - 1), a = pts[i - 1], b = pts[i];
-          ctx.globalAlpha = (pass ? 0.85 : 0.35) * k;
-          ctx.strokeStyle = pass ? "#fff8e6" : color;
-          ctx.lineWidth = (pass ? 0.35 : 1) * wMax * k + 1;
-          ctx.beginPath(); ctx.moveTo(a.x - game.camX, a.y); ctx.lineTo(b.x - game.camX, b.y); ctx.stroke();
-        }
-      }
-      ctx.restore();
+      /* the striking limb paints a brush stroke (fx2d.js) */
+      if (window.EraFX) EraFX.trace(f, posed);
     }
     function drawSpeedLines(f, x, y){
       var dir = f.vx !== 0 ? Math.sign(f.vx) : f.facing;
@@ -2928,7 +2921,7 @@
       var fArm = { x: 16, y: 22 }, wAng = -0.35;
       if (f.state === "block"){ fArm = { x: 24, y: -14 }; }
       if (f.state === "attack"){
-        var mv = MOVES[f.move], ph = t;
+        var mv = MOVES[f.move] || MOVES.punch, ph = t;
         var ext = ph < mv.startup ? ph/mv.startup * 0.25 : ph < mv.startup + mv.active ? 1 : Math.max(0, 1 - (ph - mv.startup - mv.active) / mv.recovery);
         if (f.move === "punch"){ fArm = { x: 16 + ext*30, y: 4 }; }
         else if (f.move === "spPunch1"){ fArm = { x: 16 + ext*(26 + Math.sin(t*55)*8), y: 2 + Math.sin(t*55)*5 }; }
@@ -3841,12 +3834,21 @@
     ];
     function zoneName(z){ var list = ZONES[game.stageId] || ZONES.japan; return list[(z || 0) % list.length]; }
     function crashCheck(f, foe){
-      if (game.mode === "campaign" || (net.active && net.role === "guest") || game.cine || game.phase !== "fight") return;
+      if (game.mode === "campaign" || (net.active && !net.rb && net.role === "guest") || game.cine || game.phase !== "fight") return;
       if (!f.crashable || f.state !== "hit" || f.hp <= 0) return;
       var atEdge = f.x <= 48 || f.x >= WORLD_W - 48;
       if (!atEdge) return;
       f.crashable = false;
-      if (Math.abs(f.vx) < 170 || game.time - (game.lastCrash || -99) < 9){
+      /* a hard body cracks the barrier and rebounds, still open to a follow-up; the second one goes through */
+      var bs = f.x < WORLD_W / 2 ? 0 : 1, bk = game.brk || (game.brk = [0, 0]);
+      if (Math.abs(f.vx) >= 170 && !bk[bs]){
+        bk[bs] = 1; f.hp = Math.max(1, f.hp - 3); f.vx = -f.vx * 0.32; f.vy = -430; f.onGround = false; f.knock = true;
+        game.shake = Math.min(16, game.shake + 9); game.hitstop = Math.max(game.hitstop, 0.08); camKick(0.08, 0);
+        popText(f, "WALL SPLAT!", "#ffd27a"); sfx("hitHard", f.x); sfx("crash", f.x, { gain: 0.5 });
+        spawnParticles(f.x, f.y - 70, ["#5a4630", "#8d7a58", "#c9b48a"], 16, 260);
+        return;
+      }
+      if (Math.abs(f.vx) < 170 || game.time - (game.lastCrash || -99) < 5){
         /* not hard enough to break through: bounce off the barrier */
         f.vx = -f.vx * 0.35; game.shake = Math.min(16, game.shake + 6); sfx("hitHard", f.x, { gain: 0.6 });
         spawnParticles(f.x, f.y - 70, ["#c9b48a", "#8d7a58"], 10, 180);
@@ -3871,7 +3873,7 @@
         }
       } else if (i === 1){
         /* the fall into the next area, seen from below */
-        if (!c.zoned){ c.zoned = true; game.zone = ((game.zone || 0) + 1) % 3; game.camX = side < 0 ? WORLD_W - VIEW_W - 60 : 60; }
+        if (!c.zoned){ c.zoned = true; game.zone = ((game.zone || 0) + (side > 0 ? 1 : 2)) % 3; game.brk = [0, 0]; game.camX = side < 0 ? WORLD_W - VIEW_W - 60 : 60; }
         var landX = side < 0 ? WORLD_W - 260 : 260;
         d.x = landX; d.y = GROUND - 420 * (1 - u) * (1 - u); d.react = "thrown"; d.stateT = 0.15 + u * 0.3; d.state = "hit"; d.knock = true; d.onGround = false;
         a.x = landX - side * 300; a.y = GROUND; a.state = "idle";
@@ -4030,7 +4032,7 @@
       if (AMB.stage !== game.stageId) ambSeed();
       var dt = clamp(game.time - AMB.last, 0, 0.05); AMB.last = game.time;
       var st = ambStyle(), hype = game.hype || 0, gust = hype * 90 - (game.wx ? game.wx.wind * 160 : 0);
-      game.hype = hype * Math.pow(0.45, dt);
+      if (game.mode === "campaign" || game.attract) game.hype = hype * Math.pow(0.45, dt);   /* in duels it fades inside the fight (arts2d.js) */
       AMB.parts.forEach(function(p, i){
         var vx = 0, vy = 0;
         if (st.kind === "petal"){ vx = -26 - gust + Math.sin(game.time * 1.3 + p.ph) * 18; vy = 34 * p.z; }
@@ -4083,7 +4085,7 @@
           else { ctx.fillStyle = "rgba(20,14,10,0.7)"; ctx.beginPath(); ctx.ellipse(bx, by, 3.2, 2.2, 0, 0, Math.PI * 2); ctx.fill(); }
         });
       }
-      if (st.lanterns){
+      if (st.lanterns && !AMB.d3){
         for (var l = 0; l < 5; l++){
           var lx = 120 + l * 230 - camX * 0.45, sw = Math.sin(T * 1.4 + l) * 0.12 + hype * 0.2 * Math.sin(T * 9 + l) + (game.wx ? game.wx.wind * 0.45 + Math.sin(T * 5 + l) * Math.abs(game.wx.wind) * 0.12 : 0), len = 60 + (l % 2) * 20;
           if (lx < -60 || lx > VIEW_W + 60) continue;
@@ -4094,7 +4096,7 @@
           ctx.fillStyle = st.lanterns; ctx.beginPath(); ctx.ellipse(ex, ey + 12, 9, 13, sw, 0, Math.PI * 2); ctx.fill();
         }
       }
-      if (st.banners){
+      if (st.banners && !AMB.d3){
         /* pennants on a sagging rope across the top, rippling in the wind (harder when the crowd roars) */
         var ropeOff = camX * 0.5, sag = function(x){ var u = ((x + ropeOff) % 480 + 480) % 480 / 480; return 8 + Math.sin(u * Math.PI) * 26; };
         ctx.strokeStyle = "rgba(30,20,12,0.8)"; ctx.lineWidth = 1.5; ctx.beginPath();
@@ -4112,7 +4114,7 @@
           ctx.fillStyle = "rgba(226,178,90,0.85)"; ctx.fillRect(bx0, by0, 24, 4); ctx.globalAlpha = 1;
         }
       }
-      if (st.fire){
+      if (st.fire && !AMB.d3){
         for (var fi = 0; fi < 2; fi++){
           var fx = 230 + fi * 700 - camX * 0.6, fy = GROUND - 28; if (fx < -60 || fx > VIEW_W + 60) continue;
           var fg = ctx.createRadialGradient(fx, fy - 20, 4, fx, fy - 20, 90); fg.addColorStop(0, "rgba(255,150,60,0.4)"); fg.addColorStop(1, "rgba(255,150,60,0)");
@@ -4236,8 +4238,8 @@
           var supOk = !!(mine.canSuper && mine.meter >= 100);
           var exOk = !!(mine.meter >= 50);
           if (pjx2d._setSuperReady) pjx2d._setSuperReady(supOk || exOk);
-          pjx2d.setButtonState("RT", { label: supOk ? "SUPER" : exOk ? "EX ART" : "FLURRY", ready: supOk || exOk });
-          pjx2d.setButtonState("RB", { locked: !mine.canWeapon });
+          pjx2d.setButtonState("RT", { label: supOk ? "SUPER" : exOk ? "EX ART" : "HEAVY", ready: supOk || exOk });
+          pjx2d.setButtonState("VIEW", { locked: !mine.canWeapon });
         }
       }
     }
@@ -4254,8 +4256,8 @@
       var exReady = !!(mine && mine.meter >= 50);
       if (pjx2d) {
         if (pjx2d._setSuperReady) pjx2d._setSuperReady(superReady || exReady);
-        pjx2d.setButtonState("RB", { locked: !canWpn });
-        pjx2d.setButtonState("RT", { label: superReady ? "SUPER" : exReady ? "EX ART" : "FLURRY", ready: superReady || exReady });
+        pjx2d.setButtonState("VIEW", { locked: !canWpn });
+        pjx2d.setButtonState("RT", { label: superReady ? "SUPER" : exReady ? "EX ART" : "HEAVY", ready: superReady || exReady });
       }
       $("pauseBtn").style.display = (game.mode === "online" || (isTouch() && inFight)) ? "none" : "block";
       updateRotateHint();
@@ -4799,7 +4801,7 @@
       if (wasAttacking && def.state === "hit"){
         var extra = Math.max(2, Math.round((mv.dmg || 10) * 0.22));
         def.hp = Math.max(0, def.hp - extra);
-        if (def.hp <= 0) def.dead = true;
+        if (def.hp <= 0) def.hp = 1;   /* the bonus never takes the round: only a blow does, with its K.O. */
         att.meter = Math.min(100, (att.meter || 0) + 8);
         popText(def, "COUNTER!", "#ffbe55");
         camKick(0.08, att.facing * 0.012);
@@ -4807,7 +4809,7 @@
       }
       if (wasBlocking && (sig && (sig.guardBreak || sig.isEx))){
         def.hp = Math.max(0, def.hp - 5);
-        if (def.hp <= 0) def.dead = true;
+        if (def.hp <= 0) def.hp = 1;   /* the bonus never takes the round: only a blow does, with its K.O. */
         popText(def, "GUARD CRUSH!", "#ff6e4a");
         sfx("brutal", def.x, { rate: 1.15, gain: 0.55 });
         game.hitFlashes.push({ x: def.x, y: def.y - 92, t: 0, life: 0.34, size: 68, color: st.color, ring: true });
@@ -4892,11 +4894,12 @@
         ctx.restore();
       }
       var origMove = f.move;
-      if (sig && sig.base && f.state === "attack") f.move = sig.base;
+      var rigged = !!(window.EraRig && EraRig.ok && EraRig.RIGS[f.char.id]);
+      if (!rigged && sig && sig.base && f.state === "attack") f.move = sig.base;
       _baseDrawFighter(f);
       f.move = origMove;
       /* Signature weapon slash ribbon on active frames */
-      if (sig && M && f.state === "attack" && f.stateT >= M.startup * 0.85 && f.stateT <= M.startup + M.active + 0.05){
+      if (!rigged && sig && M && f.state === "attack" && f.stateT >= M.startup * 0.85 && f.stateT <= M.startup + M.active + 0.05){
         var cx = f.x - game.camX + f.facing * 26, cy = f.y - 96;
         ctx.save(); ctx.globalCompositeOperation = "lighter";
         ctx.strokeStyle = st.color; ctx.lineWidth = sig.isEx ? 9 : 6; ctx.lineCap = "round";
@@ -5499,7 +5502,7 @@
         var al = makeBrawler({ c: aid, hp: 1, dm: 0.95 }, 150 + i * 60, "ally", false);
         al.label = al.char.name; al.z = i ? 100 : 18; fighters.push(al);
       });
-      fighters.forEach(function(f){ f.comboN = 0; f.chainN = 0; f.mashT = []; f.swoosh = []; f.trail = []; f.relicGot = false; f.giftSent = false; f.vz = 0; });
+      fighters.forEach(function(f){ f.comboN = 0; f.chainN = 0; f.mashT = []; f.trail = []; f.relicGot = false; f.giftSent = false; f.vz = 0; });
       var waves = splitWaves(ch.foes);
       brawl = { fighters: fighters, player: player, waves: waves, wave: 0, queue: waves[0].slice(), chapter: chapterIdx,
         sec: 0, lo: 0, hi: FIELD_SEC_W, hazards: buildHazards(sp), setPiece: sp,
@@ -5538,7 +5541,7 @@
       if (spec.boss) x = Math.min(brawl.hi - 120, game.camX + VIEW_W - 170);
       var f = makeBrawler(spec, x, "foe", false);
       f.z = Math.random() * ZMAX; f.vz = 0; f.zOff = (Math.random() - 0.5) * 70;
-      f.comboN = 0; f.chainN = 0; f.mashT = []; f.swoosh = []; f.trail = [];
+      f.comboN = 0; f.chainN = 0; f.mashT = []; f.trail = [];
       f.facing = side < 0 ? 1 : -1;
       brawl.fighters.push(f);
       spawnParticles(x, groundY(f) - 60, ["#e8d8b0", "#c9973f"], 10, 120);
@@ -6110,7 +6113,7 @@
        In 2 Players with two pads connected, pad 2 drives its own (blue) cursor on the fighter grid. */
     var NAV_SCREENS = ["menuScreen","selectScreen","onlineScreen","resultScreen","campaignScreen","storyScreen","campEndScreen","optionsScreen"];
     var NAV_MEMO = { optionsScreen: 1, campaignScreen: 1, onlineScreen: 1, helpScreen: 1 };
-    var navOpts = (function(){ try { var o = JSON.parse(localStorage.getItem("eraclash.opts") || "{}") || {}; return { rumble: o.rumble !== false }; } catch(e){ return { rumble: true }; } })();
+    var navOpts = (function(){ try { var o = JSON.parse(localStorage.getItem("eraclash.opts") || "{}") || {}; return { rumble: o.rumble !== false, camera: /^(dynamic|calm|side)$/.test(o.camera) ? o.camera : undefined }; } catch(e){ return { rumble: true }; } })();
     var navLast = (function(){ try { return JSON.parse(localStorage.getItem("eraclash.last") || "{}") || {}; } catch(e){ return {}; } })();
     function navSaveLast(patch){ for (var k in patch) navLast[k] = patch[k]; try { localStorage.setItem("eraclash.last", JSON.stringify(navLast)); } catch(e){} }
     function navSaveOpts(){ try { localStorage.setItem("eraclash.opts", JSON.stringify(navOpts)); } catch(e){} }
@@ -6497,8 +6500,8 @@
         [G("X"), "Punch · tap again to chain a combo"], [G("A"), "Kick · tap again to chain a combo"],
         [G("B"), "Block (hold) · B + X body blow · B + A low kick"], [G("Y"), "Jump · Y + X uppercut · Y + A rising kick"],
         ["→ " + G("X") + " " + G("A"), "Hook / High Kick (toward the foe)"], ["← " + G("X") + " " + G("A"), "Backfist / Push Kick (away)"], ["↘ " + G("X") + " " + G("A"), "Uppercut / Sweep"],
-        [G("LB") + " " + G("RB"), "Flurry Jab / Roundhouse"], [G("LT") + " " + G("RT"), "Haymaker / Axe Kick"],
-        [G("LB") + "+" + G("RB"), "Weapon (Level 2)"], [G("LT") + "+" + G("RT"), "Super: EX at half meter, cinematic at full (Level 4) · X + A works too"],
+        [G("RB"), "Special: alone, toward, away, down, in the air"], [G("LB"), "Throw (hold away: behind you)"], [G("LT") + " " + G("RT"), "Dash / Super or EX Art"],
+        [G("LB") + "+" + G("RB"), "Weapon (Level 2)"], ["Hold " + G("X") + " / " + G("A"), "Once a blow lands, the combo flows on by itself"], [G("Y") + " after a launcher", "Pursuit: chase them into the air"],
         [G("L3") + " " + G("R3"), "Rising Uppercut / Sweep or Throw (up close)"], ['<span class="gl gm">R</span> flick', "Dash that way · or double-tap the stick, or View"],
         [G("X") + " ×5", "Fury Rush · A ×5 Cyclone (a third of the meter)"], ['<span class="gl gm">≡</span>', "Pause"],
         ["Story", "Stick ↑ ↓ walks the field's depth · Y jumps · B blocks"], ["2 Players", "Pad 1 is Player 1, pad 2 is Player 2"]
@@ -6665,7 +6668,10 @@
     }
     init();
     </script>
+    <script src="arts2d.js"></script>
     <script src="netplay.js"></script>
     <script src="training.js"></script>
+    <script src="fx2d.js"></script>
+    <script src="arena25.js"></script>
   </body>
 </html>

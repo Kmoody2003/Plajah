@@ -113,15 +113,33 @@
     return h >>> 0;
   }
 
-  /* ---------- quiet while re-simulating ---------- */
-  var RESIM = false;
+  /* ---------- effects while re-simulating ----------
+     Every sound, spark and call-out is logged by the frame it belongs to. A re-simulated frame stays quiet about what was already
+     heard, but a blow that only came to light in the correction (the opponent's punch, usually) still gets its sound and its sparks. */
+  var RESIM = false, DUST = null, FRAME = 0, LOG = {}, LATE = { sfx: 1, legacySfx: 1, announce: 1, toast: 1, rumbleSlot: 1, crowdRoar: 1, spawnParticles: 1, spawnHitFx: 1, spawnSparks: 1 };
+  function heard(id){
+    for (var g = FRAME - 5; g <= FRAME + 5; g++) if (LOG[g] && LOG[g][id]) return true;
+    return false;
+  }
+  function note(id){ (LOG[FRAME] || (LOG[FRAME] = {}))[id] = 1; delete LOG[FRAME - 40]; }
   function cosmetic(name){
     var fn = window[name]; if (typeof fn !== "function") return;
-    window[name] = function(){
-      if (RESIM) return;
-      var prev = Math.random; Math.random = REAL_RANDOM;           /* effects never draw from the fight's random stream */
-      try { return fn.apply(this, arguments); } finally { Math.random = prev; }
+    window[name] = function(a){
+      if (RB.on || RESIM){
+        var id = name + (typeof a === "string" ? ":" + a : "");
+        if (RESIM && (!LATE[name] || heard(id))) return;
+        note(id);
+      }
+      var prev = Math.random, held = game.particles; Math.random = REAL_RANDOM;           /* effects never draw from the fight's random stream */
+      if (DUST) game.particles = DUST;
+      try { return fn.apply(this, arguments); } finally { Math.random = prev; if (DUST) game.particles = held; }
     };
+  }
+  /* impact flashes are pushed straight on to a list: the same rule, frame by frame */
+  function flashId(h){ return "flash:" + (h.ring ? "r" : "s") + Math.round(h.size / 12); }
+  function flashesOf(from){
+    var L = game.hitFlashes;
+    for (var i = L.length - 1; i >= from; i--){ var id = flashId(L[i]); if (RESIM && heard(id)) L.splice(i, 1); else note(id); }
   }
   ["sfx", "legacySfx", "musicDuck", "musicMuffle", "startMusic", "crowdRoar", "announce", "toast", "rumbleSlot", "ptEmit", "spawnParticles", "spawnHitFx",
    "spawnSparks", "updateHud", "updatePips", "weatherSilence"].forEach(cosmetic);
@@ -139,9 +157,10 @@
 
   /* ---------- the rollback session ---------- */
   var RB = {
+    vis: [{ x: 0, y: 0 }, { x: 0, y: 0 }], lead: 0, wantDelay: 1, pings: [],
     on: false, seat: 0, delay: 2, frame: 0, acc: 0,
     local: [], remote: [], pred: [], lastRemote: -1, acked: -1, snaps: {}, rollTo: Infinity,
-    remoteFrame: 0, remoteFrameAt: 0, rtt: 80, sums: {}, rsums: {}, sentSums: [], doneShown: false, skip: 0, stalled: 0, rolledMax: 0, pump: null,
+    remoteFrame: 0, remoteFrameAt: 0, rtt: 80, sums: {}, rsums: {}, sentSums: [], doneShown: false, stalled: 0, rolledMax: 0, pump: null,
     hostSeat: 0, guestSeat: 1, room: false,
     active: function(){ return RB.on && game.mode === "online"; }
   };
@@ -171,13 +190,20 @@
     var mine = RB.local[f] || 0, theirs = remoteFor(f);
     var p1 = RB.seat === 0 ? mine : theirs, p2 = RB.seat === 0 ? theirs : mine;
     game.p1.input = decode(p1); game.p2.input = decode(p2);
-    RESIM = resim;
-    var prev = Math.random; Math.random = seeded;
-    try { simTick(); } finally { Math.random = prev; RESIM = false; }
+    guarded(f, resim);
+  }
+  function guarded(f, resim){
+    RESIM = resim; FRAME = f;
+    var prev = Math.random, dust = game.particles, flashes = game.hitFlashes, n = flashes.length; Math.random = seeded;
+    if (resim){ DUST = dust; game.particles = []; }          /* sparks the fight pushes itself were already thrown */
+    try { simTick(); if (game.hitFlashes === flashes) flashesOf(Math.min(n, flashes.length)); }
+    finally { Math.random = prev; RESIM = false; if (resim) game.particles = dust; DUST = null; }
   }
   function tickOnce(){
-    var f = RB.frame;
-    if (RB.local[f + RB.delay] === undefined) RB.local[f + RB.delay] = encode(sampleLocal());
+    var f = RB.frame, now = encode(sampleLocal());
+    /* the delay follows the line, but only moves while nobody can act */
+    if (RB.wantDelay !== RB.delay && game.phase !== "fight") RB.delay = RB.wantDelay;
+    for (var k = f + RB.delay; k >= f && RB.local[k] === undefined; k--) RB.local[k] = now;
     RB.snaps[f] = snapshot();
     simFrame(f, false);
     RB.frame++;
@@ -188,9 +214,16 @@
     if (t >= RB.frame) return;
     var s = RB.snaps[t];
     if (!s){ console.warn("[netplay] rollback past the snapshot window", t, RB.frame); return; }
+    var was = [game.p1.x, game.p1.y, game.p2.x, game.p2.y];
     restore(s);
     RB.rolledMax = Math.max(RB.rolledMax, RB.frame - t);
     for (var g = t; g < RB.frame; g++){ RB.snaps[g] = snapshot(); simFrame(g, true); }
+    /* the corrected fighter glides to the true position over a few frames instead of jumping; a big correction is a real cut */
+    [game.p1, game.p2].forEach(function(p, i){
+      var v = RB.vis[i], dx = was[i * 2] + v.x - p.x, dy = was[i * 2 + 1] + v.y - p.y;
+      if (Math.abs(dx) + Math.abs(dy) > 130) dx = dy = 0;
+      v.x = dx; v.y = dy;
+    });
     updateHud();
   }
   function estRemoteFrame(){ return RB.remoteFrame + ((performance.now() - RB.remoteFrameAt) + RB.rtt / 2) / 1000 / TICK; }
@@ -198,13 +231,14 @@
   /* called by the game loop every display frame while an online duel is on screen */
   RB.frameStep = function(dt){
     if (RB.rollTo !== Infinity) rollback();
-    RB.acc = Math.min(RB.acc + dt, 0.25);
+    var fade = Math.exp(-dt * 16); RB.vis.forEach(function(v){ v.x *= fade; v.y *= fade; });
+    /* whoever runs ahead slows by up to 4% until both are level: nobody sees it, where a dropped frame shows */
+    if (RB.remoteFrameAt) RB.lead += (RB.frame - estRemoteFrame() - RB.lead) * Math.min(1, dt * 2.5);
+    RB.acc = Math.min(RB.acc + dt * (1 - Math.max(0, Math.min(0.04, (RB.lead - 0.4) * 0.02))), 0.25);
     var n = 0, stalled = false;
     while (RB.acc >= TICK && n < 5){
       if (RB.frame - RB.lastRemote > MAX_ROLLBACK + RB.delay){ stalled = true; break; }
       if (game.phase === "done") break;          /* the match is over here: wait for the last inputs to confirm it */
-      /* the side that runs ahead of the other gives a frame back now and then, so both stay in step */
-      if (RB.remoteFrameAt && RB.frame - estRemoteFrame() > 1.5 && (++RB.skip % 4) === 0){ RB.acc -= TICK; continue; }
       tickOnce(); RB.acc -= TICK; n++;
     }
     if (stalled){ RB.stalled++; RB.acc = Math.min(RB.acc, TICK); }
@@ -284,25 +318,34 @@
   }
 
   /* ---------- starting a duel ---------- */
+  var CLEAN = snapshot().g;
   function begin(cfg){
     RB.on = true; RB.seat = net.role === "host" ? 0 : 1; RB.delay = cfg.delay;
     RB.frame = 0; RB.acc = 0; RB.local = []; RB.remote = []; RB.pred = []; RB.snaps = {}; RB.rollTo = Infinity;
-    RB.acked = -1; RB.sums = {}; RB.rsums = {}; RB.sentSums = []; RB.doneShown = false; RB.remoteFrameAt = 0; RB.remoteFrame = 0; RB.stalled = 0; RB.rolledMax = 0;
+    RB.acked = -1; RB.sums = {}; RB.rsums = {}; RB.sentSums = []; RB.doneShown = false; RB.remoteFrameAt = 0; RB.remoteFrame = 0; RB.stalled = 0; RB.rolledMax = 0; RB.lead = 0; RB.wantDelay = cfg.delay; LOG = {}; RB.vis.forEach(function(v){ v.x = v.y = 0; });
     for (var i = 0; i < RB.delay; i++){ RB.local[i] = 0; RB.remote[i] = 0; }
     RB.lastRemote = RB.delay - 1;
     rngState = cfg.seed | 0;
     net.rb = true;
     net.remoteChar = RB.seat === 0 ? cfg.p2 : cfg.p1;
     net.remoteWeapon = !!cfg.rw; net.remoteSuper = !!cfg.rs; net.remoteTag = cfg.tag || "";
+    /* a clean slate: nothing left over from what either player did before (crowd hype, camera, timers) may differ between the two */
+    restore({ g: CLEAN, rng: rngState, W: 1500 });
     game.mode = "online";
     game.time = 0;
     withSeeded(function(){ startMatch(cfg.p1, cfg.p2, cfg.stage); });
     $("modeTag").textContent = "ONLINE DUEL · ROLLBACK";
     if (!RB.pump) RB.pump = setInterval(function(){ if (RB.on && game.screen !== "fight") sendInputs(); }, 50);
   }
+  /* Frames our own buttons wait for. Rollback hides the rest of the trip, so this stays as low as looks clean:
+     none on a local line, one up to about 110 ms there and back, two to 170, three beyond. The middle of the last pings, plus their jitter. */
+  function delayFor(){
+    var p = RB.pings.slice().sort(function(a, b){ return a - b; }); if (!p.length) return 1;
+    var mid = p[p.length >> 1], jit = p[Math.floor((p.length - 1) * 0.85)] - mid, ms = mid + jit;
+    return ms <= 24 ? 0 : ms <= 110 ? 1 : ms <= 170 ? 2 : 3;
+  }
   function hostStart(){
-    var rtt = RB.rtt || 80;
-    var delay = Math.max(1, Math.min(3, Math.round(rtt / 2 / (TICK * 1000))));
+    var delay = delayFor();
     var me = net.remoteMe || {};
     var cfg = { p1: net.localChar, p2: net.remoteChar, stage: net.localStage, seed: (REAL_RANDOM() * 2147483647) | 0, delay: delay,
       /* flags as the guest will read them (its "remote" is the host) */
@@ -320,13 +363,13 @@
     switch (m.t){
       case "ri": onInputs(m); return true;
       case "rp": netSend({ t: "rq", c: m.c }); return true;
-      case "rq": { var r = performance.now() - m.c; RB.rtt = RB.rtt ? RB.rtt * 0.7 + r * 0.3 : r; return true; }
+      case "rq": { var r = performance.now() - m.c; RB.pings.push(r); if (RB.pings.length > 9) RB.pings.shift(); RB.rtt = RB.pings.length < 2 ? r : RB.rtt * 0.7 + r * 0.3; RB.wantDelay = delayFor(); return true; }
       case "rs": onResync(m); return true;
       case "hello":
         if (net.role !== "host") return false;
         net.remoteChar = m.char; net.remoteMe = { w: !!m.w, s: !!m.s, tag: "Lv " + (m.level || 1) };
         onlStatus(fighterById(m.char).name + " has entered the arena. Measuring the line…");
-        for (var i = 0; i < 4; i++) setTimeout(function(){ netSend({ t: "rp", c: performance.now() }); }, i * 120);
+        RB.pings = []; for (var i = 0; i < 6; i++) setTimeout(function(){ netSend({ t: "rp", c: performance.now() }); }, i * 80);
         setTimeout(hostStart, 650);
         return true;
       case "rstart": begin(m.c); return true;
@@ -471,9 +514,8 @@
   RB._snapshot = snapshot; RB._restore = restore; RB._checksum = checksum; RB._serialize = serialize; RB._deserialize = deserialize;
   RB._encode = encode; RB._simFrame = function(bitsP1, bitsP2, resim){
     game.p1.input = decode(bitsP1); game.p2.input = decode(bitsP2);
-    RESIM = !!resim; var prev = Math.random; Math.random = seeded;
-    try { simTick(); } finally { Math.random = prev; RESIM = false; }
+    guarded(RB._f = (RB._f || 0) + 1, !!resim);
   };
   RB._seed = function(n){ rngState = n | 0; };
-  RB._withSeeded = withSeeded;
+  RB._withSeeded = withSeeded; RB._delayFor = delayFor; RB._onInputs = onInputs; RB._begin = begin; RB._sampler = function(fn){ sampleLocal = fn; };
 })();

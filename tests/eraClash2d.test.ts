@@ -62,3 +62,32 @@ test('era-clash 2d rig2d parses cleanly and all 15 warriors define unique fighti
     }
   }
 });
+
+test('era-clash 2d: every signature move has its own choreography, every warrior their own throws and stance', () => {
+  const dir = path.resolve(process.cwd(), 'public/games/era-clash');
+  const read = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8');
+  for (const f of ['motion2d.js', 'rig2d.js', 'arts2d.js', 'fx2d.js', 'arena25.js', 'netplay.js', 'training.js']) {
+    assert.doesNotThrow(() => new vm.Script(read(f), { filename: f }));
+  }
+  const box: any = { window: {} };
+  vm.runInNewContext(read('motion2d.js'), box);
+  const motion = box.window.EraMotion;
+  const html = read('index.html');
+  const sig = vm.runInNewContext(`(${html.match(/var\s+SIG_STYLES\s*=\s*(\{[\s\S]*?\n\s{4}\});/)![1]})`) as Record<string, any>;
+  const stances = new Set<string>();
+  for (const id of Object.keys(sig)) {
+    for (const sp of Object.values<any>(sig[id].slots)) assert.ok(motion.MOVES[sp.id], `${id}: ${sp.id} has no animation of its own`);
+    assert.ok(motion.THROWS[id], `${id} has no throws`);
+    stances.add(JSON.stringify(motion.STANCE[id]));
+  }
+  assert.equal(stances.size, Object.keys(sig).length, 'two warriors share a stance');
+  // new moves must be registered before netplay marks the static tables, and the arena wraps the finished renderer
+  const order = ['motion2d.js', 'rig2d.js', 'arts2d.js', 'netplay.js', 'training.js', 'fx2d.js', 'arena25.js'].map((f) => html.indexOf(`<script src="${f}"`));
+  assert.ok(order.every((p, i) => p > 0 && (i === 0 || p > order[i - 1])), 'script order');
+});
+
+test('era-clash 2d: the fight never depends on which side of the wire it runs on', () => {
+  const html = fs.readFileSync(HTML_PATH, 'utf8');
+  // under rollback both machines run the whole fight; a role check in it is a desync (supers and brutalities once had one)
+  for (const line of html.split('\n').filter((l) => /startCine\(att, def\)|var isBrutal/.test(l) && /net\.role/.test(l))) assert.match(line, /!net\.rb/);
+});
