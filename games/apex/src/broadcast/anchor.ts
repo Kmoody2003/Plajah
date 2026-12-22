@@ -285,12 +285,42 @@ export class RaceDayAnchor {
   private cam = new THREE.Vector3();
   private headW = new THREE.Vector3();
 
+  /** one built ahead (the briefing, prewarm()): the show takes it over (adopt()) instead of building her while on air */
+  private static pre: RaceDayAnchor | null = null;
+  /**
+   * Build and compile her during the race's briefing, standing at `at` (in the scene while she builds: a hidden object's shaders do not
+   * compile), then taken off the scene until the show adopts her. Once per race; a failed build is dropped.
+   */
+  static prewarm(scene: THREE.Scene, at: THREE.Vector3, compile?: (o: THREE.Object3D) => void | Promise<unknown>): void {
+    if (RaceDayAnchor.pre && !RaceDayAnchor.pre.failed) return;
+    const a = new RaceDayAnchor(scene, at, 0, compile);
+    a.prewarmed = true;
+    RaceDayAnchor.pre = a;
+  }
+  /** the prewarmed anchor moved to her mark (built or still building), else a new one */
+  static adopt(scene: THREE.Scene, at: THREE.Vector3, yaw: number, compile?: (o: THREE.Object3D) => void | Promise<unknown>): RaceDayAnchor {
+    const a = RaceDayAnchor.pre;
+    RaceDayAnchor.pre = null;
+    if (!a || a.failed) return new RaceDayAnchor(scene, at, yaw, compile);
+    a.prewarmed = false;
+    a.scene = scene;
+    a.group.position.copy(at);
+    a.group.rotation.y = yaw;
+    a.headW.set(at.x, at.y + 1.62, at.z);
+    a.group.updateMatrixWorld(true);
+    if (!a.group.parent) scene.add(a.group);
+    return a;
+  }
+  /** built for the briefing and not yet taken by the show: off the scene once built */
+  private prewarmed = false;
+
   /** `at`: her feet on the ground; `yaw`: the way she faces (the camera side) */
-  constructor(private scene: THREE.Scene, at: THREE.Vector3, yaw: number, private compile?: (o: THREE.Object3D) => void) {
+  constructor(private scene: THREE.Scene, at: THREE.Vector3, yaw: number, private compile?: (o: THREE.Object3D) => void | Promise<unknown>) {
     this.group.name = 'broadcast-anchor';
     this.group.position.copy(at);
     this.group.rotation.y = yaw;
     this.group.add(this.stand.group, this.mic);
+    this.group.visible = false;                                               // the set appears with her: never a mic and riser with no one at them
     this.scene.add(this.group);
     this.headW.set(at.x, at.y + 1.62, at.z);
     void this.build();
@@ -318,8 +348,11 @@ export class RaceDayAnchor {
       this.pose(0);
       this.group.updateMatrixWorld(true);
       av.dresser?.springs?.reset();
-      this.compile?.(this.group);
+      this.group.visible = true;                                              // before the compile: a hidden object's shaders are not compiled
+      // ready once her shaders are built: WebGPU skips drawing an object while its pipeline compiles (her clothes showed, her body did not)
+      await Promise.race([Promise.resolve(this.compile?.(this.group)), new Promise((r) => setTimeout(r, 8000))]);
       this.ready = true;
+      if (this.prewarmed) this.group.removeFromParent();                       // compiled: off the scene until the show adopts her
     } catch (e) { console.warn('[apex intro] anchor avatar', e); this.failed = true; }
   }
 

@@ -41,6 +41,7 @@ import {
   uniform,
   vec2,
   vec3,
+  vec4,
 } from 'three/tsl';
 import type { PartMaterial } from './materials';
 
@@ -1016,7 +1017,7 @@ export function createPhotorealWebGPUArchMaterial(
     const nrmTex: N = texture(tr.nrm, dominantWallUv);
     const tnG: N = nrmTex.rgb.mul(2.0).sub(1.0);
     const nWG: N = normalize(wallT.mul(tnG.x.mul(uNormalScale.x)).add(wallB.mul(tnG.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.18), tnG.z))));
-    mat.normalNode = nWG.transformDirection(cameraViewMatrix);
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nWG, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
 
     const gN: N = normalize(vec3(Nrm.x, float(0.0), Nrm.z).add(vec3(1e-5, 0.0, 0.0)));
     const gT: N = normalize(vec3(gN.z.negate(), float(0.0), gN.x));
@@ -1149,7 +1150,7 @@ export function createPhotorealWebGPUArchMaterial(
     // Exact analytical world-space tangent-frame normal mapping (every stone course, flute, mortar joint & steel seam catches real sunlight!)
     const tnO: N = nrmTex.rgb.mul(2.0).sub(1.0);
     const nWO: N = normalize(anyT.mul(tnO.x.mul(uNormalScale.x)).add(anyB.mul(tnO.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.08), tnO.z))));
-    mat.normalNode = nWO.transformDirection(cameraViewMatrix);
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nWO, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
 
     const blkId: N = floor(vec2(horizC.div(2.4), p.y.div(1.2)));
     const blkH: N = fract(sin(dot(blkId, vec2(127.1, 311.7))).mul(43758.5453));

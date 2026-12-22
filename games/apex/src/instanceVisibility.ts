@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeIndirect, setIndirectCount } from '../../../playkit/render/renderBundles';
 
 function sphereInFrustum(f: THREE.Frustum, x: number, y: number, z: number, r: number): boolean {
   const planes = f.planes;
@@ -15,7 +16,15 @@ function sphereInFrustum(f: THREE.Frustum, x: number, y: number, z: number, r: n
  * out-of-range batches in O(1), and uploads GPU matrices only on change.
  */
 export class InstanceVisibility {
+  /** new batches draw indirectly (instance count in a GPU buffer), so they can join a render bundle later (cityBundles.ts); set before building */
+  static indirect = false;
   readonly mesh: THREE.InstancedMesh;
+  /** drawn indirectly (see InstanceVisibility.indirect) */
+  readonly isIndirect: boolean = false;
+  /** inside a render bundle: the mesh stays visible and only the indirect instance count changes */
+  bundled = false;
+  /** has had instances on screen at least once (its shaders have been asked for) */
+  everLive = false;
   /** Optional hard per-batch distance cutoff (e.g. 220 m for v4 micro-trims). */
   maxDist = Infinity;
   private bounds: Float32Array;
@@ -71,13 +80,29 @@ export class InstanceVisibility {
       this.br = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5;
     }
     // Start culled until first CityVisibility.update() pass so streamed Wave 1/2 batches never flash all 11,000+ buildings across the GPU!
-    this.mesh.count = 0;
+    if (InstanceVisibility.indirect && makeIndirect(this.mesh)) {
+      this.isIndirect = true;
+      this.mesh.count = n;                                       // capacity; the drawn count is the indirect argument
+    } else this.mesh.count = 0;
     this.mesh.visible = false;
+  }
+
+  /** show `count` packed instances (0 hides) */
+  private show(count: number): number {
+    if (this.isIndirect) {
+      setIndirectCount(this.mesh, count);
+      if (!this.bundled) this.mesh.visible = count > 0;           // outside a bundle an empty mesh still costs a draw: hide it
+    } else {
+      this.mesh.count = count;
+      this.mesh.visible = count > 0;
+    }
+    if (count > 0) this.everLive = true;
+    return count;
   }
 
   update(frustums: readonly THREE.Frustum[], cam?: THREE.Vector3, viewDist = Infinity, shadowDist = Infinity): number {
     const n = this.countTotal;
-    if (n === 0) { this.mesh.count = 0; this.mesh.visible = false; return 0; }
+    if (n === 0) return this.show(0);
 
     // Batch-level distance early-out: skip 100s of instances in 1 check
     const effVd = Math.min(viewDist, this.maxDist);
@@ -93,9 +118,7 @@ export class InstanceVisibility {
       const bdx = this.bx - camX, bdy = this.by - camY, bdz = this.bz - camZ;
       const batchCut = Math.max(maxLim, effShad) + this.br;
       if (bdx * bdx + bdy * bdy + bdz * bdz > batchCut * batchCut) {
-        this.mesh.count = 0;
-        this.mesh.visible = false;
-        return 0;
+        return this.show(0);
       }
       if (!sphereInFrustum(viewFrustum, this.bx, this.by, this.bz, this.br + 4 + Math.sqrt(bdx * bdx + bdy * bdy + bdz * bdz) * 0.12)) {   // padded: see below
         // Also ensure aggregate sphere intersects at least one shadow frustum if close enough to cast
@@ -106,9 +129,7 @@ export class InstanceVisibility {
           }
         }
         if (!inAnyShadow) {
-          this.mesh.count = 0;
-          this.mesh.visible = false;
-          return 0;
+          return this.show(0);
         }
       }
     }
@@ -175,9 +196,7 @@ export class InstanceVisibility {
       this.mesh.instanceMatrix.addUpdateRange(0, count * 16);
       this.mesh.instanceMatrix.needsUpdate = true;
     }
-    this.mesh.count = count;
-    this.mesh.visible = count > 0;
-    return count;
+    return this.show(count);
   }
 }
 

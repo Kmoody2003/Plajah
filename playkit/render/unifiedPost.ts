@@ -258,10 +258,19 @@ export function createPlaykitPostPipeline(
       if (useSsr) flatSpec.metalrough = vec2(0.0, 1.0);
       if (useTraa) flatSpec.velocity = vec2(0.0, 0.0);
       const flat = mrt(flatSpec);
+      // transparent particles (tyre smoke, spray, dust): alpha 0 in every extra target, so blending leaves the normal, roughness and
+      // velocity of what is behind them. A solid flat normal stamped each card's whole square into AO (a dark rectangle) and SSR (a light one).
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const clearSpec: Record<string, any> = { output };
+      if (useAo || useSsr) clearSpec.normal = vec4(0.5, 0.5, 1.0, 0.0);
+      if (useSsr) clearSpec.metalrough = vec4(0.0, 1.0, 0.0, 0.0);
+      if (useTraa) clearSpec.velocity = vec4(0.0, 0.0, 0.0, 0.0);
+      const clear = mrt(clearSpec);
       scene.traverse((o) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const m = (o as THREE.Points).material as any;
-        if ((o as THREE.Points).isPoints && m?.isNodeMaterial) m.mrtNode = flat;
+        if (!((o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite) || !m?.isNodeMaterial) return;
+        m.mrtNode = m.transparent && !m.depthWrite ? clear : flat;
       });
     }
 

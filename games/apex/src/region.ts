@@ -64,6 +64,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { CarProbe, type CarProbeGpuKit } from './carProbe';
 import { installDeferredBuilds, type DeferredBuilds } from './deferredBuilds';
+import { installRenderBundles, type RenderBundles } from '../../../playkit/render/renderBundles';
+import { CityBundles } from './cityBundles';
 import { installBitmapTextures, bitmapTextureStats, setPreviewUploads } from './bitmapTextures';
 import { BootPreviews, bootPreviews, setBootPreviews } from '../../../playkit/stream/bootPreviews';
 import { TreeOcclusion, grassBlocks } from './treeOcclusion';
@@ -204,6 +206,8 @@ import { HOSTS } from '../../../services/onair/hosts';
 import { BroadcastIntro, type IntroGridCar } from './broadcast/introDirector';   // broadcast intro
 import { buildPitRoad, pitSection, pitFootprint, planPitRoad, type PitPlan, type PitRoad } from './pitRoad';   // circuit pit road (the intro's garage shot)
 import { RACE_DAY_ANCHOR, radioHost, type IntroFormat } from './broadcast/introScript';   // broadcast intro
+import { RaceDayAnchor } from './broadcast/anchor';
+import { playCountdownTone } from './countdownSfx';                       // the countdown's 3-2-1 and GO tones
 import { cleanDriverName, requestPlajahName, resolveDriverName } from './broadcast/driverName';   // broadcast intro
 import { onAirNow } from '../../../services/onair/station';
 import { CopsAndRobbersMode, type PursuitRoleChoice } from './copsAndRobbers';
@@ -644,6 +648,7 @@ const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuL
 let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
 let webgpuPost: PlaykitPostHandle | null = null;
 let deferredBuilds: DeferredBuilds | null = null;
+let renderBundles: RenderBundles | null = null;
 // While a drive runs, ordinary world meshes build their shaders off the frame too (deferredBuilds.deferMesh): the countdown's first frames spent
 // 4.1 s in synchronous builds (2026-12-21 profile). The player's own car never sits out, and nothing outside the world scene is deferred, so post
 // passes and the menu showcase are untouched. Countdown long tasks 20.4 s -> 15.9 s, and 54.9 -> 43.9 s on a loaded machine (2026-12-21).
@@ -3721,6 +3726,8 @@ let cityFocusChanged: (() => void) | null = null;          // set by buildCity w
 const cityGroup = new THREE.Group();
 cityGroup.name = 'city';
 scene.add(cityGroup);
+/** warm city batches drawn from WebGPU render bundles (cityBundles.ts): opt-in ?bundles=1 (slower in its first measurement); regionViewer.bundles(false) turns it off */
+const cityBundles = new CityBundles(cityGroup);
 // Ultra-fast 2-draw-call architectural skyline proxy for 60 FPS Map Overview mode (~55k tris instead of 95M tris at 4.9 km altitude!)
 const mapSkylineGroup = new THREE.Group();
 mapSkylineGroup.name = 'map-skyline';
@@ -4330,7 +4337,7 @@ async function buildCity(): Promise<void> {
   };
   const loadV4Extras = async (mat: THREE.MeshStandardMaterial): Promise<FacadeV4Maps | undefined> => {
     // On WebGPU mid/low integrated GPUs (unified RAM/VRAM), skip extra 2K _orm & _hgt maps (~1.5 GB VRAM saved, keeps full v4 2K albedo + Marigold normal maps!)
-    if (LOW || TEXSET !== 'v4' || !mat.map || /glass/i.test(mat.name) || (USE_WEBGPU && perfTier !== 'high')) return undefined;
+    if (LOW || TEXSET !== 'v4' || !mat.map || /glass/i.test(mat.name) || (USE_WEBGPU && cityTier !== 'high')) return undefined;
     const stem = mat.name.replace(/_mat.*$/, '');
     if (!v4Tex.has(stem)) return undefined;
     // World-projected surfaces do not sample the height atlas.
@@ -4366,6 +4373,8 @@ async function buildCity(): Promise<void> {
   };
   const webgpuGlassCache = new Map<string, THREE.Material>();
   const webgpuFacadeCache = new Map<string, THREE.Material>();
+  /** the glTF material each shared facade material was made from: colour variants swap textures on that one (the TSL material has no .map until streaming delivers it) */
+  const facadeSource = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
   const finishMat = (mat: THREE.MeshStandardMaterial, v4Maps?: FacadeV4Maps, hasVtxColors = false): THREE.Material => {
     if (USE_WEBGPU && tslRegionCtx) {
       if (/glass/i.test(mat.name)) {
@@ -4373,7 +4382,7 @@ async function buildCity(): Promise<void> {
         let gm = webgpuGlassCache.get(tint);
         if (!gm) {
           // Always use the sky-mirror architectural TSL glass shader (only 3 shared materials across the whole city!)
-          gm = createApexGlassTslMaterial({ cityHeight: true, tint, leanMobile: perfTier !== 'high' || mobileProfile.isMobile, shared: tslRegionCtx.shared, gi: tslRegionCtx.gi }) as unknown as THREE.Material;
+          gm = createApexGlassTslMaterial({ cityHeight: true, tint, leanMobile: cityTier !== 'high' || mobileProfile.isMobile, shared: tslRegionCtx.shared, gi: tslRegionCtx.gi }) as unknown as THREE.Material;
           gm.name = 'glass_' + tint;
           webgpuGlassCache.set(tint, gm);
         }
@@ -4384,12 +4393,12 @@ async function buildCity(): Promise<void> {
         const vtx = hasVtxColors || Boolean(mat.vertexColors);
         // Keep full rich TSL facade lighting (2K albedo + Marigold normal relief + CUDA vertex AO + canyon AO + mortar AO + hero sky-mirror glass + Playkit SH9 GI bounce)
         // on ALL tiers, deduplicated into ~18 shared canonical materials (skipping only heavy 2-tap height parallax & per-pixel GI micro-noise on mid/low iGPUs)!
-        const useHeight = perfTier === 'high' ? (v4Maps?.heightMap ?? null) : null;
-        const tintHex = (isHero || perfTier === 'high') ? (mat.color?.getHex() ?? 0xffffff) : 0xffffff;
+        const useHeight = cityTier === 'high' ? (v4Maps?.heightMap ?? null) : null;
+        const tintHex = (isHero || cityTier === 'high') ? (mat.color?.getHex() ?? 0xffffff) : 0xffffff;
         // hero tex: shared masonry/render sets at their real-world size on repeating maps (glass, metal and hero facades keep their own UVs)
         const setName = /tex-shared-\d+-([a-z-]+)/.exec(`${mat.map.userData?.srcKey ?? ''} ${mat.map.name ?? ''} ${mat.name}`)?.[1] ?? '';
         const repeats = mat.map.wrapS === THREE.RepeatWrapping && mat.map.wrapT === THREE.RepeatWrapping;
-        const worldTileM = !isHero && HERO.tex && (perfTier === 'high' || repeats) ? HERO_TILE_M[setName] : undefined;
+        const worldTileM = !isHero && HERO.tex && (cityTier === 'high' || repeats) ? HERO_TILE_M[setName] : undefined;
         const mKey = [
           mat.map.userData?.srcKey ?? mat.map.uuid,
           mat.normalMap?.userData?.srcKey ?? '-',
@@ -4398,7 +4407,7 @@ async function buildCity(): Promise<void> {
           isHero ? 1 : 0,
           vtx ? 1 : 0,
           tintHex.toString(16),
-          perfTier === 'high' ? 'H' : 'L',
+          cityTier === 'high' ? 'H' : 'L',
           worldTileM ?? '-',
           /12-bronze|14-steel|21-corrugated|13-copper/.test(mat.name) ? 'M' : 'S',
         ].join('|');
@@ -4415,12 +4424,13 @@ async function buildCity(): Promise<void> {
             tintHex,
             worldTileM,
             metalTrim: /12-bronze|14-steel|21-corrugated|13-copper/.test(mat.name),
-            leanGi: perfTier !== 'high',
+            leanGi: cityTier !== 'high',
             shared: tslRegionCtx.shared,
             gi: tslRegionCtx.gi,
           }) as unknown as THREE.Material;
           fm.name = mat.name;
           webgpuFacadeCache.set(mKey, fm);
+          facadeSource.set(fm, mat);
           bindCityMap(fm, mat.map, 'map');
           bindCityMap(fm, mat.normalMap, 'normalMap');
         }
@@ -4519,7 +4529,7 @@ async function buildCity(): Promise<void> {
   const variantOf = (it: CityItem): number => {
     if (location.search.includes('variants=0') || it.kind !== 'generic' || !variantTypes[it.slug]?.schemes?.length) return 0;     // ?variants=0: every building keeps its own materials
     // On WebGPU mid/low iGPUs (without BatchedMesh multi_draw), keep 1 canonical scheme per generic building type (cuts city draw calls in half!)
-    if (USE_WEBGPU && perfTier !== 'high') return 0;
+    if (USE_WEBGPU && cityTier !== 'high') return 0;
     const rawN = variantTypes[it.slug].schemes.length;
     const n = rawN;
     if (n <= 1) return 0;
@@ -4539,6 +4549,7 @@ async function buildCity(): Promise<void> {
       for (const role of ['facade', 'trim', 'roof'] as const) if (d[role] && t[role] && d[role] !== t[role] && !map.has(d[role])) map.set(d[role], t[role]);
       const clone = base.clone(true);
       const made = new Map<THREE.Material, THREE.Material>();
+      const finished = new Map<THREE.Material, THREE.Material>();
       const jobs: Promise<void>[] = [];
       clone.traverse((o) => {
         const m = o as THREE.Mesh;
@@ -4548,13 +4559,26 @@ async function buildCity(): Promise<void> {
           const to = map.get(stem);
           if (!to) return mat;
           if (made.has(mat)) return made.get(mat)!;
-          const nm = mat.clone();
+          const from = facadeSource.get(mat) ?? mat;
+          const nm = from.clone();
           nm.name = to + '_mat';
           made.set(mat, nm);
           const set = async (k: 'map' | 'normalMap' | 'roughnessMap', suffix: 'base' | 'nrm' | 'rgh'): Promise<void> => {
             if (suffix === 'rgh' && TEXSET === 'v4' && v4HasOrm && v4Tex.has(to)) { nm.roughnessMap = null; return; }
-            const old = mat[k] as THREE.Texture | null;
+            const old = from[k] as THREE.Texture | null;
             if (!old) return;
+            if (DEFER_CITY_TEX && suffix !== 'rgh') {
+              // the same placeholder-then-stream path as the base models, whatever has streamed so far: the variant's look must not depend on load order
+              const file = `${to}_${suffix}.png`, done = streamedTexDone.get(file);
+              if (done) { nm[k] = getSharedTex(done, old, file, old.colorSpace); return; }
+              const ph = (await (manager.getHandler(file) as unknown as GpuTextureLoader).loadAsync(file)).clone();
+              ph.wrapS = old.wrapS; ph.wrapT = old.wrapT; ph.repeat.copy(old.repeat); ph.offset.copy(old.offset); ph.rotation = old.rotation; ph.center.copy(old.center);
+              ph.flipY = old.flipY; ph.colorSpace = old.colorSpace; ph.anisotropy = old.anisotropy;
+              ph.minFilter = old.minFilter; ph.magFilter = old.magFilter;   // a DataTexture defaults to nearest: the sampler outlives the placeholder and the streamed texture turned to per-pixel noise
+              ph.userData._isPlaceholder = true; ph.userData.srcKey = file; ph.needsUpdate = true;
+              nm[k] = ph;                                          // finishMat binds it to the stream (bindCityMap)
+              return;
+            }
             const baseTx = await loadSwap(to, suffix);
             nm[k] = getSharedTex(baseTx, old, `${to}_${suffix}.png`, old.colorSpace);
           };
@@ -4564,11 +4588,7 @@ async function buildCity(): Promise<void> {
             const finalM = finishMat(nm as THREE.MeshStandardMaterial, v4m, Boolean(m.geometry?.getAttribute?.('color')));
             if (finalM !== nm) {
               made.set(mat, finalM);
-              if (Array.isArray(m.material)) {
-                m.material = m.material.map((xm) => (xm === nm ? finalM : xm));
-              } else if (m.material === nm) {
-                m.material = finalM;
-              }
+              finished.set(nm, finalM);
             }
           })());
           return nm;
@@ -4576,6 +4596,11 @@ async function buildCity(): Promise<void> {
         m.material = Array.isArray(m.material) ? m.material.map((x) => swap(x as THREE.MeshStandardMaterial)) : swap(m.material as THREE.MeshStandardMaterial);
       });
       await Promise.all(jobs);
+      // every mesh, not just the first to ask: the others sharing the material kept its untextured stand-in for good
+      clone.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map((x) => finished.get(x) ?? x) : finished.get(m.material) ?? m.material;
+      });
       return clone;
     })().catch((e) => { console.warn('variant failed', key, e); return load(kind, slug); }));
     return vprotos.get(key)!;
@@ -4591,6 +4616,7 @@ async function buildCity(): Promise<void> {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(it);
   }
+  cityBundles.reset();
   cityGroup.clear();
   buildMapSkyline(cityItems);
   const showBuildings = (document.getElementById('tBld') as HTMLInputElement).checked;
@@ -4601,12 +4627,14 @@ async function buildCity(): Promise<void> {
   cityCellBatches?.dispose(); cityCellBatches = null;
   cityCoreReady = false;
   cityFullyBuilt = false;
-  const CITY_CELLS = USE_WEBGPU && (fastHigh || perfTier !== 'high') && !location.search.includes('citycells=0');
+  const CITY_CELLS = USE_WEBGPU && !location.search.includes('citycells=0');   // merged cells on every tier (12-22: high too, ~2-4x fewer city draws); ?citycells=0: one instanced mesh per part
   if (CITY_BATCH) {
     cityBatches = new CityBatches([]);
     cityGroup.add(cityBatches.group);
   } else if (CITY_CELLS) {
-    cityCellBatches = new CityCellBatches();
+    // the full high tier keeps the shadows of buildings outside the view; lean tiers drop those casters
+    cityCellBatches = new CityCellBatches(cityTier === 'high' && !fastHigh);
+    cityCellBatches.focus = () => cityFocus && { x: cityFocus.x, z: cityFocus.z, r: CITY_NEAR_R };
     cityGroup.add(cityCellBatches.group);
   }
   // Priority-sort building groups so ALL Downtown + Ironport Grand Circuit corridor landmarks & blocks
@@ -4645,7 +4673,7 @@ async function buildCity(): Promise<void> {
     proto.updateMatrixWorld(true);
     // On WebGPU mid/low iGPUs, strip tiny generic sub-meshes & __v4_* micro-trims BEFORE merging each building prototype by material
     // — collapses 15-30 separate GLTF mesh nodes per generic AND hero skyscraper down to 4-6 clean InstancedMeshes!
-    if (USE_WEBGPU && perfTier !== 'high' && !proto.userData._mergedByMat) {
+    if (USE_WEBGPU && cityTier !== 'high' && !proto.userData._mergedByMat) {
       const drop: THREE.Mesh[] = [];
       const closeTrim: THREE.Mesh[] = [];
       proto.traverse((o) => {
@@ -4675,12 +4703,12 @@ async function buildCity(): Promise<void> {
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
       const isV4Micro = /__v4_/.test(m.name);
       // On WebGPU mid/low iGPUs, skip __v4_* micro-trim & tiny (< 2.8 m) generic sub-meshes that multiply draw calls without changing silhouette
-      if (USE_WEBGPU && perfTier !== 'high' && ((isV4Micro && !(kind === 'hero' && CITY_CELLS)) || (kind === 'generic' && (m.geometry.boundingSphere?.radius ?? 5) < 2.8))) continue;
+      if (USE_WEBGPU && cityTier !== 'high' && ((isV4Micro && !(kind === 'hero' && CITY_CELLS)) || (kind === 'generic' && (m.geometry.boundingSphere?.radius ?? 5) < 2.8))) continue;
       const transforms = placements.map((placement) => placement.clone().multiply(m.matrixWorld));
       const isHeroRelief = kind === 'hero' && /_front$/i.test(m.name);
       const bRad = m.geometry.boundingSphere?.radius ?? 5;
       // Main building shells cast exact macro shadows; on iGPU mid/low only hero landmarks & tall buildings (>= 12 m radius) cast shadows to cut shadow-pass spikes!
-      const castShadow = !isV4Micro && !isHeroRelief && ((USE_WEBGPU && perfTier !== 'high') ? (kind === 'hero' || bRad >= 12) : bRad >= 4.5);
+      const castShadow = !isV4Micro && !isHeroRelief && ((USE_WEBGPU && cityTier !== 'high') ? (kind === 'hero' || bRad >= 12) : bRad >= 4.5);
       // Batch generic buildings AND shared-material hero sub-meshes (glass, trims, __v4_* cornices/pilasters, roofs)
       // into CityBatches to eliminate ~280 redundant 1-instance hero draws! Keep hero-unique facades & central-station unbatched.
       const matName = ((m.material as THREE.Material)?.name ?? '');
@@ -4703,6 +4731,7 @@ async function buildCity(): Promise<void> {
       if (isV4Micro) batch.maxDist = 175;
       cityVisibility.batches.push(batch);
       cityGroup.add(batch.mesh);
+      cityBundles.track(batch);
     }
     done += items.length;
   };
@@ -4845,6 +4874,8 @@ async function buildCity(): Promise<void> {
   }
   const queue = allEntries.slice();
   const inFlight = new Set<CityEntry>();
+  /** outer-city building groups merged per round on the full high tier */
+  const OUTER_FLUSH = 60;
   let pending: { parts: CityPart[]; entries: CityEntry[] } = { parts: [], entries: [] };
   const unflushed = new Set<CityEntry>();
   let flushChain: Promise<void> = Promise.resolve();
@@ -4852,7 +4883,9 @@ async function buildCity(): Promise<void> {
     const batch = pending;
     pending = { parts: [], entries: [] };
     if (!batch.parts.length) { for (const e of batch.entries) unflushed.delete(e); return flushChain; }
-    flushChain = flushChain.then(async () => {
+    // merged cells share one nearest-first queue, so their flushes overlap; the batched path keeps its order
+    const before = flushChain;
+    const own = (CITY_BATCH ? before : Promise.resolve()).then(async () => {
       try {
         if (CITY_BATCH && cityBatches) {
           await cityBatches.appendPartsSliced(batch.parts, driving ? mobileProfile.cpu.liveSliceMs : (mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : 8));
@@ -4860,12 +4893,18 @@ async function buildCity(): Promise<void> {
           const cellSz = mobileProfile.isMobile ? mobileProfile.memory.cityCellSizeM : 520;
           const cellMaxV = mobileProfile.isMobile ? mobileProfile.memory.cityCellMaxVerts : 140000;
           const bootSlice = mobileProfile.isMobile ? mobileProfile.cpu.bootSliceMs : bootDismissed ? 4 : 10;
-          await cityCellBatches.appendPartsSliced(batch.parts, cellSz, cellMaxV, driving ? mobileProfile.cpu.liveSliceMs : bootSlice);
+          // Before the lights go out, merging takes up to a third of each frame: a fixed 4 ms out of a 150 ms frame took minutes. Mid-race it stays at the live slice.
+          const slice = (frameMs: number): number => {
+            const racing = !!driving && driving.circuitId !== 'free' && driving.lock <= 0;
+            const base = driving ? mobileProfile.cpu.liveSliceMs : bootSlice;
+            return racing || mobileProfile.isMobile ? base : Math.max(base, Math.min(40, frameMs * 0.33));
+          };
+          await cityCellBatches.appendPartsSliced(batch.parts, cellSz, cellMaxV, slice);
         }
       } catch (e) { console.error('city batching failed', e); }
       for (const e of batch.entries) unflushed.delete(e);
     });
-    return flushChain;
+    return (flushChain = Promise.all([before, own]).then(() => undefined));
   };
   // distance from the focus to a group's nearest building, cached per focus
   let distVer = -1;
@@ -4888,7 +4927,11 @@ async function buildCity(): Promise<void> {
   const checkNear = async (): Promise<void> => {
     if (cityNearReady || !cityFocus || nearLeft()) return;
     const v = cityFocusVersion;
-    if ([...unflushed].some(isNear)) await flushParts();
+    // merged cells: ready as soon as the cells around the start line are in, not the whole flush (a building type's group spans the whole city)
+    if ([...unflushed].some(isNear)) {
+      const all = flushParts();
+      if (cityCellBatches) { await Promise.resolve(); await cityCellBatches.nearMerged(); } else await all;
+    }
     if (v === cityFocusVersion && !nearLeft() && !cityNearReady) {
       cityNearReady = true;
       resolveFirstGrid();
@@ -4932,6 +4975,8 @@ async function buildCity(): Promise<void> {
       if (!coreDone && !bootDismissed) bootHeartbeat();                // each downtown block in counts as progress for the splash's stall watchdog
       await checkNear();
       if (!coreDone && !coreLeft()) coreDone = onCore();
+      // full high tier: the outer city joins in rounds, nearest first. (Lean tiers hold it for one flush after the race: fewer cells, no mid-race merging.)
+      else if (coreDone && CITY_CELLS && !fastHigh && cityTier === 'high' && pending.entries.length >= OUTER_FLUSH) void flushParts();
     }
   };
   const onCore = async (): Promise<void> => {
@@ -10774,16 +10819,19 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
     // Streamlined GT-R scan opponents ('traffic' on iGPUs = ~12 draws/car instead of ~85 draws/car, cutting 1,017 AI draws -> ~72 draws!)
     const oppQuality = leanAiGrid ? 'traffic' : 'hero';
     m.userData.opp = { id: oppCarId, paint: r.paintHex, quality: oppQuality };        // a replay swaps lean opponents up to the hero build (setReplayHeroCars)
+    m.userData.oppReady = false;                                                      // the broadcast intro films the grid once every real body is in (introShowReady)
     const delay = idx < 3 ? 0 : (idx - 2) * 110;
     setTimeout(() => {
-      if (gen !== runGen || !m.parent) return;
-      void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality).then((realOpp) => {
+      if (gen !== runGen || !m.parent) { m.userData.oppReady = true; return; }
+      void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality).then(async (realOpp) => {
         if (gen !== runGen || !m.parent) return;
         while (m.children.length) m.remove(m.children[0]);
         m.add(realOpp);
         m.userData.update = realOpp.userData.update;
         carProbe?.apply(m, 0.85);
-      }).catch(() => { /* keep sculpted fallback */ });
+        // its shaders before the show films it: a body first drawn mid-shot compiled on the frame (the grid hitched, or showed a gap)
+        if (USE_WEBGPU) await (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(m, camera, scene)?.catch(() => undefined);
+      }).catch(() => { /* keep sculpted fallback */ }).finally(() => { m.userData.oppReady = true; });
     }, delay);
   }
   // Only open point-to-point stages (like Pinewood Rally) use single-pass PathProgress; all closed circuits use multi-lap competition tracking!
@@ -10962,8 +11010,19 @@ function introRaceReady(): boolean {
   if (!s) return true;
   const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === HARB || s.circuitId === IND;
   const extra = (window as unknown as { __apexRaceReady?: () => boolean }).__apexRaceReady;
-  const elapsed = performance.now() - s.readyStartedAt;
-  return (!!s.car.userData.scanReady || elapsed > 2200) && (!needCity || elapsed > 1200 || cityGridReady(s.circuitId)) && (!extra || extra());
+  // the safety valve only: the show runs ~20 s, so the old 2.2 s / 1.2 s fallbacks had always passed and the race went on half-loaded
+  const late = performance.now() - s.readyStartedAt > 25000;
+  return late || (!!s.car.userData.scanReady && (!needCity || cityGridReady(s.circuitId)) && gridCarsIn() && (!extra || extra()));
+}
+/** every grid car has its real body in (or gave up on it), shaders compiled */
+function gridCarsIn(): boolean { return aiMeshes.every((m) => m.userData.oppReady !== false); }
+/** what the broadcast's own shots film is in: the player's car, the grid and (street circuits) the city round the start */
+function introShowReady(): boolean {
+  const s = driving;
+  if (!s) return true;
+  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === HARB || s.circuitId === IND;
+  // and the briefing's shader warm-up of the start (the grid and aerial views): a building whose wall shader is still compiling is drawn with no walls
+  return !!s.car.userData.scanReady && gridCarsIn() && (!needCity || cityGridReady(s.circuitId)) && (!USE_WEBGPU || driveCriticalDone.has(s.circuitId) || !(driveWarmBusy && cityFocus?.id === s.circuitId));   // only while one is running
 }
 /** the drone fly-in from a given pose (the intro's clouds) down to the chase camera behind the player's grid slot */
 function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near: number): void {
@@ -11311,9 +11370,15 @@ async function warmDriveView(id: string): Promise<void> {
     grid.position.set(s.p[0] - sy * 5.8, gy + 1.6, s.p[1] - cy * 5.8);
     grid.lookAt(s.p[0] + sy * 9, gy + 0.95, s.p[1] + cy * 9);
     grid.updateMatrixWorld();
+    // the race-day anchor, built and compiled now (beside the start line, off the road) so the show opens on her, not on her mic with her body
+    // still compiling; the show takes her over (RaceDayAnchor.adopt)
+    if (introQ() !== 'off' && CLOSED_CIRCUITS.has(id)) {
+      RaceDayAnchor.prewarm(scene, new THREE.Vector3(s.p[0] + cy * 14, gy, s.p[1] - sy * 14), (o) => (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, grid, scene)?.catch(() => undefined));
+    }
     // the rivals' textured shells, built now (into scancar's pool) instead of during the swoop, and stood on the road ahead of the grid camera
-    // for the critical pass, so their pipelines exist before START (capped: a slow build never holds the briefing)
-    const rivals = await Promise.race([prebuildRaceOpponents(gridOpponentIds(id)), new Promise<THREE.Group[]>((r) => setTimeout(() => r([]), 450))]);
+    // for the critical pass, so their pipelines exist before START (this runs behind the briefing: START does not wait for it; 450 ms was too short
+    // for a 12-car field, so the grid's bodies were built and compiled mid-show and their slots stood empty)
+    const rivals = await Promise.race([prebuildRaceOpponents(gridOpponentIds(id)), new Promise<THREE.Group[]>((r) => setTimeout(() => r([]), 4000))]);
     if (driving || cityFocus?.id !== id || !mapMode) return;
     const rivalStage = new THREE.Group();
     rivals.forEach((g, i) => { g.position.set(s.p[0] + sy * (12 + i * 6), gy, s.p[1] + cy * (12 + i * 6)); g.rotation.set(0, yaw, 0); rivalStage.add(g); });
@@ -11563,10 +11628,11 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
             player: { name: me, car: myCar, slot, carNumber: carNumberFor(me) }, weather: wxNow ? wxNow.label.toLowerCase() : null,
           },
           ready: introRaceReady,
+          showReady: introShowReady,
           entry: { pos: entryFromPos.clone(), look: entryFromLook.clone(), fov: entryFromFov },
           voice: () => (document.getElementById('tHostVoice') as HTMLInputElement | null)?.checked ?? false,
           duck: (on) => { if (driving) setMusicDuck(on ? 0.35 : 1.0); },
-          compile: (o) => { if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, camera, scene)?.catch(() => undefined); },
+          compile: (o) => (USE_WEBGPU ? (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, camera, scene)?.catch(() => undefined) : undefined),
           store,
           circuitId: id,                                                  // the anchor's circuit-specific recorded lines
           audio: () => { const ctx = gameAudio.context, dest = gameAudio.sfxOut; return ctx && dest ? { ctx, dest } : null; },   // her recorded voice, through the game's mix
@@ -11800,6 +11866,14 @@ function crashStep(dt: number, s: DriveState, mode: CrashMode, bumped: boolean, 
   carContact.rel = 0; carContact.other = null;
 }
 
+/** the countdown's tone, once per number and once for GO (countdownSfx.ts), on the game's SFX bus */
+const countToneSeen = new WeakMap<object, string>();
+function countTone(s: object, mark: string): void {
+  if (countToneSeen.get(s) === mark) return;
+  countToneSeen.set(s, mark);
+  const ctx = gameAudio.context, dest = gameAudio.sfxOut;
+  if (ctx && dest) playCountdownTone(ctx, dest, mark === 'GO' ? 'go' : 'count');
+}
 function stepDrive(dt: number, presentationDt: number): void {
   gridDirector.restore(camera);
   if (gridCabin) { gridCabin.visible = false; gridCabin = undefined; }
@@ -11858,11 +11932,13 @@ function stepDrive(dt: number, presentationDt: number): void {
       const n = Math.min(3, Math.max(1, Math.ceil(s.lock)));
       countEl.style.display = 'block';
       countEl.textContent = String(n);
+      countTone(s, String(n));
     } else {
       // Exact instant s.lock reaches 0: show non-blocking GO while the player IMMEDIATELY has 100% control on this very frame!
       s.goShow = 0.75;
       countEl.style.display = 'block';
       countEl.textContent = 'GO';
+      countTone(s, 'GO');
     }
   } else if (!introFlying && !preparing && !inVictory && s.goShow > 0) {
     s.goShow = Math.max(0, s.goShow - dt);
@@ -13037,6 +13113,10 @@ async function boot(): Promise<void> {
       // Streamed instanced chunks build their shaders in the background and sit out until ready, instead of freezing the frame that first draws them
       // (deferredBuilds.ts). ?syncbuild=1 or regionViewer.asyncBuilds(false) puts three's in-frame builds back (the teaser capture steps a fake clock).
       if (apexBackend === 'webgpu' && !location.search.includes('syncbuild=1')) deferredBuilds = installDeferredBuilds(renderer);
+      // static city parts replayed from recorded render bundles (playkit/render/renderBundles.ts, cityBundles.ts): OPT-IN (?bundles=1). Measured
+      // 2026-12-22 (RTX 4070 laptop, Ironport race, same session A/B): draw CPU 229/249 ms on vs 125 ms off. three's replay still refreshes every
+      // bundled object's uniforms each frame the camera moves, and bundled batches with no instances on screen still draw (empty), +1,200 draws.
+      if (apexBackend === 'webgpu' && /[?&]bundles=1/.test(location.search)) { renderBundles = installRenderBundles(renderer); if (renderBundles) InstanceVisibility.indirect = true; }
       // texture images as ImageBitmaps on WebGPU (~8x cheaper uploads per pixel, decode off the main thread; bitmapTextures.ts); ?bitmaps=0 turns it off
       if (apexBackend === 'webgpu' && !/[?&]bitmaps=0/.test(location.search) && installBitmapTextures()) setPreviewUploads(previewUploads, (t) => renderer.initTexture?.(t));
       if (apexBackend !== 'webgpu') console.warn('[apex-webgpu] no WebGPU device in this browser: running on WebGL2 (fallback)');
@@ -14185,7 +14265,7 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
   if (import.meta.env.DEV) (window as any).apexAuditHooks = { paintedRoad, onRoadFoot, insideBuilding, onCourse, grassOk, railBlocked };   // map-wide geometry audit (review scripts)
-  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), streamUploads: uploads.stats, mips: { ...mipStats }, stream: activeStream?.residency, strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, bitmapTextures: () => bitmapTextureStats(), previews: () => bootPreviews()?.stats ?? null, surfGridCheck: () => ({ ...surfGrid.stats, ...surfGrid.compareWithRebuild(driveSurfaces) }), freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), streamUploads: uploads.stats, mips: { ...mipStats }, stream: activeStream?.residency, strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: (renderer.info.render as unknown as { drawCalls?: number }).drawCalls ?? renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, bitmapTextures: () => bitmapTextureStats(), previews: () => bootPreviews()?.stats ?? null, surfGridCheck: () => ({ ...surfGrid.stats, ...surfGrid.compareWithRebuild(driveSurfaces) }), bundles: (on?: boolean) => { if (on !== undefined && renderBundles) { renderBundles.enabled = on; cityBundles.enabled = on; if (!on) cityBundles.release(); } return { installed: !!renderBundles, on: renderBundles?.enabled ?? false, ...cityBundles.stats() }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -15392,6 +15472,7 @@ function frame(now: number): void {
         ? (sunShadows.shadowLights as unknown as THREE.DirectionalLight[])
         : [sun];
     cityVisibility.update(camera, activeShadowLights, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3);
+    if (renderBundles) { const ds = deferredBuilds?.stats(); cityBundles.step(performance.now(), !ds || (ds.pending === 0 && ds.queued === 0)); }
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, frameNo % 3, 3); }
     if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); }
     spatialCuller.update(camera, renderer, false, baseCullView, tierCfg.cullShadowDist, shadowStride, sun);
@@ -15599,7 +15680,7 @@ function frame(now: number): void {
     else renderer.render(scene, camera);
     if (gl) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const t3 = performance.now();
-    if (i >= warm) { t.push(t3 - t0); veg.push(t1 - t0); cull.push(t2 - t1); rend.push(t3 - t2); calls = renderer.info.render.calls; tris = renderer.info.render.triangles; }
+    if (i >= warm) { t.push(t3 - t0); veg.push(t1 - t0); cull.push(t2 - t1); rend.push(t3 - t2); calls = (renderer.info.render as unknown as { drawCalls?: number }).drawCalls ?? renderer.info.render.calls; tris = renderer.info.render.triangles; }
   }
   renderer.info.autoReset = auto;
   if (wasMap) setMapMode(true);

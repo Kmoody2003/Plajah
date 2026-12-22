@@ -170,6 +170,9 @@ export class CityBatches {
   dispose(): void { for (const b of this.batches) b.mesh.dispose(); this.group.clear(); this.batches = []; }
 }
 
+interface Entry { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
+interface Bucket { material: THREE.Material; castShadow: boolean; maxDist: number; items: Entry[]; cx: number; cz: number; cellSize: number; merge: () => void }
+
 /**
  * WebGPU-friendly spatial-cell static city merger: instead of 100+ per-model InstancedMeshes
  * (or BatchedMesh which loops per-instance without WebGPU multi-draw), merges buildings within
@@ -188,14 +191,34 @@ export class CityCellBatches {
   get drawCalls(): number { return this.cells.length; }
   get instances(): number { return this.instCount; }
 
-  constructor() {
+  /** `offscreenShadows`: cells outside the view still cast into it (three culls each cell per camera); otherwise a cell out of view is off altogether */
+  constructor(private readonly offscreenShadows = false) {
     this.group.name = 'city-cells';
   }
 
-  async appendPartsSliced(parts: CityPart[], cellSize = 360, maxVerts = 80000, msBudget = 10): Promise<void> {
+  /** where the player is headed: the queue always merges the cell nearest to this next, whichever call added it; read again for every cell, so it may move */
+  focus: () => { x: number; z: number; r: number } | null = () => null;
+  private queue: Bucket[] = [];
+  private nearWaiters: Array<() => void> = [];
+  private pumping = false;
+
+  private distSq(b: Bucket, f: { x: number; z: number }): number {
+    const edge = (c: number, p: number): number => Math.max(c * b.cellSize - p, p - (c + 1) * b.cellSize, 0);
+    return edge(b.cx, f.x) ** 2 + edge(b.cz, f.z) ** 2;
+  }
+  private nearLeft(): boolean {
+    const f = this.focus();
+    return !f ? this.queue.length > 0 : this.queue.some((b) => this.distSq(b, f) <= f.r * f.r);
+  }
+  /** resolves once no queued cell reaches into the focus radius */
+  nearMerged(): Promise<void> {
+    return this.nearLeft() ? new Promise((r) => this.nearWaiters.push(r)) : Promise.resolve();
+  }
+
+  /** Queue parts for merging; resolves when all of them are in. `msBudget`: merge time per frame, or a function of the last frame's length
+   *  (a fixed few ms starves when frames are slow). */
+  async appendPartsSliced(parts: CityPart[], cellSize = 360, maxVerts = 80000, msBudget: number | ((frameMs: number) => number) = 10): Promise<void> {
     if (!parts.length) return;
-    interface Entry { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
-    interface Bucket { material: THREE.Material; castShadow: boolean; maxDist: number; items: Entry[] }
     const buckets = new Map<string, Bucket>();
 
     for (const p of parts) {
@@ -211,7 +234,7 @@ export class CityCellBatches {
         const key = `${cx},${cz}|${mKey}`;
         let b = buckets.get(key);
         if (!b) {
-          b = { material: p.material, castShadow: p.castShadow, maxDist: md, items: [] };
+          b = { material: p.material, castShadow: p.castShadow, maxDist: md, items: [], cx, cz, cellSize, merge: () => { /* set below */ } };
           buckets.set(key, b);
         }
         b.items.push({ geometry: p.geometry, matrix: m });
@@ -244,7 +267,7 @@ export class CityCellBatches {
           mesh.name = 'city-cell';
           mesh.castShadow = castShadow;
           mesh.receiveShadow = true;
-          mesh.frustumCulled = false;
+          mesh.frustumCulled = this.offscreenShadows;
           mesh.matrixAutoUpdate = false;
           mesh.visible = false;
           const sphere = merged.boundingSphere ? merged.boundingSphere.clone() : new THREE.Sphere();
@@ -258,10 +281,17 @@ export class CityCellBatches {
       resetBounds();
     };
 
-    const bucketList = [...buckets.values()];
-    let t0 = performance.now();
-    for (let bi = 0; bi < bucketList.length; bi++) {
-      const b = bucketList[bi];
+    let left = buckets.size;
+    if (!left) return;
+    const allIn = new Promise<void>((resolve) => {
+      for (const b of buckets.values()) b.merge = () => {
+        try { mergeBucket(b); } finally {
+          if (--left === 0) { for (const ng of normCache.values()) ng.dispose(); normCache.clear(); resolve(); }
+        }
+      };
+    });
+    const mergeBucket = (b: Bucket): void => {
+      resetBounds();
       const colours = Boolean((b.material as THREE.MeshStandardMaterial).vertexColors);
       let geos: THREE.BufferGeometry[] = [];
       let vSum = 0;
@@ -300,13 +330,36 @@ export class CityCellBatches {
         vSum += vc;
       }
       flush(geos, b.material, b.castShadow, b.maxDist);
-      if (bi + 1 < bucketList.length && performance.now() - t0 >= msBudget) {
+    };
+    this.queue.push(...buckets.values());
+    void this.pump(typeof msBudget === 'number' ? () => msBudget : msBudget);
+    await allIn;
+  }
+
+  private async pump(budgetFor: (frameMs: number) => number): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    let t0 = performance.now(), budget = budgetFor(16);
+    while (this.queue.length) {
+      const f = this.focus();
+      let at = 0, best = Infinity;
+      if (f) for (let i = 0; i < this.queue.length; i++) {
+        const d = this.distSq(this.queue[i], f);
+        if (d < best) { best = d; at = i; }
+      }
+      const b = this.queue[at];
+      this.queue[at] = this.queue[this.queue.length - 1];
+      this.queue.pop();
+      try { b.merge(); } catch (e) { console.warn('CityCellBatches: skipped cell', e); }
+      if (this.nearWaiters.length && !this.nearLeft()) for (const r of this.nearWaiters.splice(0)) r();
+      if (this.queue.length && performance.now() - t0 >= budget) {
         await new Promise<void>((r) => requestAnimationFrame(() => r()));
-        t0 = performance.now();
+        const now = performance.now();
+        budget = budgetFor(now - t0);
+        t0 = now;
       }
     }
-    for (const ng of normCache.values()) ng.dispose();
-    normCache.clear();
+    this.pumping = false;
   }
 
   update(camera: THREE.Camera, viewDist = this.viewDist, shadowDist = this.shadowDist): void {
@@ -321,7 +374,7 @@ export class CityCellBatches {
       const effVd = Math.min(viewDist, c.maxDist);
       const lim = effVd + sp.radius + (c.mesh.visible ? 45 : 0);
       const d2 = dx * dx + dy * dy + dz * dz;
-      const vis = d2 < lim * lim && this.frustum.intersectsSphere(sp);
+      const vis = d2 < lim * lim && (this.offscreenShadows || this.frustum.intersectsSphere(sp));
       c.mesh.visible = vis;
       if (c.baseCastShadow) {
         const sLim = shadowDist + sp.radius;
@@ -331,6 +384,8 @@ export class CityCellBatches {
   }
 
   dispose(): void {
+    this.queue = [];
+    for (const r of this.nearWaiters.splice(0)) r();
     for (const c of this.cells) c.mesh.geometry.dispose();
     this.group.clear();
     this.cells = [];

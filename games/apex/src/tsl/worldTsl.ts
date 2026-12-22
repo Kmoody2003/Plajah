@@ -1457,7 +1457,7 @@ export function createApexIronportTerrainTslMaterial(
     col = mix(vec3(0.031, 0.067, 0.110), col, edgeFade);
 
     void modelWorldMatrix; void positionView;
-    if (cliffL) mat.normalNode = normalize(normalWorldGeometry.add(cliffL.pert.mul(float(1.0).sub(road)))).transformDirection(cameraViewMatrix);
+    if (cliffL) mat.normalNode = normalize(cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.add(cliffL.pert.mul(float(1.0).sub(road)))), 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
     mat.colorNode = col;
     mat.roughnessNode = clamp(rough, 0.04, 0.98);
     mat.metalnessNode = mix(float(0.0), float(0.06), gPud);
@@ -1629,7 +1629,7 @@ export function createApexIronportTerrainTslMaterial(
     const k = clamp(road.add(walk), 0.0, 1.0).mul(float(1.0).sub(smoothstep(float(60.0), float(220.0), camD)));
     const nG = normalWorldGeometry;
     const nW = normalize(nG.add(vec3(tn.x, float(0.0), tn.y).mul(k)));
-    mat.normalNode = nW.transformDirection(cameraViewMatrix);
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nW, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
     heroNW = nW;
   } else {
     rough = mix(rough, float(0.84), road);
@@ -1637,7 +1637,7 @@ export function createApexIronportTerrainTslMaterial(
   if (cliffF) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const baseN: any = heroNW ?? normalWorldGeometry, cliffNW: any = normalize(baseN.add(cliffF.pert.mul(float(1.0).sub(road))));
-    mat.normalNode = cliffNW.transformDirection(cameraViewMatrix);
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(cliffNW, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
   }
   if (APEX_ASPHALT_OLD) rough = mix(rough, float(0.42), gWet);
   else {

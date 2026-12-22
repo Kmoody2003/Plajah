@@ -24,11 +24,14 @@ export interface IntroDeps {
   home: Home;
   /** the race can start smoothly (car, grid scenery and shaders in) */
   ready(): boolean;
+  /** what the show's own shots film is in: the player's car, the grid's real cars and the city round the start. The show holds on its
+   *  opening frame until then (with the anchor built), at most PREP_CAP_SEC, so no shot cuts to a half-loaded grid or a floating mic */
+  showReady?(): boolean;
   /** say the lines aloud (the Settings host-voice switch) */
   voice(): boolean;
   duck?(on: boolean): void;
   /** compile an object's shaders in the background before it is first drawn */
-  compile?(o: THREE.Object3D): void;
+  compile?(o: THREE.Object3D): void | Promise<unknown>;
   /** the camera the race was started from (the briefing's view): the show opens there, on a view whose shaders the briefing already compiled */
   entry?: { pos: THREE.Vector3; look: THREE.Vector3; fov: number };
   /** the player's bay on the circuit's pit road (its door, and the way the door faces): the garage shot is there; without one a garage is built beside the grid */
@@ -45,6 +48,8 @@ export interface IntroDeps {
 export interface IntroHandoff { from: THREE.Vector3; look: THREE.Vector3; fov: number; near: number }
 
 const ease = (u: number): number => u * u * (3 - 2 * u);
+/** the longest the show waits on its opening frame for the grid, the city and the anchor before it goes on air anyway */
+const PREP_CAP_SEC = 12;
 /** the open: the briefing camera's orbit runs this long, then the show cuts to the anchor for her welcome */
 const OPEN_CUT = 1.4;
 /** her pit-lane link: the pause before she speaks, and the tail before the camera cranes up to the sky */
@@ -131,6 +136,9 @@ export class BroadcastIntro {
   private seed: number;
   /** the anchor on camera (circuit races): her avatar at the media spot, her recorded clips, and which clip each beat plays */
   private anchor: RaceDayAnchor | null = null;
+  /** seconds held on the opening frame waiting for the grid, city and anchor; -1 once on air */
+  private prepT = 0;
+  private prepFrom = 0;
   private voice: AnchorVoice | null = null;
   private clips: Partial<Record<IntroBeat, AnchorClipId>> = {};
   private fillerClips: AnchorClipId[] = [];
@@ -250,7 +258,7 @@ export class BroadcastIntro {
     const at = this.garageWorld(4, 0, front + along);
     at.y = this.atPit ? this.garageAt.y : this.d.groundH(at.x, at.z);
     try {
-      this.anchor = new RaceDayAnchor(this.d.scene, at, this.garageAt.yaw + Math.PI, this.d.compile);
+      this.anchor = RaceDayAnchor.adopt(this.d.scene, at, this.garageAt.yaw + Math.PI, this.d.compile);   // built during the briefing when it could be
       // a cross-wind along the straight: her hair and the flag stream across the shot
       const a = this.player.yaw + 0.35;
       this.anchor.windDir.set(Math.sin(a), 0, Math.cos(a));
@@ -531,7 +539,15 @@ export class BroadcastIntro {
     this.shotDt = Math.min(dt, 0.1);
     // Physics caps its time step at 100 ms. Keep the broadcast clock moving
     // through shader stalls while keeping the camera interpolation stable.
-    const st = this.timeline.step(presentationDt, this.d.ready());
+    // hold the show on its opening frame (no clock, no lines) until what it films is in; the anchor counts once built or failed
+    if (this.prepT >= 0) {
+      const anchorIn = !this.anchorOpen || !this.anchor || this.anchor.ready || this.anchor.failed;
+      if (this.prepT === 0) this.prepFrom = performance.now();
+      const waited = (performance.now() - this.prepFrom) / 1000;                 // real seconds: a slow machine's long frames must not stretch the cap
+      if ((this.d.showReady?.() ?? true) && anchorIn || waited >= PREP_CAP_SEC) { console.info('[apex intro] on air after', waited.toFixed(1), 's', { anchor: anchorIn, scene: this.d.showReady?.() ?? true }); this.prepT = -1; }
+      else this.prepT += Math.max(dt, 1e-3);
+    }
+    const st = this.timeline.step(this.prepT >= 0 ? 0 : presentationDt, this.d.ready());
     const cut = st.changed;
     this.garage?.update(dt);
     if (cut && st.beat === 'garage') this.garage?.setDoor(true);

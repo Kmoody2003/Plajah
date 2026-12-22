@@ -22,7 +22,7 @@ import {
   attribute, abs, cameraPosition, clamp, color, cos, dot, float, floor, fract, Fn, fwidth, If, length, luminance,
   cameraViewMatrix, max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalWorldGeometry, normalize, positionLocal, positionView,
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
-  uniform, uv, vec2, vec3,
+  uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -385,7 +385,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
       const tn = nrmNode.rgb.mul(2.0).sub(1.0);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const nW: any = normalize(worldT.mul(tn.x.mul(ns)).add(worldB.mul(tn.y.mul(ns))).add(normalWorldGeometry.mul(tn.z)));
-      mat.normalNode = nW.transformDirection(cameraViewMatrix);
+      mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nW, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
     } else mat.normalNode = normalMap(nrmNode, vec2(ns, ns));
   }
   mat.userData.__setStreamedAlbedo = (tx: THREE.Texture) => {
@@ -574,7 +574,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   mat.roughnessNode = clamp(rough, 0.03, 0.98);
   mat.metalnessNode = metal;
 
-  mat.userData.tslKey = `facade:${isHero ? 'H' : 'G'}:${opts.map.userData?.srcKey ?? opts.map.uuid}:${opts.ormMap ? 1 : 0}:${opts.heightMap ? 1 : 0}:${opts.vertexColors ? 1 : 0}:${opts.tintHex ?? 'none'}:${opts.leanGi ? 'L' : 'H'}:${opts.metalTrim ? 'M' : 'S'}:${opts.cityHeight ? 'C' : 'W'}`;
+  mat.userData.tslKey = `facade:${isHero ? 'H' : 'G'}:${opts.map.userData?.srcKey ?? opts.map.uuid}:${opts.ormMap ? 1 : 0}:${opts.heightMap ? 1 : 0}:${opts.vertexColors ? 1 : 0}:${opts.tintHex ?? 'none'}:${opts.leanGi ? 'L' : 'H'}:${opts.metalTrim ? 'M' : 'S'}:${opts.cityHeight ? 'C' : 'W'}:${opts.worldTileM ?? '-'}:${opts.normalMap ? opts.normalMap.userData?.srcKey ?? opts.normalMap.uuid : '-'}`;
   if (opts.gi) {
     enhanceMaterialWithPlaykitGi(mat, opts.gi, {
       detailStrength: opts.leanGi ? 0 : 0.12,
@@ -968,7 +968,7 @@ export function createApexUsRoadTslMaterial(opts: {
     // the micro-normal: softened under the film (it fills the pores), flat in standing water, half on the paint
     const nK = nNear.mul(mix(float(1.0), float(0.55), cover)).mul(float(1.0).sub(mirror)).mul(mix(float(1.0), float(0.5), paint)).mul(0.9).mul(apexAsphaltDbg.x);
     const nW = normalize(normalWorldGeometry.add(vec3(nTex.x, float(0.0), nTex.y).mul(nK)));
-    mat.normalNode = nW.transformDirection(cameraViewMatrix);
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nW, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
     // Toksvig: the mip-averaged normal is shorter where its texels disagree; that spread, the detail faded out with distance and the normal's change
     // across the pixel (fwidth) all widen the lobe, so a wet road far off is a soft sheen, never a sharp mirror sparkling or crawling
     const nLen = clamp(length(nTex), 0.3, 1.0);
