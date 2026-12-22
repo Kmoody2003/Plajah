@@ -133,10 +133,20 @@ export function buildReferenceDressing(o: {
     })();
     const hollow = HOLLOW;
     const hedges: { x: number; y: number; z: number; ry: number; sx: number; sy: number; c: number }[] = [];
+    // each road's bounding box, once: a road whose box is farther than its clearance can't be nearer either, so its
+    // segments are skipped (same answer; the full scan of every road per hedge spot cost seconds on the menu)
+    const boxes = o.paved.map((r) => {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const q of r.line) { if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.z < z0) z0 = q.z; if (q.z > z1) z1 = q.z; }
+      return { x0, z0, x1, z1 };
+    });
     const nearAnyOtherRoad = (x: number, z: number, skipRun: { line: Pt[]; half: number }): boolean => {
-      for (const r of o.paved) {
+      for (let k = 0; k < o.paved.length; k++) {
+        const r = o.paved[k];
         if (r === skipRun) continue;
-        if (segDist(r.line, x, z) < r.half + 7.5) return true;
+        const b = boxes[k], pad = r.half + 7.5;
+        if (x < b.x0 - pad || x > b.x1 + pad || z < b.z0 - pad || z > b.z1 + pad) continue;
+        if (segDist(r.line, x, z) < pad) return true;
       }
       return false;
     };

@@ -76,7 +76,7 @@ function closeImg(im: DecodedImg | null): void {
   }
 }
 
-export async function loadGroundArrays(): Promise<void> {
+export async function loadGroundArrays(upload?: (texture: THREE.Texture) => Promise<void>): Promise<void> {
   const n = GROUND_LAYERS.length, A = new Uint8Array(SIZE * SIZE * 4 * n), P = new Uint8Array(SIZE * SIZE * 4 * n);
   const cv = document.createElement('canvas'); cv.width = cv.height = SIZE;
   const cx = cv.getContext('2d', { willReadFrequently: true })!;
@@ -112,8 +112,14 @@ export async function loadGroundArrays(): Promise<void> {
     return t;
   };
   const oldA = groundU.tGA.value, oldP = groundU.tGP.value;
-  groundU.tGA.value = mk(A, THREE.SRGBColorSpace);
-  groundU.tGP.value = mk(P, THREE.NoColorSpace);
+  const albedo = mk(A, THREE.SRGBColorSpace), surface = mk(P, THREE.NoColorSpace);
+  if (upload) {
+    // Initialize on separate frames, then publish both uniforms together.
+    await upload(albedo).catch(() => {});
+    await upload(surface).catch(() => {});
+  }
+  groundU.tGA.value = albedo;
+  groundU.tGP.value = surface;
   oldA.dispose(); oldP.dispose();
   groundU.uGroundOn.value = 1;
 }

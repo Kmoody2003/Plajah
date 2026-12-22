@@ -44,6 +44,28 @@ if (channel) channel.port1.onmessage = () => waiting.shift()?.();
 const yieldFast = () => new Promise<void>((r) => { if (!channel) { setTimeout(r, 0); return; } waiting.push(r); channel.port2.postMessage(0); });
 const yieldFrame = () => new Promise<void>((r) => { if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => r()); else setTimeout(r, 16); });
 
+/**
+ * Dev (?shaderlog): every shader built OUTSIDE a warm-up, i.e. on the spot in a live frame (a stall), with the object,
+ * its material and the milliseconds the build took. Read window.__shaderMisses (or eraclash3d.shaderMisses()).
+ */
+let warming = 0;
+export function installShaderMissLog(renderer: THREE.WebGPURenderer) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const nodes = (renderer as any)._nodes; if (!nodes?.getForRender) return;
+  const log: { t: number; ms: number; obj: string; mat: string; warm: boolean; shadow: boolean }[] = [];
+  (globalThis as unknown as { __shaderMisses: typeof log }).__shaderMisses = log;
+  const get = nodes.getForRender.bind(nodes);
+  nodes.getForRender = (ro: { object: THREE.Object3D; material: THREE.Material; context?: unknown }, useAsync?: boolean) => {
+    const n0 = nodes.nodeBuilderCache.size, t0 = performance.now();
+    const r = get(ro, useAsync);
+    if (nodes.nodeBuilderCache.size > n0) {
+      const o = ro.object; let path = o.name || o.type; for (let a = o.parent, i = 0; a && i < 3; a = a.parent, i++) if (a.name) path = `${a.name}/${path}`;
+      log.push({ t: Math.round(t0), ms: Math.round(performance.now() - t0), obj: path, mat: `${ro.material.type}:${ro.material.name}`, warm: warming > 0, shadow: !!(ro.material as { isShadowMaterial?: boolean }).isShadowMaterial || /shadow|depth/i.test(ro.material.name ?? '') });
+    }
+    return r;
+  };
+}
+
 /** Totals across every compile since install. */
 export const compileStats = { objects: 0, pipelines: 0, ms: 0, calls: 0 };
 let sliceMs = 20, sliceYieldsFrame = false;
@@ -97,7 +119,7 @@ export function installFastCompile(renderer: THREE.WebGPURenderer) {
         ro.drawRange = it.object.geometry.drawRange;
         ro.group = it.group;
         this._geometries.updateForRender(ro);
-        this._nodes.getForRender(ro);
+        warming++; try { this._nodes.getForRender(ro); } finally { warming--; }
         this._nodes.updateBefore(ro);
         this._nodes.updateForRender(ro);
         this._bindings.updateForRender(ro);

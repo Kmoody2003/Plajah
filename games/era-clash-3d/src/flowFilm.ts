@@ -10,9 +10,16 @@ const BASE = '/games/era-clash/3d/assets/film/';
 /** Sayo's lines, shown as captions; the voice is in the clips. */
 export const FILM_LINES = SAYO_INTRO_IDS.map((id) => LINES[id].text);
 
+/** The opening as played: Kenne's Flow film, full screen (the default; ?intro=compare puts the engine film beside it). */
 export function filmWanted(params: URLSearchParams): boolean {
-  return params.get('intro') === 'film';
+  const m = params.get('intro');
+  return m === null || m === 'film';
 }
+
+// the film started by main.ts the moment the Chronicle ends, before the campaign chunk has booted (it needs no GPU)
+let earlyFilm: Promise<() => void> | null = null;
+export function startEarlyFilm(): void { earlyFilm ??= playFlowFilm(); }
+export function takeEarlyFilm(): Promise<() => void> | null { const f = earlyFilm; earlyFilm = null; return f; }
 
 /**
  * Plays the 13 beats back to back over the page; resolves when the last one ends or the player skips (Esc, Enter,
@@ -94,10 +101,10 @@ export function playFlowFilm(): Promise<() => void> {
   });
 }
 
-/** ?intro=compare (and no ?intro at all, while Kenne decides): the Flow edit and the in-engine film side by side. */
+/** ?intro=compare (a review layout): the Flow edit and the in-engine film side by side. */
 export function compareWanted(params: URLSearchParams): boolean {
   const m = params.get('intro');
-  return m === null || m === 'compare' || m === 'compare-live';
+  return m === 'compare' || m === 'compare-live';
 }
 
 /**

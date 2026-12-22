@@ -169,6 +169,20 @@ const COMMIT = 0.2, CONTACT = 0.45;
 interface Prototype { node: THREE.Object3D; clips: Partial<Record<ClipName, THREE.AnimationClip>>; scale: number; forge?: boolean }
 const protos = new Map<string, Promise<Prototype>>();
 
+/**
+ * One stand-in Mob per look of each kind (crowd twins included), for shader warm-up: resolves once every body is on
+ * (they are not added to any scene). A first crew drawn cold built ~50 shaders on the spot: 40+ s frozen mid-mission.
+ */
+export async function warmStandIns(kinds: MobKind[], at: THREE.Vector3): Promise<Mob[]> {
+  const out: Mob[] = [];
+  for (const kind of new Set(kinds)) {
+    const looks = KINDS[kind].looks?.length ? KINDS[kind].looks! : [{ url: KINDS[kind].url }];
+    for (const look of looks) out.push(new Mob(kind, 'enemy', at, 'warm', 0, { url: look.url, crowd: look.crowd }));
+  }
+  for (let k = 0; k < 600 && out.some((m) => !m.ready); k++) await new Promise((r) => setTimeout(r, 50));
+  return out;
+}
+
 function prototype(kind: MobKind, url = KINDS[kind].url): Promise<Prototype> {
   const key = `${kind}|${url}`;
   if (!protos.has(key)) protos.set(key, (async () => {
@@ -398,7 +412,7 @@ export class Mob {
   private riposteT = 0;
   riposte() { if (!this.alive) return; this.go('chase'); this.anim('idle', 0.1); this.cooldown = 0; this.riposteT = 1.2; }
 
-  constructor(readonly kind: MobKind, public team: Team, home: THREE.Vector3, level: string, yaw = 0, lookUrl?: string) {
+  constructor(readonly kind: MobKind, public team: Team, home: THREE.Vector3, level: string, yaw = 0, lookUrl?: string | { url: string; crowd?: boolean }) {
     const k = KINDS[kind];
     this.hp = this.maxHp = Math.round(k.hp * (k.xp > 0 ? Difficulty.mul : 1));
     this.home = home.clone();
@@ -408,7 +422,7 @@ export class Mob {
     this.object.name = `mob:${kind}`;
     this.object.userData.dynamic = true;
     // `lookUrl`: a named foe in his own model (core/castRig.ts NAMED), else a look picked at random
-    let look = lookUrl ? { url: lookUrl, crowd: false } : k.looks?.[Math.floor(Math.random() * k.looks.length)];
+    let look = typeof lookUrl === 'string' ? { url: lookUrl, crowd: false } : lookUrl ?? k.looks?.[Math.floor(Math.random() * k.looks.length)];
     // a look that won't load (a file not shipped yet) falls back to the kind's own model
     prototype(kind, look?.url).catch((e) => { console.warn(`[eraclash3d] look ${look?.url} → ${kind}`, e); look = undefined; return prototype(kind); }).then(async (p) => {
       const body = cloneSkinned(p.node);
@@ -430,6 +444,7 @@ export class Mob {
           body.add(m);
           m.bind(new THREE.Skeleton(mine as THREE.Bone[], sk.boneInverses), src.bindMatrix);
           m.visible = false;
+          m.userData.warmShow = true;   // shader warm-up builds the far twin too (fastCompile shows it for the projection)
           this.lodFar.push(m);
         }
         this.lod.addLevel(new THREE.Object3D(), 0).addLevel(new THREE.Object3D(), LOD_FAR());

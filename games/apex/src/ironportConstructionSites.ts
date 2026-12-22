@@ -1,3 +1,4 @@
+import { finishMaps, tileFinish } from './ironportFinishes';
 // games/apex/src/ironportConstructionSites.ts
 //
 // Multi-stage AAA Skyscraper Construction Sites along the Ironport Grand Circuit.
@@ -75,6 +76,7 @@ function normGeo(raw: THREE.BufferGeometry): THREE.BufferGeometry {
 export function buildIronportConstructionSites(
   sites: readonly ConstructionSiteSpec[],
   groundAt: (x: number, z: number) => number,
+  maxTexSize = 1024,
 ): ConstructionSitesSystem {
   const group = new THREE.Group();
   group.name = 'ironport-construction-sites';
@@ -141,6 +143,17 @@ export function buildIronportConstructionSites(
     beacon: new THREE.MeshStandardMaterial({ color: 0xff3b2f, emissive: 0xff2b1f, emissiveIntensity: 1.8, roughness: 0.25 }),
   };
 
+  if (sites.length) {
+    mats.concrete.color.setHex(0xf2efe9);
+    mats.steelRed.metalness = 0.12;
+    for (const key of ['concrete', 'steelRed', 'steelDark', 'woodTrailer', 'shedGreen'] as const) {
+      const concrete = key === 'concrete';
+      const sheet = key === 'woodTrailer' || key === 'shedGreen';
+      Object.assign(mats[key], finishMaps(concrete ? '15-concrete-boardformed'
+        : sheet ? '21-corrugated-steel' : '14-steel-panel', maxTexSize));
+      mats[key].normalScale.setScalar(concrete ? 0.95 : sheet ? 0.75 : 0.32);
+    }
+  }
   for (let si = 0; si < sites.length; si++) {
     const site = sites[si];
     const gy = groundAt(site.x, site.z);
@@ -207,7 +220,12 @@ export function buildIronportConstructionSites(
         const cz = -hd * 0.68 + (hd * 1.36 * iz) / (cRows - 1);
         pushCyl('concrete', rootMat, 0.95, 1.05, 1.6, 8, cx, 0.4, cz);
         if (builtSteelFloors === 0) {
-          pushBox('steelRed', rootMat, 0.45, 3.2, 0.45, cx, 2.4, cz); // exposed starter column rebar cages
+          for (const dx of [-0.29, 0.29]) for (const dz of [-0.29, 0.29])
+            pushBox('steelRed', rootMat, 0.055, 3.2, 0.055, cx + dx, 2.8, cz + dz);
+          for (const y of [1.6, 2.7, 3.8]) for (const side of [-1, 1]) {
+            pushBox('steelDark', rootMat, 0.7, 0.045, 0.045, cx, y, cz + side * 0.33);
+            pushBox('steelDark', rootMat, 0.045, 0.045, 0.7, cx + side * 0.33, y, cz);
+          }
         }
       }
     }
@@ -271,6 +289,12 @@ export function buildIronportConstructionSites(
     const ties = Math.floor(mastH / 4.5);
     for (let ti = 1; ti <= ties; ti++) {
       const ty = ti * 4.5;
+      const span = mHalf * 2;
+      const angle = Math.atan2(4.5, span) * (ti % 2 ? 1 : -1);
+      for (const side of [-1, 1]) {
+        pushBox('craneYellow', rootMat, Math.hypot(span, 4.5), 0.13, 0.13, mastX, ty - 2.25, mastZ + side * mHalf, 0, 0, angle);
+        pushBox('craneYellow', rootMat, Math.hypot(span, 4.5), 0.13, 0.13, mastX + side * mHalf, ty - 2.25, mastZ, Math.PI / 2, 0, angle);
+      }
       pushBox('craneYellow', rootMat, mHalf * 2.1, 0.18, 0.18, mastX, ty, mastZ + mHalf);
       pushBox('craneYellow', rootMat, mHalf * 2.1, 0.18, 0.18, mastX, ty, mastZ - mHalf);
       pushBox('craneYellow', rootMat, 0.18, 0.18, mHalf * 2.1, mastX + mHalf, ty, mastZ);
@@ -300,7 +324,14 @@ export function buildIronportConstructionSites(
     // Operator cab, apex cathead pyramid, main jib truss & counter-jib
     addJibBox(2.4, 2.4, 2.2, 0, 1.2, 1.8);
     addJibBox(1.8, 7.2, 1.8, 0, 4.2, 0);
-    addJibBox(jibLen, 1.5, 1.4, jibLen * 0.5 - 1, 1.8, 0);
+    const bays = Math.ceil(jibLen / 3);
+    const bay = jibLen / bays;
+    for (const side of [-0.62, 0.62]) {
+      for (const y of [1.1, 2.5]) addJibBox(jibLen, 0.16, 0.16, jibLen * 0.5 - 1, y, side);
+      for (let i = 0; i < bays; i++)
+        addJibBox(Math.hypot(bay, 1.4), 0.12, 0.12, (i + 0.5) * bay - 1, 1.8, side, Math.atan2(1.4, bay) * (i % 2 ? 1 : -1));
+    }
+    for (let i = 0; i <= bays; i++) addJibBox(0.13, 0.13, 1.4, i * bay - 1, 1.1, 0);
     addJibBox(counterLen, 1.3, 1.6, -counterLen * 0.5, 1.8, 0);
     // Suspension pendant tie bars from apex to jib & counter-jib
     addJibBox(jibLen * 0.74, 0.16, 0.16, jibLen * 0.36, 4.9, 0, -0.22);
@@ -343,6 +374,7 @@ export function buildIronportConstructionSites(
     const merged = mergeGeometries(list, false);
     for (const g of list) g.dispose();
     if (!merged) continue;
+    if (mats[key].map) tileFinish(merged, key === 'concrete' ? 3.6 : 2.4);
     merged.computeBoundingSphere();
     const mesh = new THREE.Mesh(merged, mats[key]);
     mesh.name = `construction-${key}`;

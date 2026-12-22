@@ -155,6 +155,8 @@ export class GpuDynamicResolution {
     this.o.max = max;
     this.height = height;
   }
+  /** The frame budget it aims the GPU time at (ms): 16.7 for 60 fps, 33.3 for a steady 30. */
+  setTarget(ms: number) { this.o.targetMs = ms; this.hold = 0; }
   readonly timestamps: boolean;
   private busy = false; private frames = 0;
   private acc = 0; private n = 0; private hold = 0;

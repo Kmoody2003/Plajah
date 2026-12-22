@@ -21,7 +21,11 @@
     // leaving the splash stuck at 6%.
     (function () {
       try {
-        if (location.search.indexOf('hires=0') === -1) {
+        if (/[?&]trace=1(&|$)/.test(location.search)) { try { performance.setResourceTimingBufferSize(20000); } catch (_) {} }
+        if (/[?&]stream=1(&|$)/.test(location.search)) {
+          // PJPK stream pack: pointer + boot lane range start now, while the engine bundle downloads (playkit bootPrefetchScript)
+          (function(){try{var u=(/^(127\.0\.0\.1|localhost)$/.test(location.hostname)&&!/[?&]streamcdn=1/.test(location.search)?'':'https://plajahgames.b-cdn.net')+'/games/apex/stream/stream.json';var s=window.__plajahStream={url:u};var pr=fetch(u,{cache:'no-cache'});s.pointer=pr.then(function(r){return r.clone()});s.boot=pr.then(function(r){return r.ok?r.clone().json():null}).then(function(p){if(!p)return null;try{if(localStorage.getItem('pjpk:boot:'+p.gameId)===p.build)return null}catch(_){}var l=null;for(var i=0;i<p.lanes.length;i++)if(p.lanes[i].kind==='boot')l=p.lanes[i];if(!l)return null;var limit=l.start+8388608;if(l.end>limit){var end=l.start;for(var j=0;j<p.entries.length;j++){var t=p.entries[j],e=t[1]+t[2];if(p.lanes[t[6]]===l&&e<=limit&&e>end)end=e}if(end===l.start)return null;l={start:l.start,end:end}}var pk=new URL(p.pack,new URL(u,location.href)).href;var c=new AbortController(),r=fetch(pk,{signal:c.signal,headers:{Range:'bytes='+l.start+'-'+(l.end-1)}});r.catch(function(){});return{start:l.start,end:l.end,response:r,controller:c}}).catch(function(){return null});s.pointer.catch(function(){});}catch(e){}})();
+        } else if (location.search.indexOf('hires=0') === -1) {
           var p = window.__apexBootPrefetch = {};
           var base = '/games/apex/region/';
           ['region.json', 'height2.json', 'city.json', 'city_streets.json', 'country_roads.json', 'scenic_roads.json', 'trench.json'].forEach(function (f) {

@@ -2,6 +2,78 @@
 // desktop, ASTC/ETC on phones) instead of unpacking to RGBA, about 4x less VRAM and a fast transcode instead of a JPEG decode. Anything without a twin falls back to the JPG.
 import * as THREE from 'three';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { streamKtx } from '../../../playkit/stream/ktxLevels';
+import type { FrameUploads } from '../../../playkit/stream/frameUploads';
+
+let schedule: FrameUploads | undefined;
+let upload: ((t: THREE.Texture) => void) | undefined;
+export const mipStats = { previews: 0, promoted: 0, fallback: 0 };
+export function scheduleMipUploads(queue: FrameUploads, init: (t: THREE.Texture) => void) {
+  schedule = queue;
+  upload = init;
+}
+
+let activeRefinements = 0;
+const waiting: Array<() => void> = [];
+async function reserveRefinement() {
+  if (activeRefinements < 3) activeRefinements++;
+  else await new Promise<void>(resolve => waiting.push(resolve));
+}
+function finishRefinement() {
+  const next = waiting.shift();
+  if (next) next();
+  else activeRefinements--;
+}
+
+async function progressiveMap(loader: KTX2Loader, url: string, ready: (t: THREE.Texture) => void, fallback: () => void) {
+  const parse = (data: ArrayBuffer) => new Promise<THREE.CompressedTexture>((resolve,reject) => loader.parse(data,resolve,reject));
+  let current: THREE.CompressedTexture | undefined;
+  let disposed = false, reserved = false;
+  function watchDispose() { disposed = true; }
+  try {
+    const transfer = streamKtx(url,async data => {
+      // A failed preview must never prevent the original full chain loading.
+      const small = await parse(data).catch(()=>null);
+      if (!small) return;
+      current = small;
+      small.addEventListener('dispose', watchDispose);
+      mipStats.previews++;
+      ready(small);
+      // The preview already draws on demand. Do not put its network continuation
+      // ahead of every full-size texture in the GPU queue.
+      await reserveRefinement();
+      reserved = true;
+      if (disposed) throw Error('Preview released');
+    });
+    const full = await transfer.then(parse).catch(async error => {
+      if (!current || disposed) throw error;
+      // An interrupted high-mip transfer must not strand the car on its preview.
+      mipStats.fallback++;
+      return new Promise<THREE.CompressedTexture>((resolve,reject) => loader.load(url,resolve,undefined,reject));
+    });
+    if (disposed) { full.dispose(); return; }
+    if (!current) { ready(full); return; }
+    const target = current;
+    await schedule!.enqueue(()=>{
+      if (disposed) return;
+      target.removeEventListener('dispose', watchDispose);
+      // Retain UV transform, sampler, and color space assigned by the material.
+      target.dispose();
+      target.image = full.image;
+      target.mipmaps = full.mipmaps;
+      target.format = full.format;
+      target.type = full.type;
+      target.needsUpdate = true;
+      mipStats.promoted++;
+      upload?.(target);
+    });
+  } catch {
+    mipStats.fallback++;
+    if (!current) fallback();
+  } finally {
+    if (reserved) finishRefinement();
+  }
+}
 
 let ktx: KTX2Loader | null = null;
 let ktxReadyResolve: (() => void) | null = null;
@@ -152,5 +224,10 @@ export class GpuTextureLoader {
 export function loadKtxOrPlain(url: string, done: (t: THREE.Texture) => void, fail?: () => void): void {
   const plain = (): void => { new THREE.TextureLoader().load(url, done, undefined, fail); };
   if (!ktx) { plain(); return; }
-  ktx.load(url.replace(/\.(jpe?g|png)$/i, '.ktx2'), done, undefined, plain);
+  const twin = url.replace(/\.(jpe?g|png)$/i, '.ktx2');
+  const loader = ktx;
+  const normal = () => loader.load(twin, done, undefined, plain);
+  if (schedule && /\/games\/apex\/(car\/|tex\/cliff\/)/.test(twin)) {
+    void progressiveMap(loader,twin,done,normal);
+  } else normal();
 }

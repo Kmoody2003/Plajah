@@ -10,7 +10,7 @@ import { mountMenuNav } from './menuNav';
 import { PrologueCutscene, type PrologueEnterRequest } from './prologueCutscene';
 import { bindFullscreenButton, installInputModeDetector } from '../../../playkit/platform/mobileStandard';
 import type { CampaignHandle } from './campaign';
-import { compareWanted, startEarlyCompare } from './flowFilm';
+import { compareWanted, filmWanted, startEarlyCompare, startEarlyFilm } from './flowFilm';
 
 const params = new URLSearchParams(location.search);
 installInputModeDetector();
@@ -59,9 +59,15 @@ const prologue = new PrologueCutscene({
       campaignHandle.enter(req);
     } else {
       // the opening's Flow side-by-side needs no GPU: start it now rather than behind the 20-30 s campaign boot
-      if (CH === 0 && !req.continueSaved && !req.skipOpening && params.get('opening') !== '0' && compareWanted(params)) {
+      const opens = CH === 0 && !req.continueSaved && !req.skipOpening && params.get('opening') !== '0';
+      if (opens && compareWanted(params)) {
         music.stop();
         startEarlyCompare(params);
+        prologue.reveal();
+      } else if (opens && filmWanted(params)) {
+        // the Flow film needs no GPU either: it starts the moment the Chronicle ends
+        music.stop();
+        startEarlyFilm();
         prologue.reveal();
       }
       queuedEnter = req;

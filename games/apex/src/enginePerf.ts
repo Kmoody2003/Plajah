@@ -513,6 +513,7 @@ export function populateTerrainLOD(
 ): void {
   for (const lod of target.children) for (const lvl of (lod as THREE.LOD).levels ?? []) (lvl.object as THREE.Mesh).geometry?.dispose();
   target.clear();
+  const topology = new Map<string, THREE.BufferAttribute>();
   const steps = [1, 2, 4, 8].slice(0, lodDist.length);
   const tilesX = Math.ceil((nx - 1) / tileVerts), tilesY = Math.ceil((ny - 1) / tileVerts);
   for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) {
@@ -538,26 +539,41 @@ export function populateTerrainLOD(
     ring.forEach(([i, j], r) => { const dst = tw * th + r; put(dst, (y0 + j) * nx + x0 + i, skirt); skirtOf.set(j * tw + i, dst); });
     const aPos = new THREE.BufferAttribute(tPos, 3), aNor = new THREE.BufferAttribute(tNor, 3), aUv = new THREE.BufferAttribute(tUv, 2);
     const lod = new THREE.LOD(); lod.position.set(cx, cy, cz); lod.updateMatrix(); lod.matrixAutoUpdate = false;
+    // Topology only depends on tile dimensions and stride. All levels share the same vertices.
+    let bounds: THREE.Box3 | undefined, sphere: THREE.Sphere | undefined;
     steps.forEach((s, li) => {
-      const is: number[] = []; for (let i = 0; i < tw - 1; i += s) is.push(i); is.push(tw - 1);
-      const js: number[] = []; for (let j = 0; j < th - 1; j += s) js.push(j); js.push(th - 1);
-      const idx: number[] = [];
-      for (let b = 0; b < js.length - 1; b++) for (let a = 0; a < is.length - 1; a++) {
-        const p = js[b] * tw + is[a], q = js[b] * tw + is[a + 1], r = js[b + 1] * tw + is[a], t = js[b + 1] * tw + is[a + 1];
-        idx.push(p, r, q, q, r, t);
-      }
-      // skirts along the four edges at this level's spacing (both windings: they are seen from either side)
-      const edge = (pts: number[]): void => {
-        for (let k = 0; k < pts.length - 1; k++) {
-          const p = pts[k], q = pts[k + 1], sp = skirtOf.get(p)!, sq = skirtOf.get(q)!;
-          idx.push(p, sp, q, q, sp, sq, p, q, sp, q, sq, sp);
+      const key = tw + ':' + th + ':' + s;
+      let index = topology.get(key);
+      if (!index) {
+        const is: number[] = []; for (let i = 0; i < tw - 1; i += s) is.push(i); is.push(tw - 1);
+        const js: number[] = []; for (let j = 0; j < th - 1; j += s) js.push(j); js.push(th - 1);
+        const idx: number[] = [];
+        for (let b = 0; b < js.length - 1; b++) for (let a = 0; a < is.length - 1; a++) {
+          const p = js[b] * tw + is[a], q = js[b] * tw + is[a + 1], r = js[b + 1] * tw + is[a], t = js[b + 1] * tw + is[a + 1];
+          idx.push(p, r, q, q, r, t);
         }
-      };
-      edge(is.map((i) => i)); edge(is.map((i) => (th - 1) * tw + i)); edge(js.map((j) => j * tw)); edge(js.map((j) => j * tw + tw - 1));
+        // skirts along the four edges at this level's spacing (both windings: they are seen from either side)
+        const edge = (pts: number[]): void => {
+          for (let k = 0; k < pts.length - 1; k++) {
+            const p = pts[k], q = pts[k + 1], sp = skirtOf.get(p)!, sq = skirtOf.get(q)!;
+            idx.push(p, sp, q, q, sp, sq, p, q, sp, q, sq, sp);
+          }
+        };
+        edge(is.map((i) => i)); edge(is.map((i) => (th - 1) * tw + i)); edge(js.map((j) => j * tw)); edge(js.map((j) => j * tw + tw - 1));
+        index = vCount <= 65535 ? new THREE.Uint16BufferAttribute(idx, 1) : new THREE.Uint32BufferAttribute(idx, 1);
+        topology.set(key, index);
+      }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', aPos); geo.setAttribute('normal', aNor); geo.setAttribute('uv', aUv);
-      geo.setIndex(vCount <= 65535 ? new THREE.Uint16BufferAttribute(idx, 1) : new THREE.Uint32BufferAttribute(idx, 1));
-      geo.computeBoundingBox(); geo.computeBoundingSphere();
+      geo.setIndex(index);
+      if (bounds && sphere) {
+        geo.boundingBox = bounds.clone();
+        geo.boundingSphere = sphere.clone();
+      } else {
+        geo.computeBoundingBox(); geo.computeBoundingSphere();
+        bounds = geo.boundingBox!;
+        sphere = geo.boundingSphere!;
+      }
       const mesh = new THREE.Mesh(geo, material); mesh.receiveShadow = true; mesh.castShadow = false; mesh.matrixAutoUpdate = false;
       lod.addLevel(mesh, lodDist[li], 0.1);
     });

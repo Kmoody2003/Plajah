@@ -1,3 +1,4 @@
+import { finishMaps, tileFinish } from './ironportFinishes';
 // games/apex/src/ironportSignatureTowers.ts
 //
 // Bespoke Sculpted 3D Architectural Landmarks for Downtown Ironport, Civic Riverfront & Track Corridors
@@ -21,7 +22,7 @@
 
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
-import { float, mix, positionWorld, sin, smoothstep, vertexColor } from 'three/tsl';
+import { float, mix, positionWorld, texture, smoothstep, vertexColor } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   apexHeadlightSpotTsl,
@@ -57,6 +58,7 @@ export interface SignaturePlacementSpec {
 }
 
 export interface SignatureTowersOpts {
+  maxTexSize?: number;
   groundAt: (x: number, z: number) => number;
   isWater: (x: number, z: number) => boolean;
   onCourse: (x: number, z: number, pad: number) => boolean;
@@ -747,20 +749,35 @@ export class IronportSignatureTowers {
       ? (createApexGlassTslMaterial({ towerFacade: true, tint: 'obsidian', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
       : new THREE.MeshStandardMaterial({ color: 0x0d121c, roughness: 0.06, metalness: 0.38 });
 
-    // 4) Vertex-colored brushed titanium, limestone, cedar soffits, steel trusses & terrace sky-gardens
-    //    with street-level foundation AO (0..18 m), subtle architectural panel modulation & Playkit SH9 GI!
-    const structMat: THREE.Material = (useWebGpu && tslCtx)
-      ? (() => {
-          const m = new THREE_GPU.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.42, envMapIntensity: 1.05 });
-          const baseGroundAO = mix(float(0.62), float(1.02), smoothstep(float(0.0), float(18.0), positionWorld.y));
-          const panelMod = float(0.92).add(sin(positionWorld.y.mul(0.85)).mul(0.04)).add(sin(positionWorld.x.mul(0.08).add(positionWorld.z.mul(0.07))).mul(0.04));
-          const structCol = vertexColor().rgb.mul(0.84).mul(baseGroundAO).mul(panelMod);
-          m.colorNode = structCol;
-          m.emissiveNode = apexHeadlightSpotTsl(tslCtx.shared, structCol).mul(0.55);
-          enhanceMaterialWithPlaykitGi(m, tslCtx.gi, { detailStrength: 0, giBounceStrength: 0.09 });
-          return m as unknown as THREE.Material;
-        })()
-      : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.42 });
+    const finishes = {
+      stone: ['04-limestone', 4, 0.94, 0.01, 0.87],
+      steel: ['14-steel-panel', 3, 0.68, 0.72, 0.42],
+      cedar: ['18-timber-siding', 3, 0.88, 0.01, 0.65],
+      planting: ['', 1, 0.95, 0, 0],
+    } as const;
+    type Finish = keyof typeof finishes;
+    const parts: Record<Finish, THREE.BufferGeometry[]> = { stone: [], steel: [], cedar: [], planting: [] };
+    for (const g of buckets.structure) {
+      const c = _col.fromBufferAttribute(g.attributes.color, 0);
+      const kind: Finish = c.g > c.r * 1.2 && c.g > c.b ? 'planting'
+        : c.getHex() === 0xc49562 ? 'cedar'
+        : c.r >= c.b && c.r > 0.48 ? 'stone' : 'steel';
+      if (kind !== 'planting') tileFinish(g, finishes[kind][1]);
+      parts[kind].push(g);
+    }
+    const surface = (kind: Finish): THREE.Material => {
+      const [file, , roughness, metalness, relief] = finishes[kind];
+      const maps = file ? finishMaps(file, opts.maxTexSize ?? 1024) : undefined;
+      const params = { ...maps, vertexColors: true, roughness, metalness, normalScale: new THREE.Vector2(relief, relief) };
+      if (!useWebGpu || !tslCtx) return new THREE.MeshStandardMaterial(params);
+      const m = new THREE_GPU.MeshStandardNodeMaterial(params);
+      const ao = mix(float(0.62), float(1), smoothstep(float(0), float(18), positionWorld.y));
+      const base = maps ? texture(maps.map).rgb.mul(ao) : ao;
+      m.colorNode = base;
+      m.emissiveNode = apexHeadlightSpotTsl(tslCtx.shared, vertexColor().rgb.mul(base)).mul(0.55);
+      enhanceMaterialWithPlaykitGi(m, tslCtx.gi, { detailStrength: 0, giBounceStrength: 0.09 });
+      return m as unknown as THREE.Material;
+    };
 
     // 5) STRICTLY NIGHT-ONLY Bespoke Architectural Accent LEDs (anodized dark metallic channel in daylight -> crisp luminous glow at dusk & night!)
     let accentMat: THREE.Material;
@@ -793,7 +810,9 @@ export class IronportSignatureTowers {
     addBucket(buckets.blueGlass,     blueGlassMat, 'sig-towers-blue-glass',     true);
     addBucket(buckets.warmGlass,     warmGlassMat, 'sig-towers-warm-glass',     true);
     addBucket(buckets.obsidianGlass, obsidianMat,  'sig-towers-obsidian-glass', true);
-    addBucket(buckets.structure,     structMat,    'sig-towers-structure',      true);
+    for (const kind of Object.keys(parts) as Finish[]) {
+      if (parts[kind].length) addBucket(parts[kind], surface(kind), 'sig-towers-structure-' + kind, true);
+    }
     addBucket(buckets.nightAccent,   accentMat,    'sig-towers-night-accents',  false);
   }
 

@@ -331,6 +331,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "plajah-mesh"
+version = "0.1.0"
+
+[[package]]
 name = "plajah-modular"
 version = "0.1.0"
 

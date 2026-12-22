@@ -263,7 +263,7 @@ function loadTex(
  * Shared GPU texture cache keyed strictly by `basePath|file|maxTexSize` (NOT `tileM`, because our shaders
  * divide world coordinates by `uPjTileM` / `uInvTile` — sharing eliminates >65 duplicate 2K/1K GPU textures!).
  */
-function getTriplet(
+export function getTriplet(
   file: string,
   basePath: string,
   maxTexSize = 2048,

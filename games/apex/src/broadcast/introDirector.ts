@@ -525,11 +525,13 @@ export class BroadcastIntro {
   }
 
   /** one frame: moves the camera and the graphics. Returns the fly-in's start pose on the frame the intro hands off, else null. */
-  update(dt: number): IntroHandoff | null {
+  update(dt: number, presentationDt = dt): IntroHandoff | null {
     if (!this.active) return null;
     this.pollPad();
     this.shotDt = Math.min(dt, 0.1);
-    const st = this.timeline.step(this.shotDt, this.d.ready());
+    // Physics caps its time step at 100 ms. Keep the broadcast clock moving
+    // through shader stalls while keeping the camera interpolation stable.
+    const st = this.timeline.step(presentationDt, this.d.ready());
     const cut = st.changed;
     this.garage?.update(dt);
     if (cut && st.beat === 'garage') this.garage?.setDoor(true);

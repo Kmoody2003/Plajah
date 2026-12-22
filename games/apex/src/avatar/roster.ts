@@ -81,6 +81,8 @@ export function setPickedAvatar(id: AvatarId): void {
   try { localStorage.setItem(PICK_KEY, id); } catch { /* storage blocked */ }
   for (const f of listeners) f(id);
 }
+/** the player has picked an avatar on this device (until then a game shows their account photo: feedback rule, menuAvatar.ts) */
+export function hasPickedAvatar(): boolean { try { return localStorage.getItem(PICK_KEY) !== null; } catch { return false; } }
 export function onPickedAvatar(f: (id: AvatarId) => void): () => void { listeners.add(f); return () => listeners.delete(f); }
 
 export interface RosterAvatar {

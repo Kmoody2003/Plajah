@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { REGION, type BodyMap } from './bodyMap';
 import { fabricMaterial, type FabricSpec } from './fabrics';
+import { smoothFieldsWasm } from '../../mesh/meshWasm';
 
 export type Slot = 'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands';
 
@@ -651,6 +652,8 @@ function smoothFields(fields: Float32Array[], p: PackedNeighbours, iters: number
   for (let k = 0; k < K; k++) { const f = live[k]; for (let a = 0; a < m; a++) { const j = active[a] * 3, o = a * W + k * 3; cur[o] = f[j]; cur[o + 1] = f[j + 1]; cur[o + 2] = f[j + 2]; } }
   const nbs = new Int32Array(nb.length);
   for (let i = 0; i < nb.length; i++) nbs[i] = slot[nb[i]] * W;
+  // the Rust kernel (rust/plajah-mesh, ~3x faster, same bits) once its wasm has loaded; this loop otherwise
+  if (smoothFieldsWasm(cur, start, nbs, W, iters)) iters = 0;
   const acc = new Float64Array(W);
   for (let it = 0; it < iters; it++) {
     const lam = it % 2 === 0 ? 0.5 : -0.53;

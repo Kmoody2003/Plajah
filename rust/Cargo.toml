@@ -12,6 +12,7 @@ members = [
     "plajah-audio-host",
     "plajah-fx",
     "plajah-modular",
+    "plajah-mesh",
 ]
 
 [workspace.package]

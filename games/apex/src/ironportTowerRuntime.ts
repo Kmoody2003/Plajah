@@ -243,7 +243,7 @@ export async function buildIronportArchitectureRuntime(opts: {
   const anisotropy = opts.anisotropy ?? (lodProfile === 'high' ? 4 : lodProfile === 'mid' ? 2 : 1);
 
   // 1. Build 4 Grand Circuit Construction Sites immediately (very fast, ~15 ms)
-  const construction = buildIronportConstructionSites(opts.plan.constructionSites, opts.groundAt);
+  const construction = buildIronportConstructionSites(opts.plan.constructionSites, opts.groundAt, maxTexSize);
   group.add(construction.group);
   if (opts.onCollisionBox) {
     for (const fp of construction.footprints) {

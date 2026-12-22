@@ -160,11 +160,12 @@ const FRAG = `
     body += uSunCol * (nds * nds * nds) * 0.05 * (1.0 - tdeep) * uSunAmt;
     vec3 col = mix(body, sky, F);
     float rs = max(dot(R, uSunDir), 1e-4);
-    float sp = pow(rs, mix(900.0, 260.0, uGlint)) * mix(6.0, 3.0, uGlint) + pow(rs, 70.0) * 0.28 * (1.0 + uGlint * 0.4);
+    float detail = 1.0 - smoothstep(45.0, 320.0, dist);
+    float sp = pow(rs, mix(105.0, mix(650.0, 230.0, uGlint), detail)) * mix(0.68, mix(4.5, 2.6, uGlint), detail) + pow(rs, 70.0) * 0.28 * (1.0 + uGlint * 0.4);
     // glitter: only sample when glint > 0 and sun highlight is active
     if (uGlint > 0.005 && rs > 0.45) {
       float tw = texture2D(tNormal, wp / 1.3 + cur * uTime * 0.12).a * texture2D(tNormal, wp / 0.7 - cur * uTime * 0.2 + 0.31).a;
-      sp += uGlint * pow(rs, 28.0) * smoothstep(0.3, 0.9, tw * 2.2) * 1.6;
+      sp += detail * uGlint * pow(rs, 28.0) * smoothstep(0.3, 0.9, tw * 2.2) * 1.6;
     }
     sp = min(sp, 2.4);
     col += uSunCol * sp * max(uSunAmt, uGlint * 0.7) * (1.0 - uStorm * 0.7);
@@ -281,10 +282,10 @@ export class WaterSurface {
       else if (this.mat) this.mat.uniforms.tFlow.value = t;
     });
   }
-  /** the swell's grid follows the camera, snapped so its rings never crawl over the waves */
+  /** the swell's grid follows the camera, continuously, with waves anchored in world space */
   follow(x: number, z: number): void {
     if (!this.swell) return;
-    const s = 4, sx = Math.round(x / s) * s, sz = Math.round(z / s) * s;
+    const sx = x, sz = z;
     this.mesh.position.set(sx, this.mesh.position.y, sz);
     (this.swell.origin.value as THREE.Vector3).set(sx, this.mesh.position.y, sz);
   }

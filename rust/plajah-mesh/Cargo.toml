@@ -1,0 +1,9 @@
+[package]
+name = "plajah-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared geometry builders for Plajah games (avatar dressing first; world builders next): one crate for the browser (wasm32, worker) and build-time compilers"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

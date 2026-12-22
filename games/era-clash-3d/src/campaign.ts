@@ -11,6 +11,7 @@ import { initKTX2 } from './core/ktx2';
 import { setTextureTier, setReflectEnabled, preloadKtxSurfaces } from './core/materials';
 import { findPackage, makeResolver, installResolver } from '../../../services/gamePackages/assetResolver';
 import { pickTier } from '../../../services/gamePackages/tiers';
+import { installShaderMissLog } from './core/fastCompile';
 import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
 import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import {
@@ -28,8 +29,8 @@ import {
 import { CollisionWorld } from './core/collision';
 import { PlayerController } from './core/player';
 import { loadJack, prefetchHero, type Character, type CombatMove } from './core/character';
-import { Mob, preloadMobs, type MobKind } from './core/mobs';
-import { CAST_RIG, NAMED, tickCastRigs } from './core/castRig';
+import { Mob, preloadMobs, warmStandIns, type MobKind } from './core/mobs';
+import { CAST_RIG, NAMED, tickCastRigs, scanCastRigs } from './core/castRig';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
 import { cutMove, captureMoves, guardPose, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
@@ -62,7 +63,7 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { Opening } from './opening';
-import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady, takeEarlyCompare } from './flowFilm';
+import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady, takeEarlyCompare, takeEarlyFilm } from './flowFilm';
 import { Naval } from './naval';
 import { Interactions, type Offer, type OfferKind } from './core/interact';
 import { Traverse } from './core/traverse';
@@ -156,7 +157,12 @@ const Q = {
   high:   { pr: Math.min(devicePixelRatio, isMobileWeb ? 1.0 : isBrowserWeb ? 1.25 : 1.5), res: isMobileWeb ? 540 : 1080, resMin: isMobileWeb ? 360 : isBrowserWeb ? 540 : 720, shadow: isMobileWeb ? 512 : isBrowserWeb ? 1536 : 2048 },
   ultra:  { pr: Math.min(devicePixelRatio, isMobileWeb ? 1.0 : 2), res: isMobileWeb ? 600 : 2160, resMin: isMobileWeb ? 380 : 900, shadow: isMobileWeb ? 512 : 4096 },
 }[quality];
-const frameTarget = tierChoice.frameTargetMs;
+// Frame rate tiers (Kenne 12-21: 60 fps where the hardware holds it, a steady 30 is the floor, iGPUs aim at 30): an
+// integrated GPU (Intel Arc / Xe, Apple, Arm) starts locked to an even 30 and earns 60 if it shows the headroom; a
+// discrete one aims at 60 and drops to the steady 30 only when even the lowest resolution can't hold it.
+// ?fps60 forces the 60 aim, ?fps30 the 30 lock.
+let lock30 = params.has('fps30') || (!params.has('fps60') && (integrated || tierChoice.frameTargetMs >= 33));
+let frameTarget = lock30 ? 33.3 : tierChoice.frameTargetMs;
 // Browser deployments ship 1K/KTX2 surface scans (0 2K Poly Haven JPEGs); avoiding 2K probes eliminates 30+ 404 retries.
 const texTier = (isBrowserWeb && params.get('tex') !== '2k') ? '1k' : tierChoice.textures;
 setTextureTier(texTier, integrated ? 4 : 8);
@@ -165,6 +171,7 @@ console.info(`[eraclash3d] GPU ${adapterInfo?.vendor ?? '?'} ${adapterInfo?.arch
 const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
 setLoad(14, 'Waking the graphics card');
 await renderer.init();
+if (params.has('shaderlog')) installShaderMissLog(renderer);   // dev: shaders built in live frames (stalls)
 setLoad(20, 'Preparing textures');
 const ktx = initKTX2(renderer);
 if (texTier === '1k') {
@@ -635,6 +642,91 @@ let heldSky: Pick<typeof climate, 'sky' | 'cloud' | 'rain' | 'snow' | 'season' |
 // Serialized GPU warm-up pipeline (forest bake → valley shader warm → Opening prepare) so render targets
 // never collide, followed immediately by Stage 2 (raiders, parkour, SFX) and Stage 3 (chieftain, townsfolk).
 const openingShouldPlay = CH === 0 && params.get('opening') !== '0';
+// Every foe look's shaders, built in the background before the first fight: a raider crew drawn cold built ~50 shaders
+// on the spot (16 s + 27 s + 3 s frozen on an RTX, worse on an iGPU), which is the stall after the first ship burned.
+let foesWarmDone: () => void = () => {};
+const foesWarmP = new Promise<void>((r) => { foesWarmDone = r; });
+/** what the game start waits on: the foe warm-up, but never more than `maxMs` more of it */
+const foesWarm = (maxMs = 40000) => Promise.race([foesWarmP, new Promise<void>((r) => setTimeout(r, maxMs))]);
+async function warmFoes(crowd: Promise<unknown>) {
+  const t0 = performance.now();
+  const holder = new THREE.Group();
+  holder.name = 'foeWarmStandIns';
+  try {
+    await preloadMobs(['chieftain']);
+    await crowd;
+    // the crowd stands hidden far off (distance culled): shown for the warm-up's projection only (fastCompile warmShow)
+    for (const f of townsfolk.list) f.group.userData.warmShow = true;
+    for (const v of villagers.list) v.group.userData.warmShow = true;
+    const kinds = [...new Set<MobKind>([...chapter.foes.map((f) => FOE_KIND(f.c)), 'raider', 'chieftain'])];
+    const stand = await warmStandIns(kinds, world.spawn.position.clone().add(new THREE.Vector3(0, -40, 0)));
+    for (const m of stand) holder.add(m.object);
+    scene.add(holder);
+    scanCastRigs(scene);   // their wind materials now, so the warm-up builds what is really drawn
+    await post.warm(scene, camera, true);
+    console.info(`[eraclash3d] foe + crowd shaders warmed: ${stand.length} foe looks in ${Math.round(performance.now() - t0)} ms`);
+  } catch (e) { console.warn('[eraclash3d] foe warm-up', e); }
+  finally { holder.removeFromParent(); performance.mark('era:foes-warm'); }
+}
+/**
+ * The game's first view drawn ahead, a few meshes at a time, while something covers the canvas (the Chronicle or the
+ * Flow film). A shader warm-up builds the shaders but not the draw records: the first real frame at sea made every
+ * mesh's records for the main pass and each shadow cascade (8.7k GPU buffers, 81k uploads): 3.5 + 12.7 + 16.6 s of
+ * frames, which held the film's last picture ~44 s. Here each animation frame shows a few more meshes and draws once,
+ * the batch sized to ~40 ms, so the film above keeps playing; by the hand-over every record exists.
+ */
+async function prerenderFirstView(budgetMs = 40) {
+  const covered = () => flowFilmUp || (prologue.active && !opening.active) || params.has('prerender');   // ?prerender: dev, direct play
+  if (!covered() || params.has('noprerender')) return;
+  const t0 = performance.now();
+  const boat = CH === 0 && !params.has('nosea') ? rafts.list[naval.boat] : null;
+  const oldPos = camera.position.clone(), oldRot = camera.quaternion.clone();
+  // where the first frame looks from: behind the tenma, toward the ships (else the chapter's spawn)
+  const at = boat ? boat.pos.clone() : world.spawn.position.clone();
+  const fwd = new THREE.Vector3(Math.sin(boat ? boat.yaw : world.spawn.yaw), 0, Math.cos(boat ? boat.yaw : world.spawn.yaw));
+  camera.position.copy(at).addScaledVector(fwd, -player.camDist).add(new THREE.Vector3(0, 1.9, 0));
+  camera.lookAt(at.clone().addScaledVector(fwd, 12).add(new THREE.Vector3(0, 1.2, 0)));
+  camera.updateMatrixWorld();
+  const meshes: THREE.Object3D[] = [];
+  scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.visible) meshes.push(o); });
+  for (const m of meshes) m.visible = false;
+  let i = 0, batch = 16, frames = 0;
+  try {
+    while (i < meshes.length) {
+      if (!covered()) break;   // the cover lifted (skipped): what's left is drawn by the live frames as before
+      const t = performance.now();
+      const end = Math.min(meshes.length, i + batch);
+      for (let k = i; k < end; k++) meshes[k].visible = true;
+      i = end;
+      world.forest.cull(camera);
+      post.pipeline.render();
+      frames++;
+      const took = performance.now() - t;
+      batch = Math.round(THREE.MathUtils.clamp(batch * budgetMs / Math.max(4, took), 4, 600));
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    }
+    // then the other three ways round: the play camera's heading isn't known here, and what it sees (forest LOD,
+    // shadow cascades) builds its own records. Everything is shown now, so each turn only adds what's new to it.
+    for (let q = 1; q < 4 && i >= meshes.length && covered(); q++) {
+      const a = Math.atan2(fwd.x, fwd.z) + q * Math.PI / 2;
+      const f = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+      camera.position.copy(at).addScaledVector(f, -player.camDist).add(new THREE.Vector3(0, 1.9, 0));
+      camera.lookAt(at.clone().addScaledVector(f, 12).add(new THREE.Vector3(0, 1.2, 0)));
+      camera.updateMatrixWorld();
+      world.forest.cull(camera);
+      post.pipeline.render();
+      frames++;
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    }
+  } catch (e) { console.warn('[eraclash3d] first-view prerender', e); }
+  finally {
+    for (let k = i; k < meshes.length; k++) meshes[k].visible = true;
+    camera.position.copy(oldPos); camera.quaternion.copy(oldRot); camera.updateMatrixWorld();
+    clock.getDelta();
+    performance.mark('era:first-view');
+    console.info(`[eraclash3d] first view drawn ahead: ${i}/${meshes.length} meshes over ${frames} frames, ${Math.round(performance.now() - t0)} ms`);
+  }
+}
 const stage1GpuReady = (async () => {
   setLoad(76, 'Baking the valley forest');
   if (!isLowMemMobile) {
@@ -670,7 +762,9 @@ const stage1GpuReady = (async () => {
   console.info('[eraclash3d] shaders warmed');
   performance.mark('era:world-ready');
   prologue.markWorldReady();
-  if (openingShouldPlay) {
+  // the in-engine opening's sets (13 shots, the rig cast) only when it is what plays: under the Flow film they were
+  // built and compiled for nothing while the game waited on them
+  if (openingShouldPlay && !filmWanted(params)) {
     setLoad(92, 'Preparing the opening film');
     await opening.prepare().catch((e) => console.warn('[eraclash3d] opening prepare', e));
   }
@@ -685,13 +779,13 @@ const stage1GpuReady = (async () => {
     }))
     : Promise.resolve();
   const foesP = preloadMobs([...new Set(chapter.foes.map((f) => FOE_KIND(f.c)))]);
-  void Promise.all([foesP, parkourP]).then(() => {
-    // Stage 3: town crowd, villagers, and Section-1 Chieftain (skip crowd dressing on <= 4 GB mobile web to avoid tab OOM)
-    void preloadMobs(['chieftain']);
-    if (!isLowMemMobile) {
-      void villagers.dress();
-      void townsfolk.dress();
-    }
+  void Promise.all([foesP, parkourP]).then(async () => {
+    // Stage 3: town crowd and villagers (skip crowd dressing on <= 4 GB mobile web to avoid tab OOM), dressed BEFORE the
+    // warm-up so it builds their shaders too: dressed after it, the first sight of them froze play ~8 s
+    const crowd = isLowMemMobile ? Promise.resolve() : Promise.all([villagers.dress(), townsfolk.dress()]).catch((e) => console.warn('[eraclash3d] crowd dress', e));
+    await warmFoes(crowd);
+    await prerenderFirstView();
+    foesWarmDone();
   });
 })();
 
@@ -762,8 +856,9 @@ async function enter(req: PrologueEnterRequest) {
     let closeFilm = () => {};
     // the live loop stays paused until the game's first frame is drawn: resumed early, it drew the valley before it
     // was warmed, at many seconds a frame, behind the film's last picture
-    try { closeFilm = await playFlowFilm(); } catch { /* the film never blocks the game */ }
+    try { closeFilm = await (takeEarlyFilm() ?? playFlowFilm()); } catch { /* the film never blocks the game */ }
     await stage1GpuReady.catch(() => {});
+    await foesWarm();   // the first raider crew must not build its shaders on sight (40+ s frozen mid-mission)
     player.teleport(world.spawn.position, world.spawn.yaw);
     allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
     beginChapter();
@@ -817,6 +912,7 @@ async function enter(req: PrologueEnterRequest) {
 function beginChapter() {
   void music.go('explore').then(() => music.warm());
   mode = 'play';
+  performance.mark('era:play');
   card(chapter.title, `${chapter.place} · ${dayLabel()}`);
   if (CH === 0 && !continuing && !params.has('nosea')) naval.begin();
   else { window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400); startSection(0); }
@@ -1745,6 +1841,48 @@ addEventListener('resize', resize); resize();
 // resolution follows GPU time where the browser exposes timestamps (CPU-bound frames no longer drag it to the floor);
 // otherwise the frame-time rule below stays in charge
 dynres = !adaptive ? null : (() => { const d = new GpuDynamicResolution(renderer, { start: internalH, min: resMin, max: resMax, targetMs: frameTarget, apply: (h) => { internalH = h; applyRes(); } }); return d.timestamps ? d : null; })();
+/**
+ * The frame pacer: when locked to 30, frames are drawn on an even cadence (every other vsync at 60 Hz, every fifth at
+ * 144 Hz), not as fast as they come, so 30 reads as smooth rather than a 30-45 judder. It also moves between the
+ * tiers: down to 30 after 4 s at the floor resolution still over budget, up to 60 after 6 s at full resolution with
+ * the work under 12 ms (GPU time from timestamps; no promotion without them). Two drops and it stays at 30.
+ */
+const pacer = {
+  last: 0, prev: 0, vsync: 16.7, slow: 0, fast: 0, hold: 8, drops: 0, workMs: 0,
+  /** false: skip this animation frame (locked to 30 and the next tick isn't due) */
+  due(now: number) {
+    const d = now - this.prev; this.prev = now;
+    if (d > 2 && d < 50) this.vsync = Math.min(d, this.vsync + 0.02);   // the display's refresh: the shortest gap seen lately
+    if (!lock30) { this.last = now; return true; }
+    if (now - this.last < 33.33 - this.vsync * 0.5) return false;
+    this.last = now;
+    return true;
+  },
+  set(lock: boolean, why: string) {
+    if (lock === lock30) return;
+    lock30 = lock; frameTarget = lock ? 33.3 : tierChoice.frameTargetMs;
+    dynres?.setTarget(frameTarget);
+    this.slow = this.fast = 0; this.hold = 10;
+    if (lock) this.drops++;
+    console.info(`[eraclash3d] frame rate → ${lock ? '30 (steady)' : '60'}: ${why}`);
+  },
+  /** after a drawn frame: dt seconds since the last drawn frame, cpuMs the loop's own main-thread time */
+  judge(dt: number, cpuMs: number) {
+    if (params.has('fps30') || params.has('fps60') || paused || prologue.active || opening.active) return;
+    this.hold -= dt;
+    if (this.hold > 0) return;
+    const gpu = dynres?.gpuMs ?? 0;
+    this.workMs = Math.max(cpuMs, gpu);
+    const atFloor = internalH <= resMin + 8, atTop = internalH >= resMax - 8;
+    if (!lock30) {
+      this.slow = atFloor && frameEma > 20 ? this.slow + dt : 0;
+      if (this.slow > 4) this.set(true, `${frameEma.toFixed(1)} ms a frame at ${internalH}p, the floor`);
+    } else if (this.drops < 2 && dynres && gpu > 0) {
+      this.fast = atTop && this.workMs < 12 ? this.fast + dt : 0;
+      if (this.fast > 6) this.set(false, `${this.workMs.toFixed(1)} ms of work at ${internalH}p`);
+    }
+  },
+};
 const emptySkip = new EmptyInstanceSkip(scene);   // instanced meshes with no instances skip their draw
 // figures lose detail, then shadow, then are dropped with distance (Haru never): ranges per quality, in metres
 const CHAR_LOD = { low: { mid: 6, far: 16, shadow: 14, hide: 70 }, medium: { mid: 8, far: 22, shadow: 22, hide: 110 },
@@ -2004,6 +2142,8 @@ renderer.setAnimationLoop(() => {
     clock.getDelta();
     return;
   }
+  const loopStart = performance.now();
+  if (!pacer.due(loopStart)) return;   // locked to 30: this vsync is skipped (the clock runs on to the next drawn one)
   const raw = clock.getDelta();
   frameEma += (raw * 1000 - frameEma) * 0.1;
   scaleTimer += raw;
@@ -2043,7 +2183,8 @@ renderer.setAnimationLoop(() => {
   post.pipeline.render();
   desktopUltraSync?.pushFrame(raw);
   dynres?.afterRender(raw);
-  if (params.has('fps')) $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality}`;
+  pacer.judge(Math.min(raw, 0.25), performance.now() - loopStart);
+  if (params.has('fps')) $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality} · ${lock30 ? '30 lock' : '60 aim'} · work ${pacer.workMs.toFixed(1)} ms`;
 });
 
 // ── Dev hooks (Ravencrest pattern): simulate without rendering, capture review frames ──────────────────
@@ -2305,7 +2446,7 @@ let camHold: (() => void) | null = null;
     });
     return new THREE.Vector3(2, world.heightAt(2, -68), -68);
   },
-  get climate() { return climate; }, dayLabel, kick, THREE, renderer, perf: () => ({ fpsText: document.getElementById('fps')?.textContent, frameEma, internalH, quality, msaa: MSAA, tier: tierChoice.tier, packageHits: resolver?.hits() ?? 0 }),
+  get climate() { return climate; }, dayLabel, kick, THREE, renderer, perf: () => ({ fpsText: document.getElementById('fps')?.textContent, frameEma, internalH, quality, msaa: MSAA, tier: tierChoice.tier, packageHits: resolver?.hits() ?? 0, lock30, frameTarget, gpuMs: dynres?.gpuMs ?? null, workMs: pacer.workMs, vsync: pacer.vsync }),
   pause(p: boolean) { setPaused(p); },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },

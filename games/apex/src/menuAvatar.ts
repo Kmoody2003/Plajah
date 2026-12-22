@@ -3,8 +3,66 @@
 // or, when the GPU is too weak for a second live view, a still image of the same posed avatar, rendered once.
 
 import * as THREE from 'three';
-import { ROSTER, isUnlocked, loadRosterAvatar, onPickedAvatar, pickedAvatar, setPickedAvatar, unlocksReady, type AvatarId, type RosterAvatar } from './avatar/roster';
+import { ROSTER, hasPickedAvatar, isUnlocked, loadRosterAvatar, onPickedAvatar, pickedAvatar, setPickedAvatar, unlocksReady, type AvatarId, type RosterAvatar } from './avatar/roster';
 import { onUnlocks } from './avatar/unlocks';
+import { AVATAR_STORAGE_KEY } from '../../../playkit/avatar/bodyKit';
+import { resolveGamerToken } from './onlineMultiplayer';
+
+// Plajah games show the player's account profile photo as their avatar picture until they pick an avatar or design their own.
+// Signed out, no photo (children's cards carry none), or the photo won't load: the default avatar's picture instead.
+function hasCustomLook(): boolean { try { return localStorage.getItem(AVATAR_STORAGE_KEY) !== null; } catch { return false; } }
+async function accountPhoto(): Promise<string | null> {
+  try {
+    const tok = await resolveGamerToken(2500);
+    if (!tok) return null;
+    const r = await fetch('/api/gamer/me', { headers: { Authorization: `Bearer ${tok}` } });
+    if (!r.ok) return null;
+    const url = ((await r.json()) as { profile?: { photo?: string } }).profile?.photo ?? '';
+    return /^(https?:\/\/|\/)/.test(url) ? url : null;
+  } catch { return null; }
+}
+
+// The still picture is cached per avatar look: building the player's avatar (garments, hair atlas, skin) is ~10 s of main-thread
+// work, so a return visit shows the cached PNG at once and never builds it. The key changes with the model URL, the saved look
+// (the Character Designer's config) and STILL_VERSION (bump it when the menu framing or lighting changes). ?avatarStill=fresh skips it.
+const STILL_VERSION = 1;
+const STILL_CACHE = 'apex-avatar-stills';
+const stillBypass = typeof location !== 'undefined' && /[?&]avatarStill=fresh(?:&|$)/.test(location.search);
+/** the look's hash: the cache key and the baked file's name (tools/bakeAvatarStills.mjs) both carry it, so a stale bake is never shown */
+export function stillName(id: AvatarId): string | null {
+  const entry = ROSTER.find((r) => r.id === id);
+  if (!entry?.url) return null;
+  let src = `${STILL_VERSION}|${id}|${entry.url}`;
+  if (id === 'plajah') { try { src += '|' + (localStorage.getItem(AVATAR_STORAGE_KEY) ?? 'default'); } catch { src += '|default'; } }
+  let h = 0x811c9dc5;
+  for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${id}-${(h >>> 0).toString(36)}`;
+}
+function stillKey(id: AvatarId): string | null { const n = stillName(id); return n ? `/__apex/avatar-still/${n}.png` : null; }
+/** the default characters' pictures, made when the game is built (public/games/apex/avatar-stills, tools/bakeAvatarStills.mjs) */
+const BAKED_STILLS = '/games/apex/avatar-stills/';
+async function readStill(id: AvatarId): Promise<string | null> {
+  const key = stillKey(id);
+  if (!key || stillBypass) return null;
+  if (typeof caches !== 'undefined') {
+    try { const r = await (await caches.open(STILL_CACHE)).match(key); if (r) return URL.createObjectURL(await r.blob()); } catch { /* fall through */ }
+  }
+  // a new player: the baked picture of this look, if there is one (an avatar of their own design has none and is built once)
+  try { const r = await fetch(`${BAKED_STILLS}${stillName(id)}.webp`); if (r.ok && (r.headers.get('content-type') ?? '').startsWith('image/')) return URL.createObjectURL(await r.blob()); } catch { /* none */ }
+  return null;
+}
+function writeStill(id: AvatarId, dataUrl: string): void {
+  const key = stillKey(id);
+  if (!key || typeof caches === 'undefined') return;
+  void (async () => {
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      const c = await caches.open(STILL_CACHE);
+      for (const k of await c.keys()) if (new URL(k.url).pathname.startsWith(`/__apex/avatar-still/${id}-`)) await c.delete(k);   // one picture per avatar
+      await c.put(key, new Response(blob, { headers: { 'content-type': 'image/png' } }));
+    } catch { /* private mode / quota: it just rebuilds next time */ }
+  })();
+}
 
 export interface MenuAvatar {
   /** the overlay; append it inside the menu so it shows and hides with it */
@@ -29,6 +87,10 @@ export function createMenuAvatar(opts: {
   keepLive?: boolean;
   /** open the Character Designer (the picker's "Design your own") */
   openDesigner: () => void;
+  /** true once the game's own background work (the post-splash world queue) is done: a first-time avatar build waits for it so the menu stays smooth */
+  idle?: () => boolean;
+  /** build time only (avatar-stills.html): render each of `ids` to a still, hand it to `done`, then call `finish` */
+  bake?: { ids: AvatarId[]; done: (id: AvatarId, dataUrl: string) => void; finish: () => void; settleMs?: number };
 }): MenuAvatar {
   const el = document.createElement('div');
   el.id = 'menuAvatar';
@@ -44,7 +106,22 @@ export function createMenuAvatar(opts: {
   const img = document.createElement('img');
   img.alt = 'Your driver';
   img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;opacity:0;transition:opacity .8s';
-  stage.append(glow, canvas, img);
+  // the account photo, a round portrait where the avatar would stand
+  const photo = document.createElement('img');
+  photo.alt = 'Your profile photo';
+  photo.referrerPolicy = 'no-referrer';
+  photo.style.cssText = 'position:absolute;left:50%;top:22%;width:200px;height:200px;transform:translateX(-50%);border-radius:50%;object-fit:cover;border:3px solid rgba(177,140,255,.85);box-shadow:0 0 0 6px rgba(212,0,85,.22),0 14px 34px rgba(0,0,0,.55);display:none;opacity:0;transition:opacity .6s';
+  stage.append(glow, canvas, img, photo);
+  /** show the account photo; false when there is none or it won't load */
+  async function showAccountPhoto(): Promise<boolean> {
+    const url = await accountPhoto();
+    if (!url) return false;
+    const ok = await new Promise<boolean>((res) => { photo.onload = () => res(true); photo.onerror = () => res(false); setTimeout(() => res(photo.complete && photo.naturalWidth > 0), 8000); photo.src = url; });
+    if (!ok || hasPickedAvatar()) return false;
+    img.style.display = 'none'; canvas.style.display = 'none';
+    photo.style.display = 'block'; requestAnimationFrame(() => { photo.style.opacity = '1'; });
+    return true;
+  }
   const panel = document.createElement('div');
   panel.className = 'ma-panel';
   panel.style.cssText = 'position:relative;width:100%;box-sizing:border-box;padding:14px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.12);background:linear-gradient(155deg,rgba(32,6,48,.90),rgba(14,4,24,.92));box-shadow:0 10px 30px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.07);pointer-events:auto';
@@ -98,28 +175,64 @@ export function createMenuAvatar(opts: {
   }
 
   /** render one posed frame into the image and let the GPU go */
-  function toStill(): void {
+  let stilling = false;
+  let stillFor: AvatarId = pickedAvatar();
+  /** show a cached picture of `id`; false when there is none */
+  async function cachedStill(id: AvatarId): Promise<boolean> {
+    const url = await readStill(id);
+    if (!url) return false;
+    img.onload = () => URL.revokeObjectURL(url);
+    img.src = url;
+    img.style.display = 'block'; requestAnimationFrame(() => { img.style.opacity = '1'; });
+    canvas.style.display = 'none';
+    mode = 'still';
+    return true;
+  }
+  /** a first-time build waits (up to 150 s) for the world queue to finish, so it never lands on top of it */
+  async function waitIdle(): Promise<void> {
+    const t0 = performance.now();
+    while (opts.idle && !opts.idle() && performance.now() - t0 < 150000) await new Promise<void>((r) => setTimeout(r, 400));
+    await new Promise<void>((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 1500 }) : setTimeout(r, 200)));
+  }
+  async function toStill(): Promise<string | null> {
+    if (stilling) return null;
     const r = renderer ?? makeRenderer(document.createElement('canvas'));        // a fresh canvas: a context we let go can't be taken back
-    if (!r || !av) return;
+    if (!r || !av) return null;
     pose(1.2, 0.5);
+    // compile the skin/hair/cloth shaders off the main thread first (KHR_parallel_shader_compile): render + toDataURL
+    // in one task otherwise blocks the menu until the driver finishes them, seconds of frozen menu on first open
+    stilling = true;
+    try { await r.compileAsync(scene, camera); } catch { /* compiles in render instead */ }
+    stilling = false;
+    if (!av) return null;
     r.render(scene, camera);
-    img.src = r.domElement.toDataURL('image/png');                               // read in the same task as the render
+    const still = r.domElement.toDataURL('image/png');                           // read in the same task as the render
+    img.src = still;
+    writeStill(stillFor, still);
     img.style.display = 'block'; requestAnimationFrame(() => { img.style.opacity = '1'; });
     canvas.style.display = 'none';
     r.dispose(); r.forceContextLoss(); renderer = null;
     mode = 'still';
+    return still;
   }
 
   /** load `id` and put it on the stage, replacing the one there */
   async function show(id: AvatarId): Promise<void> {
     const ticket = ++loading;
+    photo.style.display = 'none';                                                  // a picked avatar replaces the account photo
+    stillFor = id;
+    if (mode !== 'live' && (!opts.keepLive || opts.weakGpu())) {
+      if (await cachedStill(id)) { if (ticket === loading && av) { scene.remove(av.root); av = null; } return; }
+      await waitIdle();
+      if (ticket !== loading) return;
+    }
     const next = await loadRosterAvatar(id);
     if (ticket !== loading || !next) return;
     if (av) scene.remove(av.root);
     av = next;
     scene.add(av.root);
     frame(av.height);
-    if (mode === 'still') setTimeout(() => { if (ticket === loading) toStill(); }, 450);   // the textures settle first
+    if (mode === 'still' && !opts.bake) setTimeout(() => { if (ticket === loading) toStill(); }, 450);   // the textures settle first
   }
 
   /** On mobile portrait (vertical phones), hide the avatar completely and skip loading its WebGL stage; show it when rotated horizontal (landscape) or on desktop. */
@@ -134,6 +247,18 @@ export function createMenuAvatar(opts: {
       await unlocksReady;                                                         // what this player may wear, before the first load
       if (!opts.keepLive && isMobilePortrait()) return;
       started = true;
+      if (opts.bake) {
+        for (const id of opts.bake.ids) {
+          await show(id);
+          if (!av) continue;
+          await new Promise<void>((res) => setTimeout(res, opts.bake?.settleMs ?? 2500));   // its skin and hair textures land first
+          const still = await toStill();
+          if (still) opts.bake.done(id, still);
+        }
+        opts.bake.finish();
+        return;
+      }
+      if (!hasPickedAvatar() && !hasCustomLook() && await showAccountPhoto()) { mode = 'still'; return; }
       await show(pickedAvatar());
       if (!av) return;
       // Browser-first performance: default to a single high-DPI posed render (zero ongoing second WebGL context

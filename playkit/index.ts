@@ -34,3 +34,13 @@ export * from './adapters/verticalAdapters';
 export * from './adapters/visualOverhaulHooks';
 
 export * from './materials/platformTextures';
+
+// Streaming delivery: PJPK packs, boot traces, load budgets (docs/PLAYKIT_STREAMING.md)
+export * from './stream/packFormat';
+export * from './stream/streamPack';
+export * from './stream/frameUploads';
+export * from './stream/ktxLevels';
+export * from './stream/bootTrace';
+export * from './stream/loadBudget';
+// Rust kernels (rust/plajah-mesh → mesh/plajah_mesh.wasm): platform default for every Plajah game; TS fallback built in
+export * from './mesh/meshWasm';

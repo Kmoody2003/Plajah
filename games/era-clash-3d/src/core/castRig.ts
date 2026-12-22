@@ -88,20 +88,27 @@ const windDir = uniform(new THREE.Vector3(1, 0.06, 0.3).normalize()), windSpeed 
 /** the world's wind on the rig cast's cloth (m/s, 0…1 gusts) */
 export function setCastWind(dir: THREE.Vector3, speedMs: number, gust: number) { windDir.value.copy(dir).normalize(); windSpeed.value = speedMs; windGust.value = gust; }
 const nodeMats = new WeakMap<THREE.Material, THREE.Material>();
+// ONE wind graph for every rig figure: three keys a built shader on its nodes' ids, so a graph made per material
+// gave every spawned foe (each clones its materials) a full shader build of its own: a 5-man crew froze the game ~10 s
+let windNode: ReturnType<typeof buildWindNode> | null = null;
+function castWindNode() { return (windNode ??= buildWindNode()); }
+function buildWindNode() {
+  const sp = windSpeed, wNorm = clamp(sp.div(14), 0, 1.45), aF = attribute('aFlutter', 'float') as unknown as typeof wNorm;
+  const phase = dot(positionLocal, windDir).mul(14).add(positionLocal.y.mul(9.5)).sub(time.mul(sp.mul(0.85).add(5)));
+  const gust = sin(phase).add(sin(phase.mul(1.93).add(positionLocal.x.mul(16)).sub(time.mul(3.1))).mul(0.45)).mul(windGust.mul(0.75).add(0.55));
+  const lee = max(0, dot(normalLocal, windDir));
+  const on = (clamp(sp.sub(0.05).mul(1000), 0, 1) as unknown as typeof wNorm).mul(aF).mul(wNorm);
+  const push = float(0.0038).add(max(0, gust.add(0.35)).mul(0.0062)).mul(on);
+  const drift = windDir.mul(lee.mul(0.55).add(0.45).mul(0.0055).add(gust.mul(0.0042))).mul(on);
+  return positionLocal.add(normalLocal.mul(push)).add(drift);
+}
 /** garmentWind.ts's flutter as TSL (WebGPU ignores onBeforeCompile): positionNode runs on the skinned position */
 const tslWind: RigWindInstaller = (mesh) => {
   const conv = (m: THREE.Material) => {
     let n = nodeMats.get(m);
     if (!n) {
       const nm = asNodeMaterial(m as never) as unknown as THREE.MeshStandardNodeMaterial;
-      const sp = windSpeed, wNorm = clamp(sp.div(14), 0, 1.45), aF = attribute('aFlutter', 'float') as unknown as typeof wNorm;
-      const phase = dot(positionLocal, windDir).mul(14).add(positionLocal.y.mul(9.5)).sub(time.mul(sp.mul(0.85).add(5)));
-      const gust = sin(phase).add(sin(phase.mul(1.93).add(positionLocal.x.mul(16)).sub(time.mul(3.1))).mul(0.45)).mul(windGust.mul(0.75).add(0.55));
-      const lee = max(0, dot(normalLocal, windDir));
-      const on = (clamp(sp.sub(0.05).mul(1000), 0, 1) as unknown as typeof wNorm).mul(aF).mul(wNorm);
-      const push = float(0.0038).add(max(0, gust.add(0.35)).mul(0.0062)).mul(on);
-      const drift = windDir.mul(lee.mul(0.55).add(0.45).mul(0.0055).add(gust.mul(0.0042))).mul(on);
-      nm.positionNode = positionLocal.add(normalLocal.mul(push)).add(drift);
+      nm.positionNode = castWindNode();
       n = nm; nodeMats.set(m, n);
     }
     return n;
@@ -118,16 +125,23 @@ export function tickCastRigs(scene: THREE.Object3D, dt: number, now = performanc
   setCastWind(new THREE.Vector3(wd.x, 0.06, wd.y), (worldWind.strength.value as number) * 14, worldWind.gust.value as number);
   if (now >= scanAt) {
     scanAt = now + 1000;
-    scene.traverse((o) => {
+    scanCastRigs(scene);
+  }
+  for (const fr of armour.values()) fr.update(dt);
+  for (const rt of live.values()) rt.update(dt);
+}
+/** Give every rig figure under `root` its runtime now (and its wind material), e.g. before a shader warm-up. */
+export function scanCastRigs(root: THREE.Object3D) {
+  {
+    root.traverse((o) => {
       if (!o.userData?.plajahRig || live.has(o)) return;
       const rt = attachRigRuntime(o, { wind: tslWind }); if (rt) live.set(o, rt);
       // the armour's sode and kusazuri on spring chains (extras.forge), unless a loader already runs this figure's Forge rig
       if (findForgeExtras(o) && !o.userData.forgeRigOwned) { const fr = forgeRig(o, { dqs: false }); if (fr) { armour.set(o, fr); o.userData.forgeRigOwned = true; Object.defineProperty(o.userData, 'forgeRig', { value: fr, enumerable: false, configurable: true }); } }
     });
-    for (const o of live.keys()) { let a: THREE.Object3D | null = o; while (a && a !== scene) a = a.parent; if (!a) { live.delete(o); armour.delete(o); } }
+    // gone ones: no longer under any scene
+    for (const o of live.keys()) { let a: THREE.Object3D = o; while (a.parent) a = a.parent; if (!(a as THREE.Scene).isScene) { live.delete(o); armour.delete(o); } }
   }
-  for (const fr of armour.values()) fr.update(dt);
-  for (const rt of live.values()) rt.update(dt);
 }
 /** the runtime of a rig figure (its face for expressions, softness, muscle strength), once tickCastRigs has seen it */
 export function castRigOf(o: THREE.Object3D): RigRuntime | undefined {

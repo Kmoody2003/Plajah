@@ -20,6 +20,7 @@
     "playkit/modes/**/*.ts",
     "playkit/render/**/*.ts",
     "playkit/world/**/*.ts",
+    "playkit/stream/**/*.ts",
     "playkit/adapters/**/*.ts",
     "playkit/character/organicRig.ts",
     "services/argilla/poly/subd.ts",

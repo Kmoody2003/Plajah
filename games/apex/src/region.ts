@@ -33,9 +33,11 @@ import { initRegionTslContext, isRegionWebGpuRequested } from './tsl/webgpuRunti
 import { setHeadBeamDarkness } from './tsl/headBeamTsl';
 import { ApexSocialHud } from './apexSocialHud';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { GpuTextureLoader, getKtx2Diagnostics, initKTX2, ktxReadyPromise } from './ktx2';
+import { scheduleMipUploads, mipStats, GpuTextureLoader, getKtx2Diagnostics, initKTX2, ktxReadyPromise } from './ktx2';
 import { cliffSurfaces, cliffSurfacesReady } from './cliffSurfaces';
 import { findPackage, installResolver, makeResolver, type ActivePackage } from '../../../services/gamePackages/assetResolver';
+import { openStream, installStream, type StreamPack, type BootPrefetch } from '../../../playkit/stream/streamPack';
+import { startBootTrace } from '../../../playkit/stream/bootTrace';
 import {
   applyMobilePerfMode,
   bindFullscreenButton,
@@ -67,6 +69,8 @@ import { TreeOcclusion, grassBlocks } from './treeOcclusion';
 import { MatrixFreezer } from './matrixFreeze';
 import { superiorRangeLap, escarpmentLap } from './superiorLap';
 import { carvePads, type Pad } from './pads';
+import { terrainGrid, type GridInput, type TerrainGrid } from './terrainGrid';
+import { FrameUploads } from '../../../playkit/stream/frameUploads';
 import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
 import { buildTrench, type TrenchLine } from './trench';
@@ -339,6 +343,29 @@ const play = createPlaythroughKit({ game: 'apex-elohim', script: APEX_PLAYTHROUG
 let playCoachTried = false, playDriveM = 0, playDriveSec = 0;
 
 const BASE = '/games/apex/region/';
+// PJPK stream pack (docs/PLAYKIT_STREAMING.md): ?stream=1 serves region data from /games/apex/stream/ by byte range,
+// same bytes as the loose files; ?trace=1 records what boot loads (window.__apexTrace.export()) for the pack builder.
+// local dev serves the pack from disk (vite.config.mjs pjpk-dev); everywhere else it comes from Bunny (B2 plajah-games)
+const STREAM_ORIGIN = /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && !/[?&]streamcdn=1/.test(location.search) ? '' : 'https://plajahgames.b-cdn.net';
+const STREAM_URL = `${STREAM_ORIGIN}/games/apex/stream/stream.json`;
+const STREAM_ON = /[?&]stream=1(?:&|$)/.test(location.search);
+const bootTracer = /[?&]trace=1(?:&|$)/.test(location.search) ? startBootTrace('apex', 256) : null;
+if (bootTracer) (window as unknown as { __apexTrace?: unknown }).__apexTrace = bootTracer;
+const uploads = new FrameUploads();
+if (STREAM_ON) scheduleMipUploads(uploads, t => renderer.initTexture?.(t));
+let activeStream: StreamPack | null = null;
+// Opened and hooked at module start, so the loads Apex fires while its modules evaluate (bounce data, music, the
+// derby car, sky textures) already come from the pack. boot() decides whether the boot lane streams.
+const streamReady: Promise<StreamPack | null> | null = STREAM_ON ? (() => {
+  const early = (window as unknown as { __plajahStream?: { pointer?: Promise<Response> } }).__plajahStream;
+  return openStream(STREAM_URL, {
+    residentBytes: /Android|iPhone|iPad/i.test(navigator.userAgent) ? 32 * 1024 ** 2 : 96 * 1024 ** 2,
+    eagerBytes: 8 * 1024 * 1024,
+    frameBudgetMs: 18,
+    backgroundBytes: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? 0 : 16 * 1024 * 1024,
+  }, early?.pointer).then((p) => (activeStream = p), () => null);
+})() : null;
+if (streamReady) installStream(streamReady, { manager: THREE.DefaultLoadingManager });
 
 interface PolyXZ { xz: number[][]; y?: number[] }
 interface CircuitDef extends PolyXZ { name: string; kind: string; tunnel?: { from: number; to: number }; corners?: { n?: number; name: string; turn: number; x: number; z: number }[] }
@@ -861,9 +888,13 @@ function preloadHeroCar(): void {
     prewarmCar = car;
     void (car.userData.scanPromise as Promise<void> | undefined)?.then(async () => {
       if (prewarmCar !== car || driving) return;
-      if (!USE_WEBGPU) {
-        csmSweep(true);
-        try { await (renderer as unknown as { compileAsync(s: THREE.Scene, c: THREE.Camera): Promise<void> }).compileAsync(scene, camera); } catch { /* ok */ }
+      if (!USE_WEBGPU || webgpuReady) {
+        if (!USE_WEBGPU) csmSweep(true);
+        else sanitizeObjectForWebGPU(car);
+        try {
+          if (USE_WEBGPU) await renderer.compileAsync(car, camera, scene);
+          else renderer.compile(car, camera, scene);
+        } catch { /* first draw can compile */ }
       }
       if (prewarmCar === car && !driving) scene.remove(car);
     });
@@ -895,6 +926,10 @@ async function warmShaders(): Promise<void> {
     // Never upload idle background textures mid-race (prevents Lap 1 D3D11 upload stutters)
     if (driving || (skip++ & 1) === 1) { requestAnimationFrame(step); return; }
     const t = q.pop()!;
+    if (STREAM_ON) {
+      void uploads.enqueue(() => { if (!driving) renderer.initTexture(t); }).then(step, step);
+      return;
+    }
     try { renderer.initTexture(t); } catch { /* not ready */ }
     requestAnimationFrame(step);
   };
@@ -988,6 +1023,23 @@ let bootProgressAt = performance.now();                 // last time the load mo
 let maxBootPct = 4;                                     // strictly monotonic so splash never jumps backwards
 function bootHeartbeat(): void { bootProgressAt = performance.now(); }
 function yieldToBrowser(): Promise<void> { return new Promise((r) => setTimeout(r, 0)); }
+// Background builds after the splash run in slices: each does ~SLICE_MS of work, then yields so the menu draws its frame.
+// `if (sliceSpent()) await yieldSlice();` inside a loop keeps its result identical, only spread over frames.
+// The budget follows the frame: work gets about as much time as the render takes (6-50 ms), so a frame is at most ~2x its render cost and the queue
+// still moves when the menu itself is slow (a fixed 6 ms slice of a 100 ms frame made the forest take a minute). In a race: a fixed 3 ms.
+const SLICE_MS = 6;
+let sliceAt = performance.now();
+let rafMs = 16, rafLast = 0;
+const rafTrack = (t: number): void => { if (rafLast) rafMs = rafMs * 0.85 + Math.min(250, t - rafLast) * 0.15; rafLast = t; requestAnimationFrame(rafTrack); };
+requestAnimationFrame(rafTrack);
+function sliceSpent(): boolean { return performance.now() - sliceAt > (driving ? SLICE_MS / 2 : Math.min(50, Math.max(SLICE_MS, rafMs * 0.5))); }
+async function yieldSlice(): Promise<void> { await yieldToBrowser(); sliceAt = performance.now(); }
+async function filterSliced<T>(list: readonly T[], keep: (it: T) => boolean): Promise<T[]> {
+  const out: T[] = [];
+  sliceAt = performance.now();
+  for (let i = 0; i < list.length; i++) { if (keep(list[i])) out.push(list[i]); if ((i & 15) === 15 && sliceSpent()) await yieldSlice(); }
+  return out;
+}
 async function yieldBoot(): Promise<void> {
   bootHeartbeat();
   await yieldToBrowser();
@@ -1970,51 +2022,41 @@ function applyCliffTerrainTiles(): void {
   console.log('[cliffsurf] terrain meshes on the cliff ground variant', tiles);
 }
 const TERRAIN_LOD = !location.search.includes('terrainlod=0');               // distance LOD for the terrain tiles (enginePerf.populateTerrainLOD)
-async function buildTerrain(): Promise<void> {
-  const stride = 2;
-  const nx = Math.floor((meta.width - 1) / stride) + 1;
-  const ny = Math.floor((meta.height - 1) / stride) + 1;
-  const pos = new Float32Array(nx * ny * 3);
-  const uv = new Float32Array(nx * ny * 2);
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      const px = Math.min(i * stride, meta.width - 1);
-      const py = Math.min(j * stride, meta.height - 1);
-      const k = j * nx + i;
-      pos[k * 3] = (px - meta.width / 2) * meta.mpp + GRID.ox;
-      pos[k * 3 + 1] = heights[py * meta.width + px] * exag;
-      pos[k * 3 + 2] = (py - meta.height / 2) * meta.mpp + GRID.oz;
-      uv[k * 2] = px / (meta.width - 1);
-      uv[k * 2 + 1] = 1 - py / (meta.height - 1);
-    }
-    if ((j & 255) === 255) await yieldBoot();
-  }
-  await yieldBoot();
-  const idx = new Uint32Array((nx - 1) * (ny - 1) * 6);
-  let t = 0;
-  for (let j = 0; j < ny - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
-      idx[t++] = a; idx[t++] = c; idx[t++] = b;
-      idx[t++] = b; idx[t++] = c; idx[t++] = d;
-    }
-    if ((j & 255) === 255) await yieldBoot();
-  }
-  await yieldBoot();
-  const tmpGeo = new THREE.BufferGeometry();
-  tmpGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  tmpGeo.setIndex(new THREE.BufferAttribute(idx, 1));
-  tmpGeo.computeVertexNormals();
-  const nor = tmpGeo.getAttribute('normal').array as Float32Array;
-  tmpGeo.dispose();
-  await yieldBoot();
+function gridInput(): GridInput {
+  return { width: meta.width, height: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz, heights, exag };
+}
+
+function prepareGrid(): Promise<TerrainGrid | null> {
+  return new Promise(resolve => {
+    let worker: Worker | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (grid: TerrainGrid | null) => {
+      clearTimeout(timer);
+      worker?.terminate();
+      resolve(grid);
+    };
+    try {
+      worker = new Worker(new URL('./terrainGrid.worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = e => {
+        if (e.data?.baked) console.info('[apex-stream] using verified terrain snapshot');
+        finish(e.data);
+      };
+      worker.onerror = worker.onmessageerror = () => finish(null);
+      timer = setTimeout(() => finish(null), 10000);
+      // Collision and physics still need the original height field.
+      worker.postMessage({ ...gridInput(), useBake: new URLSearchParams(location.search).get('baked') !== '0' });   // on by default; ?baked=0 skips the snapshot
+    } catch { finish(null); }
+  });
+}
+
+async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<void> {
+  const { nx, ny, pos, uv, nor } = await prepared ?? await terrainGrid(gridInput(), yieldBoot);
 
   if (terrain) {
     if (TERRAIN_LOD) {
-    // On WebGPU mid/low iGPUs, use 240-cell tiles (2,880 m wide, corner radius 2,036 m -> ~42 tiles instead of 72!)
-    // with LOD 0 out to 2650 m (> 2036 m + 614 m buffer so terrain under & ahead of roads NEVER drops to coarse LOD 1!)
-    const tv = (USE_WEBGPU && perfTier !== 'high') ? 240 : 144;
-    const lodD = (USE_WEBGPU && perfTier !== 'high') ? [0, 2650, 4400, 7000] : [0, 1700, 3200, 5800];
+    // At 12 m per vertex the 120-cell tile radius is 1019 m. Keep full detail under the car.
+    const tv = (USE_WEBGPU && perfTier !== 'high') ? Math.max(8, Math.min(120, 8 * Math.floor(90 / meta.mpp))) : 144;
+    const lodD = (USE_WEBGPU && perfTier !== 'high') ? [0, 1500, 3000, 5400] : [0, 1700, 3200, 5800];
     populateTerrainLOD(terrain, terrainMat, nx, ny, pos, uv, nor, tv, lodD);
   } else populateTiledTerrain(terrain, terrainMat, nx, ny, pos, uv, nor, 8, 6);
     applyCliffTerrainTiles();
@@ -2023,7 +2065,27 @@ async function buildTerrain(): Promise<void> {
   terrV.value.set(meta.width * meta.mpp, meta.height * meta.mpp); terrO.value.set(GRID.ox, GRID.oz);
   // Mobile browsers use albedo.jpg (1376x1918, ~14 MB VRAM) instead of albedo_hi.jpg (4128x5754, ~126 MB VRAM + ~100 MB decode RAM)
   const useHiAlbedo = hiRes && !IS_PHONE;
-  const tex = new THREE.TextureLoader().load(BASE + (useHiAlbedo ? 'albedo_hi.jpg' : 'albedo.jpg'));
+  const loader = new THREE.TextureLoader();
+  const progressive = STREAM_ON && useHiAlbedo && !activeGamePackage &&
+    !(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  const upgrade = (target: THREE.Texture) => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = async () => {
+      try { await image.decode(); } catch { /* load already completed */ }
+      // Keep the same texture object for both Three's material and WebGPU's TSL uniform.
+      await uploads.enqueue(() => {
+        target.dispose();
+        target.image = image;
+        target.needsUpdate = true;
+        renderer.initTexture?.(target);
+      }).catch(() => { /* first draw can initialize it */ });
+    };
+    image.src = BASE + 'albedo_hi.jpg';
+  };
+  const tex: THREE.Texture = progressive
+    ? loader.load(BASE + 'albedo.jpg', upgrade, undefined, () => upgrade(tex))
+    : loader.load(BASE + (useHiAlbedo ? 'albedo_hi.jpg' : 'albedo.jpg'));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = IS_PHONE ? 2 : 4;
   if (USE_WEBGPU && tslRegionCtx) {
@@ -2074,8 +2136,9 @@ async function buildTerrain(): Promise<void> {
   terrain = new THREE.Group();
   terrain.name = 'terrain-tiles';
   if (TERRAIN_LOD) {
-    const tv = (USE_WEBGPU && perfTier !== 'high') ? 240 : 144;
-    const lodD = (USE_WEBGPU && perfTier !== 'high') ? [0, 2650, 4400, 7000] : [0, 1700, 3200, 5800];
+    // At 12 m per vertex the 120-cell tile radius is 1019 m. Keep full detail under the car.
+    const tv = (USE_WEBGPU && perfTier !== 'high') ? Math.max(8, Math.min(120, 8 * Math.floor(90 / meta.mpp))) : 144;
+    const lodD = (USE_WEBGPU && perfTier !== 'high') ? [0, 1500, 3000, 5400] : [0, 1700, 3200, 5800];
     populateTerrainLOD(terrain, terrainMat, nx, ny, pos, uv, nor, tv, lodD);
   } else populateTiledTerrain(terrain, terrainMat, nx, ny, pos, uv, nor, 8, 6);
   await yieldBoot();
@@ -3229,7 +3292,7 @@ async function buildForest(): Promise<void> {
   if (!rawForest) return;
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));    // the road mask decides where trees may stand
   const baseForest = IS_PHONE ? rawForest.filter((_, idx) => (idx & 1) === 0) : rawForest;
-  const pts = baseForest.concat(north ?? [], south ?? []).filter((p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
+  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
   await yieldToBrowser();
   forestGroup.clear();
   const list: { x: number; z: number; def: SpriteDef; h: number }[] = [];
@@ -3240,10 +3303,12 @@ async function buildForest(): Promise<void> {
     const def = leanCards ? set[0] : set[Math.floor(((p[0] * 31 + p[1] * 17) % 1 + 1) % 1 * set.length)];
     list.push({ x: p[0], z: p[1], def, h: (p[2] ? 15 + p[3] * 9 : 13 + p[3] * 7) });
   }
+  sliceAt = performance.now();
   for (const p of pts) {
     const s = p[4] ?? 1;
     if (s < 0.52) worldPhys.addBreakable(p[0], hAt(p[0], p[1]) * exag, p[1], 'sapling', 0.65);
     else worldPhys.addSolidCylinder(p[0], p[1], Math.max(0.45, Math.min(0.82, 0.52 * s)), 'tree');
+    if (sliceSpent()) await yieldSlice();
   }
   await yieldToBrowser();
   console.log('forest', list.length);
@@ -3256,6 +3321,7 @@ async function buildForest(): Promise<void> {
     const rally = id.includes('rally');
     const D = densify(c, 11);
     for (let i = 0; i < D.length; i++) {
+      if (sliceSpent()) await yieldSlice();
       const a = D[i], b = D[(i + 1) % D.length];
       const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
       for (const side of [-1, 1]) {
@@ -3270,9 +3336,9 @@ async function buildForest(): Promise<void> {
   }
   // street trees, park and trail cover for the zones drawn in the editor (tools/detail_zones.py): the same layout as the verge trees, kept off roads and the port
   {
-    if (zt) for (const t of zt) if (vegOk(t[0], t[1], 1)) verge.push(t);
+    if (zt) for (const t of await filterSliced(zt, (t) => vegOk(t[0], t[1], 1))) verge.push(t);
     // back-yard trees behind the houses (tools/relay_houses.py) — strictly filtered off roads & intersections
-    if (yt) for (const t of yt) if (vegOk(t[0], t[1], 1.5)) verge.push(t);
+    if (yt) for (const t of await filterSliced(yt, (t) => vegOk(t[0], t[1], 1.5))) verge.push(t);
   }
   const vlist = verge.map((p) => {
     const set = p[2] ? sp.conifer : sp.broad;
@@ -3286,7 +3352,9 @@ async function buildForest(): Promise<void> {
   const tf = await mkTrees(combinedTreePts, hAt, () => exag, true);
   if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.58 : 0.76);
   forestGroup.add(tf.group); treeFields.push(tf);
+  sliceAt = performance.now();
   for (const p of verge) {
+    if (sliceSpent()) await yieldSlice();
     const s = p[4] ?? 1;
     if (s < 0.55) worldPhys.addBreakable(p[0], hAt(p[0], p[1]) * exag, p[1], 'sapling', 0.65);
     else worldPhys.addSolidCylinder(p[0], p[1], Math.max(0.44, Math.min(0.76, 0.48 * s)), 'tree');
@@ -3961,6 +4029,7 @@ async function buildCity(): Promise<void> {
       .map((t) => ({ x: t.x, z: t.z, r: Math.max(t.w, t.d) * 0.62 + 12 })),
   ];
   signatureTowers = new IronportSignatureTowers({
+    maxTexSize: IS_PHONE || perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048,
     groundAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
     isWater: (x, z) => hAt(x, z) < 2.0,
     onCourse: (x, z, pad) => buildingRoadBlocked(x, z, pad),
@@ -6335,6 +6404,13 @@ const cineLookCam = { on: false, p: new THREE.Vector3(), t: new THREE.Vector3() 
 // the first frames of a shot took seconds each; the fade ran on frame-clamped shot time (0.1 s a frame at most) and stayed opaque all that while: on a slow
 // GPU some shots came in as seconds of black. Now each shot's view is compiled ahead (warmCine), the fade runs on the wall clock, and a shot fades in once its
 // view has been drawn (2.5 s at most behind the black); a shot whose successor isn't compiled yet glides on a little longer instead of cutting into a stall.
+// Retain the last presented canvas frame for shots that miss the 60 Hz budget.
+let cineSampleAt = 0, cineSamples = 0, cineWorst = 0, cineFreeze = false;
+let cineHeldWidth = 0, cineHeldHeight = 0;
+function resetCineSample() {
+  cineSampleAt = cineSamples = cineWorst = cineHeldWidth = cineHeldHeight = 0;
+  cineFreeze = false;
+}
 type CinePhase = 'in' | 'play' | 'out';
 let cinePhase: CinePhase = 'in', cinePhaseAt = 0, cineCutFrames = 0, cineHoldAt = 0, cineLastNow = 0;
 const cineWarmed = new Set<string>();                                  // shot titles whose view is compiled (kept across showcases: the pipelines stay)
@@ -6407,6 +6483,7 @@ function warmCine(shots: CineHeroShot[]): Promise<void> {
 /** a shot is ready to cut to: its view compiled and its textures uploaded */
 const cineShotReady = (s: CineHeroShot): boolean => cineWarmed.has(s.title) && cineTexDone >= (cineTexMark.get(s.title) ?? 0);
 function cineCutTo(i: number, now: number): void {
+  resetCineSample();
   cineIdx = i; cineT = 0;
   cinePhase = 'in'; cinePhaseAt = now; cineCutFrames = 0; cineHoldAt = 0;
   cineFade.style.opacity = '1';
@@ -6418,6 +6495,7 @@ function startCine(): void {
   if (!cineShots.length) return;
   void warmCine(cineShots);
   cineSavedTod = todKey;
+  resetCineSample();
   cineOn = true; showcaseKeepsIbl = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
   cinePhase = 'in'; cinePhaseAt = cineStartedAt; cineCutFrames = 0; cineHoldAt = 0; cineLastNow = cineStartedAt;
   cineFade.style.opacity = '1';
@@ -6475,7 +6553,7 @@ function stepCine(dt: number, now: number): void {
     // Live-map menu already keeps the real world loaded & visible, so never stall idle browsing with warmCine recompiles;
     // gently allow the attract reel only after 45 s of inactivity.
     if (!LIVE_MAP_MENU && idleOnMenu && now - lastInput > 12000 && !cineWarmJob && cineWarmed.size === 0) void warmCine(buildCineShots());
-    if (idleOnMenu && now - lastInput > 45000) startCine();
+    if (idleOnMenu && postBootQueueDone && now - lastInput > 45000) startCine();   // not while the world is still being built after the splash: its warm-up landed on top of the queue (7-10 s frames)
     return;
   }
   const s = cineShots[cineIdx];
@@ -6483,12 +6561,30 @@ function stepCine(dt: number, now: number): void {
   const elapsed = cineLastNow ? Math.max(0,(now-cineLastNow)/1000) : dt;
   cineLastNow = now;
   if (cinePhase === 'in') {
-    // behind the black: hold the shot's first pose until the new view is on screen (drawn twice, its shaders and textures in), 1.2 s at most. A heavy
-    // place can still draw slowly at first: a picture that stutters beats a black screen, so the fade never waits on the frame rate
     cineCutFrames++;
-    const ready = cineShotReady(s) && cineCutFrames >= 2;
-    if ((ready && now - cinePhaseAt > 150) || (cineCutFrames >= 2 && now - cinePhaseAt > 1200)) { cinePhase = 'play'; cinePhaseAt = now; cineFade.style.opacity = '0'; }
-  } else cineT += Math.min(elapsed, 1/24);
+    const age = now - cinePhaseAt;
+    const ready = cineShotReady(s) && cineCutFrames >= 4;
+    if (ready && age >= 300 && !cineSampleAt) cineSampleAt = now;
+    else if (cineSampleAt) {
+      cineSamples++;
+      cineWorst = Math.max(cineWorst, elapsed);
+    }
+    if ((ready && cineSamples >= 18) || (age >= 3200 && cineCutFrames >= 3)) {
+      cineFreeze = !cineLookCam.on && (!ready || cineSamples < 18 ||
+        now - cineSampleAt > cineSamples * 16.85 || cineWorst > 0.025);
+      cinePhase = 'play';
+      cinePhaseAt = cineSampleAt = now;
+      cineSamples = 0;
+      cineFade.style.opacity = '0';
+    }
+  } else {
+    cineT += cineFreeze ? elapsed : Math.min(elapsed, 1/24);
+    if (!cineFreeze && !cineLookCam.on && ++cineSamples >= 30) {
+      cineFreeze = now - cineSampleAt > cineSamples * 16.85;
+      cineSamples = 0;
+      cineSampleAt = now;
+    }
+  }
   // motorized cinema dolly glide; past the end it carries on along the same line at the end speed (a shot held while the next one compiles)
   const k = Math.min(1.25, cineT / s.dur);
   const e = k <= 1 ? k * k * (3 - 2 * k) * 0.45 + k * 0.55 : 1 + (k - 1) * 0.55;
@@ -6520,7 +6616,7 @@ function setMapMode(on: boolean): void {
   backBtn.style.display = on ? 'none' : 'inline-flex';
   cineBtn.style.display = on ? 'inline-flex' : 'none';
   controls.autoRotate = on;
-  controls.autoRotateSpeed = LIVE_MAP_MENU ? 0.22 : 0.35;
+  controls.autoRotateSpeed = 0.35;                                       // ≈ one turn per 2:50, the original menu pace, at any frame rate
   applyMapOffset();
   if (on) playMusic('menu');
   const showBuildings = (document.getElementById('tBld') as HTMLInputElement).checked;
@@ -6684,7 +6780,10 @@ let plajahName: string | null = null;
 const plajahNameReady = requestPlajahName().then((n) => { plajahName = n; return n; });
 // the player's avatar stands over the bottom-right of the map, with the wallet, stats, Garage and Customize under it
 const AVATAR_MODE = new URLSearchParams(location.search).get('avatar');          // ?avatar=live | still forces a mode (testing)
+// set when the post-splash world queue (districts, forest, verges…) has finished: heavy one-off menu work waits for it
+let postBootQueueDone = false;
 const menuAvatar = createMenuAvatar({
+  idle: () => postBootQueueDone,
   weakGpu: () => AVATAR_MODE === 'still' || (AVATAR_MODE !== 'live' && (perfTier === 'low' || mobileProfile.isMobile)),
   visible: () => bootDismissed && menuEl.style.display === 'block' && !cineOn,
   keepLive: AVATAR_MODE === 'live',
@@ -8280,8 +8379,15 @@ const driveSurfaces: THREE.Mesh[] = [];
 interface SurfGrid { cell: number; map: Map<string, number[]>; tris: Float32Array }
 let surfGrid: SurfGrid | null = null;
 function buildSurfGrid(): SurfGrid {
-  const cell = 5, map = new Map<string, number[]>(), flat: number[] = [];
-  for (const m of driveSurfaces) {
+  const g: SurfGrid = { cell: 5, map: new Map(), tris: new Float32Array(0) };
+  for (const _ of surfGridSteps(g, driveSurfaces)) { /* all at once */ }
+  return g;
+}
+/** add `meshes`' triangles to grid `g` (appending to what it holds), yielding every few thousand triangles */
+function* surfGridSteps(g: SurfGrid, meshes: readonly THREE.Mesh[]): Generator<void> {
+  const cell = g.cell, map = g.map, flat: number[] = [], base = g.tris.length / 9;
+  let n0 = 0;
+  for (const m of meshes) {
     m.updateMatrixWorld(true);
     const pos = m.geometry.attributes.position, idx = m.geometry.index;   // a non-indexed mesh (the verges) is its triangles in order
     const v = new THREE.Vector3();
@@ -8290,14 +8396,28 @@ function buildSurfGrid(): SurfGrid {
     const n = idx ? idx.count : pos.count;
     for (let t = 0; t + 2 < n; t += 3) {
       const a = pts[idx ? idx.getX(t) : t], b = pts[idx ? idx.getX(t + 1) : t + 1], c = pts[idx ? idx.getX(t + 2) : t + 2];
-      const id = flat.length / 9;
+      const id = base + flat.length / 9;
+      if (++n0 % 4096 === 0) yield;
       flat.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
       const x0 = Math.floor(Math.min(a.x, b.x, c.x) / cell), x1 = Math.floor(Math.max(a.x, b.x, c.x) / cell);
       const z0 = Math.floor(Math.min(a.z, b.z, c.z) / cell), z1 = Math.floor(Math.max(a.z, b.z, c.z) / cell);
       for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) { const k = gx + ',' + gz; const l = map.get(k); if (l) l.push(id); else map.set(k, [id]); }
     }
+    yield;
   }
-  return { cell, map, tris: new Float32Array(flat) };
+  const tris = new Float32Array(g.tris.length + flat.length);
+  tris.set(g.tris); tris.set(flat, g.tris.length);
+  g.tris = tris;
+}
+/** build the drive-surface grid in time slices before something needs it (surfaceTop would otherwise build it in one long task) */
+async function prebuildSurfGrid(): Promise<void> {
+  if (surfGrid || !driveSurfaces.length) return;
+  const meshes = driveSurfaces.slice();
+  const g: SurfGrid = { cell: 5, map: new Map(), tris: new Float32Array(0) };
+  sliceAt = performance.now();
+  for (const _ of surfGridSteps(g, meshes)) if (sliceSpent()) await yieldSlice();
+  // keep it only if nothing was added (or a grid built) meanwhile
+  if (!surfGrid && driveSurfaces.length === meshes.length && driveSurfaces.every((m, i) => m === meshes[i])) surfGrid = g;
 }
 function surfaceTop(x: number, z: number, maxY = Infinity): number {
   if (!driveSurfaces.length) return -1e9;
@@ -8390,11 +8510,13 @@ function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
   return courseTests.some((t) => (!only || only.includes(t.id)) && t.near(x, z, t.r + extra));
 }
 /** the yard and site-plan items that would stand on a course, left out; long fence runs are cut where they cross one */
-function keepYardsOffCourse(d: YardData): YardData {
-  const seg = (list?: number[][]): number[][] | undefined => {
+async function keepYardsOffCourse(d: YardData): Promise<YardData> {
+  sliceAt = performance.now();
+  const seg = async (list?: number[][]): Promise<number[][] | undefined> => {
     if (!list) return list;
     const out: number[][] = [];
     for (const [x0, z0, x1, z1, ...rest] of list) {
+      if (sliceSpent()) await yieldSlice();
       const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(L / 3));
       let run: number[] | null = null;
       for (let k = 0; k < n; k++) {
@@ -8407,12 +8529,12 @@ function keepYardsOffCourse(d: YardData): YardData {
     }
     return out;
   };
-  const pt = (list: number[][] | undefined, r: (it: number[]) => number): number[][] | undefined => list?.filter((it) => !onCourse(it[0], it[1], r(it)) && !airfieldBlocked(it[0], it[1], r(it), 0));   // nor on an airfield (the farm by Halcyon's runway)
+  const pt = async (list: number[][] | undefined, r: (it: number[]) => number): Promise<number[][] | undefined> => list && filterSliced(list, (it) => !onCourse(it[0], it[1], r(it)) && !airfieldBlocked(it[0], it[1], r(it), 0));   // nor on an airfield (the farm by Halcyon's runway)
   return {
     ...d,
-    garages: pt(d.garages, () => 5) ?? [], fences: seg(d.fences) ?? [], walks: seg(d.walks), sideFences: seg(d.sideFences), pickets: seg(d.pickets), chain: seg(d.chain),
-    shrubs: pt(d.shrubs, (it) => it[2] ?? 1), mailboxes: pt(d.mailboxes, () => 0.5), docks: pt(d.docks, () => 2), trailers: pt(d.trailers, () => 9), dumpsters: pt(d.dumpsters, () => 1.5),
-    aprons: pt(d.aprons, (it) => Math.max(it[2], it[3]) / 2),
+    garages: (await pt(d.garages, () => 5)) ?? [], fences: (await seg(d.fences)) ?? [], walks: await seg(d.walks), sideFences: await seg(d.sideFences), pickets: await seg(d.pickets), chain: await seg(d.chain),
+    shrubs: await pt(d.shrubs, (it) => it[2] ?? 1), mailboxes: await pt(d.mailboxes, () => 0.5), docks: await pt(d.docks, () => 2), trailers: await pt(d.trailers, () => 9), dumpsters: await pt(d.dumpsters, () => 1.5),
+    aprons: await pt(d.aprons, (it) => Math.max(it[2], it[3]) / 2),
   };
 }
 let cliffPathPts: { x: number; z: number }[] = [];
@@ -9087,12 +9209,11 @@ function makeCar(carId?: string): THREE.Group {
     // compile the scan car's shaders before it is shown: the first render of its heavy paint / glass materials used to stall the frame the car appeared in. The compile starts with the car visible
     // (it only sees visible objects) and the car is hidden again before anything is drawn; the stand-in covers the wait.
     r.group.visible = true; holder.add(r.group);
-    let compiled: Promise<unknown> | null = null;
     if (!USE_WEBGPU) {
-      try { compiled = renderer.compileAsync(r.group, camera, scene); } catch { compiled = null; }
+      try { renderer.compile(r.group, camera, scene); } catch { /* compile on first draw */ }
     }
     r.group.visible = false;
-    try { await compiled; } catch { /* compile errors surface on the first render, as before */ }
+
     if (holder.userData.cancelled) { holder.remove(r.group); return; }
     const liners: THREE.Object3D[] = [];
     r.group.traverse(o => { if (o.userData.cabinLiner) liners.push(o); });
@@ -9345,20 +9466,24 @@ async function buildVerges(): Promise<void> {
   const probe = { ground: groundAtHint, terrain: (x: number, z: number) => meshH(x, z), water: edgeWater, barrier: (x: number, z: number) => worldPhys.wallNear(x, z, 0.6) || railNear(x, z), otherRoad };
   const plan: ReturnType<typeof planVerges> = { runs: [], rails: [], stats: { stations: 0, verged: 0, flush: 0, railed: 0, held: 0, meanRun: 0, maxDrop: 0 } };
   let busy = 0, runM = 0;
-  for (let i = 0; i < roads.length; i += 60) {
-    const t = performance.now(), part = planVerges(roads.slice(i, i + 60), probe);
+  await prebuildSurfGrid();                                                          // its ground probe reads the drive-surface grid: build that in slices first
+  sliceAt = performance.now();
+  for (let i = 0; i < roads.length; i++) {
+    const t = performance.now(), part = planVerges(roads.slice(i, i + 1), probe);   // one road at a time (each is planned on its own), yielding when the slice is spent
     plan.runs.push(...part.runs); plan.rails.push(...part.rails);
     for (const k of ['stations', 'verged', 'flush', 'railed', 'held'] as const) plan.stats[k] += part.stats[k];
     for (const [k, n] of Object.entries(part.stats.why ?? {})) (plan.stats.why ??= {})[k] = (plan.stats.why[k] ?? 0) + n;
     runM += part.stats.meanRun * part.stats.verged; plan.stats.maxDrop = Math.max(plan.stats.maxDrop, part.stats.maxDrop);
     busy += performance.now() - t;
-    await new Promise((r) => setTimeout(r, 0));
+    if (sliceSpent()) await yieldSlice();
   }
   plan.stats.meanRun = plan.stats.verged ? Math.round(runM / plan.stats.verged * 10) / 10 : 0;
   // the meshes: the gravel (edge to gravel end) and the earth slope (gravel end to toe), one pair per 1 km tile so the far ones are culled
   const T = 1024, tiles = new Map<number, { g: number[]; s: number[] }>();
   const gravelIdx = new Map<number, number[]>(), gravelSegs: number[] = [];   // ex, ez, along x, along z, length, out x, out z
+  sliceAt = performance.now();
   for (const run of plan.runs) {
+    if (sliceSpent()) await yieldSlice();
     for (let i = 0; i + 1 < run.secs.length; i++) {
       const a = run.secs[i], b = run.secs[i + 1];
       if (Math.hypot(b.e[0] - a.e[0], b.e[2] - a.e[2]) > 6) continue;        // a gap in the run (a junction mouth between): no quad across it
@@ -9401,12 +9526,14 @@ async function buildVerges(): Promise<void> {
     }
     const m = new THREE.Mesh(geo, mat); m.name = nm; m.receiveShadow = true; m.matrixAutoUpdate = false; m.updateMatrix();
     group.add(m); surfaces.push(m);
+    if (sliceSpent()) await yieldSlice();
   }
   // the rails where a slope can't reach the ground: a W-beam on posts, solid to the car
   // laid like every road's rail (civil/guardrail.ts): stopped at another road, each run ending in a flared, buried terminal
   const railSegs: RailSeg[] = [], rInside = railRoadIndex();
   vergeRailRuns = [];
   for (const R of plan.rails) {
+    if (sliceSpent()) await yieldSlice();
     // the street circuits stand behind their own concrete barriers (6.9 m out, held by the course's corridor physics, so the planner can't see them): a
     // W-beam inside them is a second wall, and it ran straight across every road that crosses the course
     if (R.road === 'circuit:' + IND || R.road === 'circuit:' + HARB || R.road === 'circuit:' + CIV || R.road === 'circuit:' + CIV_SHORT) continue;
@@ -9432,7 +9559,8 @@ async function buildVerges(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { __vergePlan: plan, __vergeAt: (id: string, cx: number, cz: number, nx: number, nz: number, yc: number) => { const r = roads.find((q) => q.id === id); return r ? vergeSection(r, probe, cx, cz, nx, nz, yc) : null; } });   // review hooks
   furnitureGroup.add(group);
   driveSurfaces.push(...surfaces);
-  surfGrid = null;
+  // add the verges to the grid already built instead of dropping it (a full rebuild on the next ground query was seconds in one task); same lookups
+  if (surfGrid) { sliceAt = performance.now(); for (const _ of surfGridSteps(surfGrid, surfaces)) if (sliceSpent()) await yieldSlice(); }
   scheduleCullerReindex();
   vergeGravelAt = (x, z) => {
     const l = gravelIdx.get(Math.floor(x / 8) * 65536 + Math.floor(z / 8)); if (!l) return false;
@@ -11192,7 +11320,11 @@ function warmWeather(view?: THREE.Camera): Promise<void> {
   const t0 = performance.now(), n0 = drivePipelineCount();
   let job: Promise<void>;
   try {
-    job = webgpuPost && fxOn
+    if (!USE_WEBGPU) {
+      // WebGL compile traverses every material even for a layer-filtered camera.
+      for (const obj of objs) renderer.compile(obj, lc, scene);
+      job = Promise.resolve();
+    } else job = webgpuPost && fxOn
       ? webgpuPost.warm(scene, lc)
       : (renderer as unknown as { compileAsync(s: THREE.Object3D, c: THREE.Camera, t?: THREE.Scene): Promise<void> }).compileAsync(scene, lc, scene);
   } catch (e) { job = Promise.reject(e); }
@@ -11712,7 +11844,7 @@ function crashStep(dt: number, s: DriveState, mode: CrashMode, bumped: boolean, 
   carContact.rel = 0; carContact.other = null;
 }
 
-function stepDrive(dt: number): void {
+function stepDrive(dt: number, presentationDt: number): void {
   gridDirector.restore(camera);
   if (gridCabin) { gridCabin.visible = false; gridCabin = undefined; }
   if (!driving) return;
@@ -12423,7 +12555,7 @@ function stepDrive(dt: number): void {
   }
   // broadcast intro: the show owns the camera; on its hand-off the fly-in below starts from its clouds, and the clouds part over the fly-in
   if (bIntro?.active) {
-    const h = bIntro.update(dt);
+    const h = bIntro.update(dt, presentationDt);
     if (!h) return;
     beginFlyIn(h.from, h.look, h.fov, h.near);
     bIntroOut = bIntro; bIntro = null;
@@ -12765,6 +12897,7 @@ function dismissBootSplash(): void {
   const startFrame = frameNo;
   const lift = (): void => {
     bootDismissed = true;
+    bootTracer?.markInteractive();
     setBootProgress(100, 'WELCOME TO IRONPORT');
     hud.style.visibility = 'visible';
     const splash = document.getElementById('bootSplash');
@@ -12860,6 +12993,17 @@ async function boot(): Promise<void> {
       console.info(`[apex-packages] active ${activeGamePackage.index.tier} v${activeGamePackage.index.version} (build ${activeGamePackage.index.build}, ${activeGamePackage.index.paths.length} files)`);
     }
   } catch { /* fall back seamlessly to web/APK-intercepted delivery */ }
+  // 0b. Stream pack (web tier only: an installed HQ package wins). Anything it cannot serve loads as a loose file.
+  if (streamReady) {
+    try {
+      const pack = await withBootTimeout(streamReady, 4000, 'openStream');
+      if (pack && !activeGamePackage) {
+        const early = (window as unknown as { __plajahStream?: { boot?: Promise<BootPrefetch | null> } }).__plajahStream;
+        void Promise.resolve(early?.boot ?? null).catch(() => null).then((pf) => pack.boot(pf)).catch(() => { /* entries fall back */ });
+        console.info(`[apex-stream] pack ${pack.pointer.build.slice(0, 8)}: ${pack.pointer.entries.length} files, boot ${(pack.progress.bootBytes / 1048576).toFixed(1)} MB, ${pack.progress.cacheHits} from cache`);
+      } else if (pack) pack.pauseBackground(true);
+    } catch (e) { console.warn('[apex-stream] off, loose files', e); }
+  }
   void PlajahAndroidRuntimeBridge.setLoadingState(true, false);
 
   // Kick off the entire region data + compressed heightmap + district GLB library fetch in ONE parallel wave
@@ -13064,7 +13208,7 @@ async function boot(): Promise<void> {
         ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, mobileProfile.gpu.maxRenderPixels, mobileProfile.gpu.maxPixelRatio)
         : Math.min(devicePixelRatio, perfTier === 'high' ? highCapPr : 1.0);
       renderer.setPixelRatio(budgetedPr);
-      webgpuPost?.setInternalScale(renderScale);
+      webgpuPost?.setInternalScale(IS_INTEL_IGPU || mobileProfile.siliconClass === 'desktop-igpu' ? 1 : renderScale);
       const isNativeGpu = Boolean((renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend);
       const badgeEl = document.getElementById('rendererBadge');
       if (badgeEl) {
@@ -13747,10 +13891,11 @@ async function boot(): Promise<void> {
   if (air) air.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, hAt(air.spec.x, air.spec.z));
   // last: no ground inside any tunnel's tube (or a terrain triangle either side of it); the rock lids draw the mountain over them
   console.log('tunnel ground sealed', sealTunnelGround(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, exag), 'cells');
+  const prepared = STREAM_ON && !IS_PHONE && typeof Worker !== 'undefined' ? prepareGrid() : undefined;
   setBootProgress(52, 'SCULPTING TERRAIN, WATER & ATMOSPHERE');
   await yieldBoot();
   await cliffSurfacesReady();                                                  // the Cliff Raceway's scanned surfaces (loading since the KTX2 setup)
-  await buildTerrain();
+  await buildTerrain(prepared);
   if (IS_PHONE) THREE.Cache.clear();
   setBootProgress(58, 'LIGHTING REGION & CIRCUIT OVERLAYS');
   await yieldBoot();
@@ -13926,7 +14071,9 @@ async function boot(): Promise<void> {
 
     // Serialized post-splash background streaming queue: loads remaining world districts one by one with
     // short yields & mobile cache sweeps so memory stays flat and driving never hitches!
+    let quietN = 0;
     const waitQuiet = async (ms: number): Promise<void> => {
+      performance.mark(`apex-postboot:${quietN++}`);                                    // step boundaries for profiling (?trace=1 reads them)
       await new Promise<void>((r) => setTimeout(r, ms));
       while (driving && (driveIntro?.active || (IS_PHONE && driving.circuitId !== 'free'))) {
         await new Promise<void>((r) => setTimeout(r, 450));
@@ -13939,6 +14086,7 @@ async function boot(): Promise<void> {
       await waitQuiet(IS_PHONE ? 600 : 350);
       void warmShaders().catch(() => undefined);
       try { preloadHeroCar(); } catch { /* ignore */ }
+      await prebuildSurfGrid();                                                        // the ground-height grid, in slices, before anything (verges, the attract film's cars) asks for it in one long task
       await waitQuiet(gapMs);
       await buildCurbs().catch((e) => console.warn('curbs failed', e));
       await waitQuiet(gapMs);
@@ -13967,20 +14115,20 @@ async function boot(): Promise<void> {
       if (IS_PHONE) THREE.Cache.clear();
       if (!(IS_PHONE && perfTier === 'low')) {
         await waitQuiet(gapMs);
-        await Promise.race([loadGroundArrays().catch((e) => console.error('ground materials failed', e)), new Promise<void>((r) => setTimeout(r, 6000))]);
+        await Promise.race([loadGroundArrays(STREAM_ON ? (texture) => uploads.enqueue(() => renderer.initTexture?.(texture)) : undefined).catch((e) => console.error('ground materials failed', e)), new Promise<void>((r) => setTimeout(r, 6000))]);
         if (IS_PHONE) THREE.Cache.clear();
       }
       await waitQuiet(gapMs);
       await buildVerges().catch((e) => console.error('road verges failed', e));
       if (!IS_PHONE) {
         await waitQuiet(gapMs);
-        fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then((y) => { if (y) { const yg = buildYards(keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
+        fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then(async (y) => { if (y) { const yg = buildYards(await keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
       }
       if (!mobileProfile.memory.lazySkyPanoramas) {
         setTimeout(() => sky.preloadCycleSkies(), 3000);
       }
     };
-    void runPostBootStreaming();
+    void runPostBootStreaming().finally(() => { postBootQueueDone = true; });
   });
   mapEditor = createMapEditor({
     scene, camera, dom: renderer.domElement, terrain: () => terrain, ground: (x, z) => meshH(x, z),
@@ -14070,12 +14218,12 @@ async function boot(): Promise<void> {
   });
   (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath, riverwalk_arts_short_course: civicShortPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); if (cineOn) cineCutTo(i % cineShots.length, performance.now()); };
-  (window as any).apexCine = () => ({ on: cineOn, idx: cineIdx, title: cineShots[cineIdx]?.title ?? '', phase: cinePhase, t: +cineT.toFixed(2), warmed: [...cineWarmed], warming: !!cineWarmJob });   // capture scripts / console
+  (window as any).apexCine = () => ({ on: cineOn, idx: cineIdx, title: cineShots[cineIdx]?.title ?? '', phase: cinePhase, still: cineFreeze, t: +cineT.toFixed(2), warmed: [...cineWarmed], warming: !!cineWarmJob });   // capture scripts / console
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
   if (import.meta.env.DEV) (window as any).apexAuditHooks = { paintedRoad, onRoadFoot, insideBuilding, onCourse, grassOk, railBlocked };   // map-wide geometry audit (review scripts)
-  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, bitmapTextures: () => bitmapTextureStats(), freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), streamUploads: uploads.stats, mips: { ...mipStats }, stream: activeStream?.residency, strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, bitmapTextures: () => bitmapTextureStats(), freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -14393,11 +14541,12 @@ function applyPerfTier(next: PerfTier): void {
 }
 let lastCanvasPr = -1, lastCanvasW = -1, lastCanvasH = -1;
 function applyRenderScale(): void {
-  const minScale = mobileProfile.isMobile
+  // D3D11 depth copies must cover the entire subresource. Keep the scene and
+  // depth target at identical dimensions on integrated Intel WebGPU adapters.
+  const fixedDepth = USE_WEBGPU && !!webgpuPost && (IS_INTEL_IGPU || mobileProfile.siliconClass === 'desktop-igpu');
+  const minScale = fixedDepth ? 1 : mobileProfile.isMobile
     ? mobileProfile.gpu.internalScaleMin
-    : (USE_WEBGPU && webgpuPost && mobileProfile.siliconClass === 'desktop-igpu' && !explicitScale)
-      ? 1.0
-      : webgpuPost ? raceBudget.minScale : 0.75;
+    : webgpuPost ? raceBudget.minScale : 0.75;
   const maxScale = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMax : 1.0;
   const effectiveScale = USE_WEBGPU ? Math.max(minScale, Math.min(maxScale, renderScale)) : renderScale;
   const budgetedBasePr = mobileProfile.isMobile
@@ -14516,8 +14665,8 @@ function governFrames(nowMs: number): void {
       hudStart = nowMs; hudFrames = 0;
     }
   }
-  const frameDelta = govLast ? nowMs - govLast : 0;
-  if (govLast && frameDelta > 0 && frameDelta < 250) {
+  const frameDelta = govLast ? Math.min(250, nowMs - govLast) : 0;
+  if (govLast && frameDelta > 0 && !document.hidden) {
     govAcc += frameDelta; govN++; if (frameDelta > govMax) govMax = frameDelta;
     govAvgMs = govAvgMs * 0.92 + frameDelta * 0.08;
     // Proactive NPU + thermal-headroom dynamic resolution scaling on mobile WebGPU (zero swapchain resize when webgpuPost active!)
@@ -14530,14 +14679,14 @@ function governFrames(nowMs: number): void {
     }
   }
   govLast = nowMs;
-  if (cineOn) { govAcc = 0; govN = 0; govMax = 0; return; }                      // the showcase keeps its richer settings: a slow dolly can run under 60
-  if (govN < frameWindow(govAvgMs) || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 24) { govAcc = 0; govN = 0; govMax = 0; } return; }
+  if (cineOn) { govAcc = 0; govN = 0; govMax = 0; return; }                      // the showcase keeps its richer settings: slow shots switch to stills
+  if ((govN < frameWindow(govAvgMs) && !(driving && govN >= 5 && govAcc >= 650)) || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 24) { govAcc = 0; govN = 0; govMax = 0; } return; }
   const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
   if (nowMs < 4000 || (!cityCoreReady && !driving)) return;                       // fast 4 s ramp-in so browser FPS locks to 60 right away!
   if (govHold > 0) { govHold--; return; }
   // On direct WebGPU (without offscreen post target), never oscillate renderScale mid-drive — calling renderer.setSize() reallocates the WebGPU swapchain and causes visible stutters!
   // Only adjust tier AFTER launch countdown finishes, and allow recovering back UP to mid once steady-state FPS is smooth (> 41 FPS)!
-  if (USE_WEBGPU && !webgpuPost) {
+  if (USE_WEBGPU && (!webgpuPost || IS_INTEL_IGPU || mobileProfile.siliconClass === 'desktop-igpu')) {
     if (driving && (driving.lock > 0 || driving.readyHold > 0)) return;
     if (avg > TARGET_MS * 1.65 && perfTier === 'high') {
       applyPerfTier('mid');
@@ -14782,7 +14931,13 @@ window.addEventListener('keydown',async e=>{
     void ctx.close();
   }
 },true);
+let uploadAt = 0;
 function frame(now: number): void {
+  // Drain uploads while the world builds, even before the first visible menu frame.
+  if (STREAM_ON && !filmPaused && (!USE_WEBGPU || webgpuReady)) {
+    uploads.frame(uploadAt ? now - uploadAt : 16, now);
+    uploadAt = now;
+  }
   if(filmPaused){ last=now; requestAnimationFrame(frame); return; }
   frameNo++;
   if ((!bootDismissed && !bootRevealing) || (USE_WEBGPU && !webgpuReady)) { requestAnimationFrame(frame); return; }
@@ -14815,8 +14970,12 @@ function frame(now: number): void {
     if (course.raceFill) course.raceFill.visible = closed;
   }
   frameProfiler.begin(now);
-  const dt = Math.min((now - last) / 1000, 0.1);
+  const presentationDt = Math.max(0, (now - last) / 1000);
+  const dt = Math.min(presentationDt, 0.1);
   last = now;
+
+  if (activeStream) { activeStream.frame(dt * 1000); if ((frameNo & 31) === 0) activeStream.focus(camera.position.x, camera.position.z); }
+  if (bootTracer && (frameNo & 31) === 0) bootTracer.focus(camera.position.x, camera.position.z);
   const __t0 = performance.now();
   musicVenueLine = musicVenues ? musicVenues.update(dt, Date.now(), curTod.nightK, driving && walker.active && !interiors?.active ? walker.pos : null) : null;
   if (ASSET_BLOCK) proceduralBlock?.update(camera, dt, sun as unknown as THREE_GPU.DirectionalLight);
@@ -14900,7 +15059,7 @@ function frame(now: number): void {
     if (!replay.paused) { updateReplayAudio(dt); replaySpray(dt); }
   } else {
     if (replayAudioState) { postCut = true; replayAudioState = undefined; }
-    replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) { const __d0 = performance.now(); lat.sec.world += __d0 - __t0; stepDrive(dt); lat.sec.drive += performance.now() - __d0; } else countClock = null; }      // photo mode pauses the drive (and the countdown's clock)
+    replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) { const __d0 = performance.now(); lat.sec.world += __d0 - __t0; stepDrive(dt, presentationDt); lat.sec.drive += performance.now() - __d0; } else countClock = null; }      // photo mode pauses the drive (and the countdown's clock)
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((USE_WEBGPU && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
   }
@@ -14933,7 +15092,9 @@ function frame(now: number): void {
       off.setFromSpherical(sph);
       camera.position.copy(controls.target).add(off);
     }
-    controls.update();
+    // dt makes the menu orbit time-based: without it three turns a fixed angle per call, so a GPU-paced menu
+    // (watchMenuQueue skips frames) or a slow device made the orbit crawl until it looked stopped.
+    controls.update(dt);
   }
   // Altitude-adaptive near/far planes in 3D overview/map/fly views: raises 24-bit depth precision by >50x at map altitude
   // so rivers, lakeshores, and distant roads stay rock-solid with zero Z-fighting jitter.
@@ -15379,7 +15540,10 @@ function frame(now: number): void {
     countryScenes.mist.visible = !mapMode && m.opacity > 0.02;
   }
   countryScenes?.setNight(curTod.nightK);                                       // the delineators' reflectors (WebGL; on WebGPU the headlights light them)
-  if (USE_WEBGPU) {
+  const holdHero = cineOn && cineFreeze && !cineLookCam.on;
+  if (holdHero && cineHeldWidth === renderer.domElement.width && cineHeldHeight === renderer.domElement.height) {
+    // No new submission. Keep the presented frame until the fade finishes.
+  } else if (USE_WEBGPU) {
     const wAny = window as unknown as { __webgpuErrLogged?: boolean; __webgpuPostDisabled?: boolean };
     try {
       stepCsmNode();
@@ -15408,6 +15572,10 @@ function frame(now: number): void {
     composer.render();
   } else {
     renderer.render(scene, camera);
+  }
+  if (holdHero) {
+    cineHeldWidth = renderer.domElement.width;
+    cineHeldHeight = renderer.domElement.height;
   }
   if (mapMode && USE_WEBGPU) watchMenuQueue();
   desktopUltraSync?.pushFrame(dt);

@@ -494,9 +494,11 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
   const rs = max(dot(R, uSunDir), float(1e-4));
   const tw = tslTexture(opts.normalTex, wp.div(1.3).add(cur.mul(uTime).mul(0.12))).a
     .mul(tslTexture(opts.normalTex, wp.div(0.7).sub(cur.mul(uTime).mul(0.2)).add(0.31)).a);
-  const spBase = pow(rs, mix(float(900.0), float(260.0), uGlint)).mul(mix(float(6.0), float(3.0), uGlint))
+  const glintDetail = float(1).sub(smoothstep(float(45), float(320), dist));
+  const spBase = pow(rs, mix(float(105), mix(float(650), float(230), uGlint), glintDetail))
+    .mul(mix(float(0.68), mix(float(4.5), float(2.6), uGlint), glintDetail))
     .add(pow(rs, float(70.0)).mul(0.28).mul(float(1.0).add(uGlint.mul(0.4))))
-    .add(uGlint.mul(pow(rs, float(28.0))).mul(smoothstep(float(0.3), float(0.9), tw.mul(2.2))).mul(1.6).mul(step(float(0.45), rs)));
+    .add(glintDetail.mul(uGlint).mul(pow(rs, float(28.0))).mul(smoothstep(float(0.3), float(0.9), tw.mul(2.2))).mul(1.6).mul(step(float(0.45), rs)));
   const sp = min(spBase, float(2.4));
   col = col.add(uSunCol.mul(sp).mul(max(uSunAmt, uGlint.mul(0.7))).mul(float(1.0).sub(uStorm.mul(0.7))));
 

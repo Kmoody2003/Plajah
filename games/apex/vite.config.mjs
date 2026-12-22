@@ -46,6 +46,39 @@ function mountStaticDir(prefix, rootDir) {
   };
 }
 
+// dev only: serves the PJPK stream pack (docs/PLAYKIT_STREAMING.md) from D: with HTTP Range, the way Bunny serves it in
+// production. Kept out of public/ so a multi-hundred-MB pack never lands in a deploy. ?stream=1 in region.html uses it.
+const PJPK_DIR = process.env.PJPK_APEX_DIR || 'D:/plajah-tmp/pjpk/apex';
+function streamPackDev() {
+  return {
+    name: 'pjpk-dev',
+    configureServer(server) {
+      server.middlewares.use('/games/apex/stream', (req, res, next) => {
+        const rel = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '');
+        const full = path.resolve(PJPK_DIR, rel);
+        if (!full.startsWith(path.resolve(PJPK_DIR)) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { next(); return; }
+        const size = fs.statSync(full).size;
+        const isPack = full.endsWith('.pjpk');
+        const headers = {
+          'Content-Type': isPack ? 'application/octet-stream' : 'application/json',
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': isPack ? 'public, max-age=31536000, immutable' : 'no-cache',
+        };
+        const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+        if (m) {
+          const start = Number(m[1]), end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+          if (start >= size || end < start) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end(); return; }
+          res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+          fs.createReadStream(full, { start, end }).pipe(res);
+          return;
+        }
+        res.writeHead(200, { ...headers, 'Content-Length': size });
+        fs.createReadStream(full).pipe(res);
+      });
+    },
+  };
+}
+
 // dev only: the map editor (src/mapEditor.ts) saves the roads and zones the developer draws to region/user_map.json
 function userMapSave() {
   return {
@@ -147,6 +180,8 @@ export default defineConfig(({ command }) => ({
     },
     currentVersionOnly(),
     userMapSave(),
+    mountStaticDir('/games/apex/stream/terrain', process.env.PJPK_GRID_DIR || 'D:/plajah-tmp/temp/pjpk-terrain'),
+    streamPackDev(),
     mountStaticDir('/ironport-assets', IRONPORT_DIR),
     mountStaticDir('/racer-refs', RACER_REFS_DIR),
     mountStaticDir('/vehicle-lib', VEHICLE_LIB_DIR),
