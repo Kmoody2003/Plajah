@@ -11,6 +11,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { gsrUpscale, type GsrUpscale } from '../../../../playkit/render/gsrUpscale';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
@@ -298,7 +299,15 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
   }
   // FSR1: edge-adaptive upscale + gentle RCAS (0 = sharpest, 2 = none) with denoise, so
   // sharpening doesn't re-amplify texture sparkle.
-  if (q.upscale) composed = fsr1(composed, 0.35, true) as unknown as V4;
+  // Upscale to the display: Playkit's single-pass edge-adaptive upscale (playkit/render/gsrUpscale.ts), folded into the output
+  // draw (no extra passes; FSR 1 is two output-size passes). ?up=fsr1 is the old FSR 1 + RCAS.
+  let gsr: GsrUpscale | null = null;
+  if (q.upscale && new URLSearchParams(location.search).get('up') === 'fsr1') composed = fsr1(composed, 0.35, true) as unknown as V4;
+  else if (q.upscale) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    gsr = gsrUpscale((composed as any).isTextureNode ? composed : internal(composed), 0, 0.2);
+    composed = gsr.node as V4;
+  }
   // Tone map + sRGB here (not implicitly) so the LUT grades display-referred colour.
   pipeline.outputColorTransform = false;
   composed = renderOutput(composed) as unknown as V4;
@@ -311,7 +320,7 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
     /** The render-call depth the scene pass was last drawn at (dev: what warm() compiles for). */
     get sceneDepth() { return sceneDepth; },
     /** Internal render scale relative to the drawing buffer (1 = native). */
-    setInternalScale(s: number) { scenePass.setResolutionScale(s); },
+    setInternalScale(s: number) { scenePass.setResolutionScale(s); gsr?.setScale(s); },
     /**
      * Shader warm-up for the frame as it is really drawn (core/fastCompile.ts): every object in `root` — in view or
      * not — compiled in parallel against this chain's scene pass (its MSAA samples, formats and MRT), not the canvas.

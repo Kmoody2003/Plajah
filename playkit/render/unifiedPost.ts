@@ -28,6 +28,7 @@ import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { gsrUpscale, type GsrUpscale } from './gsrUpscale';
 import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { contactShadow, type ContactShadowOptions } from './contactShadow';
@@ -74,6 +75,14 @@ export interface PlaykitPostOptions {
   fsr1?: boolean;
   /** Internal render scale relative to drawing buffer (e.g. 0.85 with fsr1=true). */
   internalScale?: number;
+  /**
+   * How the internal-resolution image reaches the output size when FSR 1 is off. 'gsr' (default): the single-pass edge-adaptive upscale
+   * (gsrUpscale.ts), folded into the output draw, on whenever the chain ends in an internal-resolution texture or starts below scale 1;
+   * a plain copy at scale 1. 'bilinear': the old filtered read. ?post=nogsr turns it off too.
+   */
+  upscaler?: 'gsr' | 'bilinear';
+  /** gsr sharpening, 0..1 (default 0.2: higher lifts film grain and noise along with detail) */
+  upscaleSharpness?: number;
   /** Bloom quality: 'full' (5-mip UnrealBloom), 'lean' (quarter-res Gaussian), or false. */
   bloom?: 'full' | 'lean' | false;
   /** Enable display-referred 3D LUT filmic color grading (default true). */
@@ -409,12 +418,28 @@ export function createPlaykitPostPipeline(
       }
     }
 
+    let gsr: GsrUpscale | null = null;
     if (useFsr) {
       try {
         composed = fsr1(toInternalRtt(composed) as never, 0.35, true);
         activePasses.push('fsr1');
       } catch (err) {
         console.warn('[playkit-post] FSR1 skipped:', err);
+      }
+    } else if ((opts.upscaler ?? 'gsr') === 'gsr' && !dbg.includes('nogsr')) {
+      // free when the chain already ends in an internal-size texture (FXAA, TRAA without a finish stage); otherwise one internal-size
+      // bake, taken only when the game starts below scale 1 (a 1:1 game keeps its direct output)
+      const startScale = opts.internalScale ?? 1;
+      const isTex = Boolean(composed?.isTextureNode);
+      if (isTex || startScale < 0.99) {
+        try {
+          gsr = gsrUpscale(isTex ? composed : toInternalRtt(composed), startScale, opts.upscaleSharpness ?? 0.2);
+          composed = gsr.node;
+          activePasses.push('gsr');
+        } catch (err) {
+          console.warn('[playkit-post] GSR upscale skipped:', err);
+          gsr = null;
+        }
       }
     }
 
@@ -442,7 +467,9 @@ export function createPlaykitPostPipeline(
         lutAmount.value = preset === 'neutral' ? 0 : strength;
       },
       setInternalScale: (scale: number) => {
-        scenePass.setResolutionScale(Math.max(0.4, Math.min(1, scale)));
+        const s = Math.max(0.4, Math.min(1, scale));
+        scenePass.setResolutionScale(s);
+        gsr?.setScale(s);
       },
       warm: (sc: THREE.Object3D, cam: THREE.Camera): Promise<void> => {
         // the target format PassNode.setup() gives it on the pass's first render: the pipeline is keyed on it, and the pass may not have rendered yet

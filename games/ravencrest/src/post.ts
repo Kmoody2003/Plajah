@@ -10,6 +10,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { gsrUpscale, type GsrUpscale } from '../../../playkit/render/gsrUpscale';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 
 // bloom 'full' = three's 5-mip UnrealBloom (12 passes); 'lean' = threshold + one quarter-res
@@ -127,7 +128,15 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
   else if (q.smaa) composed = internal(fxaa(composed === colorTex ? composed : internal(composed))) as unknown as V4;
   // FSR1: edge-adaptive upscale + gentle RCAS (0 = sharpest, 2 = none) with denoise, so
   // sharpening doesn't re-amplify texture sparkle.
-  if (q.upscale) composed = fsr1(composed, 0.6, true) as unknown as V4;
+  // Upscale to the display: Playkit's single-pass edge-adaptive upscale (playkit/render/gsrUpscale.ts), folded into the output
+  // draw (no extra passes; FSR 1 is two output-size passes). ?up=fsr1 is the old FSR 1 + RCAS.
+  let gsr: GsrUpscale | null = null;
+  if (q.upscale && new URLSearchParams(location.search).get('up') === 'fsr1') composed = fsr1(composed, 0.6, true) as unknown as V4;
+  else if (q.upscale) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    gsr = gsrUpscale((composed as any).isTextureNode ? composed : internal(composed), 0, 0.15);
+    composed = gsr.node as V4;
+  }
   // Tone map + sRGB here (not implicitly) so the LUT grades display-referred colour.
   pipeline.outputColorTransform = false;
   composed = renderOutput(composed) as unknown as V4;
@@ -138,6 +147,6 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
   return {
     pipeline, ssrNode, bloomNode,
     /** Internal render scale relative to the drawing buffer (1 = native). */
-    setInternalScale(s: number) { scenePass.setResolutionScale(s); },
+    setInternalScale(s: number) { scenePass.setResolutionScale(s); gsr?.setScale(s); },
   };
 }
