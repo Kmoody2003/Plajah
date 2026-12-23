@@ -91,3 +91,27 @@ test('era-clash 2d: the fight never depends on which side of the wire it runs on
   // under rollback both machines run the whole fight; a role check in it is a desync (supers and brutalities once had one)
   for (const line of html.split('\n').filter((l) => /startCine\(att, def\)|var isBrutal/.test(l) && /net\.role/.test(l))) assert.match(line, /!net\.rb/);
 });
+
+test('era-clash Zumbi tale: missions fit the campaign format, and every film caption can be read in its time', () => {
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'public/games/era-clash/tale-zumbi.js'), 'utf8');
+  const noop = () => undefined;
+  const sandbox: any = { CAMPAIGNS: [], document: { createElement: () => ({ getContext: () => ({}) }) }, addEventListener: noop,
+    showStory: noop, render: noop, startBrawl: noop, stepBrawl: noop, drawHazards: noop, drawCrowd: noop, drawBrawlHud: noop, finishBrawl: noop };
+  sandbox.window = sandbox;
+  vm.runInNewContext(src, sandbox);
+  const tale = sandbox.CAMPAIGNS[0];
+  assert.equal(tale.warrior, 'zumbi');
+  assert.equal(tale.chapters.length, 4);
+  for (const ch of tale.chapters) {
+    assert.ok(ch.goal && ch.story.length === 2 && ch.foes.length >= 5, ch.title);
+    for (const at of [0, 1, 2, 'won']) assert.ok(ch.beats.some((b: any) => b.at === at), `${ch.title}: no line at ${at}`);
+  }
+  for (const [i, shot] of sandbox.EraTale.FILM.entries()) {
+    let end = 0;
+    for (const [from, to, , words] of shot.caps) {
+      assert.ok(from >= end && to <= shot.d, `shot ${i}: caption overlaps or outlasts the shot`);
+      assert.ok(words.length / (to - from) <= 20, `shot ${i}: "${words}" is too fast to read`);
+      end = to;
+    }
+  }
+});

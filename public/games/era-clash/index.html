@@ -5499,8 +5499,9 @@
       player.team = "ally"; player.label = player.char.name; player.deadT = 0; player.takeMul = 0.65; player.z = 56;
       var fighters = [player];
       ch.allies.forEach(function(aid, i){
-        var al = makeBrawler({ c: aid, hp: 1, dm: 0.95 }, 150 + i * 60, "ally", false);
-        al.label = al.char.name; al.z = i ? 100 : 18; fighters.push(al);
+        /* an ally is a warrior's id, or { c: id, n: name } for someone from the tale standing in that warrior's body */
+        var al = makeBrawler({ c: aid.c || aid, hp: 1, dm: 0.95 }, 150 + i * 60, "ally", false);
+        al.label = aid.n || al.char.name; al.z = i ? 100 : 18; fighters.push(al);
       });
       fighters.forEach(function(f){ f.comboN = 0; f.chainN = 0; f.mashT = []; f.trail = []; f.relicGot = false; f.giftSent = false; f.vz = 0; });
       var waves = splitWaves(ch.foes);
@@ -6673,5 +6674,6 @@
     <script src="training.js"></script>
     <script src="fx2d.js"></script>
     <script src="arena25.js"></script>
+    <script src="tale-zumbi.js"></script>
   </body>
 </html>

@@ -891,6 +891,8 @@
   }
 
   /* the arena's light, set by arena25.js: rim colour + strength, where it comes from, ambient colour, wind */
-  window.EraRig = { env: { rim: [1, 0.8, 0.55], rimK: 0.5, dir: [0.7, -0.7], amb: [1, 0.92, 0.85], ambK: 0.2, wind: 0 }, motionOf: motionOf, draw: draw, RIGS: RIGS, P: P, build: build, poseFor: poseFor, solve: solve, H: H,
+  window.EraRig = { env: { rim: [1, 0.8, 0.55], rimK: 0.5, dir: [0.7, -0.7], amb: [1, 0.92, 0.85], ambK: 0.2, wind: 0 }, motionOf: motionOf, draw: draw, RIGS: RIGS, P: P, build: build, poseFor: poseFor,
+    /* a hand-made pose (or a blend of two) for a film shot: pass the result to draw as opts.pose */
+    stage: function (id, img, a, b, u) { var rig = build(id, img); return rig ? specPose(rig, specN(rig, a), b ? specN(rig, b) : null, u || 0) : null; }, solve: solve, H: H,
     capsules: capsules, joints: joints, get canvas() { return glc; }, get ok() { return initGL(); } };
 })();
