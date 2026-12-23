@@ -146,6 +146,9 @@ export class MusicVenues {
     if (!p) return null;
     if (this.w.discover('venue:' + p.v.id)) this.w.banner(`DISCOVERED · ${p.v.name.toUpperCase()}`, 'gold', 2600);
     const ch = CHANNEL_LABEL[p.v.channel];
+    if (p.v.clubId) return p.status.live                                             // the Blue Lantern rooms are walked into (clubInterior.ts); the seat is inside
+      ? `${p.v.name.toUpperCase()} · LIVE ON ${ch.toUpperCase()} · ${p.status.what} · E go in`
+      : `${p.v.name.toUpperCase()} · the stage is dark · next show ${p.status.nextMs ? clock(p.status.nextMs) : 'not tonight'} · E go in`;
     return p.status.live
       ? `${p.v.name.toUpperCase()} · LIVE ON ${ch.toUpperCase()} · ${p.status.what} · E take a seat`
       : `${p.v.name.toUpperCase()} · doors closed · next show ${p.status.nextMs ? clock(p.status.nextMs) : 'not tonight'} · E where it's on now`;
@@ -158,8 +161,8 @@ export class MusicVenues {
   }
 
   /** E at the doors. True if it was handled. */
-  interact(pos: { x: number; z: number }): boolean {
-    const p = this.at(pos);
+  interact(pos: { x: number; z: number }, inside?: PlacedVenue): boolean {
+    const p = inside ?? this.at(pos);
     if (!p) return false;
     if (p.status.live) { this.openSeat(p); return true; }
     const now = channelNow(p.v.channel, Date.now()), live = now.venue && this.placed.find((q) => q.v.id === now.venue!.id);

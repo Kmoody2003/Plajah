@@ -117,6 +117,7 @@ import { lapsFor, lapInfoFromBrief, defaultLaps, saveLaps, savedLaps, MAX_LAPS }
 import { createMenuAvatar } from './menuAvatar';
 import { statValue } from './garage/objectives';
 import { MusicVenues } from './musicVenues';
+import { ClubInteriors } from './musicVenues/clubInterior';
 import { Career, emptyCareer, ME as CAREER_ME, type GridPlan } from './career/career';
 import { createCareerPanel } from './career/careerUi';
 import { FestTour, emptyTour, type TourEvent } from './garage/festTour';
@@ -9890,7 +9891,7 @@ function teardownRun(): void {
   aiGroup.clear(); trafficGroup.clear();
   aiMeshes = []; trafficMeshes = [];
   endVenueRun();
-  fishing.stop(); interiors?.exit(); hoops?.stop(); mountainsInst?.stop(); skateInst?.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); walker.blend.cancel(); pendingWalk = false;   // no camera blend from the last drive's pose: it waited out the next race's intro and swept the countdown's first shot in from across the map
+  fishing.stop(); interiors?.exit(); clubIn?.exit(); hoops?.stop(); mountainsInst?.stop(); skateInst?.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); walker.blend.cancel(); pendingWalk = false;   // no camera blend from the last drive's pose: it waited out the next race's intro and swept the countdown's first shot in from across the map
   air?.abort(groundH);
   msg.style.display = 'none'; msg.textContent = ''; flightHud.update(null, false);
   satnavUi?.clear(); racingHud.setGpsRoute([], null);
@@ -10362,9 +10363,24 @@ function buildMusicVenues(): void {
     musicVenues.build();
     buildCollision();
     scheduleCullerReindex();
-    if (import.meta.env.DEV) Object.assign(window, { __venues: musicVenues });
+    if (import.meta.env.DEV) Object.assign(window, { __venues: musicVenues, __club: { enter: () => enterClub(), leave: () => leaveClub(), rooms: () => clubIn } });
   } catch (e) { console.error('music venues failed', e); }
 }
+// ---------- inside the Blue Lantern rooms (src/musicVenues/clubInterior.ts): the room the channel plays from, walked into through its street doors ----------
+let clubIn: ClubInteriors | null = null;
+const clubRooms = (): ClubInteriors => (clubIn ??= new ClubInteriors(scene, (o) => tunnelRenderCfg.warm?.(o)));
+const clubVenue = () => (clubIn?.active ? musicVenues?.placed.find((q) => q.v.clubId === clubIn!.active!.clubId) ?? null : null);
+/** E at a Blue Lantern room's doors: go in */
+function enterClub(): boolean {
+  const p = musicVenues?.at(walker.pos); if (!p?.v.clubId || clubIn?.active) return false;
+  showBanner(p.v.name.toUpperCase(), 'gold', 1600);
+  void clubRooms().enter({ clubId: p.v.clubId, name: p.v.name, x: p.x, z: p.z, yaw: p.yaw, door: p.door }, p.status.live).then((sp) => {
+    if (sp && walker.active) { walker.pos.set(sp.x, sp.y, sp.z); walker.yaw = sp.yaw; walker.vy = 0; }
+    else { clubIn?.exit(); if (!sp) musicVenues?.interact(walker.pos); }                 // the room would not load: the seat still works
+  });
+  return true;
+}
+function leaveClub(): void { const o = clubIn?.exit(); if (!o) return; walker.pos.set(o.x, groundH(o.x, o.z), o.z); walker.yaw = o.yaw; walker.vy = 0; }
 // the seat's player (the app's ?venueTv= page) asks to leave with Esc
 addEventListener('message', (e) => { if ((e.data as { type?: string } | null)?.type === 'plajah-venue-leave') musicVenues?.closeSeat(); });
 // ---------- the life layer: the population (src/life) ----------
@@ -10462,7 +10478,7 @@ function toggleWalker(): void {
     const c = air.near(walker.pos);
     if (c) { walker.leave(); air.board(c); showBanner(Air.craftName(c).toUpperCase(), flightPadLabels ? 'HOLD RT TO START THE ENGINE' : 'HOLD W TO START THE ENGINE', 2600); return; }
   }
-  if (walker.active && interiors?.active) { showBanner('GO OUTSIDE FIRST · E AT THE FRONT DOOR', 'bad', 1500); return; }
+  if (walker.active && (interiors?.active || clubIn?.active)) { showBanner('GO OUTSIDE FIRST · E AT THE FRONT DOOR', 'bad', 1500); return; }
   if (walker.active && mountainsInst?.busy) { showBanner('FINISH UP ON THE MOUNTAIN FIRST', 'bad', 1500); return; }
   if (walker.active && skateInst?.active) { skateInst.stop(); walker.mesh.scale.y = 1; }
   if (walker.active) {
@@ -10514,6 +10530,18 @@ function stepWalker(dt: number): void {
   if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); }
   if (!walker.active) { lifeUi?.step(dt, walker.pos, false); return; }
   const pad = driveInput.axes, jump = keys.has('Space');
+  if (clubIn?.active) {                                                                 // inside a Blue Lantern room: its floor, walls, bar and tables
+    walker.step(dt, {
+      fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
+      turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
+      run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: false,
+    }, { ground: clubIn.ground, water: () => null, wall: clubIn.wall });
+    const cv = clubVenue(), st = cv?.status;
+    clubIn.setLive(!!st?.live);
+    msg.textContent = clubIn.line(walker.pos, !!st?.live, st?.what ?? '', st?.nextMs ? new Date(st.nextMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'not tonight');
+    walkerJumpHeld = jump;
+    return;
+  }
   if (interiors?.active) {                                                              // inside a building: its own floor, walls and stairs
     lifeUi?.step(dt, walker.pos, false);
     walker.step(dt, {
@@ -12778,6 +12806,7 @@ function stepDrive(dt: number, presentationDt: number): void {
   const footOrAir = walker.active ? 'foot' : air && (air.flying || air.diving) ? 'air' : null;
   if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
   if (footOrAir === 'foot' && hunt.active && hunt.aiming) { hunt.aimCamera(camera, new THREE.Vector3(walker.pos.x, walker.pos.y + (hunt.crouch ? 1.1 : 1.55), walker.pos.z), walker.yaw, huntFovBase || 60); }   // through the scope
+  else if (footOrAir === 'foot' && clubIn?.active) { const at = walker.camera(dt, otherCam, clubIn.ground, camYawOff, camPitchOff, { solid: clubIn.solid }); clubIn.keepIn(otherCam); camera.position.copy(otherCam); camera.lookAt(at); }   // over the shoulder, in the room
   else if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
   else if (footOrAir === 'foot') {                                                     // over the walker's shoulder
     const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff, { solid: footSolid }); camera.position.copy(otherCam); camera.lookAt(at);
@@ -12858,6 +12887,8 @@ addEventListener('keydown', (e) => {
       e.preventDefault();
       if (interiors?.active) { if (interiors.atFrontDoor(walker.pos)) leaveInterior(); else showBanner('THE WAY OUT IS THE FRONT DOOR', '', 1200); return; }
       if (hoops?.active) { hoops.stop(); showBanner('YOU WALKED OFF', '', 1000); return; }
+      if (clubIn?.active) { const cv = clubVenue(); if (clubIn.atDoors(walker.pos)) leaveClub(); else if (cv) musicVenues!.interact(walker.pos, cv); return; }   // in a Blue Lantern room: out by the doors, or take a seat
+      if (!fishing.active && enterClub()) return;                                     // at a Blue Lantern room's doors: go in
       if (!fishing.active && musicVenues?.interact(walker.pos)) return;               // at a music venue's doors: take a seat, or where it's on now
       const cp = lifeUi?.cardPlace;
       if (cp !== null && cp !== undefined && interiors?.enterable(interiors.life.places[cp])) { enterInterior(cp); return; }   // E again at a door: go in
@@ -15027,7 +15058,8 @@ function frame(now: number): void {
   if (activeStream) { activeStream.frame(dt * 1000); if ((frameNo & 31) === 0) activeStream.focus(camera.position.x, camera.position.z); }
   if (bootTracer && (frameNo & 31) === 0) bootTracer.focus(camera.position.x, camera.position.z);
   const __t0 = performance.now();
-  musicVenueLine = musicVenues ? musicVenues.update(dt, Date.now(), curTod.nightK, driving && walker.active && !interiors?.active ? walker.pos : null) : null;
+  musicVenueLine = musicVenues ? musicVenues.update(dt, Date.now(), curTod.nightK, driving && walker.active && !interiors?.active && !clubIn?.active ? walker.pos : null) : null;
+  if (musicVenueLine && musicVenues) { const pv = musicVenues.at(walker.pos); if (pv?.v.clubId) void clubRooms().prepare(pv.v.clubId).catch(() => null); }   // at a club's doors: fetch its room ahead of the step inside
   if (ASSET_BLOCK) proceduralBlock?.update(camera, dt, sun as unknown as THREE_GPU.DirectionalLight);
   driveInput.tick();
   {
@@ -15581,7 +15613,7 @@ function frame(now: number): void {
       }
     }
   }
-  const mineUndo = saltMineRt?.underground ? saltMineRt.dimWorld(sun, hemi, scene) : null;   // under ground the sun and the sky stay up top
+  const mineUndo = clubIn?.active ? clubIn.dimWorld(sun, hemi, scene, renderer) : saltMineRt?.underground ? saltMineRt.dimWorld(sun, hemi, scene) : null;   // under ground the sun and the sky stay up top
   const __r0 = performance.now();
   frameProfiler.beginRender();
   atmosphere?.update(scene, camera, sunDir, sun.color, wx.cur.fogGrey, wx.cur.sun, curTod.nightK, mapMode, now);

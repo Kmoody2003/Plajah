@@ -17,6 +17,10 @@ export type ClubVenueId = 'blue-cellar' | 'crescent-dance-hall' | 'starlight-bal
 export interface ClubVenueSpec {
   id: ClubVenueId;
   name: string;
+  /** Where the room stands in Forth America (the Apex map): the district as the channel and the game both say it, where to look for its site (world metres),
+   *  and the building's footprint (across the front, deep). One place, whoever draws it. */
+  district: string;
+  site: { at: [number, number]; w: number; d: number };
   /** Room size in metres (width across, length from the back of the bandstand to the back wall, height). */
   width: number;
   length: number;
@@ -51,7 +55,7 @@ export interface ClubVenueSpec {
 export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
   // KC, bebop, cool, after hours: a low basement room, tables right up to the stand.
   'blue-cellar': {
-    id: 'blue-cellar', name: 'The Blue Cellar',
+    id: 'blue-cellar', name: 'The Blue Cellar', district: 'Downtown Ironport', site: { at: [5750, 1500], w: 16, d: 24 },
     width: 7.0, length: 14.0, height: 3.2,
     bandW: 5.4, bandD: 3.4, deckH: 0.38, riserH: 0.16,
     seating: 'tables', tables: 9, shell: 'arches', bar: true,
@@ -60,7 +64,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
   },
   // New Orleans and the tent-show blues: a pine-floored dance hall on the river.
   'crescent-dance-hall': {
-    id: 'crescent-dance-hall', name: 'Crescent Dance Hall',
+    id: 'crescent-dance-hall', name: 'Crescent Dance Hall', district: 'Cedar Creek', site: { at: [967, -4172], w: 20, d: 30 },
     width: 13.0, length: 22.0, height: 6.0,
     bandW: 8.0, bandD: 4.4, deckH: 0.62, riserH: 0.2,
     seating: 'dance', tables: 12, shell: 'arches', bar: true,
@@ -69,7 +73,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
   },
   // The big band: a tall ballroom, the band on tiers, the floor full of dancers.
   'starlight-ballroom': {
-    id: 'starlight-ballroom', name: 'The Starlight Ballroom',
+    id: 'starlight-ballroom', name: 'The Starlight Ballroom', district: 'Lumina', site: { at: [-3700, 6850], w: 34, d: 50 },
     width: 24.0, length: 40.0, height: 11.0,
     bandW: 13.0, bandD: 6.8, deckH: 0.9, riserH: 0.3,
     seating: 'dance', tables: 18, shell: 'ballroom', bar: true,
@@ -78,7 +82,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
   },
   // Broadway: the show band on the stage of a theatre, proscenium and curtain behind them.
   'marquee-theatre': {
-    id: 'marquee-theatre', name: 'The Marquee Theatre',
+    id: 'marquee-theatre', name: 'The Marquee Theatre', district: 'Downtown Ironport', site: { at: [6900, 2700], w: 32, d: 40 },
     width: 26.0, length: 30.0, height: 14.0,
     bandW: 13.0, bandD: 6.4, deckH: 1.0, riserH: 0.26,
     seating: 'rows', tables: 0, shell: 'proscenium', bar: false,

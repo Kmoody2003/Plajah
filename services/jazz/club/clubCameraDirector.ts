@@ -18,17 +18,27 @@ export type ClubShotId =
 
 export interface ClubAnchors {
   standCentre: THREE.Vector3;
-  frontLine: THREE.Vector3;
+  /** The players below are given only while they have a part to play (clubParts.ts ON_CAMERA): a player who is laying out is
+   *  null here, so no close shot is ever planned on them, and a close shot they are in is left when they stop. */
+  frontLine: THREE.Vector3 | null;
   focus: THREE.Vector3 | null;
+  /** Who the focus is (a chair, or the singer): a close shot is cut when this changes. */
+  focusKey?: string | null;
   /** What kind of player the focus is (picks the close-up). */
   focusKind: 'horn' | 'piano' | 'bass' | 'drums' | 'mallets' | 'guitar' | 'strings' | null;
   piano: THREE.Vector3 | null;
   pianoFacing: THREE.Vector3 | null;
   drums: THREE.Vector3 | null;
   bass: THREE.Vector3 | null;
-  rhythm: THREE.Vector3;
+  rhythm: THREE.Vector3 | null;
   roomFocus: THREE.Vector3;
 }
+
+/** The player or group a shot is about, if it is close enough for the viewer to expect them to be playing. */
+type Subject = 'focus' | 'piano' | 'drums' | 'bass' | 'frontLine' | 'rhythm';
+const SUBJECT: Partial<Record<ClubShotId, Subject>> = {
+  'solo-close': 'focus', 'solo-profile': 'focus', 'solo-low': 'focus', 'piano-hands': 'piano', drums: 'drums', 'bass-hands': 'bass', 'front-line': 'frontLine', rhythm: 'rhythm',
+};
 
 export interface ClubDirectorInput {
   t: number;
@@ -65,6 +75,8 @@ interface Plan {
   /** Follow the focus with the look target (soloist shots). */
   track: boolean;
   dur: number;
+  /** who the shot was planned on (focus shots) */
+  focusKey?: string | null;
 }
 
 const mmToHfov = (mm: number) => THREE.MathUtils.radToDeg(2 * Math.atan(36 / (2 * mm)));
@@ -132,6 +144,14 @@ export class ClubCameraDirector {
     }
     if (inp.sectionIndex !== this.lastSection && (want || age > 2.5)) this.lastSection = inp.sectionIndex;
 
+    // the player this shot is on has stopped playing (or the solo has passed to someone else): leave it for whoever has the music now
+    if (!want && this.plan && age > 1.6 && !inp.applauding) {
+      const sub = SUBJECT[this.plan.id], a = inp.anchors;
+      const gone = sub === 'focus' ? !a.focus || (this.plan.focusKey != null && a.focusKey != null && a.focusKey !== this.plan.focusKey)
+        : sub === 'piano' ? !a.piano : sub === 'drums' ? !a.drums : sub === 'bass' ? !a.bass : sub === 'frontLine' ? !a.frontLine : sub === 'rhythm' ? !a.rhythm : false;
+      if (gone) want = a.focus ? (this.plan.id === 'solo-close' ? 'solo-profile' : 'solo-close') : a.frontLine && this.plan.id !== 'front-line' ? 'front-line' : 'house-wide';
+    }
+
     if (!want && this.plan) {
       const hold = (HOLD[this.plan.id] ?? 9) * (1.05 - 0.3 * Math.min(1, inp.energy));
       if (age >= hold) {
@@ -145,6 +165,7 @@ export class ClubCameraDirector {
     if (want) {
       const next = this.makePlan(want, inp);
       if (next) {
+        next.focusKey = SUBJECT[next.id] === 'focus' ? inp.anchors.focusKey ?? null : null;
         this.plan = next;
         this.shotStart = inp.t;
         cut = true;
@@ -187,7 +208,7 @@ export class ClubCameraDirector {
     if (kind === 'shout' || kind === 'rideOut') return 'crane';
     if (kind === 'ending' || kind === 'tag') return 'house-wide';
     if (kind === 'intro') return a.piano ? 'piano-hands' : 'table-push';
-    return 'front-line';
+    return a.frontLine ? 'front-line' : 'house-wide';
   }
 
   private clampInside(p: THREE.Vector3, inp: ClubDirectorInput): void {
@@ -240,6 +261,7 @@ export class ClubCameraDirector {
         return { id, p0, p1: p0.clone().add(V(0, 0.3, -0.2)), l0: F.clone().add(V(0, -0.05, 0)), l1: F.clone(), mm: 45, track: true, dur };
       }
       case 'rhythm': {
+        if (!a.rhythm) return this.makePlan('house-wide', inp);
         const R = a.rhythm;
         const p0 = V(-sx * spec.bandW * 0.28, dH + 1.45, Math.min(bounds.zFront - 1, 3.4));
         return { id, p0, p1: p0.clone().add(V(sx * 0.9, 0, -0.3)), l0: R.clone(), l1: R.clone().add(V(sx * 0.2, 0, 0)), mm: 42, track: false, dur };
@@ -275,6 +297,7 @@ export class ClubCameraDirector {
         return { id, p0, p1, l0: a.standCentre.clone().add(V(0, -0.1, 0)), l1: a.standCentre.clone().add(V(0, -0.35, 0)), mm: small ? 22 : 24, track: false, dur: dur + 3 };
       }
       case 'front-line': {
+        if (!a.frontLine) return this.makePlan('house-wide', inp);
         const FL = a.frontLine;
         const p0 = V(FL.x + sx * 0.35, dH + 1.25, Math.min(bounds.zFront - 1, 3.3));
         return { id, p0, p1: p0.clone().add(V(-sx * 0.5, 0.05, -0.55)), l0: FL.clone().add(V(0, -0.1, 0)), l1: FL.clone().add(V(0, -0.05, 0)), mm: small ? 38 : 45, track: false, dur };

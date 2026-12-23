@@ -39,6 +39,8 @@ export interface MusicVenue {
   existing?: 'opera';
 }
 
+/** A Blue Lantern room: its name, district, site and footprint are the channel's own (services/jazz/club/clubVenues.ts), so the two never disagree. */
+const club = (id: ClubVenueId, kind: VenueKind): MusicVenue => { const c = CLUB_VENUES[id]; return { id, channel: 'blue-lantern', clubId: id, name: c.name, district: c.district, kind, outdoor: false, at: c.site.at, w: c.site.w, d: c.site.d }; };
 const hall = (id: ConcertHallId): string => CONCERT_HALLS[id].name.split(' · ')[0];
 
 export const MUSIC_VENUES: readonly MusicVenue[] = [
@@ -50,10 +52,10 @@ export const MUSIC_VENUES: readonly MusicVenue[] = [
   { id: 'forest-stage', channel: 'opus', hallId: 'waldbuhne-forest-berlin', name: hall('waldbuhne-forest-berlin'), district: 'Thornwald · The Giant Forest', kind: 'forest-stage', outdoor: true, at: [-5000, -8300], w: 56, d: 64 },
   { id: 'redrock-bowl', channel: 'opus', hallId: 'red-rocks-canyon', name: hall('red-rocks-canyon'), district: 'Ember Mesa · Dry Canyons', kind: 'bowl', outdoor: true, at: [1000, -11300], w: 80, d: 80 },
   // ── Blue Lantern 8.9: the four rooms of the night ──
-  { id: 'blue-cellar', channel: 'blue-lantern', clubId: 'blue-cellar', name: CLUB_VENUES['blue-cellar'].name, district: 'Downtown Ironport', kind: 'club', outdoor: false, at: [5750, 1500], w: 16, d: 24 },
-  { id: 'marquee-theatre', channel: 'blue-lantern', clubId: 'marquee-theatre', name: CLUB_VENUES['marquee-theatre'].name, district: 'Downtown Ironport', kind: 'theatre', outdoor: false, at: [6900, 2700], w: 32, d: 40 },
-  { id: 'crescent-dance-hall', channel: 'blue-lantern', clubId: 'crescent-dance-hall', name: CLUB_VENUES['crescent-dance-hall'].name, district: 'Cedar Creek', kind: 'dance-hall', outdoor: false, at: [967, -4172], w: 20, d: 30 },
-  { id: 'starlight-ballroom', channel: 'blue-lantern', clubId: 'starlight-ballroom', name: CLUB_VENUES['starlight-ballroom'].name, district: 'Lumina', kind: 'ballroom', outdoor: false, at: [-3700, 6850], w: 34, d: 50 },
+  club('blue-cellar', 'club'),
+  club('marquee-theatre', 'theatre'),
+  club('crescent-dance-hall', 'dance-hall'),
+  club('starlight-ballroom', 'ballroom'),
 ];
 
 export const CHANNEL_LABEL: Record<MusicChannel, string> = { opus: 'Opus 8.4', 'blue-lantern': 'Blue Lantern 8.9' };

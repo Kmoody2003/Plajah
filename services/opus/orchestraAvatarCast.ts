@@ -397,6 +397,9 @@ export interface PlaykitPoseFrame {
   activeValves?: [number, number, number];
   activeStringIndex?: number;
   stringPluckAmp?: number;
+  /** 0..1: laying out with nothing to play for a while (a jazz band between parts). A wind player takes the horn off the lips and
+   *  holds it low, and everyone listens and moves with the beat. Unset (the concert hall) keeps the instrument at the ready. */
+  rest?: number;
 }
 
 // Reusable scratch vectors (zero per-frame GC churn!)
@@ -722,6 +725,10 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
 
   const sway = Math.sin(f.t * 1.45 + f.phase) * (0.018 + f.energy * 0.052);
   const lean = f.active ? 0.045 + f.energy * 0.065 : 0.018;
+  const rest = f.active ? 0 : Math.max(0, Math.min(1, f.rest ?? 0));
+  // a hand on a lowered horn: the grip's place on the instrument, turned with it about its mouthpiece
+  const onHorn = (v: THREE.Vector3, px: number, py: number, pz: number, rx: number, ox: number, oy: number, oz: number): THREE.Vector3 =>
+    v.set(px + ox, py + oy * Math.cos(rx) - oz * Math.sin(rx), pz + oy * Math.sin(rx) + oz * Math.cos(rx)).sub(_rootPos);
 
   // 1. Base seated vs standing posture (root space: +X = left, -X = right, +Z = forward, +Y = up!)
   if (seated) {
@@ -782,12 +789,14 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     : 0;
   const headPitch = f.active
     ? (role === 'piano' ? 0.20 + (f.leftPress + f.rightPress) * 0.03 + beatNod * 0.55 : 0.05 + beatNod * 0.75 + mdNod)
-    : 0.03 + mdNod * 0.5;
+    : 0.03 + mdNod * 0.5 + rest * (0.02 + beatNod * 0.95);
   const headTilt = f.active
     ? Math.sin(f.t * 1.15 + f.phase) * (0.04 + f.energy * 0.075) * styleMult * featBoost
-    : Math.sin(f.t * 0.6 + f.phase) * 0.025;
+    : Math.sin(f.t * 0.6 + f.phase) * 0.025 + rest * Math.sin(f.beatPh * 0.5 + f.phase) * (0.03 + f.energy * 0.04);
   poser.turn('head', X_AXIS, headPitch);
   poser.turn('head', Z_AXIS, headTilt);
+  // waiting for the next part: the shoulders ride the half-time pulse
+  if (rest > 0) poser.turn('chest', Z_AXIS, Math.sin(f.beatPh * 0.5 + f.phase * 0.7) * (0.018 + f.energy * 0.03) * rest);
   // Subtle human breathing chest swell
   poser.turn('upperChest', X_AXIS, Math.sin(f.t * 1.7 + f.phase) * (0.014 + (f.active ? f.energy * 0.022 : 0)));
 
@@ -954,11 +963,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     const breath = f.active ? Math.sin(f.t * 2.2 + f.phase) * 0.025 * f.energy : 0;
     if (av.instrument) {
       // Lip plate sits right at the mouth, tube extends horizontally to player's RIGHT (-X)!
-      av.instrument.position.set(-0.22, mouthY - 0.015 + breath, mouthZ + 0.025);
+      av.instrument.position.set(-0.22, mouthY - 0.015 + breath - rest * 0.3, mouthZ + 0.025);
       av.instrument.rotation.set(0, Math.PI, 0.06);
     }
-    _handL.set(-0.08, mouthY - 0.03 + breath, mouthZ + 0.03).sub(_rootPos);
-    _handR.set(-0.32, mouthY - 0.05 + breath, mouthZ + 0.03).sub(_rootPos);
+    _handL.set(-0.08, mouthY - 0.03 + breath - rest * 0.3, mouthZ + 0.03).sub(_rootPos);
+    _handR.set(-0.32, mouthY - 0.05 + breath - rest * 0.3, mouthZ + 0.03).sub(_rootPos);
     _poleL.set(0.45, -0.85, 0.10);
     _poleR.set(-0.70, -0.70, -0.10);
     solveArm('left', _handL, _poleL);
@@ -973,11 +982,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     const isBassoon = av.rigId === 'bassoon' || av.rigId === 'contrabassoon';
     const breath = f.active ? Math.sin(f.t * 2.2 + f.phase) * 0.025 * f.energy : 0;
     if (av.instrument) {
-      av.instrument.position.set(isBassoon ? -0.12 : 0, mouthY - (isBassoon ? 0.32 : 0.26) + breath, mouthZ + 0.16);
-      av.instrument.rotation.set(isBassoon ? 0.20 : 0.58, 0, isBassoon ? 0.14 : 0);
+      av.instrument.position.set(isBassoon ? -0.12 : 0, mouthY - (isBassoon ? 0.32 : 0.26) + breath - rest * 0.14, mouthZ + 0.16 + rest * 0.02);
+      av.instrument.rotation.set((isBassoon ? 0.20 : 0.58) - rest * 0.22, 0, isBassoon ? 0.14 : 0);
     }
-    _handL.set(isBassoon ? -0.06 : 0.04, mouthY - 0.18 + breath, mouthZ + 0.15).sub(_rootPos);
-    _handR.set(isBassoon ? -0.15 : -0.04, mouthY - 0.34 + breath, mouthZ + 0.22).sub(_rootPos);
+    _handL.set(isBassoon ? -0.06 : 0.04, mouthY - 0.18 + breath - rest * 0.14, mouthZ + 0.15).sub(_rootPos);
+    _handR.set(isBassoon ? -0.15 : -0.04, mouthY - 0.34 + breath - rest * 0.15, mouthZ + 0.22 - rest * 0.04).sub(_rootPos);
     _poleL.set(0.65, -0.75, -0.10);
     _poleR.set(-0.65, -0.75, -0.10);
     solveArm('left', _handL, _poleL);
@@ -991,13 +1000,14 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
   } else if (role === 'trumpet') {
     const lift = f.active ? 0.015 + f.energy * 0.035 : 0;
     // In buildDetailedTrumpet, mouthpiece sits at local y = +0.026; offset -0.052 places it squarely on the lips!
-    const trpY = mouthY - 0.052 + lift * 0.35;
+    // laying out: the horn comes off the lips and is held at the chest, bell down
+    const trpY = mouthY - 0.052 + lift * 0.35 - rest * 0.36, trpZ = mouthZ + 0.16 - rest * 0.05, trpRx = -lift * 1.1 + rest * 0.7;
     if (av.instrument) {
-      av.instrument.position.set(0, trpY, mouthZ + 0.16);
-      av.instrument.rotation.set(-lift * 1.1, 0, 0);
+      av.instrument.position.set(0, trpY, trpZ);
+      av.instrument.rotation.set(trpRx, 0, 0);
     }
-    _handL.set(0.05, trpY - 0.025, mouthZ + 0.19).sub(_rootPos);
-    _handR.set(-0.05, trpY + 0.012, mouthZ + 0.20).sub(_rootPos);
+    onHorn(_handL, 0, trpY, trpZ, rest * 0.7, 0.05, -0.025, 0.03);
+    onHorn(_handR, 0, trpY, trpZ, rest * 0.7, -0.05, 0.012, 0.04);
     _poleL.set(0.65, -0.70, -0.15);
     _poleR.set(-0.65, -0.70, -0.15);
     solveArm('left', _handL, _poleL);
@@ -1012,11 +1022,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
   } else if (role === 'horn') {
     const lift = f.active ? 0.02 + f.energy * 0.04 : 0;
     if (av.instrument) {
-      av.instrument.position.set(-0.04, mouthY - 0.16 + lift, mouthZ + 0.14);
+      av.instrument.position.set(-0.04, mouthY - 0.16 + lift - rest * 0.2, mouthZ + 0.14);
       av.instrument.rotation.set(-lift, -0.22, 0);
     }
-    _handL.set(0.08, mouthY - 0.15 + lift, mouthZ + 0.16).sub(_rootPos);
-    _handR.set(-0.20, mouthY - 0.24 + lift, mouthZ + 0.10).sub(_rootPos);
+    _handL.set(0.08, mouthY - 0.15 + lift - rest * 0.2, mouthZ + 0.16).sub(_rootPos);
+    _handR.set(-0.20, mouthY - 0.24 + lift - rest * 0.2, mouthZ + 0.10).sub(_rootPos);
     _poleL.set(0.65, -0.70, -0.15);
     _poleR.set(-0.65, -0.75, -0.15);
     solveArm('left', _handL, _poleL);
@@ -1028,16 +1038,17 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     }
   } else if (role === 'trombone') {
     const lift = f.active ? 0.015 + f.energy * 0.035 : 0;
-    const tbnY = mouthY - 0.048 + lift * 0.25;
+    // laying out: off the lips, the slide closed and pointing at the floor in front of the feet
+    const tbnY = mouthY - 0.048 + lift * 0.25 - rest * 0.3, tbnZ = mouthZ + 0.12 - rest * 0.02, tbnRx = rest * 0.95;
     if (av.instrument) {
-      av.instrument.position.set(0, tbnY, mouthZ + 0.12);
-      av.instrument.rotation.set(-lift * 1.0, 0, 0);
+      av.instrument.position.set(0, tbnY, tbnZ);
+      av.instrument.rotation.set(-lift * 1.0 + tbnRx, 0, 0);
     }
-    const slideZ = f.smoothSlideExt * 0.44;
+    const slideZ = f.smoothSlideExt * 0.44 * (1 - rest);
     if (av.slideProp) av.slideProp.position.z = slideZ;
     // Left hand supports bell brace (+X); Right hand physically grips & extends the brass slide (-X)!
-    _handL.set(0.06, tbnY - 0.02, mouthZ + 0.16).sub(_rootPos);
-    _handR.set(-0.04, tbnY - 0.02, mouthZ + 0.24 + slideZ).sub(_rootPos);
+    onHorn(_handL, 0, tbnY, tbnZ, tbnRx, 0.06, -0.02, 0.04);
+    onHorn(_handR, 0, tbnY, tbnZ, tbnRx, -0.04, -0.02, 0.12 + slideZ);
     _poleL.set(0.65, -0.72, -0.15);
     _poleR.set(-0.65, -0.72, -0.15);
     solveArm('left', _handL, _poleL);
@@ -1205,6 +1216,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     expr.mouthSmileLeft = 0.14;
     expr.mouthSmileRight = 0.14;
     face.exertion = 0;
+  }
+  if (rest > 0.5) {
+    // enjoying what the others are playing
+    expr.mouthSmileLeft = Math.max(expr.mouthSmileLeft ?? 0, 0.2 * rest);
+    expr.mouthSmileRight = Math.max(expr.mouthSmileRight ?? 0, 0.2 * rest);
   }
 
   // 2c. Real-time Mechanical Instrument Sub-Part Simulation (Trumpet Valves, Bowed/Plucked Strings, Woodwind Keys)!

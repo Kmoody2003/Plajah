@@ -24,7 +24,8 @@ import type { TuneMarker } from '../composer';
 import type { JazzStyle } from '../styles';
 import type { VirtualBandPerformance } from '../virtualBandDirector';
 import { ClubCameraDirector, type ClubAnchors } from './clubCameraDirector';
-import { ClubCast } from './clubCast';
+import { ClubCast, DRUM_RIGS } from './clubCast';
+import { AT_REST, ON_CAMERA, TuneParts } from './clubParts';
 import { createClubMats, type ClubMats } from './clubInstruments';
 import { ClubLights } from './clubLighting';
 import { buildClubRoom, type ClubRoom } from './clubRoom';
@@ -120,6 +121,7 @@ export class JazzClubStage {
   private room: ClubRoom | null = null;
   private spec: ClubVenueSpec = clubVenueFor('blue-cellar');
   private tune: ClubTune | null = null;
+  private parts: TuneParts | null = null;
   private lineupKey = '';
   private readonly envMap: THREE.Texture;
   private readonly resizeObs: ResizeObserver;
@@ -138,6 +140,7 @@ export class JazzClubStage {
   private sectionAt = 0;
   private lastShot = '';
   private firstFrame = false;
+  private hasPart: (rig: OpusRigId) => boolean = () => true;
   /** Called once, after the first frame is on screen with a room in it. */
   onReady: (() => void) | null = null;
 
@@ -178,6 +181,7 @@ export class JazzClubStage {
   /** A new tune: the right room, the band seated, the stop's accent on the neon. */
   async setTune(tune: ClubTune): Promise<void> {
     this.tune = tune;
+    this.parts = new TuneParts(tune.events);
     this.sectionIdx = -1;
     const spec = clubVenueFor(tune.venue);
     const room = await this.roomFor(spec);
@@ -187,6 +191,10 @@ export class JazzClubStage {
       this.room = room;
       this.spec = spec;
       this.scene.add(room.group);
+      // what the horns and the lacquer reflect is this room, as its own light left it
+      const env = room.environment(this.renderer);
+      this.scene.environment = env ? env.texture : this.envMap;
+      this.scene.environmentIntensity = env ? env.intensity : 1;
       this.lights.setVenue(spec);
       (this.scene.fog as THREE.FogExp2).density = spec.haze;
       (this.mats.bandFront as THREE.MeshStandardMaterial).map = (room.group.userData.bandFront as THREE.Texture) ?? null;
@@ -300,10 +308,26 @@ export class JazzClubStage {
     if (!focusRig && marker && st && ['head', 'headOut', 'verse', 'tag', 'ensemble', 'intro', 'ending', 'soli'].includes(marker.kind)) focusRig = st.lead;
     if (marker?.kind === 'trade' && Math.floor(sectionAge / (beatSec * 16)) % 2 === 1) focusRig = 'jzSnare';
     if (focusRig && !this.cast.seatOf(focusRig)) focusRig = null;
+    // the camera and the follow spot only go to someone who has the music: if the marked player is laying out (a piano intro,
+    // a strolling chorus, a break), the light goes to whoever is playing the most just now, front line first
+    const parts = this.parts;
+    const chairs = (rig: OpusRigId): readonly OpusRigId[] => (DRUM_RIGS.includes(rig) ? DRUM_RIGS : [rig]);
+    const hasPart = (rig: OpusRigId): boolean => !parts || !playing || parts.soundsAny(chairs(rig), tSec - ON_CAMERA.back, tSec + ON_CAMERA.ahead);
+    this.hasPart = hasPart;
+    if (focusRig && !hasPart(focusRig)) {
+      let best: OpusRigId | null = null, bestN = 0;
+      for (const s of this.cast.seatList) {
+        if (!s.av || s.kind === 'drums' || !hasPart(s.rig)) continue;
+        const n = parts!.onsets(s.rig, tSec - 1, tSec + 4) * (s.frontLine ? 3 : s.kind === 'bass' ? 0.5 : 1);
+        if (n > bestN) { bestN = n; best = s.rig; }
+      }
+      focusRig = best;
+    }
+    const resting = (rig: OpusRigId): boolean => !!parts && !parts.soundsAny(chairs(rig), tSec - AT_REST.back, tSec + AT_REST.ahead);
 
     const live = tune && playing ? sampleLiveNotesAt(tune.events, tSec) : {};
     this.cast.update({
-      t: wall, tSec, dt, beat, beatSec, energy: inp.energy, live, chairLevels: inp.chairLevels, focusRig,
+      t: wall, tSec, dt, beat, beatSec, energy: inp.energy, live, chairLevels: inp.chairLevels, focusRig, resting,
       playing, applauding: inp.applauding, brushes: st?.drums === 'brushes', perfLevel: this.level, frameNo: this.frameNo,
       performance: tune?.performance,
     });
@@ -317,7 +341,7 @@ export class JazzClubStage {
     const singerLit = sg.present && (sg.walking || sg.leaving || sg.singing(marker?.kind ?? null));
     const focus = singerLit ? sg.headPos() : this.cast.headOf(focusRig);
     const anchors = this.anchors(focus, singerLit ? null : focusRig);
-    if (singerLit) anchors.focusKind = 'horn';
+    if (singerLit) { anchors.focusKind = 'horn'; anchors.focusKey = 'singer'; }
     this.lights.update({
       t: wall, dt, energy: inp.energy, beat, kind: marker?.kind ?? null, sectionAge, focus,
       standCentre: anchors.standCentre, playing, applauding: inp.applauding,
@@ -365,17 +389,20 @@ export class JazzClubStage {
     const seats = this.cast.seatList;
     const spec = this.spec;
     const standCentre = new THREE.Vector3(0, spec.deckH + 1.25, -spec.bandD * 0.42);
-    const front = seats.filter((s) => s.frontLine);
+    // only the players who have a part just now are offered to the director
+    const has = this.hasPart;
+    const front = seats.filter((s) => s.frontLine && has(s.rig));
     const frontLine = front.length
       ? front.reduce((a, s) => a.add(s.head), new THREE.Vector3()).divideScalar(front.length)
-      : standCentre.clone();
-    const piano = seats.find((s) => s.kind === 'grand' || s.kind === 'upright');
-    const drums = seats.find((s) => s.kind === 'drums');
-    const bass = seats.find((s) => s.kind === 'bass' || s.kind === 'tuba');
+      : null;
+    const playingSeat = (s: typeof seats[number] | undefined) => (s && has(s.rig) ? s : undefined);
+    const piano = playingSeat(seats.find((s) => s.kind === 'grand' || s.kind === 'upright'));
+    const drums = playingSeat(seats.find((s) => s.kind === 'drums'));
+    const bass = playingSeat(seats.find((s) => s.kind === 'bass' || s.kind === 'tuba'));
     const rhythmSeats = [piano, drums, bass].filter(Boolean) as typeof seats[number][];
     const rhythm = rhythmSeats.length
       ? rhythmSeats.reduce((a, s) => a.add(s.head), new THREE.Vector3()).divideScalar(rhythmSeats.length)
-      : standCentre.clone();
+      : null;
     const fs = this.cast.seatOf(focusRig);
     const focusKind: ClubAnchors['focusKind'] = !fs ? null
       : fs.kind === 'grand' || fs.kind === 'upright' ? 'piano'
@@ -387,7 +414,7 @@ export class JazzClubStage {
     const room = this.room!;
     const roomFocus = room.barCentre ? room.barCentre.clone().add(new THREE.Vector3(1.4, 0, 0)) : new THREE.Vector3(0, 1.1, Math.min(room.bounds.zFront - 2, 8));
     return {
-      standCentre, frontLine, focus, focusKind,
+      standCentre, frontLine, focus, focusKind, focusKey: focusRig,
       piano: piano ? piano.head : null, pianoFacing: piano?.pianoFacing ?? null,
       drums: drums ? drums.head : null, bass: bass ? bass.head : null, rhythm, roomFocus,
     };

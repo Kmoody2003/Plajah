@@ -83,7 +83,7 @@ interface Seat extends SeatSpec {
   pianoFacing?: THREE.Vector3;
   head: THREE.Vector3;
   phase: number;
-  s: { finger: number; stringIdx: number; bow: number; slide: number; lx: number; rx: number; lPress: number; rPress: number; strumY: number; pluck: number; lStrike: number; rStrike: number; lastOnset: number; accDt: number };
+  s: { finger: number; stringIdx: number; bow: number; slide: number; lx: number; rx: number; lPress: number; rPress: number; strumY: number; pluck: number; lStrike: number; rStrike: number; lastOnset: number; accDt: number; rest?: number };
 }
 
 export interface CastFrame {
@@ -97,6 +97,8 @@ export interface CastFrame {
   live: LiveNotesByRig;
   chairLevels: Partial<Record<OpusRigId, number>>;
   focusRig: OpusRigId | null;
+  /** Is this chair laying out (nothing to play for a while)? Drum pieces count as one player. */
+  resting?: (rig: OpusRigId) => boolean;
   playing: boolean;
   applauding: boolean;
   brushes: boolean;
@@ -551,6 +553,10 @@ export class ClubCast {
     const energy = f ? f.energy : 0.2;
     const st = seat.s;
     const k = 1 - Math.exp(-dt / 0.12);
+    // laying out: the horn comes down over most of a second, and goes back up a little quicker so it is there for the first note
+    const restTo = f && f.playing && !active && !f.applauding && f.resting?.(seat.rig) ? 1 : 0;
+    st.rest = (st.rest ?? 0) + (restTo - (st.rest ?? 0)) * (1 - Math.exp(-dt / (restTo ? 0.55 : 0.28)));
+    const rest = active ? 0 : st.rest;
 
     let lead: number | null = null;
     let lo = 999, hi = -1;
@@ -632,6 +638,7 @@ export class ClubCast {
       activeValves,
       activeStringIndex: st.stringIdx,
       stringPluckAmp: seat.kind === 'bass' ? Math.max(st.pluck, active ? energy * 0.55 : 0) : active ? energy * 0.72 : 0,
+      rest,
     };
     posePlaykitMusician(av, frame);
 
@@ -666,8 +673,9 @@ export class ClubCast {
     if (seat.kind === 'sax' && av.instrument && seat.saxModel) {
       const breath = active ? Math.sin(t * 2.2 + seat.phase) * 0.012 * energy : 0;
       const isBari = seat.sax === 'bari', isSop = seat.sax === 'soprano';
-      av.instrument.position.set(headLocal.x - 0.005, mouthY - 0.004 + breath, mouthZ - 0.02);
-      av.instrument.rotation.set(isSop ? 0.62 : 0.1 + (active ? 0.05 * energy : 0), 0, isSop ? 0 : isBari ? -0.42 : seat.sax === 'tenor' ? -0.32 : -0.26);
+      // laying out: the mouthpiece leaves the lips and the horn hangs on its strap (the straight soprano is held lower in the hands)
+      av.instrument.position.set(headLocal.x - 0.005 - rest * 0.02, mouthY - 0.004 + breath - rest * (isSop ? 0.2 : 0.085), mouthZ - 0.02 + rest * 0.035);
+      av.instrument.rotation.set((isSop ? 0.62 : 0.1 + (active ? 0.05 * energy : 0)) - rest * (isSop ? 0.18 : 0.06), 0, isSop ? 0 : isBari ? -0.42 : seat.sax === 'tenor' ? -0.32 : -0.26);
       av.instrument.updateMatrix();
       ik('left', tmpB.copy(seat.saxModel.leftHand).applyMatrix4(av.instrument.matrix), POLE_L);
       ik('right', tmpB.copy(seat.saxModel.rightHand).applyMatrix4(av.instrument.matrix), POLE_R);

@@ -19,6 +19,7 @@ import { useResumeAudio } from './useResumeAudio';
 import { prefetchVesper, vesperTake } from '../../services/singer/vesperPlayback';
 import { VESPER } from '../../services/singer/voices';
 import type { JazzClubStage } from '../../services/jazz/club/jazzClubStage';
+import { clubVenueFor } from '../../services/jazz/club/clubVenues';
 
 interface NowPlaying {
   tune: ScheduledTune;
@@ -489,7 +490,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
           <div className="mt-1 text-[38px] leading-tight" style={{ fontFamily: serif, textShadow: '0 2px 18px #000' }}>{plan.title}</div>
           <div className="text-[15px] mt-0.5" style={{ color: look.ink + 'cc' }}>{now?.sung ? `${VESPER.name} with ${plan.band}` : plan.band}</div>
           <div className="text-[12px] mt-1 flex gap-3 flex-wrap" style={{ color: look.ink + '88' }}>
-            <span>{venue?.name}</span>
+            <span>{venue ? `${venue.name} · ${clubVenueFor(plan?.venue).district}` : ''}</span>
             <span>♩ = {Math.round(plan.bpm)}</span>
             {chord && <span style={{ color: look.glow + 'dd' }}>{chord}</span>}
           </div>
