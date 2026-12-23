@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bx, gateLeaf, type Surf } from './sengokuKit';
 import * as THREE from 'three/webgpu';
 import { buildPost, fightLook } from './core/post';
-import { installSpeed, installStillMatrices, still, shadowStride, StridedCSM } from './core/speed';
+import { installSpeed, installStillMatrices, installOneMatrixPass, onePass, still, shadowStride, StridedCSM } from './core/speed';
 import { seeRigShadows } from './core/mergeRig';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { texture, equirectUV, positionWorldDirection, mix, smoothstep, vec3 } from 'three/tsl';
@@ -14,8 +14,9 @@ import { initKTX2 } from './core/ktx2';
 import { setTextureTier, setReflectEnabled, preloadKtxSurfaces } from './core/materials';
 import { findPackage, makeResolver, installResolver } from '../../../services/gamePackages/assetResolver';
 import { pickTier } from '../../../services/gamePackages/tiers';
-import { installShaderMissLog, installAsyncPipelines, installBuildBudget } from './core/fastCompile';
+import { installShaderMissLog, installAsyncPipelines, installBuildBudget, background as backgroundCompile } from './core/fastCompile';
 import { startPerfLog } from './core/perfLog';
+import { town } from './core/townBatch';
 import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
 import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import {
@@ -175,7 +176,7 @@ console.info(`[eraclash3d] GPU ${adapterInfo?.vendor ?? '?'} ${adapterInfo?.arch
 const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
 setLoad(14, 'Waking the graphics card');
 await renderer.init();
-installSpeed(renderer); installStillMatrices();
+installSpeed(renderer); installStillMatrices(); installOneMatrixPass();
 if (!params.has('syncpipes')) installAsyncPipelines(renderer);
 if (params.has('shaderlog')) installShaderMissLog(renderer);   // dev: shaders built in live frames (stalls)
 setLoad(20, 'Preparing textures');
@@ -659,6 +660,7 @@ let foesWarmDone: () => void = () => {};
 const foesWarmP = new Promise<void>((r) => { foesWarmDone = r; });
 /** what the game start waits on: the foe warm-up, but never more than `maxMs` more of it */
 const foesWarm = (maxMs = 40000) => Promise.race([foesWarmP, new Promise<void>((r) => setTimeout(r, maxMs))]);
+backgroundCompile.covered = () => mode !== 'play' && (flowFilmUp || (prologue.active && !opening.active));
 async function warmFoes(crowd: Promise<unknown>) {
   const t0 = performance.now();
   const holder = new THREE.Group();
@@ -925,6 +927,9 @@ async function enter(req: PrologueEnterRequest) {
     return;
   }
   opening.release();
+  // a continued save or a skipped opening waits behind the loading screen too: without it the first minute of the harbour ran at
+  // 1-12 fps, with freezes up to 3.8 s, while the crews' shaders were built under the fight (2026-12-23). ?nowait
+  if (!params.has('nowait') && !params.has('nofoewarm')) { setLoad(97, 'The raiders come ashore'); await foesWarm(); }
   beginChapter();
   try {
     tick(1 / 60);
@@ -2502,7 +2507,7 @@ let camHold: (() => void) | null = null;
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
   opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
-  useCapture, mocapMoves, collision, speed: { still, shadowStride },
+  useCapture, mocapMoves, collision, speed: { still, shadowStride, onePass, town },
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
   warp(z: number) { const x = roadX(z); player.teleport(new THREE.Vector3(x, world.heightAt(x, z), z), 0); allies.forEach((a, i) => a.object.position.set(x + (i ? 2 : -2), world.heightAt(x, z), z - 2)); },
   worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, callGuide,

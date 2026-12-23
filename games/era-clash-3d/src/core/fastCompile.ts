@@ -113,6 +113,9 @@ export function installShaderMissLog(renderer: THREE.WebGPURenderer) {
 /** Totals across every compile since install. */
 export const compileStats = { objects: 0, pipelines: 0, ms: 0, calls: 0 };
 let sliceMs = 20, sliceYieldsFrame = false;
+/** A background compile takes 4 ms of a frame so play goes on; while a loading screen or film covers the game nothing else needs the
+ *  frame, and it takes 30 (campaign.ts says when). */
+export const background = { covered: () => false };
 
 /** Install once on the renderer (idempotent). Later compileAsync calls compile their pipelines in parallel. */
 export function installFastCompile(renderer: THREE.WebGPURenderer) {
@@ -171,7 +174,7 @@ export function installFastCompile(renderer: THREE.WebGPURenderer) {
         this._nodes.updateAfter(ro);
       } catch (e) { console.warn('[eraclash3d] precompile skipped an object', e); }
       finally { rq.setRenderTarget?.(liveTarget); rq.setMRT?.(liveMrt); }   // a live frame may run in the yield below
-      if (performance.now() - slice > sliceMs) { await (sliceYieldsFrame ? yieldFrame() : yieldFast()); slice = performance.now(); }
+      if (performance.now() - slice > (sliceYieldsFrame && background.covered() ? 30 : sliceMs)) { await (sliceYieldsFrame ? yieldFrame() : yieldFast()); slice = performance.now(); }
     }
     compileStats.pipelines += pending.length;
     await Promise.all(pending.map((p) => p.catch(() => undefined)));

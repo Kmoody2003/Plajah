@@ -26,6 +26,7 @@ import { buildHillside, type Hillside } from './hillside';
 import { buildCastle, rimDistance } from './castle';
 import { sengokuSurfaces, weatherBuilding } from './buildingWeather';
 import { TownKit } from './townKit';
+import { joinTown } from './core/townBatch';
 import { kura, torii } from './outworksKit';
 import { builtMaterial, WOODS } from './builtSurfaces';
 import { kirizuma, skirtRoof, walls, type Surf } from './sengokuKit';
@@ -636,6 +637,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   bakeArchitectureLight([village.group, otsu.group, hill.group, castleHill.group, canal.group, channel.group, river.group, kit.group, kit.relief],
     [wood, darkWood, plaster, earth, shitami, stoneMat, tile, boardRoof, thatch, lacquer, quayMat, kitSurf.stone, kitSurf.quoin, kitSurf.board, kitSurf.ridge]);
   kit.finish(); group.add(kit.group);
+  joinTown([village.group, otsu.group, hill.group, castleHill.group, canal.group, channel.group, river.group, kit.group], group);
 
   // ── Trees: Ravencrest's ez-tree forest (core/forest.ts) with the shots' species. Flowering cherries on the
   //    hill, round the hilltop, along the road and in the samurai yards; umbrella pines in the yards and full 3D

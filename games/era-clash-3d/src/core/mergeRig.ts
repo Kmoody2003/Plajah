@@ -5,14 +5,13 @@
 //     side by side in one sheet at their own size; roughness, metalness and specular go to vertices. Same picture.
 //   - one position-only mesh casts the whole figure's shadow (layer RIG_SHADOW_LAYER, which only the sun's shadow sees).
 // Pieces that keep shapes (the face; on the hero every shaped piece), skin with clearcoat or sheen, hair and glass stay.
-// OFF until its picture check has passed in the game (2026-12-23: cloned materials came out white; RigMaterial below is the fix, not yet
-// seen on screen). ?mergerig turns it on.
+// Measured 2026-12-23 at sea, everything warmed (RTX 4070 laptop): 610 -> 395 draws, about 22% less main-thread work a frame. ?nomergerig turns it off.
 import * as THREE from 'three/webgpu';
 import { attribute } from 'three/tsl';
 
 export const RIG_SHADOW_LAYER = 1;
 const params = new URLSearchParams(globalThis.location?.search ?? '');
-export const MERGE_RIG = params.has('mergerig') && !params.has('nospeed');
+export const MERGE_RIG = !params.has('nomergerig') && !params.has('nospeed');
 /** A light whose shadow should show merged figures. Before its shadow is first drawn (CSM copies the camera's layers). */
 export function seeRigShadows(light: THREE.DirectionalLight) { light.shadow.camera.layers.enable(0); light.shadow.camera.layers.enable(RIG_SHADOW_LAYER); }
 /** Loaders switch castShadow on for every mesh they meet: a merged figure's pieces go back off (its stand-in casts). */
@@ -86,7 +85,18 @@ function mergeGeometry(pieces: Piece[], full: null | { rect: (m: Phys) => number
   }
   const out = new THREE.BufferGeometry(), add = (name: string, a: Float32Array | null, s: number) => { if (a) out.setAttribute(name, new THREE.BufferAttribute(a, s)); };
   add('position', pos, 3); out.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); add('skinWeight', sw, 4);
-  add('normal', nor, 3); add('uv', uv, 2); add('uv1', uv1, 2); add('color', col, 3); add('rigSurf', srf, 3); add('_flutter', flutter, 1);
+  add('normal', nor, 3); add('_flutter', flutter, 1);
+  // the rest in one buffer: a GPU may allow only 8 vertex buffers, and with the cloth wind's weight added (rigRuntime.ts) one apiece made 9.
+  // The pipeline was refused without a word and the monk's robe was never drawn.
+  if (full) {
+    const all = new Float32Array(n * 10), buf = new THREE.InterleavedBuffer(all, 10);
+    for (let v = 0; v < n; v++) {
+      const o = v * 10;
+      all[o] = uv![v * 2]; all[o + 1] = uv![v * 2 + 1]; all[o + 2] = uv1![v * 2]; all[o + 3] = uv1![v * 2 + 1];
+      for (let k = 0; k < 3; k++) { all[o + 4 + k] = col![v * 3 + k]; all[o + 7 + k] = srf![v * 3 + k]; }
+    }
+    for (const [name, size, at] of [['uv', 2, 0], ['uv1', 2, 2], ['color', 3, 4], ['rigSurf', 3, 7]] as const) out.setAttribute(name, new THREE.InterleavedBufferAttribute(buf, size, at));
+  }
   if (!full) out.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.577), 3));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   return out;

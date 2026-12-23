@@ -4,11 +4,14 @@
 //                        and uniform arena (a few large uploads a frame, not one per object)
 //   installStillMatrices three recomposes every object's matrix every frame and then dirties everything below it; here an
 //                        object that has not moved is left alone, so a still valley costs a comparison per object
+//   installOneMatrixPass three walks the whole scene's matrices again for every shadow cascade; the view's own pass has just done it
 //   StridedCSM           the far shadow cascade is redrawn when the view or the sun has moved, or every few frames
-// Switches for an A/B: ?nospeed (all off), ?noshare, ?noarena, ?nostill, ?noshadowstride.
+// Switches for an A/B: ?nospeed (all off), ?noshare, ?nosharemorphs, ?noarena, ?nostill, ?noonepass, ?noshadowstride.
 import * as THREE from 'three/webgpu';
+import { ShadowNode } from 'three/webgpu';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { installSharedInstancing } from '../../../../playkit/render/sharedInstancing';
+import { installSharedMorphs } from '../../../../playkit/render/sharedMorphs';
 import { installUniformArena } from '../../../../playkit/render/uniformArena';
 
 const params = new URLSearchParams(location.search);
@@ -23,6 +26,7 @@ export function installSpeed(renderer: THREE.WebGPURenderer) {
     caps.capabilities.getUniformBufferLimit = () => 0;
     installSharedInstancing(renderer);
   }
+  if (!off('nosharemorphs')) installSharedMorphs(renderer);   // one shader for every clone of a face, not one each
   if (!off('noarena')) installUniformArena(renderer);
 }
 
@@ -46,6 +50,22 @@ export function installStillMatrices() {
   };
 }
 
+/** A cascade is drawn from inside the view's pass, right after that pass updated every matrix: don't walk the scene again.
+ *  The cascades' own lights do move in between (CSM fits them to the view); StridedCSM updates those itself. */
+export const onePass = { on: !off('noonepass') };
+export function installOneMatrixPass() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const proto = ShadowNode.prototype as any;
+  if (proto.__onePass) return;
+  proto.__onePass = true;
+  const draw = proto.renderShadow;
+  proto.renderShadow = function (frame: { scene: THREE.Scene }) {
+    const scene = frame.scene, was = scene.matrixWorldAutoUpdate;
+    if (onePass.on) scene.matrixWorldAutoUpdate = false;
+    try { return draw.call(this, frame); } finally { scene.matrixWorldAutoUpdate = was; }
+  };
+}
+
 export const shadowStride = { frames: off('noshadowstride') ? 1 : 4 };
 export class StridedCSM extends CSMShadowNode {
   private tick = 0;
@@ -54,7 +74,8 @@ export class StridedCSM extends CSMShadowNode {
   updateBefore(frame: any) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = (CSMShadowNode.prototype as any).updateBefore.call(this, frame);
-    const me = this as unknown as { camera: THREE.Camera; light: THREE.DirectionalLight; lights: { shadow: THREE.LightShadow }[] };
+    const me = this as unknown as { camera: THREE.Camera; light: THREE.DirectionalLight; lights: (THREE.Object3D & { shadow: THREE.LightShadow; target: THREE.Object3D })[] };
+    if (onePass.on) for (const l of me.lights) { l.updateWorldMatrix(false, false); l.target.updateWorldMatrix(false, false); }
     this.tick++;
     const pos = _p.setFromMatrixPosition(me.camera.matrixWorld), dir = me.camera.getWorldDirection(_d), sun = _s.subVectors(me.light.position, me.light.target.position).normalize();
     for (let i = 1; i < me.lights.length; i++) {
