@@ -106,6 +106,7 @@ import {
 import { classifyIronportDistrict } from '../../../services/architecture/ironportZoning';
 import { deliberateTowerSite } from '../../../services/architecture/architectureCouncil';
 import { patchFacadeMasonry, patchGlassInterior, patchPunchedInterior, type FacadeV4Maps } from './buildingShaders';
+import { getSharedWall } from '../../../playkit/parts/photorealArchMaterials';
 import { makeSovereign, discLight } from './car';
 import { createXray, type XrayView } from './xrayView';
 import { makeRivalCar, type RivalCarVariant } from './rivalCars';
@@ -4425,6 +4426,7 @@ async function buildCity(): Promise<void> {
             vertexColors: vtx,
             tintHex,
             worldTileM,
+            wall: worldTileM ? getSharedWall(setName, cityTier === 'high' ? 2048 : 1024) : null,
             metalTrim: /12-bronze|14-steel|21-corrugated|13-copper/.test(mat.name),
             leanGi: cityTier !== 'high',
             shared: tslRegionCtx.shared,

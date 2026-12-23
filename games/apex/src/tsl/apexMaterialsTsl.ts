@@ -24,6 +24,7 @@ import {
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
   uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
+import { sampleWall, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
 import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
@@ -317,6 +318,8 @@ export interface ApexFacadeTslOptions {
   /** hero tex (north-star.md section 7): sample in world metres, one texture repeat per `worldTileM` along each wall (and x/z on roofs),
    *  so every building shows the material at its real-world scale whatever its UVs. Skips the height relief. */
   worldTileM?: number;
+  /** a wall drawn at real size (games/apex/tools/bld/walls.py) in place of the photo, with its own relief and roughness. Needs worldTileM. */
+  wall?: ReturnType<typeof getSharedWall>;
 }
 
 /**
@@ -338,7 +341,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let baseUv: any = uv();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let worldT: any = null, worldB: any = null;
+  let worldT: any = null, worldB: any = null, drawn: any = null;
   if (opts.worldTileM) {
     // world-metre UVs: walls run along their horizontal tangent (right-handed with up and the face normal), roofs on x / -z
     const nG = normalWorldGeometry, tile = float(opts.worldTileM);
@@ -346,6 +349,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const nH = normalize(vec3(nG.x, float(0.0), nG.z).add(vec3(1e-5, 0.0, 0.0)));
     const tH = vec3(nH.z, float(0.0), nH.x.negate());
     baseUv = mix(vec2(dot(positionWorld, tH), levelY), vec2(positionWorld.x, positionWorld.z.negate()), isRoof).div(tile);
+    if (opts.wall) drawn = sampleWall(opts.wall.set, opts.wall.a, opts.wall.n, baseUv.mul(tile));
     worldT = mix(tH, vec3(1.0, 0.0, 0.0), isRoof);
     worldB = mix(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), isRoof);
   }
@@ -374,10 +378,16 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // Keep live TextureNode references so progressive 2K BC7/JPG texture streaming upgrades
   // albedo & Marigold normals in-place with ZERO shader recompile and ZERO geometry reload!
   const albedoNode = tslTexture(opts.map, sampleUv);
-  const rawTex = albedoNode.rgb;
+  const rawTex = drawn ? drawn.rgb.mul(vec3(opts.wall!.tint.r, opts.wall!.tint.g, opts.wall!.tint.b)) : albedoNode.rgb;
+  const ormMap = drawn ? null : opts.ormMap;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let nrmNode: any = null;
-  if (opts.normalMap) {
+  if (drawn) {
+    const z = max(float(0.01), float(1).sub(dot(drawn.xy, drawn.xy))).sqrt();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nW: any = normalize(worldT.mul(drawn.xy.x).add(worldB.mul(drawn.xy.y)).add(normalWorldGeometry.mul(z)));
+    mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nW, 0.0)).xyz);
+  } else if (opts.normalMap) {
     const ns = opts.ormMap ? (isHero ? 0.86 : 1.1) : (isHero ? 1.0 : 1.25);
     nrmNode = tslTexture(opts.normalMap, sampleUv);
     if (worldT) {
@@ -454,8 +464,11 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let heroGlass: any = float(0.0);
 
-  if (opts.ormMap) {
-    const orm = tslTexture(opts.ormMap, sampleUv).rgb;
+  if (drawn) {
+    rough = drawn.rough;
+    metal = float(0);
+  } else if (ormMap) {
+    const orm = tslTexture(ormMap, sampleUv).rgb;
     const v4Ao = clamp(orm.r, 0.28, 1.0);
     rough = clamp(orm.g, 0.04, 0.97);
     metal = clamp(orm.b, 0.0, 1.0);
@@ -476,7 +489,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // both come from mip-filtered texels, so the mask itself never shimmers.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let paintedGlass: any = float(0);
-  if (!isHero && !opts.leanGi && PAINTED_GLASS) {
+  if (!isHero && !drawn && !opts.leanGi && PAINTED_GLASS) {
     const rawL = luminance(rawTex);
     const blueGlass = smoothstep(1.1, 1.4, rawTex.b.div(max(rawTex.r, float(0.04)))).mul(float(1).sub(smoothstep(0.32, 0.6, rawL)));
     paintedGlass = wall.mul(opts.ormMap

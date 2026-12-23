@@ -17,6 +17,9 @@ import { bootPreviews } from '../stream/bootPreviews';
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
 import {
+  sqrt,
+  dFdy,
+  dFdx,
   abs,
   cameraPosition,
   cameraViewMatrix,
@@ -210,21 +213,54 @@ const ARCH_WALL_COLOR: Record<string, number> = {
   b_tank_wood: 0x7d6a56, b_timber_louver: 0x8c6b4c, b_brick_red: 0x8f5a49, b_brick_buff: 0xb39a7c, b_brick_brown: 0x7a6254,
   b_precast: 0xaaa59b, b_boardformed: 0xa09c93, b_concrete: 0x9c9890, b_foundation: 0x8a877f, b_stucco: 0xb9b2a4,
   b_slate: 0x565c64, b_roof: 0x5a5c60,
-  b_bronze: 0x8a6a4a, b_champagne_metal: 0xb8a888, b_copper_bright: 0xb57a58, b_gold_trim: 0xa38c62, b_copper_patina: 0x7ba08e,
+  b_bronze: 0x7d6a56, b_champagne_metal: 0xb3aa9c, b_copper_bright: 0xb57a58, b_gold_trim: 0x9f8e70, b_copper_patina: 0x7ba08e,
   b_gunmetal: 0x666c74, b_steel_frame: 0xa0a5ab, b_metal_panel: 0xa4a9ae, b_metal_dark: 0x4c5056, b_spandrel: 0x747c85,
   b_titanium: 0xb4b7ba, b_alu: 0xb2b6ba,
 };
 /** `?wallcolor=0`: the old photo x tint colours, for A/B */
 const OLD_WALL_COLOR = typeof location !== 'undefined' && /[?&]wallcolor=0/.test(location.search);
 
+/**
+ * Walls drawn at real size with their own relief and roughness (games/apex/tools/bld/walls.py), the way the subway station's surfaces are. The photos
+ * above had almost no relief, bricks 3.7 times too big, and rusty tiles for bronze. `units` across x courses up fill one repeat of `size` metres;
+ * every other course is shifted half a unit where `bond` is .5. `mean`: the picture's average colour (linear), as walls.py prints it.
+ */
+interface WallSet { a: string; n: string; size: number; units: [number, number]; bond: number; mean: readonly [number, number, number] }
+const wallSet = (a: string, n: string, size: number, units: [number, number], bond: number, mean: readonly [number, number, number]): WallSet => ({ a, n, size, units, bond, mean });
+export const WALL_SETS = {
+  brick_red: wallSet('brick_red_a', 'brick_n', 1.626, [8, 24], 0.5, [0.257, 0.126, 0.095]),
+  brick_buff: wallSet('brick_buff_a', 'brick_n', 1.626, [8, 24], 0.5, [0.399, 0.293, 0.190]),
+  brick_brown: wallSet('brick_brown_a', 'brick_n', 1.626, [8, 24], 0.5, [0.188, 0.135, 0.106]),
+  ashlar: wallSet('ashlar_a', 'ashlar_n', 4.8, [4, 8], 0.5, [0.461, 0.398, 0.348]),
+  granite: wallSet('granite_a', 'granite_n', 2.4, [2, 4], 0.5, [0.246, 0.243, 0.234]),
+  terracotta: wallSet('terracotta_a', 'terracotta_n', 2.4, [4, 8], 0.5, [0.383, 0.287, 0.210]),
+  concrete: wallSet('concrete_a', 'concrete_n', 4.8, [2, 4], 0, [0.353, 0.345, 0.311]),
+  metal: wallSet('metal_a', 'metal_n', 3.0, [2, 2], 0, [0.587, 0.582, 0.573]),
+} satisfies Record<string, WallSet>;
+/** which materials use them, and how rough each is against the drawn surface (1 = as drawn) */
+const WALL_OF: Record<string, [keyof typeof WALL_SETS, number]> = {
+  b_brick_red: ['brick_red', 1], b_brick_buff: ['brick_buff', 1], b_brick_brown: ['brick_brown', 1],
+  b_limestone: ['ashlar', 1], b_carved_limestone: ['ashlar', 1.03], b_gothic_stone: ['ashlar', 1.05], b_travertine: ['ashlar', 0.80], b_cast_stone: ['ashlar', 1], b_sandstone: ['ashlar', 1.04],
+  b_granite: ['granite', 1], b_aged_granite: ['granite', 1.7], b_terracotta: ['terracotta', 1], b_terracotta_red: ['terracotta', 1.1],
+  b_precast: ['concrete', 0.95], b_boardformed: ['concrete', 1], b_concrete: ['concrete', 1.03], b_foundation: ['concrete', 1.08],
+  b_bronze: ['metal', 1.15], b_champagne_metal: ['metal', 1], b_copper_bright: ['metal', 1.05], b_gold_trim: ['metal', 0.85], b_gunmetal: ['metal', 1.15], b_steel_frame: ['metal', 1.2],
+  b_metal_panel: ['metal', 1.1], b_metal_dark: ['metal', 1.4], b_spandrel: ['metal', 1], b_titanium: ['metal', 0.9], b_alu: ['metal', 0.95],
+};
+/** `?wallmat=0`: the old photographs, for A/B */
+const OLD_WALL_MAT = typeof location !== 'undefined' && /[?&]wallmat=0/.test(location.search);
+export function getWallSet(matId: string): { key: keyof typeof WALL_SETS; set: WallSet; rough: number } | null {
+  const w = OLD_WALL_MAT ? undefined : WALL_OF[matId];
+  return w ? { key: w[0], set: WALL_SETS[w[0]], rough: w[1] } : null;
+}
+
 /** The multiplier that brings a material's photo to its wall colour, and how much brighter that is than the old tint. */
-export function getArchWallTint(matId: string): { tint: THREE.Color; gain: number } {
-  const spec = getPhotorealTexSpec(matId), old = new THREE.Color(spec.tint), target = ARCH_WALL_COLOR[matId], mean = ARCH_PHOTO_MEAN[spec.file];
-  if (OLD_WALL_COLOR || target === undefined || !mean) return { tint: old, gain: 1 };
+export function getArchWallTint(matId: string, set: WallSet | null = null): { tint: THREE.Color; gain: number } {
+  const spec = getPhotorealTexSpec(matId), old = new THREE.Color(spec.tint), target = ARCH_WALL_COLOR[matId], photo = ARCH_PHOTO_MEAN[spec.file], mean = set?.mean ?? photo;
+  if ((OLD_WALL_COLOR && !set) || target === undefined || !mean || !photo) return { tint: old, gain: 1 };
   const t = new THREE.Color(target), luma = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return {
     tint: new THREE.Color(t.r / mean[0], t.g / mean[1], t.b / mean[2]),
-    gain: luma(t.r, t.g, t.b) / luma(old.r * mean[0], old.g * mean[1], old.b * mean[2]),
+    gain: luma(t.r, t.g, t.b) / luma(old.r * photo[0], old.g * photo[1], old.b * photo[2]),
   };
 }
 
@@ -322,6 +358,36 @@ function loadTex(
   tx.minFilter = THREE.LinearMipmapLinearFilter;
   tx.magFilter = THREE.LinearFilter;
   return tx;
+}
+
+const wallCache = new Map<string, THREE.Texture>();
+function wallTex(name: string, texBase: string, maxTexSize: number, anisotropy: number): THREE.Texture {
+  const url = `${texBase.replace(/bld\/$/, 'wall/')}${name}.webp`, key = `${url}|${maxTexSize}`;
+  let t = wallCache.get(key);
+  if (!t) wallCache.set(key, t = loadTex(url, name.endsWith('_a') ? 'base' : 'nrm', maxTexSize, Math.max(anisotropy, 4)));
+  return t;
+}
+
+/**
+ * A drawn wall at `m` (metres along the wall, metres up). Each brick, block or panel borrows the picture of another one, so a tower never shows the
+ * repeat. They all meet at the same joints, and the gradients are those of the plain coordinates, so nothing seams.
+ */
+export function sampleWall(set: WallSet, a: THREE.Texture, n: THREE.Texture, m: N): { rgb: N; rough: N; xy: N } {
+  const [nx, ny] = set.units, wuv: N = m.div(set.size), course: N = floor(wuv.y.mul(ny));
+  const unit: N = vec2(floor(wuv.x.mul(nx).add(fract(course.mul(0.5)).mul(2 * set.bond))), course);
+  const pick: N = fract(sin(vec2(dot(unit, vec2(127.1, 311.7)), dot(unit, vec2(269.5, 183.3)))).mul(43758.5453));
+  const cells: N = vec2(nx, ny / 2), suv: N = wuv.add(floor(pick.mul(cells)).div(cells));   // whole units across, pairs of courses up: the bond still fits
+  const gx: N = dFdx(wuv), gy: N = dFdy(wuv), nr: N = (texture(n, suv) as N).grad(gx, gy);
+  return { rgb: (texture(a, suv) as N).grad(gx, gy).rgb, rough: nr.z, xy: nr.xy.mul(2.0).sub(1.0) };
+}
+
+/** The drawn wall for one of the city's shared photo sets ('red-brick', 'limestone', ...), or null where the photo is the better surface. */
+const SHARED_WALL: Record<string, string> = { 'red-brick': 'b_brick_red', 'weathered-brick': 'b_brick_brown', 'orange-brick': 'b_brick_buff', limestone: 'b_limestone', granite: 'b_granite' };
+export function getSharedWall(setName: string, maxTexSize: number): { set: WallSet; a: THREE.Texture; n: THREE.Texture; tint: THREE.Color } | null {
+  const id = SHARED_WALL[setName], w = id ? getWallSet(id) : null;
+  if (!w) return null;
+  const base = '/games/apex/tex/bld/';
+  return { set: w.set, a: wallTex(w.set.a, base, maxTexSize, 4), n: wallTex(w.set.n, base, maxTexSize, 4), tint: getArchWallTint(id, w.set).tint };
 }
 
 /**
@@ -974,7 +1040,9 @@ export function createPhotorealWebGPUArchMaterial(
   const maxTexSize = opts.maxTexSize ?? 2048;
   const anisotropy = opts.anisotropy ?? 4;
   const spec = getPhotorealTexSpec(matId);
-  const tr = getTriplet(spec.file, texBase, maxTexSize, anisotropy);
+  const wallOf = spec.isGlass || spec.isStainedGlass ? null : getWallSet(matId);
+  const wallMap = wallOf ? { a: wallTex(wallOf.set.a, texBase, maxTexSize, anisotropy), n: wallTex(wallOf.set.n, texBase, maxTexSize, anisotropy), grime: wallTex('grime', texBase, maxTexSize, 2) } : null;
+  const tr = wallMap ? { base: wallMap.a, nrm: wallMap.n, rgh: wallMap.n } : getTriplet(spec.file, texBase, maxTexSize, anisotropy);
 
   const mat = new THREE_GPU.MeshStandardNodeMaterial();
   mat.name = `photoreal-gpu-${matId}`;
@@ -986,7 +1054,7 @@ export function createPhotorealWebGPUArchMaterial(
   mat.map = tr.base;
   mat.normalMap = tr.nrm;
   mat.roughnessMap = tr.rgh;
-  const wall = getArchWallTint(matId);
+  const wall = getArchWallTint(matId, wallOf?.set);
   mat.color.copy(wall.tint);
   mat.normalScale.set(spec.normalScale, spec.normalScale);
   // Keep built-in scalar keys uniform across the shared pipeline; actual physical values live in pjPhys!
@@ -997,7 +1065,7 @@ export function createPhotorealWebGPUArchMaterial(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mAny = mat as any;
   mAny.pjInvTile = new THREE.Vector2(1 / spec.tileM[0], 1 / spec.tileM[1]);
-  mAny.pjPhys = new THREE.Vector4(spec.roughness, spec.metalness, spec.weatherStrength, spec.role === 'patina' ? 1.0 : 0.0);
+  mAny.pjPhys = new THREE.Vector4(wallOf ? wallOf.rough : spec.roughness, spec.metalness, spec.weatherStrength, spec.role === 'patina' ? 1.0 : 0.0);
   mAny.pjFlags = new THREE.Vector4(
     spec.keepTopColor ? 0.0 : 1.0,
     spec.role === 'heritage' || spec.role === 'patina' ? 1.0 / wall.gain : 0.0,   // the uplights multiply the wall colour: keep the night level
@@ -1204,12 +1272,20 @@ export function createPhotorealWebGPUArchMaterial(
   } else {
     // Opaque Photoreal Masonry, Stone, Patina & Architectural Metals — keyed per texture triplet so every material samples its real maps!
     // Dominant-plane world-space metric sampling (zero UV stretch on domes/spires/buttresses, 3× fewer texture taps than 3-axis blend!)
-    const baseTex: N = texture(tr.base, dominantAnyUv);
-    const rghTex: N = texture(tr.rgh, dominantAnyUv);
-    const nrmTex: N = texture(tr.nrm, dominantAnyUv);
-    // Exact analytical world-space tangent-frame normal mapping (every stone course, flute, mortar joint & steel seam catches real sunlight!)
-    const tnO: N = nrmTex.rgb.mul(2.0).sub(1.0);
-    const nWO: N = normalize(anyT.mul(tnO.x.mul(uNormalScale.x)).add(anyB.mul(tnO.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.08), tnO.z))));
+    let baseRgb: N, roughTex: N, nWO: N;
+    if (wallOf) {
+      const w = sampleWall(wallOf.set, tr.base, tr.nrm, isYDom.select(p.xz, isXDom.select(vec2(p.z, p.y), vec2(p.x, p.y))));
+      const xy: N = w.xy;
+      baseRgb = w.rgb;
+      roughTex = w.rough;
+      nWO = normalize(anyT.mul(xy.x).add(anyB.mul(xy.y)).add(Nrm.mul(sqrt(max(float(0.01), float(1.0).sub(dot(xy, xy)))))));
+    } else {
+      baseRgb = texture(tr.base, dominantAnyUv).rgb;
+      roughTex = texture(tr.rgh, dominantAnyUv).g;
+      // Exact analytical world-space tangent-frame normal mapping (every stone course, flute, mortar joint & steel seam catches real sunlight!)
+      const tnO: N = texture(tr.nrm, dominantAnyUv).rgb.mul(2.0).sub(1.0);
+      nWO = normalize(anyT.mul(tnO.x.mul(uNormalScale.x)).add(anyB.mul(tnO.y.mul(uNormalScale.y))).add(Nrm.mul(max(float(0.08), tnO.z))));
+    }
     mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nWO, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
 
     const blkId: N = floor(vec2(horizC.div(2.4), p.y.div(1.2)));
@@ -1217,7 +1293,7 @@ export function createPhotorealWebGPUArchMaterial(
     // Distance anti-aliasing: smoothly fade sub-pixel masonry courses, ledges & streaks on distant skyscrapers (zero moire/shimmer!)
     const camDist: N = p.sub(cameraPosition).length();
     const aaNear: N = float(1.0).sub(smoothstep(float(140.0), float(480.0), camDist));
-    const blkVar: N = float(1.0).add(blkH.sub(0.5).mul(0.09).mul(uWs).mul(wallMask).mul(aaNear));
+    const blkVar: N = wallOf ? float(1.0) : float(1.0).add(blkH.sub(0.5).mul(0.09).mul(uWs).mul(wallMask).mul(aaNear));
 
     const storyF: N = fract(p.y.div(3.7));
     const underLedgeAO: N = float(1.0).sub(float(1.0).sub(smoothstep(float(0.0), float(0.24), float(1.0).sub(storyF))).mul(0.16).mul(uWs).mul(wallMask).mul(aaNear));
@@ -1226,12 +1302,15 @@ export function createPhotorealWebGPUArchMaterial(
     const h1: N = fract(sin(col1.mul(12.9898)).mul(43758.5453));
     const h2: N = fract(h1.mul(7.13).add(0.37));
     const run1: N = fract(p.y.div(float(4.2).add(h2.mul(5.8))).add(h1));
-    const streak1: N = smoothstep(float(0.64), float(0.96), h1).mul(pow(run1, float(1.85))).mul(wallMask).mul(aaNear);
+    // the drawn walls carry the station's grime map: soot in broad patches, and runs that start under each floor's ledge and fade on the way down
+    const grimeT: N = wallMap ? texture(wallMap.grime, vec2(horizC, p.y).div(8.0)) : null;
+    const streak1: N = grimeT ? smoothstep(float(0.34), float(0.86), grimeT.g).mul(float(0.35).add(storyF.mul(0.65))).mul(wallMask) : smoothstep(float(0.64), float(0.96), h1).mul(pow(run1, float(1.85))).mul(wallMask).mul(aaNear);
     const baseGrime: N = float(1.0).sub(smoothstep(float(0.0), float(14.0), p.y)).mul(0.24).mul(wallMask);
     const macro1: N = sin(p.x.mul(0.055).add(sin(p.z.mul(0.042)))).mul(sin(p.z.mul(0.06).add(p.y.mul(0.015)))).mul(0.5).add(0.5);
-    const dark: N = float(1.0).sub(streak1.mul(0.18).add(baseGrime).add(macro1.mul(0.12)).mul(uWs)).clamp(0.54, 1.08);
+    const soot: N = grimeT ? smoothstep(float(0.44), float(0.80), grimeT.r) : float(0.0);
+    const dark: N = float(1.0).sub(soot.mul(uMetal.oneMinus().mul(0.10).add(0.04))).mul(float(1.0).sub(streak1.mul(0.18).add(baseGrime).add(macro1.mul(0.12)).mul(uWs))).clamp(0.54, 1.08);
 
-    const rawCol: N = baseTex.rgb.mul(uTint).mul(blkVar).mul(underLedgeAO).mul(dark);
+    const rawCol: N = baseRgb.mul(uTint).mul(blkVar).mul(underLedgeAO).mul(dark);
     const patS: N = smoothstep(float(0.32), float(0.78), macro1.mul(0.65).add(streak1.mul(0.7)));
     const patCol: N = mix(rawCol.mul(0.85).add(color(0x569480).mul(0.22)), color(0x30281e), patS.mul(0.48));
     const patBlended: N = mix(rawCol, patCol, uIsPatina);
@@ -1242,7 +1321,7 @@ export function createPhotorealWebGPUArchMaterial(
     const wallWet: N = WEBGPU_ARCH_WET.mul(float(0.48).add(streak1.mul(0.34)).add(float(1.0).sub(smoothstep(float(0.0), float(12.0), p.y)).mul(0.18)));
     const surfWet: N = mix(wallWet, WEBGPU_ARCH_WET, topMask).clamp(0, 1);
     const colNode: N = baseCol.mul(float(1.0).sub(surfWet.mul(0.28).mul(float(1.0).sub(uMetal))));
-    const dryRough: N = rghTex.g.mul(uRough).add(macro1.sub(0.45).mul(0.16).mul(uWs)).add(baseGrime.mul(0.5)).clamp(0.16, 0.96);
+    const dryRough: N = roughTex.mul(uRough).add(macro1.sub(0.45).mul(wallOf ? 0.06 : 0.16).mul(uWs)).add(soot.mul(0.10)).add(baseGrime.mul(0.5)).clamp(0.12, 0.97);
     mat.colorNode = colNode;
     mat.roughnessNode = mix(dryRough, max(float(0.14), dryRough.mul(0.34)), surfWet);
     mat.metalnessNode = uMetal;
@@ -1271,7 +1350,7 @@ export function createPhotorealWebGPUArchMaterial(
 
     const beaconEm: N = uBaseEmCol.mul(mix(float(0.25), float(1.35), nightSmooth));
     mat.emissiveNode = heritageEm.add(metalEm).add(beaconEm);
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v8-opaque-${spec.file}`;
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v9-opaque-${wallOf ? wallOf.key : spec.file}`;
   }
 
   return mat;
