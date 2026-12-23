@@ -36,7 +36,7 @@ import {
   type ConstructionSiteSpec,
   type ConstructionSitesSystem,
 } from './ironportConstructionSites';
-import { buildIronportStreetscape } from './ironportStreetscape';
+import { buildIronportStreetscape, type PlazaTree } from './ironportStreetscape';
 
 export interface PersistentTowerEntry {
   /** set when the game reshaped it (a podium or a traditional setback tower, towerPodiums.ts): the Strata bake no longer matches */
@@ -226,6 +226,10 @@ export async function buildIronportArchitectureRuntime(opts: {
   onCollisionBox?: (x: number, z: number, hw: number, hd: number, rotY: number) => void;
   /** road / course test for the plaza pieces (steps, bollards, planters, docks): any that would land on a road is left out */
   onRoad?: (x: number, z: number, r: number) => boolean;
+  /** plants the plaza trees as real trees (ironportStreetscape.ts); left out, they are simple shapes */
+  onPlazaTrees?: (trees: PlazaTree[]) => void;
+  /** true where another building or the water is: a forecourt stops there */
+  occupied?: (x: number, z: number, r: number) => boolean;
   onWave1Ready?: () => void;
   onWaveComplete?: () => void;
 }): Promise<IronportArchitectureRuntime> {
@@ -340,7 +344,7 @@ export async function buildIronportArchitectureRuntime(opts: {
   let disposed = false;
 
   // Ground-plane pedestrian plazas, landscaping beds, walk-up entries & rear loading docks (13 instanced draws total!)
-  const streetscape = buildIronportStreetscape(builtEntries, { material: makeMat, maxTexAniso: anisotropy, onRoad: opts.onRoad, groundAt: opts.groundAt });
+  const streetscape = buildIronportStreetscape(builtEntries, { material: makeMat, maxTexAniso: anisotropy, onRoad: opts.onRoad, groundAt: opts.groundAt, onTrees: opts.onPlazaTrees, occupied: opts.occupied });
   group.add(streetscape.group);
   draws += streetscape.draws;
 

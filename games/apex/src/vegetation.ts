@@ -25,6 +25,8 @@ export interface VegetationOpts {
   albedoUrl: string;                                       // the map texture, for the colour of the ground a plant stands on
   ground: (x: number, z: number) => number;                // the drawn terrain surface
   ok: (x: number, z: number) => boolean;                   // not a road, pavement, building or water
+  /** true where the terrain draws paving for this ground colour (0..1 sRGB) */
+  paved?: (x: number, z: number, r: number, g: number, b: number) => boolean;
   maxDim?: number;                                         // optional max pixel edge for decoded landclass/albedo on mobile
 }
 
@@ -720,6 +722,7 @@ export class Vegetation {
       if (!r) continue;
       // Keep shrubs/rocks further off asphalt than soft low grass blades
       const extraClear = (sp.name === 'shrubs' || sp.name === 'rocks' || sp.name === 'farmCrops') ? 1.8 : 0;
+      if (this.o.paved?.(x, z, s.r, s.g, s.b)) continue;
       if (!this.o.ok(x, z)) continue;
       if (extraClear > 0 && (!this.o.ok(x + extraClear, z) || !this.o.ok(x - extraClear, z) || !this.o.ok(x, z + extraClear) || !this.o.ok(x, z - extraClear))) continue;
       out.push(x, s.y - 0.03, z, r.rot ?? ihash(gi, gj, 6) * 6.2832, r.scale, r.col[0], r.col[1], r.col[2]);

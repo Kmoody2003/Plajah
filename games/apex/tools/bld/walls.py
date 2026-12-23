@@ -4,7 +4,7 @@ and roughness of their own. For each, <name>_a (colour) and <name>_n (normal x, 
   python games/apex/tools/bld/walls.py public/games/apex/tex/wall [name ...]
 
 Units across x courses up in one repeat, and its size: brick 8 x 24 in 1.626 m (203 x 68 mm with joints), ashlar 4 x 8 in 4.8 m, granite 2 x 4 in 2.4 m,
-terracotta 4 x 8 in 2.4 m, concrete 2 x 4 in 4.8 m, metal 2 x 2 in 3 m. playkit/parts/photorealArchMaterials.ts (WALL_SETS) holds the same numbers and
+terracotta 4 x 8 in 2.4 m, concrete 2 x 4 in 4.8 m, metal 2 x 2 in 3 m, hedge 1.2 m. playkit/parts/photorealArchMaterials.ts (WALL_SETS) holds the same numbers and
 the mean colours printed here: it swaps units at random, so every unit must meet its neighbours only at a joint."""
 import sys, os
 import numpy as np
@@ -92,9 +92,20 @@ def metal_():
     tone = .60 * (1 + (r[..., 2] - .5) * .05 + lines * .012 + smear * .010 - sc * .05) * (1 - .88 * joint)
     save('metal', rgb(tone, (1, .99, .975)), can * .00042 * inner + (u - .5) * (r[..., 0] - .5) * .006 + (v - .5) * (r[..., 1] - .5) * .006 + lines * .000002 - fold ** 2 * .003 - joint * .014, .30 + lines * .02 + smear * .030 + sc * .1 + joint * .5, pm, nq=95)
 
+# --- clipped hedge, 1.2 m: small oval leaves in layers, dark and deep between them, new growth paler on top
+def hedge_():
+    n = 1024; z = np.random.default_rng(151); col = rgb(np.full((n, n), .012), (.75, 1, .45)); h = np.full((n, n), -.030); rough = np.full((n, n), .85)
+    for k in range(15000):
+        t = k / 15000; L = z.uniform(11, 17); W = L * z.uniform(.50, .64); a = z.uniform(0, 2 * np.pi); cx, cy = z.integers(0, n, 2); R = int(L) + 2; yy, xx = np.mgrid[-R:R + 1, -R:R + 1]
+        p = (xx * np.cos(a) + yy * np.sin(a)) / L; q = (-xx * np.sin(a) + yy * np.cos(a)) / W; e = p * p + q * q * (1 + .5 * p); m = e < 1; ix = np.ix_((cy + yy[:, 0]) % n, (cx + xx[0]) % n)
+        lift = -.026 + .026 * t + (p * z.uniform(-1, 1) + q * z.uniform(-1, 1)) * .0035 - np.abs(q) * .0010; vein = np.exp(-(q / .09) ** 2) * (p < .85)
+        tone = (.030 + .085 * t ** 1.6) * z.uniform(.72, 1.28) * (1 - .18 * np.abs(q)) + vein * .014 * t; c = rgb(tone, (z.uniform(.52, .80), 1, z.uniform(.22, .36)))
+        s = col[ix]; s[m] = c[m]; col[ix] = s; s = h[ix]; s[m] = lift[m]; h[ix] = s; s = rough[ix]; s[m] = z.uniform(.42, .60); rough[ix] = s
+    save('hedge', col, g(h, .8) * .45, rough, n / 1.2)
+
 # --- grime, 8 m: broad soot (red), runs down from ledges (green), splash and scuffs near the ground (blue)
 def grime_():
     n = 1024; z = np.random.default_rng(132); a = np.clip(.5 + noise(n, [(110, .8), (30, .45), (8, .2)], 131) * .2, 0, 1); b = g(z.standard_normal((n, n)), (90, 3)); b /= b.std(); c = g(z.standard_normal((n, n)), (140, 9)); c /= c.std()
     Image.fromarray((np.stack([a, np.clip(.32 + b * .2 + c * .18, 0, 1), np.clip(.35 + noise(n, [(5, .5), (18, .5)], 134) * .28, 0, 1)], -1) * 255).astype('u1')).save(out + '/grime.webp', quality=88, method=4)
 
-for f in sys.argv[2:] or ['brick', 'ashlar', 'granite', 'terracotta', 'concrete', 'metal', 'grime']: globals()[f + '_']()
+for f in sys.argv[2:] or ['brick', 'ashlar', 'granite', 'terracotta', 'concrete', 'metal', 'hedge', 'grime']: globals()[f + '_']()

@@ -24,7 +24,7 @@ import {
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
   uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
-import { sampleWall, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
+import { sampleWall, streetBounceTsl, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
 import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
@@ -583,7 +583,10 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // Apply CUDA-baked vertex AO (`COLOR_0`) when present on v4 glTF models
   // NodeMaterial applies vertex colors once, including baked occlusion.
   rough = rough.mul(float(1).sub(wetSurface.mul(0.48).mul(float(1).sub(heroGlass))));
+  col = col.toVar();
   mat.colorNode = col;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mat.emissiveNode = (mat.emissiveNode as any).add(col.mul(streetBounceTsl()).mul(float(0.8).sub(metal.mul(0.4))).mul(float(1.0).sub(heroGlass)));
   mat.roughnessNode = clamp(rough, 0.03, 0.98);
   mat.metalnessNode = metal;
 

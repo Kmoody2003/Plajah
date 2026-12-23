@@ -168,6 +168,9 @@ test('drawn walls build valid shaders on towers and on the older buildings', () 
     };
     try {
         for (const id of ['b_brick_red', 'b_concrete', 'b_bronze']) assert.match(shader(createPhotorealWebGPUArchMaterial(id) as unknown as T.NodeMaterial), /textureSampleGrad/, id);
+        assert.match(shader(createPhotorealWebGPUArchMaterial('street_hedge') as unknown as T.NodeMaterial), /textureSampleGrad/);
+        const lobby = createPhotorealWebGPUArchMaterial('street_lobby'), glass = createPhotorealWebGPUArchMaterial('b_glass');
+        assert.ok(shader(lobby as unknown as T.NodeMaterial)); assert.notEqual(lobby.customProgramCacheKey(), glass.customProgramCacheKey(), 'a lobby is one storey from its own floor: not the towers\' glass shader');
         const wall = getSharedWall('red-brick', 2048);
         assert.ok(wall);
         assert.equal(getSharedWall('white-marble', 2048), null);

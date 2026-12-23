@@ -37,6 +37,8 @@ function makePlazaCrownGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+export interface PlazaTree { x: number; y: number; z: number; h: number }
+
 export interface StreetscapeSystem {
   group: THREE.Group;
   draws: number;
@@ -129,6 +131,10 @@ export function buildIronportStreetscape(
     onRoad?: (x: number, z: number, r: number) => boolean;
     /** the drawn ground: a piece out in front of a building on a slope sits on the ground where it lands (the steps and planters were 1-2 m under it) */
     groundAt?: (x: number, z: number) => number;
+    /** true where another building or the water is: a forecourt stops there. Without it no forecourts are laid out */
+    occupied?: (x: number, z: number, r: number) => boolean;
+    /** takes the plaza trees (where each stands in its planter, and how tall) to plant real ones; without it they are simple shapes */
+    onTrees?: (trees: PlazaTree[]) => void;
   } = {},
 ): StreetscapeSystem {
   const group = new THREE.Group();
@@ -153,8 +159,12 @@ export function buildIronportStreetscape(
     dockBollard: [] as Placed[],
     serviceUnit: [] as Placed[],
     bench: [] as Placed[],
+    hoop: [] as Placed[],
+    table: [] as Placed[],
+    parasol: [] as Placed[],
   };
 
+  const trees: PlazaTree[] = [];
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scl = new THREE.Vector3();
@@ -182,6 +192,61 @@ export function buildIronportStreetscape(
     scl.set(sx, sy, sz);
     const m = new THREE.Matrix4().compose(pos, baseQ, scl);
     list.push(color !== undefined ? { m, c: new THREE.Color(color) } : { m });
+  };
+
+  /**
+   * The open paving between a tower's apron and its street, laid out by the Urban Landscape Council's rules (URBAN-LANDSCAPE-COUNCIL.md): a clear walk
+   * on the entrance's axis with low lights along it, matched rows of trees in planters either side for shade, benches between them facing the walk,
+   * cycle stands at the street end where riders arrive, and cafe tables by the building on lots with a ground-floor trade. Only as deep as the ground
+   * is open, level and clear of roads and other buildings.
+   */
+  const FORE_W = 13, forecourt = (i: number, w: number, z0: number, groundY: number, quiet: boolean): void => {
+    const { entry } = entries[i], c = Math.cos(entry.rotY), s = Math.sin(entry.rotY), half = Math.min(FORE_W, w * 0.5 + 1);
+    const at = (lx: number, lz: number): [number, number] => [entry.x + lx * c + lz * s, entry.z - lx * s + lz * c];
+    const near = entries.filter(({ entry: e }) => e !== entry && Math.hypot(e.x - entry.x, e.z - entry.z) < 110);
+    const open = (lx: number, lz: number, r: number): boolean => {
+      const [x, z] = at(lx, lz);
+      if (opts.onRoad?.(x, z, r + 1.2) || opts.occupied!(x, z, r + 0.6) || Math.abs(opts.groundAt!(x, z) - groundY) > 0.9) return false;
+      return !near.some(({ entry: e }) => { const ec = Math.cos(e.rotY), es = Math.sin(e.rotY), dx = x - e.x, dz = z - e.z; return Math.abs(dx * ec - dz * es) < e.w / 2 + 4 + r && Math.abs(dx * es + dz * ec) < e.d / 2 + 6 + r; });
+    };
+    let depth = 0;
+    while (depth < 30 && [-half, -half / 2, 0, half / 2, half].every((lx) => open(lx, z0 + depth + 1.5, 0.6))) depth += 1.5;
+    if (depth < 6) return;
+    const put = (list: Placed[], lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, color?: number): void => {
+      const [x, z] = at(lx, lz); pushBox(list, entry.x, opts.groundAt!(x, z), entry.z, entry.rotY, lx, ly, lz, sx, sy, sz, color);
+    };
+    const rows = half >= 11 ? [4.9, 10.6] : [4.9], leaf = 0x466638, step = 7.2, first = z0 + 2.6, n = Math.floor((depth - 4.4) / step) + 1;
+    for (let k = 0; k < n; k++) for (const sgn of [-1, 1]) {
+      const z = first + k * step;
+      for (const lx of rows) {
+        put(buckets.planter, sgn * lx, 0.24, z, 2.3, 0.48, 2.3, 0x8f8b83);
+        put(buckets.shrub, sgn * lx, 0.52, z, 1.9, 0.30, 1.9, leaf);
+        if (opts.onTrees) { const [x, tz] = at(sgn * lx, z); trees.push({ x, y: opts.groundAt!(x, tz) + 0.55, z: tz, h: 6.6 + ((i + k) % 3) * 0.5 }); }
+      }
+      if (k + 1 < n) {
+        for (const dx of [-0.2, 0, 0.2]) put(buckets.bench, sgn * 4.6 + dx, 0.46, z + step / 2, 0.178, 0.068, 1.95, 0x885f40);
+        for (const dz of [-0.74, 0.74]) put(buckets.canopy, sgn * 4.6, 0.22, z + step / 2 + dz, 0.5, 0.42, 0.08, 0x535960);
+        put(buckets.canopy, sgn * 4.6, 0.42, z + step / 2 + 1.75, 0.42, 0.84, 0.42, 0x3d4348);                                       // a bin at the bench's end
+      }
+      put(buckets.bollardLit, sgn * 2.5, 0.48, z, 0.2, 0.96, 0.2);
+    }
+    for (let z = z0 + 0.75; z < z0 + depth; z += 1.5) put(buckets.walkStep, 0, -0.11, z, 4.3, 0.3, 1.5, 0xaaa59d);                             // the walk itself, paved
+    if (quiet) return;
+    // cycle stands: a row square to the street, off the walk
+    if (half >= 9) for (let k = 0; k < 5; k++) put(buckets.hoop, -(6.6 + k * 0.85), 0, z0 + depth - 1.1, 1, 1, 1, 0x9aa0a6);
+    const trade = entry.recipe?.params?.program ?? (entry as { program?: string }).program;
+    if (rows.length > 1 && (/hotel|retail|mixed|resid/i.test(String(trade)) || i % 3 === 0)) for (let k = 0; k < Math.min(3, n); k++) {
+      const lx = 7.75, z = first + k * step + step / 2, shade = [0x7c2f2a, 0x2f4a3c, 0xc9bfa8][i % 3];
+      if (z + 1.6 > z0 + depth) break;
+      put(buckets.walkStep, lx, -0.11, z, 3.3, 0.3, 4.4, 0xaaa59d);                                                                        // its own paved terrace
+      put(buckets.table, lx, 0.72, z, 0.76, 0.045, 0.76, 0xb9b4a9); put(buckets.table, lx, 0.36, z, 0.07, 0.72, 0.07, 0x3a3f44);
+      put(buckets.table, lx, 0.03, z, 0.5, 0.05, 0.5, 0x3a3f44); put(buckets.table, lx, 1.55, z, 0.05, 1.7, 0.05, 0x3a3f44);
+      put(buckets.parasol, lx, 2.45, z, 2.7, 0.55, 2.7, shade);
+      for (const a of [-1, 1]) {
+        put(buckets.bench, lx, 0.45, z + a * 0.82, 0.42, 0.04, 0.42, 0x6d4e36); put(buckets.bench, lx, 0.72, z + a * 1.02, 0.42, 0.34, 0.03, 0x6d4e36);
+        for (const dx of [-0.18, 0.18]) for (const dz of [0.64, 1.0]) put(buckets.canopy, lx + dx, 0.22, z + a * dz, 0.03, 0.44, 0.03, 0x3a3f44);
+      }
+    }
   };
 
   for (let i = 0; i < entries.length; i++) {
@@ -281,6 +346,12 @@ export function buildIronportStreetscape(
         // Ornamental plaza tree inside planter on showcase / spacious lots
         if ((entry.kind !== 'procedural_persisted' || i % 2 === 0) && pW >= 2.8) {
           const treeH = 3.2 + (i % 4) * 0.75;
+          if (opts.onTrees) {
+            const at: Placed[] = [];
+            pushBox(at, entry.x, groundY, entry.z, entry.rotY, px, 0.75, pOffZ, 0.32, 0.32, 0.32);
+            if (at.length) { const e = at[0].m.elements; trees.push({ x: e[12], y: e[13], z: e[14], h: treeH + 2.2 }); }
+            continue;
+          }
           pushBox(buckets.trunk, entry.x, groundY, entry.z, entry.rotY, px, 0.65 + treeH * 0.45, pOffZ, 0.32, treeH, 0.32);
           const crownR = 1.6 + (i % 3) * 0.42;
           pushBox(buckets.crown, entry.x, groundY, entry.z, entry.rotY, px, 0.65 + treeH * 0.95, pOffZ, crownR * 1.45, crownR * 1.25, crownR * 1.45, leafCol);
@@ -294,6 +365,8 @@ export function buildIronportStreetscape(
         }
       }
     }
+
+    if (opts.occupied && opts.groundAt) forecourt(i, w, hd + frontPad, groundY, isCathedral);
 
     // 5. Back Entry Service Alley & Loading Docks (-Z face!) — skip industrial dock on cathedrals (give stone terrace wall instead)
     if (!isCathedral) {
@@ -320,6 +393,8 @@ export function buildIronportStreetscape(
     }
   }
 
+  if (trees.length) opts.onTrees?.(trees);
+
   const meshes: THREE.InstancedMesh[] = [];
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
@@ -341,6 +416,7 @@ export function buildIronportStreetscape(
       if (items[i].c) {
         const tone=items[i].c!;
         if(opts.material && ['apron','planters','walk-steps','marble'].includes(name)) tone.lerp(new THREE.Color(0xffffff),.65);
+        if(opts.material && name==='shrubs') tone.lerp(new THREE.Color(0xffffff),.85);
         im.setColorAt(i,tone);
       }
     }
@@ -379,7 +455,9 @@ export function buildIronportStreetscape(
   const serviceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.68, metalness: 0.32 });
   const benchMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.15 });
 
-  mats.push(apronMat, stepMat, planterMat, shrubMat, trunkMat, crownMat, canopyMat, lobbyMat, bollardLitMat, dockDoorMat, dockBollardMat, serviceMat, benchMat);
+  const parasolMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, side: THREE.DoubleSide, flatShading: true });
+
+  mats.push(parasolMat, apronMat, stepMat, planterMat, shrubMat, trunkMat, crownMat, canopyMat, lobbyMat, bollardLitMat, dockDoorMat, dockBollardMat, serviceMat, benchMat);
 
   // Shared maps and wetness uniforms are owned by the tower runtime.
   const surface=(id:string,fallback:THREE.Material)=>opts.material?.('street_'+id) ?? fallback;
@@ -387,16 +465,22 @@ export function buildIronportStreetscape(
   buildInst('apron', new THREE.BoxGeometry(1, 1, 1), surface('plaza',apronMat), buckets.apron, { cast: false, receive: true });
   buildInst('walk-steps', new THREE.BoxGeometry(1, 1, 1), surface('curb',stepMat), buckets.walkStep, { cast: false, receive: true });
   buildInst('planters', new THREE.BoxGeometry(1, 1, 1), surface('plaza',planterMat), buckets.planter, { cast: false, receive: true });
-  buildInst('shrubs', new THREE.BoxGeometry(1, 1, 1), shrubMat, buckets.shrub, { cast: false, receive: true });
+  buildInst('shrubs', new THREE.BoxGeometry(1, 1, 1), surface('hedge',shrubMat), buckets.shrub, { cast: false, receive: true });
   buildInst('tree-trunks', new THREE.CylinderGeometry(0.32, 0.5, 1, 6), trunkMat, buckets.trunk, { cast: false, receive: true });
   buildInst('tree-crowns', makePlazaCrownGeometry(), crownMat, buckets.crown, { cast: false, receive: true });
   buildInst('canopies', new THREE.BoxGeometry(1, 1, 1), surface('frame',canopyMat), buckets.canopy, { cast: false, receive: true });
-  buildInst('lobby-glass', new THREE.BoxGeometry(1, 1, 1), opts.material?.('b_glass') ?? lobbyMat, buckets.lobby, { cast: false, receive: false });
+  buildInst('lobby-glass', new THREE.BoxGeometry(1, 1, 1), surface('lobby',lobbyMat), buckets.lobby, { cast: false, receive: false });
   buildInst('bollards-lit', new THREE.CylinderGeometry(0.38, 0.45, 1, 8), bollardLitMat, buckets.bollardLit, { cast: false, receive: true });
   buildInst('dock-doors', new THREE.BoxGeometry(1, 1, 1), dockDoorMat, buckets.dockDoor, { cast: false, receive: true });
   buildInst('dock-bollards', new THREE.CylinderGeometry(0.45, 0.5, 1, 8), dockBollardMat, buckets.dockBollard, { cast: false, receive: true });
   buildInst('service-units', new THREE.BoxGeometry(1, 1, 1), serviceMat, buckets.serviceUnit, { cast: false, receive: true });
   buildInst('benches', new THREE.BoxGeometry(1, 1, 1), benchMat, buckets.bench, { cast: false, receive: true });
+
+  // a cycle stand: one bent tube, 0.8 m wide and high
+  { const t = new THREE.CatmullRomCurve3([[-0.4, 0], [-0.4, 0.5], [-0.33, 0.74], [-0.2, 0.8], [0.2, 0.8], [0.33, 0.74], [0.4, 0.5], [0.4, 0]].map(([z, y]) => new THREE.Vector3(0, y, z)), false, 'catmullrom', 0.2);
+    buildInst('cycle-stands', new THREE.TubeGeometry(t, 18, 0.026, 6), surface('frame', canopyMat), buckets.hoop, { receive: true }); }
+  buildInst('cafe-tables', new THREE.CylinderGeometry(0.5, 0.5, 1, 14), canopyMat, buckets.table, { receive: true });
+  buildInst('parasols', new THREE.ConeGeometry(0.5, 1, 8, 1, true), parasolMat, buckets.parasol, { cast: false, receive: true });
 
   void quat;
 
