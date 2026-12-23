@@ -10,7 +10,7 @@ import { loadJack, type Character } from '../core/character';
 import { buildPost } from '../core/post';
 import { setCoverage } from '../core/lodFade';
 import { GpuDynamicResolution } from '../core/perfKit';
-import { installAsyncPipelines } from '../core/fastCompile';
+import * as fastCompile from '../core/fastCompile';
 import { buildLight, HOURS, type Hour } from './light';
 import { buildPalmares } from './world';
 import { HillAudio } from './audio';
@@ -23,7 +23,7 @@ const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), integrat
 const quality = (q.get('q') as 'low' | 'medium' | 'high' | null) ?? (mobile || integrated ? 'low' : 'high');
 setTextureTier('1k', integrated ? 4 : 8); setSurfaceDetail(quality === 'high'); setReflectEnabled(false);
 const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
-await renderer.init(); installAsyncPipelines(renderer); initKTX2(renderer);
+await renderer.init(); (fastCompile as { installAsyncPipelines?: (r: THREE.WebGPURenderer) => void }).installAsyncPipelines?.(renderer); initKTX2(renderer);
 renderer.setPixelRatio(quality === 'high' ? Math.min(devicePixelRatio, 1.5) : 1); renderer.setSize(innerWidth || 1280, innerHeight || 720);
 renderer.toneMapping = THREE.AgXToneMapping; renderer.shadowMap.enabled = quality !== 'low'; renderer.shadowMap.type = THREE.PCFSoftShadowMap; $('view').append(renderer.domElement);
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, (innerWidth || 16) / (innerHeight || 9), 0.12, 9000); camera.rotation.order = 'YXZ';
