@@ -30,6 +30,9 @@ export interface HornFeel {
   swellDb: number;
   /** Breath unsteadiness on held notes (dB). */
   wobbleDb: number;
+  /** Measurement only (scripts/opus/measureJazzChairs.ts): no per-note intonation scatter, drift
+   *  or level scatter, so what is measured is the instrument and not the player's planned motion. */
+  bench?: boolean;
 }
 
 export const DEFAULT_HORN_FEEL: HornFeel = {
@@ -133,8 +136,8 @@ export function planHornNote(rig: string, c: HornNoteContext, feel: HornFeel, r:
   const gauss = () => (r() + r() + r() - 1.5) * 1.15;
 
   // Pitch: every player sits a little off the grid, and the note drifts slowly.
-  const tuneCents = gauss() * (section ? 5 : 3.5);
-  const driftCents = long ? 2 + r() * 4 : 1;
+  const tuneCents = feel.bench ? 0 : gauss() * (section ? 5 : 3.5);
+  const driftCents = feel.bench ? 0 : long ? 2 + r() * 4 : 1;
 
   // Scoops: more on long notes, on notes after a breath, and on loud ones.
   const scoopOdds = feel.scoopChance * ch.scoop * (long ? 1.4 : 0.5) * (phraseStart ? 1.5 : 1) * (0.7 + 0.6 * c.velocity);
@@ -165,7 +168,7 @@ export function planHornNote(rig: string, c: HornNoteContext, feel: HornFeel, r:
   const vibRateHz = feel.vibRateHz * ch.rate * (0.92 + 0.16 * r());
 
   // Breath: the level of the note against the written one, and how the held tone moves.
-  const levelDb = gauss() * (section ? 0.6 : 1.1);
+  const levelDb = feel.bench ? 0 : gauss() * (section ? 0.6 : 1.1);
   let shape: HornNoteShape['shape'] = 'flat';
   if (c.hold >= 0.5) {
     const s = r();
@@ -174,7 +177,7 @@ export function planHornNote(rig: string, c: HornNoteContext, feel: HornFeel, r:
     shape = r() < 0.5 ? 'sag' : 'flat';
   }
   const swellDb = feel.swellDb * ch.swell * (0.6 + 0.7 * r()) * (section ? 0.6 : 1) * (c.hold >= 0.5 ? 1 : 0.45);
-  const taperDb = phraseEnd && c.hold >= 0.3 ? (3 + 4 * r()) * (section ? 0.6 : 1) : 0;
+  const taperDb = !feel.bench && phraseEnd && c.hold >= 0.3 ? (3 + 4 * r()) * (section ? 0.6 : 1) : 0;
   // Air runs short late in a long phrase: steadier at the start, shakier at the end.
   const tired = c.phraseSec > 3 ? c.phrasePos : c.phrasePos * 0.4;
   const wobbleDb = long ? feel.wobbleDb * (0.6 + 0.8 * r()) * (1 + 0.8 * tired) * (section ? 0.6 : 1) : 0;
@@ -197,7 +200,7 @@ export function planHornNote(rig: string, c: HornNoteContext, feel: HornFeel, r:
     vibAccel: 0.04 + 0.14 * r(),
     vibPhase: r() * Math.PI * 2,
     terminal,
-    levelDb: levelDb - 1.6 * tired * tired,
+    levelDb: feel.bench ? 0 : levelDb - 1.6 * tired * tired,
     shape,
     swellDb,
     taperDb,

@@ -189,12 +189,76 @@ pub struct SaxControls {
     pub vib_depth: f32,
     pub vib_rate_hz: f32,
     pub vib_delay_s: f32,
+    /// A player is at the horn (the host drives each note's breath live, `LY_BREATH_EXPR`): the
+    /// air in the tone follows the dynamic (subtone when soft, clean at mezzo-forte and above, a
+    /// puff at the tongue), the growl is kept for the loudest notes, and the lip is set for the
+    /// dynamic before the note starts. Off = the instrument as it was (every other host).
+    pub player: bool,
 }
 
 impl Default for SaxControls {
     fn default() -> Self {
-        SaxControls { variant: 0, dynamic: 0.6, reed: 0.5, embouchure: 0.5, bright: 0.5, breath: 0.3, growl: 0.0, attack: 0.2, release: 0.3, vib_depth: 0.3, vib_rate_hz: 5.2, vib_delay_s: 0.35 }
+        SaxControls { variant: 0, dynamic: 0.6, reed: 0.5, embouchure: 0.5, bright: 0.5, breath: 0.3, growl: 0.0, attack: 0.2, release: 0.3, vib_depth: 0.3, vib_rate_hz: 5.2, vib_delay_s: 0.35, player: false }
     }
+}
+
+/// How much air a player lets into the tone at dynamic `d` (0 pp … 1 ff): 1 in a full subtone,
+/// 0 from mezzo-forte up. Measured on real horns the breath sits 35–50 dB under the harmonics at
+/// mf and only comes forward in soft ballad playing.
+/// The dynamic a player starts a note at: soft notes get enough air to speak in their register,
+/// loud ones are not hit so hard that they jump to the octave; the written dynamic follows within
+/// a tenth of a second.
+#[inline]
+fn speak_d(variant: usize, note: usize, d: f64) -> f64 {
+    #[cfg(test)]
+    let s = SPEAK_TEST.with(|c| c.get()).unwrap_or_else(|| crate::sax_speak::speak(variant, note));
+    #[cfg(not(test))]
+    let s = crate::sax_speak::speak(variant, note);
+    d.clamp(s - SPEAK_SPAN, s + SPEAK_SPAN)
+}
+/// Player mode: fingerings a jazz player uses where the plain one breaks when blown hard
+/// (found with `sax_jazz_player_check`); every other note keeps the horn's habit.
+fn player_alt(variant: usize, note: usize) -> i32 {
+    #[cfg(test)]
+    if let Some((v, n, a)) = ALT_TEST.with(|c| c.get()) {
+        if v == variant && n == note {
+            return a;
+        }
+    }
+    match (variant, note) {
+        // Alto D5: its own fingering jumps to the octave above mezzo-forte; C#5's, lipped up, holds.
+        (0, 25) => -1,
+        _ => crate::sax_habits::alt(variant, note),
+    }
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ALT_TEST: std::cell::Cell<Option<(usize, usize, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// How far either side of a note's speaking dynamic the attack may sit.
+const SPEAK_SPAN: f64 = 0.08;
+#[cfg(test)]
+thread_local! {
+    /// Test hook (the speak learner): force the starting dynamic.
+    pub(crate) static SPEAK_TEST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+/// Seconds the starting breath is held after the tongue leaves the reed, and its ease into the dynamic.
+const SPEAK_HOLD: f64 = 0.045;
+const SPEAK_EASE: f64 = 0.040;
+
+#[inline]
+fn subtone(d: f64) -> f64 {
+    ((0.62 - d) / 0.5).clamp(0.0, 1.0).powf(1.5)
+}
+
+/// The reed plays flat when blown softly (through the jazz chairs, before any correction: about
+/// −27 cents at piano, −17 at mezzo-forte, −8 at forte, more or less by note). A player knows the
+/// horn and sets the lip for the note and the dynamic before it sounds; `lip_for` is that
+/// correction as a ratio, from the learned table (`sax_lip.rs`).
+#[inline]
+fn lip_for(variant: usize, note: usize, d: f64) -> f64 {
+    2f64.powf(crate::sax_lip::lip_cents(variant, note, d) / 1200.0)
 }
 
 /// Per-instrument reed constants.
@@ -333,6 +397,19 @@ pub struct SaxCore {
     pw: f64,
     // fast turbulent flutter of the mouth pressure (cycle-to-cycle shimmer)
     flutter: f64,
+    /// Player mode: the puff of air as the tongue leaves the reed (1 at the release, gone in ~60 ms).
+    chiff: f64,
+    /// Player mode: the lip's correction for the dynamic (ratio), following the breath.
+    lip_comp: f64,
+    /// The asked note's index in the horn's table (for the lip table).
+    lip_note: usize,
+    /// Player mode: the attack is blown at the pressure where the note speaks, then moves to the
+    /// dynamic (1 while the note is being started, 0 once it is the written dynamic's).
+    speak: f64,
+    speak_hold: u32,
+    /// Test hooks (the lip learner): freeze the ear; force the lip correction (ratio).
+    pub(crate) ear_off: bool,
+    pub(crate) lip_override: Option<f64>,
     // the lips' seal on the mouthpiece: once the breath has stopped after a release they let the
     // reed go and the bore rings down freely (otherwise reed and bore can buzz on at a whisper)
     seal: f64,
@@ -402,6 +479,13 @@ impl SaxCore {
             vib_ph: 0.0,
             pw: 0.0,
             flutter: 0.0,
+            chiff: 0.0,
+            lip_comp: 1.0,
+            lip_note: 0,
+            speak: 0.0,
+            speak_hold: 0,
+            ear_off: false,
+            lip_override: None,
             seal: 1.0,
             t: 0,
             target_hz: 440.0,
@@ -467,7 +551,7 @@ impl SaxCore {
         let lo = bank[0].midi as f64;
         let n0 = ((midi - lo).round().max(0.0) as usize).min(bank.len() - 1);
         // A note that won't speak on its own fingering is played on its neighbour's, lipped.
-        let alt = self.alt_override.unwrap_or_else(|| crate::sax_habits::alt(variant, n0));
+        let alt = self.alt_override.unwrap_or_else(|| if self.ctl.player { player_alt(variant, n0) } else { crate::sax_habits::alt(variant, n0) });
         let n = (n0 as i32 + alt).clamp(0, bank.len() as i32 - 1) as usize;
         (n, midi - bank[n].midi as f64)
     }
@@ -609,7 +693,12 @@ impl SaxCore {
             let tongue_s = 0.024 - 0.014 * ctl.dynamic as f64;
             self.tongue = (tongue_s * 2.0 * self.sr) as u32;
             self.growl_f = 95.0 + 60.0 * self.rng.next_f32() as f64;
+            self.chiff = if ctl.player { 1.0 } else { 0.0 };
+            self.speak = if ctl.player { 1.0 } else { 0.0 };
+            self.speak_hold = (SPEAK_HOLD * 2.0 * self.sr) as u32;
+            self.lip_comp = if ctl.player { self.lip_override.unwrap_or_else(|| lip_for(variant, n_note, speak_d(variant, n_note, ctl.dynamic as f64))) } else { 1.0 };
         }
+        self.lip_note = n_note;
         self.base_scale = base;
         self.reed_setup();
         self.released = false;
@@ -690,7 +779,24 @@ impl SaxCore {
         self.t += 1;
         let c = self.ctl;
         // ── breath ──
-        let target = if self.released { 0.0 } else { self.gamma_target };
+        // Player mode, while the note is being started: the breath of the dynamic it speaks at.
+        let mut d_now = c.dynamic as f64;
+        let mut g_target = self.gamma_target;
+        if self.speak > 0.0 {
+            if self.tongue == 0 {
+                if self.speak_hold > 0 {
+                    self.speak_hold -= 1;
+                } else {
+                    self.speak -= self.speak * dt / SPEAK_EASE;
+                    if self.speak < 1e-3 {
+                        self.speak = 0.0;
+                    }
+                }
+            }
+            d_now += (speak_d(c.variant, self.lip_note, d_now) - d_now) * self.speak;
+            g_target = (0.36 + 0.5 * d_now.powf(1.2)) * self.habit.2;
+        }
+        let target = if self.released { 0.0 } else { g_target };
         let k = if self.released { self.rel_k } else { self.gamma_k };
         self.gamma += (target - self.gamma) * k;
         // Slow drift of breath and lip: three random walks (≈0.3, 1.5, 6 Hz).
@@ -718,20 +824,45 @@ impl SaxCore {
         // ── growl: the throat hums into the horn ──
         let kf = (2.0 * std::f64::consts::PI * 70.0 * dt).min(0.5);
         self.flutter += (self.rng.bipolar() as f64 - self.flutter) * kf;
-        let mut pm = self.gamma * (1.0 + drift + FLUTTER * self.flutter);
-        if c.growl > 0.0 {
+        // Player mode: how much air is in the tone right now (see `subtone`), and the growl kept
+        // for the loudest notes (a throat hum on every note reads as rasp, not as a sax).
+        let (air, growl) = if c.player {
+            if self.tongue == 0 && self.chiff > 0.0 {
+                self.chiff -= self.chiff * dt / 0.030;
+                if self.chiff < 1e-3 {
+                    self.chiff = 0.0;
+                }
+            }
+            let g = ((d_now - 0.92) / 0.08).clamp(0.0, 1.0);
+            (subtone(d_now), c.growl as f64 * g * g * (3.0 - 2.0 * g))
+        } else {
+            (0.0, c.growl as f64)
+        };
+        let flutter_k = if c.player {
+            let loud = ((d_now - 0.62) / 0.38).clamp(0.0, 1.0);
+            (0.11 + 0.35 * air * (0.5 + c.breath as f64)) * (1.0 - 0.4 * loud)
+        } else {
+            FLUTTER
+        };
+        let mut pm = self.gamma * (1.0 + drift + flutter_k * self.flutter);
+        if growl > 0.0 {
             self.growl_ph += self.growl_f * (1.0 + 0.03 * self.wander[2]) * dt;
             if self.growl_ph >= 1.0 {
                 self.growl_ph -= 1.0;
             }
             let ph = self.growl_ph;
             let glottal = if ph < 0.6 { (std::f64::consts::PI * ph / 0.6).sin().powi(2) } else { 0.0 };
-            pm *= 1.0 + 0.55 * c.growl as f64 * (glottal - 0.35);
+            pm *= 1.0 + 0.55 * growl * (glottal - 0.35);
         }
         // ── embouchure / pitch: scale the bore's resonances ──
         self.bend += (self.bend_target - self.bend) * (dt / 0.004).min(1.0);
         self.pw = pitch_wander;
-        let scale = self.base_scale * self.ear * self.bend * (1.0 + 0.012 * vib + pitch_wander);
+        if c.player {
+            // the lip follows the breath (a swell would otherwise pull the pitch up with it)
+            let want = self.lip_override.unwrap_or_else(|| lip_for(c.variant, self.lip_note, d_now));
+            self.lip_comp += (want - self.lip_comp) * (dt / 0.03).min(1.0);
+        }
+        let scale = self.base_scale * self.ear * self.lip_comp * self.bend * (1.0 + 0.012 * vib + pitch_wander);
         if self.t % 8 == 0 {
             for b in self.banks.iter_mut() {
                 if b.n > 0 {
@@ -777,7 +908,14 @@ impl SaxCore {
         let n = self.rng.bipolar() as f64;
         self.turb[0] += 0.35 * (n - self.turb[0]);
         self.turb[1] += 0.08 * (self.turb[0] - self.turb[1]);
-        let turb = (self.turb[0] - self.turb[1]) * (0.045 + 0.36 * c.breath as f64);
+        let turb_k = if c.player {
+            let b = c.breath as f64;
+            let loud = ((d_now - 0.62) / 0.38).clamp(0.0, 1.0);
+            (0.045 * (0.6 + 1.2 * b) + air * (0.10 + 0.5 * b)) * (1.0 - 0.4 * loud) + self.chiff * (0.25 + 0.5 * b)
+        } else {
+            0.045 + 0.36 * c.breath as f64
+        };
+        let turb = (self.turb[0] - self.turb[1]) * turb_k;
         let zeta = self.zeta * (1.0 + 0.4 * drift) * (1.0 - 0.25 * c.breath as f64 * (1.0 - c.dynamic as f64));
         let kk = zeta * h * (1.0 + turb) * self.seal;
         let d = pm - v - z * u_r;
@@ -822,7 +960,11 @@ impl SaxCore {
             let expect = 1.0 / (self.target_hz * self.bend * self.dt);
             if (period / expect - 1.0).abs() < 0.25 {
                 self.period_est = if self.period_est == 0.0 { period } else { self.period_est + 0.2 * (period - self.period_est) };
-                if self.t as f64 * self.dt > 0.06 && self.gamma > 0.2 {
+                // Player mode: the lip already sets the note where it belongs (sax_lip.rs), so
+                // the ear leaves the attack alone (it used to chase it, and pulled the start of
+                // low notes up to 50 cents flat) and only trims the held note.
+                let wait = if self.ctl.player { 0.18 } else { 0.06 };
+                if self.t as f64 * self.dt > wait && self.gamma > 0.2 && !self.ear_off {
                     // the player's own wander raises the pitch (shorter period); don't correct it away
                     let err = (self.period_est / expect).ln() - 0.012 * vib + self.pw;
                     // correct ~70 % of the error over ~0.3 s; leave the rest (players do)

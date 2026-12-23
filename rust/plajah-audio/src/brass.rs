@@ -213,11 +213,45 @@ pub struct BrassControls {
     pub scoop: f32,
     /// Rip up into the note through the partials (semitones, 0 = none).
     pub rip: f32,
+    /// A jazz player at the horn (the 8.9 renderer, LY_BREATH_EXPR): a harder tongued kick so the
+    /// note locks quickly, and an ear that trims the held note sooner. Off everywhere else.
+    pub player: bool,
 }
+
+/// Player mode: cents of extra lip tension that put a muted note in its slot.
+fn player_lip_cents(inst: usize, mute: usize, hz: f64) -> f64 {
+    #[cfg(test)]
+    if let Some(c) = LIP_TEST.with(|c| c.get()) {
+        return c;
+    }
+    crate::brass_mute_lip::trim_cents(inst, mute, 69.0 + 12.0 * (hz / 440.0).log2())
+}
+#[cfg(test)]
+thread_local! {
+    /// Test hook (the mute lip learner): force the lip trim, in cents.
+    pub(crate) static LIP_TEST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// Test hook: the ear leaves the note alone.
+    pub(crate) static EAR_OFF_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+fn ear_off_test() -> bool {
+    EAR_OFF_TEST.with(|c| c.get())
+}
+#[cfg(not(test))]
+#[inline]
+fn ear_off_test() -> bool {
+    false
+}
+
+/// Player mode: the attack's extra mouth pressure (× the note's) and how fast it dies away (s).
+const PLAYER_KICK: f64 = 1.96;
+const PLAYER_KICK_S: f64 = 0.0175;
+/// Player mode: how much quicker the ear trims a settled note.
+const PLAYER_EAR: f64 = 3.0;
 
 impl Default for BrassControls {
     fn default() -> Self {
-        BrassControls { inst: 0, mute: 0, dynamic: 0.6, artic: Artic::Normal, tongue: 0.5, attack: 0.15, release: 0.3, lip: 0.5, breath: 0.2, growl: 0.0, flutter: 0.0, vib_depth: 0.25, vib_rate_hz: 5.4, vib_delay_s: 0.4, plunger: 0.0, half_valve: 0.0, gliss: false, accuracy: 0.85, scoop: 0.0, rip: 0.0 }
+        BrassControls { inst: 0, mute: 0, dynamic: 0.6, artic: Artic::Normal, tongue: 0.5, attack: 0.15, release: 0.3, lip: 0.5, breath: 0.2, growl: 0.0, flutter: 0.0, vib_depth: 0.25, vib_rate_hz: 5.4, vib_delay_s: 0.4, plunger: 0.0, half_valve: 0.0, gliss: false, accuracy: 0.85, scoop: 0.0, rip: 0.0, player: false }
     }
 }
 
@@ -364,6 +398,10 @@ pub struct BrassCore {
     stop_tongue: bool,
     tongue: u32,
     overshoot: f64,
+    /// Player mode: extra lip tension for a note under a mute (brass_mute_lip.rs), as a ratio.
+    lip_trim: f64,
+    /// Seconds over which the attack's extra pressure dies away.
+    kick_tc: f64,
     break_t: f64, // legato-tongue break remaining (s)
     wander: [f64; 3],
     wander_t: [f64; 3],
@@ -461,6 +499,8 @@ impl BrassCore {
             stop_tongue: false,
             tongue: 0,
             overshoot: 0.0,
+            lip_trim: 1.0,
+            kick_tc: 0.035,
             break_t: 0.0,
             wander: [0.0; 3],
             wander_t: [0.0; 3],
@@ -754,8 +794,12 @@ impl BrassCore {
                 Artic::Marcato => 0.6,
                 Artic::Sforzando => 0.9,
                 Artic::Ghost | Artic::Legato => 0.0,
+                // A jazz player's "ta": a short, hard kick of air that sets the lips buzzing in
+                // their slot inside 50–100 ms; the plain attack took 150–400 ms to lock.
+                _ if ctl.player => PLAYER_KICK,
                 _ => 0.12 + 0.25 * tg,
             };
+            self.kick_tc = if ctl.player && self.overshoot == PLAYER_KICK { PLAYER_KICK_S } else { 0.035 };
             // Lip tension seeks the slot: it starts off (a sloppy player further), and settles.
             let acc = (ctl.accuracy as f64).clamp(0.0, 1.0);
             let r = self.rng.bipolar() as f64;
@@ -781,7 +825,8 @@ impl BrassCore {
         self.pm_k = 1.0 - (-1.0 / (onset * 2.0 * self.sr)).exp();
         let rel = 0.025 + 0.30 * (ctl.release as f64).powi(2);
         self.rel_k = 1.0 - (-1.0 / (rel * 2.0 * self.sr)).exp();
-        self.lip_setup(self.target_hz * self.habit.1 * 1.0);
+        self.lip_trim = if ctl.player { 2f64.powf(player_lip_cents(inst_i, mute, self.target_hz) / 1200.0) } else { 1.0 };
+        self.lip_setup(self.target_hz * self.habit.1 * self.lip_trim);
     }
 
     /// Blowing pressure for a dynamic: from just over the note's threshold (pp) to several times it (ff).
@@ -961,7 +1006,7 @@ impl BrassCore {
         let mut pm = self.pm * (1.0 + drift + 0.8 * self.flutter) * g_pm * (1.0 + 0.04 * vib);
         if self.tongue == 0 && self.overshoot > 0.0 {
             pm *= 1.0 + self.overshoot;
-            self.overshoot *= 1.0 - dt / 0.035;
+            self.overshoot *= 1.0 - dt / self.kick_tc;
             if self.overshoot < 1e-3 {
                 self.overshoot = 0.0;
             }
@@ -1001,8 +1046,8 @@ impl BrassCore {
         // The ear's correction reaches the embouchure smoothly (≈60 ms), not in per-period steps,
         // which would act as a jittery vibrato and smear the upper harmonics into hiss.
         self.ear_s += (self.ear - self.ear_s) * (dt / 0.06);
-        let scale = self.base_scale * self.ear_s * self.bend * self.slide_glide * g_scale * (1.0 + 0.006 * vib + pitch_wander);
-        let lip_f = self.target_hz * self.habit.1 * self.ear_s * self.bend * self.slide_glide * g_lip * shake_lip * self.lip_glide * (1.0 + self.slot_err) * (1.0 + 0.05 * vib) * (1.0 + 0.3 * pitch_wander);
+        let scale = self.base_scale * self.lip_trim * self.ear_s * self.bend * self.slide_glide * g_scale * (1.0 + 0.006 * vib + pitch_wander);
+        let lip_f = self.target_hz * self.habit.1 * self.lip_trim * self.ear_s * self.bend * self.slide_glide * g_lip * shake_lip * self.lip_glide * (1.0 + self.slot_err) * (1.0 + 0.05 * vib) * (1.0 + 0.3 * pitch_wander);
         if self.t % 32 == 0 {
             for sl in self.banks.iter_mut() {
                 for b in sl.iter_mut() {
@@ -1161,9 +1206,9 @@ impl BrassCore {
                 let steady = self.period_est > 0.0 && (period / self.period_est - 1.0).abs() < 0.008;
                 self.ear_steady = if steady { self.ear_steady + 1 } else { 0 };
                 self.period_est = if self.period_est == 0.0 { period } else { self.period_est + 0.2 * (period - self.period_est) };
-                if !self.ear_off && self.ear_steady >= 8 && self.t as f64 * self.dt > 0.05 && self.pm > 0.5 * self.thr && !self.released {
+                if !self.ear_off && !ear_off_test() && self.ear_steady >= 8 && self.t as f64 * self.dt > 0.05 && self.pm > 0.5 * self.thr && !self.released {
                     let err = (self.period_est / expect).ln() - 0.006 * vib;
-                    let gain = 0.6 * self.period_est * self.dt / 0.25;
+                    let gain = if self.ctl.player { PLAYER_EAR } else { 1.0 } * 0.6 * self.period_est * self.dt / 0.25;
                     self.ear = (self.ear * (gain * err).exp()).clamp(0.96, 1.04);
                 }
             }

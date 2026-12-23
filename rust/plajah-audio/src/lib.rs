@@ -26,6 +26,9 @@ mod fulgur_demos;
 mod sax;
 mod upright;
 mod sax_habits;
+mod sax_lip;
+mod sax_speak;
+mod brass_mute_lip;
 mod sax_tables;
 #[cfg(test)]
 mod sax_design;

@@ -314,7 +314,7 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   },
   jzClarinet: {
     id: 'jzClarinet', name: 'Albert-System Clarinet (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'clarinet',
-    stageX: -0.3, stageDepth: 0.2, floor: 52, ceiling: 91, gain: 0.64, tailSec: 1.4,
+    stageX: -0.3, stageDepth: 0.2, floor: 52, ceiling: 88, gain: 0.64, tailSec: 1.4, // F6 and up come out about 75 cents sharp and thin (measured 12-23); E6 down is within a cent
     buildParams: () => jzHorn('lyra-klezmer-clarinet', { [LY.VIB_DEPTH]: 0.3, [LY.BRIGHTNESS]: 0.62, [LY.LEGATO]: 1 }),
   },
   jzAlto: {

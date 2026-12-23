@@ -1052,3 +1052,200 @@ fn brass_lyra_level_match() {
     }
     eprintln!("BRASS_LEVEL (gain at centre, ln-gain per semitone, centre) = {:?}", gains.iter().map(|g| ((g.0 * 1000.0).round() / 1000.0, (g.1 * 1000.0).round() / 1000.0, g.2)).collect::<Vec<_>>());
 }
+
+// ── The Blue Lantern (8.9) brass chairs, as the jazz renderer plays them ──────────────────────
+// (name, floor, ceiling, LYRA params as offsets from the LYRA base: `npx tsx scripts/opus/dumpJazzParams.ts <rig>`)
+#[cfg(test)]
+pub(crate) const JAZZ_BRASS_CHAIRS: [(&str, f32, f32, &[(u32, f32)]); 6] = [
+    ("jzCornet", 54.0, 84.0, &[(1, 4.0), (2, 4.0), (3, 0.56), (4, 0.5), (5, 0.78), (6, 0.5), (7, 0.4), (8, 0.38), (9, 0.85), (11, 0.5), (12, 0.2), (13, 0.26), (14, 0.0), (20, 0.12), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
+    ("jzTrumpet", 54.0, 86.0, &[(1, 4.0), (2, 0.0), (3, 0.66), (4, 0.5), (5, 0.74), (6, 0.5), (7, 0.4), (8, 0.38), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.08), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
+    ("jzHarmon", 54.0, 84.0, &[(1, 4.0), (2, 2.0), (3, 0.54), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.38), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.36), (14, 0.0), (20, 0.22), (36, 0.72), (37, 0.58), (38, 0.25), (39, 1.0)]),
+    ("jzTrumpets", 56.0, 86.0, &[(1, 4.0), (2, 1.0), (3, 0.6), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.58), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.08), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
+    ("jzTrombone", 40.0, 72.0, &[(1, 9.0), (2, 2.0), (3, 0.6), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.48), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.18), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
+    ("jzTuba", 28.0, 55.0, &[(1, 9.0), (2, 4.0), (3, 0.64), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.7), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.52), (20, 0.1), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
+];
+
+/// One note of a jazz brass chair as the 8.9 renderer plays it (a player at the horn, vibrato
+/// left to the renderer), at engine dynamic `d`. `BRNOPLAYER=1`: as every other host plays it.
+#[cfg(test)]
+pub(crate) fn jazz_brass_note(chair: usize, midi: f32, d: f32, secs: f32, seed: u32) -> Vec<f32> {
+    use crate::lyra::LyraVoice;
+    use crate::osc::Rng;
+    use crate::params::*;
+    let sr = 48000.0f32;
+    let (_, _, _, ps) = JAZZ_BRASS_CHAIRS[chair];
+    let mut p = Params::new();
+    p.set(LYRA_BASE + LY_ENABLE, 1.0);
+    for &(k, v) in ps {
+        p.set(LYRA_BASE + k, v);
+    }
+    p.set(LYRA_BASE + LY_VIB_DEPTH, 0.0);
+    p.set(LYRA_BASE + LY_BREATH_EXPR, if std::env::var("BRNOPLAYER").is_ok() { 0.0 } else { 1.0 });
+    let vs = p.get(LYRA_BASE + LY_VEL_SENS);
+    let vel = (0.7 + (d - 0.7) / vs).clamp(0.0, 1.0);
+    let mut v = LyraVoice::new(sr);
+    let mut rng = Rng(seed);
+    v.trigger(440.0 * 2f32.powf((midi - 69.0) / 12.0), vel, &p, &mut rng);
+    (0..(secs * sr) as usize).map(|_| v.render_sample(1.0, 0.0, &mut rng).0).collect()
+}
+
+/// Probe: pitch, clarity and level through jazz brass notes in 25 ms steps. `BRN="chair,midi,d;…"`.
+#[test]
+#[ignore]
+fn brass_jazz_trace() {
+    let sr = 48000.0f32;
+    let spec = std::env::var("BRN").unwrap_or_else(|_| "0,67,0.62".into());
+    for one in spec.split(';') {
+        let v: Vec<f32> = one.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        let (ch, midi, d) = (v[0] as usize, v[1], v[2]);
+        let f = midi_hz(midi);
+        crate::brass::LIP_TEST.with(|c| c.set(std::env::var("BR_LIPC").ok().and_then(|v| v.parse::<f64>().ok())));
+        let x = jazz_brass_note(ch, midi, d, 0.7, 3);
+        let mut line = format!("{} {midi:.0}@{d:.2}:", JAZZ_BRASS_CHAIRS[ch].0);
+        let w = ((8.0 / f).max(0.03) * sr) as usize;
+        let mut t = 0.0f32;
+        while ((t * sr) as usize) + w < x.len() {
+            let seg = &x[(t * sr) as usize..(t * sr) as usize + w];
+            let pk = seg.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+            let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
+            let c = if pf > 0.0 { 1200.0 * (pf / f).log2() } else { 9999.0 };
+            line.push_str(&format!(" {:.0}:{c:+.0}/{clar:.2}/{:.0}", t * 1000.0, 20.0 * pk.max(1e-6).log10()));
+            t += if t < 0.3 { 0.025 } else { 0.1 };
+        }
+        eprintln!("{line}");
+    }
+}
+
+/// Early (100–220 ms) and late (0.6–1.0 s) pitch of a jazz brass note and the late clarity.
+#[cfg(test)]
+pub(crate) fn jazz_brass_pitch(chair: usize, midi: f32, d: f32, seed: u32) -> (f32, f32, f32) {
+    let sr = 48000.0f32;
+    let f = midi_hz(midi);
+    let x = jazz_brass_note(chair, midi, d, 1.05, seed);
+    let cents = |a: f32, b: f32| -> (f32, f32) {
+        let seg = &x[(a * sr) as usize..(b * sr) as usize];
+        let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
+        (if pf > 0.0 { 1200.0 * (pf / f).log2() } else { 9999.0 }, clar)
+    };
+    let e = cents(0.10, (0.22f32).max(0.10 + 8.0 / f));
+    let l = cents(0.6, 1.0);
+    (e.0, l.0, l.1)
+}
+
+/// The acceptance check for the jazz brass: every note of every chair at piano, mezzo-forte and
+/// forte is in its slot by 100 ms (within 15 cents), settles within 5, and is a clear note.
+/// `cargo test --release brass_jazz_player_check -- --ignored --nocapture` (BRNOPLAYER=1: as it was)
+#[test]
+#[ignore]
+fn brass_jazz_player_check() {
+    let rows = par(JAZZ_BRASS_CHAIRS.len(), |ci| {
+        let (name, lo, hi, _) = JAZZ_BRASS_CHAIRS[ci];
+        let mut line = format!("{name}:");
+        let (mut bad, mut n, mut se, mut sl) = (0, 0, 0.0f32, 0.0f32);
+        let mut m = lo;
+        while m <= hi {
+            for d in [0.36f32, 0.62, 0.87] {
+                let (e, l, clar) = jazz_brass_pitch(ci, m, d, 3);
+                n += 1;
+                if e.abs() > 15.0 || l.abs() > 5.0 || clar < 0.9 {
+                    bad += 1;
+                    line.push_str(&format!(" {m:.0}@{d:.2}:{e:+.0}/{l:+.0}/{clar:.2}"));
+                } else {
+                    se += e.abs();
+                    sl += l.abs();
+                }
+            }
+            m += 1.0;
+        }
+        (line, bad, n, se, sl)
+    });
+    let (mut bad, mut n, mut se, mut sl) = (0, 0, 0.0f32, 0.0f32);
+    for r in rows {
+        eprintln!("{}", r.0);
+        bad += r.1;
+        n += r.2;
+        se += r.3;
+        sl += r.4;
+    }
+    eprintln!("{bad} of {n} off (early/late/clarity); the rest: mean |early| {:.1} c, mean |late| {:.1} c", se / (n - bad).max(1) as f32, sl / (n - bad).max(1) as f32);
+}
+
+/// Learns `brass_mute_lip.rs`: for the Harmon and cup trumpet chairs, the bore-and-lip trim that
+/// puts each note in its slot (ear off, mezzo-forte), then reports it at piano and forte.
+/// `cargo test --release brass_learn_player_mute -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn brass_learn_player_mute() {
+    use std::fmt::Write as _;
+    let sr = 48000.0f32;
+    // (chair, table name)
+    let jobs: [(usize, &str); 2] = [(2, "HARMON"), (3, "CUP")];
+    let tables = par(jobs.len(), move |j| {
+        let (ch, _) = jobs[j];
+        let (_, lo, hi, _) = JAZZ_BRASS_CHAIRS[ch];
+        crate::brass::EAR_OFF_TEST.with(|c| c.set(true));
+        let heard = |midi: f32, d: f32, trim: f64| -> Option<f32> {
+            crate::brass::LIP_TEST.with(|c| c.set(Some(trim)));
+            let f = midi_hz(midi);
+            let x = jazz_brass_note(ch, midi, d, 0.62, 3);
+            let seg = &x[(0.30 * sr) as usize..(0.60 * sr) as usize];
+            let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
+            if pf <= 0.0 || clar < 0.93 {
+                return None;
+            }
+            Some(1200.0 * (pf / f).log2())
+        };
+        let mut row = [0.0f32; 37];
+        let mut log = String::new();
+        for i in 0..37 {
+            let midi = crate::brass_mute_lip::LO + i as f32;
+            if midi < lo || midi > hi {
+                continue;
+            }
+            // from the plain fingering, then from either side if it will not settle there
+            let mut best: Option<(f32, f64)> = None;
+            'starts: for start in [0.0f64, 150.0, -150.0, 300.0, -300.0] {
+                let mut c = start;
+                for _ in 0..6 {
+                    match heard(midi, 0.62, c) {
+                        Some(e) => {
+                            if best.map_or(true, |b| e.abs() < b.0.abs()) {
+                                best = Some((e, c));
+                            }
+                            if e.abs() < 2.0 {
+                                break 'starts;
+                            }
+                            c = (c - e as f64).clamp(-450.0, 450.0);
+                        }
+                        None => break,
+                    }
+                }
+                if best.map_or(false, |b| b.0.abs() < 6.0) {
+                    break;
+                }
+            }
+            let (e, c) = best.unwrap_or((999.0, 0.0));
+            let c = if e.abs() < 12.0 { c } else { 0.0 };
+            row[i] = c as f32;
+            let p = heard(midi, 0.36, c).unwrap_or(999.0);
+            let ff = heard(midi, 0.87, c).unwrap_or(999.0);
+            writeln!(log, "{} {midi:.0}: trim {c:+.0} c -> mf {e:+.0}, p {p:+.0}, f {ff:+.0}", JAZZ_BRASS_CHAIRS[ch].0).unwrap();
+        }
+        crate::brass::LIP_TEST.with(|c| c.set(None));
+        crate::brass::EAR_OFF_TEST.with(|c| c.set(false));
+        (row, log)
+    });
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/brass_mute_lip.rs");
+    let old = std::fs::read_to_string(&path).unwrap();
+    let mut out = String::from(&old[..old.find("static HARMON").unwrap()]);
+    for (j, (row, log)) in tables.iter().enumerate() {
+        eprint!("{log}");
+        write!(out, "static {}: [f32; 37] = [", jobs[j].1).unwrap();
+        for v in row {
+            write!(out, "{v:.1}, ").unwrap();
+        }
+        writeln!(out, "];").unwrap();
+    }
+    out.push_str(&old[old.find("\n/// Trim in cents").unwrap()..]);
+    std::fs::write(path, out).unwrap();
+}

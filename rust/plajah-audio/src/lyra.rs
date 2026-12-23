@@ -1491,6 +1491,15 @@ impl LyraVoice {
         }
     }
 
+    /// Test hook (the sax lip learner): freeze the ear and force the lip correction.
+    #[cfg(test)]
+    pub(crate) fn sax_lip_test(&mut self, lip: Option<f64>, ear_off: bool) {
+        if let Some(s) = self.sax.as_mut() {
+            s.lip_override = lip;
+            s.ear_off = ear_off;
+        }
+    }
+
     /// LYRA's knobs as the sax player's controls.
     fn sax_controls(&self, p: &Params) -> crate::sax::SaxControls {
         crate::sax::SaxControls {
@@ -1507,6 +1516,8 @@ impl LyraVoice {
             vib_depth: p01(p, LY_VIB_DEPTH),
             vib_rate_hz: lerp(3.0, 8.0, p01(p, LY_VIB_RATE)),
             vib_delay_s: p01(p, LY_VIB_DELAY),
+            // the 8.9 renderer's horns (it drives each note's breath): see `SaxControls::player`
+            player: p01(p, LY_BREATH_EXPR) > 0.5,
         }
     }
 
@@ -1524,6 +1535,7 @@ impl LyraVoice {
             vib_depth: p01(p, LY_VIB_DEPTH),
             vib_rate_hz: lerp(3.0, 8.0, p01(p, LY_VIB_RATE)),
             vib_delay_s: p01(p, LY_VIB_DELAY),
+            player: p01(p, LY_BREATH_EXPR) > 0.5,
             ..Default::default()
         }
     }
