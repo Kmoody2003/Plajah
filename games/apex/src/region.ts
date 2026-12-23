@@ -10363,7 +10363,7 @@ function buildMusicVenues(): void {
     musicVenues.build();
     buildCollision();
     scheduleCullerReindex();
-    if (import.meta.env.DEV) Object.assign(window, { __venues: musicVenues, __club: { enter: () => enterClub(), leave: () => leaveClub(), rooms: () => clubIn } });
+    if (import.meta.env.DEV) Object.assign(window, { __venues: musicVenues, __club: { enter: () => enterClub(), leave: () => leaveClub(), rooms: () => clubIn, walker: () => walker, go: (id: string) => { const p = musicVenues?.placed.find((q) => q.v.id === id); if (!p || !walker.active) return false; walker.pos.set(p.door[0], groundH(p.door[0], p.door[1]), p.door[1]); walker.vy = 0; return true; } } });
   } catch (e) { console.error('music venues failed', e); }
 }
 // ---------- inside the Blue Lantern rooms (src/musicVenues/clubInterior.ts): the room the channel plays from, walked into through its street doors ----------
@@ -10537,7 +10537,7 @@ function stepWalker(dt: number): void {
       run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: false,
     }, { ground: clubIn.ground, water: () => null, wall: clubIn.wall });
     const cv = clubVenue(), st = cv?.status;
-    clubIn.setLive(!!st?.live);
+    clubIn.setLive(!!st?.live); clubIn.update(dt);
     msg.textContent = clubIn.line(walker.pos, !!st?.live, st?.what ?? '', st?.nextMs ? new Date(st.nextMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'not tonight');
     walkerJumpHeld = jump;
     return;

@@ -9,7 +9,7 @@ export const CLUB_ASSETS = '/venues/blue-lantern';
 
 /** How far up each room's house lights are. The bake is of the fixtures at one setting; light adds up in proportion, so turning them up is a multiplication
  *  (of the light map and of the reflections alike). The tall rooms need more of it to read on a screen. */
-export const CLUB_HOUSE_GAIN: Record<string, number> = { 'blue-cellar': 1, 'crescent-dance-hall': 1.6, 'starlight-ballroom': 2.4, 'marquee-theatre': 2.4 };
+export const CLUB_HOUSE_GAIN: Record<string, number> = { 'blue-cellar': 1.5, 'crescent-dance-hall': 1.6, 'starlight-ballroom': 2.4, 'marquee-theatre': 2.4 };
 
 export interface ClubBaked {
   /** rows of the light map the pictures hold (the model's light-map v is scaled to it) */

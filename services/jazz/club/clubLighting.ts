@@ -131,10 +131,10 @@ export class ClubLights {
     const dw = this.wash[1].position.distanceTo(this.wash[1].target.position);
     const df = this.follow.position.distanceTo(new THREE.Vector3(0, spec.deckH + 1.4, -1.2));
     const dr = this.rim.position.distanceTo(this.rim.target.position);
-    this.calib = { wash: 7 * dw * dw, follow: 15 * df * df, rim: 6 * dr * dr, key: 0.5 };
+    this.calib = { wash: 11 * dw * dw, follow: 15 * df * df, rim: 6 * dr * dr, key: 0.5 };
     this.follow.angle = Math.atan(0.85 / df);
     this.rim.color.set(spec.blue);
-    this.key.color.set(spec.blue).lerp(new THREE.Color(0xffffff), 0.15);
+    this.key.color.set(spec.blue).lerp(new THREE.Color(0xfff2e0), 0.4);   // enough white in the key that faces and brass keep their own colour
     this.hemi.color.set(spec.blue).multiplyScalar(0.55);
   }
 

@@ -10,6 +10,7 @@ import * as GPU from 'three/webgpu';
 import { Fn, attribute, cameraPosition, cameraWorldMatrix, clamp, dot, equirectUV, exp2, float, max, min, mix, normalMap, normalWorldGeometry, normalize, positionWorld, reflect, sqrt, texture as tex, uniform, uv, vec3, vec4 } from 'three/tsl';
 import { CLUB_VENUES, type ClubVenueId, type ClubVenueSpec } from '../../../../services/jazz/club/clubVenues';
 import { CLUB_EMITTERS, buildClubKit, clubTints, type ClubKit, type ClubMat, type V3 } from '../../../../services/jazz/club/clubKit';
+import type { ClubBand } from './clubBand';
 import { clubChairGeometry, clubGeometries, clubPatronGeometry, loadClubBaked, loadClubSurface, type ClubBaked } from '../../../../services/jazz/club/clubKitMesh';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -87,6 +88,8 @@ export class ClubInteriors {
   private theta = 0;
   private fill: THREE.HemisphereLight | null = null;
   private entering = false;
+  private band: ClubBand | null = null;
+  private isLive = false;
 
   constructor(private readonly scene: THREE.Object3D, private readonly warm?: (o: THREE.Object3D) => void) {}
 
@@ -109,6 +112,8 @@ export class ClubInteriors {
       this.setLive(live);
       this.scene.add(r.group); this.warm?.(r.group);
       this.fill = new THREE.HemisphereLight(0xffe2c0, 0x2a2430, 1.5); this.scene.add(this.fill);          // the walker and the house have no baked light of their own
+      // the band: the channel's own players, on the channel's clock (a chunk of its own: the composer comes with it)
+      void import('./clubBand').then(({ ClubBand }) => { this.band ??= new ClubBand(); if (this.room === r) { this.band.setRoom(r.spec); r.group.add(this.band.group); } }).catch((e) => console.warn('[apex] club band failed', e));
       const e = r.kit.layout.entrance, p = this.toWorld(e.x, e.z - 1.2);
       return { x: p.x, y: POCKET_Y, z: p.z, yaw: d.yaw + Math.PI };
     } catch { return null; } finally { this.entering = false; }
@@ -117,14 +122,17 @@ export class ClubInteriors {
   /** back out of the doors: where to put the walker */
   exit(): { x: number; z: number; yaw: number } | null {
     const d = this.active, r = this.room; if (!d || !r) return null;
-    this.scene.remove(r.group); if (this.fill) this.scene.remove(this.fill);
+    this.scene.remove(r.group); if (this.fill) this.scene.remove(this.fill); if (this.band) r.group.remove(this.band.group);
     this.active = null; this.room = null; this.fill = null;
     const dx = d.door[0] - d.x, dz = d.door[1] - d.z, L = Math.hypot(dx, dz) || 1;
     return { x: d.door[0] + dx / L * 1.2, z: d.door[1] + dz / L * 1.2, yaw: Math.atan2(dx, dz) };
   }
 
   /** the stage lights and the house: up while the channel is airing from this room */
-  setLive(on: boolean): void { if (this.room) { this.room.live.value = on ? 1 : 0; this.room.house.visible = on; } }
+  setLive(on: boolean): void { this.isLive = on; if (this.room) { this.room.live.value = on ? 1 : 0; this.room.house.visible = on; } }
+
+  /** each frame inside: the band plays what the channel is airing */
+  update(dt: number, anyRoom = false): void { if (this.room) this.band?.update(dt, Date.now(), this.isLive, anyRoom); }   // anyRoom: the lab seats the band wherever it is
 
   toWorld(x: number, z: number): THREE.Vector3 {
     const c = Math.cos(this.theta), s = Math.sin(this.theta);

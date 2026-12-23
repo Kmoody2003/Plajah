@@ -111,8 +111,9 @@ export class MusicVenues {
       if (rd < R * 0.5 + 4 || rd > R + 70) return null;                          // by a road, not on it
       return hi;
     };
-    for (let r = 0; r <= 1600; r += 24) {
-      const n = Math.max(1, Math.round(r / 14));
+    // a coarse sweep first (where most venues land); a dense district with few free lots gets a second, finer one
+    for (const [dr, da] of [[24, 14], [8, 4]]) for (let r = 0; r <= 1600; r += dr) {
+      const n = Math.max(1, Math.round(r / da));
       for (let k = 0; k < n; k++) {
         const a = (k / n) * Math.PI * 2 + r * 0.013, x = v.at[0] + Math.cos(a) * r, z = v.at[1] + Math.sin(a) * r;
         const top = fits(x, z);

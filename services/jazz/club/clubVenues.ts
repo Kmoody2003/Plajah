@@ -82,7 +82,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
   },
   // Broadway: the show band on the stage of a theatre, proscenium and curtain behind them.
   'marquee-theatre': {
-    id: 'marquee-theatre', name: 'The Marquee Theatre', district: 'Downtown Ironport', site: { at: [6900, 2700], w: 32, d: 40 },
+    id: 'marquee-theatre', name: 'The Marquee Theatre', district: 'Downtown Ironport', site: { at: [5504, 2805], w: 32, d: 40 },
     width: 26.0, length: 30.0, height: 14.0,
     bandW: 13.0, bandD: 6.4, deckH: 1.0, riserH: 0.26,
     seating: 'rows', tables: 0, shell: 'proscenium', bar: false,

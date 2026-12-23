@@ -23,6 +23,7 @@ void (async () => {
   let t0 = performance.now(), frames = 0, fps = 0, tf = t0;
   renderer.setAnimationLoop(() => {
     const t = performance.now(), dt = Math.min(0.05, (t - t0) / 1000); t0 = t;
+    rooms.update(dt, true);
     look += ((keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) - (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)) * dt * 1.8;
     const f = ((keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0) - (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0)) * dt * 3;
     pos.x += Math.sin(look) * f; pos.z += Math.cos(look) * f;
