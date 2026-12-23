@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import { initKTX2 } from './core/ktx2';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadJack, restPose, type Character } from './core/character';
+import { seeRigShadows } from './core/mergeRig';
 import { cutMove, HARU_MOVES } from './moves';
 
 const params = new URLSearchParams(location.search);
@@ -25,7 +26,7 @@ scene.add(new THREE.HemisphereLight(0xd8c8e8, 0x5a4030, 1.6));
 // polished steel shows the room it reflects (the game lights it from its HDRI sky); ?env=0 for lights only
 if (new URLSearchParams(location.search).get('env') !== '0') { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.45; }
 const sun = new THREE.DirectionalLight(0xffd0a0, 3.2);
-sun.position.set(-3, 5, 6); sun.castShadow = true; sun.shadow.mapSize.setScalar(2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+sun.position.set(-3, 5, 6); seeRigShadows(sun); sun.castShadow = true; sun.shadow.mapSize.setScalar(2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -2, far: 30 });
 scene.add(sun, sun.target);
 const rim = new THREE.DirectionalLight(0x9ab8ff, 1.4); rim.position.set(4, 3, -5); scene.add(rim);

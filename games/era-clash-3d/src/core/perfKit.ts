@@ -121,7 +121,7 @@ export class CharacterLod {
       this.bounds.center.set(e[12], e[13] + 1, e[14]);
       const outside = d > shadow + 5 && !this.frustum.intersectsSphere(this.bounds);
       const want: Lvl = outside || d > pad(hide, 2) ? 3 : d > pad(far, 1) ? 2 : d > pad(mid, 0) ? 1 : 0;
-      if (ud.charLodShadow === undefined) ud.charLodShadow = m.castShadow;
+      if (ud.charLodShadow === undefined) ud.charLodShadow = m.castShadow && !m.userData.rigNoShadow;
       const sh = ud.charLodShadow && d < shadow;
       if (m.castShadow !== sh) m.castShadow = sh;
       if (want === cur) continue;

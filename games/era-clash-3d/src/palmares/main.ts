@@ -7,6 +7,7 @@ import { setReflectEnabled, setSurfaceDetail, setTextureTier } from '../core/mat
 import { CollisionWorld } from '../core/collision';
 import { PlayerController } from '../core/player';
 import { loadJack, type Character } from '../core/character';
+import { seeRigShadows } from '../core/mergeRig';
 import { buildPost } from '../core/post';
 import { setCoverage } from '../core/lodFade';
 import { GpuDynamicResolution } from '../core/perfKit';
@@ -31,7 +32,7 @@ progress(0.05, 'Finding the morning');
 const [hdr, hero] = [await new HDRLoader().loadAsync('/games/era-clash/3d/assets/hdri/spruit_sunrise-2k.hdr'), loadJack('haru', q.has('haru') ? {} : { url: `/games/era-clash/3d/assets/characters/${q.get('walker') ?? 'tf-labourer-rig'}.glb` })]; void hero.catch(() => {});
 const light = buildLight(scene, renderer, hdr);
 let csm: CSMShadowNode | null = null;
-if (quality !== 'low') { const s = light.sun; s.castShadow = true; s.shadow.mapSize.setScalar(quality === 'high' ? 2048 : 1536); s.shadow.bias = -0.0006; s.shadow.normalBias = 0.05; const r = 42; Object.assign(s.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 420 }); if (quality === 'high') { const c = new CSMShadowNode(s, { cascades: 3, maxFar: 170, mode: 'practical', lightMargin: 120 }); c.fade = true;
+if (quality !== 'low') { const s = light.sun; seeRigShadows(s); s.castShadow = true; s.shadow.mapSize.setScalar(quality === 'high' ? 2048 : 1536); s.shadow.bias = -0.0006; s.shadow.normalBias = 0.05; const r = 42; Object.assign(s.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 420 }); if (quality === 'high') { const c = new CSMShadowNode(s, { cascades: 3, maxFar: 170, mode: 'practical', lightMargin: 120 }); c.fade = true;
   // three's cascades read near and far off the projection matrix and don't know reversed depth: they would size every layer
   // to the far plane (kilometres, so no usable shadow map). Give them an ordinary projection while they measure.
   const inner = c as unknown as { camera: THREE.PerspectiveCamera; breaks: number[]; frustums: unknown[]; mainFrustum: { setFromProjectionMatrix(m: THREE.Matrix4, far: number): void; split(b: number[], f: unknown[]): void }; _initCascades(): void };

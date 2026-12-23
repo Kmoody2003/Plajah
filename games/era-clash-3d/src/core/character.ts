@@ -2,6 +2,7 @@
 // auto-rigged (24-joint humanoid), with locomotion retargeted from Mixamo-skeleton clips
 // and the bushido combat set retargeted from the grindhouse survivor rig.
 import * as THREE from 'three/webgpu';
+import { mergeRig } from './mergeRig';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { ktx2Ready } from './ktx2';
@@ -359,6 +360,8 @@ export function loadGLB(url: string) {
         } else if (textureTier() === '1k' && !HERO_URLS.has(url)) {
           await shrinkMaps(g.scene);
         }
+        // the rig cast: 18-40 skinned pieces a figure become a handful (mergeRig.ts); the hero keeps his muscle shapes
+        try { const r = mergeRig(g.scene, HERO_URLS.has(url)); if (r) console.info(`[eraclash3d] ${url.slice(url.lastIndexOf('/') + 1)}: ${r.before} pieces → ${r.after}`); } catch (e) { console.warn('[eraclash3d] merge', url, e); }
         snapshotRest(g.scene); return g;
       }));
   }

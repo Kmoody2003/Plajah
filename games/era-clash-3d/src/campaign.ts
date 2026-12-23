@@ -6,7 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bx, gateLeaf, type Surf } from './sengokuKit';
 import * as THREE from 'three/webgpu';
 import { buildPost, fightLook } from './core/post';
-import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { installSpeed, installStillMatrices, still, shadowStride, StridedCSM } from './core/speed';
+import { seeRigShadows } from './core/mergeRig';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { texture, equirectUV, positionWorldDirection, mix, smoothstep, vec3 } from 'three/tsl';
 import { initKTX2 } from './core/ktx2';
@@ -174,6 +175,7 @@ console.info(`[eraclash3d] GPU ${adapterInfo?.vendor ?? '?'} ${adapterInfo?.arch
 const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
 setLoad(14, 'Waking the graphics card');
 await renderer.init();
+installSpeed(renderer); installStillMatrices();
 if (!params.has('syncpipes')) installAsyncPipelines(renderer);
 if (params.has('shaderlog')) installShaderMissLog(renderer);   // dev: shaders built in live frames (stalls)
 setLoad(20, 'Preparing textures');
@@ -232,12 +234,13 @@ const sunDir = new THREE.Vector3(-120, 60, 260).normalize();
 const sun = new THREE.DirectionalLight(0xffb088, 3.2);
 sun.position.set(-120, 60, 260);
 if (Q.shadow && !params.has('noshadow')) { sun.castShadow = true; sun.shadow.mapSize.setScalar(Q.shadow); const r = Q.shadow > 2048 ? 40 : 26; Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, far: 600 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04; }
+seeRigShadows(sun);
 scene.add(sun, sun.target);
 // Cascaded shadows on High/Ultra: browser high uses 2 tighter cascades (165 m, 1536²) to lock 60 FPS
 // without shared-VRAM spikes; native-pc / ultra keeps 3 cascades (240 m). ?nocsm keeps the single map.
 const useCSM = sun.castShadow && !isMobileWeb && (quality === 'high' || quality === 'ultra') && !params.has('nocsm');
 if (useCSM) {
-  const csm = new CSMShadowNode(sun, isBrowserWeb && quality === 'high'
+  const csm = new StridedCSM(sun, isBrowserWeb && quality === 'high'
     ? { cascades: 2, maxFar: 165, mode: 'practical', lightMargin: 90 }
     : { cascades: 3, maxFar: 240, mode: 'practical', lightMargin: 120 });
   csm.fade = true;
@@ -808,7 +811,7 @@ const stage1GpuReady = (async () => {
     // Stage 3: town crowd and villagers (skip crowd dressing on <= 4 GB mobile web to avoid tab OOM), dressed BEFORE the
     // warm-up so it builds their shaders too: dressed after it, the first sight of them froze play ~8 s
     const crowd = isLowMemMobile ? Promise.resolve() : Promise.all([villagers.dress(), townsfolk.dress()]).catch((e) => console.warn('[eraclash3d] crowd dress', e));
-    await warmFoes(crowd);
+    if (!params.has('nofoewarm')) await warmFoes(crowd);   // ?nofoewarm: short test runs that spawn nobody
     await prerenderFirstView();
     foesWarmDone();
   });
@@ -1865,7 +1868,7 @@ function applyRes() {
   // The post pass cannot supersample. Keep its controller in actual buffer
   // pixels so it responds immediately after a resize or pixel ratio change.
   if (adaptive) {
-    resMax = Math.max(1, buf.y);
+    resMax = Math.max(1, isBrowserWeb && quality !== 'ultra' ? Math.min(buf.y, 1440) : buf.y);   // a 4K window: the upscaler does the last step
     resMin = Math.min(Q.resMin, resMax);
     internalH = THREE.MathUtils.clamp(internalH, resMin, resMax);
     dynres?.setBounds(resMin, resMax, internalH);
@@ -2214,7 +2217,7 @@ renderer.setAnimationLoop(() => {
   emptySkip.tick(raw);
   charLod?.tick(raw);
   // rig cast: faces, soft tissue, muscles and cloth wind from the designer rig (core/castRig.ts → playkit/avatar/rigRuntime.ts)
-  if (!paused) tickCastRigs(scene, Math.min(raw, 0.05));
+  if (!paused) tickCastRigs(scene, Math.min(raw, 0.05), undefined, camera.position);
   heroKeyFrame();
   post.pipeline.render();
   desktopUltraSync?.pushFrame(raw);
@@ -2499,7 +2502,7 @@ let camHold: (() => void) | null = null;
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
   opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
-  useCapture, mocapMoves, collision,
+  useCapture, mocapMoves, collision, speed: { still, shadowStride },
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
   warp(z: number) { const x = roadX(z); player.teleport(new THREE.Vector3(x, world.heightAt(x, z), z), 0); allies.forEach((a, i) => a.object.position.set(x + (i ? 2 : -2), world.heightAt(x, z), z - 2)); },
   worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, callGuide,

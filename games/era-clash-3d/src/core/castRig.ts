@@ -83,6 +83,7 @@ import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
 import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/character/forgeRig';
 import { attribute, uniform, positionLocal, normalLocal, sin, dot, clamp, max, float, time } from 'three/tsl';
 import { wind as worldWind } from './wind';
+import { settleRigShadows } from './mergeRig';
 
 const windDir = uniform(new THREE.Vector3(1, 0.06, 0.3).normalize()), windSpeed = uniform(0), windGust = uniform(0);
 /** the world's wind on the rig cast's cloth (m/s, 0…1 gusts) */
@@ -118,8 +119,9 @@ const tslWind: RigWindInstaller = (mesh) => {
 const live = new Map<THREE.Object3D, RigRuntime>();
 const armour = new Map<THREE.Object3D, ForgeRig>();
 let scanAt = 0;
+const RIG_LIFE = 30;
 /** once a frame, after the mixers: new rig figures get their runtime (a scan a second), gone ones are dropped */
-export function tickCastRigs(scene: THREE.Object3D, dt: number, now = performance.now()) {
+export function tickCastRigs(scene: THREE.Object3D, dt: number, now = performance.now(), eye?: THREE.Vector3) {
   // the cloth moves in the world's own wind (core/wind.ts: the gusts the grass and trees sway in); 0.55 ≈ a sea breeze
   const wd = worldWind.dir.value as THREE.Vector2;
   setCastWind(new THREE.Vector3(wd.x, 0.06, wd.y), (worldWind.strength.value as number) * 14, worldWind.gust.value as number);
@@ -127,14 +129,21 @@ export function tickCastRigs(scene: THREE.Object3D, dt: number, now = performanc
     scanAt = now + 1000;
     scanCastRigs(scene);
   }
-  for (const fr of armour.values()) fr.update(dt);
-  for (const rt of live.values()) rt.update(dt);
+  // springs, muscles and blinks are centimetres at most: past RIG_LIFE metres from the eye (and on a hidden figure) they rest
+  const near = (o: THREE.Object3D) => {
+    if (!eye) return true;
+    for (let a: THREE.Object3D | null = o; a; a = a.parent) if (!a.visible) return false;
+    const e = o.matrixWorld.elements; return (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2 < RIG_LIFE * RIG_LIFE;
+  };
+  for (const [o, fr] of armour) if (near(o)) fr.update(dt);
+  for (const [o, rt] of live) if (near(o)) rt.update(dt);
 }
 /** Give every rig figure under `root` its runtime now (and its wind material), e.g. before a shader warm-up. */
 export function scanCastRigs(root: THREE.Object3D) {
   {
     root.traverse((o) => {
       if (!o.userData?.plajahRig || live.has(o)) return;
+      settleRigShadows(o);
       const rt = attachRigRuntime(o, { wind: tslWind }); if (rt) live.set(o, rt);
       // the armour's sode and kusazuri on spring chains (extras.forge), unless a loader already runs this figure's Forge rig
       if (findForgeExtras(o) && !o.userData.forgeRigOwned) { const fr = forgeRig(o, { dqs: false }); if (fr) { armour.set(o, fr); o.userData.forgeRigOwned = true; Object.defineProperty(o.userData, 'forgeRig', { value: fr, enumerable: false, configurable: true }); } }
