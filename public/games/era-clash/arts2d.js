@@ -52,7 +52,21 @@
     if (sp.knockdown) KNOCKDOWN[sp.id] = 1;
     if (sp.isKick) KICK_MOVES[sp.id] = 1;
   });
-  ["throw", "special"].forEach(function(k){ if (ATTACK_KEYS.indexOf(k) < 0) ATTACK_KEYS.push(k); });
+  /* Heavy blows, one button each on the pad's Fighter layout. They are plain strikes every warrior shares, so they sit beside the
+     signature arts and never stand in for one. */
+  function heavy(id, from, o, tables){ MOVES[id] = Object.assign({}, MOVES[from], { pose: from }, o); if (REACT[from]) REACT[id] = REACT[from]; if (KICK_MOVES[from]) KICK_MOVES[id] = 1; if (HIGH_MOVES[from]) HIGH_MOVES[id] = 1; if (tables.down) KNOCKDOWN[id] = 1; if (tables.step) STEP_IN[id] = tables.step; }
+  heavy("heavyPunch", "spPunch2", { name: "Heavy Punch", dmg: 11 }, { step: 230 });
+  heavy("heavyKick", "spKick2", { name: "Heavy Kick", dmg: 11 }, { step: 170 });
+  heavy("heavyRound", "spKick1", { name: "Roundhouse", dmg: 12, startup: 0.1, recovery: 0.2 }, { step: 190, down: true });
+  heavy("heavySweep", "sweep", { name: "Sweep" }, { step: 120, down: true });
+  if (STYLES.shaka && STYLES.shaka.guardBreak) STYLES.shaka.guardBreak.heavyPunch = 1;   /* his haymaker crushes guards, whichever button threw it */
+  function local(f){ return !f.ai && (game.mode === "2p" || f === controlledFighter()); }
+  function heavyFor(f, kick){
+    if (!f.onGround) return kick ? "heavyRound" : "heavyPunch";
+    if (f.input.block) return kick ? "heavySweep" : "uppercut";
+    return kick ? (fwd(f) ? "heavyRound" : "heavyKick") : "heavyPunch";
+  }
+  ["throw", "special", "heavyP", "heavyK", "rise", "rush", "spin"].forEach(function(k){ if (ATTACK_KEYS.indexOf(k) < 0) ATTACK_KEYS.push(k); });
 
   /* ---------------------------------------------------------------- starting a move */
   function fwd(f){ return f.facing > 0 ? f.input.right && !f.input.left : f.input.left && !f.input.right; }
@@ -60,6 +74,22 @@
   var _try = tryAttack;
   tryAttack = function(f, key, foe, fromChain){
     if (!f || f.dead) return;
+    if (key === "heavyP" || key === "heavyK") key = heavyFor(f, key === "heavyK");
+    else if (key === "weapon" && duel() && !f.canWeapon){ if (local(f)) toast("Weapons unlock at Level 2. Until then this is a heavy punch"); key = "heavyPunch"; }
+    else if (key === "rise") key = f.onGround ? "risingKick" : "heavyRound";
+    else if (key === "rush" || key === "spin"){
+      /* the mash specials on one press; without the meter for one, a heavy blow comes out instead of nothing */
+      var cost = STYLES[f.char.id] && STYLES[f.char.id].mashCost || 33;
+      if (!f.onGround || f.meter < cost){
+        if (f.onGround && local(f)) toast((key === "rush" ? "Fury Rush" : "Cyclone") + " needs a third of the meter");
+        key = heavyFor(f, key === "spin");
+      } else {
+        _try(f, key === "rush" ? "fury" : "cyclone", foe, true);
+        if (f.state === "attack" && (f.move === "fury" || f.move === "cyclone")){ f.meter -= cost; f.mashT = []; popText(f, MOVES[f.move].name.toUpperCase() + "!", f.char.accent); sfx("special", f.x); camKick(0.06, 0); }
+        return;
+      }
+    }
+    if (key === "super" && duel() && f.meter < 50){ if (local(f)) toast("EX Art needs half a bar: land hits to fill it"); return; }
     if (key === "special"){
       if (duel() && !f.onGround) key = "air";
       else key = f.input.block ? "spKick2" : fwd(f) ? "spKick1" : away(f) ? "spPunch2" : "spPunch1";

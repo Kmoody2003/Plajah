@@ -107,7 +107,7 @@
   };
 
   /* ---------------- inputs ---------------- */
-  var BTN = [["punch", "P"], ["kick", "K"], ["spPunch1", "S1"], ["spPunch2", "S2"], ["spKick1", "S3"], ["spKick2", "S4"], ["uppercut", "UP"], ["sweep", "SW"], ["special", "SP"], ["throw", "TH"], ["weapon", "W"], ["super", "SU"], ["dash", "D"]];
+  var BTN = [["punch", "P"], ["kick", "K"], ["spPunch1", "S1"], ["spPunch2", "S2"], ["spKick1", "S3"], ["spKick2", "S4"], ["uppercut", "UP"], ["sweep", "SW"], ["special", "SP"], ["throw", "TH"], ["weapon", "W"], ["super", "SU"], ["dash", "D"], ["heavyP", "HP"], ["heavyK", "HK"], ["rise", "RK"], ["rush", "FR"], ["spin", "CY"]];
   function inputLabel(inp){
     var f = game.p1 ? game.p1.facing : 1;
     var fwd = f > 0 ? inp.right : inp.left, back = f > 0 ? inp.left : inp.right;
@@ -233,6 +233,9 @@
     ["airPunch", "Punch in the air", "X air"], ["flyKick", "Kick in the air", "A air"],
     ["risingKick", "jump + Kick together", "Y + A"], ["weapon", "Weapon (Level 2; always in Training)", "LB + RB"]
   ];
+  /* the pad column when the Fighter layout is on */
+  var PAD_FIGHTER = { bodyBlow: "\u2193 X", lowKick: "\u2193 A", uppercut: "\u2193 Y", sweep: "\u2193 B", risingKick: "R-stick \u2191", weapon: "R3" };
+  var HEAVIES = [["heavyPunch", "Pad only", "Y"], ["heavyKick", "Pad only", "B"], ["heavyRound", "Pad only", "\u2192 B"]];
   function tags(sp, M, key){
     var t = [];
     if (sp){
@@ -279,13 +282,13 @@
       h += "</table>";
     }
     h += '<div class="fm-sec">METER</div>' + head;
-    if (SG && SG.exId) h += row(MOVES[SG.exId].name, "Punch + Kick at half meter", SG.exId, MOVES[SG.exId]._sig);
-    h += "<tr><td><b>" + esc(F.superName || "Super") + '</b><br><span class="fm-tag">Cinematic</span></td><td>Punch + Kick at full meter (Level 4)</td><td class="n">' + MOVES["super"].dmg + '</td><td class="n">' + fr(MOVES["super"].startup) + " / " + fr(MOVES["super"].active) + " / " + fr(MOVES["super"].recovery) + "</td></tr>";
-    h += row(MOVES.fury.name, "Mash Punch 5\u00d7 (" + (ST.mashCost || 33) + "% meter)", "fury", null);
-    h += row(MOVES.cyclone.name, "Mash Kick 5\u00d7 (" + (ST.mashCost || 33) + "% meter)", "cyclone", null);
+    if (SG && SG.exId) h += row(MOVES[SG.exId].name, "Punch + Kick at half meter \u00b7 RT", SG.exId, MOVES[SG.exId]._sig);
+    h += "<tr><td><b>" + esc(F.superName || "Super") + '</b><br><span class="fm-tag">Cinematic</span></td><td>Punch + Kick at full meter (Level 4) \u00b7 RT</td><td class="n">' + MOVES["super"].dmg + '</td><td class="n">' + fr(MOVES["super"].startup) + " / " + fr(MOVES["super"].active) + " / " + fr(MOVES["super"].recovery) + "</td></tr>";
+    h += row(MOVES.fury.name, "Mash Punch 5\u00d7" + (padFighter() ? " \u00b7 L3" : "") + " (" + (ST.mashCost || 33) + "% meter)", "fury", null);
+    h += row(MOVES.cyclone.name, "Mash Kick 5\u00d7" + (padFighter() ? " \u00b7 R-stick \u2193" : "") + " (" + (ST.mashCost || 33) + "% meter)", "cyclone", null);
     h += "</table>";
     h += '<div class="fm-sec">COMMAND MOVES</div>' + head;
-    COMMANDS.forEach(function(c){ h += row(MOVES[c[0]].name, esc(c[1]) + " \u00b7 " + c[2], c[0], null); });
+    (padFighter() ? COMMANDS.concat(HEAVIES) : COMMANDS).forEach(function(c){ h += row(MOVES[c[0]].name, esc(c[1]) + " \u00b7 " + (padFighter() && PAD_FIGHTER[c[0]] || c[2]), c[0], null); });
     h += "</table>";
     h += '<p class="mp-note">Frames are 60 per second: startup / active / recovery. Your exact advantage on hit and on block shows live in Training.</p>';
     return h;

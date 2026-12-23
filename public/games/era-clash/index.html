@@ -781,9 +781,9 @@
               <tr><td>Signature Kick I</td><td>P1: Num 6 / C</td><td>P2: [ / N</td><td>Agile style kick, pounce, or whirlwind (varies by warrior). Pad: toward + RB</td></tr>
               <tr><td>Signature Kick II</td><td>P1: Num 8 / V</td><td>P2: ] / M</td><td>Crushing overhead drop, stomp, or launcher (varies by warrior). Pad: down + RB</td></tr>
               <tr><td>EX Overdrive (50% Meter)</td><td colspan="2">Punch + Kick together (or Super key) at 50%+ meter</td><td>Instant Level-1+ Signature EX Burst with super-armor &amp; shockwave! At Level 4 &amp; 100% triggers Cinematic Super.</td></tr>
-              <tr><td>Rising Uppercut</td><td>P1: Num 7 / Q</td><td>P2: P</td><td>Leaping anti-air uppercut — launches and floors. Pad: L3</td></tr>
-              <tr><td>Low Sweep / Throw</td><td>P1: Num 9 / X</td><td>P2: O</td><td>Tripping sweep — point-blank it becomes an unblockable throw. Pad: R3</td></tr>
-              <tr><td>Dash / Dash-Attack</td><td>P1: E / Num Enter or double-tap A/D</td><td>P2: double-tap ←/→</td><td>Quick burst of movement; press Attack mid-dash for a rushing strike. Touch: DASH · Pad: LT</td></tr>
+              <tr><td>Rising Uppercut</td><td>P1: Num 7 / Q</td><td>P2: P</td><td>Leaping anti-air uppercut — launches and floors. Pad: down + Y</td></tr>
+              <tr><td>Low Sweep / Throw</td><td>P1: Num 9 / X</td><td>P2: O</td><td>Tripping sweep — point-blank it becomes an unblockable throw. Pad: down + B sweeps, LB throws</td></tr>
+              <tr><td>Dash / Dash-Attack</td><td>P1: E / Num Enter or double-tap A/D</td><td>P2: double-tap ←/→</td><td>Quick burst of movement; press Attack mid-dash for a rushing strike. Touch: DASH · Pad: right stick</td></tr>
             </table>
             <p class="mp-note">Player 1 attacks live on the number pad (Num 1 punch · Num 2 kick · Num 3 weapon · Num 0 super). No number pad? The right half of the keyboard does the same job outside Local Versus — , punch · . kick · / weapon · Right Shift super — and the old F/G/H/J keys still work too. Weapons join at Level 2 and Supers at Level 4 with a full meter. Taps are buffered — press the next move a beat early and it fires the instant you're free.</p>
           </div>
@@ -966,15 +966,15 @@
                 <h4>XBOX CONTROLLER</h4>
                 <table>
                   <tr><td>Stick / D-pad</td><td>Move (up jumps, down blocks)</td></tr>
-                  <tr><td>Y</td><td>Jump</td></tr>
-                  <tr><td>X / A</td><td>Punch / Kick</td></tr>
-                  <tr><td>B</td><td>Block (hold)</td></tr>
-                  <tr><td>LB + RB</td><td>Weapon (Level 2)</td></tr>
-                  <tr><td>LT + RT</td><td>Super (Level 4, full meter)</td></tr>
+                  <tr><td>X / A</td><td>Light Punch / Light Kick</td></tr>
+                  <tr><td>Y / B</td><td>Heavy Punch / Heavy Kick</td></tr>
+                  <tr><td>LT</td><td>Block (hold)</td></tr>
                   <tr><td>RB / LB</td><td>Special (add a direction) / Throw</td></tr>
-                  <tr><td>RB / RT</td><td>Roundhouse / Axe Kick</td></tr>
-                  <tr><td>L3 / R3</td><td>Rising Uppercut / Low Sweep</td></tr>
-                  <tr><td>R-stick flick</td><td>Dash (or double-tap the stick, or View)</td></tr>
+                  <tr><td>RT</td><td>EX Art at half a bar, Super at a full bar (Level 4)</td></tr>
+                  <tr><td>R-stick</td><td>Dash left or right, Rising Kick up, Cyclone down</td></tr>
+                  <tr><td>L3 / R3</td><td>Fury Rush / Weapon (Level 2)</td></tr>
+                  <tr><td>View</td><td>See the controls</td></tr>
+                  <tr><td>Story</td><td>Y jumps, B blocks, LT dashes</td></tr>
                   <tr><td>Menu</td><td>Pause</td></tr>
                   <tr><td>In menus</td><td>Stick / D-pad move · A select · B back · Y random / quick · LB RB switch</td></tr>
                 </table>
@@ -1055,6 +1055,7 @@
             <button class="opt-row" id="optMusic" data-adjust="1"><span>Music</span><b id="optMusicVal">On</b></button>
             <button class="opt-row" id="optSfx" data-adjust="1"><span>Sound Effects</span><b id="optSfxVal">On</b></button>
             <button class="opt-row" id="optRumble" data-adjust="1"><span>Controller Rumble</span><b id="optRumbleVal">On</b></button>
+            <button class="opt-row" id="optPad" data-adjust="1"><span>Controller Layout (Versus)</span><b id="optPadVal">Fighter</b></button>
             <button class="opt-row" id="optControls"><span>Controls &amp; Move List</span><b>›</b></button>
             <button class="opt-row" id="optHelp"><span>How to Play</span><b>›</b></button>
             <button class="opt-row" id="optFull"><span>Full Screen</span><b>›</b></button>
@@ -1086,7 +1087,7 @@
                     <text x="263" y="26">LT</text><text x="397" y="26">RT</text><text x="263" y="45.5">LB</text><text x="397" y="45.5">RB</text>
                   </g>
                   <path d="M246 54 H414 Q446 54 456 84 L486 186 Q496 232 458 234 Q432 236 414 204 L398 178 H262 L246 204 Q228 236 202 234 Q164 232 174 186 L204 84 Q214 54 246 54 Z" fill="#2a1c05" stroke="#c9973f" stroke-width="2"/>
-                  <text x="314" y="73" font-family="Cinzel, serif" font-weight="700" font-size="8.5" fill="#d8c193" text-anchor="middle">VIEW Dash · MENU Pause</text>
+                  <text x="314" y="73" font-family="Cinzel, serif" font-weight="700" font-size="8.5" fill="#d8c193" text-anchor="middle" id="pgView">VIEW Dash · MENU Pause</text>
                   <circle cx="310" cy="90" r="6" fill="#3a2a12" stroke="#d8c193"/><circle cx="350" cy="90" r="6" fill="#3a2a12" stroke="#d8c193"/>
                   <circle cx="262" cy="100" r="19" fill="#1a1104" stroke="#eec26a" stroke-width="1.5"/><circle cx="262" cy="100" r="11" fill="#3a2a12"/>
                   <path d="M290 140 h12 v12 h12 v12 h-12 v12 h-12 v-12 h-12 v-12 h12 Z" transform="translate(0,-12)" fill="#3a2a12" stroke="#eec26a"/>
@@ -1099,21 +1100,21 @@
                   </g>
                   <g font-family="Alegreya, serif" font-size="13" fill="#f0dfb4">
                     <g text-anchor="end">
-                      <text x="196" y="26">Dash</text>
+                      <text x="196" y="26" id="pgLT">Dash</text>
                       <text x="196" y="47">Throw</text>
                       <text x="200" y="97">Move · ↑ Jump · ↓ Block</text>
-                      <text x="200" y="112" font-size="11" fill="#cdb684">flick twice: Dash · click: Uppercut</text>
+                      <text x="200" y="112" font-size="11" fill="#cdb684" id="pgL3">flick twice: Dash · click: Uppercut</text>
                       <text x="200" y="156">D-pad: Move</text>
                     </g>
                     <g text-anchor="start">
                       <text x="464" y="26">Super / EX Art</text>
                       <text x="464" y="47">Special + direction</text>
-                      <text x="456" y="66">Punch</text>
-                      <text x="456" y="84">Jump</text>
-                      <text x="456" y="103">Block (hold)</text>
-                      <text x="456" y="128">Kick</text>
-                      <text x="456" y="172">Flick: Dash</text>
-                      <text x="456" y="187" font-size="11" fill="#cdb684">click: Sweep / Throw</text>
+                      <text x="456" y="66" id="pgX">Punch</text>
+                      <text x="456" y="84" id="pgY">Jump</text>
+                      <text x="456" y="103" id="pgB">Block (hold)</text>
+                      <text x="456" y="128" id="pgA">Kick</text>
+                      <text x="456" y="172" id="pgRS">Flick: Dash</text>
+                      <text x="456" y="187" font-size="11" fill="#cdb684" id="pgR3">click: Sweep / Throw</text>
                     </g>
                   </g>
                 </svg>
@@ -1600,7 +1601,8 @@
     }
 
     /* ============================== INPUT ============================== */
-    function blankInput(){ return { up:false, down:false, jump2:false, block2:false, left:false, right:false, jump:false, block:false, punch:false, kick:false, weapon:false, super:false, spPunch1:false, spPunch2:false, spKick1:false, spKick2:false, dash:false, throw:false, special:false, uppercut:false, sweep:false }; }
+    function blankInput(){ return { up:false, down:false, jump2:false, block2:false, left:false, right:false, jump:false, block:false, punch:false, kick:false, weapon:false, super:false, spPunch1:false, spPunch2:false, spKick1:false, spKick2:false, dash:false, throw:false, special:false, uppercut:false, sweep:false,
+      heavyP:false, heavyK:false, rise:false, rush:false, spin:false }; } /* one-button versions for the pad's Fighter layout (arts2d.js) */
     var kbP1 = blankInput(), kbP2 = blankInput(), touchIn = blankInput();
     /* Player 1 attacks live on the number pad (right hand), left hand on
        A/D/W/S. No number pad? Two fallbacks, both always live: the classic
@@ -1678,6 +1680,30 @@
       if (st.m === "one") return (a ? 1 : 0) | (b ? 2 : 0);
       return 0;
     }
+    /* Two layouts. "Fighter" (Versus, online and Training) gives every button a job of its own; "Classic" keeps jump and
+       block on the face buttons, and is always used in Story, where the stick walks the field's depth. */
+    function padFighter(){ return game.mode !== "campaign" && navOpts.pad !== "classic"; }
+    function pollFighter(st, out, pressed, btn, sy, ax, now){
+      if (pressed(12) || sy < -0.55) out.jump = true;
+      if (pressed(13) || sy > 0.55 || btn(6)) out.block = true;  /* down or LT */
+      if (pressed(2)) out.punch = true;                          /* X, A: light */
+      if (pressed(0)) out.kick = true;
+      if (pressed(3)) out.heavyP = true;                         /* Y, B: heavy */
+      if (pressed(1)) out.heavyK = true;
+      if (btn(4)) out.throw = true;                              /* no shoulder chords, so these answer at once */
+      if (btn(5)) out.special = true;
+      if (btn(7)) out.super = true;
+      if (pressed(10)) out.rush = true;                          /* L3 Fury Rush */
+      if (pressed(11)) out.weapon = true;                        /* R3 */
+      /* right stick: side to side dashes, up a rising kick, down the cyclone; one flick, one move */
+      var rx = ax[2] || 0, ry = ax[3] || 0, m = Math.max(Math.abs(rx), Math.abs(ry));
+      if (m < 0.3) st.rsArmed = true;
+      if (st.rsArmed && m > 0.7){ st.rsArmed = false; st.rsT = now; st.rsWay = Math.abs(rx) >= Math.abs(ry) ? (rx < 0 ? "left" : "right") : (ry < 0 ? "rise" : "spin"); }
+      if (st.rsT && now - st.rsT < 50){
+        if (st.rsWay === "rise" || st.rsWay === "spin") out[st.rsWay] = true;
+        else { out.dash = true; out.left = st.rsWay === "left"; out.right = st.rsWay === "right"; }
+      }
+    }
     function pollPad(pad, out, idx){
       for (var k in out) out[k] = false;
       var st = padSt[idx];
@@ -1694,6 +1720,7 @@
       var sx = ax[0] || 0, sy = ax[1] || 0, DZ = 0.35;
       if (pressed(14) || sx < -DZ) out.left = true;            /* D-pad / stick ◀ */
       if (pressed(15) || sx > DZ) out.right = true;            /* D-pad / stick ▶ */
+      if (padFighter()){ pollFighter(st, out, pressed, btn, sy, ax, now); return; }
       if (pressed(12) || sy < -0.55 || pressed(3)) out.jump = true;  /* ▲, stick up, Y */
       if (pressed(13) || sy > 0.55) out.block = true;          /* ▼, stick down */
       /* campaign: the stick / D-pad walks in depth; Y jumps and B blocks */
@@ -2267,10 +2294,10 @@
       if (PT && f === game.p1 && !f.ai && PT.coach.active && game.phase === "fight"){
         if (inp.left || inp.right) ptEmit("move");
         if (inp.jump && !prev.jump) ptEmit("jump");
-        if (inp.punch && !prev.punch) ptEmit("punch");
-        if (inp.kick && !prev.kick) ptEmit("kick");
+        if ((inp.punch && !prev.punch) || (inp.heavyP && !prev.heavyP)) ptEmit("punch");
+        if ((inp.kick && !prev.kick) || (inp.heavyK && !prev.heavyK)) ptEmit("kick");
         if (inp.dash && !prev.dash) ptEmit("dash");
-        if ((inp.spPunch1 && !prev.spPunch1) || (inp.spPunch2 && !prev.spPunch2) || (inp.spKick1 && !prev.spKick1) || (inp.spKick2 && !prev.spKick2) || (inp.uppercut && !prev.uppercut) || (inp.sweep && !prev.sweep)) ptEmit("special");
+        if ((inp.spPunch1 && !prev.spPunch1) || (inp.spPunch2 && !prev.spPunch2) || (inp.spKick1 && !prev.spKick1) || (inp.spKick2 && !prev.spKick2) || (inp.uppercut && !prev.uppercut) || (inp.sweep && !prev.sweep) || (inp.special && !prev.special)) ptEmit("special");
       }
       /* Wind Step: the whole fighter runs on a faster clock */
       if (f.pw === "haste") dt *= 1.35;
@@ -2359,7 +2386,7 @@
           if (held){ f.running = true; f.runDir = f.dashDir; }
         }
       } else if (!busy){
-        var lowTap = inp.block && f.onGround && (edgeKey === "kick" || edgeKey === "punch" || edgeKey === "special" || edgeKey === "throw" || (f.bufferT > 0 && (f.bufferMove === "kick" || f.bufferMove === "punch" || f.bufferMove === "special" || f.bufferMove === "throw")));
+        var lowTap = inp.block && f.onGround && (edgeKey === "kick" || edgeKey === "punch" || edgeKey === "special" || edgeKey === "throw" || edgeKey === "heavyP" || edgeKey === "heavyK" || (f.bufferT > 0 && (f.bufferMove === "kick" || f.bufferMove === "punch" || f.bufferMove === "special" || f.bufferMove === "throw" || f.bufferMove === "heavyP" || f.bufferMove === "heavyK")));
         var wantBlock = inp.block && f.onGround && !lowTap;
         if (wantBlock){ if (f.state !== "block"){ f.state = "block"; f.guardAt = game.time; } f.vx = 0; }
         else {
@@ -6114,7 +6141,7 @@
        In 2 Players with two pads connected, pad 2 drives its own (blue) cursor on the fighter grid. */
     var NAV_SCREENS = ["menuScreen","selectScreen","onlineScreen","resultScreen","campaignScreen","storyScreen","campEndScreen","optionsScreen"];
     var NAV_MEMO = { optionsScreen: 1, campaignScreen: 1, onlineScreen: 1, helpScreen: 1 };
-    var navOpts = (function(){ try { var o = JSON.parse(localStorage.getItem("eraclash.opts") || "{}") || {}; return { rumble: o.rumble !== false, camera: /^(dynamic|calm|side)$/.test(o.camera) ? o.camera : undefined }; } catch(e){ return { rumble: true }; } })();
+    var navOpts = (function(){ try { var o = JSON.parse(localStorage.getItem("eraclash.opts") || "{}") || {}; return { rumble: o.rumble !== false, pad: o.pad === "classic" ? "classic" : "fighter", camera: /^(dynamic|calm|side)$/.test(o.camera) ? o.camera : undefined }; } catch(e){ return { rumble: true, pad: "fighter" }; } })();
     var navLast = (function(){ try { return JSON.parse(localStorage.getItem("eraclash.last") || "{}") || {}; } catch(e){ return {}; } })();
     function navSaveLast(patch){ for (var k in patch) navLast[k] = patch[k]; try { localStorage.setItem("eraclash.last", JSON.stringify(navLast)); } catch(e){} }
     function navSaveOpts(){ try { localStorage.setItem("eraclash.opts", JSON.stringify(navOpts)); } catch(e){} }
@@ -6348,6 +6375,8 @@
         if (!layer){
           /* in the fight only Menu matters here; the fighter reads the rest */
           if (edge(9) && game.screen === "fight" && game.mode !== "online"){ togglePause(); padHoldAll(); }
+          /* View: the controls for the fight you are in */
+          if (edge(8) && game.screen === "fight" && game.mode !== "online" && padFighter()){ togglePause(); padHoldAll(); openControls("pad"); }
           R.dir = null; continue;
         }
         var target = (slot === 1 && navDualSelect()) ? 1 : 0;
@@ -6467,18 +6496,20 @@
       $("optMusicVal").textContent = musicOn ? "On" : "Off";
       $("optSfxVal").textContent = sfxOn ? "On" : "Off";
       $("optRumbleVal").textContent = navOpts.rumble ? "On" : "Off";
+      $("optPadVal").textContent = navOpts.pad === "classic" ? "Classic" : "Fighter";
     }
     function navAdjust(el, dir){
       if (el.id === "optDiff") cycleDiff(dir);
       else if (el.id === "optMusic") $("btnMusic").click();
       else if (el.id === "optSfx") $("btnSfx").click();
       else if (el.id === "optRumble"){ navOpts.rumble = !navOpts.rumble; navSaveOpts(); if (navOpts.rumble) rumbleSlot(0, 0.5, 0.5, 160); sfx("click"); }
+      else if (el.id === "optPad"){ navOpts.pad = navOpts.pad === "classic" ? "fighter" : "classic"; navSaveOpts(); padGuide(); sfx("click"); }
       navSyncOpts();
     }
     var CTL_TABS = ["pad", "moves", "keys"];
     function openControls(tab){
       audio(); sfx("click");
-      $("controlsScreen").classList.add("on");
+      padGuide(); $("controlsScreen").classList.add("on");
       ctlShowTab(tab || "pad");
     }
     function closeControls(){ sfx("click"); $("controlsScreen").classList.remove("on"); }
@@ -6496,8 +6527,29 @@
       /* the old move lists live on in the Controls screen */
       $("ctlMovesPane").appendChild($("pauseMoves"));
       $("ctlKeysPane").appendChild($("movesPanel"));
-      var G = function(k){ return '<span class="gl ' + ({ A: "ga", B: "gb", X: "gx", Y: "gy" }[k] || "gs") + '">' + k + '</span>'; };
-      var rows = [
+      padGuide();
+      wireControls();
+    }
+    /* the controller guide shows the layout that the current mode really uses */
+    function padGuide(){
+      var F = padFighter(), G = function(k){ return '<span class="gl ' + ({ A: "ga", B: "gb", X: "gx", Y: "gy" }[k] || "gs") + '">' + k + '</span>'; };
+      var fig = F ? { View: "VIEW Controls · MENU Pause", LT: "Block (hold)", L3: "flick twice: Dash · click: Fury Rush", X: "Light Punch", Y: "Heavy Punch", B: "Heavy Kick", A: "Light Kick", RS: "Flick: Dash · ↑ Rise · ↓ Cyclone", R3: "click: Weapon" }
+        : { View: "VIEW Dash · MENU Pause", LT: "Dash", L3: "flick twice: Dash · click: Uppercut", X: "Punch", Y: "Jump", B: "Block (hold)", A: "Kick", RS: "Flick: Dash", R3: "click: Sweep / Throw" };
+      for (var fk in fig) $("pg" + fk).textContent = fig[fk];
+      /* the move list's pad column */
+      var PAD_COL = { "Low Kick": "↓ + A", "Body Blow": "↓ + X", "Uppercut": "↓ + Y", "Sweep": "↓ + B", "Rising Kick": "R-stick ↑", "Fury Rush / Cyclone": "L3 / R-stick ↓", "Cinematic Super": "RT", "Spinning Backfist": "← + X", "Push Kick": "← + A", "Rising Uppercut": "↓ + Y", "Sweep / Throw": "↓ + B", "Dash": "R-stick ← →" };
+      document.querySelectorAll("#pauseMoves tr").forEach(function(tr){ var c = tr.cells, k = c[0].textContent; if (!PAD_COL[k] || !c[2]) return; if (!c[2]._classic) c[2]._classic = c[2].textContent; c[2].textContent = F ? PAD_COL[k] : c[2]._classic; });
+      var rows = F ? [
+        [G("X") + " " + G("A"), "Light Punch / Light Kick: quick, and they chain"], [G("Y") + " " + G("B"), "Heavy Punch / Heavy Kick: slower, harder; end a chain with one"],
+        ["→ " + G("X") + " " + G("A"), "Hook / High Kick"], ["→ " + G("B"), "Roundhouse: knocks them down"],
+        ["↓ " + G("X") + " " + G("A"), "Body Blow / Low Kick"], ["↓ " + G("Y") + " " + G("B"), "Uppercut (launches) / Sweep"], ["← " + G("X") + " " + G("A"), "Backfist / Push Kick"],
+        [G("LT") + " or ↓", "Block (hold)"], [G("LB"), "Throw: goes through a block (hold away: behind you)"],
+        [G("RB"), "Special: alone, toward, away, down, in the air"], [G("RT"), "EX Art at half a bar · Super at a full bar (Level 4)"],
+        ['<span class="gl gm">R</span> ← →', "Dash · or double-tap the stick"], ['<span class="gl gm">R</span> ↑ / ↓', "Rising Kick / Cyclone (a third of a bar)"],
+        [G("L3"), "Fury Rush (a third of a bar)"], [G("R3"), "Weapon (Level 2)"], ["↑", "Jump · after a launcher: chase them into the air"],
+        ["Hold " + G("X") + " / " + G("A"), "Once a blow lands, the combo flows on by itself"], [G("View") + ' <span class="gl gm">≡</span>', "These controls / Pause"],
+        ["Story", "Uses the Classic layout: Y jumps, B blocks, LT dashes"], ["Options", "Controller Layout switches Versus back to Classic"]
+      ] : [
         [G("X"), "Punch · tap again to chain a combo"], [G("A"), "Kick · tap again to chain a combo"],
         [G("B"), "Block (hold) · B + X body blow · B + A low kick"], [G("Y"), "Jump · Y + X uppercut · Y + A rising kick"],
         ["→ " + G("X") + " " + G("A"), "Hook / High Kick (toward the foe)"], ["← " + G("X") + " " + G("A"), "Backfist / Push Kick (away)"], ["↘ " + G("X") + " " + G("A"), "Uppercut / Sweep"],
@@ -6508,6 +6560,8 @@
         ["Story", "Stick ↑ ↓ walks the field's depth · Y jumps · B blocks"], ["2 Players", "Pad 1 is Player 1, pad 2 is Player 2"]
       ];
       $("padList").innerHTML = rows.map(function(r){ return "<div><span>" + r[0] + "</span><span>" + r[1] + "</span></div>"; }).join("");
+    }
+    function wireControls(){
       document.querySelectorAll("#ctlTabs .ctl-tab").forEach(function(b){ b.addEventListener("click", function(){ sfx("click"); ctlShowTab(b.getAttribute("data-tab")); }); });
       $("btnCloseControls").addEventListener("click", closeControls);
       $("btnPauseControls").addEventListener("click", function(){ openControls("moves"); });
@@ -6530,7 +6584,7 @@
           .observe(row, { subtree: true, attributes: true, attributeFilter: ["class"] });
         show();
       })();
-      ["optDiff", "optMusic", "optSfx", "optRumble"].forEach(function(id){ $(id).addEventListener("click", function(){ navAdjust($(id), 1); }); });
+      ["optDiff", "optMusic", "optSfx", "optRumble", "optPad"].forEach(function(id){ $(id).addEventListener("click", function(){ navAdjust($(id), 1); }); });
       $("optControls").addEventListener("click", function(){ openControls("pad"); });
       $("optHelp").addEventListener("click", function(){ $("btnHelp").click(); });
       $("optFull").addEventListener("click", function(){ $("btnFullscreen").click(); });
