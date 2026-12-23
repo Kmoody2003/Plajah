@@ -28,6 +28,7 @@ mod upright;
 mod sax_habits;
 mod sax_lip;
 mod sax_speak;
+mod sax_lip_early;
 mod brass_mute_lip;
 mod sax_tables;
 #[cfg(test)]

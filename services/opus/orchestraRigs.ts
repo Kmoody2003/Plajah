@@ -310,7 +310,9 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   jzTrumpets: {
     id: 'jzTrumpets', name: 'Trumpet Section, 4 (physical brass, cup)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
     stageX: 0.18, stageDepth: 0.62, floor: 56, ceiling: 86, gain: 0.34, tailSec: 1.8,
-    buildParams: () => jzBrass('lyra-trumpet-cup-section', { [LY.LEGATO]: 0, [LY.BRIGHTNESS]: 0.6 }),
+    // VEL_SENS 0.45: the cup section plays between mezzo-piano and a firm forte. Below that its notes from
+    // E5 to A5 do not speak cleanly, and at full forte Eb5 and C6 leave their slots (measured 12-23).
+    buildParams: () => jzBrass('lyra-trumpet-cup-section', { [LY.LEGATO]: 0, [LY.BRIGHTNESS]: 0.6, [LY.VEL_SENS]: 0.45 }),
   },
   jzClarinet: {
     id: 'jzClarinet', name: 'Albert-System Clarinet (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'clarinet',
@@ -365,7 +367,7 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   jzBanjo: {
     id: 'jzBanjo', name: 'Tenor Banjo (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'banjo', plucked: true,
     stageX: 0.5, stageDepth: 0.56, floor: 48, ceiling: 79, gain: 0.6, tailSec: 1.2,
-    buildParams: () => jzHorn('lyra-banjo-tenor-irish', { [LY.LEGATO]: 0 }),
+    buildParams: () => jzHorn('lyra-banjo-tenor-irish', { [LY.LEGATO]: 0, [LY.DECAY]: 0.7 }),
   },
   jzGuitar: {
     id: 'jzGuitar', name: 'Acoustic Archtop, rhythm (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'guitar', plucked: true,

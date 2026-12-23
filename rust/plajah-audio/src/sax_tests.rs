@@ -573,12 +573,14 @@ fn sax_learn_player_lip() {
                 let mut acc = 0.0f64;
                 let mut cnt = 0.0f64;
                 for &ch in chairs.iter() {
-                    // the note as heard in its first third of a second, two breaths
+                    crate::sax::EARLY_TEST.with(|h| h.set(Some((0.0, 0.0))));
+                    // the settled note, two breaths
                     let heard = |c: f64| -> Option<f32> {
                         let mut sum = 0.0;
                         for seed in [3u32, 11] {
-                            let x = jazz_chair_note(ch, note.midi, d as f32, 0.40, Some(2f64.powf(c / 1200.0)), true, seed);
-                            let seg = &x[(0.10 * sr) as usize..(0.38 * sr) as usize];
+                            let x = jazz_chair_note(ch, note.midi, d as f32, 0.44, Some(2f64.powf(c / 1200.0)), true, seed);
+                            // once the note has settled (its first 200 ms belong to sax_lip_early.rs)
+                            let seg = &x[(0.24 * sr) as usize..(0.42 * sr) as usize];
                             let pk = seg.iter().fold(0.0f32, |a, b| a.max(b.abs()));
                             let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
                             if pk < 0.002 || pf <= 0.0 || clar < 0.7 {
@@ -860,4 +862,145 @@ fn sax_learn_player_speak() {
     out.push_str(&old[old.find("\n/// The starting dynamic").unwrap()..]);
     std::fs::write(path, out).unwrap();
     eprintln!("bad start windows: {before} at one starting breath for all, {after} learned");
+}
+
+/// Learns `sax_lip_early.rs`: where a tongued note sits off its settled pitch while it builds, the
+/// lip that meets it there and how long it is held, at piano, mezzo-forte and forte (ear off).
+/// Run after the speak and lip learners.
+/// `cargo test --release sax_learn_player_early -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn sax_learn_player_early() {
+    use std::fmt::Write as _;
+    let sr = 48000.0f32;
+    let ds = crate::sax_lip_early::EARLY_D;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sax_lip_early.rs");
+    let old = std::fs::read_to_string(&path).unwrap();
+    let mut out = String::from(&old[..old.find("static E0").unwrap()]);
+    // one table per jazz chair, in the order of JAZZ_SAX_CHAIRS
+    let results = par(JAZZ_SAX_CHAIRS.len(), move |chair| {
+        let var = JAZZ_SAX_CHAIRS[chair].1;
+        let bank = SAX_BANKS[var];
+        let mut rows = vec![[0.0f32; 6]; bank.len()];
+        let (mut before, mut after, mut cnt) = (0.0f32, 0.0f32, 0);
+        const W0: f32 = 0.05; // first window
+        const HOP: f32 = 0.025;
+        const NW: usize = 19; // windows to 525 ms (alto Ab3 takes 300 ms to settle)
+        for (n, note) in bank.iter().enumerate() {
+            if note.midi < JAZZ_SAX_CHAIRS[chair].2 || note.midi > JAZZ_SAX_CHAIRS[chair].3 {
+                continue;
+            }
+            let chairs = [chair];
+            let f = 440.0 * 2f32.powf((note.midi - 69.0) / 12.0);
+            let w = (0.03f32).max(4.0 / f);
+            for (di, &d) in ds.iter().enumerate() {
+                // pitch error in 25 ms steps over two breaths (None where either is not a note in
+                // its register yet)
+                let trace_on = |c: f64, h: f64, seeds: &[u32]| -> Vec<Option<f32>> {
+                    crate::sax::EARLY_TEST.with(|t| t.set(Some((c, h))));
+                    let mut sum = vec![0.0f32; NW];
+                    let mut ok = vec![true; NW];
+                    let mut k = 0.0;
+                    for &ch in chairs.iter() {
+                        for &seed in seeds {
+                            let x = jazz_chair_note(ch, note.midi, d as f32, W0 + HOP * NW as f32 + w + 0.02, None, true, seed);
+                            for i in 0..NW {
+                                let a = ((W0 + HOP * i as f32) * sr) as usize;
+                                let seg = &x[a..a + (w * sr) as usize];
+                                let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
+                                let e = if pf > 0.0 { 1200.0 * (pf / f).log2() } else { 9999.0 };
+                                if clar < 0.8 || e.abs() > 90.0 {
+                                    ok[i] = false;
+                                } else {
+                                    sum[i] += e;
+                                }
+                            }
+                            k += 1.0;
+                        }
+                    }
+                    (0..NW).map(|i| if ok[i] { Some(sum[i] / k) } else { None }).collect()
+                };
+                let trace = |c: f64, h: f64| trace_on(c, h, &[3, 11]);
+                // how far the note is from where it ends up, over its first half second
+                let cost = |t: &[Option<f32>], fin: f32| -> f32 { t.iter().map(|e| e.map_or(30.0, |e| (e - fin).abs().min(60.0))).sum::<f32>() / NW as f32 };
+                let t0 = trace(0.0, 0.0);
+                let tail: Vec<f32> = t0[NW - 3..].iter().flatten().copied().collect();
+                if tail.len() < 3 {
+                    continue;
+                }
+                let fin = tail.iter().sum::<f32>() / 3.0;
+                // the last window that is still off the settled pitch
+                let Some(last_off) = (0..NW - 3).rev().find(|&i| t0[i].map_or(false, |e| (e - fin).abs() > 8.0)) else { continue };
+                let off: Vec<f32> = t0[..=last_off].iter().flatten().map(|e| e - fin).collect();
+                if off.is_empty() {
+                    continue;
+                }
+                let mut srt = off.clone();
+                srt.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let e0 = srt[srt.len() / 2];
+                let c0 = cost(&t0, fin);
+                let h0 = (W0 + HOP * (last_off as f32 + 1.0)) as f64;
+                let mut best = (c0, 0.0f64, 0.0f64);
+                let mut c = (-e0 as f64).clamp(-70.0, 70.0);
+                for h in [h0, h0 - 0.025, h0 + 0.025] {
+                    if h < 0.05 {
+                        continue;
+                    }
+                    let t = trace(c, h);
+                    let v = cost(&t, fin);
+                    if v < best.0 {
+                        best = (v, c, h);
+                    }
+                }
+                if best.1 != 0.0 {
+                    // one refinement of the cents at the best hold
+                    let t = trace(best.1, best.2);
+                    let res: Vec<f32> = t[..=last_off].iter().flatten().map(|e| e - fin).collect();
+                    if !res.is_empty() {
+                        c = (best.1 - 0.7 * (res.iter().sum::<f32>() / res.len() as f32) as f64).clamp(-70.0, 70.0);
+                        let v = cost(&trace(c, best.2), fin);
+                        if v < best.0 {
+                            best = (v, c, best.2);
+                        }
+                    }
+                }
+                // worth holding only if it clearly helps, and helps on other breaths too (some
+                // low notes fall into either of two pitches from one attack to the next: no lip
+                // set in advance is right for those)
+                let holds = best.1 != 0.0 && [5u32, 23, 41].iter().all(|&sd| cost(&trace_on(best.1, best.2, &[sd]), fin) < cost(&trace_on(0.0, 0.0, &[sd]), fin) - 0.5);
+                if best.0 < c0 - 1.0 && holds {
+                    rows[n][di] = best.1 as f32;
+                    rows[n][3 + di] = best.2 as f32;
+                    after += best.0;
+                } else {
+                    after += c0;
+                }
+                before += c0;
+                cnt += 1;
+            }
+        }
+        crate::sax::EARLY_TEST.with(|t| t.set(None));
+        (rows, before, after, cnt)
+    });
+    let (mut before, mut after, mut cnt) = (0.0f32, 0.0f32, 0);
+    for (var, (rows, b, a, c)) in results.iter().enumerate() {
+        assert_eq!(JAZZ_SAX_CHAIRS.len(), 5, "sax_lip_early.rs expects alto, velvet, tenor, baritone, soprano");
+        write!(out, "static E{var}: [[f32; 6]; {}] = [", rows.len()).unwrap();
+        for r in rows {
+            write!(out, "[{:.1}, {:.1}, {:.1}, {:.3}, {:.3}, {:.3}], ", r[0], r[1], r[2], r[3], r[4], r[5]).unwrap();
+        }
+        writeln!(out, "];").unwrap();
+        before += b;
+        after += a;
+        cnt += c;
+    }
+    out.push_str(&old[old.find("\n/// (cents, seconds held)").unwrap()..]);
+    std::fs::write(path, out).unwrap();
+    eprintln!("notes with a start off their settled pitch: {cnt}; mean distance over the first 500 ms {:.1} -> {:.1} c", before / cnt.max(1) as f32, after / cnt.max(1) as f32);
+}
+
+/// Run `f(0..n)` on `n` threads.
+fn par<T: Send + 'static>(n: usize, f: impl Fn(usize) -> T + Send + Sync + Copy + 'static) -> Vec<T> {
+    let hs: Vec<_> = (0..n).map(|i| std::thread::spawn(move || f(i))).collect();
+    hs.into_iter().map(|h| h.join().unwrap()).collect()
 }

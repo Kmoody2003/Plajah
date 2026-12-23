@@ -218,18 +218,67 @@ pub struct BrassControls {
     pub player: bool,
 }
 
-/// Player mode: cents of extra lip tension that put a muted note in its slot.
-fn player_lip_cents(inst: usize, mute: usize, hz: f64) -> f64 {
+/// Player mode: semitones from a note to the neighbour whose fingering a jazz player uses for it
+/// (the tube is then that fingering's, shortened or lengthened to the note): where the note's own
+/// fingering answers weakly and late.
+fn player_alt(inst: usize, mute: usize, midi: f64) -> f64 {
     #[cfg(test)]
-    if let Some(c) = LIP_TEST.with(|c| c.get()) {
-        return c;
+    if let Some(a) = ALT_TEST.with(|c| c.get()) {
+        return a;
     }
-    crate::brass_mute_lip::trim_cents(inst, mute, 69.0 + 12.0 * (hz / 440.0).log2())
+    // Chosen with `brass_player_alt_survey`, only where the note's own fingering was measurably
+    // weak, late or in the wrong slot and a neighbour's speaks at once.
+    match (inst, mute, midi.round() as i32) {
+        // open trumpet: F#4, G4, Eb5, F#5 to A5 (G5 answered 17 dB down and late), B5, C6
+        (0, MUTE_OPEN, 66) => -1.0,
+        (0, MUTE_OPEN, 67) => -2.0,
+        (0, MUTE_OPEN, 75) => 1.0,
+        (0, MUTE_OPEN, 78) => -2.0,
+        (0, MUTE_OPEN, 79) => -2.0,
+        (0, MUTE_OPEN, 80) => 2.0,
+        (0, MUTE_OPEN, 81) => 1.0,
+        (0, MUTE_OPEN, 83) => -1.0,
+        (0, MUTE_OPEN, 84) => -2.0,
+        // cup section: F#4, Eb5, Ab5, A5, B5, D6
+        (0, MUTE_CUP, 66) => -1.0,
+        (0, MUTE_CUP, 75) => -1.0,
+        (0, MUTE_CUP, 80) => 2.0,
+        (0, MUTE_CUP, 81) => 1.0,
+        (0, MUTE_CUP, 83) => -1.0,
+        (0, MUTE_CUP, 86) => -2.0,
+        // Harmon: C5, A5, C6
+        (0, MUTE_HARMON, 72) => -1.0,
+        (0, MUTE_HARMON, 81) => 1.0,
+        (0, MUTE_HARMON, 84) => -2.0,
+        // trombone: Ab4, B4
+        (3, MUTE_OPEN, 68) => 2.0,
+        (3, MUTE_OPEN, 71) => -1.0,
+        _ => 0.0,
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// Test hook: force the alternate-fingering offset, in semitones.
+    pub(crate) static ALT_TEST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Player mode: cents of lip that put a note in its slot (settled, start-of-note extra and the
+/// seconds it is held).
+fn player_lip_cents(inst: usize, mute: usize, hz: f64, d: f64) -> (f64, f64, f64) {
+    let t = crate::brass_mute_lip::trim_cents(inst, mute, 69.0 + 12.0 * (hz / 440.0).log2(), d);
+    #[cfg(test)]
+    let t = {
+        let e = EARLY_TEST.with(|c| c.get()).unwrap_or((t.1, t.2));
+        (LIP_TEST.with(|c| c.get()).unwrap_or(t.0), e.0, e.1)
+    };
+    t
 }
 #[cfg(test)]
 thread_local! {
     /// Test hook (the mute lip learner): force the lip trim, in cents.
     pub(crate) static LIP_TEST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// Test hook (the lip learner): force the start-of-note extra (cents, seconds held).
+    pub(crate) static EARLY_TEST: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
     /// Test hook: the ear leaves the note alone.
     pub(crate) static EAR_OFF_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -244,10 +293,13 @@ fn ear_off_test() -> bool {
 }
 
 /// Player mode: the attack's extra mouth pressure (× the note's) and how fast it dies away (s).
-const PLAYER_KICK: f64 = 1.96;
+const PLAYER_KICK: f64 = 1.5;
 const PLAYER_KICK_S: f64 = 0.0175;
 /// Player mode: how much quicker the ear trims a settled note.
 const PLAYER_EAR: f64 = 3.0;
+/// Player mode: seconds over which the start-of-note lip lets go after its hold (the trumpets
+/// step onto their pitch; the trombone and the tuba ease onto it as the long tube fills).
+const PLAYER_EARLY_S: [f64; 8] = [0.03, 0.03, 0.03, 0.05, 0.03, 0.03, 0.09, 0.03];
 
 impl Default for BrassControls {
     fn default() -> Self {
@@ -400,6 +452,10 @@ pub struct BrassCore {
     overshoot: f64,
     /// Player mode: extra lip tension for a note under a mute (brass_mute_lip.rs), as a ratio.
     lip_trim: f64,
+    /// Player mode: cents of extra lip while the note builds, dying away.
+    lip_early: f64,
+    /// Seconds the start-of-note lip is still held.
+    early_t: f64,
     /// Seconds over which the attack's extra pressure dies away.
     kick_tc: f64,
     break_t: f64, // legato-tongue break remaining (s)
@@ -500,6 +556,8 @@ impl BrassCore {
             tongue: 0,
             overshoot: 0.0,
             lip_trim: 1.0,
+            lip_early: 0.0,
+            early_t: 0.0,
             kick_tc: 0.035,
             break_t: 0.0,
             wander: [0.0; 3],
@@ -705,7 +763,8 @@ impl BrassCore {
         let prev_fing_key = (self.ctl.inst, self.ctl.mute);
         self.ctl = ctl;
         self.ctl.inst = inst_i;
-        let ni = self.note_index(midi as f64);
+        let alt = if ctl.player { player_alt(inst_i, ctl.mute.min(5), midi as f64) } else { 0.0 };
+        let ni = self.note_index(midi as f64 + alt);
         let note = &self.inst().notes[ni];
         let mute = ctl.mute.min(5);
         self.target_hz = 440.0 * 2f64.powf((midi as f64 - 69.0) / 12.0);
@@ -825,7 +884,15 @@ impl BrassCore {
         self.pm_k = 1.0 - (-1.0 / (onset * 2.0 * self.sr)).exp();
         let rel = 0.025 + 0.30 * (ctl.release as f64).powi(2);
         self.rel_k = 1.0 - (-1.0 / (rel * 2.0 * self.sr)).exp();
-        self.lip_trim = if ctl.player { 2f64.powf(player_lip_cents(inst_i, mute, self.target_hz) / 1200.0) } else { 1.0 };
+        if ctl.player {
+            let (late, early, hold) = player_lip_cents(inst_i, mute, self.target_hz, ctl.dynamic as f64);
+            self.lip_trim = 2f64.powf(late / 1200.0);
+            self.lip_early = if can_slur { 0.0 } else { early };
+            self.early_t = hold;
+        } else {
+            self.lip_trim = 1.0;
+            self.lip_early = 0.0;
+        }
         self.lip_setup(self.target_hz * self.habit.1 * self.lip_trim);
     }
 
@@ -1046,8 +1113,22 @@ impl BrassCore {
         // The ear's correction reaches the embouchure smoothly (≈60 ms), not in per-period steps,
         // which would act as a jittery vibrato and smear the upper harmonics into hiss.
         self.ear_s += (self.ear - self.ear_s) * (dt / 0.06);
-        let scale = self.base_scale * self.lip_trim * self.ear_s * self.bend * self.slide_glide * g_scale * (1.0 + 0.006 * vib + pitch_wander);
-        let lip_f = self.target_hz * self.habit.1 * self.lip_trim * self.ear_s * self.bend * self.slide_glide * g_lip * shake_lip * self.lip_glide * (1.0 + self.slot_err) * (1.0 + 0.05 * vib) * (1.0 + 0.3 * pitch_wander);
+        let early = if self.lip_early != 0.0 {
+            if self.early_t > 0.0 {
+                self.early_t -= dt;
+            } else {
+                self.lip_early -= self.lip_early * dt / PLAYER_EARLY_S[self.ctl.inst.min(7)];
+                if self.lip_early.abs() < 0.05 {
+                    self.lip_early = 0.0;
+                }
+            }
+            let e = self.lip_early * (std::f64::consts::LN_2 / 1200.0);
+            1.0 + e + 0.5 * e * e
+        } else {
+            1.0
+        };
+        let scale = self.base_scale * self.lip_trim * early * self.ear_s * self.bend * self.slide_glide * g_scale * (1.0 + 0.006 * vib + pitch_wander);
+        let lip_f = self.target_hz * self.habit.1 * self.lip_trim * early * self.ear_s * self.bend * self.slide_glide * g_lip * shake_lip * self.lip_glide * (1.0 + self.slot_err) * (1.0 + 0.05 * vib) * (1.0 + 0.3 * pitch_wander);
         if self.t % 32 == 0 {
             for sl in self.banks.iter_mut() {
                 for b in sl.iter_mut() {

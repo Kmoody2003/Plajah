@@ -16,7 +16,9 @@ const RANGE: Record<(typeof STRING_CHAIRS)[number], [number, number]> = {
   cello: [38, 57],
   viola: [50, 72],
   violin2: [55, 79],
-  violin1: [60, 88],
+  // C6 at the top: above it the bowed-string model snaps toward whole-sample periods and the
+  // section sits up to a quarter of a semitone off (measured +12 c at C#6, +25 c at Eb6).
+  violin1: [60, 84],
 };
 
 /** Colour tones for the upper three parts, best first: 3rd, 7th/6th, then 9th or 5th. */

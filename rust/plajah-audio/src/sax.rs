@@ -228,12 +228,35 @@ fn player_alt(variant: usize, note: usize) -> i32 {
     match (variant, note) {
         // Alto D5: its own fingering jumps to the octave above mezzo-forte; C#5's, lipped up, holds.
         (0, 25) => -1,
+        // Baritone G3 and soprano C#5 start an octave low on their plain fingerings; these speak
+        // in their own register sooner.
+        (2, 19) => -1,
+        (3, 17) => 2,
         _ => crate::sax_habits::alt(variant, note),
     }
 }
 #[cfg(test)]
 thread_local! {
     pub(crate) static ALT_TEST: std::cell::Cell<Option<(usize, usize, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Player mode: how much of the rig's growl is heard from mezzo-forte up, below the loudest notes.
+const GROWL_HINT: f64 = 0.15;
+/// Player mode: seconds over which the start-of-note lip (sax_lip_early.rs) lets go after its hold.
+const EARLY_S: f64 = 0.012;
+/// Player mode: how much sooner the ear trims a held note (after the attack).
+const PLAYER_EAR: f64 = 3.0;
+fn early_for(variant: usize, note: usize, d: f64, reed: f64) -> (f64, f64) {
+    #[cfg(test)]
+    if let Some(c) = EARLY_TEST.with(|c| c.get()) {
+        return c;
+    }
+    crate::sax_lip_early::early(variant, note, d, reed)
+}
+#[cfg(test)]
+thread_local! {
+    /// Test hook (the early-lip learner): force the start-of-note lip, in cents.
+    pub(crate) static EARLY_TEST: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
 /// How far either side of a note's speaking dynamic the attack may sit.
@@ -399,6 +422,10 @@ pub struct SaxCore {
     flutter: f64,
     /// Player mode: the puff of air as the tongue leaves the reed (1 at the release, gone in ~60 ms).
     chiff: f64,
+    /// Player mode: cents of extra lip while the note builds (sax_lip_early.rs), dying away.
+    lip_early: f64,
+    /// Seconds the start-of-note lip is still held.
+    early_t: f64,
     /// Player mode: the lip's correction for the dynamic (ratio), following the breath.
     lip_comp: f64,
     /// The asked note's index in the horn's table (for the lip table).
@@ -480,6 +507,8 @@ impl SaxCore {
             pw: 0.0,
             flutter: 0.0,
             chiff: 0.0,
+            lip_early: 0.0,
+            early_t: 0.0,
             lip_comp: 1.0,
             lip_note: 0,
             speak: 0.0,
@@ -694,6 +723,7 @@ impl SaxCore {
             self.tongue = (tongue_s * 2.0 * self.sr) as u32;
             self.growl_f = 95.0 + 60.0 * self.rng.next_f32() as f64;
             self.chiff = if ctl.player { 1.0 } else { 0.0 };
+            (self.lip_early, self.early_t) = if ctl.player { early_for(variant, n_note, ctl.dynamic as f64, ctl.reed as f64) } else { (0.0, 0.0) };
             self.speak = if ctl.player { 1.0 } else { 0.0 };
             self.speak_hold = (SPEAK_HOLD * 2.0 * self.sr) as u32;
             self.lip_comp = if ctl.player { self.lip_override.unwrap_or_else(|| lip_for(variant, n_note, speak_d(variant, n_note, ctl.dynamic as f64))) } else { 1.0 };
@@ -833,8 +863,11 @@ impl SaxCore {
                     self.chiff = 0.0;
                 }
             }
+            // a trace of the throat from mezzo-forte up (a horn pushed hard is not perfectly
+            // clean), the full growl only on the loudest notes
             let g = ((d_now - 0.92) / 0.08).clamp(0.0, 1.0);
-            (subtone(d_now), c.growl as f64 * g * g * (3.0 - 2.0 * g))
+            let hint = ((d_now - 0.60) / 0.32).clamp(0.0, 1.0);
+            (subtone(d_now), c.growl as f64 * (GROWL_HINT * hint * hint + (1.0 - GROWL_HINT) * g * g * (3.0 - 2.0 * g)))
         } else {
             (0.0, c.growl as f64)
         };
@@ -861,8 +894,24 @@ impl SaxCore {
             // the lip follows the breath (a swell would otherwise pull the pitch up with it)
             let want = self.lip_override.unwrap_or_else(|| lip_for(c.variant, self.lip_note, d_now));
             self.lip_comp += (want - self.lip_comp) * (dt / 0.03).min(1.0);
+            if self.lip_early != 0.0 {
+                if self.early_t > 0.0 {
+                    self.early_t -= dt;
+                } else {
+                    self.lip_early -= self.lip_early * dt / EARLY_S;
+                    if self.lip_early.abs() < 0.05 {
+                        self.lip_early = 0.0;
+                    }
+                }
+            }
         }
-        let scale = self.base_scale * self.ear * self.lip_comp * self.bend * (1.0 + 0.012 * vib + pitch_wander);
+        let early = if self.lip_early != 0.0 {
+            let e = self.lip_early * (std::f64::consts::LN_2 / 1200.0);
+            1.0 + e + 0.5 * e * e
+        } else {
+            1.0
+        };
+        let scale = self.base_scale * self.ear * self.lip_comp * early * self.bend * (1.0 + 0.012 * vib + pitch_wander);
         if self.t % 8 == 0 {
             for b in self.banks.iter_mut() {
                 if b.n > 0 {
@@ -968,7 +1017,7 @@ impl SaxCore {
                     // the player's own wander raises the pitch (shorter period); don't correct it away
                     let err = (self.period_est / expect).ln() - 0.012 * vib + self.pw;
                     // correct ~70 % of the error over ~0.3 s; leave the rest (players do)
-                    let gain = 0.7 * self.period_est * self.dt / 0.3;
+                    let gain = if self.ctl.player { PLAYER_EAR } else { 1.0 } * 0.7 * self.period_est * self.dt / 0.3;
                     self.ear = (self.ear * (gain * err).exp()).clamp(0.97, 1.03);
                 }
             }

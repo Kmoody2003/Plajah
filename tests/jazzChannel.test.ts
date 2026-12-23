@@ -11,6 +11,7 @@ import {
 } from '../services/jazz';
 import { ALL_JAZZ_RIG_IDS, ALL_OPUS_RIG_IDS, OPUS_RIGS } from '../services/opus/orchestraRigs';
 import { OpusRendererCore } from '../services/opus/opusRendererCore';
+import { voiceStrings } from '../services/jazz/strings';
 
 const HOUR_DAY = 486_000 + 14; // an hour index at 14:00 UTC
 const HOUR_NIGHT = 486_000 + 2; // 02:00 UTC
@@ -238,5 +239,21 @@ describe('the recorded kit', () => {
     let s2 = 0;
     for (let k = 0; k < c.frames; k++) s2 += c.left[k] ** 2;
     assert.ok(Math.sqrt(s2 / c.frames) > 1e-4, 'the sweep went silent');
+  });
+});
+
+
+describe('strings', () => {
+  it('keeps the first violins at or below C6, where the bowed model still plays in tune', () => {
+    for (const quality of ['maj7', 'm7', '7', '9', 'm7b5'] as const) {
+      let prev: number[] | null = null;
+      for (let step = 0; step < 24; step++) {
+        const v = voiceStrings({ root: (step * 5) % 12, quality }, prev, 88, step % 2 === 0);
+        assert.equal(v.length, 4, `${quality} step ${step} has no voicing`);
+        assert.ok(v[3] <= 84, `${quality} step ${step}: 1st violins at ${v[3]}`);
+        assert.ok(v[0] < v[1] && v[1] < v[2] && v[2] < v[3], `${quality} step ${step}: parts cross`);
+        prev = v;
+      }
+    }
   });
 });

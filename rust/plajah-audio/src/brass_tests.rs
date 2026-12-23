@@ -1060,7 +1060,7 @@ pub(crate) const JAZZ_BRASS_CHAIRS: [(&str, f32, f32, &[(u32, f32)]); 6] = [
     ("jzCornet", 54.0, 84.0, &[(1, 4.0), (2, 4.0), (3, 0.56), (4, 0.5), (5, 0.78), (6, 0.5), (7, 0.4), (8, 0.38), (9, 0.85), (11, 0.5), (12, 0.2), (13, 0.26), (14, 0.0), (20, 0.12), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
     ("jzTrumpet", 54.0, 86.0, &[(1, 4.0), (2, 0.0), (3, 0.66), (4, 0.5), (5, 0.74), (6, 0.5), (7, 0.4), (8, 0.38), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.08), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
     ("jzHarmon", 54.0, 84.0, &[(1, 4.0), (2, 2.0), (3, 0.54), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.38), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.36), (14, 0.0), (20, 0.22), (36, 0.72), (37, 0.58), (38, 0.25), (39, 1.0)]),
-    ("jzTrumpets", 56.0, 86.0, &[(1, 4.0), (2, 1.0), (3, 0.6), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.58), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.08), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
+    ("jzTrumpets", 56.0, 86.0, &[(1, 4.0), (2, 1.0), (3, 0.6), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.58), (9, 0.45), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.08), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
     ("jzTrombone", 40.0, 72.0, &[(1, 9.0), (2, 2.0), (3, 0.6), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.48), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.0), (20, 0.18), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
     ("jzTuba", 28.0, 55.0, &[(1, 9.0), (2, 4.0), (3, 0.64), (4, 0.5), (5, 0.6), (6, 0.5), (7, 0.4), (8, 0.7), (9, 0.85), (11, 0.5), (12, 0.3), (13, 0.3), (14, 0.52), (20, 0.1), (36, 0.72), (37, 0.22), (38, 0.25), (39, 1.0)]),
 ];
@@ -1100,6 +1100,10 @@ fn brass_jazz_trace() {
         let (ch, midi, d) = (v[0] as usize, v[1], v[2]);
         let f = midi_hz(midi);
         crate::brass::LIP_TEST.with(|c| c.set(std::env::var("BR_LIPC").ok().and_then(|v| v.parse::<f64>().ok())));
+        crate::brass::ALT_TEST.with(|c| c.set(std::env::var("BR_ALT").ok().and_then(|v| v.parse::<f64>().ok())));
+        if std::env::var("BR_ALT").is_ok() {
+            crate::brass::EARLY_TEST.with(|c| c.set(Some((0.0, 0.0))));
+        }
         let x = jazz_brass_note(ch, midi, d, 0.7, 3);
         let mut line = format!("{} {midi:.0}@{d:.2}:", JAZZ_BRASS_CHAIRS[ch].0);
         let w = ((8.0 / f).max(0.03) * sr) as usize;
@@ -1170,22 +1174,26 @@ fn brass_jazz_player_check() {
     eprintln!("{bad} of {n} off (early/late/clarity); the rest: mean |early| {:.1} c, mean |late| {:.1} c", se / (n - bad).max(1) as f32, sl / (n - bad).max(1) as f32);
 }
 
-/// Learns `brass_mute_lip.rs`: for the Harmon and cup trumpet chairs, the bore-and-lip trim that
-/// puts each note in its slot (ear off, mezzo-forte), then reports it at piano and forte.
-/// `cargo test --release brass_learn_player_mute -- --ignored --nocapture`
+/// Learns `brass_mute_lip.rs`: for each jazz brass chair, the bore-and-lip trim that puts every
+/// note in its slot at piano, mezzo-forte and forte (ear off), then where the note sits off that
+/// pitch while it builds, the lip that meets it there and how long it is held.
+/// `cargo test --release brass_learn_player_lip -- --ignored --nocapture`
 #[test]
 #[ignore]
-fn brass_learn_player_mute() {
+fn brass_learn_player_lip() {
     use std::fmt::Write as _;
     let sr = 48000.0f32;
-    // (chair, table name)
-    let jobs: [(usize, &str); 2] = [(2, "HARMON"), (3, "CUP")];
-    let tables = par(jobs.len(), move |j| {
-        let (ch, _) = jobs[j];
-        let (_, lo, hi, _) = JAZZ_BRASS_CHAIRS[ch];
+    let ds = crate::brass_mute_lip::TRIM_D;
+    const W0: f32 = 0.05; // first window of the start trace
+    const HOP: f32 = 0.025;
+    const NW: usize = 11; // windows to 325 ms
+    let tables = par(JAZZ_BRASS_CHAIRS.len(), move |ch| {
+        let (name, lo, hi, _) = JAZZ_BRASS_CHAIRS[ch];
         crate::brass::EAR_OFF_TEST.with(|c| c.set(true));
+        // settled pitch (0.30-0.60 s) under a trim, None if it is not a clear note
         let heard = |midi: f32, d: f32, trim: f64| -> Option<f32> {
             crate::brass::LIP_TEST.with(|c| c.set(Some(trim)));
+            crate::brass::EARLY_TEST.with(|c| c.set(Some((0.0, 0.0))));
             let f = midi_hz(midi);
             let x = jazz_brass_note(ch, midi, d, 0.62, 3);
             let seg = &x[(0.30 * sr) as usize..(0.60 * sr) as usize];
@@ -1195,57 +1203,229 @@ fn brass_learn_player_mute() {
             }
             Some(1200.0 * (pf / f).log2())
         };
-        let mut row = [0.0f32; 37];
+        // pitch error in 25 ms steps through the start of the note (None: no clear note there)
+        let trace = |midi: f32, d: f32, trim: f64, c: f64, h: f64| -> Vec<Option<f32>> {
+            crate::brass::LIP_TEST.with(|t| t.set(Some(trim)));
+            crate::brass::EARLY_TEST.with(|t| t.set(Some((c, h))));
+            let f = midi_hz(midi);
+            let w = (0.03f32).max(3.0 / f);
+            let x = jazz_brass_note(ch, midi, d, W0 + HOP * NW as f32 + w + 0.02, 3);
+            (0..NW)
+                .map(|i| {
+                    let a = ((W0 + HOP * i as f32) * sr) as usize;
+                    let seg = &x[a..a + (w * sr) as usize];
+                    let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
+                    let e = if pf > 0.0 { 1200.0 * (pf / f).log2() } else { 9999.0 };
+                    if clar < 0.8 || e.abs() > 160.0 { None } else { Some(e) }
+                })
+                .collect()
+        };
+        let cost = |t: &[Option<f32>], fin: f32| -> f32 { t.iter().map(|e| e.map_or(40.0, |e| (e - fin).abs().min(80.0))).sum::<f32>() / NW as f32 };
+        let n = (hi - lo) as usize + 1;
+        let mut rows = vec![[0.0f32; 9]; n];
         let mut log = String::new();
-        for i in 0..37 {
-            let midi = crate::brass_mute_lip::LO + i as f32;
-            if midi < lo || midi > hi {
-                continue;
-            }
-            // from the plain fingering, then from either side if it will not settle there
-            let mut best: Option<(f32, f64)> = None;
-            'starts: for start in [0.0f64, 150.0, -150.0, 300.0, -300.0] {
-                let mut c = start;
-                for _ in 0..6 {
-                    match heard(midi, 0.62, c) {
-                        Some(e) => {
-                            if best.map_or(true, |b| e.abs() < b.0.abs()) {
-                                best = Some((e, c));
+        for i in 0..n {
+            let midi = lo + i as f32;
+            let mut late = [None::<(f32, f64)>; 3];
+            for di in [1usize, 0, 2] {
+                let d = ds[di] as f32;
+                let mf = late[1].map(|b| b.1);
+                let mut starts: Vec<f64> = Vec::new();
+                if let (Some(c), true) = (mf, di != 1) {
+                    starts.push(c);
+                }
+                starts.extend([0.0f64, 150.0, -150.0, 300.0, -300.0]);
+                let mut best: Option<(f32, f64)> = None;
+                'starts: for s0 in starts {
+                    let mut c = s0;
+                    for _ in 0..6 {
+                        match heard(midi, d, c) {
+                            Some(e) => {
+                                if best.map_or(true, |b| e.abs() < b.0.abs()) {
+                                    best = Some((e, c));
+                                }
+                                if e.abs() < 2.0 {
+                                    break 'starts;
+                                }
+                                c = (c - e as f64).clamp(-450.0, 450.0);
                             }
-                            if e.abs() < 2.0 {
-                                break 'starts;
-                            }
-                            c = (c - e as f64).clamp(-450.0, 450.0);
+                            None => break,
                         }
-                        None => break,
+                    }
+                    if best.map_or(false, |b| b.0.abs() < 6.0) {
+                        break;
                     }
                 }
-                if best.map_or(false, |b| b.0.abs() < 6.0) {
-                    break;
-                }
+                late[di] = best.filter(|b| b.0.abs() < 12.0);
             }
-            let (e, c) = best.unwrap_or((999.0, 0.0));
-            let c = if e.abs() < 12.0 { c } else { 0.0 };
-            row[i] = c as f32;
-            let p = heard(midi, 0.36, c).unwrap_or(999.0);
-            let ff = heard(midi, 0.87, c).unwrap_or(999.0);
-            writeln!(log, "{} {midi:.0}: trim {c:+.0} c -> mf {e:+.0}, p {p:+.0}, f {ff:+.0}", JAZZ_BRASS_CHAIRS[ch].0).unwrap();
+            for di in 0..3 {
+                let d = ds[di] as f32;
+                let found = late[di].is_some();
+                let c = late[di].or(late[1]).map_or(0.0, |b| b.1);
+                rows[i][di] = c as f32;
+                // the start of the note against where it settles
+                let t0 = trace(midi, d, c, 0.0, 0.0);
+                let tail: Vec<f32> = t0[NW - 3..].iter().flatten().copied().collect();
+                let mut note = String::from("start as it is");
+                if tail.len() == 3 {
+                    let fin = tail.iter().sum::<f32>() / 3.0;
+                    if let Some(last_off) = (0..NW - 3).rev().find(|&k| t0[k].map_or(false, |e| (e - fin).abs() > 8.0)) {
+                        let mut off: Vec<f32> = t0[..=last_off].iter().flatten().map(|e| e - fin).collect();
+                        if !off.is_empty() {
+                            off.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                            let e0 = off[off.len() / 2];
+                            let c0 = cost(&t0, fin);
+                            let h0 = (W0 + HOP * (last_off as f32 + 1.0)) as f64;
+                            let mut best = (c0, 0.0f64, 0.0f64);
+                            for h in [h0 - 0.1, h0 - 0.075, h0 - 0.05, h0 - 0.025, h0] {
+                                if h < 0.03 {
+                                    continue;
+                                }
+                                for k in [1.0f64, 0.7] {
+                                    let x = (-(e0 as f64) * k).clamp(-140.0, 140.0);
+                                    let v = cost(&trace(midi, d, c, x, h), fin);
+                                    if v < best.0 {
+                                        best = (v, x, h);
+                                    }
+                                }
+                            }
+                            if best.0 < c0 - 1.5 {
+                                rows[i][3 + di] = best.1 as f32;
+                                rows[i][6 + di] = best.2 as f32;
+                                note = format!("start {:+.0} c held {:.0} ms: {c0:.1} -> {:.1}", best.1, best.2 * 1000.0, best.0);
+                            } else {
+                                note = format!("start left ({c0:.1})");
+                            }
+                        }
+                    }
+                }
+                writeln!(log, "{name} {midi:.0}@{d:.2}: trim {c:+.0}{}; {note}", if found { "" } else { " (not found)" }).unwrap();
+            }
         }
         crate::brass::LIP_TEST.with(|c| c.set(None));
+        crate::brass::EARLY_TEST.with(|c| c.set(None));
         crate::brass::EAR_OFF_TEST.with(|c| c.set(false));
-        (row, log)
+        (rows, log)
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/brass_mute_lip.rs");
     let old = std::fs::read_to_string(&path).unwrap();
-    let mut out = String::from(&old[..old.find("static HARMON").unwrap()]);
-    for (j, (row, log)) in tables.iter().enumerate() {
+    let mut out = String::from(&old[..old.find("static K0").unwrap()]);
+    for (k, (rows, log)) in tables.iter().enumerate() {
         eprint!("{log}");
-        write!(out, "static {}: [f32; 37] = [", jobs[j].1).unwrap();
-        for v in row {
-            write!(out, "{v:.1}, ").unwrap();
+        write!(out, "static K{k}: [[f32; 9]; {}] = [", rows.len()).unwrap();
+        for r in rows {
+            write!(out, "[{:.1}, {:.1}, {:.1}, {:.1}, {:.1}, {:.1}, {:.3}, {:.3}, {:.3}], ", r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]).unwrap();
         }
         writeln!(out, "];").unwrap();
     }
-    out.push_str(&old[old.find("\n/// Trim in cents").unwrap()..]);
+    out.push_str(&old[old.find("\n/// (settled trim").unwrap()..]);
     std::fs::write(path, out).unwrap();
+}
+
+/// Survey: for every note of every jazz brass chair, how the note starts on its own fingering and
+/// on its neighbours' (one and two semitones either side, the tube scaled to the note), at piano,
+/// mezzo-forte and forte with no trim and the ear off. Prints the match arms for `player_alt`
+/// where a neighbour's fingering clearly speaks better.
+/// `cargo test --release brass_player_alt_survey -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn brass_player_alt_survey() {
+    use std::fmt::Write as _;
+    let sr = 48000.0f32;
+    const W0: f32 = 0.05;
+    const HOP: f32 = 0.025;
+    const NW: usize = 12;
+    let alts = [0.0f64, -1.0, 1.0, -2.0, 2.0];
+    let out = par(JAZZ_BRASS_CHAIRS.len(), move |ch| {
+        let (name, lo, hi, ps) = JAZZ_BRASS_CHAIRS[ch];
+        crate::brass::EAR_OFF_TEST.with(|c| c.set(true));
+        crate::brass::LIP_TEST.with(|c| c.set(Some(0.0)));
+        crate::brass::EARLY_TEST.with(|c| c.set(Some((0.0, 0.0))));
+        let variant = ps.iter().find(|p| p.0 == 2).map_or(0.0, |p| p.1) as u32;
+        let model = ps.iter().find(|p| p.0 == 1).map_or(4.0, |p| p.1) as u32;
+        let mut log = String::new();
+        let mut arms = String::new();
+        let mut midi = lo;
+        while midi <= hi {
+            let f = midi_hz(midi);
+            let w = (0.03f32).max(3.0 / f);
+            let mut cost = [0.0f32; 5];
+            let mut lvl = [[0.0f32; 3]; 5];
+            let mut raw = [[0.0f32; 3]; 5];
+            for (ai, &a) in alts.iter().enumerate() {
+                if midi + (a as f32) < lo - 2.0 || midi + (a as f32) > hi + 2.0 {
+                    cost[ai] = 1e9;
+                    continue;
+                }
+                crate::brass::ALT_TEST.with(|c| c.set(Some(a)));
+                for (di, d) in [0.36f32, 0.62, 0.87].into_iter().enumerate() {
+                    let x = jazz_brass_note(ch, midi, d, W0 + HOP * NW as f32 + w + 0.02, 3);
+                    let tr: Vec<Option<f32>> = (0..NW)
+                        .map(|i| {
+                            let s = ((W0 + HOP * i as f32) * sr) as usize;
+                            let seg = &x[s..s + (w * sr) as usize];
+                            let (pf, clar) = f0(seg, sr, f * 0.45, f * 2.2);
+                            let e = if pf > 0.0 { 1200.0 * (pf / f).log2() } else { 9999.0 };
+                            if clar < 0.9 || e.abs() > 250.0 { None } else { Some(e) }
+                        })
+                        .collect();
+                    let tail: Vec<f32> = tr[NW - 3..].iter().flatten().copied().collect();
+                    let s = ((W0 + HOP * (NW - 3) as f32) * sr) as usize;
+                    let pk = x[s..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                    lvl[ai][di] = 20.0 * pk.max(1e-6).log10();
+                    if tail.len() < 3 {
+                        raw[ai][di] = 60.0;
+                        continue;
+                    }
+                    let fin = tail.iter().sum::<f32>() / 3.0;
+                    let c = tr.iter().map(|e| e.map_or(40.0, |e| (e - fin).abs().min(80.0))).sum::<f32>() / NW as f32;
+                    raw[ai][di] = c + if fin.abs() > 120.0 { 60.0 } else { 0.0 };
+                }
+            }
+            crate::brass::ALT_TEST.with(|c| c.set(None));
+            for di in 0..3 {
+                let best = (0..5).filter(|&ai| cost[ai] < 1e8).map(|ai| lvl[ai][di]).fold(-200.0f32, f32::max);
+                for ai in 0..5 {
+                    if cost[ai] < 1e8 {
+                        cost[ai] += raw[ai][di] + ((best - lvl[ai][di]) - 4.0).max(0.0) * 1.5;
+                    }
+                }
+            }
+            let bi = (0..5).min_by(|&a, &b| cost[a].partial_cmp(&cost[b]).unwrap()).unwrap();
+            let pick = if bi != 0 && cost[bi] < 0.6 * cost[0] && cost[0] - cost[bi] > 12.0 { bi } else { 0 };
+            writeln!(log, "{name} {midi:.0}: own {:.0} | -1 {:.0} | +1 {:.0} | -2 {:.0} | +2 {:.0}{}", cost[0], cost[1], cost[2], cost[3], cost[4], if pick != 0 { format!("  -> {:+.0}", alts[pick]) } else { String::new() }).unwrap();
+            if pick != 0 {
+                let (inst, mute) = super_brass_map(model, variant);
+                writeln!(arms, "        ({inst}, {mute}, {midi:.0}) => {:.1}, // {name}", alts[pick]).unwrap();
+            }
+            midi += 1.0;
+        }
+        crate::brass::EAR_OFF_TEST.with(|c| c.set(false));
+        crate::brass::LIP_TEST.with(|c| c.set(None));
+        crate::brass::EARLY_TEST.with(|c| c.set(None));
+        (log, arms)
+    });
+    for (log, _) in &out {
+        eprint!("{log}");
+    }
+    eprintln!("---- arms ----");
+    for (_, arms) in &out {
+        eprint!("{arms}");
+    }
+}
+
+/// (instrument, mute) of a LYRA brass model and variant, as lyra.rs maps them.
+#[cfg(test)]
+fn super_brass_map(model: u32, variant: u32) -> (usize, usize) {
+    use crate::brass::*;
+    if model == 4 {
+        match variant {
+            1 => (0, MUTE_CUP),
+            2 => (0, MUTE_HARMON),
+            4 => (1, MUTE_OPEN),
+            _ => (0, MUTE_OPEN),
+        }
+    } else {
+        ([2usize, 5, 3, 4, 6, 7][variant.min(5) as usize], MUTE_OPEN)
+    }
 }
