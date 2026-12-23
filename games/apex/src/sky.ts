@@ -18,7 +18,7 @@ const VERT = `
 
 const FRAG = `
   uniform sampler2D tBase, tNext, tOver, tStorm;
-  uniform float uBaseBlend, uMixOver, uMixStorm, uSunAmt, uNight, uTime, uFogAmt, uDark, uFlash, uDetail;
+  uniform float uBaseBlend, uMixOver, uMixStorm, uSunAmt, uNight, uTime, uFogAmt, uDark, uFlash, uDetail, uCity;
   uniform vec3 uSunDir, uSunCol, uFog, uMoonDir;
   varying vec3 vDir;
   float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -88,6 +88,8 @@ const FRAG = `
     float glow = pow(sd, 120.0) * 0.68 + pow(sd, 14.0) * 0.22 + pow(sd, 3.0) * 0.07;
     float vis = uSunAmt * (1.0 - 0.88 * uMixOver);
     col += uSunCol * (disc * 10.5 + glow * 2.5) * vis * (1.0 - uNight);
+    // a lit city washes the clear night out from the horizon up
+    col = mix(col, mix(vec3(0.062, 0.050, 0.044), vec3(0.0135, 0.0145, 0.0205), pow(up, 0.42)), uCity * smoothstep(0.55, 0.94, uNight) * (1.0 - uMixOver));
     // night: crisp pinpoint multi-hue stars, subtle Milky Way band & moon with cool atmospheric halo
     if (uNight > 0.02 && dir.y > -0.05) {
       float starVis = smoothstep(0.55, 0.94, uNight) * smoothstep(0.04, 0.28, dir.y) * (1.0 - uMixOver);
@@ -97,13 +99,13 @@ const FRAG = `
         float h = hash(g);
         vec3 off = (vec3(hash(g + 1.3), hash(g + 5.7), hash(g + 9.1)) - 0.5) * 0.55;
         float pt = smoothstep(0.16, 0.02, length(gf - off));
-        float star = step(0.986, h) * pt * (0.35 + 0.65 * hash(g + 3.1)) * (0.80 + 0.20 * sin(uTime * 2.8 + h * 40.0));
+        float star = step(mix(0.986, 0.9996, uCity), h) * pt * (0.35 + 0.65 * hash(g + 3.1)) * (0.80 + 0.20 * sin(uTime * 2.8 + h * 40.0));
         vec3 starHue = mix(vec3(0.80, 0.88, 1.0), vec3(1.0, 0.90, 0.76), hash(g + 7.4));
         col += starHue * star * 1.75 * starVis;
         // Subtle galactic band across high night zenith
         float mw = exp(-pow(dir.x * 1.8 + dir.z * 0.9 - 0.25, 2.0) * 5.5) * smoothstep(0.15, 0.65, dir.y);
         float mwTex = fbm2(dir * 6.5);
-        col += vec3(0.032, 0.042, 0.075) * mw * (0.45 + 0.85 * mwTex) * starVis;
+        col += vec3(0.032, 0.042, 0.075) * mw * (0.45 + 0.85 * mwTex) * starVis * 0.6 * (1.0 - uCity);
       }
       float md = max(dot(dir, uMoonDir), 1e-4);
       col += vec3(0.88, 0.93, 1.0) * (smoothstep(0.9993, 0.9998, md) * 2.6 + pow(md, 180.0) * 0.42 + pow(md, 12.0) * 0.07) * uNight * (1.0 - 0.88 * uMixOver);
@@ -148,6 +150,8 @@ function cirrusTexture(): THREE.CanvasTexture {
 export interface SkyState {
   sunDir: THREE.Vector3; sunCol: THREE.Color; sunAmt: number; night: number; fog: THREE.Color; fogAmt: number;
   mixOver: number; mixStorm: number; dark: number; flash: number; birds: boolean;
+  /** city light overhead, 0..1, and the glow of two cities on the horizon: unit direction (x, z), strength (nightSky.ts) */
+  city?: number; glowA?: THREE.Vector3; glowB?: THREE.Vector3;
 }
 
 export class Sky {
@@ -176,7 +180,7 @@ export class Sky {
         vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, transparent: false,
         uniforms: {
           tBase: { value: placeholder }, tNext: { value: placeholder }, tOver: { value: placeholder }, tStorm: { value: placeholder },
-          uBaseBlend: { value: 0 }, uMixOver: { value: 0 }, uMixStorm: { value: 0 }, uSunAmt: { value: 1 }, uNight: { value: 0 }, uTime: { value: 0 }, uFogAmt: { value: 0 }, uDark: { value: 0 }, uFlash: { value: 0 }, uDetail: { value: 0.9 },
+          uBaseBlend: { value: 0 }, uMixOver: { value: 0 }, uMixStorm: { value: 0 }, uSunAmt: { value: 1 }, uNight: { value: 0 }, uTime: { value: 0 }, uFogAmt: { value: 0 }, uDark: { value: 0 }, uFlash: { value: 0 }, uDetail: { value: 0.9 }, uCity: { value: 0 },
           uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 0.9, 0.7) }, uFog: { value: new THREE.Color(0.7, 0.8, 0.9) },
           uMoonDir: { value: new THREE.Vector3(0.45, 0.62, -0.64).normalize() },
         },
@@ -291,7 +295,7 @@ export class Sky {
   }
   /** Quietly preload all 24-hour cycle + night-sky variant panoramas in idle time so transitions never stall or pop mid-drive! */
   preloadCycleSkies(): void {
-    const names = ['sky2_sunrise', 'sky2_clear', 'sky2_golden', 'sky2_sunset', 'sky2_dusk', 'sky2_night', 'sky2_night_moon', 'sky2_night_aurora', 'sky2_night_cloudy', 'sky2_night_storm'];
+    const names = ['sky2_sunrise', 'sky2_clear', 'sky2_golden', 'sky2_sunset', 'sky2_dusk', 'sky2_night_eye', 'sky2_night_moon', 'sky2_night_aurora', 'sky2_night_cloudy', 'sky2_night_storm'];
     names.forEach((n, idx) => {
       if (this.tex[n]) return;
       setTimeout(() => { this.load(n, () => undefined); }, 350 + idx * 320);
@@ -357,12 +361,13 @@ export class Sky {
     this.t += dt;
     this.dome.position.copy(cam.position);
     if (this.tslSky) {
+      this.tslSky.setEyeNight(this.activeBaseName === 'sky2_night_eye', this.activeNextName === 'sky2_night_eye');
       this.tslSky.update(dt, st);
     } else if (this.mat) {
       const u = this.mat.uniforms;
       u.uTime.value = this.t;
       u.uSunDir.value.copy(st.sunDir); u.uSunCol.value.copy(st.sunCol); u.uSunAmt.value = st.sunAmt; u.uNight.value = st.night;
-      u.uFog.value.copy(st.fog); u.uFogAmt.value = st.fogAmt; u.uMixOver.value = st.mixOver; u.uMixStorm.value = st.mixStorm; u.uDark.value = st.dark; u.uFlash.value = st.flash;
+      u.uFog.value.copy(st.fog); u.uFogAmt.value = st.fogAmt; u.uMixOver.value = st.mixOver; u.uMixStorm.value = st.mixStorm; u.uDark.value = st.dark; u.uFlash.value = st.flash; u.uCity.value = st.city ?? 0;
     }
     // cirrus follows the camera sideways and drifts
     this.cirrus.position.x = cam.position.x; this.cirrus.position.z = cam.position.z;

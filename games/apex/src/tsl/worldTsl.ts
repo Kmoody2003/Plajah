@@ -37,6 +37,7 @@ import {
   tslPuddle,
   type ApexTslSharedUniforms,
 } from './apexMaterialsTsl';
+import { cityDomeTsl, citySkyTsl, glowUniformValue, nightStarsTsl } from './nightSkyTsl';
 import type { SkyState } from '../sky';
 import type { WaterState } from '../water';
 
@@ -53,13 +54,6 @@ function tslHash21(p: any): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const r: any = q.add(dot(q, q.add(45.32)));
   return fract(r.x.mul(r.y));
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function tslHash31(p: any): any {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const q: any = fract(p.mul(0.3183099).add(0.1)).mul(17.0);
-  return fract(q.x.mul(q.y).mul(q.z).mul(q.x.add(q.y).add(q.z)));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -90,6 +84,8 @@ export interface ApexSkyTslHandle {
   setStormTexture(t: THREE.Texture): void;
   setNightOvercastTexture(t: THREE.Texture): void;
   setNightStormTexture(t: THREE.Texture): void;
+  /** which of the base / next panoramas is the clear night (it gives way to city light; a photograph the player picked does not) */
+  setEyeNight(base: boolean, next: boolean): void;
   setMoonDir(v: THREE.Vector3): void;
   update(dt: number, st: SkyState): void;
   /** review hook: the dome's live uniforms (detail noise, physical sky mix) for A/B in scripts */
@@ -127,6 +123,13 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const uFog = uniform(new THREE.Color(0.7, 0.8, 0.9));
   const uMoonDir = uniform(new THREE.Vector3(0.45, 0.62, -0.64).normalize());
 
+  // city light: how washed out the sky is here, which of the two panoramas is the clear night, and the glow of two cities on the horizon
+  const uCity = uniform(0);
+  const uEyeBase = uniform(0);
+  const uEyeNext = uniform(0);
+  const uGlowA = uniform(glowUniformValue());
+  const uGlowB = uniform(glowUniformValue());
+
   const dir = normalize(positionLocal);
   const eqU = atan(dir.z, dir.x).mul(0.15915494).add(0.5);
   const eqV = asin(clamp(dir.y, -1.0, 1.0)).mul(0.31830989).add(0.5);
@@ -134,8 +137,10 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
 
   const nightWeatherK = smoothstep(float(0.32), float(0.82), uNight);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let col: any = baseTexNode.sample(eqUv).rgb;
-  col = mix(col, nextTexNode.sample(eqUv).rgb, uBaseBlend);
+  const citySky: any = citySkyTsl(dir);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let col: any = mix(baseTexNode.sample(eqUv).rgb, citySky, uEyeBase.mul(uCity));
+  col = mix(col, mix(nextTexNode.sample(eqUv).rgb, citySky, uEyeNext.mul(uCity)), uBaseBlend);
   const overSample = mix(overTexNode.sample(eqUv).rgb, nightOverTexNode.sample(eqUv).rgb, nightWeatherK);
   const stormSample = mix(stormTexNode.sample(eqUv).rgb, nightStormTexNode.sample(eqUv).rgb, nightWeatherK);
   col = mix(col, overSample, uMixOver);
@@ -193,18 +198,12 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const vis = uSunAmt.mul(float(1.0).sub(uMixOver.mul(0.88)));
   col = col.add(uSunCol.mul(disc.mul(10.5).add(glow.mul(2.5))).mul(vis).mul(float(1.0).sub(uNight)));
 
-  // Subtle pinpoint twinkle overlay (restrained so real photographic Milky Way / Aurora / Moon sky domes shine cleanly!)
+  // Stars as the eye sees them (nightSkyTsl.ts). The moon and aurora photographs hold their own, so they get only a hint
   const starVis = smoothstep(float(0.55), float(0.94), uNight)
-    .mul(smoothstep(float(0.06), float(0.32), dir.y))
     .mul(float(1.0).sub(uMixOver))
     .mul(float(1.0).sub(uMixStorm));
-  const gs = dir.mul(260.0);
-  const gCell = floor(gs);
-  const gf = fract(gs).sub(0.5);
-  const hStar = tslHash31(gCell);
-  const pt = smoothstep(float(0.14), float(0.015), length(gf));
-  const star = step(float(0.992), hStar).mul(pt);
-  col = col.add(vec3(0.90, 0.94, 1.0).mul(star).mul(0.45).mul(starVis));
+  const eyeNight = mix(uEyeBase, uEyeNext, uBaseBlend);
+  col = col.add(nightStarsTsl(dir, uCity, uTime).mul(starVis).mul(mix(float(0.35), float(1.0), eyeNight)));
 
   const md = max(dot(dir, uMoonDir), float(1e-4));
   const moonGlow = smoothstep(float(0.9994), float(0.99985), md).mul(1.8)
@@ -225,6 +224,7 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const mieHz = clamp(sd3.mul(0.30).add(sd12.mul(0.58)), 0.0, 0.86).mul(vis).mul(float(1.0).sub(uNight));
   const hzCol = mix(uFog, uSunCol.mul(1.22), mieHz);
   col = mix(col, hzCol, clamp(hz.mul(float(0.34).add(uFogAmt.mul(0.66))), 0.0, 1.0));
+  col = col.add(cityDomeTsl(dir, uGlowA).add(cityDomeTsl(dir, uGlowB)).mul(nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.6))));
   col = mix(col, hzCol, smoothstep(float(0.0), float(-0.10), dir.y));
 
   const mat = new THREE.MeshBasicNodeMaterial({
@@ -246,8 +246,9 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
     setStormTexture(t: THREE.Texture) { stormTexNode.value = t; },
     setNightOvercastTexture(t: THREE.Texture) { nightOverTexNode.value = t; },
     setNightStormTexture(t: THREE.Texture) { nightStormTexNode.value = t; },
+    setEyeNight(base: boolean, next: boolean) { uEyeBase.value = base ? 1 : 0; uEyeNext.value = next ? 1 : 0; },
     setMoonDir(v: THREE.Vector3) { uMoonDir.value.copy(v).normalize(); },
-    debug: { uDetail, uSunAmt, uFogAmt, uMixOver } as unknown as Record<string, { value: unknown }>,
+    debug: { uDetail, uSunAmt, uFogAmt, uMixOver, uCity, uGlowA, uGlowB, uEyeBase } as unknown as Record<string, { value: unknown }>,
     update(dt: number, st: SkyState) {
       elapsed += dt;
       uTime.value = elapsed;
@@ -261,6 +262,9 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
       uMixStorm.value = st.mixStorm;
       uDark.value = st.dark;
       uFlash.value = st.flash;
+      uCity.value = st.city ?? 0;
+      if (st.glowA) uGlowA.value.copy(st.glowA); else uGlowA.value.z = 0;
+      if (st.glowB) uGlowB.value.copy(st.glowB); else uGlowB.value.z = 0;
     },
   };
 }

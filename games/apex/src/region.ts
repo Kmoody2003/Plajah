@@ -994,7 +994,8 @@ try {
   const savedNight = localStorage.getItem('apex.nightSky');
   if (savedNight && /^sky2_night(?:_moon|_aurora|_cloudy|_storm)?$/.test(savedNight)) nightSkyPref = savedNight;
 } catch { /* ok */ }
-const resolveSkyTexName = (name: string): string => (name === 'sky2_night' ? nightSkyPref : name);
+const NIGHT_PHOTO = new URLSearchParams(location.search).get('nightsky') === 'photo';   // the old long-exposure star photograph, to compare
+const resolveSkyTexName = (name: string): string => (name === 'sky2_night' ? (nightSkyPref === 'sky2_night' && !NIGHT_PHOTO ? 'sky2_night_eye' : nightSkyPref) : name);
 interface SolarStop {
   h: number; sky: string; sun: number; sunInt: number; hemiSky: number; hemiGround: number;
   hemiInt: number; fog: number; fogNear: number; fogFar: number; exposure: number; env: number;
@@ -1281,6 +1282,7 @@ function setTimeOfDay(key: string): void {
   syncTodClockUi(true);
 }
 
+import { cityGlowFrom, cityLightAt } from './nightSky';
 import { retirePavement } from './civil/retirePavement';
 const retiredPavement = new Set<number>();
 let cityEdits: Awaited<ReturnType<typeof repairNetworkAsync>>['removedCity'] | undefined;
@@ -5171,6 +5173,7 @@ for (const [alt, size, rep, seed, vx, vz, op] of [[2900, 62000, 2.8, 7, 0.0075, 
 // ---------- weather ----------
 const wx = new WeatherRig(scene);
 const sky = new Sky(scene, atmosphere);
+const skyGlowA = new THREE.Vector3(1, 0, 0), skyGlowB = new THREE.Vector3(1, 0, 0);
 const spray = new SprayFx(scene);
 const dust = new DustFx(scene);          // dirt and dust off loose surfaces: the rally stage above all
 const tyreSmoke = new DustFx(scene);     // burning rubber on pavement: drifts, burnouts, locked brakes
@@ -5399,9 +5402,11 @@ function stepWeather(dt: number): void {
     const night = curTod.nightK;
     skyFog.copy(curTod.fogCol).lerp(WX_GREY, w.fogGrey).multiplyScalar(1 - w.cloudDark * 0.35);
     sky.setVisible(!mapMode);
+    if (!NIGHT_PHOTO) { cityGlowFrom(0, camera.position.x, camera.position.z, skyGlowA); cityGlowFrom(1, camera.position.x, camera.position.z, skyGlowB); }
     sky.update(dt, camera, {
       sunDir, sunCol: sun.color, sunAmt: (1 - night) * Math.min(1, w.sun * 1.3 + 0.1), night, fog: skyFog, fogAmt: w.fogGrey,
       mixOver: Math.min(1, Math.max(0, (w.cloud - 0.9) / 0.6)), mixStorm: Math.min(1, Math.max(0, (w.cloudDark - 0.6) / 0.3)),
+      city: NIGHT_PHOTO ? 0 : cityLightAt(camera.position.x, camera.position.z), glowA: skyGlowA, glowB: skyGlowB,
       dark: w.cloudDark * 0.6, flash: f, birds: !mapMode && w.rain < 0.15 && night < 0.3 && w.fogGrey < 0.5,
     });
   }
