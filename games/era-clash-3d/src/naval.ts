@@ -1203,6 +1203,9 @@ export class Naval {
         const away = toBoat.clone().multiplyScalar(5.5 * dt);
         boat.pos.add(away);
         this.holdBoatPos.copy(boat.pos);
+        // back aboard: the boat is ridden again (it was let go for the swim). drive() reads the ridden boat, and with
+        // none it threw every frame here, so the cut never reached its end: stuck on the ship after the leap
+        this.c.rafts.riding = this.boat;
         p.copy(this.c.rafts.drive(new THREE.Vector3(), 0));
         this.seatAllies();
       }

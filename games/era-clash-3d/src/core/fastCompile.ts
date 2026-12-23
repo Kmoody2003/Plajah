@@ -49,10 +49,50 @@ const yieldFrame = () => new Promise<void>((r) => { if (typeof requestAnimationF
  * its material and the milliseconds the build took. Read window.__shaderMisses (or eraclash3d.shaderMisses()).
  */
 let warming = 0;
+/**
+ * A draw whose GPU pipeline is new (a shader the warm-up missed: a crewman's katana on his first close-up)
+ * normally makes the GPU process compile it before the frame can go out: 10-15 s frozen on Chrome/D3D.
+ * Here every pipeline is asked for with createRenderPipelineAsync, as compileAsync does: the GPU builds it on
+ * its own thread, the frame goes out without that one object (three's isReady skips its draw), and it
+ * appears a frame or two later. ?syncpipes turns it off.
+ */
+export function installAsyncPipelines(renderer: THREE.WebGPURenderer) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pipes = (renderer as any)._pipelines; if (!pipes?.getForRender || pipes.__async) return;
+  pipes.__async = true;
+  const sink: Promise<void>[] = [];
+  pipes.updateForRender = (ro: unknown) => { pipes.getForRender(ro, sink); if (sink.length > 64) sink.length = 0; };
+}
+/**
+ * The JS half of a missed shader (three's node build, 20-500 ms each) can't go to another thread, but it can wait:
+ * once a frame has spent `budgetMs()` building, any further object that needs a fresh build skips its draw this
+ * frame and builds on a later one. A ship's crew coming into view then costs a few frames of a few ms each
+ * instead of one 3-5 s frame. Infinity while loading (the prerender wants everything built).
+ */
+export function installBuildBudget(renderer: THREE.WebGPURenderer, budgetMs: () => number) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const r = renderer as any, nodes = r._nodes;
+  if (!nodes?.needsRefresh || !r._renderObjectDirect || r.__budget) return;
+  r.__budget = true;
+  const SKIP = { skip: true };
+  let spent = 0, deferred = 0;
+  const tick = () => { spent = 0; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  const needs = nodes.needsRefresh.bind(nodes);
+  nodes.needsRefresh = (ro: { _nodeBuilderState?: unknown }, ...rest: unknown[]) => {
+    if (ro._nodeBuilderState !== undefined) return needs(ro, ...rest);
+    const fresh = !nodes.nodeBuilderCache.has(nodes.getForRenderCacheKey(ro));
+    if (fresh && spent >= budgetMs()) { deferred++; throw SKIP; }
+    const t0 = performance.now();
+    try { return needs(ro, ...rest); } finally { if (fresh) spent += performance.now() - t0; }
+  };
+  const direct = r._renderObjectDirect.bind(r);
+  r._renderObjectDirect = (...a: unknown[]) => { try { return direct(...a); } catch (e) { if (e !== SKIP) throw e; } };
+  (globalThis as unknown as { __buildDeferred: () => number }).__buildDeferred = () => deferred;
+}
 export function installShaderMissLog(renderer: THREE.WebGPURenderer) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nodes = (renderer as any)._nodes; if (!nodes?.getForRender) return;
-  const log: { t: number; ms: number; obj: string; mat: string; warm: boolean; shadow: boolean }[] = [];
+  const log: { t: number; ms: number; obj: string; uuid: string; mid: string; ctx: number; lk: number; mat: string; warm: boolean; shadow: boolean }[] = [];
   (globalThis as unknown as { __shaderMisses: typeof log }).__shaderMisses = log;
   const get = nodes.getForRender.bind(nodes);
   nodes.getForRender = (ro: { object: THREE.Object3D; material: THREE.Material; context?: unknown }, useAsync?: boolean) => {
@@ -60,7 +100,11 @@ export function installShaderMissLog(renderer: THREE.WebGPURenderer) {
     const r = get(ro, useAsync);
     if (nodes.nodeBuilderCache.size > n0) {
       const o = ro.object; let path = o.name || o.type; for (let a = o.parent, i = 0; a && i < 3; a = a.parent, i++) if (a.name) path = `${a.name}/${path}`;
-      log.push({ t: Math.round(t0), ms: Math.round(performance.now() - t0), obj: path, mat: `${ro.material.type}:${ro.material.name}`, warm: warming > 0, shadow: !!(ro.material as { isShadowMaterial?: boolean }).isShadowMaterial || /shadow|depth/i.test(ro.material.name ?? '') });
+      const ln = (ro as { lightsNode?: { getCacheKey?: () => number; _lights?: THREE.Light[] } }).lightsNode;
+      const lkey = ln?.getCacheKey?.() ?? 0;
+      const sets = ((globalThis as unknown as { __lightSets?: Record<string, string[]> }).__lightSets ??= {});
+      if (!sets[lkey]) sets[lkey] = (ln?._lights ?? []).map((l) => `${l.id}:${l.type}:${l.name || l.parent?.name || '?'}${l.castShadow ? '*' : ''}`);
+      log.push({ t: Math.round(t0), ms: Math.round(performance.now() - t0), obj: path, uuid: o.uuid, mid: ro.material.uuid, ctx: (ro as { context?: { id?: number } }).context?.id ?? -1, lk: (ro as { lightsNode?: { getCacheKey?: () => number } }).lightsNode?.getCacheKey?.() ?? 0, mat: `${ro.material.type}:${ro.material.name}`, warm: warming > 0, shadow: !!(ro.material as { isShadowMaterial?: boolean }).isShadowMaterial || /shadow|depth/i.test(ro.material.name ?? '') });
     }
     return r;
   };
@@ -165,6 +209,9 @@ export async function compileEverything(renderer: THREE.WebGPURenderer, scene: T
       if (!x.visible || (n !== undefined && n < 2)) { shown.push([x, x.visible, n]); x.visible = true; if (n !== undefined && n < 2) (x as unknown as { count: number }).count = 2; }
     }
     if (x.userData.emptySkip !== undefined && x.layers.mask === 0) { masks.push([x, x.layers.mask]); x.layers.mask = x.userData.emptySkip; }
+    // a figure past CharacterLod's hide distance (perfKit.ts) has its layers zeroed: warmed anyway, or the boat's crew,
+    // off camera through the opening, built their heads, katanas and armour on the first close-up (13-15 s frozen)
+    else if (x.userData.charLodMask !== undefined && x.layers.mask === 0) { masks.push([x, 0]); x.layers.mask = x.userData.charLodMask; }
   });
   // put everything back on the next microtask: three's projection (synchronous, inside compileAsync) has collected its
   // work items by then, so no live frame ever renders the whole valley unculled

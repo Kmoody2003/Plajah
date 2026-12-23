@@ -10,10 +10,9 @@ const BASE = '/games/era-clash/3d/assets/film/';
 /** Sayo's lines, shown as captions; the voice is in the clips. */
 export const FILM_LINES = SAYO_INTRO_IDS.map((id) => LINES[id].text);
 
-/** The opening as played: Kenne's Flow film, full screen (the default; ?intro=compare puts the engine film beside it). */
+/** ?intro=film: Kenne's Flow film alone, full screen (the default is the side-by-side, compareWanted). */
 export function filmWanted(params: URLSearchParams): boolean {
-  const m = params.get('intro');
-  return m === null || m === 'film';
+  return params.get('intro') === 'film';
 }
 
 // the film started by main.ts the moment the Chronicle ends, before the campaign chunk has booted (it needs no GPU)
@@ -101,11 +100,21 @@ export function playFlowFilm(): Promise<() => void> {
   });
 }
 
-/** ?intro=compare (a review layout): the Flow edit and the in-engine film side by side. */
+/**
+ * The opening as played (the default; also ?intro=compare): the Flow edit and the in-engine film side by side, under
+ * the early-development-build notice, so players see where the game is and what it's aiming at, and say so.
+ */
 export function compareWanted(params: URLSearchParams): boolean {
   const m = params.get('intro');
-  return m === 'compare' || m === 'compare-live';
+  return m === null || m === 'compare' || m === 'compare-live';
 }
+
+/** The banner over the side-by-side, and the small mark that stays in a corner while playing. */
+export const EARLY_BUILD = {
+  title: 'EARLY DEVELOPMENT BUILD',
+  line: 'You’re playing a work in progress: models, animation, speed and story are all still being built. Tell us what you think.',
+  mark: 'Early development build · work in progress',
+};
 
 /**
  * The in-engine opening pre-rendered (eraclash3d.renderOpening → film/engine/E01…E13.mp4): played back in the right
@@ -202,6 +211,10 @@ export function playFlowCompare(opts: { engineClips?: boolean } = {}): FlowCompa
     t.innerHTML = `<span style="background:#000c;border:1px solid #f0c46a99;border-radius:4px;padding:4px 10px">${text}</span><div style="margin-top:6px;font-weight:400;opacity:.8;letter-spacing:0">${sub}</div>`;
     root.appendChild(t);
   };
+  const early = document.createElement('div');
+  early.style.cssText = 'position:absolute;left:50%;top:4vh;transform:translateX(-50%);width:min(760px,86vw);text-align:center;background:#000c;border:1px solid #f0c46acc;border-radius:8px;padding:10px 16px';
+  early.innerHTML = `<div style="color:#f0c46a;letter-spacing:.14em">${EARLY_BUILD.title}</div><div style="margin-top:4px;font-weight:400;opacity:.9">${EARLY_BUILD.line}</div>`;
+  root.appendChild(early);
   tag('FLOW EDIT', '0', 'Google Flow clips');
   tag('IN-ENGINE', '50vw', 'potential in-game look, if the models get good enough');
   const unbuilt = document.createElement('div');

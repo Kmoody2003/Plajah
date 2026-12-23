@@ -90,6 +90,7 @@
     #prologue.out { opacity: 0; pointer-events: none; }
     #prologue .pr-stage { position: absolute; inset: 0; overflow: hidden; }
     #prologue .pr-art { position: absolute; inset: -4%; background-size: cover; background-position: center; opacity: 0; will-change: transform, opacity; }
+    #prologue .pr-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .9s ease; filter: saturate(.96) contrast(1.05) brightness(.9); pointer-events: none; }
     #prologue .pr-grade { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 44%, rgba(255,214,158,.08) 0%, rgba(12,7,5,.38) 64%, rgba(5,3,2,.82) 100%); }
     #prologue .pr-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
     #prologue .pr-vig { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.55) 0%, transparent 24%, transparent 62%, rgba(0,0,0,.84) 90%, rgba(0,0,0,.95) 100%); }
@@ -336,7 +337,8 @@
     html.tv #keys, html.tv #fps, html.tv #gear { display: none; }
     html.tv .bd-row { font-size: 24px; } html.tv .bd-chip, html.tv .bd-add { font-size: 16px; padding: 10px 14px; }
   </style>
-  <script type="module" crossorigin src="/games/era-clash/3d/play/assets/index-LOI9wCG4.js"></script>
+  <script type="module" crossorigin src="/games/era-clash/3d/play/assets/index-DnOLuSgJ.js"></script>
+  <link rel="modulepreload" crossorigin href="/games/era-clash/3d/play/assets/mobileStandard-DYUd_t9P.js">
 </head>
 <body>
   <div id="view"></div>
@@ -359,7 +361,7 @@
     <div id="stKicker" class="cz"></div><div id="stTitle" class="cz"></div><div id="stPlace" class="cz"></div>
     <div id="stBody" tabindex="0"></div><div id="stCheck"></div>
     <div class="hint">Tales of the Ages in 3D (preview): The Falling Petal, Chapter I. Fiction woven over real history.</div>
-    <div class="st-actions"><button class="btn" onclick="location.href='/games/era-clash/index.html'">Back</button><button id="stFull" class="btn">⛶ Full Screen</button><button id="stListen" class="btn">▶ Hear the tale</button><button id="stSkip" class="btn" style="display:none"><span class="gp gp-Y padonly">Y</span>Stop</button><button id="stCont" class="btn" style="display:none">Continue saved day</button><button id="stGo" class="btn primary"><span class="gp gp-A padonly">A</span>To Battle →</button></div>
+    <div class="st-actions"><button class="btn" onclick="location.href='/games/era-clash/index.html#campaigns'">Back</button><button id="stFull" class="btn">⛶ Full Screen</button><button id="stListen" class="btn">▶ Hear the tale</button><button id="stSkip" class="btn" style="display:none"><span class="gp gp-Y padonly">Y</span>Stop</button><button id="stCont" class="btn" style="display:none">Continue saved day</button><button id="stGo" class="btn primary"><span class="gp gp-A padonly">A</span>To Battle →</button></div>
     <div class="navhint"><span class="gp gp-DPAD">✚</span> choose · <span class="gp gp-A">A</span> select · <span class="gp gp-MENU">≡</span> to battle</div>
   </div></div>
   <div id="end"><div class="panel"><div id="endT" class="cz"></div><div id="endS"></div><button id="endAgain" class="btn">Fight Again</button> <button id="endBack" class="btn primary">Back to Era Clash</button></div></div>
@@ -399,6 +401,6 @@
       // until the game reports real steps, creep toward the first one so the bar is never dead
       window.__ldTimer = setInterval(function () { var b = document.getElementById('ldBar'), p = parseFloat(b.style.width) || 0; if (p < 8) { b.style.width = (p + 0.4) + '%'; document.getElementById('ldPct').textContent = Math.round(p) + '%'; } }, 200);
     })();
-  </script>
+  </script>
 </body>
 </html>

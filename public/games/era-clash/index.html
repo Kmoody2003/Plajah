@@ -286,6 +286,11 @@
         box-shadow: 0 6px 18px rgba(0,0,0,0.5);
       }
       .mode-btn:hover { border-color: #eec26a; transform: translateY(-2px); }
+      .c3d-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 12px; }
+      .c3d-row .c3d { width: 100%; margin: 0; }
+      .c3d-k { display: block; font-size: 11.5px; letter-spacing: 0.12em; color: #eec26a; margin-bottom: 3px; }
+      .c3d-k b { margin-left: 6px; padding: 1px 7px; border-radius: 9px; background: #7fae5a; color: #14200c; font-size: 10.5px; letter-spacing: 0.06em; }
+      @media (max-width: 640px) { .c3d-row { grid-template-columns: 1fr; } }
       .mode-btn .mb-t { font-weight: 900; font-size: 17px; letter-spacing: 0.05em; display: block; }
       .mode-btn .mb-d { font-family: "Alegreya", serif; font-size: 13.5px; color: #d8c193; display: block; margin-top: 4px; line-height: 1.35; }
       .diff-row { display: flex; align-items: center; gap: 8px; margin-top: 18px; color: #e8cf9a; font-family: "Cinzel", serif; font-size: 12px; letter-spacing: 0.1em; }
@@ -856,10 +861,18 @@
           <p class="onl-top" style="margin-bottom:10px">Each tale follows one warrior through a true age of their homeland — read the chapter, then fight it on the field beside your companions. Win the battle to reach the next checkpoint and unlock the next chapter. A full tale runs about 30–40 minutes.</p>
           <!-- The Falling Petal in full 3D (games/era-clash-3d): served at / by its dev server (port 4340), at
                /games/era-clash/3d/play/ once built -->
-          <button class="mode-btn" id="camp3d" style="width:100%;margin:0 0 12px;border-color:#e8b058;background:linear-gradient(90deg,rgba(150,70,30,0.35),rgba(20,16,12,0.6))">
-            <span class="mb-t">⛩ The Falling Petal — 3D · Chapter I: Smoke Over the Valley</span>
-            <span class="mb-d">Play Haru's tale as a full 3D brawler: land on the beach at Otsu-no-ura, break through the town gate, free the captives and fight up to the castle as the town burns.</span>
-          </button>
+          <div class="c3d-row">
+            <button class="mode-btn c3d" id="camp3d" style="border-color:#e8b058;background:linear-gradient(90deg,rgba(150,70,30,0.35),rgba(20,16,12,0.6))">
+              <span class="c3d-k">CAMPAIGN 1 · 3D</span>
+              <span class="mb-t">⛩ Haru · The Falling Petal</span>
+              <span class="mb-d">Chapter I, Smoke Over the Valley. Land on the beach at Otsu-no-ura, break through the town gate, free the captives and fight up to the castle as the town burns.</span>
+            </button>
+            <button class="mode-btn c3d" id="camp3dZumbi" style="border-color:#7fae5a;background:linear-gradient(90deg,rgba(52,98,44,0.4),rgba(20,16,12,0.6))">
+              <span class="c3d-k">CAMPAIGN 2 · 3D <b>EARLY PREVIEW</b></span>
+              <span class="mb-t">Zumbi · Ashes of the Free</span>
+              <span class="mb-d">Walk the free settlement of Palmares, before and after the raid. No fighting here yet: his first four missions are in the tales below.</span>
+            </button>
+          </div>
           <div class="camp-grid" id="campGrid"></div>
           <div class="diff-row">READING
             <div class="seg" id="campModeSeg">
@@ -5376,7 +5389,11 @@
     /* ---------- campaign flow ---------- */
     document.getElementById("camp3d").addEventListener("click", function(){
       var dev = location.port === "4340";
-      location.href = dev ? "/" : "/games/era-clash/3d/play/index.html";
+      /* the stamp makes the browser fetch the page fresh, so a rebuilt campaign is never hidden behind a saved copy */
+      location.href = dev ? "/" : "/games/era-clash/3d/play/index.html?b=" + Date.now();
+    });
+    document.getElementById("camp3dZumbi").addEventListener("click", function(){
+      location.href = location.port === "4340" || location.port === "4346" ? "/palmares.html" : "/games/era-clash/3d/play/palmares.html?b=" + Date.now();
     });
     function openCampaign(){
       game.mode = "campaign"; game.attract = true; brawl = null;
@@ -6189,7 +6206,7 @@
         else pick = card(sel.p1) || card(navLast.p1);
         if (!pick) pick = ok(layer.querySelector(".char-card"));
       }
-      else if (id === "campaignScreen") pick = (navLast.warrior ? ok(layer.querySelector('.camp-card[data-w="' + navLast.warrior + '"]')) : null) || ok(layer.querySelector(".camp-card"));
+      else if (id === "campaignScreen") pick = (navLast.warrior ? ok(layer.querySelector('.camp-card[data-w="' + navLast.warrior + '"]')) : null) || ok($("camp3d")) || ok(layer.querySelector(".camp-card"));
       else if (id === "onlineScreen") pick = ok($("btnCreateInvite"));
       else if (id === "storyScreen") pick = ok($("btnStoryGo"));
       else if (id === "campEndScreen") pick = ok($("btnCampNext")) || ok($("btnCampRetry")) || ok($("btnCampMap"));
@@ -6624,6 +6641,7 @@
       $("mode2p").addEventListener("click", function(){ audio(); game.mode = "2p"; sfx("click"); openSelect(); });
       $("modeOnline").addEventListener("click", function(){ audio(); game.mode = "online"; sfx("click"); openSelect(); });
       $("modeCampaign").addEventListener("click", function(){ audio(); sfx("click"); openCampaign(); });
+      if (location.hash === "#campaigns") setTimeout(openCampaign, 0);      /* back from a 3D campaign */
       $("campBack").addEventListener("click", function(){ sfx("click"); game.mode = "cpu"; game.attract = true; showScreen("menuScreen"); });
       document.querySelectorAll("#campModeSeg button").forEach(function(b){
         b.addEventListener("click", function(){

@@ -261,6 +261,18 @@ export const preloadMobs = (kinds: MobKind[]) => Promise.all(kinds.flatMap((kind
 
 type State = 'idle' | 'wander' | 'chase' | 'attack' | 'hurt' | 'dead' | 'follow' | 'block' | 'down';
 
+const allMobMats = new Set<THREE.MeshStandardMaterial>();
+/**
+ * Warm-up aid: a foe fading out after death turns his materials transparent (another shader). Run `warm` once
+ * with every foe material transparent so the first kill doesn't build them mid-fight; then put them back.
+ */
+export async function warmMobFades(warm: () => Promise<unknown>) {
+  const flipped: THREE.MeshStandardMaterial[] = [];
+  for (const m of allMobMats) if (!m.transparent) { m.transparent = true; m.needsUpdate = true; flipped.push(m); }
+  if (!flipped.length) return 0;
+  try { await warm(); } finally { for (const m of flipped) { m.transparent = false; m.needsUpdate = true; } }
+  return flipped.length;
+}
 export class Mob {
   /** Ground the raiders won't step onto (deep water: waterways.ts). */
   static blocked: ((x: number, z: number) => boolean) | null = null;
@@ -464,8 +476,11 @@ export class Mob {
         // close-ups: the paint stays crisp at the fight camera's glancing angles
         for (const t of [mat.map, mat.normalMap]) if (t && t.anisotropy < 8) { t.anisotropy = 8; t.needsUpdate = true; }
         if (k.ghostly) { mat.transparent = true; mat.opacity = 0.72; mat.depthWrite = false; mat.emissive = new THREE.Color(0x4a7a8a); mat.emissiveIntensity = 0.6; }
+        // never exactly 0: three keys a shader on zero/non-zero numbers, so the first hit flash (0 → 0.14) built a
+        // second shader for every piece of every foe, mid-fight. 1e-4 of emissive is invisible.
+        if (!mat.emissiveIntensity) mat.emissiveIntensity = 1e-4;
         m.material = mat;
-        this.mats.push(mat);
+        this.mats.push(mat); allMobMats.add(mat);
       });
       // Feet on the ground.
       const b = new THREE.Box3().setFromObject(body);
@@ -796,7 +811,7 @@ export class Mob {
     }
     // Hit flash.
     this.flash = Math.max(0, this.flash - dt);
-    for (const m of this.mats) m.emissiveIntensity = this.flash > 0 ? 0.14 * (this.flash / 0.08) : k.ghostly ? 0.6 : 0;
+    for (const m of this.mats) m.emissiveIntensity = this.flash > 0 ? 0.14 * (this.flash / 0.08) : k.ghostly ? 0.6 : 1e-4;
     if (this.flash > 0) for (const m of this.mats) m.emissive?.setRGB(1, 0.62, 0.42);
     else if (k.ghostly) for (const m of this.mats) m.emissive?.setHex(0x4a7a8a);
     this.animate(dt);

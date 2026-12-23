@@ -13,7 +13,8 @@ import { initKTX2 } from './core/ktx2';
 import { setTextureTier, setReflectEnabled, preloadKtxSurfaces } from './core/materials';
 import { findPackage, makeResolver, installResolver } from '../../../services/gamePackages/assetResolver';
 import { pickTier } from '../../../services/gamePackages/tiers';
-import { installShaderMissLog } from './core/fastCompile';
+import { installShaderMissLog, installAsyncPipelines, installBuildBudget } from './core/fastCompile';
+import { startPerfLog } from './core/perfLog';
 import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
 import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import {
@@ -31,7 +32,7 @@ import {
 import { CollisionWorld } from './core/collision';
 import { PlayerController } from './core/player';
 import { loadJack, prefetchHero, type Character, type CombatMove } from './core/character';
-import { Mob, preloadMobs, warmStandIns, type MobKind } from './core/mobs';
+import { Mob, preloadMobs, warmStandIns, warmMobFades, type MobKind } from './core/mobs';
 import { CAST_RIG, NAMED, tickCastRigs, scanCastRigs } from './core/castRig';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
@@ -65,7 +66,7 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { Opening } from './opening';
-import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady, takeEarlyCompare, takeEarlyFilm } from './flowFilm';
+import { filmWanted, playFlowFilm, compareWanted, playFlowCompare, engineClipsReady, takeEarlyCompare, takeEarlyFilm, EARLY_BUILD } from './flowFilm';
 import { Naval } from './naval';
 import { Interactions, type Offer, type OfferKind } from './core/interact';
 import { Traverse } from './core/traverse';
@@ -173,6 +174,7 @@ console.info(`[eraclash3d] GPU ${adapterInfo?.vendor ?? '?'} ${adapterInfo?.arch
 const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true });
 setLoad(14, 'Waking the graphics card');
 await renderer.init();
+if (!params.has('syncpipes')) installAsyncPipelines(renderer);
 if (params.has('shaderlog')) installShaderMissLog(renderer);   // dev: shaders built in live frames (stalls)
 setLoad(20, 'Preparing textures');
 const ktx = initKTX2(renderer);
@@ -572,6 +574,8 @@ const say = (id: string, prio?: 0 | 1 | 2) => { void voice.say(id, { once: prio 
 // ── Prologue Cutscene → 3D Opening Cutscene → Playable Control (zero frozen spawn gap!) ────────────────
 type Mode = 'story' | 'play' | 'won' | 'lost';
 let mode: Mode = 'story';
+// in play, a frame builds at most ~6 ms of missed shaders; the rest wait a frame (core/fastCompile.ts). ?nobudget
+if (!params.has('nobudget')) installBuildBudget(renderer, () => (mode === 'play' ? 6 : Infinity));
 let sunFocus: THREE.Vector3 | null = null;
 let mistBefore = 0;
 const opening = new Opening({
@@ -634,7 +638,9 @@ const naval = new Naval({
   onLanded: () => startSection(0),
   hud: (t) => { $('hudWave').textContent = t; },
   audio: { actx, out: sfxBus },
-  warm: () => post.warm(scene, camera, true),   // the boat cutaways: the valley's pipelines rebuilt under the sea's light
+  // the boat cutaways: the valley's pipelines rebuilt under the sea's light. Once the first view was drawn ahead
+  // (prerenderFirstView, under the opening) it builds nothing new, and its whole-scene pass held a frame ~1.6 s
+  warm: () => performance.getEntriesByName('era:first-view').length ? Promise.resolve() : post.warm(scene, camera, true),
 });
 let continuing = false;
 let entered = false;
@@ -665,7 +671,17 @@ async function warmFoes(crowd: Promise<unknown>) {
     for (const m of stand) holder.add(m.object);
     scene.add(holder);
     scanCastRigs(scene);   // their wind materials now, so the warm-up builds what is really drawn
+    // and whatever stands hidden now to be shown later: the kit and props the cast swap in (katana, helmet, back
+    // shield), close-up heads, the raid's fires. Unwarmed, they built ~140 pipelines in the frame the first ship
+    // caught fire (13 s frozen). warmShow shows them for the warm-up's projection only (core/fastCompile.ts).
+    {
+      const hasMesh = (o: THREE.Object3D): boolean => (o as THREE.Mesh).isMesh || o.children.some(hasMesh);
+      const mark = (o: THREE.Object3D) => { if (!o.visible && hasMesh(o)) o.userData.warmShow = true; for (const c of o.children) mark(c); };
+      for (const c of scene.children) mark(c);
+    }
     await post.warm(scene, camera, true);
+    // and the same foes fading after a kill (transparent): the deck fight's first deaths built these live
+    if (!params.has('nofadewarm')) await warmMobFades(() => post.warm(scene, camera, true));
     console.info(`[eraclash3d] foe + crowd shaders warmed: ${stand.length} foe looks in ${Math.round(performance.now() - t0)} ms`);
   } catch (e) { console.warn('[eraclash3d] foe warm-up', e); }
   finally { holder.removeFromParent(); performance.mark('era:foes-warm'); }
@@ -678,7 +694,8 @@ async function warmFoes(crowd: Promise<unknown>) {
  * the batch sized to ~40 ms, so the film above keeps playing; by the hand-over every record exists.
  */
 async function prerenderFirstView(budgetMs = 40) {
-  const covered = () => flowFilmUp || (prologue.active && !opening.active) || params.has('prerender');   // ?prerender: dev, direct play
+  // only while something covers the canvas and play hasn't begun: it hides meshes and moves the camera
+  const covered = () => mode !== 'play' && (flowFilmUp || (prologue.active && !opening.active) || params.has('prerender'));   // ?prerender: dev, direct play
   if (!covered() || params.has('noprerender')) return;
   const t0 = performance.now();
   const boat = CH === 0 && !params.has('nosea') ? rafts.list[naval.boat] : null;
@@ -689,6 +706,9 @@ async function prerenderFirstView(budgetMs = 40) {
   camera.position.copy(at).addScaledVector(fwd, -player.camDist).add(new THREE.Vector3(0, 1.9, 0));
   camera.lookAt(at.clone().addScaledVector(fwd, 12).add(new THREE.Vector3(0, 1.2, 0)));
   camera.updateMatrixWorld();
+  // figures CharacterLod hides by distance (layers zeroed) are drawn too: their first close-up is a cutscene
+  const lodHidden: THREE.Object3D[] = [];
+  scene.traverse((o) => { if (o.userData.charLodMask !== undefined && o.layers.mask === 0) { o.layers.mask = o.userData.charLodMask; lodHidden.push(o); } });
   const meshes: THREE.Object3D[] = [];
   scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.visible) meshes.push(o); });
   for (const m of meshes) m.visible = false;
@@ -701,6 +721,7 @@ async function prerenderFirstView(budgetMs = 40) {
       for (let k = i; k < end; k++) meshes[k].visible = true;
       i = end;
       world.forest.cull(camera);
+      world.forest.showAllForWarm();
       post.pipeline.render();
       frames++;
       const took = performance.now() - t;
@@ -716,6 +737,7 @@ async function prerenderFirstView(budgetMs = 40) {
       camera.lookAt(at.clone().addScaledVector(f, 12).add(new THREE.Vector3(0, 1.2, 0)));
       camera.updateMatrixWorld();
       world.forest.cull(camera);
+      world.forest.showAllForWarm();
       post.pipeline.render();
       frames++;
       await new Promise<void>((r) => requestAnimationFrame(() => r()));
@@ -723,6 +745,7 @@ async function prerenderFirstView(budgetMs = 40) {
   } catch (e) { console.warn('[eraclash3d] first-view prerender', e); }
   finally {
     for (let k = i; k < meshes.length; k++) meshes[k].visible = true;
+    for (const o of lodHidden) if (o.userData.charLodMask !== undefined) o.layers.mask = 0;   // CharacterLod still holds them hidden
     camera.position.copy(oldPos); camera.quaternion.copy(oldRot); camera.updateMatrixWorld();
     clock.getDelta();
     performance.mark('era:first-view');
@@ -766,7 +789,7 @@ const stage1GpuReady = (async () => {
   prologue.markWorldReady();
   // the in-engine opening's sets (13 shots, the rig cast) only when it is what plays: under the Flow film they were
   // built and compiled for nothing while the game waited on them
-  if (openingShouldPlay && !filmWanted(params)) {
+  if (openingShouldPlay && !filmWanted(params) && !(compareWanted(params) && await engineClipsReady(params))) {
     setLoad(92, 'Preparing the opening film');
     await opening.prepare().catch((e) => console.warn('[eraclash3d] opening prepare', e));
   }
@@ -835,6 +858,7 @@ async function enter(req: PrologueEnterRequest) {
     await cmp.done;
     loadNote = null; cmp.onBeat = null;
     await stage1GpuReady.catch(() => {});
+    if (!engineStarted) await foesWarm();   // as the film path: the first raider crew must not build its shaders on sight
     if (engineStarted) opening.skip(); else opening.release();
     player.teleport(world.spawn.position, world.spawn.yaw);
     allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
@@ -911,7 +935,17 @@ async function enter(req: PrologueEnterRequest) {
 }
 
 /** The chapter's first beat, after the Read Prologue (and the 3D Opening). The naval mission takes over from here. */
+/** The early-build mark: a small corner label for as long as the game is played (?nobuildmark hides it, for capture). */
+function showBuildMark() {
+  if (params.has('nobuildmark') || document.getElementById('buildMark')) return;
+  const m = document.createElement('div');
+  m.id = 'buildMark';
+  m.textContent = EARLY_BUILD.mark;
+  m.style.cssText = 'position:fixed;left:12px;bottom:10px;z-index:50;pointer-events:none;font:500 12px/1.2 system-ui,sans-serif;color:#f6ecd8;opacity:.6;background:#0008;padding:4px 8px;border-radius:4px;letter-spacing:.03em';
+  document.body.appendChild(m);
+}
 function beginChapter() {
+  showBuildMark();
   void music.go('explore').then(() => music.warm());
   mode = 'play';
   performance.mark('era:play');
@@ -1819,7 +1853,7 @@ function lose() {
   setTimeout(() => { $('endT').textContent = 'Haru Falls'; $('endS').textContent = 'The field is lost — but the tale is not. Fight it again.'; $('end').classList.add('on'); document.exitPointerLock?.(); }, 1400);
 }
 $('endAgain').addEventListener('click', () => location.reload());
-$('endBack').addEventListener('click', () => { location.href = '/games/era-clash/index.html'; });
+$('endBack').addEventListener('click', () => { location.href = '/games/era-clash/index.html#campaigns'; });
 
 // ── The frame ───────────────────────────────────────────────────────────────────────────────────────
 let simTime = 0, internalH = Number(params.get('res')) || Q.res, frameEma = 16, scaleTimer = 0;
@@ -2186,8 +2220,14 @@ renderer.setAnimationLoop(() => {
   desktopUltraSync?.pushFrame(raw);
   dynres?.afterRender(raw);
   pacer.judge(Math.min(raw, 0.25), performance.now() - loopStart);
-  if (params.has('fps')) $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality} · ${lock30 ? '30 lock' : '60 aim'} · work ${pacer.workMs.toFixed(1)} ms`;
+  if (params.has('fps')) {
+    const draws = (renderer.info.render as { drawCalls?: number }).drawCalls ?? 0;
+    $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality} · ${lock30 ? '30 lock' : '60 aim'} · cpu ${pacer.workMs.toFixed(1)} ms · gpu ${dynres?.gpuMs?.toFixed(1) ?? '?'} ms · ${draws} draws`;
+    perfLog ??= startPerfLog(() => ({ gpu: `${adapterInfo?.vendor ?? '?'} ${adapterInfo?.architecture ?? ''}`.trim(), tier: tierChoice.tier, quality }));
+    perfLog.frame({ dtMs: raw * 1000, workMs: performance.now() - loopStart, gpuMs: dynres?.gpuMs ?? null, draws, res: internalH, lock30, what: mode === 'play' ? ((naval.phase === 'sea' || naval.phase === 'return') ? `sea:${naval.raidState}` : `section ${section}`) : mode });
+  }
 });
+let perfLog: ReturnType<typeof startPerfLog> | null = null;
 
 // ── Dev hooks (Ravencrest pattern): simulate without rendering, capture review frames ──────────────────
 // ── Quests (quests.ts): the main road to the castle and the deeds for the city; the castle gate is shut until the

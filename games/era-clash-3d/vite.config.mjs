@@ -46,5 +46,7 @@ export default defineConfig(({ command }) => ({
   cacheDir: path.resolve(here, '../../node_modules/.vite-eraclash-3d'),
   optimizeDeps: { entries: [path.resolve(here, 'index.html')], include: ['three', 'three/webgpu', 'three/tsl', 'three-mesh-bvh'] },
   server: { host: '127.0.0.1', port: 4340, strictPort: true, fs: { allow: [path.resolve(here, '../..')] } },
-  build: { outDir: path.resolve(here, '../../public/games/era-clash/3d/play'), emptyOutDir: true, target: 'es2022', chunkSizeWarningLimit: 4000 },
+  build: { outDir: path.resolve(here, '../../public/games/era-clash/3d/play'), emptyOutDir: true, target: 'es2022',
+    // Haru's campaign, and Palmares, the opening place of Zumbi's
+    rollupOptions: { input: [path.resolve(here, 'index.html'), path.resolve(here, 'palmares.html')] }, chunkSizeWarningLimit: 4000 },
 }));

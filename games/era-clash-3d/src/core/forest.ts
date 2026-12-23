@@ -546,6 +546,14 @@ export class Forest {
   }
 
   /** Pack only the instances inside the camera frustum to the front; call once per frame before rendering. */
+  /**
+   * For a warm-up draw only: every culled set shown with at least one instance, so each gets its draw records and its
+   * shadow-pass pipelines now. A set with nothing in view is hidden (cull), so it built them on first sight instead:
+   * ~460 forest shadow pipelines in the first seconds at sea, 3-6 s of frames. The next cull() puts the counts back.
+   */
+  showAllForWarm() {
+    for (const s of this.cullSets) for (const m of s.meshes) if (m.count === 0) { m.count = 1; m.visible = true; }
+  }
   cull(camera: THREE.Camera) {
     if (!Forest.cull) { if (this.packed) this.unpack(); return; }
     this.packed = true;
