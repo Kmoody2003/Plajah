@@ -23,7 +23,7 @@
       "That night he climbed to the ridge and stood the whole watch, and Bento the woodcutter stood it with him. Far below, a rider was carrying a letter up from the coast. The governor was offering peace. Here Part One ends."
     ],
     chapters: [
-      { title: "The Cold Hearth", place: "His village, still burning", stage: "palmares", allies: [],
+      { title: "The Cold Hearth", place: "His village, still burning", stage: "palmares", music: "palmares-raid", allies: [],
         goal: "Drive out the looters", grit: [.2, 1.6], captives: [560, 1650, 2780],
         story: [
           "The looters had stayed behind the column to pick through the ash. There were not many of them. They had been told the men of this village were dead or in chains, and they had put down their weapons to carry more.",
@@ -57,7 +57,7 @@
           { at: 2, who: "ZUMBI", s: "First I find who held the lamp." },
           { at: "won", who: "DANDARA", s: "Forty living people, Zumbi. And you are counting two dead ones." }
         ] },
-      { title: "Cane Fire", place: "A sugar mill near Porto Calvo", stage: "ndongo", allies: [{ c: "nzinga", n: "Dandara" }],
+      { title: "Cane Fire", place: "A sugar mill near Porto Calvo", stage: "ndongo", music: "palmares-raid", allies: [{ c: "nzinga", n: "Dandara" }],
         goal: "Reach the locked quarters", grit: [.28, 1.4], captives: [700, 1500, 1900, 2560, 2960],
         story: [
           "A cane field burns faster than a man can run. Zumbi knew it, and lit it anyway, because a captain will come out to save a harvest when he would never come out to fight. Then the wind went round.",
@@ -74,7 +74,7 @@
           { at: 2, who: "DANDARA", s: "You lit it. Help me break the door!" },
           { at: "won", who: "DANDARA", s: "Not all of them. Look at me. Not all of them came out." }
         ] },
-      { title: "The Man Who Showed the Way", place: "The woodcutters' ridge", stage: "araucania", allies: [],
+      { title: "The Man Who Showed the Way", place: "The woodcutters' ridge", stage: "araucania", music: "palmares-raid", allies: [],
         goal: "Take the guide", grit: [.17, 1.75],
         story: [
           "Dandara had not spoken to him since the mill. She had only told him where the guide was: a woodcutter named Bento, on the high ridge, with de Brito's sergeant guarding him or keeping him, she could not tell which.",
@@ -288,7 +288,7 @@
     ui(); audio(); showScreen(null); hud(false); game.screen = "film"; game.mode = "campaign"; game.attract = false; brawl = null;
     film = { i: 0, t: 0, last: -1, clock: 0, ts: 0, done: done, cap: null, pad: true, env: Object.assign({}, EraRig.env) };
     Object.assign(EraRig.env, { rim: [1, .7, .45], rimK: .35, amb: [.95, .9, .9], ambK: .3, wind: .4 });
-    document.body.classList.add("in-fight"); skipBtn.style.display = "block"; startMusic("aztec"); musicMuffle(true);
+    document.body.classList.add("in-fight"); skipBtn.style.display = "block"; startMusic("palmares"); musicMuffle(true);
   }
   function endFilm(){
     if (!film) return; var f = film; film = null; Object.assign(EraRig.env, f.env); skipBtn.style.display = "none"; live.textContent = ""; upright(false); tall = null; canvas.style.objectFit = ""; musicMuffle(false); musicDuck(1, 0);

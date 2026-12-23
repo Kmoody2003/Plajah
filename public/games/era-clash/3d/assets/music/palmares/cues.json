@@ -1,0 +1,107 @@
+{
+ "alarm": {
+  "set": "call",
+  "loop": 5.4,
+  "pulse": 0.15
+ },
+ "arrive": {
+  "set": "call",
+  "loop": 2.4,
+  "pulse": 0.2
+ },
+ "circle": {
+  "set": "day",
+  "loop": 38.4,
+  "pulse": 0.2
+ },
+ "drive": {
+  "set": "raid",
+  "loop": 36,
+  "pulse": 0.15
+ },
+ "feast-drums": {
+  "set": "feast",
+  "loop": 34.56,
+  "pulse": 0.18
+ },
+ "feast-tune": {
+  "set": "feast",
+  "loop": 34.56,
+  "pulse": 0.18
+ },
+ "horns": {
+  "set": "raid",
+  "loop": 36,
+  "pulse": 0.15
+ },
+ "hunt-drums": {
+  "set": "hunt",
+  "loop": 46.08,
+  "pulse": 0.24
+ },
+ "hunt-tune": {
+  "set": "hunt",
+  "loop": 46.08,
+  "pulse": 0.24
+ },
+ "lament": {
+  "set": "raid",
+  "loop": 36,
+  "pulse": 0.15
+ },
+ "lead": {
+  "set": "day",
+  "loop": 38.4,
+  "pulse": 0.2
+ },
+ "night": {
+  "set": "night",
+  "loop": 37.44,
+  "pulse": 0.26
+ },
+ "path": {
+  "set": "day",
+  "loop": 38.4,
+  "pulse": 0.2
+ },
+ "river-drums": {
+  "set": "river",
+  "loop": 36.48,
+  "pulse": 0.19
+ },
+ "river-tune": {
+  "set": "river",
+  "loop": 36.48,
+  "pulse": 0.19
+ },
+ "sleep-drums": {
+  "set": "sleep",
+  "loop": 43.2,
+  "pulse": 0.3
+ },
+ "sleep-tune": {
+  "set": "sleep",
+  "loop": 43.2,
+  "pulse": 0.3
+ },
+ "toll": {
+  "set": "raid",
+  "loop": 36,
+  "pulse": 0.15
+ },
+ "dance": {
+  "set": "dance",
+  "loop": 38.4,
+  "pulse": 0.2
+ },
+ "feast": {
+  "set": "feast",
+  "loop": 34.56,
+  "pulse": 0.18
+ },
+ "run": {
+  "set": "run",
+  "loop": 36,
+  "pulse": 0.15
+ }
+}

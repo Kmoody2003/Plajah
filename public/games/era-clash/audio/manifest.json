@@ -311,6 +311,27 @@
    "key": "D yo",
    "loopStart": 7.65,
    "loopEnd": 67.65
+  },
+  "palmares": {
+   "file": "../3d/assets/music/palmares/dance.mp3",
+   "title": "The Hills of Palmares",
+   "bpm": 100,
+   "loopStart": 0.12,
+   "loopEnd": 38.52
+  },
+  "palmares-raid": {
+   "file": "../3d/assets/music/palmares/run.mp3",
+   "title": "The Run Home",
+   "bpm": 133,
+   "loopStart": 0.12,
+   "loopEnd": 36.12
+  },
+  "palmares-feast": {
+   "file": "../3d/assets/music/palmares/feast.mp3",
+   "title": "The Feast",
+   "bpm": 111,
+   "loopStart": 0.12,
+   "loopEnd": 34.68
   }
  },
  "sfx": {

@@ -1175,7 +1175,7 @@
          score cue until each arena gets its own. */
       { id:"zulu", name:"The Royal Kraal", img:"assets/stage-zulu.webp", theme:"aztec",
         mid:"rgba(29,25,18,0.5)", fg:"#251e16", fg2:"#362c20", prop:"none" },
-      { id:"ndongo", name:"Ndongo Highlands", img:"assets/stage-ndongo.webp", theme:"aztec",
+      { id:"ndongo", name:"Ndongo Highlands", img:"assets/stage-ndongo.webp", theme:"palmares-feast",
         mid:"rgba(23,22,20,0.5)", fg:"#271510", fg2:"#381f18", prop:"none" },
       { id:"kush", name:"Meroë of the Pyramids", img:"assets/stage-kush.webp", theme:"rome",
         mid:"rgba(46,33,21,0.5)", fg:"#37291c", fg2:"#513c29", prop:"none" },
@@ -1189,7 +1189,7 @@
         mid:"rgba(31,27,22,0.5)", fg:"#281c12", fg2:"#3a291b", prop:"none" },
       { id:"araucania", name:"Araucanía", img:"assets/stage-araucania.webp", theme:"norse",
         mid:"rgba(23,24,26,0.5)", fg:"#1f1e1d", fg2:"#2d2c2a", prop:"none" },
-      { id:"palmares", name:"The Hills of Palmares", img:"assets/stage-palmares.webp", theme:"aztec",
+      { id:"palmares", name:"The Hills of Palmares", img:"assets/stage-palmares.webp", theme:"palmares",
         mid:"rgba(29,27,19,0.5)", fg:"#2a241b", fg2:"#3e3528", prop:"none" }
     ];
 
@@ -5515,7 +5515,7 @@
       showScreen(null); hud(true);
       document.body.classList.add("campaign-fight");
       updateTouchVisibility();
-      startMusic(stageById(ch.stage).theme);
+      startMusic(ch.music || stageById(ch.stage).theme);
       announce("CHAPTER " + ["I","II","III","IV","V"][chapterIdx], 1100);
       if (!CAMP.toldDepth){ CAMP.toldDepth = true; toast(isTouch() ? "▲ ▼ walk across the field · JUMP jumps · BLK blocks" : "W/S or ↑/↓ walk across the field · Space jumps · Left Shift blocks"); }
     }
