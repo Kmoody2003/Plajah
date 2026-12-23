@@ -151,7 +151,7 @@ const PARALLAX_NEAR = 30;
  * the deepest point sinks, in UV units. The derivatives are taken first, in uniform control flow, then the march runs
  * only inside PARALLAX_NEAR (a branch: explicit-gradient samples are legal there). 4 layers + a linear refinement.
  */
-function parallaxUv(u: N, height: (uv: N, gx: N, gy: N) => N, depth: number, layers = 4): N {
+export function parallaxUv(u: N, height: (uv: N, gx: N, gy: N) => N, depth: number, layers = 4): N {
   const { T, B, n, gx, gy } = derivFrame(u);
   const v: N = (positionView as N).negate().normalize();
   const vz: N = v.dot(n).max(0.3);   // grazing views capped: no smearing at the horizon
@@ -159,11 +159,12 @@ function parallaxUv(u: N, height: (uv: N, gx: N, gy: N) => N, depth: number, lay
   const near: N = (positionView as N).z.negate().lessThan(PARALLAX_NEAR);
   return Fn(() => {
     const res: N = (u as N).toVar();
+    const march: N = (dir as N).toVar();   // evaluated outside the branch: what it is made of (the view-space normal) is used after it
     If(near, () => {
       let found: N = float(0), out: N = u, prevUv: N = u, prevDiff: N = height(u, gx, gy).sub(1);
       for (let i = 1; i <= layers; i++) {
         const d = i / layers;
-        const ui: N = u.sub(dir.mul(d));
+        const ui: N = u.sub(march.mul(d));
         const diff: N = float(d).sub(float(1).sub(height(ui, gx, gy)));   // ≥ 0 once the ray is below the surface
         const hit: N = smoothstep(-0.0001, 0.0001, diff).mul(float(1).sub(found));
         const t: N = prevDiff.negate().div(diff.sub(prevDiff).max(1e-4)).clamp(0, 1);
@@ -171,7 +172,7 @@ function parallaxUv(u: N, height: (uv: N, gx: N, gy: N) => N, depth: number, lay
         found = found.add(hit);
         prevUv = ui; prevDiff = diff;
       }
-      res.assign(mix(u.sub(dir), out, found.clamp(0, 1)));   // never hit: the deepest layer
+      res.assign(mix(u.sub(march), out, found.clamp(0, 1)));   // never hit: the deepest layer
     });
     return res;
   })();
@@ -198,6 +199,8 @@ function macroTex() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
   return (_macroTex = t);
 }
+/** The same noise for other world-space work (buildingWeather.ts). */
+export const macroTexture = () => macroTex();
 /** Anti-tiling variation in world space: about −1…1 over ~12 m (a wall's or a street's length), one fetch. */
 export const macroVar = (): N => texture(macroTex(), positionWorld.xz.add(vec2(positionWorld.y.mul(0.7), positionWorld.y.mul(-0.4))).mul(1 / 12)).r.sub(0.5).mul(3.2).clamp(-1, 1);
 /** Albedo + roughness through cavity and macro variation. `h` 0…1 (the set's height); `cavity` its strength. */
@@ -303,6 +306,9 @@ export function sheetMaterial(name: typeof SHEET_MATERIALS[number], repeat: [num
   m.metalness = 0;
   return m;
 }
+
+/** A sheet's colour map, for a second look at it (large-scale variation over a long wall). */
+export const sheetAlbedo = (name: typeof SHEET_MATERIALS[number]) => tex(`/games/era-clash/3d/assets/textures/sheets/${name}/albedo.jpg`, true);
 
 /** Rain on the world (0…1): weather.ts sets it; puddles ripple while it falls. */
 export const rainAmount = uniform(0);

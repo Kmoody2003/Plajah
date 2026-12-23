@@ -1,23 +1,23 @@
 // The end of Act I (docs/era-clash-3d-act2-volcano.md): past the forecourt a road climbs a ridge to the castle on its
-// hill (the keep the whole city looks up at, landmarks.ts), and Hōrin-ji (proposed) stands on a terrace beside the
+// hill (the keep the whole city looks up at, castle.ts), and Hōrin-ji (proposed) stands on a terrace beside the
 // road, with its bell house and the stable where the horses wait for the ride up the mountain.
 //
 // The hill, the road and the temple terrace are shaped in the terrain (castleHillCut, called from heightAt); this
-// file builds what stands on them: the ishigaki rim and the plastered walls round the castle's top, the gate, the
-// keep's door, and the temple.
+// file builds the temple and its stable. The castle, its walls and gates: castle.ts.
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
-import { boxGeo, gableGeo } from './village';
+import { boxGeo } from './village';
+import { at, irimoya, kirizuma, wallCap, walls } from './sengokuKit';
+import type { TownKit } from './townKit';
+import { toro } from './outworksKit';
 import { walkRamp } from './waterways';
 import { swapPart } from './flowAssets';
+import { CASTLE_HILL, KEEP_DOOR, rimDistance, toWorld } from './castle';
 
-/** The castle's hilltop (the landmark keep stands at its centre, at `top`). */
-export const CASTLE_HILL = { x: 62, z: 400, top: 46, r: 46 };
 /** Hōrin-ji's terrace (west of the road), its level, and its gate on the east side. */
 export const TEMPLE = { x: -22, z: 262, hw: 21, hd: 19, y: 18.4 };
-/** The keep faces the town (landmarks.ts turns it by π + 0.25). */
-const KEEP_FACE = Math.PI + 0.25;
+export { CASTLE_HILL };
 
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -60,10 +60,14 @@ export const castleRoadPoints = () => road.map((r) => ({ x: r.x, z: r.z }));
 /** The castle's hill, the ridge road up it, and the temple's terrace, cut into the ground (from heightAt). */
 export function castleHillCut(x: number, z: number, y: number) {
   if (z < 160) return y;
-  // the hill: a flat top at `top`, the ishigaki rim (the stone wall stands on the steep), a skirt down to the valley
-  const r = Math.hypot(x - CASTLE_HILL.x, z - CASTLE_HILL.z), R = CASTLE_HILL.r;
-  const hill = r < R ? CASTLE_HILL.top : r < R + 5 ? CASTLE_HILL.top - 10 * ss(R, R + 5, r) : (CASTLE_HILL.top - 10) * (1 - ss(R + 5, R + 100, r)) + 17 * ss(R + 5, R + 100, r);
-  if (r < R + 100) y = r < R + 1 ? hill : Math.max(y, hill);
+  // the hill: a level top the shape of the bailey (castle.ts RIM), a steep behind its stone face, a skirt down to the valley
+  if (Math.hypot(x - CASTLE_HILL.x, z - CASTLE_HILL.z) < CASTLE_HILL.r + 100) {
+    const d = rimDistance(x, z), T = CASTLE_HILL.top;
+    if (d < 100) {
+      const hill = d < 0.4 ? T - 10 * ss(-1.6, 0.4, d) : T - 10 - (T - 27) * ss(6, 100, d);
+      y = d < 5 ? hill : Math.max(hill, y + (hill - y) * (1 - ss(5, 14, d)));
+    }
+  }
   // the temple's terrace
   const tx = Math.abs(x - TEMPLE.x) - TEMPLE.hw, tz = Math.abs(z - TEMPLE.z) - TEMPLE.hd;
   const out = Math.hypot(Math.max(0, tx), Math.max(0, tz));
@@ -88,7 +92,7 @@ export interface CastleHill {
 }
 
 export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
-  mats: { stone: THREE.Material; plaster: THREE.Material; wood: THREE.Material; darkWood: THREE.Material; tile: THREE.Material; lacquer: THREE.Material; thatch: THREE.Material } }): CastleHill {
+  mats: { stone: THREE.Material; plaster: THREE.Material; wood: THREE.Material; darkWood: THREE.Material; tile: THREE.Material; lacquer: THREE.Material; thatch: THREE.Material; kit: TownKit } }): CastleHill {
   const { heightAt, mats } = o;
   const group = new THREE.Group(); group.name = 'castleHill';
   const solid = new Map<THREE.Material, THREE.BufferGeometry[]>(), decor = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -106,81 +110,8 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     put(g, mat, fx + lx * c + lz * s, fy + ly, fz - lx * s + lz * c, fyaw + yaw, isSolid);
   };
   const foot = (x: number, z: number, hx: number, hz: number) => footprints.push(new THREE.Box3(new THREE.Vector3(x - hx, -50, z - hz), new THREE.Vector3(x + hx, 300, z + hz)));
-  const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, mat: THREE.Material, isSolid: boolean, uvScale = 0.25) => {
-    // a → b along the top, d → c along the bottom; uv in metres × uvScale
-    const g = new THREE.BufferGeometry();
-    const p = [a, d, b, b, d, c, a, b, d, b, c, d].flatMap((v) => [v.x, v.y, v.z]);
-    const L = a.distanceTo(b), H = a.distanceTo(d);
-    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, H, 0, 0, L, H, L, H, 0, 0, L, 0, 0, H, L, H, 0, 0, L, H, L, 0, 0, 0].map((v) => v * uvScale), 2));
-    g.computeVertexNormals();
-    (isSolid ? solid : decor).get(mat) ?? (isSolid ? solid : decor).set(mat, []);
-    (isSolid ? solid : decor).get(mat)!.push(g);
-  };
 
-  // ═══ The castle's top: ishigaki round the rim, a plastered dobei on it, the gate where the road comes up ═══
-  const C = CASTLE_HILL, gateA = Math.atan2(road[road.length - 1].x - C.x, road[road.length - 1].z - C.z);
-  const N = 64, GATE_HW = 0.075;   // (the gate's gap, radians either side of the road's entry)
-  const angDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-  for (let k = 0; k < N; k++) {
-    const a0 = (k / N) * Math.PI * 2, a1 = ((k + 1) / N) * Math.PI * 2, am = (a0 + a1) / 2;
-    const P = (a: number, r: number, y: number) => new THREE.Vector3(C.x + Math.sin(a) * r, y, C.z + Math.cos(a) * r);
-    const gate = angDiff(am, gateA) < GATE_HW + 0.02;
-    if (gate) continue;
-    const yb0 = heightAt(C.x + Math.sin(a0) * (C.r + 5.5), C.z + Math.cos(a0) * (C.r + 5.5)) - 0.6;
-    const yb1 = heightAt(C.x + Math.sin(a1) * (C.r + 5.5), C.z + Math.cos(a1) * (C.r + 5.5)) - 0.6;
-    // the battered stone face (outside), from the rim down to the skirt
-    quad(P(a1, C.r + 0.6, C.top + 0.5), P(a0, C.r + 0.6, C.top + 0.5), P(a0, C.r + 5.2, yb0), P(a1, C.r + 5.2, yb1), mats.stone, true, 0.3);
-    // the coping, and the plastered wall on the rim with its tile cap
-    const mid = P(am, C.r + 0.2, C.top), len = (C.r + 0.2) * (a1 - a0) + 0.05;
-    put(boxGeo(len, 0.5, 1.4), mats.stone, mid.x, C.top + 0.25, mid.z, am, true);
-    put(boxGeo(len, 2.1, 0.55), mats.plaster, mid.x, C.top + 0.5 + 1.05, mid.z, am, true);
-    put(gableGeo(len, 0.9, 0.35, 0.15), mats.tile, mid.x, C.top + 2.6, mid.z, am);
-  }
-  // the gate (a yagura-mon: a gatehouse over the opening) where the road reaches the rim
-  {
-    const gp = new THREE.Vector3(C.x + Math.sin(gateA) * (C.r + 0.2), C.top, C.z + Math.cos(gateA) * (C.r + 0.2));
-    const F = frame(gp.x, gp.z, C.top, gateA);   // local x along the rim, z outward
-    const W = 2 * (C.r + 0.2) * Math.sin(GATE_HW) * 0.5;     // half the opening
-    for (const sx of [-1, 1]) {
-      F(boxGeo(2.4, 3.2, 3.4), mats.stone, sx * (W + 1.1), 1.6, 0, 0, true);
-      for (const sz of [-1, 1]) F(boxGeo(0.45, 4.2, 0.45), mats.darkWood, sx * (W - 0.2), 2.1, sz * 1.3, 0, true);
-    }
-    F(boxGeo(W * 2 + 4.6, 0.5, 3.6), mats.darkWood, 0, 4.4, 0);
-    F(boxGeo(W * 2 + 4.2, 2.6, 3.2), mats.plaster, 0, 4.65 + 1.3, 0);
-    F(boxGeo(W * 2 + 4.3, 0.5, 3.3), mats.darkWood, 0, 4.9, 0);
-    // Yagura-mon watch gallery and the projecting lintel above the passage.
-    for (const side of [-1, 1]) {
-      F(boxGeo(W * 2 + 5, .26, .38), mats.darkWood, 0, 7.1, side * 1.72);
-      for (let bay = -2; bay <= 2; bay++) {
-        const x = bay * (W + 2) / 2.5;
-        F(boxGeo(1.25, 1.12, .14), mats.darkWood, x, 6.1, side * 1.62);
-        for (const dx of [-.38, 0, .38]) F(boxGeo(.08, 1.14, .14), mats.plaster, x + dx, 6.1, side * 1.73);
-        F(boxGeo(.23, .33, .76), mats.darkWood, x, 6.88, side * 1.88);
-      }
-    }
-    F(gableGeo(W * 2 + 4.6, 3.8, 1.8, 0.9), mats.tile, 0, 7.95, 0);
-    // the leaves, swung open against the inner face
-    for (const sx of [-1, 1]) F(boxGeo(0.18, 3.8, W * 0.95), mats.darkWood, sx * (W - 0.3), 1.9, -W * 0.5 - 1.5, 0, false);
-    foot(gp.x, gp.z, 5, 5);
-  }
-  // the keep's door: a deep stone opening in the base, its iron-bound leaves standing ajar
-  const fx = Math.sin(KEEP_FACE), fz = Math.cos(KEEP_FACE);
-  const doorAt = new THREE.Vector3(C.x + fx * 23.6, C.top, C.z + fz * 23.6);
-  {
-    const F = frame(doorAt.x, doorAt.z, C.top, KEEP_FACE);
-    F(boxGeo(6.4, 5.2, 2.4), mats.stone, 0, 2.6, 0.2, 0, false);
-    F(boxGeo(3.6, 4.0, 2.6), mats.darkWood, 0, 2.0, 0.1);     // the dark of the passage
-    F(boxGeo(1.7, 3.8, 0.2), mats.darkWood, -1.35, 1.9, 1.6, -0.9);
-    F(boxGeo(1.7, 3.8, 0.2), mats.darkWood, 1.35, 1.9, 1.6, 0.9);
-    F(boxGeo(4.4, 0.5, 0.8), mats.darkWood, 0, 4.4, 1.4);
-  }
-  // the keep's base is solid (landmarks.ts draws it): its unseen collider
-  {
-    const g = new THREE.CylinderGeometry(24, 33, 16, 4, 1); g.rotateY(Math.PI / 4); g.rotateY(KEEP_FACE);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicNodeMaterial()); m.position.set(C.x, C.top + 8, C.z); m.visible = false; group.add(collide(m));
-  }
-
+  // (the castle itself, its rim, gates and keep: castle.ts)
   // ═══ Hōrin-ji (proposed): a temple terrace beside the road, its gate facing the road (east) ═══
   const T = TEMPLE, TY = T.y;
   // the terrace's stone face on the road side, and the steps up to the gate
@@ -200,7 +131,7 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     const len = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(x1 - x0, z1 - z0);
     put(boxGeo(0.7, 1.9, len), mats.plaster, (x0 + x1) / 2, TY + 0.95, (z0 + z1) / 2, yaw, true);
     put(boxGeo(0.72, 0.3, len), mats.darkWood, (x0 + x1) / 2, TY + 0.15, (z0 + z1) / 2, yaw, false);
-    put(gableGeo(len, 1.0, 0.35, 0.12), mats.tile, (x0 + x1) / 2, TY + 1.9, (z0 + z1) / 2, yaw + Math.PI / 2);
+    wallCap(mats.kit.at(at((x0 + x1) / 2, TY, (z0 + z1) / 2, yaw + Math.PI / 2)), len, 0.7, 1.9);
   };
   const xl = T.x - T.hw, xr = T.x + T.hw, z0 = T.z - T.hd, z1 = T.z + T.hd;
   tsuiji(xl, z0, xl, z1); tsuiji(xl, z1, xr, z1); tsuiji(xl, z0, xr, z0);
@@ -209,8 +140,11 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
   {
     const F = frame(xr, T.z, TY, Math.PI / 2);   // local x across the opening (along z), z outward (+x)
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) F(boxGeo(0.4, 4.2, 0.4), mats.lacquer, sx * 2.6, 2.1, sz * 1.0, 0, true);
-    F(boxGeo(6.4, 0.42, 2.6), mats.darkWood, 0, 4.3, 0);
-    F(gableGeo(6.8, 3.2, 1.6, 0.8), mats.tile, 0, 4.5, 0);
+    // head beams through the posts, bracket arms over them, an open gable: the frame shows from below
+    for (const s of [-1, 1]) { F(boxGeo(6.6, 0.42, 0.34), mats.darkWood, 0, 4.0, s * 1.0); F(boxGeo(0.3, 0.36, 2.9), mats.darkWood, s * 2.6, 4.32, 0); F(boxGeo(6.8, 0.24, 0.26), mats.darkWood, 0, 4.42, s * 1.3); }
+    for (const x of [-1.3, 0, 1.3]) F(boxGeo(0.24, 0.3, 2.9), mats.darkWood, x, 4.32, 0);
+    for (const sx of [-1, 1]) { F(boxGeo(0.62, 0.24, 0.62), mats.stone, sx * 2.6, 0.12, 1.0); F(boxGeo(0.62, 0.24, 0.62), mats.stone, sx * 2.6, 0.12, -1.0); F(boxGeo(0.12, 3.5, 2.1), mats.darkWood, sx * 2.45, 1.85, -1.0 - 1.15); }   // the leaves, swung open
+    kirizuma(mats.kit.at(at(xr, TY + 4.5, T.z, Math.PI / 2)), 6.0, 2.7, 0, 1.05, 1.75, { verge: 0.95, gable: 'timber' });
   }
   // the main hall (hondō): raised on a stone plinth, a veranda round it, a deep hipped tile roof
   const hall = { x: T.x - 7, z: T.z };
@@ -218,11 +152,15 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     const F = frame(hall.x, hall.z, TY, Math.PI / 2);   // facing east (local +z → +x)
     F(boxGeo(15, 0.8, 12), mats.stone, 0, 0.4, 0, 0, true);
     F(boxGeo(16.4, 0.18, 13.4), mats.wood, 0, 0.89, 0, 0, true);                 // the veranda
-    F(boxGeo(13, 4.4, 10), mats.plaster, 0, 0.98 + 2.2, 0, 0, true);
+    const S = mats.kit.at(at(hall.x, TY, hall.z, Math.PI / 2));
+    walls(S, 13, 10, 0.98, 5.4, { board: 0.4, frame: true, solid: true, windows: [0, 2, 3, 2], win: [1.5, 1.3] });
     for (let k = -3; k <= 3; k++) for (const sz of [-1, 1]) F(boxGeo(0.3, 4.4, 0.3), mats.lacquer, k * 2.1, 0.98 + 2.2, sz * 5.2);
     F(boxGeo(6.2, 3.4, 0.2), mats.darkWood, 0, 0.98 + 1.7, 5.08);                 // the open front doors' dark
-    F(gableGeo(17.6, 14.6, 4.6, 1.4), mats.tile, 0, 5.4, 0);
-    F(boxGeo(17.8, 0.35, 14.8), mats.darkWood, 0, 5.38, 0);
+    for (let k = -3; k <= 3; k++) { for (const s of [-1, 1]) F(boxGeo(0.24, 0.24, 1.5), mats.lacquer, k * 2.1, 5.24, s * 5.4); }   // bracket arms under the eave
+    for (const s of [-1, 1]) { F(boxGeo(14.2, 0.3, 0.32), mats.lacquer, 0, 5.02, s * 5.2); for (let j = -9; j <= 9; j++) if (s > 0) F(boxGeo(0.05, 3.1, 0.06), mats.wood, j * 0.32, 2.65, 5.2); }
+    irimoya(S, 13, 10, 5.4, 2.35, 4.7, { soffit: 'timber', inset: 1.4, lift: 0.6 });
+    // the veranda stands on short posts, a rail along its open sides
+    for (let k = -4; k <= 4; k++) for (const s of [-1, 1]) F(boxGeo(0.16, 0.8, 0.16), mats.darkWood, k * 1.98, 0.42, s * 6.5);
     // steps up to the veranda
     for (let i = 0; i < 4; i++) F(boxGeo(4.4, 0.22 * (i + 1), 0.36), mats.stone, 0, 0.11 * (i + 1), 8.2 - i * 0.36);
     foot(hall.x, hall.z, 8.4, 7.4);
@@ -235,7 +173,8 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     F(boxGeo(5, 0.5, 5), mats.stone, 0, 0.25, 0, 0, true);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) F(boxGeo(0.34, 4.4, 0.34), mats.lacquer, sx * 1.9, 2.7, sz * 1.9, 0, true);
     F(boxGeo(4.6, 0.36, 0.36), mats.darkWood, 0, 4.7, 0);
-    F(gableGeo(5, 5, 2.2, 0.9), mats.tile, 0, 5.0, 0);
+    for (const s of [-1, 1]) { F(boxGeo(4.6, 0.32, 0.3), mats.darkWood, 0, 4.75, s * 1.9); F(boxGeo(0.3, 0.32, 4.6), mats.darkWood, s * 1.9, 4.75, 0); }
+    irimoya(mats.kit.at(at(bell.x, TY + 4.95, bell.z)), 4.3, 4.3, 0, 1.2, 2.2, { soffit: 'timber', gable: 'timber', inset: 0.4, lift: 0.35 });
     // the great bell: a stand-in until Kenne's Flow temple bell (flowAssets.ts) loads
     const sb = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 1.7, 16, 1, true), mats.darkWood);
     sb.position.set(bell.x, TY + 3.6, bell.z); sb.castShadow = true; group.add(sb);
@@ -251,7 +190,9 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     F(boxGeo(L, 2.6, 0.3), mats.wood, 0, 1.3, -D / 2, 0, true);                                    // the back wall (the temple's south wall side)
     for (let k = 0; k <= 6; k++) F(boxGeo(0.28, 3.0, 0.28), mats.darkWood, -L / 2 + k * (L / 6), 1.5, D / 2 - 0.2, 0, true);
     for (let k = 1; k < 6; k++) F(boxGeo(0.12, 1.3, D - 0.6), mats.wood, -L / 2 + k * (L / 6), 0.65, 0);   // stall partitions
-    F(gableGeo(L + 0.8, D + 1.2, 1.4, 0.5), mats.thatch, 0, 3.0, 0);
+    kirizuma(mats.kit.at(at(stable.x, TY + 3.0, stable.z), { tile: mats.thatch }), L, D, 0, 0.75, 1.9, { verge: 0.6, gable: 'timber', thatch: 0.42 });
+    for (let k = 0; k <= 6; k++) F(boxGeo(0.22, 0.24, D), mats.darkWood, -L / 2 + k * (L / 6), 2.9, 0);   // tie beams
+    for (const s of [-1, 1]) F(boxGeo(L + 0.3, 0.24, 0.24), mats.darkWood, 0, 2.9, s * (D / 2 - 0.2));
     F(boxGeo(L, 0.16, 0.16), mats.darkWood, 0, 1.0, D / 2 + 1.0);                                   // the tether rail
     for (let k = 0; k < 6; k++) {
       const lx = -L / 2 + (k + 0.5) * (L / 6);
@@ -264,11 +205,7 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
   }
   // stone lanterns along the path from the gate to the hall
   for (let x = hall.x + 9; x < xr - 2; x += 4) for (const sz of [-1, 1]) {
-    const F = frame(x, T.z + sz * 3.2, TY, 0);
-    F(boxGeo(0.7, 0.25, 0.7), mats.stone, 0, 0.12, 0);
-    F(new THREE.CylinderGeometry(0.14, 0.18, 0.9, 8), mats.stone, 0, 0.7, 0);
-    F(boxGeo(0.62, 0.42, 0.62), mats.stone, 0, 1.35, 0);
-    F(new THREE.ConeGeometry(0.62, 0.38, 4).rotateY(Math.PI / 4), mats.stone, 0, 1.75, 0);
+    toro(mats.kit.at(at(x, TY, T.z + sz * 3.2)), 1);
   }
   foot(T.x, T.z, T.hw + 1, T.hd + 1);   // (no grass on the gravel court)
 
@@ -288,13 +225,13 @@ export function buildCastleHill(o: { heightAt: (x: number, z: number) => number;
     trees.push({ x, z, h: 8 + ((i * 13) % 5), blossom: i % 4 === 0 });
   }
   const V = (x: number, z: number, y?: number) => new THREE.Vector3(x, y ?? heightAt(x, z), z);
-  const gateOut = road[road.length - 6];
+  const gateOut = road[road.length - 6], C = CASTLE_HILL, door = toWorld(KEEP_DOOR.x, KEEP_DOOR.z + 2), yard = toWorld(0, 30);
   return {
     group, footprints, trees,
     spots: {
       castleGate: V(gateOut.x, gateOut.z, roadY(gateOut.s)),
-      keepDoor: V(doorAt.x + fx * 3, doorAt.z + fz * 3, C.top),
-      yard: V(C.x + fx * 30, C.z + fz * 30, C.top),
+      keepDoor: V(door.x, door.z, C.top),
+      yard: V(yard.x, yard.z, C.top),
       templeGate: V(xr + 4, T.z), temple: V(T.x + 6, T.z, TY), bellHouse: V(bell.x - 1.9, bell.z - 2.6, TY),
       abbot: V(hall.x + 9.4, hall.z + 1, TY), stable: V(stable.x, stable.z + 5, TY), horses,
     },

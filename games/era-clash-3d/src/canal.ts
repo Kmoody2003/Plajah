@@ -9,6 +9,8 @@ import { color, mix, positionWorld, sin, cos, time, vec3, float, smoothstep, nor
 import { collide } from './core/collision';
 import { setReflect } from './core/materials';
 import { boxGeo } from './village';
+import { bankFace, bridge, bridgeWalk, trestleXs } from './outworksKit';
+import type { TownKit } from './townKit';
 import { walkRamp } from './waterways';
 
 export interface CanalSpec { z: number; half: number; water: number; bed: number; west: number; east: number }
@@ -30,7 +32,7 @@ export function buildCanal(o: { spec: CanalSpec; heightAt: (x: number, z: number
   junction?: { x: number; half: number };
   /** Landing steps down to the water (x, bank side). */
   landings?: { x: number; side: 1 | -1 }[];
-  mats: { stone: THREE.Material; wood: THREE.Material; darkWood: THREE.Material } }): Canal {
+  mats: { stone: THREE.Material; wood: THREE.Material; darkWood: THREE.Material; kit: TownKit } }): Canal {
   const { spec: C, heightAt, mats } = o;
   const group = new THREE.Group(); group.name = 'canal';
   const solid: Map<THREE.Material, THREE.BufferGeometry[]> = new Map(), decor: Map<THREE.Material, THREE.BufferGeometry[]> = new Map();
@@ -53,7 +55,7 @@ export function buildCanal(o: { spec: CanalSpec; heightAt: (x: number, z: number
       const z = C.z + sd * (C.half + 0.35);
       const top = Math.max(heightAt(xc, z + sd * 1.2), C.water + 0.6) + 0.12;
       put(boxGeo(STEP + 0.02, top - C.bed + 0.3, 0.7), mats.stone, xc, (top + C.bed - 0.3) / 2, z);
-      put(boxGeo(STEP + 0.02, 0.14, 0.86), mats.stone, xc, top + 0.07, z);
+      bankFace(mats.kit, [x, C.z + sd * C.half], [x + STEP, C.z + sd * C.half], [0, -sd], C.bed - 0.2, top);
       // a wooden railing along the bank (not across a bridge's landing)
       if (!onBridge(xc) && !atLanding(xc, sd)) {
         put(boxGeo(0.12, 0.95, 0.12), mats.darkWood, x + 0.1, top + 0.55, z, {}, true);
@@ -75,21 +77,10 @@ export function buildCanal(o: { spec: CanalSpec; heightAt: (x: number, z: number
     const span = C.half * 2 + 3.4, z0 = C.z - span / 2, z1 = C.z + span / 2;
     const base = Math.max(heightAt(b.x, z0 - 0.5), heightAt(b.x, z1 + 0.5)) + 0.04, rise = 0.85;
     decks.push({ x: b.x, w: b.width, z0, z1, base, rise });
-    const N = 14;
-    for (let k = 0; k < N; k++) {
-      const ta = k / N, tb = (k + 1) / N, za = z0 + ta * span, zb = z0 + tb * span;
-      const ya = base + rise * Math.sin(Math.PI * ta), yb = base + rise * Math.sin(Math.PI * tb);
-      const len = Math.hypot(zb - za, yb - ya), ang = Math.atan2(yb - ya, zb - za);
-      put(boxGeo(b.width, 0.12, len + 0.02), mats.wood, b.x, (ya + yb) / 2 - 0.06, (za + zb) / 2, { rx: -ang }, true);
-      for (const sd of [-1, 1]) {
-        put(boxGeo(0.16, 0.16, len + 0.02), mats.darkWood, b.x + sd * (b.width / 2 - 0.1), (ya + yb) / 2 + 0.95, (za + zb) / 2, { rx: -ang }, true);
-        if (k % 3 === 0) put(boxGeo(0.14, 1.0, 0.14), mats.darkWood, b.x + sd * (b.width / 2 - 0.1), ya + 0.45, za, {}, true);
-      }
-      put(boxGeo(b.width + 0.3, 0.22, 0.22), mats.darkWood, b.x, (ya + yb) / 2 - 0.22, (za + zb) / 2, { rx: -ang });   // the beams below
-    }
-    // piers in the water
-    for (const pz of [C.z - C.half * 0.45, C.z + C.half * 0.45]) for (const sd of [-1, 1]) posts.push({ x: b.x + sd * (b.width / 2 - 0.4), z: pz, r: 0.5 });
-    for (const pz of [C.z - C.half * 0.45, C.z + C.half * 0.45]) for (const sd of [-1, 1]) put(new THREE.CylinderGeometry(0.16, 0.18, base + rise - C.bed, 8), mats.darkWood, b.x + sd * (b.width / 2 - 0.4), (base + rise + C.bed) / 2 - 0.2, pz);
+    const F = new THREE.Matrix4().makeTranslation(b.x, base, C.z), y = (u: number) => rise * Math.cos(Math.PI * u / span), piers = [-C.half * 0.45, C.half * 0.45];
+    bridge(mats.kit.at(F), b.width, span, y, { piers, bed: C.bed - 0.3 - base, foot: C.bed - base, finials: b.width > 6 });
+    group.add(bridgeWalk(F, b.width, span, y));
+    for (const u of piers) for (const x of trestleXs(b.width)) posts.push({ x: b.x + x, z: C.z + u, r: 0.5 });
   }
   const deckAt = (x: number, z: number) => {
     for (const d of decks) if (Math.abs(x - d.x) < d.w / 2 && z > d.z0 && z < d.z1) return d.base + d.rise * Math.sin(Math.PI * (z - d.z0) / (d.z1 - d.z0));

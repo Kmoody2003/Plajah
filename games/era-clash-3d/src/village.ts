@@ -10,10 +10,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
 import { pbr, sheetMaterial, triplanarMaterial } from './core/materials';
+import { kirizuma, pent, type Surf } from './sengokuKit';
+import type { TownKit } from './townKit';
 import { attribute, texture, uv, vec3, mix, normalMap } from 'three/tsl';
 import type { PropKind } from './props';
 
-export interface VillageMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; thatch: THREE.Material; tile: THREE.Material; boardRoof: THREE.Material }
+export interface VillageMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; thatch: THREE.Material; tile: THREE.Material; boardRoof: THREE.Material; kit: TownKit }
 export interface Avoid { x: number; z: number; r: number }
 export interface Village {
   /** Static, merged village (collision-tagged where solid). */
@@ -39,7 +41,8 @@ export function boxGeo(w: number, h: number, d: number) {
   const g = new THREE.BoxGeometry(w, h, d);
   const uv = g.attributes.uv as THREE.BufferAttribute;
   const dims: [number, number][] = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0], uv.getY(i) * dims[f][1]); }
+  // (a post, rail or board, its short side under a hand's span and a half, takes the wood's grain down its length)
+  for (let f = 0; f < 6; f++) { const [a, b] = dims[f], lie = a > b && b < 0.45; for (let k = 0; k < 4; k++) { const i = f * 4 + k, p = uv.getX(i) * a, q = uv.getY(i) * b; uv.setXY(i, lie ? q : p, lie ? p : q); } }
   return g;
 }
 /** A gabled roof, ridge along local X. */
@@ -161,8 +164,6 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
 
   const props: Village['props'] = [];
   const smoke: THREE.Vector3[] = [];
-  // ridge caps and onigawara: the kawara scan, darker (the ridge tiles are fired darker and stand proud)
-  const ridge = sheetMaterial('kawara_roof', [1.6, 1.6], { tint: 0x767c84 });   // ridge caps/onigawara, darker fired tile
   const footprints: THREE.Box3[] = [];
   const blocked = (x: number, z: number, r: number) => avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r + r);
   const potMats = [CLAY.terracotta, CLAY.terracotta, CLAY.iron, CLAY.celadon, CLAY.ash];
@@ -209,8 +210,6 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
     return new THREE.MeshStandardNodeMaterial({ map: tex, roughness: 0.8 });
   });
   // ── Machiya detail kit (the reference street shots) ──────────────────────────────────────────────
-  // nokigawara: the round tile ends lining an eave (a short half-pipe facing out)
-  const tileEnd = new THREE.CylinderGeometry(0.085, 0.085, 0.14, 4, 1, true, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI);   // 8 triangles: thousands of them line the town
   // sudare: a split-bamboo blind (canvas stripes, see-through slits)
   const sudareMat = (() => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 128;
@@ -220,9 +219,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshStandardNodeMaterial({ map: t, alphaTest: 0.5, transparent: false, side: THREE.DoubleSide, roughness: 0.9 });
   })();
-  const bucketRed = new THREE.MeshStandardNodeMaterial({ color: 0x8a2a1c, roughness: 0.75 });
   const feltRed = new THREE.MeshStandardNodeMaterial({ color: 0x9a2418, roughness: 1 });
-  const bucket = new THREE.CylinderGeometry(0.17, 0.14, 0.26, 10);
   const interior = new THREE.MeshStandardNodeMaterial({ color: 0x24170e, emissive: 0x6a3a14, emissiveIntensity: 0.55, roughness: 1 });
   // prop-scale crate/barrel/table wood (tile = 0.8 m; boxGeo UVs are 1 unit/m, so repeat 1.25)
   const crateWood = sheetMaterial('crate_barrel_wood', [1.25, 1.25]);
@@ -299,11 +296,9 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
       put(boxGeo(0.05, 2.15, 0.05), D, F, { x: sx, y: 0.5 + 1.1, z: fz + 0.06 }, false);
     }
     put(boxGeo(w - 0.4, 0.06, 0.06), D, F, { y: 0.5 + 0.35, z: fz + 0.08 }, false);
-    // the pent roof (hisashi): deep, tiled, rafter ends and a fascia board along its edge
-    put(boxGeo(w + 0.5, 0.1, 1.45), TL, F, { y: 3.12, z: fz + 0.62, rx: 0.3 }, false);
-    put(boxGeo(w + 0.5, 0.16, 0.07), D, F, { y: 2.86, z: fz + 1.32 }, false);
-    for (let rx = -w / 2; rx <= w / 2; rx += 0.42) put(boxGeo(0.08, 0.08, 1.25), D, F, { x: rx, y: 2.94, z: fz + 0.6, rx: 0.3 }, false);
-    if (!burnt) for (let tx = -w / 2 - 0.2; tx <= w / 2 + 0.2; tx += 0.27) put(tileEnd, ridge, F, { x: tx, y: 2.9, z: fz + 1.36 }, false);
+    // the side and back walls: posts a ken apart, a sill and a rail (the boards are nailed to them)
+    for (const sx of [-1, 1]) { for (const pz of [-d / 2 + 0.08, -d / 6, d / 6]) put(boxGeo(0.07, 2.5, 0.16), D, F, { x: sx * (w / 2 + 0.03), y: 0.5 + 1.25, z: pz }, false); for (const ry of [0.6, 1.8]) put(boxGeo(0.06, 0.12, d), D, F, { x: sx * (w / 2 + 0.02), y: ry }, false); }
+    for (const px of [-w / 2 + 0.08, 0, w / 2 - 0.08]) put(boxGeo(0.16, 2.5, 0.07), D, F, { x: px, y: 0.5 + 1.25, z: -d / 2 - 0.03 }, false);
     let top = 3.0;
     if (two) {
       const uz = -0.3, ud = d - 0.8, uf = uz + ud / 2;
@@ -311,6 +306,12 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
       // timber frame on the plaster
       for (const px of [-w / 2 + 0.2, w / 2 - 0.2, -w / 6, w / 6]) put(boxGeo(0.14, 1.75, 0.08), D, F, { x: px, y: 3.0 + 0.875, z: uf + 0.03 }, false);
       put(boxGeo(w - 0.2, 0.14, 0.08), D, F, { y: 4.62, z: uf + 0.03 }, false);
+      // the same frame down the sides and across the back: corner posts, studs a ken apart, a rail at the head
+      for (const ex of [-1, 1]) {
+        for (const t of [-0.5, -1 / 6, 1 / 6, 0.5]) put(boxGeo(0.06, 1.75, 0.13), D, F, { x: ex * (w / 2 - 0.1 + 0.02), y: 3.0 + 0.875, z: uz + t * (ud - 0.12) }, false);
+        for (const ry of [3.07, 3.95, 4.68]) put(boxGeo(0.05, 0.12, ud), D, F, { x: ex * (w / 2 - 0.1 + 0.015), y: ry, z: uz }, false);
+      }
+      for (const px of [-w / 2 + 0.2, -w / 6, w / 6, w / 2 - 0.2]) put(boxGeo(0.13, 1.75, 0.06), D, F, { x: px, y: 3.0 + 0.875, z: uz - ud / 2 - 0.02 }, false);
       // mushiko slatted window, or a balcony with its railing
       if (R() < 0.3) {
         put(boxGeo(w - 0.5, 0.08, 0.08), D, F, { y: 3.6, z: uf + 0.42 }, false);
@@ -336,16 +337,14 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
     if (roofed) {
       // era roof mix: most machiya itabuki board, kawara tile for the richer houses, a little thatch
       const rr = R(), roofMat = burnt ? char : rr < 0.62 ? mats.boardRoof : rr < 0.92 ? mats.tile : mats.thatch;
-      put(gableGeo(w, rd, roofH, OVER), roofMat, F, { y: top, z: rz });
-      // deep eaves: fascia board and rafter ends along the street side
-      put(boxGeo(w + OVER * 2 + 0.1, 0.17, 0.08), D, F, { y: top - 0.04, z: rz + rd / 2 + OVER }, false);
-      for (let rx = -w / 2 - OVER + 0.2; rx <= w / 2 + OVER - 0.2; rx += 0.45) put(boxGeo(0.09, 0.09, OVER + 0.2), D, F, { x: rx, y: top - 0.1, z: rz + rd / 2 + OVER / 2 }, false);
-      // nokigawara: round tile ends all along the street eave (tile roofs only)
-      if (!burnt && roofMat === mats.tile) for (let tx = -w / 2 - OVER + 0.12; tx <= w / 2 + OVER - 0.1; tx += 0.27) put(tileEnd, ridge, F, { x: tx, y: top - 0.02, z: rz + rd / 2 + OVER + 0.04 }, false);
-      // ridge cap: kawara cap + onigawara on tile roofs, a plain dark timber cap on board/thatch
-      const ridgeMat = roofMat === mats.tile ? ridge : D;
-      put(boxGeo(w + OVER * 2 + 0.05, 0.34, 0.46), ridgeMat, F, { y: top + roofH + 0.08, z: rz });
-      for (const ex of [-1, 1]) put(boxGeo(0.34, 0.66, 0.52), ridgeMat, F, { x: ex * (w / 2 + OVER), y: top + roofH + 0.24, z: rz }, false);
+      // (sengokuKit.ts) a roof with a sag to it: battens and river stones on boards, rolls and demon tiles on kawara
+      const over: Partial<Record<Surf, THREE.Material>> = { tile: roofMat, timber: D, plaster: P, quoin: stone, wood: W }; if (burnt) { over.ridge = char; over.quoin = char; }
+      const board = roofMat === mats.boardRoof, seed = Math.abs(x * 3.7 + z * 1.3) + 1;
+      const lift = new THREE.Matrix4().makeTranslation(0, top, rz).premultiply(F);
+      kirizuma(mats.kit.at(lift, over), w - (two ? 0.2 : 0), rd, 0, OVER, roofH, { verge: 0.62, stones: board ? seed : undefined, thatch: roofMat === mats.thatch ? 0.42 : undefined, rolls: roofMat === mats.tile });
+      // the pent roof (hisashi) over the shopfront, of the same stuff (thatched houses: boards)
+      const pm = roofMat === mats.thatch ? mats.boardRoof : roofMat;
+      pent(mats.kit.at(F, { ...over, tile: pm }), w + 0.5, fz, 3.36, 1.4, { rolls: pm === mats.tile, stones: pm === mats.boardRoof ? seed : undefined, brackets: 3 });
       if (!burnt && R() < 0.38) smoke.push(new THREE.Vector3(-w * 0.25 + R() * w * 0.5, top + roofH + 0.3, rz).applyMatrix4(F));
     }
     else for (let k = 0; k < 4; k++) put(boxGeo(0.18, 0.18, d + 0.6), char, F, { x: -w / 2 + 0.5 + k * (w - 1) / 3, y: top + 0.6, rx: 0.1 * (k - 1.5) }, false);   // roof burnt off: charred rafters
@@ -374,12 +373,9 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
       for (let k = 0; k <= Math.round(span / 0.09); k++) put(boxGeo(0.035, 0.85, 0.035), D, F, { x: cx0 - span / 2 + k * 0.09, y: 0.5 + 0.38, z: fz + 0.28, rx: 0.45 }, false);
       put(boxGeo(span, 0.05, 0.05), D, F, { x: cx0, y: 0.5 + 0.06, z: fz + 0.5 }, false);
     }
-    // tensui-oke: a pyramid of fire buckets on a stand by the door (3 · 2 · 1)
-    if (!burnt && R() < 0.18) {
-      const bx = door - (shop ? bayW : 1.1) / 2 - 0.55;
-      put(boxGeo(0.62, 0.42, 0.24), D, F, { x: bx, y: 0.21, z: fz + 0.32 }, false);
-      [[-0.2, 0], [0, 0], [0.2, 0], [-0.1, 1], [0.1, 1], [0, 2]].forEach(([ox, row]) => put(bucket, bucketRed, F, { x: bx + ox, y: 0.42 + 0.13 + row * 0.24, z: fz + 0.32 }, false));
-    }
+    // (the pyramids of fire buckets are gone: an Edo sight, a century too late for this town. Their draw from the
+    //  layout's dice stays, so every house keeps its place.)
+    if (!burnt) R();
     // shōgi: a bench spread with red felt outside a tea shop
     if (!burnt && shop && R() < 0.3) {
       const bx = door + (R() < 0.5 ? -1 : 1) * (bayW / 2 + 1.0);

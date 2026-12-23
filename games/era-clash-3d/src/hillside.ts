@@ -11,10 +11,13 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
-import { boxGeo, gableGeo } from './village';
+import { boxGeo } from './village';
+import { irimoya, kirizuma, skirtRoof, wallCap, walls as kitWalls } from './sengokuKit';
+import type { TownKit } from './townKit';
+import { toro } from './outworksKit';
 import { swapPart } from './flowAssets';
 
-export interface HillMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; flags: THREE.Material; lacquer: THREE.Material }
+export interface HillMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; flags: THREE.Material; lacquer: THREE.Material; kit: TownKit }
 export interface HillSpec { x0: number; x1: number; z0: number; z1: number; step: number; lanes: number[]; laneHalf: number }
 export interface Hillside {
   group: THREE.Group;
@@ -64,14 +67,10 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
     quads([...a, ...b, ...c, ...a, ...c, ...d], [...ua, ...ub, ...uc, ...ua, ...uc, ...ud], mat, solid);
   const footprints: THREE.Box3[] = [];
   const foot = (x: number, z: number, sx: number, sz: number) => footprints.push(new THREE.Box3(new THREE.Vector3(x - sx / 2, -50, z - sz / 2), new THREE.Vector3(x + sx / 2, 200, z + sz / 2)));
+  const up = (F: THREE.Matrix4, y: number, over = {}) => mats.kit.at(F.clone().multiply(new THREE.Matrix4().makeTranslation(0, y, 0)), over);
   const roof = (F: THREE.Matrix4, w: number, d: number, h: number, y: number, over = 0.8, mat = mats.tile) => {
-    put(gableGeo(w, d, h, over), mat, F, { y }, false);
-    put(boxGeo(w + over * 2 + 0.05, 0.3, 0.42), mats.darkWood, F, { y: y + h + 0.06 }, false);
-    for (const sz of [-1, 1]) put(boxGeo(w + over * 2 + 0.1, 0.16, 0.08), mats.darkWood, F, { y: y - 0.04, z: sz * (d / 2 + over) }, false);
+    kirizuma(up(F, y, { tile: mat }), w, d, 0, over, h, { verge: over * 0.75, gable: 'timber' });
   };
-  /** A hipped skirt eave (4-sided frustum) round a body of side w at height y. */
-  const eave = (F: THREE.Matrix4, w: number, y: number, over = 1.6, h = 0.9, mat = mats.tile) =>
-    put(new THREE.CylinderGeometry((w / 2) * Math.SQRT2 * 0.62, (w / 2 + over) * Math.SQRT2, h, 4, 1).rotateY(Math.PI / 4), mat, F, { y: y + h / 2 }, false);
   const yAt = (x: number, z: number) => heightAt(x, z);
   /** Pieces kept out of the merge: Flow models swapped in over their stand-ins (flowAssets.ts). */
   const flowBits = new THREE.Group(); flowBits.name = 'hillside-flow';
@@ -185,11 +184,7 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
   const TX = H.lanes[1] ?? H.lanes[0], crown = risers[risers.length - 1] + 1.4;
   const gateZ = crown + 2.2, hallZ = gateZ + 14;
   const lantern = (x: number, z: number) => {
-    const L = frame(x, yAt(x, z), z);
-    put(boxGeo(0.7, 0.24, 0.7), mats.stone, L, { y: 0.12 });
-    put(new THREE.CylinderGeometry(0.13, 0.17, 0.9, 8), mats.stone, L, { y: 0.69 });
-    put(boxGeo(0.56, 0.38, 0.56), mats.stone, L, { y: 1.33 });
-    put(new THREE.ConeGeometry(0.58, 0.36, 4).rotateY(Math.PI / 4), mats.stone, L, { y: 1.7 });
+    toro(mats.kit.at(frame(x, yAt(x, z), z)), 1);
   };
   {
     // the gate (a small roofed four-post gate, yakuimon)
@@ -204,7 +199,7 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
       const F = frame(cx, y0, gateZ);
       put(boxGeo(len, 0.6, 0.9), mats.stone, F, { y: 0.1 });
       put(boxGeo(len, 1.9, 0.62), mats.plaster, F, { y: 1.35 });
-      put(gableGeo(len, 0.62, 0.38, 0.32), mats.tile, F, { y: 2.3 }, false);
+      wallCap(mats.kit.at(F), len, 0.62, 2.3);
     }
     // lanterns up the approach
     for (let z = gateZ + 3; z < hallZ - 6; z += 3.4) for (const s of [-1, 1]) lantern(TX + s * 2.6, z);
@@ -225,18 +220,20 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
     put(boxGeo(hw + 1.6, 0.14, hd + 1.6), mats.wood, F, { y: 0.55 });   // the veranda
     for (let i = 0; i <= 6; i++) for (const sz of [-1, 1]) put(new THREE.CylinderGeometry(0.2, 0.22, 4.4, 10), mats.lacquer, F, { x: -hw / 2 + (i * hw) / 6, y: 2.8, z: sz * hd / 2 });
     for (let i = 1; i < 5; i++) for (const sx of [-1, 1]) put(new THREE.CylinderGeometry(0.2, 0.22, 4.4, 10), mats.lacquer, F, { x: sx * hw / 2, y: 2.8, z: -hd / 2 + (i * hd) / 5 });
-    put(boxGeo(hw - 0.4, 3.6, hd - 0.4), mats.darkWood, F, { y: 2.45 });
-    put(boxGeo(hw * 0.6, 2.6, 0.05), mats.wood, F, { y: 2.0, z: hd / 2 - 0.18 });   // the open lattice doors
-    eave(F, Math.max(hw, hd) + 0.8, 4.8, 2.6, 1.6);
-    roof(new THREE.Matrix4().copy(F), hw * 0.72, hd * 0.62, 2.6, 6.2, 0.9);
-    put(boxGeo(1.8, 1.0, 0.25), mats.darkWood, F, { y: 6.1, z: hd / 2 + 0.6 });   // the name board
+    // boarded walls between the round posts, plaster over the head rail, a grand hip-and-gable roof on bracket arms
+    kitWalls(up(F, 0.62), hw - 0.4, hd - 0.4, 0, 4.4, { board: 0.62, solid: true, windows: [0, 2, 3, 2], win: [1.5, 1.1] });
+    for (let i = -2; i <= 2; i++) { put(boxGeo(1.75, 2.5, 0.08), mats.wood, F, { x: i * 1.85, y: 1.95, z: hd / 2 - 0.1 }, false); for (let j = -4; j <= 4; j++) put(boxGeo(0.045, 2.3, 0.05), mats.darkWood, F, { x: i * 1.85 + j * 0.19, y: 1.95, z: hd / 2 - 0.04 }, false); }   // the lattice doors
+    for (const s of [-1, 1]) { put(boxGeo(hw + 0.5, 0.32, 0.3), mats.lacquer, F, { y: 4.75, z: s * hd / 2 }, false); put(boxGeo(0.3, 0.32, hd + 0.5), mats.lacquer, F, { x: s * hw / 2, y: 4.75 }, false); }
+    for (let i = 0; i <= 6; i++) for (const s of [-1, 1]) { put(boxGeo(0.24, 0.24, 1.3), mats.lacquer, F, { x: -hw / 2 + (i * hw) / 6, y: 4.98, z: s * (hd / 2 + 0.3) }, false); put(boxGeo(0.85, 0.18, 0.22), mats.lacquer, F, { x: -hw / 2 + (i * hw) / 6, y: 4.86, z: s * (hd / 2 + 0.2) }, false); }
+    irimoya(up(F, 5.05), hw, hd, 0, 2.3, 4.3, { soffit: 'timber', inset: 1.3, lift: 0.6 });
+    put(boxGeo(1.5, 0.75, 0.12), mats.darkWood, F, { y: 4.25, z: hd / 2 + 0.24 }, false);   // the name board, on the head beam
     foot(TX, hallZ, hw + 4, hd + 6);
     // the bell house (shōrō): four splayed posts, a hipped roof, the bronze bell and its swinging beam
     const bx = TX - 11, bz = hallZ - 9, B = frame(bx, yAt(bx, bz), bz);
     put(boxGeo(4.2, 0.6, 4.2), mats.stone, B, { y: 0.1 });
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) put(boxGeo(0.3, 4.6, 0.3), mats.darkWood, B, { x: sx * 1.6, y: 2.7, z: sz * 1.6, rx: sz * 0.04, rz: -sx * 0.04 });
     put(boxGeo(3.8, 0.28, 3.8), mats.darkWood, B, { y: 5.0 });
-    eave(B, 3.4, 5.1, 1.2, 1.3);
+    irimoya(up(B, 5.12), 3.6, 3.6, 0, 1.15, 1.9, { soffit: 'timber', gable: 'timber', inset: 0.35, lift: 0.3 });
     { // the bronze bell: a stand-in until Kenne's Flow temple bell (flowAssets.ts) loads
       const sb = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.62, 1.4, 16, 1), new THREE.MeshStandardNodeMaterial({ color: 0x4a5a4a, metalness: 0.75, roughness: 0.45 }));
       sb.position.set(bx, yAt(bx, bz) + 3.9, bz); sb.castShadow = true; flowBits.add(sb);
@@ -249,9 +246,15 @@ export function buildHillside(o: { spec: HillSpec; risers: number[]; heightAt: (
     put(boxGeo(6.4, 0.8, 6.4), mats.stone, P, { y: 0.2 });
     for (let i = 0; i < 3; i++) {
       const w = 4.6 - i * 0.7, y = 0.6 + i * 3.3;
-      put(boxGeo(w, 2.4, w), i === 0 ? mats.lacquer : mats.lacquer, P, { y: y + 1.2 }, i === 0);
-      put(boxGeo(w + 0.5, 0.3, w + 0.5), mats.darkWood, P, { y: y + 2.5 }, false);   // the bracket course
-      eave(P, w, y + 2.55, 1.5, 0.7);
+      // three bays a side: posts, plaster between, doors in the middle; bracket arms under each eave; a balcony rail
+      kitWalls(up(P, y - 0.1, { timber: mats.lacquer, board: mats.lacquer }), w, w, 0, 2.62, { board: 0.42, frame: true, solid: i === 0, windows: [2, 2, 2, 2], win: [0.7, 0.75] });
+      put(boxGeo(w + 0.4, 0.2, w + 0.4), mats.lacquer, P, { y: y + 2.46 }, false); put(boxGeo(w + 0.8, 0.16, w + 0.8), mats.darkWood, P, { y: y + 2.6 }, false);   // the bracket courses
+      for (const s of [-1, 1]) {
+        put(boxGeo(1.1, 1.9, 0.08), mats.darkWood, P, { y: y + 0.95, z: s * (w / 2 + 0.05) }, false);
+        if (i) { put(boxGeo(w + 0.6, 0.07, 0.07), mats.lacquer, P, { y: y + 0.5, z: s * (w / 2 + 0.28) }, false); put(boxGeo(0.07, 0.07, w + 0.6), mats.lacquer, P, { x: s * (w / 2 + 0.28), y: y + 0.5 }, false); }
+      }
+      if (i < 2) skirtRoof(up(P, y + 2.62), w, w, 0, 1.55, 0.35, { soffit: 'timber', lift: 0.35 });
+      else skirtRoof(up(P, y + 2.62), w, w, 0, 1.55, w / 2, { soffit: 'timber', lift: 0.35 });
     }
     const sorin = new THREE.MeshStandardNodeMaterial({ color: 0x5a5448, metalness: 0.7, roughness: 0.45 });
     put(new THREE.CylinderGeometry(0.09, 0.14, 5.4, 8), sorin, P, { y: 0.6 + 3 * 3.3 + 2.2 }, false);

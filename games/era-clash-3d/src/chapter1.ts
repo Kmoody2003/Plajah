@@ -7,7 +7,7 @@ import { SHRINE, SHRINE_TRAIL } from './shrine';
 import { CAMP_SPOTS } from './camps';
 import * as THREE from 'three/webgpu';
 import { wind } from './core/wind';
-import { color, positionWorld, normalize, mix, smoothstep, vertexColor, texture, uv, vec2, vec3, time, sin, float, instancedBufferAttribute, uniform, attribute, normalMap } from 'three/tsl';
+import { color, positionWorld, normalize, mix, smoothstep, vertexColor, texture, uv, vec2, vec3, time, sin, float, instancedBufferAttribute, uniform, normalMap } from 'three/tsl';
 import { collide } from './core/collision';
 import { uvMaterial, sheetMaterial, pbr, HIRES, textureTier } from './core/materials';
 import { Forest, type TreeSpot, type Species } from './core/forest';
@@ -23,6 +23,12 @@ import { buildOtsu, OTSU, type Otsu } from './otsu';
 import { buildCanal } from './canal';
 import { buildChannel, makeWater, SEA_Y, setSeaSurface, type ChannelSpec, type Water, type Channel } from './waterways';
 import { buildHillside, type Hillside } from './hillside';
+import { buildCastle, rimDistance } from './castle';
+import { sengokuSurfaces, weatherBuilding } from './buildingWeather';
+import { TownKit } from './townKit';
+import { kura, torii } from './outworksKit';
+import { builtMaterial, WOODS } from './builtSurfaces';
+import { kirizuma, skirtRoof, walls, type Surf } from './sengokuKit';
 import { buildCastleHill, castleHillCut, castleRoadAt, TEMPLE, type CastleHill } from './castleHill';
 import { buildUndergrowth, type Undergrowth } from './undergrowth';
 import { buildForestFloor } from './forestFloor';
@@ -35,6 +41,8 @@ export interface Fire { group: THREE.Group; flames: THREE.Mesh[]; smoke: THREE.M
 export interface Section { name: string; zMin: number; zMax: number; spawn: THREE.Vector3[] }
 export interface Chapter1World {
   group: THREE.Group;
+  /** The building kit's surfaces (sengokuKit.ts), for the parts the campaign moves: the ōtemon's leaves. */
+  surfaces: Record<Surf, THREE.Material>;
   grass: GrassField | null;
   /** What's underfoot at (x, z): dust rises off dirt, mud and puddles splash (main.ts). */
   surfaceAt(x: number, z: number): 'dirt' | 'grass' | 'sand' | 'deck';
@@ -280,8 +288,8 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     const hillTown = hillTerraceK(x, z) * (1 - ss(lastR - 0.5, lastR + 0.5, z)) * ss(HILL.x0 + 6, HILL.x0 + 9, x);
     const dirt = Math.max((1 - ss(1.6, 2.6, dr)) * onRoad, town, hillTown * 0.85, bank * 0.6, cr ? 1 - ss(2.4, 3.4, cr.d) : 0);
     const gravel = Math.max((ss(1.4, 2.2, dr) * (1 - ss(3.2, 4.4, dr))) * onRoad * 0.9 * (1 - town), rv ? 1 - ss(rv.half - 0.5, rv.half + 1.2, rv.d) : 0, cr ? ss(2.4, 3.2, cr.d) * (1 - ss(3.6, 4.8, cr.d)) : 0, court);
-    // the castle's top (castleHill.ts CASTLE_HILL 62,400 r46): a gravelled yard with worn earth (Flow Castle_yard)
-    const ctr = Math.hypot(x - 62, z - 400), ctop = 1 - ss(42.5, 45, ctr);
+    // the castle's yard (castle.ts): gravel with worn earth (Flow Castle_yard)
+    const ctop = z > 320 && Math.hypot(x - 62, z - 400) < 66 ? 1 - ss(-1.5, 0.5, rimDistance(x, z)) : 0;
     if (ctop > 0) { const g2 = gravel + (0.78 - gravel) * ctop, d2 = dirt + (0.22 - dirt) * ctop; return { grass: Math.max(0, 1 - sand - d2 - g2), dirt: d2, gravel: g2, sand }; }
     const grass = Math.max(0, 1 - sand - dirt - gravel);
     return { grass, dirt, gravel, sand };
@@ -310,39 +318,17 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   wake.setDry(ocean.dryNode());   // no foam across the boats' floors (the sea's own dry holds)
   group.add(wake.group);
 
-  // The town's surfaces (CC0 scans): sugi (Japanese cedar) boarding on the shopfronts, charred-black planks for
-  // posts, beams and the kura's base boarding, white lime plaster above. Each is weathered by a large-scale
-  // world-space pass (its own texture sampled huge, plus rain-streak darkening that fades up the wall).
-  // Only opt into 2K hero wall scans when running on a local HQ 2K package; browser builds ship 1K scans.
-  if (textureTier() === '2k') {
-    for (const id of ['japanese_cedar_planks', 'painted_plaster_wall', 'grey_roof_tiles', 'black_painted_planks']) HIRES.add(id);
-  }
-  const weather = (m: THREE.MeshStandardNodeMaterial, id: string, amount = 0.5, desat = 0, stain = 0.3) => {
-    const big = texture(pbr(id).diff, positionWorld.xz.mul(1 / 31).add(vec2(positionWorld.y.mul(0.013), 0))).rgb.dot(vec3(0.33, 0.33, 0.33));
-    const streak = texture(pbr(id).diff, vec2(positionWorld.x.add(positionWorld.z).mul(0.21), positionWorld.y.mul(0.02))).rgb.dot(vec3(0.33, 0.33, 0.33));
-    const c0 = m.colorNode as ReturnType<typeof vec3>;
-    // weathered timber goes silver-grey: pull its colour toward its own brightness
-    const c1 = desat > 0 ? mix(c0, vec3(c0.dot(vec3(0.3, 0.59, 0.11))), desat) : c0;
-    // splashed dirt up the foot of the walls (village.ts / otsu.ts bake 'grime' per vertex; 0 elsewhere)
-    const grime = attribute<'float'>('grime', 'float');
-    // rain stains: thin vertical runs (a stretched sample of the scan), stronger the higher up the wall (under the eaves)
-    const runs = texture(pbr(id).diff, vec2(positionWorld.x.add(positionWorld.z).mul(0.9), positionWorld.y.mul(0.05))).rgb.dot(vec3(0.33, 0.33, 0.33));
-    const stainK = smoothstep(0.35, 0.15, runs).mul(stain);
-    const weathered = c1.mul(big.mul(amount).add(1 - amount * 0.5)).mul(streak.mul(0.3).add(0.85)).mul(float(1).sub(stainK.mul(0.45)));
-    m.colorNode = mix(weathered, vec3(0.16, 0.13, 0.1), grime.mul(grime).mul(0.55));
-    return m;
-  };
-  // town boarding: Kenne's own weathered harbour planks (Flow sheet, ~0.9 m a tile: five boards), weathered as before
-  const wood = weather(sheetMaterial('weathered_planks', [1.1, 1.1], { tint: 0xc8bcb0 }), 'japanese_cedar_planks', 0.5, 0.35);
-  const darkWood = weather(uvMaterial('black_painted_planks', [1.2, 1.2], { tint: 0x9a8e84 }), 'black_painted_planks', 0.4, 0.2);
-  const plaster = weather(uvMaterial('painted_plaster_wall', [0.45, 0.45], { tint: 0xf2eadc, roughnessScale: 1.1 }), 'painted_plaster_wall', 0.45, 0, 1.0);
+  // The town's surfaces: drawn at real size with their reflectance, relief and roughness (builtSurfaces.ts, tools/arch),
+  // shared with the castle's kit and aged by one set of rules (buildingWeather.ts).
+  const plaster = weatherBuilding(builtMaterial('shikkui'), 'plaster', { stain: 0.6, flake: 0.42 });
+  const kitSurf = sengokuSurfaces({ plaster });
+  const wood = kitSurf.wood, darkWood = kitSurf.timber;   // bare weathered timber; posts and beams dark under the eaves
   // kaya thatch (photoreal sheet, tile = 2 m on gableGeo) replaces slate tinted brown
-  const thatch = sheetMaterial('kaya_thatch', [1, 1]);
-  // kawara: the game's own curved sangawara sheet (one texture repeat per 2 m of roof),
-  // replacing the flat European grey_roof_tiles shingles
-  const tile = sheetMaterial('kawara_roof', [1, 1]);
+  const thatch = weatherBuilding(sheetMaterial('kaya_thatch', [1, 1]), 'thatch');
+  // smoked round-and-pan tiles
+  const tile = kitSurf.tile;
   // itabuki board-and-stone roof (tile = 2 m): most machiya, tile kept for castle/temple/kura
-  const boardRoof = sheetMaterial('itabuki_board_roof', [1, 1]);
+  const boardRoof = weatherBuilding(sheetMaterial('itabuki_board_roof', [1, 1]), 'tile', { moss: 0.65 });
   const red = new THREE.MeshStandardNodeMaterial({ color: 0x9a2a1e, roughness: 0.7 });
 
   const at = (o: THREE.Object3D, x: number, z: number, yaw = 0, lift = 0) => { o.position.set(x, heightAt(x, z) + lift, z); o.rotation.y = yaw; group.add(o); return o; };
@@ -380,23 +366,28 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     { x0: -156, z0: CANAL.z + CANAL.half + 4.6, x1: -52, z1: CANAL.z + CANAL.half + 4.6, side: 1 as const, off: 3.9, depth: 4.6 },
   ];
   // the residential hill (hillside.ts): terraces, stepped lanes, the temple and the lookout on the crown
-  const stoneMat = uvMaterial('japanese_stone_wall', [0.7, 0.7], { tint: 0xb4aca0 });
+  const stoneMat = weatherBuilding(builtMaterial('ishigaki', { scale: 0.62, detail: 'granite' }), 'stone');
   const flagMat = uvMaterial('stone_tiles_02', [1, 1], { tint: 0xc8c0b4 });
-  const lacquer = weather(uvMaterial('japanese_cedar_planks', [1.1, 1.1], { tint: 0x9a3a2a }), 'japanese_cedar_planks', 0.4);
-  const hill = buildHillside({ spec: HILL, risers: hillRisers(), heightAt, mats: { wood, darkWood, plaster, tile, stone: stoneMat, flags: flagMat, lacquer } });
+  const lacquer = weatherBuilding(builtMaterial('timber', { tint: WOODS.red, rough: 1.25, bump: 0.6 }), 'timber', { silver: 0.08, moss: 0, stain: 0.35 });
+  const kit = new TownKit(kitSurf, heightAt, opts.oceanTier !== 'low');
+  const hill = buildHillside({ spec: HILL, risers: hillRisers(), heightAt, mats: { wood, darkWood, plaster, tile, stone: stoneMat, flags: flagMat, lacquer, kit } });
   group.add(hill.group);
   // the end of Act I: the castle on its hill and Hōrin-ji beside its road (castleHill.ts)
-  const castleHill = buildCastleHill({ heightAt, mats: { stone: stoneMat, plaster, wood, darkWood, tile, lacquer, thatch } });
+  const castleHill = buildCastleHill({ heightAt, mats: { stone: stoneMat, plaster, wood, darkWood, tile, lacquer, thatch, kit } });
   group.add(castleHill.group);
   await yieldTick();
+  const castle = buildCastle(kitSurf, { near: opts.oceanTier !== 'low' });
+  group.add(castle.keep, castle.bailey);
+  castleHill.trees.push(...castle.trees);
+  await yieldTick();
   const PLAZA = { x: roadX(OTSU.plaza.z), z: OTSU.plaza.z, r: OTSU.plaza.r };
-  // the merchant town's houses: earthen tsuchikabe (clay and straw, CC0 clay_plaster); the castle, the temple and the
+  // the merchant town's houses: earthen tsuchikabe (clay and straw); the castle, the temple and the
   // kura keep the white lime plaster
-  const earth = weather(uvMaterial('clay_plaster', [0.5, 0.5], { tint: 0xe2d6c4, roughnessScale: 1.05 }), 'clay_plaster', 0.45, 0, 0.8);
-  // and their dark timber: weathered overlapping shitami-ita boards (CC0 dark_planks); sumi-black stays on kura and castle
-  const shitami = weather(uvMaterial('dark_planks', [1, 1], { tint: 0xa49a90 }), 'dark_planks', 0.4, 0.15);
+  const earth = weatherBuilding(builtMaterial('shikkui', { tint: [0.47, 0.39, 0.3], rough: 1.25, bump: 1.6 }), 'plaster', { flake: 0.1, stain: 0.6 });
+  // and their dark timber: weathered overlapping shitami-ita boards (tools/arch); sumi-black stays on kura and castle
+  const shitami = weatherBuilding(builtMaterial('timber', { tint: [0.21, 0.165, 0.122] }), 'timber', { silver: 0.35, moss: 0.1 });
   const village = buildVillage({
-    heightAt, roadX, mats: { wood, darkWood: shitami, plaster: earth, thatch, tile, boardRoof },
+    heightAt, roadX, mats: { wood, darkWood: shitami, plaster: earth, thatch, tile, boardRoof, kit },
     z0: OTSU.wallZ + 3, z1: OTSU.townZ1, rows: [7.6, 15.8, 24.2], plaza: PLAZA, huddleZ: [OTSU.plaza.z, 8, 31],
     streets: [...MERCHANT_STREETS, ...hill.streets], keepOutRect: hill.keepOutRect,
     keepOut: (x, z, r) => (Math.abs(z - CANAL.z) < CANAL.half + 1.4 + r && x > CANAL.west - 3 && x < CANAL.east + 3)
@@ -409,23 +400,20 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   });
   group.add(village.group);
   await yieldTick();
-  const quayMat = sheetMaterial('dock_stones', [0.5, 0.5], { tint: 0xb8b0a4 });   // quay/mole faces (tile = 2 m on boxGeo)
-  const otsu = buildOtsu({ heightAt, roadX, village, waterGate: { x: CHANNEL.x, hw: CHANNEL.half + 2.9 }, mats: { wood, darkWood, plaster, tile, stone: stoneMat, quay: quayMat } });
+  const quayMat = weatherBuilding(builtMaterial('ishigaki', { scale: 0.8, detail: 'granite' }), 'stone');   // quay and mole faces
+  const otsu = buildOtsu({ heightAt, roadX, village, waterGate: { x: CHANNEL.x, hw: CHANNEL.half + 2.9 }, mats: { wood, darkWood, plaster, tile, stone: stoneMat, quay: quayMat, kit } });
   group.add(otsu.group);
-  const buildingSurfaces = [wood, darkWood, plaster, earth, shitami, stoneMat, tile, boardRoof, thatch, lacquer, quayMat];
-  bakeArchitectureLight([village.group, otsu.group, hill.group], buildingSurfaces);
-  bakeArchitectureLight([castleHill.group], buildingSurfaces);
   await yieldTick();
   // the canal and its bridges: the main road and the three inner streets of the grid cross it
-  const canal = buildCanal({ spec: CANAL, heightAt, mats: { stone: stoneMat, wood, darkWood },
+  const canal = buildCanal({ spec: CANAL, heightAt, mats: { stone: stoneMat, wood, darkWood, kit },
     bridges: [{ x: roadX(CANAL.z), width: 7.2 }, ...[-52, -86, -120].map((x) => ({ x, width: 4.2 }))],
     junction: { x: CHANNEL.x, half: CHANNEL.half },
     landings: [{ x: -140, side: 1 }, { x: -104, side: -1 }, { x: -60, side: -1 }, { x: -28, side: 1 }, { x: 18, side: -1 }] });
   group.add(canal.group);
-  const channel = buildChannel({ spec: CHANNEL, heightAt, mats: { stone: stoneMat, wood, darkWood, plaster, tile },
+  const channel = buildChannel({ spec: CHANNEL, heightAt, mats: { stone: stoneMat, wood, darkWood, plaster, tile, kit },
     bridges: [-12, 12, CANAL.z - CANAL.half - 4.6], landings: [{ z: -25, side: 1 }, { z: 0, side: -1 }, { z: 24, side: 1 }] });
   group.add(channel.group);
-  const river = buildRiver({ heightAt, roadX, mats: { wood, darkWood, stone: stoneMat } });
+  const river = buildRiver({ heightAt, roadX, mats: { wood, darkWood, stone: stoneMat, kit } });
   group.add(river.group);
   const water = makeWater({ canal: CANAL, channel: CHANNEL, heightAt });
   /** The ground anything walks on: the terrain, or a bridge deck over the canal. */
@@ -567,10 +555,8 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     fires.push({ group: g, flames, smoke, seed: R() * 10, size, raid });
   };
   for (const [x, z] of KURA) {
-    const k = new THREE.Group();
-    k.add(box(5, 3.6, 4, sheetMaterial('plaster_timber', [0.4, 0.4])));   // kura trial: no geometry posts here to fight the baked timber grid
-    const roof = gable(5, 4, 1.6, tile); roof.position.y = 3.6; k.add(roof);
-    at(collide(k), roadX(z) + x, z, x < 0 ? Math.PI / 2 : -Math.PI / 2);
+    const kx = roadX(z) + x;
+    kura(kit.at(new THREE.Matrix4().makeRotationY(x < 0 ? Math.PI / 2 : -Math.PI / 2).setPosition(kx, heightAt(kx, z), z)), 5, 4, 3.7);
     fire(roadX(z) + x, z, 1.1);
   }
 
@@ -601,7 +587,18 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const tower = new THREE.Group();
   for (const [px, pz] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]]) { const p = box(0.3, 7, 0.3, darkWood, 3.5); p.position.x = px; p.position.z = pz; tower.add(p); }
   const deck = box(3.6, 0.25, 3.6, wood, 6.2); tower.add(deck);
-  const troof = gable(3.8, 3.8, 1.4, thatch); troof.position.y = 8.6; tower.add(troof);
+  {   // braced on all four sides, a rail round the deck, a thatched roof on its plates
+    const S = kit.at(new THREE.Matrix4().makeTranslation(roadX(36) + 6, heightAt(roadX(36) + 6, 36), 36), { tile: thatch });
+    for (let s = 0; s < 4; s++) {
+      const T = (g: THREE.BufferGeometry) => S(g.applyMatrix4(new THREE.Matrix4().makeRotationY(s * Math.PI / 2)), 'timber');
+      for (const y of [1.9, 4.0, 6.0, 8.5]) T(boxGeo(3.1, 0.18, 0.16).translate(0, y, 1.4));
+      for (const r of [-1, 1]) T(boxGeo(0.1, 3.35, 0.08).rotateZ(r * 0.95).translate(0, 2.95, 1.44));
+      T(boxGeo(3.6, 0.08, 0.08).translate(0, 7.2, 1.74)); T(boxGeo(3.6, 0.06, 0.06).translate(0, 6.8, 1.74));
+      T(boxGeo(0.26, 1.7, 0.26).translate(1.4, 7.7, 1.4));   // the posts run on up to the roof
+    }
+    S(boxGeo(0.2, 0.2, 2.8).translate(0, 8.4, 0), 'timber');   // the bell's beam
+    kirizuma(S, 3.0, 3.0, 8.6, 0.6, 1.7, { verge: 0.55, gable: 'timber', thatch: 0.4 });
+  }
   const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 0.9, 16, 1, true), new THREE.MeshStandardNodeMaterial({ color: 0x8a6a2a, metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide }));
   bell.position.y = 7.6; tower.add(bell);
   // Kenne's Flow temple bell (flowAssets.ts) hangs in its place: a child of the stand-in, which goes invisible
@@ -609,10 +606,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   at(collide(tower), roadX(36) + 6, 36);
 
   // ── The torii at the foot of the climb ──────────────────────────────────────────────────────────
-  const torii = new THREE.Group();
-  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 6, 12), red); p.position.set(s * 2.6, 3, 0); p.castShadow = true; torii.add(p); }
-  torii.add(Object.assign(box(7.4, 0.45, 0.6, red, 6.1)), Object.assign(box(8.6, 0.35, 0.7, darkWood, 6.5)), Object.assign(box(6.2, 0.3, 0.4, red, 5.0)));
-  at(collide(torii), 22, 140, -0.7);   // on the path to the mountain shrine (the pagoda)
+  torii(kit.at(new THREE.Matrix4().makeRotationY(-0.7).setPosition(22, heightAt(22, 140), 140), { timber: lacquer }));   // on the path to the mountain shrine (the pagoda)
 
   // (The painting's wooden viewing deck and its railings are gone: the castle approach's masugata and forecourt
   //  stand on the hilltop now — otsu.ts.)
@@ -621,12 +615,27 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const pagoda = new THREE.Group();
   for (let i = 0; i < 5; i++) {
     const w = 7.2 - i * 0.95, y = i * 3.4;
-    pagoda.add(box(w, 2.6, w, lacquer, y + 1.3));
-    const eave = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.55, w * 0.9, 0.9, 4, 1), tile); eave.rotation.y = Math.PI / 4; eave.position.y = y + 3.0; eave.castShadow = true; pagoda.add(eave);
+    // (sengokuKit.ts) three bays a side in red posts and white plaster, bracket courses, a balcony rail, wide eaves
+    const S = kit.at(new THREE.Matrix4().makeTranslation(26, heightAt(26, 152) + y, 152), { timber: lacquer, board: lacquer });
+    if (!i) { S(boxGeo(9.4, 2.4, 9.4).translate(0, -0.85, 0), 'stone', { solid: true }); }
+    const y0 = i ? -0.35 : 0.35;
+    walls(S, w, w, y0, 2.62, { board: 0.4, frame: true, solid: i === 0, windows: [2, 2, 2, 2], win: [w * 0.15, 0.8] });
+    S(boxGeo(w + 0.4, 0.2, w + 0.4).translate(0, 2.5, 0), 'timber'); S(boxGeo(w + 0.95, 0.16, w + 0.95).translate(0, 2.68, 0), 'timber');
+    for (const s of [-1, 1]) {
+      S(boxGeo(w * 0.24, 1.8, 0.08).translate(0, y0 + 1.0, s * (w / 2 + 0.05)), 'wood'); S(boxGeo(0.08, 1.8, w * 0.24).translate(s * (w / 2 + 0.05), y0 + 1.0, 0), 'wood');
+      if (i) { S(boxGeo(w + 0.7, 0.08, 0.08).translate(0, 0.55, s * (w / 2 + 0.34)), 'timber'); S(boxGeo(0.08, 0.08, w + 0.7).translate(s * (w / 2 + 0.34), 0.55, 0), 'timber'); }
+    }
+    skirtRoof(S, w, w, 2.72, 1.75, i < 4 ? 0.42 : w / 2, { soffit: 'timber', lift: 0.4 });
   }
   const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 7, 8), new THREE.MeshStandardNodeMaterial({ color: 0x4a4a52, metalness: 0.6, roughness: 0.4 }));
   spire.position.y = 5 * 3.4 + 3.5; pagoda.add(spire);
   at(collide(pagoda), 26, 152);
+  await yieldTick();
+  // every kit part is in: merge them, then bake sky light and shade into the town, its relief and the temple together
+  kit.merge();
+  bakeArchitectureLight([village.group, otsu.group, hill.group, castleHill.group, canal.group, channel.group, river.group, kit.group, kit.relief],
+    [wood, darkWood, plaster, earth, shitami, stoneMat, tile, boardRoof, thatch, lacquer, quayMat, kitSurf.stone, kitSurf.quoin, kitSurf.board, kitSurf.ridge]);
+  kit.finish(); group.add(kit.group);
 
   // ── Trees: Ravencrest's ez-tree forest (core/forest.ts) with the shots' species. Flowering cherries on the
   //    hill, round the hilltop, along the road and in the samurai yards; umbrella pines in the yards and full 3D
@@ -684,13 +693,12 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     //    Kenne's Flow refs (Castle_of_Otsu-no-ura_view, I01, I07), where the tile had stood bare. The castle road, the
     //    keep's hilltop, the temple court and every building on the hill stay clear; the valley floor too.
     const ridge: TreeSpot[] = [];
-    const CH = { x: 62, z: 400, r: 46 };   // castleHill.ts CASTLE_HILL
     const hillFoot = castleHill.footprints.map((b) => b.clone().expandByScalar(3));
     for (let z = Z_MAX + 4; z < NORTH_Z1 - 2; z += 5.6) for (let x = X_MIN + 2; x < X_MAX - 2; x += 5.6) {
       const px = x + (hr(x, z + 9) - 0.5) * 4.6, pz = z + (hr(z + 9, x) - 0.5) * 4.6;
       const y = heightAt(px, pz);
       if (y < 18.5) continue;                                                    // the valley floor and the forecourt
-      if (Math.hypot(px - CH.x, pz - CH.z) < CH.r + 3) continue;                 // the castle's hilltop inside its rim
+      if (Math.hypot(px - 62, pz - 400) < 76 && rimDistance(px, pz) < 9) continue;   // the castle's hilltop and the foot of its stone
       if (castleRoadAt(px, pz).d < 7 + hr(px, 5) * 3) continue;                  // the road up
       if (Math.abs(px - TEMPLE.x) < TEMPLE.hw + 5 && Math.abs(pz - TEMPLE.z) < TEMPLE.hd + 5) continue;
       if (hillFoot.some((b) => px > b.min.x && px < b.max.x && pz > b.min.z && pz < b.max.z)) continue;
@@ -727,7 +735,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   for (const s of sections) for (const p of s.spawn) p.y = Math.max(heightAt(p.x, p.z), p.z < -60 + COAST_DZ && p.z > -72 + COAST_DZ && p.x < -12 && p.x > -48 ? 1.45 : -Infinity);
 
   // ── Grass blades (grassField.ts): everywhere the meadow is, but never under a building, on a road or a cliff ─
-  const blocked: THREE.Box3[] = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...river.footprints, ...castleHill.footprints];
+  const blocked: THREE.Box3[] = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...river.footprints, ...castleHill.footprints, ...castle.yard];
   // the archangel's glade and the raiders' camp keep their floors clear of logs, boulders and ferns
   blocked.push(new THREE.Box3(new THREE.Vector3(SHRINE.x - 6, -50, SHRINE.z - 7), new THREE.Vector3(SHRINE.x + 6, 80, SHRINE.z + 7)));
   for (const c of CAMP_SPOTS) blocked.push(new THREE.Box3(new THREE.Vector3(c.x - 9, -50, c.z - 9), new THREE.Vector3(c.x + 9, 80, c.z + 9)));
@@ -778,7 +786,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   if (stones) group.add(stones.group);
   // the ground's volume everywhere else: grit, pebbles and stones on the town's dirt, the castle yard, the shoulders
   //    (buildings' own footprints only: the collider boxes builtOver adds span whole yards and lanes)
-  const houses = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...castleHill.footprints];
+  const houses = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...castleHill.footprints, ...castle.buildings];
   const HG = 8, hgrid = new Map<number, THREE.Box3[]>();
   for (const b0 of houses) for (let i = Math.floor(b0.min.x / HG); i <= Math.floor(b0.max.x / HG); i++) for (let j = Math.floor(b0.min.z / HG); j <= Math.floor(b0.max.z / HG); j++) {
     const k = i * 100003 + j; (hgrid.get(k) ?? hgrid.set(k, []).get(k)!).push(b0);
@@ -810,7 +818,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
       const sp = splatAt(x, z);
       return sp.sand > 0.5 ? 'sand' as const : sp.dirt + sp.gravel > 0.5 ? 'dirt' as const : 'grass' as const;
     },
-    group, grass, spawn, sections, fires, bell, petals, heightAt: groundAt, village, forest, otsu, boatFires, hill, signalFire, water, channel,
+    group, surfaces: kitSurf, grass, spawn, sections, fires, bell, petals, heightAt: groundAt, village, forest, otsu, boatFires, hill, signalFire, water, channel,
     ocean, wake, debris, decks,
     addFire(size: number) { fire(0, 0, size); const f = fires[fires.length - 1]; f.group.position.set(0, -50, 0); return f; },
     get fireSeen() { return fireSeen; }, set fireSeen(f) { fireSeen = f; },

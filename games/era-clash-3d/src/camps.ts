@@ -9,11 +9,14 @@
 // recompiles every shader) and charred canvas that glows from within as it burns.
 import * as THREE from 'three/webgpu';
 import {
-  attribute, float, uniform, uv, vec3, vec4, mix, smoothstep, clamp, pow, abs, max, mx_fractal_noise_float, positionWorld, time,
+  attribute, float, uniform, uv, vec3, vec4, mix, smoothstep, clamp, pow, abs, max, mx_fractal_noise_float, positionLocal, positionWorld, time,
 } from 'three/tsl';
 import { collide } from './core/collision';
 import { Particles } from './core/vfx';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sheetMaterial, triplanarMaterial } from './core/materials';
+import { builtMaterial, WOODS } from './builtSurfaces';
+import { curtain, firePit, nobori, poleTent, riceBale, ridgeTent, torchRack } from './campKit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -185,14 +188,18 @@ export interface Camp {
 }
 
 const CANVAS = [0xffffff, 0xe9dcc4, 0xf4e8d2, 0xdccdb0];   // tints over the tent_canvas sheet albedo
+/** Cloth that has been slept under for a season: broad sun-bleached and damp patches, mud up from the hem. */
+const soiled = (c: N, seed: number): N => {
+  const p: N = positionLocal, a: N = mx_fractal_noise_float(p.mul(1.1).add(seed), 3, 2, 0.5, 1), b: N = mx_fractal_noise_float(p.mul(vec3(5, 1.3, 5)).add(seed), 2, 2, 0.5, 1);
+  return c.mul(a.mul(0.4).add(0.95)).mul(mix(vec3(1), vec3(0.42, 0.34, 0.24), smoothstep(0.55, -0.05, p.y.sub(b.mul(0.3))).mul(0.8))).mul(mix(vec3(1), vec3(0.72, 0.66, 0.55), smoothstep(0.15, 0.5, b).mul(0.6)));
+};
 /** Canvas that chars as it burns: the glow creeps through it in moving patches, never one flat sheet. */
 function tentMaterial(i: number) {
-  const m = sheetMaterial('tent_canvas', [2, 2]);
-  m.side = THREE.DoubleSide;
+  const m = builtMaterial('hemp', { side: THREE.DoubleSide });
   m.color.set(CANVAS[i % CANVAS.length]);
   // charring darkens through a tint uniform (sheetMaterial's colorNode ignores material.color)
   const tintU = uniform(new THREE.Color(CANVAS[i % CANVAS.length]));
-  m.colorNode = (m.colorNode as N).mul(tintU);
+  m.colorNode = soiled((m.colorNode as N).mul(vec3(0.62, 0.56, 0.47)), i * 3.7).mul(tintU);
   m.userData.tint = tintU;
   const glow = uniform(0), burn = uniform(0);
   const n: N = mx_fractal_noise_float(positionWorld.mul(1.6).add(vec3(0, time.mul(-0.9), 0)), 3, 2, 0.5, 1);
@@ -203,35 +210,24 @@ function tentMaterial(i: number) {
 }
 const setGlow = (m: THREE.Material, g: number, b: number) => { (m.userData.glow as { value: number }).value = g; (m.userData.burn as { value: number }).value = b; };
 // real surfaces, not flat colour: weathered timber poles (CC0 Poly Haven, world-projected), mossy ring stones, Kenne's straw
-const WOOD = triplanarMaterial('weathered_brown_planks', { metresPerTile: 0.9, tint: 0x8a7a6a });
-const ROPE = sheetMaterial('hemp_rope', [6, 1]);
+const WOOD = builtMaterial('timber', { tint: WOODS.pole, scale: 0.6 });
+const ROPE = builtMaterial('hemp', { tint: [0.62, 0.5, 0.32], scale: 0.4 });
 const CRATE = sheetMaterial('crate_barrel_wood', [1, 1]);   // loot crates at prop scale (whole tile per face)
 const STONE = triplanarMaterial('mossy_rock', { metresPerTile: 0.7 });
+const IRON = builtMaterial('bronze', { tint: [0.1, 0.085, 0.075], metal: 0.6, rough: 1.2 });
 const CHAR = new THREE.MeshStandardNodeMaterial({ color: 0x1a1512, roughness: 1, emissive: new THREE.Color(1, 0.3, 0.05), emissiveIntensity: 0.4 });
 const STRAW = sheetMaterial('straw_bundle', [1, 1]);
-const BANNER = new THREE.MeshStandardNodeMaterial({ color: 0x6a1a14, roughness: 0.9, side: THREE.DoubleSide });
+/** Dyed cloth: `dye(v)` its colour from the foot (0) to the head (1). */
+const dyed = (dye: (v: N) => N) => { const m = builtMaterial('hemp', { side: THREE.DoubleSide, scale: 0.8 }); m.colorNode = soiled((m.colorNode as N).div(0.45), 9).mul(dye(uv().y)); return m; };
+const band = (v: N, a: number, b: number): N => smoothstep(a - 0.004, a + 0.004, v).mul(smoothstep(b + 0.004, b - 0.004, v));
+const CURTAIN = dyed((v) => mix(vec3(0.28, 0.25, 0.2), vec3(0.016, 0.021, 0.04), band(v, 0.62, 0.86).add(band(v, 0.2, 0.44))));   // two indigo bands
+const BANNER = dyed((v) => mix(vec3(0.1, 0.014, 0.012), vec3(0.29, 0.26, 0.2), band(v, 0.8, 0.88).add(band(v, 0.7, 0.74))));   // madder red, two undyed bars
 
-function roundTent(mat: THREE.Material) {
-  const g = new THREE.Group();
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(1.9, 2.5, 7, 1, true), mat); cone.position.y = 1.25; cone.castShadow = true; g.add(cone);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 2.9, 5), WOOD); pole.position.y = 1.45; g.add(pole);
-  // the flap, pinned open
-  const flap = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.4), mat); flap.position.set(0.55, 0.7, 1.55); flap.rotation.y = 0.7; g.add(flap);
-  return { g, r: 1.9, h: 2.5 };
-}
-function ridgeTent(mat: THREE.Material) {
-  const g = new THREE.Group();
-  const L = 3.4, W = 2.2, H = 1.8;
-  const side = new THREE.PlaneGeometry(L, Math.hypot(W / 2, H));
-  const tilt = Math.atan2(W / 2, H);
-  for (const s of [-1, 1]) {
-    const m = new THREE.Mesh(side, mat); m.position.set(s * W / 4, H / 2, 0);
-    m.rotation.order = 'YXZ'; m.rotation.set(-s * tilt, Math.PI / 2, 0); m.castShadow = true; g.add(m);
-  }
-  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, L + 0.4, 5), WOOD); ridge.rotation.x = Math.PI / 2; ridge.position.y = H; g.add(ridge);
-  for (const z of [-L / 2 - 0.1, L / 2 + 0.1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, H + 0.1, 5), WOOD); p.position.set(0, H / 2, z); g.add(p); }
-  for (const s of [-1, 1]) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.6, 3), ROPE); r.position.set(0, H * 0.55, s * (L / 2 + 0.6)); r.rotation.x = s * 0.9; g.add(r); }
-  return { g, r: 1.8, h: H };
+const mesh = (g: THREE.BufferGeometry, m: THREE.Material, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = true; return o; };
+function tent(kind: 'round' | 'ridge', mat: THREE.Material, seed: number) {
+  const t = kind === 'ridge' ? ridgeTent(seed) : poleTent(seed), g = new THREE.Group();
+  g.add(mesh(t.cloth, mat), mesh(t.poles, WOOD), mesh(t.ropes, ROPE, false)); if ('stones' in t) g.add(mesh((t as ReturnType<typeof poleTent>).stones, STONE));
+  return { g, r: t.r, h: t.h };
 }
 
 export class Camps {
@@ -265,15 +261,12 @@ export class Camps {
     const centre = new THREE.Vector3(s.x, H(s.x, s.z), s.z);
     const g = new THREE.Group(); g.name = `camp${idx}`; this.group.add(g);
     const fireAt = centre.clone();
-    // fire pit: a ring of stones, logs in a cone, the coals
-    for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2, st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17, 0), STONE); st.position.set(s.x + Math.sin(a) * 0.7, centre.y + 0.07, s.z + Math.cos(a) * 0.7); st.rotation.set(a, a * 2, 0); g.add(st); }
-    for (let i = 0; i < 5; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.95, 6), WOOD); l.position.set(s.x, centre.y + 0.2, s.z); l.rotation.set(Math.PI / 2 - 0.45, i * 1.26, 0); g.add(l); }
+    // everything that stands still in the camp, one mesh a material
+    const still = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const put = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, yaw = 0) => { (still.get(m) ?? still.set(m, []).get(m)!).push((geo.index ? geo.toNonIndexed() : geo).applyMatrix4(new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z))); };
+    const pit = firePit(idx + 1); for (const [geo, m] of [[pit.stones, STONE], [pit.logs, WOOD], [pit.poles, WOOD], [pit.ropes, ROPE], [pit.iron, IRON]] as const) put(geo, m, s.x, centre.y, s.z);
     // the torch rack by the fire: Haru takes one from here
-    const rack = new THREE.Group(); rack.position.set(s.x + 1.3, centre.y, s.z - 0.4);
-    for (const dx of [-0.25, 0.25]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.1, 5), WOOD); p.position.set(dx, 0.55, 0); rack.add(p); }
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.6, 5), WOOD); bar.rotation.z = Math.PI / 2; bar.position.y = 0.95; rack.add(bar);
-    for (const dx of [-0.12, 0, 0.12]) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.6, 5), WOOD); t.position.set(dx, 0.75, 0.06); t.rotation.z = dx; rack.add(t); }
-    g.add(rack);
+    const rack = torchRack(); { const x = s.x + 1.5, z = s.z - 0.5, y = H(x, z); put(rack.poles, WOOD, x, y, z, 0.3); put(rack.ropes, ROPE, x, y, z, 0.3); put(rack.heads, CHAR, x, y, z, 0.3); }
     // tents in a loose ring round the fire, round and ridge
     const camp: Camp = {
       centre, fireAt, tents: [], roused: false,
@@ -285,21 +278,22 @@ export class Camps {
       const a = rnd(2) * 6.28 + (i / nT) * Math.PI * 2 + (rnd(3 + i) - 0.5) * 0.5, d = 5 + rnd(5 + i) * 1.8;
       const x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d;
       const mat = tentMaterial(i + idx);
-      const built = (i + idx) % 2 ? ridgeTent(mat) : roundTent(mat);
+      const built = tent((i + idx) % 2 ? 'ridge' : 'round', mat, i * 5 + idx * 11 + 1);
       built.g.position.set(x, H(x, z) - 0.05, z);
       built.g.rotation.y = a + Math.PI + (rnd(9 + i) - 0.5) * 0.6;   // doors toward the fire
       g.add(built.g); collide(built.g);
       camp.tents.push({ mesh: built.g, mat, base: mat.color.clone(), at: new THREE.Vector3(x, H(x, z), z), r: built.r, h: built.h, state: 'whole', t: 0, blazes: [], camp });
     }
-    // loot and a war banner on a pole
-    const crate = new THREE.BoxGeometry(0.7, 0.6, 0.7), bale = new THREE.CylinderGeometry(0.32, 0.32, 0.8, 10);
-    for (let i = 0; i < 4; i++) {
-      const a = rnd(20 + i) * 6.28, d = 2.4 + rnd(30 + i) * 1.4, x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d;
-      const c = new THREE.Mesh(i % 2 ? bale : crate, i % 2 ? STRAW : CRATE); c.position.set(x, H(x, z) + 0.32, z); c.rotation.y = a; if (i % 2) c.rotation.z = Math.PI / 2; c.castShadow = true; g.add(c);
-    }
-    { const x = s.x - 2.6, z = s.z + 2.2, y = H(x, z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3.4, 5), WOOD); pole.position.set(x, y + 1.7, z); g.add(pole);
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 1.5), BANNER); flag.position.set(x + 0.3, y + 2.55, z); g.add(flag); }
+    // loot: nailed chests, and rice bales roped at the ends and the waist, two on the ground and one across them
+    for (let i = 0; i < 2; i++) { const a = rnd(20 + i) * 6.28, d = 2.7 + rnd(30 + i) * 1.1, x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d; put(new THREE.BoxGeometry(0.7, 0.6, 0.7), CRATE, x, H(x, z) + 0.28, z, a); }
+    { const a = rnd(26) * 6.28, x = s.x + Math.sin(a) * 3.1, z = s.z + Math.cos(a) * 3.1, y = H(x, z);
+      for (const [dx, dy] of [[-0.24, 0.21], [0.24, 0.21], [0, 0.61]]) { const b = riceBale(); put(b.straw.translate(dx, dy, 0), STRAW, x, y, z, a); put(b.rope.translate(dx, dy, 0), ROPE, x, y, z, a); } }
+    // a red nobori by the way in, and the field curtain across the back of the fire where no tent stands
+    { const x = s.x - 2.6, z = s.z + 2.2, y = H(x, z), f = nobori(idx * 2.3); put(f.cloth, BANNER, x, y, z, 0.4); put(f.poles, WOOD, x, y, z, 0.4); put(f.ropes, ROPE, x, y, z, 0.4); }
+    { let best = 0, gap = -1; for (let k = 0; k < 24; k++) { const a = k / 24 * 6.283, d = Math.min(...camp.tents.map((t) => Math.hypot(t.at.x - s.x - Math.sin(a) * 5.4, t.at.z - s.z - Math.cos(a) * 5.4))); if (d > gap) { gap = d; best = a; } }
+      const w = Math.min(4.4, Math.max(1.8, (gap - 2.1) * 2)), x = s.x + Math.sin(best) * 5.4, z = s.z + Math.cos(best) * 5.4, y = H(x, z), cu = curtain(w, idx * 1.9);
+      put(cu.cloth, CURTAIN, x, y, z, best); put(cu.poles, WOOD, x, y, z, best); put(cu.ropes, ROPE, x, y, z, best); }
+    for (const [m, geos] of still) g.add(mesh(mergeGeometries(geos)!, m));
     this.list.push(camp);
   }
 

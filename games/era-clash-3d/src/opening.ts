@@ -867,12 +867,23 @@ export class Opening {
   private buildBalcony(at: THREE.Vector3) {
     const g = new THREE.Group(); g.position.copy(at);
     const wood = new THREE.MeshStandardNodeMaterial({ color: 0x3b2a1e, roughness: 0.62 });
-    const box = (w: number, h: number, d: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wood); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); };
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wood); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; g.add(b); return b; };
     box(4.2, 0.12, 2.8, 0, -0.06, 0);                         // the deck
     box(4.2, 0.08, 0.1, 0, 0.98, -1.12);                      // the rail on the bay side
     box(4.2, 0.05, 0.06, 0, 0.5, -1.12);                      // its lower bar
     for (const x of [-2, -1, 0, 1, 2]) box(0.1, 1.0, 0.1, x, 0.5, -1.12);
     for (const [x, z] of [[-2, -1.3], [2, -1.3], [-2, 1.3], [2, 1.3]]) box(0.22, BALCONY_UP, 0.22, x, -BALCONY_UP / 2, z);   // the posts down to the yard
+    // the frame that carries it: beams under the deck, tie rails and cross braces between the posts, stones at their feet
+    for (const z of [-1.3, 1.3]) box(4.5, 0.24, 0.2, 0, -0.24, z);
+    for (const x of [-2, -0.7, 0.7, 2]) box(0.14, 0.16, 2.9, x, -0.2, 0);
+    const bays = Math.max(2, Math.round(BALCONY_UP / 3)), bh = BALCONY_UP / bays;
+    for (let i = 0; i < bays; i++) {
+      const y = -BALCONY_UP + i * bh, mid = y + bh / 2;
+      if (i) { for (const z of [-1.3, 1.3]) box(4.3, 0.18, 0.12, 0, y, z); for (const x of [-2, 2]) box(0.12, 0.18, 2.7, x, y, 0); }
+      for (const z of [-1.3, 1.3]) for (const r of [-1, 1]) box(Math.hypot(4, bh), 0.12, 0.07, 0, mid, z + r * 0.05).rotation.z = r * Math.atan2(bh, 4);
+      for (const x of [-2, 2]) for (const r of [-1, 1]) box(0.07, 0.12, Math.hypot(2.6, bh), x + r * 0.05, mid, 0).rotation.x = r * Math.atan2(bh, 2.6);
+    }
+    for (const x of [-2, 2]) for (const z of [-1.3, 1.3]) box(0.5, 0.3, 0.5, x, -BALCONY_UP + 0.05, z);
     this.c.scene.add(g); this.keep.push(g);
   }
 

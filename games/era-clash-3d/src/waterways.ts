@@ -9,7 +9,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { color, mix, positionWorld, sin, cos, vec3, time, float, smoothstep, normalWorld, cameraPosition, normalize, dot, pow, max } from 'three/tsl';
 import { setReflect } from './core/materials';
 import { collide } from './core/collision';
-import { boxGeo, gableGeo } from './village';
+import { boxGeo } from './village';
+import { bankFace, bridge, bridgeWalk, trestleXs } from './outworksKit';
+import { irimoya, walls } from './sengokuKit';
+import type { TownKit } from './townKit';
 import type { CanalSpec } from './canal';
 import { riverAt, COAST_DZ } from './river';
 
@@ -78,7 +81,7 @@ export interface Channel {
 /** The channel: stone banks with railings, arched plank bridges where the streets cross, landing steps, the
  *  water (falling a little at the gate), and the water gate in the Outer Wall. */
 export function buildChannel(o: { spec: ChannelSpec; heightAt: (x: number, z: number) => number; bridges: number[]; landings: { z: number; side: 1 | -1 }[];
-  mats: { stone: THREE.Material; wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material } }): Channel {
+  mats: { stone: THREE.Material; wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; kit: TownKit } }): Channel {
   const { spec: H, heightAt, mats } = o;
   const group = new THREE.Group(); group.name = 'channel';
   const solid = new Map<THREE.Material, THREE.BufferGeometry[]>(), decor = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -103,7 +106,7 @@ export function buildChannel(o: { spec: ChannelSpec; heightAt: (x: number, z: nu
       const x = H.x + sd * (H.half + 0.35);
       const top = Math.max(heightAt(x + sd * 1.2, zc), channelLevel(H, zc) + 0.6) + 0.12;
       put(boxGeo(0.7, top - H.bed + 0.3, STEP + 0.02), mats.stone, x, (top + H.bed - 0.3) / 2, zc, {}, true);
-      put(boxGeo(0.86, 0.14, STEP + 0.02), mats.stone, x, top + 0.07, zc);
+      bankFace(mats.kit, [H.x + sd * H.half, z], [H.x + sd * H.half, z + STEP], [-sd, 0], H.bed - 0.2, top);
       // railings inside the town (the beach end is open)
       if (zc > H.gateZ + 2 && !onBridge(zc) && !atLanding(zc, sd)) {
         put(boxGeo(0.12, 0.95, 0.12), mats.darkWood, x, top + 0.55, z + 0.1, {}, true);
@@ -136,24 +139,12 @@ export function buildChannel(o: { spec: ChannelSpec; heightAt: (x: number, z: nu
   const decks: { z: number; x0: number; x1: number; base: number; rise: number }[] = [];
   for (const bz of o.bridges) {
     const x0 = H.x - SPAN / 2, x1 = H.x + SPAN / 2;
-    const base = Math.max(heightAt(x0 - 0.5, bz), heightAt(x1 + 0.5, bz)) + 0.04, rise = 1.2;
+    const base = Math.max(heightAt(x0 - 0.5, bz), heightAt(x1 + 0.5, bz)) + 0.04, rise = 0.95;   // no flatter: a raft's crew stands 1.9 m under the girders
     decks.push({ z: bz, x0, x1, base, rise });
-    const N = 12;
-    for (let k = 0; k < N; k++) {
-      const ta = k / N, tb = (k + 1) / N, xa = x0 + ta * SPAN, xb = x0 + tb * SPAN;
-      const ya = base + rise * Math.sin(Math.PI * ta), yb = base + rise * Math.sin(Math.PI * tb);
-      const len = Math.hypot(xb - xa, yb - ya), ang = Math.atan2(yb - ya, xb - xa);
-      put(boxGeo(len + 0.02, 0.12, BW), mats.wood, (xa + xb) / 2, (ya + yb) / 2 - 0.06, bz, { rz: ang }, true);
-      for (const sd of [-1, 1]) {
-        put(boxGeo(len + 0.02, 0.14, 0.14), mats.darkWood, (xa + xb) / 2, (ya + yb) / 2 + 0.95, bz + sd * (BW / 2 - 0.1), { rz: ang }, true);
-        if (k % 3 === 0) put(boxGeo(0.13, 1.0, 0.13), mats.darkWood, xa, ya + 0.45, bz + sd * (BW / 2 - 0.1), {}, true);
-      }
-      put(boxGeo(len + 0.02, 0.22, BW + 0.3), mats.darkWood, (xa + xb) / 2, (ya + yb) / 2 - 0.22, bz, { rz: ang });
-    }
-    for (const px of [H.x - H.half * 0.62, H.x + H.half * 0.62]) for (const sd of [-1, 1]) {
-      put(new THREE.CylinderGeometry(0.15, 0.17, base + rise - H.bed, 8), mats.darkWood, px, (base + rise + H.bed) / 2 - 0.2, bz + sd * (BW / 2 - 0.4));
-      posts.push({ x: px, z: bz + sd * (BW / 2 - 0.4), r: 0.5 });
-    }
+    const F = new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(H.x, base, bz), y = (u: number) => rise * Math.cos(Math.PI * u / SPAN), piers = [-H.half * 0.62, H.half * 0.62];
+    bridge(mats.kit.at(F), BW, SPAN, y, { piers, bed: H.bed - 0.3 - base, foot: H.bed - base });
+    group.add(bridgeWalk(F, BW, SPAN, y));
+    for (const u of piers) for (const x of trestleXs(BW)) posts.push({ x: H.x + u, z: bz - x, r: 0.5 });
   }
   const deckAt = (x: number, z: number) => {
     for (const d of decks) if (Math.abs(z - d.z) < BW / 2 && x > d.x0 && x < d.x1) return d.base + d.rise * Math.sin(Math.PI * (x - d.x0) / (d.x1 - d.x0));
@@ -169,8 +160,10 @@ export function buildChannel(o: { spec: ChannelSpec; heightAt: (x: number, z: nu
       put(boxGeo(2.6, gy + 5.2 - H.bed, 3.4), mats.stone, x, (gy + 5.2 + H.bed) / 2, gz, {}, true);
     }
     put(boxGeo(H.half * 2 + 5.8, 0.55, 0.6), mats.darkWood, H.x, gy + 5.5, gz);
-    put(boxGeo(H.half * 2 + 5.8, 1.2, 2.4), mats.plaster, H.x, gy + 6.35, gz);
-    put(gableGeo(H.half * 2 + 5.8, 2.4, 1.2, 0.8), mats.tile, H.x, gy + 6.95, gz);
+    {   // the guard gallery, bearing on both towers
+      const T = mats.kit.at(new THREE.Matrix4().makeRotationY(Math.PI).setPosition(H.x, gy + 5.2, gz)), L = H.half * 2 + 5.6;
+      T(boxGeo(L, 0.14, 3.0).translate(0, 0.02, 0), 'timber'); walls(T, L, 3.0, 0, 2.3, { board: 0.5, sama: true, solid: true, win: [0.95, 0.7] }); irimoya(T, L, 3.0, 2.3, 1.0, 1.7, { inset: 0.4 });
+    }
     // the lattice gate, drawn up: its lower edge 1.4 m below the beam
     for (let i = -6; i <= 6; i++) put(boxGeo(0.12, 1.6, 0.14), mats.darkWood, H.x + i * (H.half / 6.2), gy + 4.55, gz - 0.5);
     for (const y of [3.9, 4.6, 5.2]) put(boxGeo(H.half * 2 + 0.4, 0.12, 0.14), mats.darkWood, H.x, gy + y, gz - 0.5);

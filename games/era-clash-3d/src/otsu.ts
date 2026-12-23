@@ -13,11 +13,14 @@ import { COAST_DZ } from './river';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
-import { boxGeo, gableGeo, type Avoid, type Village } from './village';
+import { at, irimoya, ishigaki, kirizuma, koraimon, moved, rect, skirtRoof, wallCap, walls, yagura, yaguramon } from './sengokuKit';
+import type { TownKit } from './townKit';
+import { kura, toro } from './outworksKit';
+import { boxGeo, type Avoid, type Village } from './village';
 import { uvMaterial, sheetMaterial } from './core/materials';
 import { swapIn } from './flowAssets';
 
-export interface OtsuMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; quay: THREE.Material }
+export interface OtsuMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; quay: THREE.Material; kit: TownKit }
 export interface Otsu {
   group: THREE.Group;
   footprints: THREE.Box3[];
@@ -62,12 +65,13 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     (solid ? b.solid : b.decor).push(c);
   };
   const frame = (x: number, y: number, z: number, yaw = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), one);
+  // lit lantern paper (the quay's and the forecourt's stone lanterns)
+  const paper = new THREE.MeshStandardNodeMaterial({ color: 0xf2d9a8, emissive: 0xffa548, emissiveIntensity: 2.2, roughness: 1 });
   const lowest = (x: number, z: number, r: number) => Math.min(heightAt(x - r, z - r), heightAt(x + r, z + r), heightAt(x - r, z + r), heightAt(x + r, z - r), heightAt(x, z));
   const footprints: THREE.Box3[] = [];
   const foot = (x: number, z: number, sx: number, sz: number) => footprints.push(new THREE.Box3(new THREE.Vector3(x - sx / 2, -50, z - sz / 2), new THREE.Vector3(x + sx / 2, 200, z + sz / 2)));
-  const ridgeMat = sheetMaterial('kawara_roof', [1.6, 1.6], { tint: 0x767c84 });
-  const plasterTimber = sheetMaterial('plaster_timber', [0.4, 0.4]);   // dock kura trial: no geometry posts on these walls
   const blackWall = uvMaterial('black_painted_planks', [1.1, 1.1], { tint: 0x6a6460 });
+  const dark = mats.kit.surf.dark;
   const hemp = new THREE.MeshStandardNodeMaterial({ color: 0xc9b48c, roughness: 1, side: THREE.DoubleSide });
   hemp.positionNode = bellyCloth(0.55);   // the sails fill with the wind (core/wind.ts)
   const yardTrees: Otsu['yardTrees'] = [];
@@ -77,17 +81,14 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   /** Round obstacles in the water for the boats (raft.ts): the breakwater. */
   const posts: { x: number; z: number; r: number }[] = [];
 
-  /** A tiled gable roof with fascia, a ridge cap and onigawara at the ends (ridge along local X). */
+  /** A tiled gable roof (sengokuKit.ts), its walls' heads at y, ridge along local X. */
   const roof = (F: THREE.Matrix4, w: number, d: number, h: number, y: number, over = 0.8, solid = false) => {
-    put(gableGeo(w, d, h, over), mats.tile, F, { y }, solid);
-    put(boxGeo(w + over * 2 + 0.05, 0.3, 0.42), ridgeMat, F, { y: y + h + 0.06 }, false);
-    for (const ex of [-1, 1]) put(boxGeo(0.32, 0.6, 0.48), ridgeMat, F, { x: ex * (w / 2 + over), y: y + h + 0.22 }, false);
-    for (const sz of [-1, 1]) put(boxGeo(w + over * 2 + 0.1, 0.16, 0.08), mats.darkWood, F, { y: y - 0.04, z: sz * (d / 2 + over) }, false);
+    void solid; kirizuma(mats.kit.at(F.clone().multiply(new THREE.Matrix4().makeTranslation(0, y, 0))), w, d, 0, over, h, { verge: over * 0.75, soffit: 'plaster' });
   };
 
   // ── A wall run (the town's outer wall, the samurai compounds): stone footing, white plaster, a tiled cap.
   //    It follows the ground in short segments; `gaps` are open spans (t along the run, half-width in metres). ──
-  const wallRun = (x0: number, z0: number, x1: number, z1: number, opt: { h?: number; base?: number; thick?: number; gaps?: { t: number; hw: number }[] } = {}) => {
+  const wallRun = (x0: number, z0: number, x1: number, z1: number, opt: { h?: number; base?: number; thick?: number; gaps?: { t: number; hw: number }[]; /** Loopholes and boarding, on which side (local z) is outside. */ sama?: 1 | -1 } = {}) => {
     const L = Math.hypot(x1 - x0, z1 - z0), yaw = Math.atan2(-(z1 - z0), x1 - x0);
     const h = opt.h ?? 2.4, base = opt.base ?? 1.0, th = opt.thick ?? 0.9;
     const n = Math.max(1, Math.ceil(L / 3));
@@ -101,38 +102,22 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
       put(boxGeo(seg, base + 0.4, th + 0.3), mats.stone, F, { y: (base + 0.4) / 2 });
       put(boxGeo(seg, h, th), mats.plaster, F, { y: base + 0.4 + h / 2 });
       put(boxGeo(seg, 0.18, th + 0.04), mats.darkWood, F, { y: base + 0.4 + h - 0.45 }, false);
-      const cap = gableGeo(seg, th, 0.42, 0.35); cap.rotateY(0);
-      put(cap, mats.tile, F, { y: base + 0.4 + h }, false);
-      put(boxGeo(seg + 0.02, 0.16, 0.2), ridgeMat, F, { y: base + 0.4 + h + 0.45 }, false);
+      wallCap(mats.kit.at(F), seg, th, base + 0.4 + h);
+      if (opt.sama) {   // a fighting wall: boards at its foot outside, loopholes for bow and gun
+        put(boxGeo(seg, 1.0, 0.06), blackWall, F, { y: base + 0.9, z: opt.sama * (th / 2 + 0.03) }, false);
+        for (const [dx, tall] of [[-0.8, true], [0.7, false]] as const) put(boxGeo(tall ? 0.16 : 0.28, tall ? 0.6 : 0.28, th + 0.02), dark, F, { x: dx, y: base + 0.4 + h * (tall ? 0.62 : 0.5) }, false);
+      }
     }
     return { L, yaw };
   };
 
-  // ── A gatehouse (yaguramon over the town gate, the ōtemon before the castle): heavy posts and tie beams, a
-  //    plaster upper storey with a black-boarded base, a deep tiled roof, the two leaves standing open. ──────
-  const gatehouse = (x: number, z: number, yaw: number, w: number, o2: { tall?: number; stoneWings?: boolean } = {}) => {
-    const y = lowest(x, z, w / 2 + 1), F = frame(x, y, z, yaw);
-    const T = o2.tall ?? 5.2;
-    for (const sx of [-1, 1]) {
-      put(boxGeo(0.62, T, 0.62), mats.darkWood, F, { x: sx * (w / 2 + 0.3), y: T / 2 });
-      put(boxGeo(0.5, T * 0.8, 0.5), mats.darkWood, F, { x: sx * (w / 2 + 0.3), y: T * 0.4, z: -1.9 });
-      // the leaves, swung open against the side walls
-      put(boxGeo(0.16, T - 1.1, w / 2), mats.darkWood, F, { x: sx * (w / 2 - 0.2), y: (T - 1.1) / 2 + 0.05, z: w / 4 + 0.4 }, true);
-      for (let k = 0; k < 3; k++) put(boxGeo(0.2, 0.14, w / 2), blackWall, F, { x: sx * (w / 2 - 0.2), y: 0.8 + k * 1.3, z: w / 4 + 0.4 }, false);
-      if (o2.stoneWings) put(boxGeo(5.5, 4.2, 6.5), mats.quay, F, { x: sx * (w / 2 + 3.4), y: 2.1, z: -0.8 });
-    }
-    put(boxGeo(w + 1.6, 0.5, 0.7), mats.darkWood, F, { y: T - 0.25 });
-    put(boxGeo(w + 1.6, 0.4, 0.6), mats.darkWood, F, { y: T - 0.25, z: -1.9 });
-    // the upper storey
-    put(boxGeo(w + 2.6, 0.9, 3.6), blackWall, F, { y: T + 0.45, z: -0.95 });
-    put(boxGeo(w + 2.4, 1.5, 3.4), mats.plaster, F, { y: T + 0.9 + 0.75, z: -0.95 });
-    for (let k = -2; k <= 2; k++) put(boxGeo(0.12, 1.5, 0.08), mats.darkWood, F, { x: k * (w + 2.4) / 5, y: T + 1.65, z: 0.78 }, false);
-    put(boxGeo(1.4, 0.5, 0.06), blackWall, F, { x: -w / 4, y: T + 1.7, z: 0.79 }, false);
-    put(boxGeo(1.4, 0.5, 0.06), blackWall, F, { x: w / 4, y: T + 1.7, z: 0.79 }, false);
-    roof(F, w + 2.4, 3.4, 1.7, T + 2.4, 1.0);
-    put(boxGeo(w + 2.4, 0.2, 1.6), mats.tile, F, { y: T + 0.25, z: 1.25, rx: 0.32 }, false);   // the pent roof over the opening
-    foot(x, z, w + (o2.stoneWings ? 14 : 3), 6);
-    avoid.push({ x, z, r: w / 2 + (o2.stoneWings ? 8 : 3) });
+  // ── A gatehouse (yaguramon over the town gate, the ōtemon before the castle; sengokuKit.ts): an armed gallery whose
+  //    ends bear on stone, over great posts and a lintel, its front to the south (the way a raider comes). ──────
+  const gatehouse = (x: number, z: number, yaw: number, w: number, o2: { H: number; sw: number; sd: number; storey?: number; /** its leaves are hung by the game (campaign.ts) */ barred?: boolean }) => {
+    const y = lowest(x, z, w / 2 + 1), F = frame(x, y, z, yaw + Math.PI);
+    yaguramon(mats.kit.at(F), w, { H: o2.H, sw: o2.sw, sd: o2.sd, foot: 1.4, storey: o2.storey ?? 2.7, open: o2.barred ? null : 1.52 });
+    foot(x, z, w + 2 * o2.sw + 2, o2.sd + 1.4);
+    avoid.push({ x, z, r: w / 2 + o2.sw + 1.4 });
   };
 
   // ═══ The harbour (west of the landing): stone quay, three piers, boats at their moorings, dock warehouses ═══
@@ -205,14 +190,8 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   }
   // the dock warehouses (kura) behind the quay: white plaster over a black-boarded base, heavy tiled roofs
   for (const [x, w] of [[-42, 8], [-31.5, 9], [-21, 8]] as const) {
-    const z = -56.5 + COAST_DZ, d = 7, y = lowest(x, z, 4.5) - 0.2, F = frame(x, y, z, 0);
-    put(boxGeo(w + 0.3, 0.7, d + 0.3), mats.stone, F, { y: 0.35 });
-    put(boxGeo(w, 1.6, d), blackWall, F, { y: 0.7 + 0.8 });
-    put(boxGeo(w - 0.05, 2.9, d - 0.05), plasterTimber, F, { y: 0.7 + 1.6 + 1.45 });
-    put(boxGeo(2.2, 2.6, 0.2), mats.darkWood, F, { y: 0.7 + 1.3, z: -d / 2 - 0.05 }, false);
-    put(boxGeo(1.0, 0.7, 0.12), blackWall, F, { y: 4.1, z: -d / 2 - 0.03 }, false);
-    roof(F, w, d, 1.9, 5.2, 0.7, true);
-    put(boxGeo(3.2, 0.12, 1.3), mats.tile, F, { y: 3.1, z: -d / 2 - 0.55, rx: -0.3 }, false);
+    const z = -56.5 + COAST_DZ, d = 7, y = lowest(x, z, 4.5) - 0.2;
+    kura(mats.kit.at(frame(x, y, z, Math.PI)), w, d, 5.2, { porch: true });
     foot(x, z, w + 1, d + 1);
   }
 
@@ -221,16 +200,10 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   {
     const H = rng(4417);   // its own stream, so the rest of the town's layout keeps its draw
     // lit paper (emissive only: no lights, so the shaders never recompile); additive glow off the fog like the fires
-    const paper = new THREE.MeshStandardNodeMaterial({ color: 0xf2d9a8, emissive: 0xffa548, emissiveIntensity: 2.2, roughness: 1 });
     /** Ground under a piece, or null in the water (the channel's cut, the shallows). */
     const dry = (x: number, z: number, min = 0.55) => { const y = lowest(x, z, 1.2); return y >= min ? y : null; };
     const lantern = (x: number, y: number, z: number) => {
-      const F = frame(x, y, z);
-      put(boxGeo(0.7, 0.25, 0.7), mats.stone, F, { y: 0.12 });
-      put(new THREE.CylinderGeometry(0.13, 0.17, 1.0, 8), mats.stone, F, { y: 0.75 }, false);
-      put(boxGeo(0.62, 0.12, 0.62), mats.stone, F, { y: 1.3 }, false);
-      put(boxGeo(0.42, 0.44, 0.42), paper, F, { y: 1.58 }, false);
-      put(new THREE.ConeGeometry(0.55, 0.38, 4).rotateY(Math.PI / 4), mats.stone, F, { y: 2.0 }, false);
+      toro(mats.kit.at(frame(x, y, z), { wood: paper }), 1.1);
     };
     // the breakwater (a rubble-stone mole) west of the piers, out past the moored raider, a beacon at its head
     const MOLE = { x: -60, z0: -68 + COAST_DZ, z1: -108 + COAST_DZ, w: 4.2, top: 1.6 };
@@ -247,7 +220,7 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
       put(boxGeo(2.4, 3.2, 2.4), mats.stone, F, { y: 1.6 });
       put(boxGeo(1.5, 1.1, 1.5), paper, F, { y: 3.75 }, false);
       for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(boxGeo(0.14, 1.2, 0.14), mats.darkWood, F, { x: dx * 0.8, y: 3.8, z: dz * 0.8 }, false);
-      put(new THREE.ConeGeometry(1.6, 0.9, 4).rotateY(Math.PI / 4), mats.tile, F, { y: 4.8 }, false);
+      skirtRoof(mats.kit.at(F.clone().multiply(new THREE.Matrix4().makeTranslation(0, 4.4, 0))), 1.75, 1.75, 0, 0.55, 0.87, { soffit: 'timber', lift: 0.15 });
       foot(MOLE.x, cz, MOLE.w, len);
       for (let z = MOLE.z0; z >= MOLE.z1; z -= 3) posts.push({ x: MOLE.x, z, r: MOLE.w / 2 + 0.6 });
     }
@@ -307,7 +280,8 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
       put(boxGeo(3.0, 0.14, 3.0), mats.wood, F, { y: H });
       for (const sx of [-1, 1]) { put(boxGeo(3.0, 0.7, 0.08), mats.darkWood, F, { y: H + 0.45, z: sx * 1.45 }, false); put(boxGeo(0.08, 0.7, 3.0), mats.darkWood, F, { x: sx * 1.45, y: H + 0.45 }, false); }
       for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(boxGeo(0.12, 1.9, 0.12), mats.darkWood, F, { x: dx * 1.3, y: H + 0.95, z: dz * 1.3 }, false);
-      put(new THREE.ConeGeometry(2.4, 1.1, 4).rotateY(Math.PI / 4), mats.tile, F, { y: H + 2.4 }, false);
+      for (const sx of [-1, 1]) { put(boxGeo(2.9, 0.16, 0.14), mats.darkWood, F, { y: H + 1.95, z: sx * 1.3 }, false); put(boxGeo(0.14, 0.16, 2.9), mats.darkWood, F, { x: sx * 1.3, y: H + 1.95 }, false); }
+      skirtRoof(mats.kit.at(F.clone().multiply(new THREE.Matrix4().makeTranslation(0, H + 2.05, 0)), { tile: mats.kit.surf.tile }), 2.7, 2.7, 0, 0.75, 1.35, { soffit: 'timber', lift: 0.2 });
       put(new THREE.CylinderGeometry(0.22, 0.34, 0.6, 12, 1, true), mats.stone, F, { y: H + 1.35 }, false);   // the hanshō bell
       put(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 4), mats.darkWood, F, { y: H + 1.75 }, false);
       foot(x, z, 3.2, 3.2);
@@ -320,9 +294,9 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     const z = OTSU.wallZ, gx = roadX(z), gw = 6.2;
     for (const [xa, xb] of [[-172, gx - gw / 2 - 0.6], [gx + gw / 2 + 0.6, 60]] as const) {
       const wg = o.waterGate && o.waterGate.x > xa && o.waterGate.x < xb ? [{ t: (o.waterGate.x - xa) / (xb - xa), hw: o.waterGate.hw }] : undefined;
-      wallRun(xa, z, xb, z, { h: 2.8, base: 1.6, thick: 1.1, gaps: wg });
+      wallRun(xa, z, xb, z, { h: 2.8, base: 1.6, thick: 1.1, gaps: wg, sama: -1 });
     }
-    gatehouse(gx, z, 0, gw);
+    gatehouse(gx, z, 0, gw, { H: 4.9, sw: 2.3, sd: 4.2 });
     for (let x = -170; x < 58; x += 3) if (Math.abs(x - gx) > gw / 2 + 1) avoid.push({ x, z, r: 1.4 });
     foot(-56, z, 232, 2.6);
   }
@@ -330,11 +304,7 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   // ═══ The Samurai District: its gate, then walled compounds either side of the climb ═══
   {
     const z = OTSU.samuraiGateZ, gx = roadX(z), w = 5.2;
-    const y = lowest(gx, z, 3.2), F = frame(gx, y, z, 0);
-    for (const sx of [-1, 1]) put(boxGeo(0.5, 4.6, 0.5), mats.darkWood, F, { x: sx * (w / 2 + 0.25), y: 2.3 });
-    put(boxGeo(w + 1.8, 0.42, 0.5), mats.darkWood, F, { y: 4.2 });
-    put(boxGeo(w + 1.2, 0.3, 0.42), mats.darkWood, F, { y: 3.5 });
-    roof(F, w + 1.2, 1.5, 0.75, 4.42, 0.55);
+    koraimon(mats.kit.at(frame(gx, lowest(gx, z, 3.2), z, Math.PI)), w, { h: 4.1 });
     // short walls off the gate to the hillsides
     wallRun(gx - w / 2 - 0.5, z, -46, z + 1.5, { h: 2.2, base: 0.8 });
     wallRun(gx + w / 2 + 0.5, z, 46, z - 1.5, { h: 2.2, base: 0.8 });
@@ -348,20 +318,21 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     wallRun(x0, z1, x1, z1, { h: 2.1, base: 0.9 });
     wallRun(roadSide > 0 ? x0 : x1, z0, roadSide > 0 ? x0 : x1, z1, { h: 2.1, base: 0.9 });
     wallRun(gateX, z0, gateX, z1, { h: 2.1, base: 0.9, gaps: [{ t: 0.5, hw: 1.7 }] });
-    const gy = lowest(gateX, cz, 2), GF = frame(gateX, gy, cz, Math.PI / 2);
-    for (const sx of [-1, 1]) put(boxGeo(0.34, 3.6, 0.34), mats.darkWood, GF, { x: sx * 1.8, y: 1.8 });
-    put(boxGeo(4.4, 0.3, 0.4), mats.darkWood, GF, { y: 3.4 });
-    roof(GF, 4.2, 1.6, 0.6, 3.6, 0.45);
+    const gy = lowest(gateX, cz, 2);
+    koraimon(mats.kit.at(frame(gateX, gy, cz, roadSide * Math.PI / 2)), 2.7, { h: 3.1 });
     // the main house, raised on a stone terrace: dark timber, white plaster above a veranda, a big tiled roof
     const hw = W * 0.55, hd = D * 0.42, hx = cx - roadSide * W * 0.1, hz = cz + D * 0.12;
     const ylo = lowest(hx, hz, Math.max(hw, hd) / 2 + 1), yhi = Math.max(heightAt(hx - hw / 2, hz - hd / 2), heightAt(hx + hw / 2, hz + hd / 2), heightAt(hx - hw / 2, hz + hd / 2), heightAt(hx + hw / 2, hz - hd / 2)) + 0.5;
     const HF = frame(hx, ylo, hz, 0), lift = yhi - ylo;
     put(boxGeo(hw + 2, lift, hd + 2), mats.quay, HF, { y: lift / 2 });
     put(boxGeo(hw + 1.2, 0.18, hd + 1.2), mats.wood, HF, { y: lift + 0.5 }, true);   // the engawa
-    put(boxGeo(hw, 1.5, hd), mats.darkWood, HF, { y: lift + 0.6 + 0.75 });
-    put(boxGeo(hw - 0.05, 1.3, hd - 0.05), mats.plaster, HF, { y: lift + 2.1 + 0.65 });
-    for (let k = -3; k <= 3; k++) for (const sz of [-1, 1]) put(boxGeo(0.16, 2.8, 0.16), mats.darkWood, HF, { x: k * hw / 6.5, y: lift + 0.6 + 1.4, z: sz * (hd / 2 + 0.5) }, false);
-    roof(HF, hw, hd, 2.6, lift + 3.4, 1.4, true);
+    {
+      const T = mats.kit.at(HF.clone().multiply(new THREE.Matrix4().makeTranslation(0, lift, 0)));
+      walls(T, hw, hd, 0.58, 3.4, { board: 0.4, frame: true, solid: true, win: [1.3, 1.15] });
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) T(boxGeo(0.16, 2.95, 0.16).translate(sx * (hw / 2 + 0.52), 0.58 + 1.4, sz * (hd / 2 + 0.52)), 'timber', { solid: true });
+      for (let k = -2; k <= 2; k++) for (const sz of [-1, 1]) T(boxGeo(0.14, 2.95, 0.14).translate(k * hw / 5.2, 0.58 + 1.4, sz * (hd / 2 + 0.52)), 'timber');
+      irimoya(T, hw, hd, 3.4, 1.35, 1.2 + hd * 0.22, { soffit: 'timber', inset: hd * 0.14 });
+    }
     foot(cx, cz, W + 1, D + 1);
     yardTrees.push({ x: cx + roadSide * W * 0.3, z: cz - D * 0.33, h: 6 + R() * 2, blossom: R() < 0.5 });
     yardTrees.push({ x: cx - roadSide * W * 0.32, z: cz - D * 0.36, h: 5 + R() * 2, blossom: false });
@@ -387,58 +358,42 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
         const F = frame(x, y, z + 1.5, 0);
         put(boxGeo(2.4, 3.6, 3.05), mats.quay, F, { y: 1.8, rz: side * 0.12 });
         put(boxGeo(1.0, 1.4, 3.05), mats.plaster, F, { x: -side * 0.2, y: 4.0 });
-        put(gableGeo(3.05, 1.0, 0.36, 0.3).rotateY(Math.PI / 2), mats.tile, F, { x: -side * 0.2, y: 4.7 }, false);
+        wallCap(mats.kit.at(frame(x - side * 0.2, y, z + 1.5, Math.PI / 2)), 3.05, 1.0, 4.7);
       }
       foot(roadX(108) + side * 5.6, 108, 3, 18);
     }
-    gatehouse(roadX(OTSU.otemonZ), OTSU.otemonZ, 0, 6.4, { tall: 5.8, stoneWings: true });
+    gatehouse(roadX(OTSU.otemonZ), OTSU.otemonZ, 0, 6.4, { H: 5.95, sw: 5.1, sd: 6.2, storey: 2.9, barred: true });
   }
   const gx0 = roadX(OTSU.otemonZ);
   {
     // the masugata: a walled square behind the gate, its inner gate in the far wall but off to one side, so the
     // way in turns (as at every castle of the age); the shots' gate courts (26, 18)
     const M = OTSU.masugata, xL = gx0 - M.half, xR = gx0 + M.half, ig = gx0 + M.innerGateDx;
-    wallRun(xL, M.z0, xL, M.z1, { h: 2.6, base: 1.4, thick: 1.1 });
-    wallRun(xR, M.z0, xR, M.z1, { h: 2.6, base: 1.4, thick: 1.1 });
-    wallRun(xL, M.z1, xR, M.z1, { h: 2.6, base: 1.4, thick: 1.1, gaps: [{ t: (ig - xL) / (xR - xL), hw: 2.4 }] });
+    wallRun(xL, M.z0, xL, M.z1, { h: 2.6, base: 1.4, thick: 1.1, sama: 1 });
+    wallRun(xR, M.z0, xR, M.z1, { h: 2.6, base: 1.4, thick: 1.1, sama: -1 });
+    wallRun(xL, M.z1, xR, M.z1, { h: 2.6, base: 1.4, thick: 1.1, sama: -1, gaps: [{ t: (ig - xL) / (xR - xL), hw: 2.4 }] });
     // the inner gate: posts, a beam and a roofed upper storey over the opening
-    const y = lowest(ig, M.z1, 3), F = frame(ig, y, M.z1, 0);
-    for (const sx of [-1, 1]) put(boxGeo(0.5, 4.6, 0.5), mats.darkWood, F, { x: sx * 2.45, y: 2.3 });
-    put(boxGeo(5.8, 0.45, 0.6), mats.darkWood, F, { y: 4.4 });
-    put(boxGeo(6.6, 1.3, 2.6), mats.plaster, F, { y: 5.3 });
-    put(boxGeo(6.7, 0.5, 2.7), blackWall, F, { y: 4.85 });
-    roof(F, 6.4, 2.6, 1.3, 5.95, 0.8);
+    yaguramon(mats.kit.at(frame(ig, lowest(ig, M.z1, 3), M.z1, Math.PI)), 4.1, { H: 4.4, sw: 1.9, sd: 3.6, foot: 1.2, storey: 2.5 });
     foot(gx0, (M.z0 + M.z1) / 2, M.half * 2 + 2, M.z1 - M.z0 + 2);
   }
   {
     // the forecourt under the keep: stone-paved, walled on three sides with a corner turret; the far wall is low
     // (a parapet) so the castle and the volcano stand over it; a side gate opens to the shrine and its pagoda
     const C = OTSU.forecourt, xL = gx0 - C.half, xR = gx0 + C.half;
-    wallRun(xL, OTSU.masugata.z1, xL, C.z1, { h: 2.8, base: 1.6, thick: 1.2 });
-    wallRun(xR, OTSU.masugata.z1, xR, C.z1, { h: 2.8, base: 1.6, thick: 1.2, gaps: [{ t: (142 - OTSU.masugata.z1) / (C.z1 - OTSU.masugata.z1), hw: 2.2 }] });
+    wallRun(xL, OTSU.masugata.z1, xL, C.z1, { h: 2.8, base: 1.6, thick: 1.2, sama: 1 });
+    wallRun(xR, OTSU.masugata.z1, xR, C.z1, { h: 2.8, base: 1.6, thick: 1.2, sama: -1, gaps: [{ t: (142 - OTSU.masugata.z1) / (C.z1 - OTSU.masugata.z1), hw: 2.2 }] });
     // (a gap at the middle: the road north to the castle on its hill and Hōrin-ji, castleHill.ts)
     wallRun(xL, C.z1, xR, C.z1, { h: 0.9, base: 1.2, thick: 1.0, gaps: [{ t: 0.5, hw: 2.8 }] });
     // the corner turret (sumi-yagura): a stone base, two plastered storeys, tiled roofs
-    const tx = xL + 3.6, tz = C.z1 - 3.6, ty = lowest(tx, tz, 4), T = frame(tx, ty, tz, 0);
-    put(boxGeo(7.2, 3.6, 7.2), mats.quay, T, { y: 1.8 });
-    put(boxGeo(6.2, 3.0, 6.2), mats.plaster, T, { y: 3.6 + 1.5 });
-    put(boxGeo(6.25, 0.9, 6.25), blackWall, T, { y: 3.6 + 0.45 });
-    roof(T, 6.2, 6.2, 1.2, 6.6, 1.1);
-    put(boxGeo(4.4, 2.2, 4.4), mats.plaster, T, { y: 7.9 + 1.1 });
-    roof(T, 4.4, 4.4, 1.6, 10.0, 0.9);
+    const tx = xL + 3.6, tz = C.z1 - 3.6, ty = lowest(tx, tz, 4), T = mats.kit.at(frame(tx, ty, tz, Math.PI));
+    ishigaki(T, rect(7.3, 7.3), 3.8, -1.2, 1.1); yagura(moved(T, at(0, 3.8, 0)), 7.3, 7.3, 2);
     // stone lanterns (tōrō) lining the way from the inner gate to the parapet
-    for (let z = OTSU.masugata.z1 + 4; z < C.z1 - 4; z += 6) for (const sx of [-1, 1]) {
-      const lx = gx0 + OTSU.masugata.innerGateDx + sx * 3.4, L = frame(lx, heightAt(lx, z), z, 0);
-      put(boxGeo(0.7, 0.25, 0.7), mats.stone, L, { y: 0.12 });
-      put(new THREE.CylinderGeometry(0.14, 0.18, 0.9, 8), mats.stone, L, { y: 0.7 });
-      put(boxGeo(0.62, 0.42, 0.62), mats.stone, L, { y: 1.35 });
-      put(new THREE.ConeGeometry(0.62, 0.38, 4).rotateY(Math.PI / 4), mats.stone, L, { y: 1.75 });
+    for (let z = OTSU.masugata.z1 + 4; z < C.z1 - 4; z += 12) for (const sx of [-1, 1]) {
+      const lx = gx0 + OTSU.masugata.innerGateDx + sx * 3.4;
+      toro(mats.kit.at(frame(lx, lowest(lx, z, 0.5), z, 0), { wood: paper }), 1.05);
     }
     // the shrine's side gate (a small roofed gate in the right wall)
-    const sg = frame(xR, lowest(xR, 142, 2), 142, Math.PI / 2);
-    for (const sx of [-1, 1]) put(boxGeo(0.34, 3.4, 0.34), mats.darkWood, sg, { x: sx * 2.0, y: 1.7 });
-    put(boxGeo(4.8, 0.3, 0.42), mats.darkWood, sg, { y: 3.2 });
-    roof(sg, 4.6, 1.5, 0.6, 3.4, 0.45);
+    koraimon(mats.kit.at(frame(xR, lowest(xR, 142, 2), 142, Math.PI / 2)), 3.4, { h: 3.2 });
     foot(gx0, (OTSU.masugata.z1 + C.z1) / 2, C.half * 2 + 2, C.z1 - OTSU.masugata.z1 + 2);
     yardTrees.push({ x: xL + 4, z: OTSU.masugata.z1 + 5, h: 7, blossom: false }, { x: xR - 4, z: OTSU.masugata.z1 + 5, h: 7.5, blossom: false },
       { x: xR - 5, z: C.z1 - 5, h: 7, blossom: true });

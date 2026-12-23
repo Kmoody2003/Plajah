@@ -6,7 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { color, mix, positionWorld, sin, cos, time, vec3, float, smoothstep, normalWorld, cameraPosition, normalize, dot, pow, max } from 'three/tsl';
 import { collide } from './core/collision';
 import { setReflect } from './core/materials';
-import { boxGeo } from './village';
+import { bridge, bridgeWalk, trestleXs } from './outworksKit';
+import type { TownKit } from './townKit';
 
 /** How far the coast moved south when the forest went in between the harbour and the Outer Wall (2026-11-11). */
 export const COAST_DZ = -400;
@@ -109,7 +110,7 @@ export interface River {
 
 /** The river's water ribbon and the road bridge (a long timber bridge on trestle piers). */
 export function buildRiver(o: { heightAt: (x: number, z: number) => number; roadX: (z: number) => number;
-  mats: { wood: THREE.Material; darkWood: THREE.Material; stone: THREE.Material } }): River {
+  mats: { wood: THREE.Material; darkWood: THREE.Material; stone: THREE.Material; kit: TownKit } }): River {
   const group = new THREE.Group(); group.name = 'river';
   // ── the water ──
   {
@@ -150,52 +151,13 @@ export function buildRiver(o: { heightAt: (x: number, z: number) => number; road
   const len = (c.half * 2 + 1.5) / Math.max(0.35, cosA) + 8, W = 4.6, rise = 1.4;
   const end = (k: number) => o.heightAt(c.x + dir.x * k * (len / 2 + 0.5), c.z + dir.y * k * (len / 2 + 0.5));
   const base = Math.max(end(-1), end(1), c.level + 0.6) + 0.05;
-  const solid: THREE.BufferGeometry[] = [], guard: THREE.BufferGeometry[] = [], decor = new Map<THREE.Material, THREE.BufferGeometry[]>(), solidMat = o.mats.wood;
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1);
-  const put = (g: THREE.BufferGeometry, mat: THREE.Material | null, u: number, y: number, v: number, pitch = 0, isSolid = false) => {
-    // (u along the road, v across it)
-    e3.set(pitch, yaw, 0, 'YXZ'); q.setFromEuler(e3);
-    m4.compose(new THREE.Vector3(c.x + dir.x * u + dir.y * v, y, c.z + dir.y * u - dir.x * v), q, one);
-    const gg = (g.index ? g.toNonIndexed() : g.clone()).applyMatrix4(m4);
-    for (const k of Object.keys(gg.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') gg.deleteAttribute(k);
-    if (isSolid && mat === null) guard.push(gg); else if (isSolid && mat === solidMat) solid.push(gg); else (decor.get(mat!) ?? decor.set(mat!, []).get(mat!)!).push(gg);
-  };
   const deckY = (u: number) => base + rise * Math.cos((Math.PI * u) / len);   // u in −len/2 … len/2
-  const N = 18;
-  for (let k = 0; k < N; k++) {
-    const ua = -len / 2 + (k / N) * len, ub = -len / 2 + ((k + 1) / N) * len, ya = deckY(ua) - base + base, yb = deckY(ub);
-    const L = Math.hypot(ub - ua, yb - ya), pitch = -Math.atan2(yb - ya, ub - ua);
-    put(boxGeo(W, 0.14, L + 0.02), solidMat, (ua + ub) / 2, (ya + yb) / 2 - 0.07, 0, pitch, true);
-    put(boxGeo(W + 0.3, 0.26, L + 0.02), o.mats.darkWood, (ua + ub) / 2, (ya + yb) / 2 - 0.27, 0, pitch);
-    for (const sd of [-1, 1]) {
-      put(boxGeo(0.14, 0.14, L + 0.02), o.mats.darkWood, (ua + ub) / 2, (ya + yb) / 2 + 0.98, sd * (W / 2 - 0.1), pitch);
-      if (k % 2 === 0) put(boxGeo(0.15, 1.05, 0.15), o.mats.darkWood, ua, ya + 0.48, sd * (W / 2 - 0.1));
-    }
-  }
-  // the railing's top as a solid (nobody walks off the bridge)
-  for (const sd of [-1, 1]) for (let k = 0; k < N; k++) {
-    const ua = -len / 2 + (k / N) * len, ub = -len / 2 + ((k + 1) / N) * len, ya = deckY(ua), yb = deckY(ub);
-    put(boxGeo(0.12, 1.0, Math.hypot(ub - ua, yb - ya)), null, (ua + ub) / 2, (ya + yb) / 2 + 0.5, sd * (W / 2 - 0.1), -Math.atan2(yb - ya, ub - ua), true);
-  }
-  // trestle piers in the water: two bents of three posts, braced
-  for (const u of [-len * 0.2, len * 0.2]) {
-    const top = deckY(u) - 0.4, bed = c.level - 1.9;
-    for (const v of [-W / 2 + 0.3, 0, W / 2 - 0.3]) {
-      put(new THREE.CylinderGeometry(0.17, 0.2, top - bed, 8), o.mats.darkWood, u, (top + bed) / 2, v);
-      const px = c.x + dir.x * u + dir.y * v, pz = c.z + dir.y * u - dir.x * v; posts.push({ x: px, z: pz, r: 0.5 });
-    }
-    put(boxGeo(W + 0.4, 0.24, 0.3), o.mats.darkWood, u, top + 0.1, 0);
-    put(boxGeo(W, 0.12, 0.12), o.mats.darkWood, u, (top + c.level) / 2, 0);
-  }
-  // stone abutments at either end
-  for (const k of [-1, 1]) {
-    const u = k * (len / 2 - 0.6), y0 = o.heightAt(c.x + dir.x * u, c.z + dir.y * u) - 1.5;
-    put(boxGeo(W + 1.2, base - y0 + 0.05, 1.6), o.mats.stone, u, (base + y0) / 2, 0);
-  }
-  if (solid.length) group.add(collide(new THREE.Mesh(mergeGeometries(solid, false)!, solidMat)));
-  // the railings' unseen guard (the rails themselves are open timber, drawn above)
-  if (guard.length) { const gm = new THREE.Mesh(mergeGeometries(guard, false)!, new THREE.MeshBasicNodeMaterial()); gm.visible = false; group.add(collide(gm)); }
-  for (const [mat, list] of decor) { const mesh = new THREE.Mesh(mergeGeometries(list, false)!, mat); mesh.castShadow = mesh.receiveShadow = true; group.add(mesh); }
+  const F = new THREE.Matrix4().makeRotationY(yaw).setPosition(c.x, base, c.z), y = (u: number) => deckY(u) - base;
+  const low = Math.min(...[-1, 1].map((k) => o.heightAt(c.x + dir.x * k * (len / 2 - 0.6), c.z + dir.y * k * (len / 2 - 0.6)))) - 1.5;
+  const piers = [-len * 0.2, len * 0.2];
+  bridge(o.mats.kit.at(F), W, len, y, { piers, bed: c.level - 1.9 - base, foot: low - base });
+  group.add(bridgeWalk(F, W, len, y));
+  for (const u of piers) for (const v of trestleXs(W)) posts.push({ x: c.x + dir.x * u + dir.y * v, z: c.z + dir.y * u - dir.x * v, r: 0.5 });
   group.traverse((m) => { if ((m as THREE.Mesh).isMesh && m.visible) { (m as THREE.Mesh).castShadow = true; (m as THREE.Mesh).receiveShadow = true; } });
 
   const deckAt = (x: number, z: number) => {

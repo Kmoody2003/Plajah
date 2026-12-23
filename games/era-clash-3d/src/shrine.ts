@@ -5,8 +5,13 @@
 // unlocks the Guiding Petals: a stream of glowing petals that drifts from Haru toward the current objective.
 // No Elohim or Void canon is invented here; the journal text for "Mystery I" stays Kenne's to write.
 import * as THREE from 'three/webgpu';
+import { color, normalView, positionViewDirection, smoothstep, uv } from 'three/tsl';
 import { collide } from './core/collision';
-import { uvMaterial } from './core/materials';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { archangel, foot, springStones } from './archangel';
+import { weatherBuilding } from './buildingWeather';
+import { builtMaterial } from './builtSurfaces';
+import { toro } from './outworksKit';
 
 /** The glade's centre and the clearing the forest keeps open round it (chapter1 plants no trees inside). */
 export const SHRINE = { x: 27, z: -168, clear: 14 };
@@ -33,78 +38,25 @@ export class Shrine {
     const { x, z } = SHRINE, y = heightAt(x, z);
     this.centre = new THREE.Vector3(x, y, z);
     this.group.name = 'archangelGlade';
-    const stone = new THREE.MeshStandardNodeMaterial({ color: 0x9c978c, roughness: 0.93 });
-    const moss = new THREE.MeshStandardNodeMaterial({ color: 0x5c6b3c, roughness: 1 });
-    const blocks = uvMaterial('japanese_stone_wall', [0.7, 0.7], { tint: 0x9a9488 });
+    // grey granite, a hundred years in the rain (builtSurfaces.ts, buildingWeather.ts), and the same under moss
+    const stone = weatherBuilding(builtMaterial('granite', { tint: [0.92, 0.92, 0.9] }), 'stone', { stain: 0.8, moss: 0.75 });
+    const carved = weatherBuilding(builtMaterial('granite', { tint: [0.8, 0.8, 0.77], scale: 0.42, bump: 0.45 }), 'stone', { stain: 0.9, moss: 0.6 });   // rubbed smooth
+    const moss = weatherBuilding(builtMaterial('granite', { tint: [0.6, 0.62, 0.52] }), 'stone', { stain: 0.6, moss: 1 });
+    const verdigris = builtMaterial('bronze', { tint: [0.16, 0.24, 0.19], metal: 0.35, rough: 1.2 });
     // the statue faces the trail (west-southwest, toward the road)
     const face = Math.atan2(SHRINE_TRAIL[0][0] - x, SHRINE_TRAIL[0][1] - z);
     const root = new THREE.Group(); root.position.set(x, y, z); root.rotation.y = face; this.group.add(root);
 
-    // ── the pedestal: three stepped courses of dressed stone ──
-    const ped = new THREE.Group();
-    [[2.6, 0.35, 2.6], [2.0, 0.55, 2.0], [1.5, 0.7, 1.5]].reduce((h, [w, hh, d]) => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), blocks); b.position.y = h + hh / 2; ped.add(b); return h + hh;
-    }, 0);
-    root.add(collide(ped));
-    const top = 1.6;
-
-    // ── the archangel (about 3 m), robed, a belt, a raised sword, wings lifted behind ──
-    const fig = new THREE.Group(); fig.position.y = top; root.add(fig);
-    const robe = new THREE.LatheGeometry([[0.62, 0], [0.58, 0.25], [0.5, 0.8], [0.42, 1.3], [0.36, 1.7], [0.42, 1.95], [0.47, 2.1], [0.3, 2.28], [0.12, 2.36], [0, 2.37]].map(([r, h]) => new THREE.Vector2(r, h)), 24);
-    fig.add(new THREE.Mesh(robe, stone));
-    // folds: a few vertical ribs down the skirt
-    for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2, rib = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 1.4, 5), stone); rib.position.set(Math.sin(a) * 0.5, 0.7, Math.cos(a) * 0.5); rib.rotation.set(Math.cos(a) * -0.08, 0, Math.sin(a) * 0.08); fig.add(rib); }
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.045, 6, 20), stone); belt.rotation.x = Math.PI / 2; belt.position.y = 1.55; fig.add(belt);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.18, 10), stone); neck.position.y = 2.42; fig.add(neck);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), stone); head.scale.set(0.92, 1.08, 1); head.position.y = 2.66; fig.add(head);
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), stone); hair.position.set(0, 2.69, -0.02); fig.add(hair);
-    // arms: the right raises the sword, the left lies open at the side, palm out (a guardian's welcome)
-    const limb = (len: number, r0: number, r1: number) => new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, len, 8).translate(0, len / 2, 0), stone);
-    const shR = new THREE.Group(); shR.position.set(-0.38, 2.22, 0); fig.add(shR);
-    const upR = limb(0.55, 0.1, 0.085); upR.rotation.set(0.35, 0, 0.45); shR.add(upR);
-    const elR = new THREE.Group(); elR.position.set(-0.24, 0.47, 0.18); shR.add(elR);
-    const loR = limb(0.5, 0.085, 0.07); loR.rotation.set(0.15, 0, -0.1); elR.add(loR);
-    const sword = new THREE.Group(); sword.position.set(0.04, 0.52, 0.05); elR.add(sword);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.35, 0.02).translate(0, 0.82, 0), stone); sword.add(blade);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.053, 0.16, 4).translate(0, 1.57, 0), stone); tip.rotation.y = Math.PI / 4; sword.add(tip);
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.05, 0.06).translate(0, 0.14, 0), stone); sword.add(guard);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 6).translate(0, 0.03, 0), stone); sword.add(grip);
-    sword.rotation.set(0.12, 0, 0.18);
-    const shL = new THREE.Group(); shL.position.set(0.38, 2.2, 0); fig.add(shL);
-    const upL = limb(0.55, 0.1, 0.085); upL.rotation.set(0, 0, Math.PI - 0.22); shL.add(upL);
-    const elL = new THREE.Group(); elL.position.set(0.12, -0.52, 0); shL.add(elL);
-    const loL = limb(0.48, 0.085, 0.07); loL.rotation.set(-0.9, 0, Math.PI - 0.15); elL.add(loL);
-    // wings: a feathered silhouette, three ranks of scallops, lifted and swept back
-    const wingShape = new THREE.Shape();
-    wingShape.moveTo(0, 0); wingShape.bezierCurveTo(0.3, 0.55, 0.85, 1.25, 1.35, 1.6);
-    wingShape.bezierCurveTo(1.2, 1.15, 1.25, 0.9, 1.1, 0.75);
-    for (let i = 0; i < 6; i++) { const t = i / 6, px = 1.1 - t * 0.95, py = 0.75 - t * 1.35; wingShape.quadraticCurveTo(px + 0.12, py - 0.2, px - 0.06, py - 0.22); }
-    wingShape.quadraticCurveTo(0.05, -0.55, 0, 0);
-    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1, curveSegments: 8 });
-    for (const s of [-1, 1]) {
-      const w = new THREE.Mesh(wingGeo, stone);
-      w.scale.set(s * 1.05, 1.05, 1); w.position.set(s * 0.18, 2.0, -0.2); w.rotation.set(0.12, s * 0.62, 0);
-      fig.add(w);
-      // a second, shorter rank of feathers in front of the first
-      const w2 = new THREE.Mesh(wingGeo, stone); w2.scale.set(s * 0.7, 0.7, 1); w2.position.set(s * 0.16, 2.05, -0.12); w2.rotation.set(0.1, s * 0.5, 0); fig.add(w2);
-    }
-    fig.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-    ped.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-
-    // ── the altar and the spring: a basin before the pedestal, ringed by mossy stones, water rising in it ──
+    // ── the archangel on his plinth, the altar, the basin and the pool's stones (archangel.ts) ──
+    const add = (g: THREE.BufferGeometry, m: THREE.Material, y0 = 0, solid = false) => { const o = new THREE.Mesh(g, m); o.position.y = y0; o.castShadow = o.receiveShadow = true; root.add(solid ? collide(o) : o); return o; };
+    const spring = springStones(), fig = archangel();
+    add(foot(spring.cut), stone, 0, true); add(foot(spring.moss), moss);
+    add(foot(fig.stone, -1.6), carved, 1.6); add(fig.bronze, verdigris, 1.6);
     const altar = new THREE.Group(); altar.position.set(0, 0, 2.3); root.add(altar);
-    const ab = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.75), blocks); ab.position.y = 0.42; ab.castShadow = true; altar.add(ab);
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.18, 18, 1, true), stone); bowl.position.y = 0.92; altar.add(bowl);
     const pool = new THREE.Group(); pool.position.set(0, 0, 3.9); root.add(pool);
     const waterMat = new THREE.MeshStandardNodeMaterial({ color: 0x1d3c44, roughness: 0.04, metalness: 0.25, emissive: new THREE.Color(0x0b2a30), emissiveIntensity: 0.6 });
     this.water = new THREE.Mesh(new THREE.CircleGeometry(1.65, 32).rotateX(-Math.PI / 2), waterMat); this.water.position.y = 0.08; pool.add(this.water);
-    const bowlWater = new THREE.Mesh(new THREE.CircleGeometry(0.38, 18).rotateX(-Math.PI / 2), waterMat); bowlWater.position.y = 0.98; altar.add(bowlWater);
-    const rock = new THREE.DodecahedronGeometry(0.32, 0);
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2, r = 1.85 + (i % 3) * 0.08;
-      const m = new THREE.Mesh(rock, i % 4 === 0 ? moss : stone); m.position.set(Math.sin(a) * r, 0.12, Math.cos(a) * r);
-      m.scale.set(1 + (i % 2) * 0.4, 0.55, 0.9); m.rotation.set(i, i * 1.7, 0); m.castShadow = true; pool.add(m);
-    }
+    const bowlWater = new THREE.Mesh(new THREE.CircleGeometry(0.38, 18).rotateX(-Math.PI / 2), waterMat); bowlWater.position.y = 1.055; altar.add(bowlWater);
     // a runnel from the altar to the pool
     const run = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 1.0), waterMat); run.position.set(0, 0.07, 3.0); root.add(run);
     this.drinkAt = new THREE.Vector3().copy(this.centre).add(new THREE.Vector3(Math.sin(face) * 6.1, 0, Math.cos(face) * 6.1));   // at the pool's rim, facing the statue
@@ -114,6 +66,8 @@ export class Shrine {
     //    additive, fog off; a real light would change every lit material's pipeline) ──
     this.shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 4.2, 26, 20, 1, true).translate(0, 13, 0),
       new THREE.MeshBasicNodeMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    // no edge to it: gone where it is seen side-on, at the canopy and at the ground
+    (this.shaft.material as THREE.MeshBasicNodeMaterial).colorNode = color(0xffe2a8).mul(smoothstep(0.05, 0.95, normalView.dot(positionViewDirection).abs()).pow(1.5)).mul(smoothstep(0, 0.3, uv().y)).mul(smoothstep(1, 0.6, uv().y)).mul(1.6);
     this.shaft.position.set(x, y, z); this.shaft.rotation.set(0.18, 0, -0.22); this.group.add(this.shaft);
     const moteMat = new THREE.MeshBasicNodeMaterial({ color: 0xfff0c8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     this.motes = new THREE.InstancedMesh(new THREE.SphereGeometry(0.025, 5, 3), moteMat, 60);
@@ -122,15 +76,9 @@ export class Shrine {
 
     // ── the lantern trail from the road: ishi-dōrō, moss on the caps, a faint glow in the fire box ──
     const glow = new THREE.MeshBasicNodeMaterial({ color: 0xffc070, fog: false });
-    const post = new THREE.CylinderGeometry(0.11, 0.14, 0.8, 8), base = new THREE.CylinderGeometry(0.28, 0.32, 0.18, 8), box = new THREE.BoxGeometry(0.42, 0.34, 0.42), win = new THREE.BoxGeometry(0.2, 0.16, 0.44), cap = new THREE.ConeGeometry(0.42, 0.3, 4), knob = new THREE.SphereGeometry(0.07, 6, 4);
-    SHRINE_TRAIL.forEach(([lx, lz], i) => {
-      const g = new THREE.Group(), ly = heightAt(lx, lz);
-      g.position.set(lx, ly, lz); g.rotation.y = 0.4 + i * 0.3; g.scale.setScalar(0.9 + (i % 2) * 0.15);
-      const parts: [THREE.BufferGeometry, THREE.Material, number][] = [[base, stone, 0.09], [post, stone, 0.58], [box, stone, 1.15], [cap, i % 2 ? moss : stone, 1.47], [knob, stone, 1.66]];
-      for (const [geo, mat, h] of parts) { const m = new THREE.Mesh(geo, mat); m.position.y = h; if (geo === cap) m.rotation.y = Math.PI / 4; m.castShadow = true; g.add(m); }
-      const w = new THREE.Mesh(win, glow); w.position.y = 1.15; g.add(w);
-      this.group.add(g);
-    });
+    const parts: Partial<Record<'quoin' | 'wood', THREE.BufferGeometry[]>> = {};
+    SHRINE_TRAIL.forEach(([lx, lz], i) => toro((g, k) => { (parts[k as 'quoin' | 'wood'] ??= []).push(foot(g.clone()).applyMatrix4(new THREE.Matrix4().makeRotationY(0.4 + i * 0.3).setPosition(lx, heightAt(lx, lz), lz))); }, 0.9 + (i % 2) * 0.15));
+    for (const [g, m] of [[parts.quoin, moss], [parts.wood, glow]] as const) { const o = new THREE.Mesh(mergeGeometries(g!)!, m); o.castShadow = m === moss; o.receiveShadow = true; this.group.add(o); }
     this.trailHead = new THREE.Vector3(SHRINE_TRAIL[0][0], heightAt(...SHRINE_TRAIL[0]), SHRINE_TRAIL[0][1]);
   }
 

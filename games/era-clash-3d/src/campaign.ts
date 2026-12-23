@@ -2,6 +2,8 @@
 // "Smoke Over the Valley". Built on Ravencrest's engine core (src/core, copied from games/ravencrest/src):
 // the WebGPU renderer and post chain with iGPU tiers + dynamic resolution, the capsule player and follow
 // camera, contract-rig characters with CMU motion capture, authored strikes, and the mob AI.
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bx, gateLeaf, type Surf } from './sengokuKit';
 import * as THREE from 'three/webgpu';
 import { buildPost, fightLook } from './core/post';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
@@ -2195,15 +2197,20 @@ let kannuki: THREE.Mesh | null = null;
 const gateLeaves: THREE.Mesh[] = [];
 {
   const g = world.otsu.spots.otemon, w = 6.4;
-  const mat = new THREE.MeshStandardNodeMaterial({ color: 0x3a2a1e, roughness: 0.75 });
   for (const sx of [-1, 1]) {
-    const geo = new THREE.BoxGeometry(w / 2, 4.6, 0.18).translate(-sx * w / 4, 2.3, 0);   // hinged at the post
-    const leaf = new THREE.Mesh(geo, mat); leaf.castShadow = true;
+    // hinged at the post: planks, iron straps and studs (sengokuKit.ts)
+    const parts = new Map<Surf, THREE.BufferGeometry[]>();
+    gateLeaf((geo, surf) => { const c = geo.index ? geo.toNonIndexed() : geo; (parts.get(surf) ?? parts.set(surf, []).get(surf)!).push(c); }, w, 4.72, sx as 1 | -1);
+    const [leaf, ...iron] = [...parts].sort(([a]) => (a === 'timber' ? -1 : 1)).map(([surf, list]) => {
+      const g2 = mergeGeometries(list, false)!; g2.setAttribute('grime', new THREE.BufferAttribute(new Float32Array(g2.attributes.position.count), 1));
+      const m = new THREE.Mesh(g2, world.surfaces[surf]); m.castShadow = m.receiveShadow = true; return m;
+    });
+    leaf.add(...iron);
     leaf.position.set(g.x + sx * (w / 2), g.y, g.z + 0.1); leaf.userData.side = sx;
     scene.add(leaf); gateLeaves.push(leaf);
   }
   // the kannuki: a heavy bar across both leaves in its iron brackets, until the seal is shown
-  kannuki = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.32, 0.3), new THREE.MeshStandardNodeMaterial({ color: 0x2a1c12, roughness: 0.7 }));
+  kannuki = new THREE.Mesh(bx(w + 0.8, 0.32, 0.3), world.surfaces.wood);
   kannuki.position.set(g.x, g.y + 2.2, g.z - 0.15); kannuki.castShadow = true; scene.add(kannuki);
 }
 const qSpots = (() => {
@@ -2452,7 +2459,7 @@ let camHold: (() => void) | null = null;
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
   opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
-  useCapture, mocapMoves,
+  useCapture, mocapMoves, collision,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
   warp(z: number) { const x = roadX(z); player.teleport(new THREE.Vector3(x, world.heightAt(x, z), z), 0); allies.forEach((a, i) => a.object.position.set(x + (i ? 2 : -2), world.heightAt(x, z), z - 2)); },
   worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, callGuide,
