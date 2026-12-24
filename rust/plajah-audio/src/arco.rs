@@ -66,6 +66,13 @@ pub const MAX_PLAYERS: usize = 8;
 const SECTION_RELEASE_FLOOR: f32 = 3.2e-3;
 const SECTION_FADE_SEC: f32 = 0.08;
 const MAX_MODES: usize = 10;
+/// Bow-hair noise at `AR_HAIR` = 1: depth of the friction's roughness while slipping, and of the
+/// hair's give while sticking (a share of bow speed).
+const HAIR_SLIP: f32 = 0.25;
+/// ...its force on the bridge as a share of the bow force, and how much of it stays while the
+/// string sticks.
+const HAIR_BRIDGE: f32 = 0.4;
+const HAIR_STICK: f32 = 0.3;
 const TBUF: usize = 4096; // transverse loop: E1 at 96 kHz fits twice
 const RBUF: usize = 2048; // torsional loop
 /// Longest decimation filter of an oversampled voice (power of two, for the ring index).
@@ -113,6 +120,91 @@ static FIDDLES: [Fiddle; NUM_INSTRUMENTS] = [
         modes: &[(62.0, 8.5, 0.82), (95.0, 18.0, 0.62), (118.0, 24.0, 0.96), (150.0, 22.0, 0.88), (200.0, 22.0, 0.56), (260.0, 22.0, 0.48), (330.0, 22.0, 0.42), (410.0, 24.0, 0.34)],
         y0: 0.9e-3, cross: 500.0, density: 0.090, eta: 0.030, peaks: &[(650.0, 0.56, 0.6), (1100.0, 0.14, 0.5)], floor: 0.16, level: 1.0, range: (28.0, 55.0), rad_hi: 2100.0, rad_lp: (900.0, 1750.0) },
 ];
+
+/// One maker's instrument, as it differs from the house body (`FIDDLES`). Chosen with `AR_MAKER`;
+/// 0 keeps the house body untouched.
+///
+/// The violin numbers follow the published picture of the signature modes and the bridge hill
+/// (Bissinger's modal surveys of old Italian and modern violins, Curtin's radiation measurements,
+/// Dünnwald's four bands, Jansson on the bridge hill): A0 near 270-285 Hz, CBR near 380-410 Hz,
+/// B1- 430-480 Hz, B1+ 510-565 Hz, a hill between 2 and 3 kHz. They are set from those ranges and
+/// from the direction each maker is reported to lean, not copied from one measured instrument.
+/// For violas and cellos the literature is thin: those rows are voicings in the direction body
+/// size and arching predict.
+struct Maker {
+    /// A0, CBR, B1-, B1+: frequency as a ratio of the house mode, and strength.
+    sig: [(f32, f32); 4],
+    /// The body modes above B1+: frequency ratio and strength (the 650-1300 Hz "nasal" band).
+    upper: (f32, f32),
+    /// Sharpness of the low modes (old, thin, well-worn plates ring a little less sharply).
+    q: f32,
+    /// Bridge hill and the peak above it: (Hz as a ratio of the house peak, gain, width in octaves).
+    peaks: [(f32, f32, f32); 2],
+    /// Level of the upper body, its tilt above 1 kHz (dB/octave; house -10.4) and its loss.
+    floor: f32,
+    tilt_db: f32,
+    eta: f32,
+    /// Strung in gut (Baroque set-up).
+    gut: bool,
+}
+
+pub const MAKER_NAMES: [&str; 7] = ["House", "Stradivari", "Guarneri del Gesu", "Amati", "Stainer (Baroque)", "Modern workshop", "Mixed section"];
+
+#[rustfmt::skip]
+static MAKERS: [[Maker; 5]; 3] = [
+    // Violins (house: A0 275, CBR 405, B1- 470, B1+ 540, hill 2450 Hz).
+    [
+        // Stradivari, golden period: A0 273, B1- 468, B1+ 540; strong 1.3-4.2 kHz, hill ~2.55 kHz, open top.
+        Maker { sig: [(0.993, 1.0), (0.983, 0.85), (0.996, 1.05), (1.0, 1.1)], upper: (1.0, 0.95), q: 1.0, peaks: [(1.04, 0.85, 0.50), (1.03, 0.24, 0.38)], floor: 1.08, tilt_db: -8.6, eta: 0.95, gut: false },
+        // Guarneri del Gesu: lower B1 pair (about 440 / 518), stronger A0 and lows, a broader hill near 2.25 kHz: darker, more core.
+        Maker { sig: [(0.982, 1.15), (0.938, 0.9), (0.936, 1.15), (0.959, 1.05)], upper: (0.96, 1.1), q: 0.95, peaks: [(0.92, 0.72, 0.62), (0.92, 0.26, 0.42)], floor: 1.12, tilt_db: -9.2, eta: 1.0, gut: false },
+        // Amati: small, high-arched pattern. Higher B1 pair (482 / 560), less power, a narrower hill near 2.7 kHz, a quiet top.
+        Maker { sig: [(1.025, 0.9), (1.017, 0.8), (1.026, 0.9), (1.037, 0.85)], upper: (1.03, 0.85), q: 1.05, peaks: [(1.10, 0.55, 0.45), (1.05, 0.10, 0.35)], floor: 0.92, tilt_db: -10.0, eta: 1.05, gut: false },
+        // Stainer in Baroque set-up: high arching, light bass bar, Baroque bridge, gut strings. Hill low (~2.05 kHz) and weak, soft top.
+        Maker { sig: [(0.975, 0.95), (1.0, 0.85), (1.0, 0.9), (1.048, 0.8)], upper: (1.02, 0.9), q: 0.9, peaks: [(0.84, 0.42, 0.60), (0.87, 0.08, 0.40)], floor: 0.88, tilt_db: -10.8, eta: 1.15, gut: true },
+        // Modern workshop violin: stiffer plates, more 650-1300 Hz (nasal), a narrow hill near 2.8 kHz, a harder top.
+        Maker { sig: [(1.018, 0.9), (1.012, 1.0), (0.974, 1.0), (1.015, 1.0)], upper: (1.0, 1.25), q: 1.15, peaks: [(1.14, 0.60, 0.40), (1.13, 0.30, 0.40)], floor: 1.0, tilt_db: -7.8, eta: 0.9, gut: false },
+    ],
+    // Violas (house: A0 230, B1- 400, B1+ 480, hill 1900 Hz): Stradivari contralto, Andrea Guarneri,
+    // Brothers Amati, Gasparo da Salo (large, dark, Baroque set-up), modern workshop.
+    [
+        Maker { sig: [(1.0, 1.0), (0.985, 0.85), (1.0, 1.05), (1.0, 1.08)], upper: (1.0, 0.95), q: 1.0, peaks: [(1.05, 0.80, 0.50), (1.03, 0.22, 0.38)], floor: 1.43, tilt_db: -8.8, eta: 0.95, gut: false },
+        Maker { sig: [(0.97, 1.12), (0.95, 0.9), (0.95, 1.12), (0.96, 1.05)], upper: (0.96, 1.08), q: 0.95, peaks: [(0.93, 0.68, 0.60), (0.93, 0.22, 0.42)], floor: 1.49, tilt_db: -9.4, eta: 1.0, gut: false },
+        Maker { sig: [(1.02, 0.92), (1.015, 0.8), (1.02, 0.92), (1.03, 0.88)], upper: (1.03, 0.88), q: 1.05, peaks: [(1.08, 0.52, 0.45), (1.05, 0.10, 0.35)], floor: 1.27, tilt_db: -10.0, eta: 1.05, gut: false },
+        Maker { sig: [(0.935, 1.1), (0.94, 0.9), (0.94, 1.05), (0.94, 0.95)], upper: (0.95, 1.0), q: 0.9, peaks: [(0.88, 0.45, 0.62), (0.88, 0.10, 0.40)], floor: 1.28, tilt_db: -10.8, eta: 1.15, gut: true },
+        Maker { sig: [(1.02, 0.9), (1.01, 1.0), (0.98, 1.0), (1.015, 1.0)], upper: (1.0, 1.2), q: 1.15, peaks: [(1.12, 0.58, 0.40), (1.12, 0.28, 0.40)], floor: 1.35, tilt_db: -8.0, eta: 0.9, gut: false },
+    ],
+    // Cellos (house: A0 102, B1- 176, B1+ 220, hill 1080 Hz): Stradivari (B form), Montagnana (broad,
+    // dark), Gofriller (gritty, strong hill), a Baroque set-up in gut, modern workshop.
+    [
+        Maker { sig: [(0.99, 1.0), (1.0, 0.9), (0.99, 1.0), (1.0, 1.05)], upper: (1.0, 0.95), q: 1.0, peaks: [(1.05, 0.55, 0.50), (1.04, 0.30, 0.50)], floor: 1.54, tilt_db: -10.2, eta: 0.95, gut: false },
+        Maker { sig: [(0.95, 1.12), (0.96, 0.95), (0.95, 1.08), (0.955, 1.0)], upper: (0.96, 1.08), q: 0.95, peaks: [(0.92, 0.48, 0.62), (0.92, 0.26, 0.52)], floor: 1.59, tilt_db: -11.0, eta: 1.0, gut: false },
+        Maker { sig: [(0.985, 1.05), (0.98, 0.9), (0.975, 1.05), (0.985, 1.05)], upper: (1.0, 1.05), q: 1.0, peaks: [(1.08, 0.62, 0.50), (1.06, 0.34, 0.50)], floor: 1.57, tilt_db: -9.8, eta: 0.95, gut: false },
+        Maker { sig: [(0.98, 0.95), (1.0, 0.85), (1.0, 0.92), (1.02, 0.85)], upper: (1.02, 0.9), q: 0.9, peaks: [(0.88, 0.32, 0.60), (0.90, 0.16, 0.50)], floor: 1.30, tilt_db: -12.2, eta: 1.15, gut: true },
+        Maker { sig: [(1.02, 0.9), (1.01, 1.0), (0.985, 1.0), (1.015, 1.0)], upper: (1.0, 1.2), q: 1.15, peaks: [(1.12, 0.46, 0.42), (1.10, 0.32, 0.45)], floor: 1.45, tilt_db: -9.4, eta: 0.9, gut: false },
+    ],
+];
+
+/// The makers a mixed section's players take in turn, and whose upper bodies it is heard through.
+const MAKER_MIX: [usize; 4] = [0, 1, 4, 2];
+
+/// `AR_MAKER` as the instrument is built: a mixed section (6) of one player is one instrument,
+/// a Stradivari, so a solo violin has one maker's character and not four bodies summed.
+fn maker_sel(p: &Params) -> usize {
+    let sel = pidx(p, AR_MAKER, MAKER_NAMES.len());
+    if sel >= 6 && pidx(p, AR_ENSEMBLE, 5) == 0 && SECTION_SIZES[pidx(p, AR_SECTION, SECTION_SIZES.len())] == 1 {
+        return 1;
+    }
+    sel
+}
+
+/// The instrument of player `k` under `AR_MAKER` = `sel` (None: the house body).
+fn maker_of(inst: usize, sel: usize, k: usize) -> Option<&'static Maker> {
+    if inst >= MAKERS.len() || sel == 0 {
+        return None;
+    }
+    Some(&MAKERS[inst][if sel >= 6 { MAKER_MIX[k % MAKER_MIX.len()] } else { sel - 1 }])
+}
 
 /// Smooth 2nd-order Butterworth stereo low-pass modeling Cremonese wood-body high-frequency directivity.
 #[derive(Clone, Copy)]
@@ -319,6 +411,9 @@ struct Player {
     trem_rate: f32,
     touch_m: usize,
     noise_lp: f32,
+    /// Bow-hair noise (`AR_HAIR`): the player's own random state, so it never touches the shared one.
+    hair_s: u32,
+    hair_f: f32,
     tremor: f32, // the bow arm's tremor (tens of Hz): cycle-to-cycle force
     bow_h: usize,
     bow_w: [f32; 5],
@@ -383,6 +478,8 @@ impl Player {
             trem_rate: 0.0,
             touch_m: 0,
             noise_lp: 0.0,
+            hair_s: 0x9E37_79B9,
+            hair_f: 0.0,
             tremor: 0.0,
             bow_h: 0,
             bow_w: [1.0, 0.0, 0.0, 0.0, 0.0],
@@ -569,6 +666,10 @@ pub struct ArcoVoice {
     since: u32,
     /// The string (index into the instrument's open strings) the note is on.
     string_i: usize,
+    /// `AR_MAKER` and `AR_HAIR` as read at the note's start.
+    maker: usize,
+    hair: f32,
+    t_seed: u32,
     /// The current note was reached by a slur.
     slurred: bool,
 }
@@ -619,6 +720,9 @@ impl ArcoVoice {
             dec_w: 0,
             since: 0,
             string_i: 0,
+            maker: 0,
+            hair: 0.0,
+            t_seed: 0x1234_5678,
             slurred: false,
         }
     }
@@ -726,6 +830,10 @@ impl ArcoVoice {
         self.expr_init = false;
         self.dyn_ = if self.mod_dyn { 0.5 } else { (v * (0.4 + 1.2 * p01(p, AR_DYNAMICS))).clamp(0.02, 1.0) };
         let set = pidx(p, AR_STRING_SET, STRING_SET_NAMES.len());
+        self.maker = maker_sel(p);
+        self.hair = p01(p, AR_HAIR);
+        // a Baroque set-up is strung in gut
+        let set = if self.maker < 6 && maker_of(self.inst, self.maker, 0).map_or(false, |m| m.gut) { 1 } else { set };
         let tension = 2f32.powf((p01(p, AR_TENSION) - 0.5) * 1.0);
         let pref = p01(p, AR_STRING_PREF);
         let f = note_hz.clamp(20.0, sr * 0.3);
@@ -875,13 +983,49 @@ impl ArcoVoice {
             // Their own instrument: the low modes a few percent from the next player's.
             let mut gsum = 0.0;
             pl.nmodes = fd.modes.len().min(MAX_MODES);
+            let mk = maker_of(self.inst, self.maker, k);
+            if self.hair > 0.0 {
+                // seeded from the note and the seat, leaving the shared random sequence alone
+                pl.hair_s = (note_hz.to_bits().wrapping_mul(0x9E37_79B9) ^ (k as u32 + 1).wrapping_mul(0x85EB_CA6B) ^ self.t_seed) | 1;
+                self.t_seed = self.t_seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            }
             for (i, &(mf, q, mg)) in fd.modes.iter().take(MAX_MODES).enumerate() {
+                // this maker's signature modes and upper body modes
+                let (mf, q, mg) = match mk {
+                    Some(m) if i < 4 => (mf * m.sig[i].0, q * m.q, mg * m.sig[i].1),
+                    Some(m) => (mf * m.upper.0, q * m.q, mg * m.upper.1),
+                    None => (mf, q, mg),
+                };
                 let spread = if rep > 1 || k > 0 { 1.0 + rng.bipolar() * 0.045 } else { 1.0 };
                 let mute_k = if mf > 500.0 { 1.0 - 0.25 * mute } else { 1.0 };
                 // Wood is lossy: in-loop body modes at ~0.75 of the measured upper-bound Q.
                 pl.modes[i] = Bp::new(mf * spread, q * 0.75, sr);
                 pl.mode_g[i] = mg * mute_k * (1.0 + rng.bipolar() * 0.12 * (rep > 1) as u8 as f32);
                 gsum += pl.mode_g[i];
+            }
+            if let Some(m) = mk {
+                // The air and fittings the house body leaves out: A1 (the second air mode, a weak
+                // radiator), and the neck-fingerboard mode B0, which a well-matched instrument has
+                // sitting on A0. Small, but they are part of why a body is not eight clean peaks.
+                let a0 = fd.modes[0].0 * m.sig[0].0;
+                for &(f_x, q_x, g_x) in &[(a0 * 1.71, 26.0, 0.10), (a0 * 1.03, 30.0, 0.16)] {
+                    if pl.nmodes < MAX_MODES {
+                        let i = pl.nmodes;
+                        pl.modes[i] = Bp::new(f_x * (1.0 + rng.bipolar() * 0.03), q_x * 0.75, sr);
+                        pl.mode_g[i] = g_x;
+                        gsum += g_x;
+                        pl.nmodes += 1;
+                    }
+                }
+                // A maker changes the balance between the modes, not how hard the body loads the
+                // string: the sum of the strengths stays the house body's (without this the
+                // stronger-moded makers were 2 dB louder below 650 Hz and read as duller).
+                let house: f32 = fd.modes.iter().take(MAX_MODES).map(|&(mf, _, mg)| mg * if mf > 500.0 { 1.0 - 0.25 * mute } else { 1.0 }).sum();
+                let k = house / gsum.max(1e-6);
+                for i in 0..pl.nmodes {
+                    pl.mode_g[i] *= k;
+                }
+                gsum = house;
             }
             let mut y0 = fd.y0 * body * (1.0 - 0.2 * mute);
             let kmax = 0.45 / (2.0 * spec.z0 * gsum.max(0.1));
@@ -1145,7 +1289,7 @@ impl ArcoVoice {
 
             // 1. Bridge force → body → bridge velocity.
             let xin = pl.tl.read_at(pl.tl.read);
-            let fb = -2.0 * pl.spec.z0 * xin;
+            let fb = if self.hair > 0.0 { let f = -2.0 * pl.spec.z0 * xin + pl.hair_f; pl.hair_f = 0.0; f } else { -2.0 * pl.spec.z0 * xin };
             let mut vsum = 0.0;
             for i in 0..pl.nmodes {
                 vsum += pl.modes[i].tick(fb) * pl.mode_g[i];
@@ -1285,6 +1429,15 @@ impl ArcoVoice {
                     };
                     let v_in = vh + vr;
                     let rel = v_in - vb_bow;
+                    let hair = self.hair;
+                    let hair_w = if hair > 0.0 {
+                        pl.hair_s ^= pl.hair_s << 13;
+                        pl.hair_s ^= pl.hair_s >> 17;
+                        pl.hair_s ^= pl.hair_s << 5;
+                        (pl.hair_s >> 8) as f32 / 8_388_608.0 - 1.0
+                    } else {
+                        0.0
+                    };
                     // Thermal friction: heat softens the static grip.
                     let ms = mu_s - (mu_s - mu_d) * soft * pl.theta.min(1.0);
                     let v = if rel.abs() <= ms * k {
@@ -1294,7 +1447,7 @@ impl ArcoVoice {
                         let aa = rel.abs();
                         let v0 = 0.1;
                         // Band-limited horsehair rosin grain (silky organic texture, zero harsh static).
-                        let md = mu_d * (1.0 + 0.14 * pl.noise_lp);
+                        let md = if hair > 0.0 { mu_d * (1.0 + 0.14 * pl.noise_lp + HAIR_SLIP * hair * hair_w) } else { mu_d * (1.0 + 0.14 * pl.noise_lp) };
                         let bq = v0 - aa + k * md;
                         let cq = v0 * (k * ms - aa);
                         let x = (-bq + (bq * bq - 4.0 * cq).max(0.0).sqrt()) * 0.5;
@@ -1302,6 +1455,15 @@ impl ArcoVoice {
                     };
                     let dv = v - v_in;
                     let slip = (v - vb_bow).abs();
+                    if hair > 0.0 {
+                        // Bow-hair noise at the bridge: the rosined ribbon's roughness is a
+                        // broadband force riding on the bow force, strongest while the string
+                        // slips under the hair and still there while it sticks (the outer hairs
+                        // let go and catch on their own). It goes to the body with the string's
+                        // force, so it is heard through the wood, in step with the note.
+                        let rough = if slip > 0.02 * vb_bow.abs().max(0.01) { 1.0 } else { HAIR_STICK };
+                        pl.hair_f = HAIR_BRIDGE * hair * fnorm * hair_w * rough * (self.os as f32).sqrt();
+                    }
                     // Heat from slipping, cooling back toward ambient in a few ms.
                     pl.theta += (slip / v_tgt.max(0.02) * 0.5 - pl.theta) * (dt / 0.003);
                     for j in 0..=2 * hw {
@@ -1542,7 +1704,27 @@ pub struct ArcoRack {
     ens_w: usize,
     ens_ph: [f32; 4],
     ens_lp: [f32; 2],
+    acc_l: Vec<f32>,
+    acc_r: Vec<f32>,
+    // Sympathetic open strings (`AR_SYMPATHETIC`): delay loops driven by the bridge force.
+    sy_buf: Vec<Vec<f32>>,
+    sy_w: usize,
+    sy_n: [f32; 4],
+    sy_lp: [f32; 4],
+    sy_g: [f32; 4],
+    sy_hp: [f32; 2],
+    sy_live: bool,
 }
+
+/// Sympathetic strings into the upper body, and straight to the output (bridge-force units).
+const SY_BODY: f32 = 0.3;
+const SY_DIRECT: f32 = 2.0e-3;
+const SY_LEN: usize = 2048;
+/// The open-string loops' loss filter (one-pole coefficient).
+const SY_A: f32 = 0.62;
+/// Below this (bridge-force units, about 90 dB under a played note) a ringing loop is cleared,
+/// so a resting section goes silent and its engine can sleep.
+const SY_FLOOR: f32 = 1.0e-4;
 
 impl ArcoRack {
     pub fn new() -> Self {
@@ -1560,11 +1742,27 @@ impl ArcoRack {
             ens_w: 0,
             ens_ph: [0.0, 1.57, 3.14, 4.71],
             ens_lp: [0.0; 2],
+            acc_l: vec![0.0; IR_LEN],
+            acc_r: vec![0.0; IR_LEN],
+            sy_buf: (0..4).map(|_| vec![0.0; SY_LEN]).collect(),
+            sy_w: 0,
+            sy_n: [100.0; 4],
+            sy_lp: [0.0; 4],
+            sy_g: [0.99; 4],
+            sy_hp: [0.0; 2],
+            sy_live: false,
         }
     }
 
     pub fn active(p: &Params) -> bool {
         p.get(ARCO_BASE + AR_ENABLE) > 0.5
+    }
+
+    /// What the body impulse responses depend on. `AR_MAKER` sits in bits 13-15, which the house
+    /// body (0) leaves as they always were.
+    fn key(p: &Params, sr: f32) -> u32 {
+        (pidx(p, AR_ENSEMBLE, 5) as u32) | ((pidx(p, AR_INSTRUMENT, 4) as u32) << 4) | (((p01(p, AR_MUTE) * 16.0) as u32) << 8) | (((p01(p, AR_BODY) * 16.0) as u32) << 16) | ((sr as u32) << 1 & 0xFF00_0000)
+            | ((maker_sel(p) as u32) << 13)
     }
 
     pub fn clear_bus(&mut self, frames: usize) {
@@ -1604,13 +1802,61 @@ impl ArcoRack {
                 tilt_db: -10.4 - 3.0 * mute - if fi == 3 { 4.8 } else { 0.0 },
                 seed: 0xA2C0 + (fi as u32) * 977 + (b as u32) * 131,
             };
-            render_cloud(&cloud, sr, fd.y0 * body, &mut self.ir_l, &mut self.ir_r);
+            let sel = maker_sel(p);
+            if sel > 0 && fi < MAKERS.len() {
+                // A maker's upper body. It radiates to about twice where the house body stops
+                // (a violin's plates go on well past 10 kHz, and that band is where the bow's
+                // edge is heard), with its own bridge hill, tilt and loss. A mixed section is
+                // heard through four makers' bodies at once, so no one hill marks every player.
+                let n = if sel >= 6 { MAKER_MIX.len() } else { 1 };
+                self.acc_l.iter_mut().for_each(|x| *x = 0.0);
+                self.acc_r.iter_mut().for_each(|x| *x = 0.0);
+                for j in 0..n {
+                    let mi = if sel >= 6 { MAKER_MIX[j] } else { sel - 1 };
+                    let m = &MAKERS[fi][mi];
+                    let mut mp = [(0.0f32, 0.0f32, 0.3f32); 2];
+                    for i in 0..2 {
+                        mp[i] = (peaks[i].0 * m.peaks[i].0, m.peaks[i].1 * (1.0 - 0.6 * mute), m.peaks[i].2);
+                    }
+                    let mc = ModeCloud {
+                        f_hi: fd.rad_hi * 2.0,
+                        eta: fd.eta * 1.38 * m.eta,
+                        floor: fd.floor * (1.0 - 0.35 * mute) * m.floor,
+                        peaks: &mp,
+                        tilt_db: m.tilt_db - 3.0 * mute,
+                        seed: 0xA2C0 + (fi as u32) * 977 + (b as u32) * 131 + (mi as u32 + 1) * 7919,
+                        ..cloud
+                    };
+                    render_cloud(&mc, sr, fd.y0 * body / (n as f32).sqrt(), &mut self.ir_l, &mut self.ir_r);
+                    for i in 0..IR_LEN {
+                        self.acc_l[i] += self.ir_l[i];
+                        self.acc_r[i] += self.ir_r[i];
+                    }
+                }
+                self.ir_l.copy_from_slice(&self.acc_l);
+                self.ir_r.copy_from_slice(&self.acc_r);
+            } else {
+                render_cloud(&cloud, sr, fd.y0 * body, &mut self.ir_l, &mut self.ir_r);
+            }
             let (l, r) = (&self.ir_l[..], &self.ir_r[..]);
             self.conv[b].set_ir(l, r);
             self.conv[b].reset();
             let pan: f32 = if ens == 0 { if b == 0 { -0.25 } else { 0.25 } } else { [-0.5, 0.25, 0.5, 0.75][b] };
             self.pan[b] = ((1.0 - pan).sqrt(), (1.0 + pan).sqrt());
         }
+        // Sympathetic strings (single instruments and sections): one lossy loop per open string.
+        let fd = &FIDDLES[inst];
+        for k in 0..4 {
+            let hz = midi_to_hz(fd.opens[k.min(fd.opens.len() - 1)]);
+            // the loop's one-pole adds (1 - a) / a samples
+            self.sy_n[k] = (sr / hz - (1.0 - SY_A) / SY_A).clamp(4.0, (SY_LEN - 4) as f32);
+            // an undamped open string rings for a second or two, longer the lower it is
+            let t60 = 1.8 * (196.0 / hz).sqrt().clamp(0.4, 2.0);
+            self.sy_g[k] = (-6.91 / (t60 * hz)).exp();
+            self.sy_lp[k] = 0.0;
+            self.sy_buf[k].iter_mut().for_each(|x| *x = 0.0);
+        }
+        self.sy_hp = [0.0; 2];
     }
 
     /// In-model mics: delay the voices' taps by the convolver's latency (as `process` does for
@@ -1618,7 +1864,7 @@ impl ArcoRack {
     /// back (tap 3) plates. The section diffusion is a spread of desks, not one instrument's
     /// radiation, so it stays out of the mic path.
     pub fn process_taps(&mut self, taps: &mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP], frames: usize, p: &Params, sr: f32) {
-        let key = (pidx(p, AR_ENSEMBLE, 5) as u32) | ((pidx(p, AR_INSTRUMENT, 4) as u32) << 4) | (((p01(p, AR_MUTE) * 16.0) as u32) << 8) | (((p01(p, AR_BODY) * 16.0) as u32) << 16) | ((sr as u32) << 1 & 0xFF00_0000);
+        let key = Self::key(p, sr);
         if key != self.key {
             self.rebuild(p, sr);
             self.key = key;
@@ -1651,7 +1897,7 @@ impl ArcoRack {
 
     /// After the voices: delay their low-mode radiation by the convolver's latency and add the deep body.
     pub fn process(&mut self, out: &mut [[f32; crate::engine::MAX_BLOCK]; crate::spatial::MAX_CHANNELS], frames: usize, nch: usize, p: &Params, sr: f32) {
-        let key = (pidx(p, AR_ENSEMBLE, 5) as u32) | ((pidx(p, AR_INSTRUMENT, 4) as u32) << 4) | (((p01(p, AR_MUTE) * 16.0) as u32) << 8) | (((p01(p, AR_BODY) * 16.0) as u32) << 16) | ((sr as u32) << 1 & 0xFF00_0000);
+        let key = Self::key(p, sr);
         if key != self.key {
             self.rebuild(p, sr);
             self.key = key;
@@ -1686,8 +1932,56 @@ impl ArcoRack {
             }
         }
         let mask = ENS_BUF - 1;
+        let mut symp = if ens == 0 { p01(p, AR_SYMPATHETIC) } else { 0.0 };
+        if symp > 0.0 {
+            let driven = self.bus[0][..frames].iter().any(|&x| x != 0.0);
+            if !driven && self.sy_live {
+                let pk = self.sy_lp.iter().fold(0.0f32, |a, &x| a.max(x.abs()));
+                if pk < SY_FLOOR {
+                    for b in self.sy_buf.iter_mut() {
+                        b.iter_mut().for_each(|x| *x = 0.0);
+                    }
+                    self.sy_lp = [0.0; 4];
+                    self.sy_hp = [0.0; 2];
+                    self.sy_live = false;
+                }
+            }
+            if driven {
+                self.sy_live = true;
+            }
+            if !self.sy_live {
+                symp = 0.0;
+            }
+        }
         for f in 0..frames {
             let (mut dl, mut dr) = (0.0f32, 0.0f32);
+            let mut sy_dir = 0.0f32;
+            if symp > 0.0 {
+                // The bridge moves every string, not only the bowed one: the open strings take
+                // up the partials that match theirs and hand them back to the body. Their sound
+                // goes out through the upper body (below) and, for the low partials the upper
+                // body does not carry, straight to the output.
+                let x = self.bus[0][f];
+                let w = self.sy_w;
+                let mut s = 0.0f32;
+                for k in 0..4 {
+                    let d = self.sy_n[k];
+                    let di = d as usize;
+                    let fr = d - di as f32;
+                    let r0 = (w + SY_LEN - di) % SY_LEN;
+                    let r1 = (w + SY_LEN - di - 1) % SY_LEN;
+                    let y = self.sy_buf[k][r0] + (self.sy_buf[k][r1] - self.sy_buf[k][r0]) * fr;
+                    self.sy_lp[k] += (y - self.sy_lp[k]) * SY_A;
+                    self.sy_buf[k][w] = x * (1.0 - self.sy_g[k]) + self.sy_lp[k] * self.sy_g[k];
+                    s += self.sy_lp[k];
+                }
+                self.sy_w = (w + 1) % SY_LEN;
+                // no DC and no sub-bass from the loops
+                self.sy_hp[0] += (s - self.sy_hp[0]) * 0.012;
+                let s = (s - self.sy_hp[0]) * symp;
+                self.bus[0][f] += s * SY_BODY;
+                sy_dir = s * SY_DIRECT;
+            }
             for b in 0..nbus {
                 let x = self.bus[b][f];
                 if self.conv[b].active {
@@ -1707,7 +2001,7 @@ impl ArcoRack {
                     1 => dr,
                     _ => 0.5 * (dl + dr),
                 };
-                out[c][f] = delayed + add * deep;
+                out[c][f] = delayed + add * deep + sy_dir;
             }
             self.dpos = (self.dpos + 1) % (2 * lat);
             if sec_blend > 0.001 && nch >= 2 {

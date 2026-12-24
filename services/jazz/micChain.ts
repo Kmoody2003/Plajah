@@ -120,7 +120,7 @@ const makeCapsuleOnly = (
 
 /** Level of each string section without the in-model spot mic, matched to what it gave with it
  *  (mean steady level of six held notes at mp and mf, scripts/opus/jazzStringsBench.ts, 2026-12-24) so the band's balance holds. */
-const STRING_SECTION_TRIM = { violin1: 1.15, violin2: 1.05, viola: 0.9, cello: 1.13 };
+const STRING_SECTION_TRIM = { violin1: 1.15, violin2: 1.05, viola: 0.8, cello: 1.1 };
 
 /**
  * Complete Blue Lantern 8.9 studio microphone locker & placement patch sheet.

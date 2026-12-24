@@ -39,9 +39,10 @@ const mod = new WebAssembly.Module(fs.readFileSync(flag('wasm') ?? path.resolve(
 const only = flag('only')?.split(',');
 const STRINGS: OpusRigId[] = ['violin1', 'violin2', 'viola', 'cello'];
 
-function render(score: SerializedOpusScore, from: number, dur: number, hallMix: number, venue?: AcousticVenueId): { l: Float32Array; r: Float32Array; speed: number } {
-  const t0 = performance.now();
-  const core = new OpusRendererCore(mod, score, SR, from, { hallMix, roomAir: hallMix > 0, venue });
+function render(score: SerializedOpusScore, from: number, dur: number, hallMix: number, venue?: AcousticVenueId, wasm: WebAssembly.Module = mod): { l: Float32Array; r: Float32Array; speed: number } {
+  // CPU time of this process, not the clock: other work on the machine does not count against the render
+  const c0 = process.cpuUsage();
+  const core = new OpusRendererCore(wasm, score, SR, from, { hallMix, roomAir: hallMix > 0, venue });
   const n = Math.round(dur * SR);
   const l = new Float32Array(n), r = new Float32Array(n);
   let o = 0;
@@ -54,7 +55,8 @@ function render(score: SerializedOpusScore, from: number, dur: number, hallMix: 
     if (c.frames === 0) break;
   }
   core.dispose();
-  return { l, r, speed: dur / ((performance.now() - t0) / 1000) };
+  const cpu = process.cpuUsage(c0);
+  return { l, r, speed: dur / ((cpu.user + cpu.system) / 1e6) };
 }
 
 /** The renderer plays one player per part when a score lists five chairs or fewer ("chamber"). A
@@ -284,7 +286,7 @@ function measureChair(id: OpusRigId): string[] {
   const each = 0.6;
   events.push(...slurred(id, lineAt, LINE[id], each, 0.58));
   const dur = lineAt + LINE[id].length * each + 2.5;
-  const { l, r, speed } = render(handScore(events, dur, feel, 'blue-cellar', args.includes('--solo')), 0, dur, 0);
+  const { l, r, speed } = render(withMaker(handScore(events, dur, feel, 'blue-cellar', args.includes('--solo'))), 0, dur, 0);
   if (outDir && args.includes('--wav')) wavStereo(path.join(outDir, `${id}.wav`), l, r);
   const m = new Float32Array(l.length);
   for (let i = 0; i < m.length; i++) m[i] = 0.5 * (l[i] + r[i]);
@@ -337,6 +339,43 @@ function measureChair(id: OpusRigId): string[] {
   return rows;
 }
 
+/** One violin alone (one player): a slow tune over three strings, then short separate bows. */
+function soloViolin(): { events: OpusNoteEvent[]; dur: number } {
+  const events: OpusNoteEvent[] = [];
+  const tune: [number, number][] = [[62, 1.2], [67, 1.2], [69, 0.6], [71, 0.6], [74, 1.8], [72, 0.6], [71, 0.6], [69, 1.2], [76, 1.2], [79, 1.8], [78, 0.6], [76, 0.6], [74, 1.2], [69, 1.2], [67, 2.4]];
+  let t = 0.4;
+  for (const [n, d] of tune) { events.push(ev('violin1', t, n, d * 1.03, 0.55, 'legato')); t += d; }
+  t += 1.2;
+  for (const n of [55, 59, 62, 67, 71, 74, 79, 83]) { events.push(ev('violin1', t, n, 0.32, 0.6)); t += 0.42; }
+  events.push(ev('violin1', t + 0.3, 57, 2.6, 0.3));
+  return { events, dur: t + 4.4 };
+}
+
+/** `--maker=N` (also `--hair=x`, `--symp=x`, 0-1) asks the renderer for one maker's instrument on every string chair (0 = today's body). */
+function withMaker(score: SerializedOpusScore): SerializedOpusScore {
+  const extra: Record<string, number> = {};
+  if (flag('maker') !== undefined) extra.stringMaker = Number(flag('maker'));
+  if (flag('hair') !== undefined) extra.stringHair = Number(flag('hair'));
+  if (flag('symp') !== undefined) extra.stringSympathetic = Number(flag('symp'));
+  return { ...score, ...extra } as SerializedOpusScore;
+}
+
+/** `spectrum`: violin1 on A3 A4 E5 A5, soft and loud, each a held note then six separate bows, dry. */
+function spectrumNotes(id: OpusRigId): { events: OpusNoteEvent[]; dur: number; marks: Array<{ note: number; vel: number; kind: string; at: number; hold: number }> } {
+  const events: OpusNoteEvent[] = [];
+  const marks: Array<{ note: number; vel: number; kind: string; at: number; hold: number }> = [];
+  const shift = id === 'cello' ? -24 : id === 'viola' ? -7 : 0;
+  let t = 0.4;
+  for (const vel of [0.3, 0.75]) for (const n0 of [57, 69, 76, 81]) {
+    const n = n0 + shift;
+    events.push(ev(id, t, n, 3.0, vel)); marks.push({ note: n, vel, kind: 'held', at: t, hold: 3.0 }); t += 3.8;
+    marks.push({ note: n, vel, kind: 'detache', at: t, hold: 6 * 0.34 });
+    for (let k = 0; k < 6; k++) { events.push(ev(id, t, n, 0.26, vel)); t += 0.34; }
+    t += 0.9;
+  }
+  return { events, dur: t + 1, marks };
+}
+
 // ── run ─────────────────────────────────────────────────────────────────────
 if (mode === 'clips') {
   if (!outDir) throw new Error('usage: jazzStringsBench.ts clips <outDir>');
@@ -351,11 +390,12 @@ if (mode === 'clips') {
     { name: 'section-chords', make: () => { const c = sectionChords(); return { score: handScore(c.events, c.dur, feel, 'starlight-ballroom'), from: 0, dur: c.dur }; } },
     ...STRINGS.map((id) => ({ name: `chair-${id}`, make: () => { const c = chairAlone(id); return { score: handScore(c.events, c.dur, feel), from: 0, dur: c.dur }; } })),
     { name: 'violin-high', make: () => { const c = violinHigh(); return { score: handScore(c.events, c.dur, feel), from: 0, dur: c.dur }; } },
+    { name: 'solo-violin', make: () => { const c = soloViolin(); return { score: withMaker(handScore(c.events, c.dur, feel, 'blue-cellar', true)), from: 0, dur: c.dur }; } },
   ];
   for (const j of jobs) {
     if (only && !only.includes(j.name)) continue;
     const c = j.make();
-    const { l, r, speed } = render(c.score, c.from, c.dur, 1.0);
+    const { l, r, speed } = render(withMaker(c.score), c.from, c.dur, 1.0);
     const file = path.join(outDir, `${prefix}${j.name}.wav`);
     const pk = wavStereo(file, l, r);
     const m = new Float32Array(l.length);
@@ -373,6 +413,37 @@ if (mode === 'clips') {
     lines.push(...rows);
   }
   if (outDir) { fs.mkdirSync(outDir, { recursive: true }); fs.writeFileSync(path.join(outDir, 'strings.tsv'), lines.join('\n') + '\n'); }
+} else if (mode === 'spectrum') {
+  if (!outDir) throw new Error('usage: jazzStringsBench.ts spectrum <outDir> [--solo] [--chair=violin1] [--maker=N] [--room]');
+  fs.mkdirSync(outDir, { recursive: true });
+  const id = (flag('chair') ?? 'violin1') as OpusRigId;
+  const c = spectrumNotes(id);
+  const tag = `${id}${args.includes('--solo') ? '-solo' : '-section'}${flag('maker') ? `-maker${flag('maker')}` : ''}${flag('tag') ? `-${flag('tag')}` : ''}`;
+  const { l, r, speed } = render(withMaker(handScore(c.events, c.dur, JAZZ_HORN_FEEL['after-hours'], 'blue-cellar', args.includes('--solo'))), 0, c.dur, args.includes('--room') ? 1 : 0);
+  wavStereo(path.join(outDir, `${tag}.wav`), l, r);
+  fs.writeFileSync(path.join(outDir, `${tag}.json`), JSON.stringify(c.marks));
+  console.log(`${tag}\t${speed.toFixed(1)}x real time`);
+} else if (mode === 'cost') {
+  // Render cost of each string feature: the same passage in every configuration, in turn, several
+  // rounds, best CPU time of each (the machine is shared, so single timings are not to be trusted).
+  const old = flag('old') ? new WebAssembly.Module(fs.readFileSync(flag('old')!)) : undefined;
+  const secs = Number(flag('secs') ?? 14);
+  const cfgs: Array<[string, Record<string, number>, WebAssembly.Module?]> = [
+    ...(old ? [['old engine, features off', { stringMaker: 0, stringHair: 0, stringSympathetic: 0 }, old] as [string, Record<string, number>, WebAssembly.Module]] : []),
+    ['features off', { stringMaker: 0, stringHair: 0, stringSympathetic: 0 }],
+    ['makers only', { stringHair: 0, stringSympathetic: 0 }],
+    ['hair only', { stringMaker: 0, stringSympathetic: 0 }],
+    ['sympathetic only', { stringMaker: 0, stringHair: 0 }],
+    ['all on', {}],
+  ];
+  for (const [name, opt] of [['sweet band, strings only', { stringsOnly: true }], ['sweet band, full', {}], ['ballad with tenor', { tenorLead: true }]] as const) {
+    const c = name.startsWith('ballad') ? tuneExcerpt('after-hours', 8901, secs, opt) : tuneExcerpt('broadway', 8911, secs, opt);
+    const best = cfgs.map(() => 0);
+    for (let round = 0; round < Number(flag('rounds') ?? 3); round++) {
+      cfgs.forEach(([, extra, w], i) => { best[i] = Math.max(best[i], render({ ...c.score, ...extra } as SerializedOpusScore, c.from, c.dur, 1.0, undefined, w).speed); });
+    }
+    console.log(`${name}: ${cfgs.map(([n], i) => `${n} ${best[i].toFixed(2)}x`).join(' | ')}`);
+  }
 } else if (mode === 'tuning') {
   // one held note per semitone, no vibrato planned by the bench feel: where does the section sit?
   const id = (flag('chair') ?? 'violin1') as OpusRigId;
@@ -381,7 +452,7 @@ if (mode === 'clips') {
   let t = 0.3;
   for (let n = lo; n <= hi; n++) { events.push(ev(id, t, n, 1.6, 0.6)); t += 2.3; }
   const feel = args.includes('--nofeel') ? undefined : { ...JAZZ_HORN_FEEL['after-hours'], bench: true } as HornFeel;
-  const { l, r } = render(handScore(events, t + 1, feel, 'blue-cellar', args.includes('--solo')), 0, t + 1, 0);
+  const { l, r } = render(withMaker(handScore(events, t + 1, feel, 'blue-cellar', args.includes('--solo'))), 0, t + 1, 0);
   const m = new Float32Array(l.length);
   for (let i = 0; i < m.length; i++) m[i] = 0.5 * (l[i] + r[i]);
   const out: string[] = [];

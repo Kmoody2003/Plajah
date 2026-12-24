@@ -518,6 +518,9 @@ pub const AR_BASS_OCTAVE: u32 = 28; // ensembles: basses double the cello line a
 pub const AR_QUALITY: u32 = 29;    // simulated players per note: 0 → 1 … 1 → 8 (the rest are represented)
 pub const AR_BOW_LENGTH: u32 = 30; // bow length used (0.5 = whole bow; 0 = never runs out)
 pub const AR_TENSION: u32 = 31;    // string tension and gauge (pitch held)
+pub const AR_MAKER: u32 = 33;      // whose instrument: 0 the house body (default, unchanged), 1 Stradivari, 2 Guarneri del Gesù, 3 Amati, 4 Stainer in Baroque set-up (gut), 5 modern workshop, 6 a section of mixed makers. See arco::MAKERS
+pub const AR_HAIR: u32 = 34;       // bow-hair noise: broadband roughness of the rosined hair on the string (0 = none, default)
+pub const AR_SYMPATHETIC: u32 = 35; // the unplayed open strings ring with the played note (0 = none, default)
 pub const AR_PLAYER: u32 = 32;     // >0.5: the 8.9 jazz renderer's section players (high notes run oversampled so they stay in tune, soft notes are caught sooner, the soft end is less closed). Off = Opus, sample-identical
 
 // Blocks for the rest of the orchestra & guitar family (reserved; see cornu.rs, aulos.rs,
@@ -1252,7 +1255,13 @@ impl Params {
         self.set(ARCO_BASE + AR_VIB_DEPTH, 0.45);
         self.set(ARCO_BASE + AR_INTONATION, 0.35);
         self.set(ARCO_BASE + AR_TIGHTNESS, 0.35);
-        self.set(ARCO_BASE + AR_PLAYER, 0.0);
+        // The instrument as built, wherever it is played (Chora, Opus 8.4, Blue Lantern 8.9): the
+        // player's bowing, a section of mixed makers (one player: a Stradivari), bow-hair noise
+        // and the open strings ringing in sympathy.
+        self.set(ARCO_BASE + AR_PLAYER, 1.0);
+        self.set(ARCO_BASE + AR_MAKER, 6.0);
+        self.set(ARCO_BASE + AR_HAIR, 0.45);
+        self.set(ARCO_BASE + AR_SYMPATHETIC, 0.7);
         // CORNU: off unless enabled.
         for id in CN_DYNAMICS..=CN_WIDTH {
             self.set(CORNU_BASE + id, 0.5);

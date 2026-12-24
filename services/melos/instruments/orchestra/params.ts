@@ -43,8 +43,14 @@ export const AR = {
   QUALITY: 2129,
   BOW_LENGTH: 2130,
   TENSION: 2131,
-  /** >0.5: the 8.9 jazz renderer's section players (arco.rs AR_PLAYER). Off everywhere else. */
+  /** >0.5 (the default): the player's bowing (arco.rs AR_PLAYER). 0 = the older bowing. */
   PLAYER: 2132,
+  /** Whose instrument (arco.rs AR_MAKER): 0 house body, 1 Stradivari, 2 del Gesù, 3 Amati, 4 Stainer (Baroque set-up), 5 modern workshop, 6 mixed section. */
+  MAKER: 2133,
+  /** Bow-hair noise, 0 = none (arco.rs AR_HAIR). */
+  HAIR: 2134,
+  /** Open strings ringing in sympathy, 0 = none (arco.rs AR_SYMPATHETIC). */
+  SYMPATHETIC: 2135,
 } as const;
 
 /** CORNU (instrument 10): orchestral brass — block 2200. */
@@ -284,6 +290,12 @@ export const ARCO_DEFAULTS: Record<number, number> = {
   [AR.QUALITY]: 0.65,
   [AR.BOW_LENGTH]: 0.5,
   [AR.TENSION]: 0.5,
+  // The instrument as built, everywhere it plays: the player's bowing, a section of mixed makers
+  // (one player alone is a Stradivari), bow-hair noise and open strings ringing in sympathy.
+  [AR.PLAYER]: 1,
+  [AR.MAKER]: 6,
+  [AR.HAIR]: 0.45,
+  [AR.SYMPATHETIC]: 0.7,
   [RV.MIX]: 0.22,
 };
 

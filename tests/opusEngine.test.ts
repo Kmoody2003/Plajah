@@ -643,7 +643,17 @@ describe('Opus 8.4 — Real WASM Orchestra & 3D Hall Zero-Gap Acoustic Verificat
       // Verify mathematically continuous seam across chunk 0 -> chunk 1 boundary!
       const seamJumpL = Math.abs(c1.left[0] - c0.left[c0.frames - 1]);
       const seamJumpR = Math.abs(c1.right[0] - c0.right[c0.frames - 1]);
-      assert.ok(seamJumpL < 0.08 && seamJumpR < 0.08, `${score.id}: click detected across chunk seam (${seamJumpL.toFixed(4)}, ${seamJumpR.toFixed(4)})`);
+      // A click is a step the music around it does not make: loud bright music moves more than
+      // 0.08 between samples all the time, so compare the seam with the steps on either side.
+      const nearStep = (a: Float32Array, n: number, b: Float32Array) => {
+        let m = 0;
+        for (let i = Math.max(1, n - 96); i < n; i++) m = Math.max(m, Math.abs(a[i] - a[i - 1]));
+        for (let i = 1; i < 96; i++) m = Math.max(m, Math.abs(b[i] - b[i - 1]));
+        return m;
+      };
+      const limL = Math.max(0.08, 1.25 * nearStep(c0.left, c0.frames, c1.left));
+      const limR = Math.max(0.08, 1.25 * nearStep(c0.right, c0.frames, c1.right));
+      assert.ok(seamJumpL < limL && seamJumpR < limR, `${score.id}: click detected across chunk seam (${seamJumpL.toFixed(4)}, ${seamJumpR.toFixed(4)})`);
     }
   });
 });

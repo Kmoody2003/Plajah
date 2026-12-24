@@ -118,6 +118,19 @@ const JAZZ_BOW = {
   slide: 0.42,
   /** Share of slurred 3rds-to-6ths on longer notes that get a slide. */
   slideChance: 0.4,
+  /** The chair low-pass for these sections (Hz, soft to loud): out of the way of the body model. */
+  airMinHz: 11000,
+  airMaxHz: 15000,
+  /** How much more of each room's early reflections and tail the sections get than a close-miked
+   *  chair. Measured in the Blue Cellar the section sat 11 dB above its room sound (a spot-mic
+   *  balance); a section heard as a section sits nearer 6 dB. The big rooms get less extra, so
+   *  the band is not washed out. */
+  roomSend: { 'blue-cellar': 1.8, 'crescent-dance-hall': 1.55, 'marquee-theatre': 1.4, 'starlight-ballroom': 1.3 } as Record<string, number>,
+  /** AR.HAIR: bow-hair noise. AR.SYMPATHETIC: the open strings ringing along. */
+  hair: 0.45,
+  sympathetic: 0.7,
+  /** AR.MAKER for one player alone (chamber scores): Stradivari, del Gesù, Brothers Amati viola, Montagnana cello. */
+  soloMaker: { violin1: 1, violin2: 2, viola: 3, cello: 2 } as Partial<Record<string, number>>,
 };
 const DETACHED_ARTICS = new Set<string>(['staccato', 'spiccato', 'pizzicato', 'marcato', 'sforzando']);
 
@@ -301,6 +314,8 @@ interface ActiveChair {
   jazzBow?: boolean;
   /** AR.PORTAMENTO as last sent to a jazz string section. */
   jazzPort?: number;
+  /** Extra room send of a jazz string section (JAZZ_BOW.roomSend). */
+  jazzRoom?: number;
   /** Human ARCO bow-arm state: tracks active note messa di voce bloom, sound-point drift & leap lean. */
   arcoBow?: {
     noteStart: number;
@@ -839,6 +854,7 @@ export class OpusRendererCore {
     this.routing = prepared.routing;
     if (score.hornFeel) assignHornShapes(this.events, score.hornFeel, score.seed);
 
+    this.venueId = opts.venue ?? score.venue;
     this.hall = new ChamberAcousticsEngine({
       sampleRate,
       venue: opts.venue ?? score.venue,
@@ -892,7 +908,12 @@ export class OpusRendererCore {
     return this.currentTimeSec >= this.score.durationSec;
   }
 
+  /** The room in use, for the jazz string sections' room send. */
+  private venueId: AcousticVenueId | undefined;
+
   setVenue(venueId: AcousticVenueId): void {
+    this.venueId = venueId;
+    for (const ch of this.chairs.values()) if (ch.jazzBow) ch.jazzRoom = JAZZ_BOW.roomSend[venueId] ?? 1.3;
     this.hall.setVenue(venueId);
   }
 
@@ -952,7 +973,12 @@ export class OpusRendererCore {
     while (pedalCursor < pedalCues.length && pedalCues[pedalCursor].at < nowSec) {
       pedalCursor++;
     }
-    const profile = acousticProfileForChair(id);
+    // 8.9 strings: the chair's dynamic low-pass (5-8 kHz on a violin) is a third low-pass on top
+    // of the body's own roll-off and takes the bow's edge with it; the body model carries the top.
+    // This holds for the instrument wherever it plays (Opus 8.4 as much as 8.9). The double bass
+    // has no maker body yet and keeps its own chair filter.
+    const bowed = spec.engine === 'arco' && id !== 'pizzicato' && id !== 'spiccato' && id !== 'contrabass';
+    const profile = bowed ? { ...acousticProfileForChair(id), lpMinHz: JAZZ_BOW.airMinHz, lpMaxHz: JAZZ_BOW.airMaxHz } : acousticProfileForChair(id);
     const eqBody = new StereoBiquad();
     const eqTame = new StereoBiquad();
     const eqRadLp = new StereoBiquad();
@@ -1016,10 +1042,20 @@ export class OpusRendererCore {
       // the soft end keeps some top), players a little less together than a symphony desk, and a
       // bow that leaves the string more slowly so pads ring into the next chord.
       chair.jazzBow = true;
-      x.pa_set_param(eng, AR.PLAYER, 1);
+      chair.jazzRoom = JAZZ_BOW.roomSend[this.venueId as string] ?? 1.3;
       x.pa_set_param(eng, AR.TIGHTNESS, JAZZ_BOW.tightness);
       x.pa_set_param(eng, AR.INTONATION, JAZZ_BOW.intonation);
       x.pa_set_param(eng, AR.RELEASE, JAZZ_BOW.release);
+    }
+    if (bowed) {
+      // Whose instruments: a section is a mix of makers (the engine's default); one player alone
+      // gets one instrument. The player's bowing, bow-hair noise and sympathetic strings are the
+      // engine's defaults too. `stringMaker` etc. on the score (bench and labs) override them.
+      const { stringMaker: asked, stringHair, stringSympathetic } = this.score as { stringMaker?: number; stringHair?: number; stringSympathetic?: number };
+      if (asked != null) x.pa_set_param(eng, AR.MAKER, asked);
+      else if (this.chamberMode) x.pa_set_param(eng, AR.MAKER, JAZZ_BOW.soloMaker[id as 'violin1'] ?? 1);
+      if (stringHair != null) x.pa_set_param(eng, AR.HAIR, stringHair);
+      if (stringSympathetic != null) x.pa_set_param(eng, AR.SYMPATHETIC, stringSympathetic);
     }
     if (spec.engine === 'arco' && id !== 'pizzicato' && id !== 'spiccato') {
       const bpPair = params.find(([pid]) => pid === AR.BOW_POS);
@@ -1518,7 +1554,8 @@ export class OpusRendererCore {
         const bgStep = (targetBreath - bg) / Math.max(1, n);
         const dL = proj.directL;
         const dR = proj.directR;
-        const hSend = proj.hallSend;
+        // 8.9 strings sit further back in the room than the close-miked horns (see JAZZ_BOW.roomSend)
+        const hSend = ch.jazzRoom ? proj.hallSend * ch.jazzRoom : proj.hallSend;
         const air = Math.min(0.85, proj.airDamp * (this.score.performance ? this.score.performance.climate.airDampScale : 1.0));
         const keep = 1 - air;
         const prop = proj.propSamples;
