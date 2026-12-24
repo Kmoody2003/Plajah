@@ -57,3 +57,18 @@ test('a player is on camera only while they have a part, and rests between parts
   for (let t = 0; t < 29; t += 0.5) assert.ok(onCam(pn, t) && !rests(pn, t), 'the pianist never rests here');
   assert.equal(p.onsets(pn, 4, 8.5), 5); assert.equal(p.onsets('jzBass' as never, 0, 99), 0); assert.ok(!p.sounds('jzBass' as never, 0, 99));
 });
+
+test('waiting for an entry: knows how long until a chair plays next, so the horn comes up before the note', () => {
+  {
+    const ev = (rig: string, at: number, holdSec = 0.5) => ({ at, rig, note: 60, velocity: 0.6, holdSec, role: 'melody', movementIndex: 0 }) as never;
+    const parts = new TuneParts([ev('jzTrumpet', 10), ev('jzTrumpet', 20), ev('jzTenor', 1)]);
+    assert.ok(Math.abs(parts.nextIn('jzTrumpet' as never, 8.5) - 1.5) < 1e-9);
+    assert.ok(Math.abs(parts.nextIn('jzTrumpet' as never, 10.2) - 9.8) < 1e-9);
+    assert.equal(parts.nextIn('jzTrumpet' as never, 20.1), Infinity);
+    assert.equal(parts.nextIn('jzBass' as never, 0), Infinity);
+    // laid out between the two notes, and no longer "at rest" once the next one is within the pick-up time
+    const resting = (t: number) => !parts.sounds('jzTrumpet' as never, t - AT_REST.back, t + AT_REST.ahead);
+    assert.equal(resting(15), true);
+    assert.equal(resting(20 - AT_REST.ahead + 0.1), false);
+  }
+});

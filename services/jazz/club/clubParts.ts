@@ -38,6 +38,13 @@ export class TuneParts {
     return false;
   }
 
+  /** Seconds from t to this chair's next note start (Infinity when it has none left). */
+  nextIn(rig: OpusRigId, t: number): number {
+    const p = this.by.get(rig); if (!p) return Infinity;
+    const n = this.upTo(p, t);
+    return n < p.at.length ? p.at[n] - t : Infinity;
+  }
+
   /** How many notes this chair starts from t0 to t1. */
   onsets(rig: OpusRigId, t0: number, t1: number): number {
     const p = this.by.get(rig); if (!p) return 0;
@@ -48,4 +55,4 @@ export class TuneParts {
 /** A player is on camera only while they have a part: something sounding from just before now to a few seconds on. */
 export const ON_CAMERA = { back: 0.8, ahead: 3.2 };
 /** A player rests (lowers the horn, listens, moves with the band) once their last note is this far behind and the next this far ahead. */
-export const AT_REST = { back: 1.4, ahead: 2.2 };
+export const AT_REST = { back: 1.4, ahead: 1.9 };

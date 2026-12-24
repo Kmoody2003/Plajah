@@ -32,5 +32,5 @@ void (async () => {
     renderer.render(scene, cam);
     if (++frames >= 30) { fps = Math.round(30000 / (t - tf)); tf = t; frames = 0; const l = rooms.toLocal(pos.x, pos.z); info.textContent = `${CLUB_VENUES[id].name} · ${live ? 'live' : 'dark'} · ${fps} fps · ${l.x.toFixed(1)}, ${l.z.toFixed(1)} · ${rooms.line(pos, live, 'Bebop · 1945–1955', '9:00 PM')}`; }
   });
-  Object.assign(window, { clubLab: { rooms, cam, pos, set: (x: number, z: number, deg: number) => { const w = rooms.toWorld(x, z); pos.x = w.x; pos.z = w.z; look = yaw + Math.PI + deg * Math.PI / 180; } } });
+  Object.assign(window, { clubLab: { rooms, cam, pos, band: () => import('./clubBand').then((m) => m.BAND_DEBUG), set: (x: number, z: number, deg: number) => { const w = rooms.toWorld(x, z); pos.x = w.x; pos.z = w.z; look = yaw + Math.PI + deg * Math.PI / 180; } } });
 })();

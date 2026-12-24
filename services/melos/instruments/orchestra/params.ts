@@ -43,6 +43,8 @@ export const AR = {
   QUALITY: 2129,
   BOW_LENGTH: 2130,
   TENSION: 2131,
+  /** >0.5: the 8.9 jazz renderer's section players (arco.rs AR_PLAYER). Off everywhere else. */
+  PLAYER: 2132,
 } as const;
 
 /** CORNU (instrument 10): orchestral brass — block 2200. */

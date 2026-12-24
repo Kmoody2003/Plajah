@@ -68,6 +68,8 @@ const SECTION_FADE_SEC: f32 = 0.08;
 const MAX_MODES: usize = 10;
 const TBUF: usize = 4096; // transverse loop: E1 at 96 kHz fits twice
 const RBUF: usize = 2048; // torsional loop
+/// Longest decimation filter of an oversampled voice (power of two, for the ring index).
+const DEC_TAPS: usize = 32;
 
 /// One instrument of the family, as built.
 struct Fiddle {
@@ -196,6 +198,13 @@ fn material_for(inst: usize, set: usize, string: usize, nstrings: usize) -> u8 {
 
 /// The string a note is played on, and the physics of that string.
 fn string_for(fd: &Fiddle, inst: usize, set: usize, note_hz: f32, pref: f32, tension_scale: f32) -> (StringSpec, u8) {
+    let (spec, mat, _) = string_on(fd, inst, set, note_hz, pref, tension_scale, None);
+    (spec, mat)
+}
+
+/// `string_for`, also returning the string's index. `stay` asks for a given string when the note
+/// can be played on it (a slur that shifts up the string instead of crossing to the next one).
+fn string_on(fd: &Fiddle, inst: usize, set: usize, note_hz: f32, pref: f32, tension_scale: f32, stay: Option<usize>) -> (StringSpec, u8, usize) {
     let note = hz_to_midi(note_hz);
     let n = fd.opens.len();
     let mut si = 0;
@@ -210,6 +219,12 @@ fn string_for(fd: &Fiddle, inst: usize, set: usize, note_hz: f32, pref: f32, ten
         if o <= note + 0.01 && note - o <= reach {
             si = i;
             break;
+        }
+    }
+    if let Some(k) = stay {
+        // up to a ninth above the open string: fourth or fifth position
+        if k < n && fd.opens[k] <= note + 0.01 && note - fd.opens[k] <= 14.0 {
+            si = k;
         }
     }
     let mat_i = material_for(inst, set, si, n);
@@ -235,7 +250,7 @@ fn string_for(fd: &Fiddle, inst: usize, set: usize, note_hz: f32, pref: f32, ten
     }
     let dc = (4.0 * mu / wound / (PI * mat.rho)).sqrt();
     let b = PI * PI * PI * mat.e * dc.powi(4) / (64.0 * t * l_stop * l_stop);
-    (StringSpec { f: note_hz, f_loop, l_open, l_stop, t, mu, d, dc, wound, c, z0: (t * mu).sqrt(), b, harmonic: 1 }, mat_i)
+    (StringSpec { f: note_hz, f_loop, l_open, l_stop, t, mu, d, dc, wound, c, z0: (t * mu).sqrt(), b, harmonic: 1 }, mat_i, si)
 }
 
 /// What a voice plays: which instrument, how many players, where they sit.
@@ -315,6 +330,8 @@ struct Player {
     ctl_cents: f32,
     ctl_cents_t: f32,
     ctl_amp: f32,
+    /// Player mode: the push that catches the string after a bow change (1 → 0).
+    push: f32,
 }
 
 impl Player {
@@ -376,6 +393,7 @@ impl Player {
             ctl_cents: 0.0,
             ctl_cents_t: 0.0,
             ctl_amp: 1.0,
+            push: 0.0,
         }
     }
     fn clear(&mut self) {
@@ -394,6 +412,7 @@ impl Player {
         self.change = 1.0;
         self.noise_lp = 0.0;
         self.tremor = 0.0;
+        self.push = 0.0;
     }
 }
 
@@ -530,6 +549,28 @@ pub struct ArcoVoice {
     rad_lp2: ArcoLp2,
     /// This sample's summed bridge force (already scaled), for the deep-body bus.
     pub bus_out: f32,
+    /// The engine's sample rate. `sr` is the rate the strings are simulated at: `base_sr * os`.
+    base_sr: f32,
+    /// AR_PLAYER (the 8.9 jazz renderer). Off, nothing below is used and `os` stays 1.
+    player: bool,
+    /// Oversampling of the whole voice (1, 2 or 4). The stick-slip decision is taken once per
+    /// sample, so a sharp Helmholtz corner locks the note to a whole number of samples per period
+    /// once the period is short (measured at 48 kHz: +12 c at C#6, +25 c at Eb6, and already
+    /// +5..+10 c at Bb5). Simulating high notes at 2x or 4x puts them back in the regime where the
+    /// corner is several samples wide.
+    os: usize,
+    dec_h: [f32; DEC_TAPS],
+    dec_n: usize,
+    dec_l: [f32; DEC_TAPS],
+    dec_r: [f32; DEC_TAPS],
+    dec_b: [f32; DEC_TAPS],
+    dec_w: usize,
+    /// Simulated samples since the bow last took a note (trigger or slur), for the player's catch.
+    since: u32,
+    /// The string (index into the instrument's open strings) the note is on.
+    string_i: usize,
+    /// The current note was reached by a slur.
+    slurred: bool,
 }
 
 impl ArcoVoice {
@@ -567,11 +608,55 @@ impl ArcoVoice {
             section_note: false,
             rad_lp2: ArcoLp2::default(),
             bus_out: 0.0,
+            base_sr: sr,
+            player: false,
+            os: 1,
+            dec_h: [0.0; DEC_TAPS],
+            dec_n: 0,
+            dec_l: [0.0; DEC_TAPS],
+            dec_r: [0.0; DEC_TAPS],
+            dec_b: [0.0; DEC_TAPS],
+            dec_w: 0,
+            since: 0,
+            string_i: 0,
+            slurred: false,
         }
     }
 
     pub fn set_sample_rate(&mut self, sr: f32) {
         self.sr = sr;
+        self.base_sr = sr;
+        self.os = 1;
+    }
+
+    /// Simulate this note at `os` times the engine rate and design the filter that brings it back.
+    fn set_oversampling(&mut self, os: usize) {
+        self.os = os;
+        self.sr = self.base_sr * os as f32;
+        self.dec_l = [0.0; DEC_TAPS];
+        self.dec_r = [0.0; DEC_TAPS];
+        self.dec_b = [0.0; DEC_TAPS];
+        self.dec_w = 0;
+        if os <= 1 {
+            self.dec_n = 0;
+            return;
+        }
+        // Blackman-windowed sinc, cutoff at 0.45 of the engine rate, unity gain at DC.
+        let n = (8 * os - 1).min(DEC_TAPS - 1);
+        let fc = 0.45 / os as f32;
+        let mid = (n - 1) as f32 * 0.5;
+        let mut sum = 0.0;
+        for i in 0..n {
+            let x = i as f32 - mid;
+            let sinc = if x.abs() < 1e-6 { 2.0 * fc } else { (TAU * fc * x).sin() / (PI * x) };
+            let w = 0.42 - 0.5 * (TAU * i as f32 / (n - 1) as f32).cos() + 0.08 * (2.0 * TAU * i as f32 / (n - 1) as f32).cos();
+            self.dec_h[i] = sinc * w;
+            sum += self.dec_h[i];
+        }
+        for h in self.dec_h.iter_mut().take(n) {
+            *h /= sum;
+        }
+        self.dec_n = n;
     }
 
     pub fn reset(&mut self) {
@@ -589,7 +674,7 @@ impl ArcoVoice {
     }
 
     pub fn samples(&self) -> u32 {
-        self.t
+        if self.os > 1 { self.t / self.os as u32 } else { self.t }
     }
     pub fn is_bowed(&self) -> bool {
         !matches!(self.artic, A_PIZZ | A_LEGNO | A_SNAP)
@@ -617,6 +702,17 @@ impl ArcoVoice {
         self.reset();
         self.released = false;
         self.section_note = pidx(p, AR_ENSEMBLE, ENSEMBLE_NAMES.len()) > 0 || SECTION_SIZES[pidx(p, AR_SECTION, SECTION_SIZES.len())] > 1;
+        self.player = p.get(ARCO_BASE + AR_PLAYER) > 0.5;
+        if self.player {
+            // Keep the period above ~60 simulated samples (see `os`; at 48 kHz that is 2x from G5,
+            // 4x from G#6). A bowed note only: plucked and struck strings have no stick-slip to lock.
+            let hz = note_hz * if pidx(p, AR_ARTIC, ARTIC_NAMES.len()) == A_HARMONIC { 0.25 } else { 1.0 };
+            let per = self.base_sr / hz.max(20.0);
+            let bowed = !matches!(pidx(p, AR_ARTIC, ARTIC_NAMES.len()), A_PIZZ | A_LEGNO | A_SNAP);
+            self.set_oversampling(if !bowed || per >= 62.0 { 1 } else if per >= 29.0 { 2 } else { 4 });
+        } else if self.os != 1 {
+            self.set_oversampling(1);
+        }
         let sr = self.sr;
         self.vel = velocity.clamp(0.0, 1.0);
         self.inst = self.role.inst.min(NUM_INSTRUMENTS - 1);
@@ -675,7 +771,9 @@ impl ArcoVoice {
             }
         }
 
-        let (spec, mat) = string_for(fd, self.inst, set, f_string, pref, tension);
+        let (spec, mat, si) = string_on(fd, self.inst, set, f_string, pref, tension, None);
+        self.string_i = si;
+        self.slurred = false;
         self.mat = mat;
         let material = &MATERIALS[mat as usize];
 
@@ -744,8 +842,8 @@ impl ArcoVoice {
             }
             pl.bow_w = ws;
             pl.bow_sw2 = ws.iter().map(|w| w * w).sum::<f32>().max(1e-6);
-            pl.wander_a = Wander::new(sr / 16.0);
-            pl.wander_p = Wander::new(sr / 16.0);
+            pl.wander_a = Wander::new(self.base_sr / 16.0);
+            pl.wander_p = Wander::new(self.base_sr / 16.0);
             pl.wander_a.reset(rng);
             pl.wander_p.reset(rng);
             pl.ctl_cents = 0.0;
@@ -847,8 +945,18 @@ impl ArcoVoice {
         let hi_lift = (f_string / f_ref).powf(0.50).clamp(0.86, 3.25);
         self.norm = fd.level * 0.18 * hi_lift / (fd.y0 * spec.t * 0.05).max(1e-9);
         let rad_fc = fd.rad_lp.0 + (fd.rad_lp.1 - fd.rad_lp.0) * self.dyn_.powf(0.85);
+        let rad_fc = if self.player { self.player_rad_fc(fd, self.dyn_) } else { rad_fc };
         self.rad_lp2.set(rad_fc * (1.0 - 0.35 * mute), sr);
         self.t = 0;
+        self.since = 0;
+    }
+
+    /// Player mode: the body's radiation low-pass keeps more of its top at soft dynamics. A section
+    /// playing a quiet pad is still bows on strings; the plain curve closes a cello to 1.9 kHz at
+    /// pp, which leaves no bow in the sound (measured: 4 kHz octave 41-54 dB under the total).
+    fn player_rad_fc(&self, fd: &Fiddle, dyn_: f32) -> f32 {
+        let lo = fd.rad_lp.0 + 0.35 * (fd.rad_lp.1 - fd.rad_lp.0);
+        lo + (fd.rad_lp.1 - lo) * dyn_.powf(0.85)
     }
 
     /// Legato: the same bow, the finger moves (each player at their own moment).
@@ -861,7 +969,12 @@ impl ArcoVoice {
         let set = pidx(p, AR_STRING_SET, STRING_SET_NAMES.len());
         let tension = 2f32.powf((p01(p, AR_TENSION) - 0.5) * 1.0);
         let f_clamped = note_hz.clamp(20.0, self.sr * 0.3);
-        let (spec, mat) = string_for(fd, self.inst, set, f_clamped, p01(p, AR_STRING_PREF), tension);
+        // Player mode: a slur stays on the string it is on while the hand can reach (crossing
+        // strings under one bow re-starts the string here, a hole of 14-29 dB in the line).
+        let stay = if self.player { Some(self.string_i) } else { None };
+        let (spec, mat, si) = string_on(fd, self.inst, set, f_clamped, p01(p, AR_STRING_PREF), tension, stay);
+        self.string_i = si;
+        self.slurred = true;
         let material = &MATERIALS[mat as usize];
         let (g, b) = design_loss(&spec, material, STOP_FRETLESS, self.sr, 1.0);
         let base = self.sr / spec.f_loop;
@@ -899,6 +1012,7 @@ impl ArcoVoice {
         let hi_lift = (f_clamped / f_ref).powf(0.50).clamp(0.86, 3.25);
         self.norm = fd.level * 0.18 * hi_lift / (fd.y0 * spec.t * 0.05).max(1e-9);
         self.vel = velocity.clamp(0.0, 1.0);
+        self.since = 0;
     }
 
     pub fn release(&mut self) {
@@ -920,14 +1034,44 @@ impl ArcoVoice {
 
     /// One stereo sample; also leaves this sample's deep-body force in `bus_out`.
     pub fn render_sample(&mut self, bend: f32, mod_wheel: f32, rng: &mut Rng) -> (f32, f32) {
+        if self.os <= 1 {
+            return self.step(bend, mod_wheel, rng);
+        }
+        // An oversampled note (AR_PLAYER, high notes): `os` simulated samples, filtered down to one.
+        let m = DEC_TAPS - 1;
+        for _ in 0..self.os {
+            let (l, r) = self.step(bend, mod_wheel, rng);
+            self.dec_l[self.dec_w] = l;
+            self.dec_r[self.dec_w] = r;
+            self.dec_b[self.dec_w] = self.bus_out;
+            self.dec_w = (self.dec_w + 1) & m;
+        }
+        let (mut l, mut r, mut b) = (0.0f32, 0.0f32, 0.0f32);
+        for i in 0..self.dec_n {
+            let j = (self.dec_w + DEC_TAPS - 1 - i) & m;
+            let h = self.dec_h[i];
+            l += h * self.dec_l[j];
+            r += h * self.dec_r[j];
+            b += h * self.dec_b[j];
+        }
+        self.bus_out = b;
+        (l, r)
+    }
+
+    /// One simulated sample (at `sr`, which is `os` times the engine rate).
+    fn step(&mut self, bend: f32, mod_wheel: f32, rng: &mut Rng) -> (f32, f32) {
         let sr = self.sr;
         let dt = 1.0 / sr;
+        // Per-sample smoothing constants were written for the engine rate: an oversampled voice
+        // takes them in `os` smaller steps. `osk` is exactly 1 when not oversampled.
+        let osk = 1.0 / self.os as f32;
+        let ctl_n = 16 * self.os as u32;
         if !self.expr_init {
             self.expr = mod_wheel;
             self.expr_init = true;
         }
-        self.expr += (mod_wheel - self.expr) * 0.002;
-        self.bend += (bend - self.bend) * 0.01;
+        self.expr += (mod_wheel - self.expr) * (0.002 * osk);
+        self.bend += (bend - self.bend) * (0.01 * osk);
         let dyn_now = if self.mod_dyn { self.expr.max(0.02) } else { self.dyn_ };
         let dyn_at = self.dyn_;
         // The mod wheel moves speed and force together (force ∝ speed keeps the stroke at the
@@ -937,7 +1081,22 @@ impl ArcoVoice {
         let vib_depth_c = self.vib_amt * 40.0 * (0.5 + 0.7 * dyn_now);
         // How much a player's bow pressure / speed and intonation wander (sections a little more).
         let life_amp = 0.075;
-        let life_pitch = 2.5;
+        // Player mode, sections: each player's pitch wanders a little more, so three or four
+        // players in unison do not sit phase-locked against each other for seconds at a time.
+        let life_pitch = if self.player && self.role.players > 1 { 4.0 } else { 2.5 };
+        // Player mode: a soft note is caught with a quicker bow for its first ~0.1 s (speed and
+        // force together, so the stroke stays in Schelleng's window). Without it a soft sustained
+        // note took 0.2-0.5 s to reach half its level; players do not let a pad entrance sag so.
+        let catch_k = if self.player && matches!(self.artic, A_SUSTAIN | A_TASTO) {
+            let soft = ((0.6 - dyn_now) / 0.45).clamp(0.0, 1.0);
+            let ts = self.since as f32 * dt;
+            // ...and a slurred note gets a short push of the bow as the finger lands.
+            let slur = if self.slurred { 0.3 * (-ts / 0.06).exp() } else { 0.0 };
+            1.0 + 0.7 * soft * (-ts / 0.11).exp() + slur
+        } else {
+            1.0
+        };
+        self.since = self.since.saturating_add(1);
         let vib_extra = if self.mod_dyn { 0.0 } else { self.expr };
         let vib_wheel = 25.0 * vib_extra;
         let release_damp = self.release_damp;
@@ -961,14 +1120,14 @@ impl ArcoVoice {
             // The player's life, at control rate: bow pressure and speed wander a few percent,
             // intonation wanders a few cents (the ear pulls it back), and the vibrato develops
             // into the note with its own rate and depth.
-            if (self.t - pl.onset) % 16 == 0 {
+            if (self.t - pl.onset) % ctl_n == 0 {
                 let wa = pl.wander_a.tick(rng);
                 let wp = pl.wander_p.tick(rng);
-                let (v, shape) = pl.vib.cents(pt, 16.0 * dt, wp);
+                let (v, shape) = pl.vib.cents(pt, ctl_n as f32 * dt, wp);
                 pl.ctl_cents_t = v * vib_depth_c * pl.vib_depth + vib_wheel * pl.vib_depth * shape + wp * life_pitch;
                 pl.ctl_amp = 1.0 + wa * life_amp;
             }
-            pl.ctl_cents += (pl.ctl_cents_t - pl.ctl_cents) * 0.0625;
+            pl.ctl_cents += (pl.ctl_cents_t - pl.ctl_cents) * (0.0625 * osk);
             // 2^(c/1200) to second order (≤ 0.1 cent error inside ±60 cents).
             let y = pl.ctl_cents * (std::f32::consts::LN_2 / 1200.0);
             let pitch = self.bend * (1.0 + y + 0.5 * y * y);
@@ -1049,6 +1208,10 @@ impl ArcoVoice {
                     vb_bow *= 1.0 + dv * e;
                     fnorm *= 1.0 + df * e;
                 }
+                if catch_k != 1.0 {
+                    vb_bow *= catch_k;
+                    fnorm *= catch_k;
+                }
                 // Bow changes: the bow is a real length.
                 if self.bow_len > 0.05 && !matches!(artic, A_TREMOLO | A_SPICCATO) {
                     pl.bow_x += v_tgt * dt;
@@ -1057,23 +1220,35 @@ impl ArcoVoice {
                         pl.bow_x = 0.0;
                     }
                     if pl.change < 1.0 {
-                        pl.change += dt / 0.07;
+                        // Player mode: a quicker turn with the weight taken off the string, so
+                        // the string rings through it. With 70 % of the force left on a bow that
+                        // is standing still, the hair damps the string: a 15-20 dB hole, 30 ms long.
+                        let (turn, keep) = if self.player { (0.028, 0.3) } else { (0.07, 0.7) };
+                        pl.change += dt / turn;
                         let c = pl.change.min(1.0);
                         // Speed through zero and back, and a dip in force.
                         let s = (PI * c).cos();
                         vb_bow = v_tgt * pl.dir * s;
-                        fnorm *= 0.7 + 0.3 * (2.0 * c - 1.0).abs();
+                        fnorm *= keep + (1.0 - keep) * (2.0 * c - 1.0).abs();
                         if c >= 0.5 && s < 0.0 {
                             pl.dir = -pl.dir;
                             vb_bow = -vb_bow;
                         }
                         if pl.change >= 1.0 {
                             vb_bow = v_tgt * pl.dir;
+                            pl.push = if self.player { 1.0 } else { 0.0 };
                         }
+                    }
+                    if pl.push > 0.0 {
+                        // Player mode: the new stroke is caught (the string has to turn its
+                        // motion round; a firm start does it in a few periods).
+                        vb_bow *= 1.0 + 0.45 * pl.push;
+                        fnorm *= 1.0 + 0.45 * pl.push;
+                        pl.push -= dt / 0.05;
                     }
                 }
                 // Hair: smooth band-limited organic horsehair pressure & rosin micro-texture (zero white-noise fizz).
-                pl.noise_lp += (rng.bipolar() - pl.noise_lp) * 0.16;
+                pl.noise_lp += (rng.bipolar() - pl.noise_lp) * (0.16 * osk);
                 pl.tremor += (rng.bipolar() - pl.tremor) * (TAU * 35.0 * dt);
                 // Helmholtz amplitude follows bow speed, so the tremor is mostly in the speed.
                 // (the arm is steady while it accelerates into the stroke; the tremor comes with the sustain)
@@ -1206,13 +1381,13 @@ impl ArcoVoice {
         let or = or * self.norm;
         if self.t & 31 == 0 {
             let fd = &FIDDLES[self.inst];
-            let rad_fc = fd.rad_lp.0 + (fd.rad_lp.1 - fd.rad_lp.0) * dyn_now.powf(0.85);
+            let rad_fc = if self.player { self.player_rad_fc(fd, dyn_now) } else { fd.rad_lp.0 + (fd.rad_lp.1 - fd.rad_lp.0) * dyn_now.powf(0.85) };
             self.rad_lp2.set(rad_fc, sr);
         }
         let (ol, or) = self.rad_lp2.tick(ol, or);
         self.bus_out = bus * self.norm;
         let a = ol.abs().max(or.abs());
-        self.level = if a > self.level { a } else { self.level * 0.9995 };
+        self.level = if a > self.level { a } else { self.level * (1.0 - 0.0005 * osk) };
         if !self.released {
             self.peak = self.peak.max(self.level);
         } else {
@@ -1785,6 +1960,80 @@ mod tests {
             e.render(128);
         }
         assert_eq!(e.active_voices(), 0, "voices should free after release");
+    }
+
+    fn high_cents(player: bool, n: f32) -> f32 {
+        let mut p = quiet(params(0, A_SUSTAIN));
+        p.set(ARCO_BASE + AR_PLAYER, if player { 1.0 } else { 0.0 });
+        let x = render(&p, 0, n, 1.3, 1.3);
+        let f = pitch(&x[(0.5 * SR) as usize..(1.2 * SR) as usize], midi_to_hz(n));
+        1200.0 * (f / midi_to_hz(n)).log2()
+    }
+
+    /// The jazz player's high notes run oversampled and stay in tune where the plain voice locks
+    /// to whole-sample periods.
+    #[test]
+    fn arco_player_high_notes_stay_in_tune() {
+        for n in [82.0f32, 83.0, 85.0, 87.0, 88.0] {
+            let c = high_cents(true, n);
+            assert!(c.abs() < 6.0, "player note {} off by {:.1} cents", n, c);
+        }
+    }
+
+    /// `cargo test --release arco_hole_diag -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn arco_hole_diag() {
+        for player in [false, true] {
+            for n in [64.0f32, 72.0, 79.0] {
+                let mut p = params(0, A_SUSTAIN);
+                p.set(ARCO_BASE + AR_PLAYER, if player { 1.0 } else { 0.0 });
+                p.set(ARCO_BASE + AR_MOD_DYN, 1.0);
+                p.set(ARCO_BASE + AR_BOW_LENGTH, 0.58);
+                p.set(ARCO_BASE + AR_BOW_SPEED, 0.54);
+                p.set(ARCO_BASE + AR_BOW_FORCE, 0.46);
+                p.set(ARCO_BASE + AR_BOW_POS, 0.41);
+                p.set(ARCO_BASE + AR_TORSION, 0.52);
+                p.set(ARCO_BASE + AR_ROSIN, 0.22);
+                let mut v = ArcoVoice::new(SR);
+                let mut rng = Rng(4242);
+                v.trigger(midi_to_hz(n), 0.6, &p, &mut rng);
+                let mut line = format!("player {} note {}:", player, n);
+                let (mut acc, mut cnt, mut chg) = (0.0f32, 0, false);
+                let mut env: Vec<(f32, bool)> = Vec::new();
+                for _ in 0..(4.0 * SR) as usize {
+                    let (l, r) = v.render_sample(1.0, 0.55, &mut rng);
+                    acc += (0.5 * (l + r)).powi(2);
+                    chg |= v.players[0].change < 1.0;
+                    cnt += 1;
+                    if cnt == 480 {
+                        env.push(((acc / 480.0).sqrt(), chg));
+                        acc = 0.0;
+                        cnt = 0;
+                        chg = false;
+                    }
+                }
+                let mut sorted: Vec<f32> = env.iter().skip(50).map(|e| e.0).collect();
+                sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let med = sorted[sorted.len() / 2];
+                for (i, (e, c)) in env.iter().enumerate().skip(30) {
+                    let d = 20.0 * (e / med).log10();
+                    if d < -4.0 || *c {
+                        line += &format!(" {:.2}s {:+.0}dB{}", i as f32 * 0.01, d, if *c { "*" } else { "" });
+                    }
+                }
+                println!("{}", line);
+            }
+        }
+    }
+
+    /// `cargo test --release arco_high_diag -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn arco_high_diag() {
+        for n in 76..=93 {
+            println!("{:>3}  plain {:+6.1} c   player {:+6.1} c", n, high_cents(false, n as f32), high_cents(true, n as f32));
+        }
     }
 
     /// `cargo test --release arco_diag -- --ignored --nocapture`

@@ -16,8 +16,10 @@ const RANGE: Record<(typeof STRING_CHAIRS)[number], [number, number]> = {
   cello: [38, 57],
   viola: [50, 72],
   violin2: [55, 79],
-  // C6 at the top: above it the bowed-string model snaps toward whole-sample periods and the
-  // section sits up to a quarter of a semitone off (measured +12 c at C#6, +25 c at Eb6).
+  // C6 at the top. The whole-sample pitch snap that set this limit (+12 c at C#6, +25 c at Eb6)
+  // is gone for 8.9 scores (ARCO player mode, 2026-12-24: within 3 c up to Eb6), but from E6 up
+  // the section still sits 5-20 c sharp for a reason not yet found, so Eb6 (87) is the most this
+  // could be raised to. tests/jazzChannel.test.ts holds it at 84.
   violin1: [60, 84],
 };
 
@@ -69,7 +71,10 @@ export function voiceStrings(c: Chord, prev: number[] | null, top: number, moder
           const motion = prev ? Math.abs(va - prev[1]) + Math.abs(v2 - prev[2]) + Math.abs(v1 - prev[3]) : 0;
           // parallel 5ths/octaves between the outer voices are the one thing an ear flags
           const par = prev && pc(v1 - co.n) === pc(prev[3] - prev[0]) && (pc(v1 - co.n) === 7 || pc(v1 - co.n) === 0) && v1 !== prev[3] ? 4 : 0;
-          const cost = motion + co.cost + lowMud + par + Math.abs(v1 - top) * 0.15 + (pcs.size < 3 ? 1.5 : 0);
+          // the pull toward `top` has to outweigh a step of motion, or the line only ever sinks:
+          // at 0.15 an after-hours pad asked for C5 sat with the 1st violins on Eb4-G4 and the
+          // whole section inside an octave and a half above the cellos
+          const cost = motion + co.cost + lowMud + par + Math.abs(v1 - top) * 0.4 + (pcs.size < 3 ? 1.5 : 0);
           if (cost < bestCost) { bestCost = cost; best = [co.n, va, v2, v1]; }
         }
       }

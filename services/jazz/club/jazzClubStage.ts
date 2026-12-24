@@ -324,10 +324,11 @@ export class JazzClubStage {
       focusRig = best;
     }
     const resting = (rig: OpusRigId): boolean => !!parts && !parts.soundsAny(chairs(rig), tSec - AT_REST.back, tSec + AT_REST.ahead);
+    const nextIn = (rig: OpusRigId): number => (parts ? Math.min(...chairs(rig).map((r) => parts.nextIn(r, tSec))) : Infinity);
 
     const live = tune && playing ? sampleLiveNotesAt(tune.events, tSec) : {};
     this.cast.update({
-      t: wall, tSec, dt, beat, beatSec, energy: inp.energy, live, chairLevels: inp.chairLevels, focusRig, resting,
+      t: wall, tSec, dt, beat, beatSec, energy: inp.energy, live, chairLevels: inp.chairLevels, focusRig, resting, nextIn,
       playing, applauding: inp.applauding, brushes: st?.drums === 'brushes', perfLevel: this.level, frameNo: this.frameNo,
       performance: tune?.performance,
     });

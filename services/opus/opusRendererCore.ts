@@ -102,6 +102,23 @@ const IDLE_RETIRE_SEC = 12;
 // 3D-CT Cremonese LYRA chair (3x faster than section chorus + zero pooling mud!), while explicit
 // ensemble scores (`stringOrchestra`/`stringQuartet`/`contrabass`) run on un-chorused ARCO.
 const POOLED_INNER_STRINGS = new Set<OpusRigId>([]);
+
+/** How the 8.9 string sections differ from the symphony's (jazz scores only, see `jazzBow`). */
+const JAZZ_BOW = {
+  /** AR.TIGHTNESS: players of a section land within ~26 ms of each other (symphony desks: ~14 ms). */
+  tightness: 0.55,
+  /** AR.INTONATION: players sit within about ±4 cents of each other (symphony: ±3). */
+  intonation: 0.34,
+  /** AR.RELEASE: the bow leaves over ~90 ms (symphony: ~50 ms). */
+  release: 0.55,
+  /** Depth of the phrase hairpin, in units of the engine's dynamic. */
+  swell: 0.13,
+  /** AR.PORTAMENTO for an ordinary slurred note (the finger lands in ~20 ms) and for a slide (~130 ms). */
+  finger: 0.1,
+  slide: 0.42,
+  /** Share of slurred 3rds-to-6ths on longer notes that get a slide. */
+  slideChance: 0.4,
+};
 const DETACHED_ARTICS = new Set<string>(['staccato', 'spiccato', 'pizzicato', 'marcato', 'sforzando']);
 
 /**
@@ -279,6 +296,11 @@ interface ActiveChair {
   /** `breath`: the physical sax/brass takes each note's breath live (LY.BREATH_EXPR); `velSens`
    *  and each voice's `dyn` turn the planned dB into the engine's dynamic. */
   horn?: { voices: Array<{ vid: number; shape: HornNoteShape; dyn: number }>; db: number; breath: boolean; velSens: number };
+  /** A bowed section in a jazz score (`hornFeel`): players' mode in the engine, a wide section
+   *  on the stand, and deeper swells. Never set for Opus scores. */
+  jazzBow?: boolean;
+  /** AR.PORTAMENTO as last sent to a jazz string section. */
+  jazzPort?: number;
   /** Human ARCO bow-arm state: tracks active note messa di voce bloom, sound-point drift & leap lean. */
   arcoBow?: {
     noteStart: number;
@@ -683,6 +705,20 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
       const peakDyn = Math.min(1.0, Math.max(baseDyn + 0.06, maxVel * 1.04 + 0.03));
       const endDyn = Math.max(0.04, baseDyn * 0.78);
 
+      if (score.hornFeel && eng === 'arco' && rig !== 'pizzicato' && rig !== 'spiccato') {
+        // 8.9 string sections phrase like a dance-band section: a real hairpin over each phrase
+        // (about 5 dB with the bow's own response), cresting late so it leans into the next chord.
+        const swell = JAZZ_BOW.swell * (span >= 2.4 ? 1 : span / 2.4);
+        arcs.push({
+          startSec, endSec: endSec + 0.28,
+          startDyn: Math.max(0.05, baseDyn - 0.25 * swell),
+          peakDyn: Math.min(1.0, Math.max(peakDyn, baseDyn + swell)),
+          peakFrac: Math.max(0.5, Math.min(0.8, peakFrac + 0.12)),
+          endDyn: Math.max(0.04, baseDyn * 0.74),
+        });
+        idx = j;
+        continue;
+      }
       arcs.push({ startSec, endSec: endSec + 0.28, startDyn: baseDyn, peakDyn, peakFrac, endDyn });
       idx = j;
     }
@@ -881,7 +917,12 @@ export class OpusRendererCore {
     const x = inst.exports as unknown as WasmExports;
     const eng = x.pa_create(this.sampleRate);
     x.pa_set_layout(eng, 0); // stereo
-    x.pa_set_position(eng, spec.stageX * 0.55, 0.08, -spec.stageDepth);
+    // 8.9 string sections sit centred in their own engine: the players' own seats spread the
+    // section, and the stand position below (`proj`) places it. The engine's position pan is close
+    // to hard left/right for the bowed sound but leaves the deep body where it was, which put the
+    // two against each other (violas: left and right 40-66 % out of phase).
+    const jazzBow = Boolean(this.score.hornFeel) && spec.engine === 'arco' && id !== 'pizzicato' && id !== 'spiccato';
+    x.pa_set_position(eng, jazzBow ? 0 : spec.stageX * 0.55, 0.08, -spec.stageDepth);
 
     const params = spec.buildParams({ chamber: this.chamberMode });
     // Blue Lantern 8.9 (`score.groove`): route every chair through Plajah's in-model studio
@@ -969,6 +1010,16 @@ export class OpusRendererCore {
       const breath = pm.get(LY.MODEL) === 3 || ((pm.get(LY.MODEL) === 4 || pm.get(LY.MODEL) === 9) && (pm.get(LY.PHYS) ?? 0) > 0.5);
       if (breath) x.pa_set_param(eng, LY.BREATH_EXPR, 1);
       chair.horn = { voices: [], db: 0, breath, velSens: pm.get(LY.VEL_SENS) ?? 0.85 };
+    }
+    if (jazzBow) {
+      // 8.9 string sections: the engine's player mode (high notes stay in tune, soft notes speak,
+      // the soft end keeps some top), players a little less together than a symphony desk, and a
+      // bow that leaves the string more slowly so pads ring into the next chord.
+      chair.jazzBow = true;
+      x.pa_set_param(eng, AR.PLAYER, 1);
+      x.pa_set_param(eng, AR.TIGHTNESS, JAZZ_BOW.tightness);
+      x.pa_set_param(eng, AR.INTONATION, JAZZ_BOW.intonation);
+      x.pa_set_param(eng, AR.RELEASE, JAZZ_BOW.release);
     }
     if (spec.engine === 'arco' && id !== 'pizzicato' && id !== 'spiccato') {
       const bpPair = params.find(([pid]) => pid === AR.BOW_POS);
@@ -1270,6 +1321,20 @@ export class OpusRendererCore {
             ? evaluatePerformanceAt(this.score.performance, e.rig, e.at, this.score.durationSec, e.role)
             : null;
           const totalCents = (tune ? tune(e.note) : 0) + (perfNote ? perfNote.pitchCents : 0);
+          if (chair.jazzBow && chair.arcoBow) {
+            // 8.9 strings: fingers land cleanly on most slurred notes; a slide is saved for some
+            // of the wider intervals on longer notes (the rig's own setting glides ~90 ms into
+            // every slurred note, steps included).
+            const ab = chair.arcoBow;
+            const leap = ab.prevMidi >= 0 ? Math.abs(e.note - ab.prevMidi) : 0;
+            const joined = e.at - (ab.noteStart + ab.noteHold) < 0.06;
+            const slide = joined && leap >= 3 && leap <= 9 && e.holdSec >= 0.45 && hashUnit(this.score.seed ^ 0x51d3, this.nextEventIdx) < JAZZ_BOW.slideChance;
+            const port = slide ? JAZZ_BOW.slide : JAZZ_BOW.finger;
+            if (port !== chair.jazzPort) {
+              chair.x.pa_set_param(chair.eng, AR.PORTAMENTO, port);
+              chair.jazzPort = port;
+            }
+          }
           chair.x.pa_schedule_note_on(chair.eng, totalCents !== 0 ? e.note + totalCents / 100 : e.note, e.velocity, vid, onFrame);
           chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
           if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn, dyn: hornDyn(chair.horn, e.velocity) });
@@ -1472,7 +1537,8 @@ export class OpusRendererCore {
           ch.id === 'violin1' ||
           ch.id === 'cello' ||
           ch.id === 'symphonicChoir' ||
-          ch.id === 'pizzicato'
+          ch.id === 'pizzicato' ||
+          ch.jazzBow
             ? 0.86
             : 0.52;
         const monoW = 1 - stereoW;

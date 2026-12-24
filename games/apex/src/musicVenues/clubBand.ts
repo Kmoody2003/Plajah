@@ -14,6 +14,9 @@ import { clubVenueFor, type ClubVenueSpec } from '../../../../services/jazz/club
 
 const styleOf = (t: ScheduledTune): JazzStyle | null => (t.plan.style === 'intermission' ? null : JAZZ_STYLES[t.plan.style]);
 
+/** For the rooms lab only: everyone lays out, and the channel clock can be moved to another tune. */
+export const BAND_DEBUG = { rest: false, shiftMs: 0 };
+
 export class ClubBand {
   readonly group = new THREE.Group();
   private cast: ClubCast;
@@ -50,6 +53,7 @@ export class ClubBand {
 
   /** each frame while the walker is in the room. `live`: the channel is airing from here. */
   update(dt: number, ms: number, live: boolean, anyRoom = false): void {
+    ms += BAND_DEBUG.shiftMs;
     const spec = this.spec; this.group.visible = live && !!spec;
     if (!live || !spec) return;
     const on = jazzOnAir(ms);
@@ -72,8 +76,9 @@ export class ClubBand {
     for (const m of tune.composed.markers) if (tSec >= m.at - 0.05) marker = m;
     this.cast.update({
       t: ms / 1000, tSec, dt, beat: ((tSec / beatSec) % 1 + 1) % 1, beatSec, energy: 0.5,
-      live: playing ? sampleLiveNotesAt(tune.composed.events, tSec) : {}, chairLevels: {},
-      focusRig: marker?.soloist ?? null, resting: (rig) => !parts.soundsAny(chairs(rig), tSec - AT_REST.back, tSec + AT_REST.ahead),
+      live: playing && !BAND_DEBUG.rest ? sampleLiveNotesAt(tune.composed.events, tSec) : {}, chairLevels: {},
+      focusRig: marker?.soloist ?? null, resting: (rig) => BAND_DEBUG.rest || !parts.soundsAny(chairs(rig), tSec - AT_REST.back, tSec + AT_REST.ahead),
+      nextIn: (rig) => Math.min(...chairs(rig).map((r) => parts.nextIn(r, tSec))),
       playing, applauding: !playing, brushes: tune.style?.drums === 'brushes', perfLevel: 1, frameNo: this.frameNo++,
     });
   }

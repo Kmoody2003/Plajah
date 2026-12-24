@@ -400,6 +400,10 @@ export interface PlaykitPoseFrame {
   /** 0..1: laying out with nothing to play for a while (a jazz band between parts). A wind player takes the horn off the lips and
    *  holds it low, and everyone listens and moves with the beat. Unset (the concert hall) keeps the instrument at the ready. */
   rest?: number;
+  /** Laying out: turn of the body toward whoever this player is listening to (radians, + = to the player's left). */
+  restYaw?: number;
+  /** 0..1 just before an entry: the breath a player takes with the instrument already up. */
+  breathIn?: number;
 }
 
 // Reusable scratch vectors (zero per-frame GC churn!)
@@ -417,6 +421,7 @@ const _poleR = new THREE.Vector3();
 const _kneePole = new THREE.Vector3(0, 1, 0.55);
 const _tmpA = new THREE.Vector3();
 const _tmpB = new THREE.Vector3();
+const _restA = new THREE.Vector3();
 const _bowDir = new THREE.Vector3();
 const _bowQ = new THREE.Quaternion();
 const _negX = new THREE.Vector3(-1, 0, 0);
@@ -726,6 +731,12 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
   const sway = Math.sin(f.t * 1.45 + f.phase) * (0.018 + f.energy * 0.052);
   const lean = f.active ? 0.045 + f.energy * 0.065 : 0.018;
   const rest = f.active ? 0 : Math.max(0, Math.min(1, f.rest ?? 0));
+  // the instrument travels on an eased curve; the free hand lets go only once it is well down, and is back first on the way up
+  const rs = rest * rest * (3 - 2 * rest);
+  const late = Math.max(0, Math.min(1, (rest - 0.45) / 0.5));
+  const lateS = late * late * (3 - 2 * late);
+  const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+  const restYaw = (f.restYaw ?? 0) * rs;
   // a hand on a lowered horn: the grip's place on the instrument, turned with it about its mouthpiece
   const onHorn = (v: THREE.Vector3, px: number, py: number, pz: number, rx: number, ox: number, oy: number, oz: number): THREE.Vector3 =>
     v.set(px + ox, py + oy * Math.cos(rx) - oz * Math.sin(rx), pz + oy * Math.sin(rx) + oz * Math.cos(rx)).sub(_rootPos);
@@ -735,7 +746,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     const seatY = role === 'piano' ? 0.545 : 0.515;
     _pelvis.set(0, seatY, role === 'piano' ? 0.02 : 0.0);
     poser.turn('hips', X_AXIS, -0.06);
-    poser.turn('spine', X_AXIS, lean);
+    poser.turn('spine', X_AXIS, lean - rs * 0.05);
+    if (restYaw) poser.turn('spine', Y_AXIS, restYaw * 0.1);
     poser.turn('chest', Z_AXIS, sway);
     poser.turn('neck', X_AXIS, 0.05);
 
@@ -770,7 +782,14 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
       poser.turn('chest', X_AXIS, 0.08 + (f.leftStrike + f.rightStrike) * 0.04);
     } else {
       poser.turn('spine', X_AXIS, lean * 0.7);
+      if (restYaw) poser.turn('spine', Y_AXIS, restYaw * 0.12);
       poser.turn('chest', Z_AXIS, sway * 0.85);
+      if (rs > 0) {
+        // standing and listening: the weight goes from one leg to the other, and a foot keeps the time
+        poser.turn('hips', Z_AXIS, Math.sin(f.t * 0.23 + f.phase * 2.1) * 0.03 * rs);
+        const tap = Math.max(0, Math.sin(f.beatPh + f.phase * 0.3));
+        poser.turn(f.phase % 2 < 1 ? 'rightFoot' : 'leftFoot', X_AXIS, -tap * tap * (0.1 + f.energy * 0.1) * rs);
+      }
     }
   }
 
@@ -795,10 +814,12 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     : Math.sin(f.t * 0.6 + f.phase) * 0.025 + rest * Math.sin(f.beatPh * 0.5 + f.phase) * (0.03 + f.energy * 0.04);
   poser.turn('head', X_AXIS, headPitch);
   poser.turn('head', Z_AXIS, headTilt);
+  // (the turn is mostly neck and head: the hands are on an instrument that stays in front of the body)
+  if (restYaw) { poser.turn('neck', Y_AXIS, restYaw * 0.38); poser.turn('head', Y_AXIS, restYaw * 0.5); }
   // waiting for the next part: the shoulders ride the half-time pulse
   if (rest > 0) poser.turn('chest', Z_AXIS, Math.sin(f.beatPh * 0.5 + f.phase * 0.7) * (0.018 + f.energy * 0.03) * rest);
   // Subtle human breathing chest swell
-  poser.turn('upperChest', X_AXIS, Math.sin(f.t * 1.7 + f.phase) * (0.014 + (f.active ? f.energy * 0.022 : 0)));
+  poser.turn('upperChest', X_AXIS, Math.sin(f.t * 1.7 + f.phase) * (0.014 + (f.active ? f.energy * 0.022 : 0)) - (f.breathIn ?? 0) * 0.07);
 
   // Measure live shoulder/head world-in-container reference heights after torso sway!
   const chestP = poser.pos('upperChest', _tmpA).add(_rootPos);
@@ -815,15 +836,24 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
   let fingerCurlL = 0.55;
   let fingerCurlR = 0.55;
   const expr: Record<string, number> = {};
+  // where a hand goes when it has let go of the instrument: on the thigh when seated, hanging by the leg when standing
+  const hipsY = poser.pos('hips', _restA).y + _rootPos.y;
+  const freeHand = (v: THREE.Vector3, side: 1 | -1): THREE.Vector3 =>
+    (seated ? v.set(side * 0.15, hipsY + 0.14, 0.27) : v.set(side * 0.25, hipsY - 0.14, 0.05 + Math.sin(f.t * 0.9 + f.phase + side) * 0.012)).sub(_rootPos);
+  const toFree = (v: THREE.Vector3, side: 1 | -1, k: number): void => { if (k > 0) v.lerp(freeHand(_restA, side), k); };
 
   if (role === 'violin') {
     // Violin tucked on LEFT collarbone (+X), neck pointing forward-left!
     const vPosX = chestP.x + 0.145;
     const vPosY = chinY - 0.035;
     const vPosZ = chestP.z + 0.24;
+    // laying out: the fiddle comes off the shoulder and stands on the left knee, the bow hangs from the right hand
+    const kneeY = hipsY + (seated ? 0.22 : 0.1);
+    const vRx = mix(-0.10 + sway * 0.35, -1.22, rs), vRy = mix(0.36, 0.08, rs), vRz = mix(-0.22, 0, rs);
+    const iX = mix(vPosX, 0.15, rs), iY = mix(vPosY, kneeY, rs), iZ = mix(vPosZ, 0.3, rs);
     if (av.instrument) {
-      av.instrument.position.set(vPosX, vPosY, vPosZ);
-      av.instrument.rotation.set(-0.10 + sway * 0.35, 0.36, -0.22);
+      av.instrument.position.set(iX, iY, iZ);
+      av.instrument.rotation.set(vRx, vRy, vRz);
     }
     // Left hand slides up/down ebony fingerboard (`fp: 0=low nut far out, 1=high bridge closer`)
     const fp = f.smoothFingerPos;
@@ -834,6 +864,7 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
       vPosY + 0.01 + vib * 0.15,
       vPosZ + Math.cos(0.36) * neckDist,
     ).sub(_rootPos);
+    if (rs > 0) _handL.lerp(_restA.set(iX + 0.02, kneeY + 0.25, 0.37).sub(_rootPos), rs);
 
     // Bridge contact point on strings & Right hand drawing bow perpendicularly across strings!
     const bridgeX = vPosX + Math.sin(0.36) * 0.05;
@@ -844,18 +875,20 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     const frogY = bridgeY - 0.04 - bowSweep * 0.08 + f.spiccatoBounce * 0.12;
     const frogZ = bridgeZ + 0.14 + bowSweep * 0.08;
     _handR.set(frogX, frogY, frogZ).sub(_rootPos);
+    if (rs > 0) _handR.lerp(_restA.set(-0.2, hipsY + (seated ? 0.16 : -0.1), 0.26).sub(_rootPos), rs);
 
     _poleL.set(0.35, -0.95, 0.15);
     _poleR.set(-0.72, -0.68, -0.10);
     solveArm('left', _handL, _poleL);
     solveArm('right', _handR, _poleR);
-    poser.turn('head', Y_AXIS, 0.22);
-    poser.turn('head', Z_AXIS, 0.14);
+    poser.turn('head', Y_AXIS, 0.22 * (1 - rs));
+    poser.turn('head', Z_AXIS, 0.14 * (1 - rs));
 
     // Position the detailed Pernambuco horsehair bow so frog sits RIGHT IN rightHand and hair rides the bridge!
     if (av.bow) {
       const rWorld = poser.pos('rightHand', _tmpA).add(_rootPos);
       _bowDir.set(bridgeX - rWorld.x, bridgeY - rWorld.y, bridgeZ - rWorld.z).normalize();
+      if (rs > 0) _bowDir.lerp(_restA.set(0.22, -0.45, 0.86), rs).normalize(); // tip toward the floor in front
       // In `buildDetailedBow`, frog is at +X (`+0.30`) and tip is at `-X` (`-0.34`), so `-X` points along `_bowDir`!
       _bowQ.setFromUnitVectors(_negX, _bowDir);
       av.bow.quaternion.copy(_bowQ);
@@ -892,9 +925,15 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
       const frogY = by + 0.02 + f.spiccatoBounce * 0.10;
       const frogZ = bz + 0.06;
       _handR.set(frogX, frogY, frogZ).sub(_rootPos);
+      // laying out: the bow comes off the string and rests across the right knee, the left hand sits on the cello's shoulder
+      if (rs > 0) {
+        _handR.lerp(_restA.set(-0.27, hipsY + 0.13, 0.3).sub(_rootPos), rs);
+        _handL.lerp(_restA.set(0.13, 0.99, 0.23).sub(_rootPos), rs);
+      }
       if (av.bow) {
         const rWorld = poser.pos('rightHand', _tmpA).add(_rootPos);
         _bowDir.set(bx - rWorld.x, by - rWorld.y, bz - rWorld.z).normalize();
+        if (rs > 0) _bowDir.lerp(_restA.set(0.3, -0.5, 0.8), rs).normalize();
         av.bow.quaternion.setFromUnitVectors(_negX, _bowDir);
         av.bow.position.copy(rWorld).addScaledVector(_bowDir, 0.28);
       }
@@ -917,6 +956,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
 
     _handL.set(lx, 0.815 - f.leftPress * 0.022, 0.34).sub(_rootPos);
     _handR.set(rx, 0.815 - f.rightPress * 0.022, 0.34).sub(_rootPos);
+    // laying out: the hands come off the keys and rest in the lap
+    if (rs > 0) {
+      _handL.lerp(_restA.set(0.12, 0.665, 0.17).sub(_rootPos), rs);
+      _handR.lerp(_restA.set(-0.12, 0.665, 0.17).sub(_rootPos), rs);
+    }
     _poleL.set(0.55, -0.82, -0.25);
     _poleR.set(-0.55, -0.82, -0.25);
     solveArm('left', _handL, _poleL);
@@ -961,13 +1005,15 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     }
   } else if (role === 'flute') {
     const breath = f.active ? Math.sin(f.t * 2.2 + f.phase) * 0.025 * f.energy : 0;
+    const fluteDrop = seated ? 0.5 : 0.42;
     if (av.instrument) {
       // Lip plate sits right at the mouth, tube extends horizontally to player's RIGHT (-X)!
-      av.instrument.position.set(-0.22, mouthY - 0.015 + breath - rest * 0.3, mouthZ + 0.025);
-      av.instrument.rotation.set(0, Math.PI, 0.06);
+      // laying out: the flute comes down to rest across the lap (held low across the body when standing)
+      av.instrument.position.set(-0.22 + rs * 0.1, mouthY - 0.015 + breath - rs * fluteDrop, mouthZ + 0.025 + rs * 0.04);
+      av.instrument.rotation.set(0, Math.PI, 0.06 + rs * 0.12);
     }
-    _handL.set(-0.08, mouthY - 0.03 + breath - rest * 0.3, mouthZ + 0.03).sub(_rootPos);
-    _handR.set(-0.32, mouthY - 0.05 + breath - rest * 0.3, mouthZ + 0.03).sub(_rootPos);
+    _handL.set(-0.08 + rs * 0.1, mouthY - 0.03 + breath - rs * fluteDrop, mouthZ + 0.03 + rs * 0.04).sub(_rootPos);
+    _handR.set(-0.32 + rs * 0.1, mouthY - 0.05 + breath - rs * (fluteDrop + 0.03), mouthZ + 0.03 + rs * 0.04).sub(_rootPos);
     _poleL.set(0.45, -0.85, 0.10);
     _poleR.set(-0.70, -0.70, -0.10);
     solveArm('left', _handL, _poleL);
@@ -982,11 +1028,12 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     const isBassoon = av.rigId === 'bassoon' || av.rigId === 'contrabassoon';
     const breath = f.active ? Math.sin(f.t * 2.2 + f.phase) * 0.025 * f.energy : 0;
     if (av.instrument) {
-      av.instrument.position.set(isBassoon ? -0.12 : 0, mouthY - (isBassoon ? 0.32 : 0.26) + breath - rest * 0.14, mouthZ + 0.16 + rest * 0.02);
-      av.instrument.rotation.set((isBassoon ? 0.20 : 0.58) - rest * 0.22, 0, isBassoon ? 0.14 : 0);
+      // laying out: the reed leaves the mouth and the instrument is held upright in front of the chest
+      av.instrument.position.set(isBassoon ? -0.12 : 0, mouthY - (isBassoon ? 0.32 : 0.26) + breath - rs * 0.3, mouthZ + 0.16 - rs * 0.03);
+      av.instrument.rotation.set((isBassoon ? 0.20 : 0.58) - rs * 0.4, 0, isBassoon ? 0.14 : 0);
     }
-    _handL.set(isBassoon ? -0.06 : 0.04, mouthY - 0.18 + breath - rest * 0.14, mouthZ + 0.15).sub(_rootPos);
-    _handR.set(isBassoon ? -0.15 : -0.04, mouthY - 0.34 + breath - rest * 0.15, mouthZ + 0.22 - rest * 0.04).sub(_rootPos);
+    _handL.set(isBassoon ? -0.06 : 0.04, mouthY - 0.18 + breath - rs * 0.3, mouthZ + 0.15 - rs * 0.06).sub(_rootPos);
+    _handR.set(isBassoon ? -0.15 : -0.04, mouthY - 0.34 + breath - rs * 0.3, mouthZ + 0.22 - rs * 0.15).sub(_rootPos);
     _poleL.set(0.65, -0.75, -0.10);
     _poleR.set(-0.65, -0.75, -0.10);
     solveArm('left', _handL, _poleL);
@@ -1001,13 +1048,16 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     const lift = f.active ? 0.015 + f.energy * 0.035 : 0;
     // In buildDetailedTrumpet, mouthpiece sits at local y = +0.026; offset -0.052 places it squarely on the lips!
     // laying out: the horn comes off the lips and is held at the chest, bell down
-    const trpY = mouthY - 0.052 + lift * 0.35 - rest * 0.36, trpZ = mouthZ + 0.16 - rest * 0.05, trpRx = -lift * 1.1 + rest * 0.7;
+    // laying out: the horn comes right down to the belt in the left hand, bell at the floor; the right hand lets go
+    const trpX = rs * 0.07;
+    const trpY = mix(mouthY - 0.052 + lift * 0.35, chestP.y - (seated ? 0.3 : 0.36), rs), trpZ = mix(mouthZ + 0.16, chestP.z + 0.15, rs), trpRx = -lift * 1.1 + rs * 1.1;
     if (av.instrument) {
-      av.instrument.position.set(0, trpY, trpZ);
+      av.instrument.position.set(trpX, trpY, trpZ);
       av.instrument.rotation.set(trpRx, 0, 0);
     }
-    onHorn(_handL, 0, trpY, trpZ, rest * 0.7, 0.05, -0.025, 0.03);
-    onHorn(_handR, 0, trpY, trpZ, rest * 0.7, -0.05, 0.012, 0.04);
+    onHorn(_handL, trpX, trpY, trpZ, rs * 1.1, 0.05, -0.025, 0.03);
+    onHorn(_handR, trpX, trpY, trpZ, rs * 1.1, -0.05, 0.012, 0.04);
+    toFree(_handR, -1, lateS);
     _poleL.set(0.65, -0.70, -0.15);
     _poleR.set(-0.65, -0.70, -0.15);
     solveArm('left', _handL, _poleL);
@@ -1039,16 +1089,18 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
   } else if (role === 'trombone') {
     const lift = f.active ? 0.015 + f.energy * 0.035 : 0;
     // laying out: off the lips, the slide closed and pointing at the floor in front of the feet
-    const tbnY = mouthY - 0.048 + lift * 0.25 - rest * 0.3, tbnZ = mouthZ + 0.12 - rest * 0.02, tbnRx = rest * 0.95;
+    const tbnX = rs * 0.06;
+    const tbnY = mix(mouthY - 0.048 + lift * 0.25, chestP.y - (seated ? 0.2 : 0.26), rs), tbnZ = mix(mouthZ + 0.12, chestP.z + 0.14, rs), tbnRx = rs * 1.22;
     if (av.instrument) {
-      av.instrument.position.set(0, tbnY, tbnZ);
+      av.instrument.position.set(tbnX, tbnY, tbnZ);
       av.instrument.rotation.set(-lift * 1.0 + tbnRx, 0, 0);
     }
-    const slideZ = f.smoothSlideExt * 0.44 * (1 - rest);
+    const slideZ = f.smoothSlideExt * 0.44 * (1 - rs);
     if (av.slideProp) av.slideProp.position.z = slideZ;
     // Left hand supports bell brace (+X); Right hand physically grips & extends the brass slide (-X)!
-    onHorn(_handL, 0, tbnY, tbnZ, tbnRx, 0.06, -0.02, 0.04);
-    onHorn(_handR, 0, tbnY, tbnZ, tbnRx, -0.04, -0.02, 0.12 + slideZ);
+    onHorn(_handL, tbnX, tbnY, tbnZ, tbnRx, 0.06, -0.02, 0.04);
+    onHorn(_handR, tbnX, tbnY, tbnZ, tbnRx, -0.04, -0.02, 0.12 + slideZ);
+    toFree(_handR, -1, lateS);
     _poleL.set(0.65, -0.72, -0.15);
     _poleR.set(-0.65, -0.72, -0.15);
     solveArm('left', _handL, _poleL);
@@ -1064,6 +1116,7 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     }
     _handL.set(0.20, chestP.y - 0.08, chestP.z + 0.26).sub(_rootPos);
     _handR.set(-0.12, chestP.y - 0.04, chestP.z + 0.30).sub(_rootPos);
+    toFree(_handR, -1, lateS); // laying out: the valve hand comes off and rests on the thigh
     _poleL.set(0.70, -0.65, -0.15);
     _poleR.set(-0.70, -0.65, -0.15);
     solveArm('left', _handL, _poleL);

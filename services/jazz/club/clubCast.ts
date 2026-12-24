@@ -83,7 +83,9 @@ interface Seat extends SeatSpec {
   pianoFacing?: THREE.Vector3;
   head: THREE.Vector3;
   phase: number;
-  s: { finger: number; stringIdx: number; bow: number; slide: number; lx: number; rx: number; lPress: number; rPress: number; strumY: number; pluck: number; lStrike: number; rStrike: number; lastOnset: number; accDt: number; rest?: number };
+  s: { finger: number; stringIdx: number; bow: number; slide: number; lx: number; rx: number; lPress: number; rPress: number; strumY: number; pluck: number; lStrike: number; rStrike: number; lastOnset: number; accDt: number; rest?: number; yaw?: number };
+  /** the player beside this one (looked up once) */
+  mate?: Seat | null;
 }
 
 export interface CastFrame {
@@ -99,6 +101,8 @@ export interface CastFrame {
   focusRig: OpusRigId | null;
   /** Is this chair laying out (nothing to play for a while)? Drum pieces count as one player. */
   resting?: (rig: OpusRigId) => boolean;
+  /** Seconds until this chair's next note starts (for the breath before an entry). */
+  nextIn?: (rig: OpusRigId) => number;
   playing: boolean;
   applauding: boolean;
   brushes: boolean;
@@ -271,6 +275,7 @@ export function mergeStatic(group: THREE.Object3D, keep: THREE.Object3D[] = []):
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
+const tmpD = new THREE.Vector3();
 const Z = new THREE.Vector3(0, 0, 1);
 const POLE_L = new THREE.Vector3(0.65, -0.75, -0.1);
 const POLE_R = new THREE.Vector3(-0.65, -0.75, -0.1);
@@ -543,6 +548,31 @@ export class ClubCast {
     }
   }
 
+  /** The player beside this one: the nearest other player within arm's reach or so. */
+  private mateOf(seat: Seat): Seat | null {
+    if (seat.mate !== undefined) return seat.mate;
+    let best: Seat | null = null, bd = 1.9 * 1.9;
+    for (const o of this.seats) {
+      if (o === seat || !o.av) continue;
+      const d = (o.x - seat.x) ** 2 + (o.z - seat.z) ** 2;
+      if (d < bd) { bd = d; best = o; }
+    }
+    return (seat.mate = best);
+  }
+
+  /** What a player who is laying out looks at just now. It changes every few seconds, each player on their own clock:
+   *  mostly whoever has the tune, now and then the player beside them, the room, or their own instrument. */
+  private listenLook(i: number, t: number): 'solo' | 'mate' | 'room' | 'horn' {
+    const u = t / 5.5 + i * 0.37;
+    const slot = Math.floor(u), ph = u - slot;
+    const s = Math.sin(slot * 12.9898 + i * 78.233) * 43758.5453;
+    const h = s - Math.floor(s);
+    if (h < 0.5) return 'solo';
+    if (h < 0.72) return ph < 0.45 ? 'mate' : 'solo';
+    if (h < 0.88) return 'room';
+    return ph < 0.4 ? 'horn' : 'solo';
+  }
+
   private poseSeat(seat: Seat, f: CastFrame | null, dt: number): void {
     const av = seat.av;
     if (!av) return;
@@ -554,9 +584,17 @@ export class ClubCast {
     const st = seat.s;
     const k = 1 - Math.exp(-dt / 0.12);
     // laying out: the horn comes down over most of a second, and goes back up a little quicker so it is there for the first note
-    const restTo = f && f.playing && !active && !f.applauding && f.resting?.(seat.rig) ? 1 : 0;
-    st.rest = (st.rest ?? 0) + (restTo - (st.rest ?? 0)) * (1 - Math.exp(-dt / (restTo ? 0.55 : 0.28)));
+    // (between tunes and through the applause nobody holds an instrument at the ready either)
+    const restTo = f && !active && (!f.playing || f.applauding || f.resting?.(seat.rig)) ? 1 : 0;
+    st.rest = (st.rest ?? 0) + (restTo - (st.rest ?? 0)) * (1 - Math.exp(-dt / (restTo ? 0.5 : 0.3)));
     const rest = active ? 0 : st.rest;
+    const rs = rest * rest * (3 - 2 * rest);
+    const late = Math.max(0, Math.min(1, (rest - 0.45) / 0.5));
+    const lateS = late * late * (3 - 2 * late);
+    // the breath before an entry: wind players fill up over the last half second
+    const untilNote = f && f.playing && !active ? f.nextIn?.(seat.rig) ?? Infinity : Infinity;
+    const isWind = seat.kind === 'sax' || seat.kind === 'clarinet' || seat.kind === 'trumpet' || seat.kind === 'trombone' || seat.kind === 'tuba';
+    const breathIn = isWind && untilNote < 0.75 ? Math.max(0, 1 - Math.abs(untilNote - 0.3) / 0.45) : 0;
 
     let lead: number | null = null;
     let lo = 999, hi = -1;
@@ -623,6 +661,37 @@ export class ClubCast {
       st.pluck *= Math.exp(-dt / 0.10);
     }
 
+    // Who this player looks at. The MD looks at whoever they are coaching and coached players glance back; a player
+    // who is laying out listens the way people do: mostly watching whoever has the tune, sometimes sharing a look
+    // with the player beside them, sometimes the room or their own instrument. Their body turns that way too.
+    const mdHead = perf && !isMd ? this.headOf(perf.mdRig) : null;
+    const cueTargetHead = isMd && mdCue?.targetRig && mdCue.targetRig !== seat.rig ? this.headOf(mdCue.targetRig) : null;
+    const focusHead = f?.focusRig && f.focusRig !== seat.rig && !isFeatured ? this.headOf(f.focusRig) : null;
+    const room = () => av.gazeTarget.set(seat.x * 0.4 + Math.sin(t * 0.11 + seat.phase) * 1.6, seat.y + 1.3, seat.z + 3.4);
+    let turnBody = false;
+    if (cueTargetHead) av.gazeTarget.copy(cueTargetHead);
+    else if (mdHead && mdCue && (mdCue.kind === 'trade-glances' || mdCue.kind === 'dig-in' || mdCue.kind === 'bring-it-down') && (mdCue.targetRig === seat.rig || isFeatured)) av.gazeTarget.copy(mdHead);
+    else if (rest > 0.4 && f) {
+      const idx = this.seats.indexOf(seat);
+      const mate = this.mateOf(seat);
+      let look = this.listenLook(idx, t);
+      // a neighbour who turns to this player gets a look back
+      if (mate && (mate.s.rest ?? 0) > 0.5 && this.mateOf(mate) === seat && this.listenLook(this.seats.indexOf(mate), t) === 'mate') look = 'mate';
+      if (look === 'mate' && mate) av.gazeTarget.copy(mate.head);
+      else if (look === 'horn') av.avatarScene.localToWorld(av.gazeTarget.set(0.05, seat.seated ? 0.75 : 1.0, 0.45));
+      else if (look === 'solo' && focusHead) av.gazeTarget.copy(focusHead);
+      else room();
+      turnBody = look !== 'horn';
+    } else if (focusHead) av.gazeTarget.copy(focusHead);
+    else room();
+    av.face.lookAt = av.gazeTarget;
+    let yawTo = 0;
+    if (turnBody) {
+      av.avatarScene.worldToLocal(tmpD.copy(av.gazeTarget));
+      yawTo = Math.max(-0.95, Math.min(0.95, Math.atan2(tmpD.x, Math.max(0.35, tmpD.z))));
+    }
+    st.yaw = (st.yaw ?? 0) + (yawTo - (st.yaw ?? 0)) * (1 - Math.exp(-dt / 0.6));
+
     const frame: PlaykitPoseFrame = {
       t, dt, beatPh: f ? (t / f.beatSec) * Math.PI * 2 : 0, energy, active, applauding: !!f?.applauding, phase: seat.phase,
       smoothFingerPos: st.finger, smoothBowPos: st.bow, smoothSlideExt: st.slide,
@@ -639,6 +708,8 @@ export class ClubCast {
       activeStringIndex: st.stringIdx,
       stringPluckAmp: seat.kind === 'bass' ? Math.max(st.pluck, active ? energy * 0.55 : 0) : active ? energy * 0.72 : 0,
       rest,
+      restYaw: st.yaw,
+      breathIn,
     };
     posePlaykitMusician(av, frame);
 
@@ -650,23 +721,10 @@ export class ClubCast {
       poser.engageClavicle(side, tmpC);
       poser.ik(`${side}UpperArm`, `${side}LowerArm`, `${side}Hand`, tmpC, pole);
     };
-    // Live Head Rig gaze: MD looks right at the soloist they are coaching, and coached players glance back!
-    const mdHead = perf && !isMd ? this.headOf(perf.mdRig) : null;
-    const cueTargetHead = isMd && mdCue?.targetRig && mdCue.targetRig !== seat.rig ? this.headOf(mdCue.targetRig) : null;
-    const focusHead = f?.focusRig && f.focusRig !== seat.rig ? this.headOf(f.focusRig) : null;
-    if (cueTargetHead) {
-      av.gazeTarget.copy(cueTargetHead);
-      av.face.lookAt = av.gazeTarget;
-    } else if (mdHead && mdCue && (mdCue.kind === 'trade-glances' || mdCue.kind === 'dig-in' || mdCue.kind === 'bring-it-down') && (mdCue.targetRig === seat.rig || isFeatured)) {
-      av.gazeTarget.copy(mdHead);
-      av.face.lookAt = av.gazeTarget;
-    } else if (focusHead) {
-      av.gazeTarget.copy(focusHead);
-      av.face.lookAt = av.gazeTarget;
-    } else {
-      av.gazeTarget.set(seat.x * 0.4, seat.y + 1.35, seat.z + 3.2);
-      av.face.lookAt = av.gazeTarget;
-    }
+    // where a hand goes once it has let go: on the thigh when seated, hanging by the leg when standing
+    const hipsY = poser.pos('hips', tmpD).y + rootPos.y;
+    const freeHand = (side: 1 | -1): THREE.Vector3 =>
+      seat.seated ? tmpD.set(side * 0.15, hipsY + 0.14, 0.27) : tmpD.set(side * 0.25, hipsY - 0.14, 0.05 + Math.sin(t * 0.9 + seat.phase + side) * 0.012);
     const headLocal = poser.pos('head', tmpA).add(rootPos);
     const mouthY = headLocal.y + 0.025, mouthZ = headLocal.z + 0.13;
 
@@ -674,11 +732,16 @@ export class ClubCast {
       const breath = active ? Math.sin(t * 2.2 + seat.phase) * 0.012 * energy : 0;
       const isBari = seat.sax === 'bari', isSop = seat.sax === 'soprano';
       // laying out: the mouthpiece leaves the lips and the horn hangs on its strap (the straight soprano is held lower in the hands)
-      av.instrument.position.set(headLocal.x - 0.005 - rest * 0.02, mouthY - 0.004 + breath - rest * (isSop ? 0.2 : 0.085), mouthZ - 0.02 + rest * 0.035);
-      av.instrument.rotation.set((isSop ? 0.62 : 0.1 + (active ? 0.05 * energy : 0)) - rest * (isSop ? 0.18 : 0.06), 0, isSop ? 0 : isBari ? -0.42 : seat.sax === 'tenor' ? -0.32 : -0.26);
+      // It drops a hand's length to hang at the chest, swings a little with the body, and the right hand lets go of it.
+      const drop = isSop ? 0.38 : isBari ? 0.16 : 0.21;
+      const swing = rs * Math.sin(t * 1.45 + seat.phase) * 0.012;
+      av.instrument.position.set(headLocal.x - 0.005 - rs * 0.02 + swing, mouthY - 0.004 + breath - rs * drop, mouthZ - 0.02 + rs * (isSop ? -0.03 : 0.05));
+      av.instrument.rotation.set((isSop ? 0.62 : 0.1 + (active ? 0.05 * energy : 0)) - rs * (isSop ? 0.3 : 0.16), 0, isSop ? 0 : isBari ? -0.42 : seat.sax === 'tenor' ? -0.32 : -0.26);
       av.instrument.updateMatrix();
       ik('left', tmpB.copy(seat.saxModel.leftHand).applyMatrix4(av.instrument.matrix), POLE_L);
-      ik('right', tmpB.copy(seat.saxModel.rightHand).applyMatrix4(av.instrument.matrix), POLE_R);
+      tmpB.copy(seat.saxModel.rightHand).applyMatrix4(av.instrument.matrix);
+      if (!isSop && lateS > 0) tmpB.lerp(freeHand(-1), lateS);
+      ik('right', tmpB, POLE_R);
       curlMusicianFingers(poser, 'left', 0.72);
       curlMusicianFingers(poser, 'right', 0.76);
     } else if (seat.kind === 'drums' && seat.kit) {
@@ -703,13 +766,16 @@ export class ClubCast {
       st.lStrike = strike(lAge);
       const lift = (s: number) => 0.03 + (1 - s) * (0.06 + 0.08 * energy) * (active ? 1 : 0.3);
       const brush = f?.brushes && active ? 1 : 0;
+      // laying out: the sticks come off the kit and rest across the lap
       tmpB.copy(rTarget).add(tmpA.set(0, lift(st.rStrike), -0.12));
+      if (rs > 0) tmpB.lerp(tmpA.set(-0.13, hipsY + 0.2, 0.25), rs);
       ik('right', tmpB, POLE_R);
       if (brush) {
         // brush sweep: slow circles on the snare head, a stir per two beats
         const ph = (t / (f!.beatSec * 2)) * Math.PI * 2;
         tmpB.copy(kit.snare).add(tmpA.set(Math.cos(ph) * 0.07, 0.02, Math.sin(ph) * 0.05 - 0.1));
       } else tmpB.copy(lTarget).add(tmpA.set(0, lift(st.lStrike), -0.12));
+      if (rs > 0) tmpB.lerp(tmpA.set(0.13, hipsY + 0.2, 0.25), rs);
       ik('left', tmpB, POLE_L);
       curlMusicianFingers(poser, 'left', 0.92);
       curlMusicianFingers(poser, 'right', 0.92);
@@ -719,6 +785,7 @@ export class ClubCast {
         const hand = poser.pos(side, tmpA).add(rootPos);
         prop.position.copy(hand);
         tmpB.copy(tgt).sub(hand).normalize();
+        if (rs > 0) tmpB.lerp(tmpC.set(side === 'rightHand' ? 0.45 : -0.45, 0.02, 0.9), rs).normalize();
         prop.quaternion.setFromUnitVectors(Z, tmpB);
       }
       kit.rideCymbal.rotation.z = rTarget === kit.ride ? Math.sin(t * 22) * 0.05 * st.rStrike : kit.rideCymbal.rotation.z * 0.9;
@@ -742,8 +809,9 @@ export class ClubCast {
       st.lx += (v.barX(lN) - st.lx) * k * 1.6;
       st.rx += (v.barX(rN) - st.rx) * k * 1.6;
       const lift = 0.06 + (1 - s) * 0.08 * (active ? 1 : 0.2);
-      ik('left', tmpB.set(Math.max(st.lx, st.rx + 0.12), v.barY + lift, 0.5 + v.barZ(lN) - 0.12), POLE_L);
-      ik('right', tmpB.set(Math.min(st.rx, st.lx - 0.12), v.barY + lift, 0.5 + v.barZ(rN) - 0.12), POLE_R);
+      // laying out: the mallets come back off the bars and are held low
+      ik('left', tmpB.set(Math.max(st.lx, st.rx + 0.12), v.barY + lift, 0.5 + v.barZ(lN) - 0.12).lerp(tmpA.set(0.24, v.barY - 0.06, 0.14), rs), POLE_L);
+      ik('right', tmpB.set(Math.min(st.rx, st.lx - 0.12), v.barY + lift, 0.5 + v.barZ(rN) - 0.12).lerp(tmpA.set(-0.24, v.barY - 0.06, 0.14), rs), POLE_R);
       curlMusicianFingers(poser, 'left', 0.85);
       curlMusicianFingers(poser, 'right', 0.85);
       for (const [prop, side] of [[av.rightHandProp, 'rightHand'], [av.leftHandProp, 'leftHand']] as const) {
@@ -774,7 +842,8 @@ export class ClubCast {
       ik('left', tmpB.add(tmpA.set(0, -0.03, 0.03)), POLE_L);
       if (onset !== st.lastOnset && age < 0.1) { st.lastOnset = onset; st.strumY = onset % 2 ? 1 : -1; }
       st.strumY *= Math.exp(-dt / 0.09);
-      tmpB.copy(fr.strum).applyMatrix4(av.instrument.matrix).add(tmpA.set(0, 0.05 * st.strumY * (active ? 1 : 0), 0.05));
+      // laying out: the picking hand comes off the strings and rests on the top edge of the body
+      tmpB.copy(fr.strum).applyMatrix4(av.instrument.matrix).add(tmpA.set(-0.02 * rs, 0.05 * st.strumY * (active ? 1 : 0) + 0.13 * rs, 0.05 + 0.02 * rs));
       ik('right', tmpB, POLE_R);
       curlMusicianFingers(poser, 'left', 0.78);
       curlMusicianFingers(poser, 'right', 0.65);
@@ -789,7 +858,10 @@ export class ClubCast {
     } else if (seat.kind === 'bass') {
       // Pizzicato upright/electric bass: right hand targets the EXACT string (E/A/D/G) and pulls cleanly through it!
       const strX = 0.155 + st.stringIdx * 0.014;
-      ik('right', tmpB.set(strX - st.pluck * 0.068 * (active ? 1 : 0), 0.96 + st.pluck * 0.025, 0.37), POLE_R);
+      // laying out: the plucking hand leaves the strings and hangs by the side while the left keeps hold of the neck
+      tmpB.set(strX - st.pluck * 0.068 * (active ? 1 : 0), 0.96 + st.pluck * 0.025, 0.37);
+      if (lateS > 0) tmpB.lerp(freeHand(-1), lateS);
+      ik('right', tmpB, POLE_R);
       curlMusicianFingers(poser, 'left', 0.75);
       curlMusicianFingers(poser, 'right', 0.68);
     }

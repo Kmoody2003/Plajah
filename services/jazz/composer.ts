@@ -204,8 +204,10 @@ class Session {
       const phraseArch = [0.92, 1.06, 1.14, 0.96][bar & 3];
       const lvl = (k === 3 ? 1.04 : k === 0 ? 1.02 : 0.94) * phraseArch * (0.92 + this.r() * 0.16);
       const late = (this.r() - 0.35) * 0.09;
-      // Keep velocity in ARCO's expressive vibrato & wood-resonance singing zone (>= 0.30)
-      const dynVel = Math.max(0.30, Math.min(0.84, vel * 1.18 * lvl));
+      // Keep velocity in ARCO's expressive vibrato & wood-resonance singing zone. The soft pads
+      // (vel 0.18-0.22) used to land under a 0.30 floor, which flattened the phrase arch and the
+      // part balance to one level; the offset keeps both, at the same average level.
+      const dynVel = Math.max(0.26, Math.min(0.84, 0.06 + vel * 1.18 * lvl));
       // written legato with slight overlap so ARCO slurs smoothly across chord changes
       this.note(STRING_CHAIRS[k], v[k], bar, beat + late, len - late + 0.06, dynVel, { straight: true, fit: false, artic: 'legato' });
       this.strHeld[k] = this.events[this.events.length - 1];
@@ -1159,7 +1161,7 @@ export function composeTune(plan: TunePlan): ComposedTune {
     }
     // after hours & spiritual climax: a warm string cushion underneath
     if ((plan.style === 'after-hours' && k !== 'intro') || (plan.style === 'spiritual' && (k === 'headOut' || (k === 'solo' && b.energy > 0.72)))) {
-      for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.98, plan.style === 'spiritual' ? 0.18 : 0.22, 72, true);
+      for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.98, plan.style === 'spiritual' ? 0.18 : 0.22, 74, true);
     }
     // trades: the drummer's four bars answer the soloist's
     if (k === 'trade' && Math.floor(b.inSec / 4) % 2 === 1) {

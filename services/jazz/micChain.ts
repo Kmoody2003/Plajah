@@ -118,6 +118,10 @@ const makeCapsuleOnly = (
   capsule,
 });
 
+/** Level of each string section without the in-model spot mic, matched to what it gave with it
+ *  (mean steady level of six held notes at mp and mf, scripts/opus/jazzStringsBench.ts, 2026-12-24) so the band's balance holds. */
+const STRING_SECTION_TRIM = { violin1: 1.15, violin2: 1.05, viola: 0.9, cello: 1.13 };
+
 /**
  * Complete Blue Lantern 8.9 studio microphone locker & placement patch sheet.
  * Every chair is miked the way Rudy Van Gelder, Roy DuNann, or Al Schmitt would set up the room.
@@ -246,30 +250,31 @@ export const BLUE_LANTERN_MIC_CHAIN: Partial<Record<OpusRigId, BlueLanternMicCha
     { bodyHz: 340, bodyQ: 0.85, bodyDb: 1.5, tameHz: 4400, tameQ: 1.15, tameDb: -2.2, preampDrive: 0.12, gainTrim: 1.05 },
   ),
 
-  // ── Blue Lantern Lush Velvet Jazz Strings (Capitol Studios Vintage Ribbon Spot!) ──
-  violin1: makeNative(
+  // ── Blue Lantern string sections ──
+  // The in-model mic is one microphone on ONE instrument: it sums a whole section to a single
+  // point (measured: left and right 97-99 % alike on 2nd violins, violas and cellos), which is
+  // what a chorus effect sounds like, not three or four players at their desks. The sections keep
+  // the engine's own stage instead (each player at their own place, the two bodies of a desk left
+  // and right) and only take the ribbon / tube capsule voicing and preamp here.
+  violin1: makeCapsuleOnly(
     MIC_ID.RIBBON_VINTAGE,
-    'Over 1st desk (68 cm) — Capitol vintage ribbon',
-    { spot: 2, distACm: 68, patternA: 5, angleADeg: 10, micB: -1, distBM: 1.5, patternB: 1, blend: 0, align: 0, spacingBM: 1.15, floor: 0.22 },
-    { bodyHz: 280, bodyQ: 0.78, bodyDb: 1.8, tameHz: 4200, tameQ: 1.1, tameDb: -2.6, preampDrive: 0.12, gainTrim: 1.06 },
+    'Section overhead (1.6 m) — Capitol vintage ribbon',
+    { bodyHz: 280, bodyQ: 0.78, bodyDb: 1.8, tameHz: 4200, tameQ: 1.1, tameDb: -2.6, preampDrive: 0.12, gainTrim: STRING_SECTION_TRIM.violin1 },
   ),
-  violin2: makeNative(
+  violin2: makeCapsuleOnly(
     MIC_ID.RIBBON_VINTAGE,
-    'Over 2nd desk (75 cm) — Capitol vintage ribbon',
-    { spot: 2, distACm: 75, patternA: 5, angleADeg: 12, micB: -1, distBM: 1.6, patternB: 1, blend: 0, align: 0, spacingBM: 1.1, floor: 0.22 },
-    { bodyHz: 265, bodyQ: 0.78, bodyDb: 1.8, tameHz: 4000, tameQ: 1.1, tameDb: -2.6, preampDrive: 0.12, gainTrim: 1.06 },
+    'Section overhead (1.6 m) — Capitol vintage ribbon',
+    { bodyHz: 265, bodyQ: 0.78, bodyDb: 1.8, tameHz: 4000, tameQ: 1.1, tameDb: -2.6, preampDrive: 0.12, gainTrim: STRING_SECTION_TRIM.violin2 },
   ),
-  viola: makeNative(
+  viola: makeCapsuleOnly(
     MIC_ID.RIBBON_VINTAGE,
-    'Warm f-hole overhead (60 cm) — vintage ribbon',
-    { spot: 2, distACm: 60, patternA: 5, angleADeg: 10, micB: -1, distBM: 1.5, patternB: 1, blend: 0, align: 0, spacingBM: 1.05, floor: 0.24 },
-    { bodyHz: 225, bodyQ: 0.78, bodyDb: 1.9, tameHz: 3400, tameQ: 1.1, tameDb: -2.4, preampDrive: 0.12, gainTrim: 1.06 },
+    'Section overhead (1.5 m) — vintage ribbon',
+    { bodyHz: 225, bodyQ: 0.78, bodyDb: 1.9, tameHz: 3400, tameQ: 1.1, tameDb: -2.4, preampDrive: 0.12, gainTrim: STRING_SECTION_TRIM.viola },
   ),
-  cello: makeNative(
+  cello: makeCapsuleOnly(
     MIC_ID.TUBE_VELVET,
-    'F-hole velvet close (42 cm) — 1950s tube LDC',
-    { spot: 0, distACm: 42, patternA: 2, angleADeg: 14, micB: -1, distBM: 1.5, patternB: 5, blend: 0, align: 0, spacingBM: 1.0, floor: 0.26 },
-    { bodyHz: 175, bodyQ: 0.78, bodyDb: 2.0, tameHz: 2900, tameQ: 1.1, tameDb: -2.2, preampDrive: 0.14, gainTrim: 1.06 },
+    'Section front (1.2 m) — 1950s tube LDC',
+    { bodyHz: 175, bodyQ: 0.78, bodyDb: 2.0, tameHz: 2900, tameQ: 1.1, tameDb: -2.2, preampDrive: 0.14, gainTrim: STRING_SECTION_TRIM.cello },
   ),
   stringOrchestra: makeNative(
     MIC_ID.RIBBON_VINTAGE,

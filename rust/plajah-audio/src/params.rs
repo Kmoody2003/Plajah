@@ -518,6 +518,7 @@ pub const AR_BASS_OCTAVE: u32 = 28; // ensembles: basses double the cello line a
 pub const AR_QUALITY: u32 = 29;    // simulated players per note: 0 → 1 … 1 → 8 (the rest are represented)
 pub const AR_BOW_LENGTH: u32 = 30; // bow length used (0.5 = whole bow; 0 = never runs out)
 pub const AR_TENSION: u32 = 31;    // string tension and gauge (pitch held)
+pub const AR_PLAYER: u32 = 32;     // >0.5: the 8.9 jazz renderer's section players (high notes run oversampled so they stay in tune, soft notes are caught sooner, the soft end is less closed). Off = Opus, sample-identical
 
 // Blocks for the rest of the orchestra & guitar family (reserved; see cornu.rs, aulos.rs,
 // kithara.rs, volta.rs).
@@ -1251,6 +1252,7 @@ impl Params {
         self.set(ARCO_BASE + AR_VIB_DEPTH, 0.45);
         self.set(ARCO_BASE + AR_INTONATION, 0.35);
         self.set(ARCO_BASE + AR_TIGHTNESS, 0.35);
+        self.set(ARCO_BASE + AR_PLAYER, 0.0);
         // CORNU: off unless enabled.
         for id in CN_DYNAMICS..=CN_WIDTH {
             self.set(CORNU_BASE + id, 0.5);
