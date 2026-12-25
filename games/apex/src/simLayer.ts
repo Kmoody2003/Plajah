@@ -4,13 +4,16 @@ import { buildRoadGraph, type RoadInput } from './sim/network';
 import { type RailNetwork, layoutRail } from './sim/rail';
 import { type AirportLayout, layoutAirport, layoutHalcyon } from './sim/airport';
 import { CENTRE } from './sim/halcyon';
-import { carveAirport, carveRail } from './sim/carve';
+import { carveAirport, carveRail, clearTrack } from './sim/carve';
 import { SimWorld } from './sim/world';
 import { denseArea } from './sim/signals';
 import { buildIntersections, type IntersectionLayer } from './intersections';
 import { buildRailScenes, type RailScenes } from './railScenes';
 import { buildAirportScenes, type AirportScenes } from './airportScenes';
+import { DETAIL_CARS, streetCars } from './streetCars';
 import { createTrafficLibraryMaterial, loadCarLibraryModels, type LibraryVehicleRole } from './carLibraryInstancer';
+import { startsOnFullTier } from './startTier';
+import { markStillChildren } from '../../../playkit/render/stillSubtrees';
 
 /**
  * The simulation layer in the game: the map editor's roads, zones, rails, stations and airport become a road graph, a rail network and an airfield; the terrain is graded for the rails
@@ -19,11 +22,11 @@ import { createTrafficLibraryMaterial, loadCarLibraryModels, type LibraryVehicle
  */
 export interface SimPlan { data: SimData; net: RailNetwork | null; L: AirportLayout | null; /** tall buildings (x, z): where they cluster is downtown */ tall?: [number, number][] }
 
-export function planSim(map: UserMapData | null, gen: GeneratedRoads, ground: (x: number, z: number) => number, tall?: [number, number][], /** designed roads the railway must bridge (the scenic highways): not driven by the sim */ fixedRoads?: RoadInput[]): SimPlan {
+export function planSim(map: UserMapData | null, gen: GeneratedRoads, ground: (x: number, z: number) => number, tall?: [number, number][], /** designed roads the railway must bridge (the scenic highways): not driven by the sim */ fixedRoads?: RoadInput[], fixedY?: (x: number, z: number) => number | undefined): SimPlan {
   const data = featuresToSim(map, gen);
   let net: RailNetwork | null = null, L: AirportLayout | null = null;
   try {
-    if (data.rails.length) net = layoutRail(data.rails, data.stations, ground, buildRoadGraph(data.roads), fixedRoads?.length ? buildRoadGraph(fixedRoads) : null);
+    if (data.rails.length) net = layoutRail(data.rails, data.stations, ground, buildRoadGraph(data.roads), fixedRoads?.length ? buildRoadGraph(fixedRoads) : null, fixedY);
     // an airport drawn in the map editor, else Halcyon International (sim/halcyon.ts)
     const rw = data.airport.find((a) => a.kind === 'runway');
     if (rw) L = layoutAirport(data.airport, Math.max(ground((rw.pts[0][0] + rw.pts[1][0]) / 2, (rw.pts[0][1] + rw.pts[1][1]) / 2), 4));
@@ -36,6 +39,14 @@ export function carveSim(plan: SimPlan, heights: Float32Array, W: number, H: num
   if (plan.net) carveRail(heights, W, H, mpp, plan.net.lines.map((l) => ({ profile: l.profile, double: l.kind === 'double' })));
   if (plan.L) carveAirport(heights, W, H, mpp, plan.L);
 }
+
+/** the last word on the ground beside the line: whatever later earthworks spread over the track is dug back off it */
+/** `alsoPaved`: metres to the edge of pavement the rail plan does not know (the race circuits, which grade their own cuttings): kept like a road's */
+export const clearRail = (plan: SimPlan, heights: Float32Array, W: number, H: number, mpp: number, alsoPaved?: (x: number, z: number) => number): number => {
+  if (!plan.net) return 0;
+  const own = plan.net.roadGap, gap = alsoPaved ? (x: number, z: number): number => Math.min(own ? own(x, z) : 1e9, alsoPaved(x, z)) : own;
+  return clearTrack(heights, W, H, mpp, plan.net.lines.map((l) => ({ profile: l.profile, double: l.kind === 'double', city: l.city })), gap);
+};
 
 export class SimLayer {
   readonly group = new THREE.Group();
@@ -70,6 +81,9 @@ export class SimLayer {
     this.airport = plan.L ? buildAirportScenes({ L: plan.L, sim: this.world.air, ga: this.world.ga, ground: o.ground }) : null;
     if (typeof window !== 'undefined') (window as unknown as { apexAirport?: unknown }).apexAirport = { scenes: this.airport, sim: this.world.air, ga: this.world.ga };   // the dev console's handle on the airport
     if (this.rail) this.group.add(this.rail.group);
+    // the railway's fixed scenery (track, stations, boards, crossings: 1,800 objects) is placed once and not walked again; the trains keep moving
+    // (playkit/render/stillSubtrees.ts, ?still=0 leaves it out)
+    if (this.rail && typeof location !== 'undefined' && !location.search.includes('still=0')) markStillChildren(this.rail.group, { fix: true, except: (c) => c.name === 'trains' });
     if (this.airport) this.group.add(this.airport.group);
     this.carGroup.name = 'sim-library-traffic';
     this.group.add(this.carGroup);
@@ -100,6 +114,8 @@ export class SimLayer {
         if (!heavyRoles.has(role)) this.carRoles.push(role);
       }
       this.carGroup.visible = this.trafficVisible;
+      const detail = streetCars();
+      if (detail) { this.group.add(detail.group); void startsOnFullTier().then((full) => detail.load((r) => models.get(r)?.geometry, !full)); }   // the textured cars, near the camera
     });
   }
 
@@ -108,7 +124,7 @@ export class SimLayer {
   get surfaces(): THREE.Mesh[] { return this.airport?.surfaces ?? []; }
 
   /** public traffic is off on a closed circuit: the cars are hidden (the sim keeps running) while a race or time trial is on */
-  setPublicTraffic(on: boolean): void { this.trafficVisible = on; this.carGroup.visible = on; }
+  setPublicTraffic(on: boolean): void { this.trafficVisible = on; this.carGroup.visible = on; if (!on) { streetCars()?.beginMoving(); streetCars()?.endMoving(); } }
 
   /**
    * Map Overview mode: hides close-up AI traffic cars & road intersections to keep 60 FPS,
@@ -118,6 +134,7 @@ export class SimLayer {
   setMapOverview(on: boolean): void {
     this.group.visible = true;
     this.carGroup.visible = !on && this.trafficVisible;
+    const detail = streetCars(); if (detail) detail.group.visible = !on;
     this.junctions.group.visible = !on;
     if (this.rail) this.rail.group.visible = true;
     if (this.airport) this.airport.group.visible = true;
@@ -136,6 +153,7 @@ export class SimLayer {
 
   update(dt: number, cam: THREE.Vector3): void {
     this.t += dt;
+    streetCars()?.updateParked(cam);
     this.rail?.update(this.t, dt, cam);
     this.airport?.update(this.t, dt, cam);
     // During closed-circuit races when public traffic is hidden, throttle background traffic stepping to 15 Hz so it never competes with race-start frame times
@@ -178,6 +196,8 @@ export class SimLayer {
       if (d2 <= maxVisDist2 && i < 4096) near.push(Math.floor(d2) * 4096 + i);         // packed: whole m^2, then the car's index (its model stays its own)
     }
     near.sort((a, b) => a - b);
+    const detail = streetCars();
+    detail?.beginMoving();
     for (let n = 0; n < near.length && n < 320; n++) {
       const i = near[n] % 4096;
       const c = list[i];
@@ -188,7 +208,6 @@ export class SimLayer {
       const im = this.carBuckets.get(role);
       if (!im) continue;
       const slot = counts.get(role) ?? 0;
-      if (slot >= im.instanceMatrix.count) continue;
 
       q.setFromAxisAngle(up, c.yaw);
       sc.set(1, 1, 1);
@@ -202,10 +221,14 @@ export class SimLayer {
         gc[base + 2] = gy;
       }
       p.set(c.x, gy, c.z);
-      im.setMatrixAt(slot, m4.compose(p, q, sc));
-      im.setColorAt(slot, col.setHex(c.color));
+      m4.compose(p, q, sc);
+      if (detail?.putMoving(i, role, m4, c.color, Math.floor(near[n] / 4096))) continue;
+      if (slot >= im.instanceMatrix.count) continue;
+      im.setMatrixAt(slot, m4);
+      im.setColorAt(slot, col.setHex(DETAIL_CARS[role]?.own ?? c.color));
       counts.set(role, slot + 1);
     }
+    detail?.endMoving();
     for (const [role, im] of this.carBuckets) {
       const cnt = counts.get(role) ?? 0;
       im.count = cnt;

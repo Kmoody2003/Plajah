@@ -184,9 +184,9 @@ test('tunk: viewFor hides the other hand, the stock and the seed', () => {
 
 test('tunk: coach tips read the spot', () => {
   const low = tunkSpot({ hands: [['AS', '2D', '3C'], ['KC', 'QC', 'JD']] });
-  assert.match(tunk.coachTip(tunk.viewFor(low, 0), 0), /only 6 — that's low enough to tunk/);
+  assert.match(tunk.coachTip(tunk.viewFor(low, 0), 0), /only 6\. That's low enough to tunk/);
   const take = tunkSpot({ hands: [['7S', '7D', 'KC', 'QH', '9C', '2D', '4S'], ['KS']], discard: ['7H'] });
-  assert.match(tunk.coachTip(tunk.viewFor(take, 0), 0), /7♥ on the discard pile completes your 7s — take it/);
+  assert.match(tunk.coachTip(tunk.viewFor(take, 0), 0), /7♥ on the discard pile completes your 7s\. Take it/);
   const dump = tunkSpot({ phase: 'main', hands: [['KS', '2D', '3C', '7H'], ['KC']], discard: ['9H'] });
   assert.match(tunk.coachTip(tunk.viewFor(dump, 0), 0), /Discard your K♠: it's 10 points and doesn't fit a spread/);
   const locked = tunkSpot({ hands: [['AS', '2D', '3C'], ['KC']], locked: [true, false] });
@@ -374,7 +374,7 @@ test('holdem: coach tips', () => {
   const odds = holdemSpot({ hands: [['2C', '7D'], ['AS', 'KS']], board: ['9H', '4S', 'JD'], street: 'flop', turn: 0, button: 0, bets: [0, 40], contrib: [40, 80], stacks: [960, 920], acted: [false, true] });
   assert.match(holdem.coachTip(holdem.viewFor(odds, 0), 0), /To call 40 into a pot of 120 you need to win 25% of the time/);
   const top = holdemSpot({ hands: [['KH', '9C'], ['2C', '3D']], board: ['KD', '7S', '2H'], street: 'flop', turn: 0, button: 1, bets: [0, 0], contrib: [40, 40], stacks: [960, 960], acted: [false, false] });
-  assert.match(holdem.coachTip(holdem.viewFor(top, 0), 0), /top pair — a bet of about half the pot/);
+  assert.match(holdem.coachTip(holdem.viewFor(top, 0), 0), /top pair\. A bet of about half the pot/);
 });
 
 test('holdem: CPU-vs-CPU matches end with one player holding every chip', () => {

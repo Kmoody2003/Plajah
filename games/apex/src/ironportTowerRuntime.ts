@@ -232,6 +232,8 @@ export async function buildIronportArchitectureRuntime(opts: {
   occupied?: (x: number, z: number, r: number) => boolean;
   onWave1Ready?: () => void;
   onWaveComplete?: () => void;
+  /** another renderer draws this wave of towers (the Plajah world renderer, region.ts ?pjworld=1): return true and no three meshes are made for it */
+  takeWave?: (res: TowerWaveResult, allowShadow: boolean, suffix: string) => boolean;
 }): Promise<IronportArchitectureRuntime> {
   const t0 = performance.now();
   const group = new THREE.Group();
@@ -384,6 +386,7 @@ export async function buildIronportArchitectureRuntime(opts: {
     for (const pm of res.materials) {
       if (!pmById.has(pm.id)) pmById.set(pm.id, pm);
     }
+    if (res.chunks.length && opts.takeWave?.(res, allowShadow, res.chunks[0].suffix)) { triangles += res.triangles; return; }
     for (const c of res.chunks) {
       const geo = makeIndexedGeo(c);
       const mesh = new THREE.Mesh(geo, makeMat(c.matId));

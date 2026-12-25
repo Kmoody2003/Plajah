@@ -12,7 +12,7 @@ import { ACOUSTIC_VENUES } from '../../services/opus/chamberAcoustics';
 import type { OpusRigId, OpusScore } from '../../services/opus/types';
 import type { SampledChairs } from '../../services/opus/sampledChairs';
 import {
-  JAZZ_STYLES, RIG_LABEL, composeTune, jazzOnAir, planHour, tuneToOpusScore,
+  JAZZ_STYLES, RIG_LABEL, composeTune, jazzOnAir, planHour, tuneStartMs, tuneToOpusScore,
   type ComposedTune, type JazzStyle, type ScheduledTune, type TuneMarker,
 } from '../../services/jazz';
 import { useResumeAudio } from './useResumeAudio';
@@ -53,6 +53,10 @@ function loadKit(): Promise<SampledChairs | undefined> {
 
 /** Credits the licences ask for (Weimar Jazz Database: ODbL) and courtesy credits (CC0 drums). */
 const CREDITS = 'Timing statistics: Weimar Jazz Database (Jazzomat Research Project, ODbL) · Drums: Big Rusty Drums and Frankensnare by Karoryfer Lecolds (CC0)';
+
+/** Sound only: about how long the first bars take to render on this machine (s), as measured the last time. */
+const earReady = (): number => { try { return Math.min(12, Math.max(0.3, Number(localStorage.getItem('plajah.jazz.ready')) || 2)); } catch { return 2; } };
+const keepReady = (sec: number): void => { try { localStorage.setItem('plajah.jazz.ready', sec.toFixed(2)); } catch { /* private window */ } };
 
 /** The 3D club (services/jazz/club) is on unless `?club=0` or localStorage `plajah.jazz.club` = 'off'. */
 function clubWanted(): boolean {
@@ -241,7 +245,16 @@ function drawScene(g: CanvasRenderingContext2D, w: number, h: number, look: Jazz
 
 // ── the player ────────────────────────────────────────────────────────────────────────────────
 
-export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast clock (ms). */ clock?: () => number }> = ({ muted = false, clock }) => {
+/** What is coming out of the speakers: the moment of the channel's clock (ms), and the tune. */
+export interface JazzHeard { at: number; room: string; title: string; band: string; what: string }
+
+export const JazzPlayer: React.FC<{
+  muted?: boolean; /** Lab only: the broadcast clock (ms). */ clock?: () => number;
+  /** Sound only (a booth in a game's Blue Lantern room, where the game draws the band): no picture, this loud (0..1), and it says what is being heard. */
+  ear?: { level: number; onHeard: (h: JazzHeard) => void };
+}> = ({ muted = false, clock, ear }) => {
+  const earRef = useRef(ear);
+  earRef.current = ear;
   const clockRef = useRef(clock ?? Date.now);
   clockRef.current = clock ?? Date.now;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -277,7 +290,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       return;
     }
     engineRef.current = engine;
-    engine.master.gain.value = mutedRef.current ? 0 : 1;
+    engine.master.gain.value = mutedRef.current ? 0 : earRef.current?.level ?? 1;
     setCtx(audio);
     void audio.resume().catch(() => {});
 
@@ -303,7 +316,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         events: np.composed.events, markers: np.composed.markers, performance: np.score.performance,
       }).catch((e) => console.warn('[jazz] 3D club could not set the tune:', e));
     };
-    if (clubWanted() && clubHostRef.current) {
+    if (!earRef.current && clubWanted() && clubHostRef.current) {
       const host = clubHostRef.current;
       void import('../../services/jazz/club/jazzClubStage')
         .then(({ JazzClubStage }) => {
@@ -325,7 +338,9 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
     let kit: SampledChairs | undefined;
     const kitLoad = loadKit().then((k) => { kit = k; return k; });
     let first = true;
+    let stemsNow: NonNullable<Parameters<typeof engine.transitionToScore>[1]>['stems'];
     const perform = async (tune: ScheduledTune, offsetSec: number, crossfadeSec: number, precomposed?: ComposedTune) => {
+      const asked = performance.now();
       const joining = !nowRef.current;   // the viewer's first tune (tuned in mid-song: the singer is already on)
       try {
         if (first) {
@@ -343,8 +358,11 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         if (!alive) return;
         const perfSalt = (Date.now() ^ (tune.plan.seed >>> 0)) >>> 0;
         const score = tuneToOpusScore(tune.plan, composed, perfSalt);
+        // sound only: join where the channel will be when the first bar is ready, not where it was when the room was opened
+        if (earRef.current && joining && offsetSec >= 6) offsetSec += (performance.now() - asked) / 1000 + earReady();
         const joinAt = offsetSec < 6 ? 0 : Math.min(offsetSec, Math.max(0, score.durationSec - 6));
         finishedId = '';
+        const sent = performance.now();
         await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue, stems: take?.stems });
         if (!alive) return;
         startAudioRef.current = audio.currentTime - joinAt;
@@ -356,6 +374,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         // the singer on the stand for her tunes (already walking on from the applause); off if her vocal didn't load
         clubRef.current?.cueSinger(np.sung, joining && joinAt > 0);
         setFailed(null);
+        if (earRef.current && joining && joinAt > 0) keepReady((performance.now() - sent) / 1000);
+        stemsNow = take?.stems;
       } catch (e) {
         console.warn('[jazz] could not play:', e);
         if (alive) setFailed(String((e as Error)?.message ?? e));
@@ -374,7 +394,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       if (!mutedRef.current && audio.state === 'running') {
         // a recorded audience for the room; the synthesized one only if no take could load
         const venue = nowRef.current?.score.venue;
-        void playJazzApplause(audio, venue).then((ok) => { if (!ok) triggerHallApplause(audio, { durationSec: 3.4, level: 0.1 }); });
+        const low = earRef.current ? engine.master : undefined;   // in the booth the clapping is as low as the band
+        void playJazzApplause(audio, venue, low).then((ok) => { if (!ok && !low) triggerHallApplause(audio, { durationSec: 3.4, level: 0.1 }); });
       }
       nextTimer = window.setTimeout(() => {
         if (!alive) return;
@@ -431,10 +452,46 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         setUpNext(cur.score.durationSec - tSec < 22 ? jazzOnAir(clockRef.current() + 25_000).tune : null);
       }
     };
-    raf = requestAnimationFrame(frame);
+    // sound only: no picture to draw; five times a second, which moment of the channel is in the room (the band on the stand is played at it)
+    const say = () => {
+      const cur = nowRef.current, e = earRef.current;
+      if (!cur || !e || audio.state !== 'running') return;
+      const tSec = Math.max(0, audio.currentTime - startAudioRef.current - (audio.outputLatency || 0)), st = styleOf(cur.tune), slot = cur.tune.plan.durationSec;
+      e.onHeard({ at: tuneStartMs(cur.tune) + Math.min(tSec, slot - 0.05) * 1000, room: clubVenueFor(cur.tune.plan.venue).id, title: cur.tune.plan.title, band: cur.sung ? `${VESPER.name} with ${cur.tune.plan.band}` : cur.tune.plan.band, what: st ? `${st.stop} · ${cur.tune.plan.year}` : 'Intermission' });
+    };
+    // Sound only: keep with the channel. The first bars take as long as they take to render, and a busy machine can stall the stream later: when we are a good second off, join
+    // again where the channel will be by the time that is ready (as measured), while what we have keeps playing. Seldom, so a slow machine is not kept busy with it.
+    let offSince = 0, heldAt = 0, holding = false, holds = 0, heldTune = '';
+    const hold = async () => {
+      const cur = nowRef.current; if (!cur || holding || !alive || audio.state !== 'running') return;
+      const now = performance.now(), on = jazzOnAir(clockRef.current()), at = audio.currentTime - startAudioRef.current;
+      if (heldTune !== cur.tune.plan.id) { heldTune = cur.tune.plan.id; holds = 0; heldAt = 0; }
+      // the channel is well into its next tune and ours still has a way to go (it ended while ours was being made ready): go along
+      if (on.tune.plan.id !== cur.tune.plan.id && on.offsetSec > 6 && cur.score.durationSec - at > 10 && (!heldAt || now - heldAt > 12000)) {
+        holding = true;
+        await perform(on.tune, on.offsetSec + earReady(), 1.2);
+        holding = false; heldAt = performance.now(); offSince = 0; return;
+      }
+      const same = on.tune.plan.id === cur.tune.plan.id && at < cur.score.durationSec - 1, off = on.offsetSec - at;
+      if (!same || Math.abs(off) < 1.2) { offSince = 0; return; }
+      if (!offSince) offSince = now;
+      const took = earReady();
+      if (now - offSince < 1500 || (heldAt && now - heldAt < 6000 * 2 ** Math.min(4, holds)) || cur.score.durationSec - on.offsetSec < took + 15) return;
+      holding = true;
+      try {
+        const to = on.offsetSec + took;
+        await engine.transitionToScore(cur.score, { offsetSec: to, crossfadeSec: 0.6, venue: cur.score.venue, stems: stemsNow });
+        if (!alive || nowRef.current !== cur) return;
+        startAudioRef.current = audio.currentTime - to;
+        keepReady((performance.now() - now) / 1000);
+      } catch (e) { console.warn('[jazz] could not catch the channel up:', e); } finally { holding = false; holds++; offSince = 0; heldAt = performance.now(); }
+    };
+    const earTimer = earRef.current ? window.setInterval(() => { say(); void hold(); }, 200) : 0;
+    if (!earRef.current) raf = requestAnimationFrame(frame);
 
     return () => {
       alive = false;
+      window.clearInterval(earTimer);
       cancelAnimationFrame(raf);
       window.clearTimeout(nextTimer);
       engine.dispose();
@@ -448,9 +505,10 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
   useEffect(() => {
     mutedRef.current = muted;
     const e = engineRef.current;
-    if (e) e.master.gain.setTargetAtTime(muted ? 0 : 1, e.ctx.currentTime, 0.15);
-  }, [muted]);
+    if (e) e.master.gain.setTargetAtTime(muted ? 0 : ear?.level ?? 1, e.ctx.currentTime, ear ? 0.5 : 0.15);
+  }, [muted, ear?.level]);
 
+  if (ear) return null;
   const plan = now?.tune.plan;
   const st = styleOf(now?.tune ?? null);
   const look = st?.look ?? INTERMISSION_LOOK;

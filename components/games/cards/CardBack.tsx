@@ -5,7 +5,8 @@ import type { DeckSkin } from '../../../services/gamerNet/cosmetics/catalog';
 
 const uid = (() => { let n = 0; return () => `cb${++n}`; })();
 
-export default function CardBack({ skin }: { skin: DeckSkin }) {
+export default React.memo(CardBack);
+function CardBack({ skin }: { skin: DeckSkin }) {
   const id = React.useMemo(uid, []);
   const { back1: a, back2: b, accent: g } = skin.ink;
   const frame = <rect x="3" y="3" width="44" height="64" rx="3.2" fill="none" stroke={g} strokeOpacity=".75" strokeWidth=".7" />;

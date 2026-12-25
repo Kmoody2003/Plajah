@@ -114,6 +114,11 @@ class Buckets {
 }
 
 export function planUtilityGrid(inp: UGInput): UtilityGrid {
+  const steps = planUtilityGridInSteps(inp);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; }
+}
+/** the same plan, stopping between its stages so the caller can give the frame back */
+export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGrid> {
   const { graph, ground, water } = inp;
   const tallFree = inp.tallFree ?? (() => true);
   const coverOk = inp.coverOk ?? (() => true);
@@ -166,7 +171,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
   U.forEach((u) => { if (u.e.cls === 'dirt') { u.urban = false; u.dense = false; } });
   // served: a street with load on it, or any town street (every street in a town has its main and its sewer, frontage or not)
   const served = U.map((u) => u.load > 0 || u.urban);
-  lap('streets');
+  lap('streets'); yield;
   stats.streets = U.length; stats.servedStreets = served.filter(Boolean).length; stats.buildingsFar = unserved;
   stats.loadMW = Math.round(U.reduce((s, u) => s + u.load, 0) / 1000);
 
@@ -285,7 +290,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
     subs.forEach((q, i) => { q.id = 'sub-' + i; });
   }
   stats.tappedClusters = tapped;
-  lap('substations');
+  lap('substations'); yield;
   // the load on each, from its feeders' reach
   const F = dijkstra(subs.map((s) => s.node), len);
   for (const [ni, kw] of loadAt) { const s = F.src.get(ni); if (s !== undefined && reachOk(ni, F.dist.get(ni)!)) subs[s].mw += kw / 1000; }
@@ -313,7 +318,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
     } else turbines.length = 0;
   }
   stats.turbines = turbines.length;
-  lap('generation');
+  lap('generation'); yield;
 
   // ── POWER: the transmission grid (a tree from the plants, closed into loops where a second route is short) ──
   const T = [...plants.map((p) => ({ id: p.id, x: p.x, z: p.z })), ...subs.filter((s) => s.kind === 'bulk').map((s) => ({ id: s.id, x: s.x, z: s.z }))];
@@ -455,7 +460,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
     const kept = keep.map((i) => towers[i]); towers.length = 0; towers.push(...kept);
     for (const sp of spans) { sp[0] = idx[sp[0]]; sp[1] = idx[sp[1]]; }
   }
-  lap('transmission');
+  lap('transmission'); yield;
   stats.towers = towers.length; stats.overheadKm = Math.round(ohKm * 10) / 10; stats.undergroundKm = Math.round(ugKm * 10) / 10; stats.submarineKm = Math.round(subKm * 10) / 10;
 
   // ── POWER: distribution feeders along the streets ──
@@ -512,7 +517,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
     }
   }
   stats.substations = subs.length; stats.poles = poles.length;
-  lap('distribution');
+  lap('distribution'); yield;
 
   // ── WATER ──
   const loadC: P2 = (() => { let sx = 0, sz = 0, sw = 0; for (const [ni, kw] of loadAt) { sx += node(ni).x * kw; sz += node(ni).z * kw; sw += kw; } return sw ? [sx / sw, sz / sw] : [0, 0]; })();
@@ -573,7 +578,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
   for (const ui of mains) for (const n of [U[ui].a, U[ui].b]) mainNodes.set(n, (mainNodes.get(n) ?? 0) + 1);
   for (const [n, k] of mainNodes) if (k >= 3) { const p = node(n), X = p.x + 2.2, Z = p.z + 2.2; if (coverOk(X, Z)) covers.push({ x: X, z: Z, rot: 0, kind: 'water' }); }
 
-  lap('water');
+  lap('water'); yield;
   // ── SEWER: gravity to the plant on low ground; lift stations where it must climb ──
   const S = dijkstra(wwtps.map((w) => nearNode(w.x, w.z, 2000)), (ui, from) => { const u = U[ui], to = u.a === from ? u.b : u.a, rise = ground(node(from).x, node(from).z) - ground(node(to).x, node(to).z); return u.len + Math.max(0, rise) * 25; }, 40000);
   const sewers = new Set<number>(); let septic = 0;
@@ -633,7 +638,7 @@ export function planUtilityGrid(inp: UGInput): UtilityGrid {
     }
   }
 
-  lap('sewer');
+  lap('sewer'); yield;
   stats.hydrants = hydrants.length; stats.waterTowers = wTowers.length; stats.mainKm = Math.round(mainM / 100) / 10;
   stats.sewerKm = Math.round(sewerM / 100) / 10; stats.manholes = covers.filter((c) => c.kind === 'sewer' || c.kind === 'storm').length; stats.inlets = inlets.length;
   stats.lifts = lifts.length; stats.septicBuildings = septic;

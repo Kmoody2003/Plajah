@@ -62,6 +62,8 @@ function tvBase(): string {
 export class MusicVenues {
   readonly placed: PlacedVenue[] = [];
   private t = 99;
+  /** venues whose signs are still to be brought up to date */
+  private todo = 0;
   private seat: HTMLDivElement | null = null;
   private seatVenue: PlacedVenue | null = null;
   private night = 0;
@@ -69,10 +71,11 @@ export class MusicVenues {
   constructor(private readonly w: MusicVenueWorld) {}
 
   /** Place and build every venue. Call once the roads, buildings and the civic district are in. */
-  build(): void {
+  async build(breathe: () => Promise<void> | void = () => undefined): Promise<void> {
     for (const v of MUSIC_VENUES) {
-      try { const p = v.existing === 'opera' ? this.placeOpera(v) : this.placeNew(v); if (p) this.placed.push(p); }
+      try { const p = v.existing === 'opera' ? this.placeOpera(v) : await this.placeNew(v, breathe); if (p) this.placed.push(p); }
       catch (e) { console.warn('[apex] music venue failed', v.id, e); }
+      await breathe();
     }
     console.log('[apex] music venues', JSON.stringify(this.placed.map((p) => [p.v.id, Math.round(p.x), Math.round(p.z)])));
     this.update(0, Date.now(), 0, null);
@@ -97,7 +100,7 @@ export class MusicVenues {
     return this.finish(v, x, z, Math.atan2(ux, uz), Math.max(fy, this.w.ground(x, z)));
   }
 
-  private placeNew(v: MusicVenue): PlacedVenue | null {
+  private async placeNew(v: MusicVenue, breathe: () => Promise<void> | void): Promise<PlacedVenue | null> {
     const W = v.w, D = v.d, R = Math.hypot(W, D) / 2;
     const fits = (cx: number, cz: number): number | null => {
       let lo = Infinity, hi = -Infinity;
@@ -115,6 +118,7 @@ export class MusicVenues {
     for (const [dr, da] of [[24, 14], [8, 4]]) for (let r = 0; r <= 1600; r += dr) {
       const n = Math.max(1, Math.round(r / da));
       for (let k = 0; k < n; k++) {
+        if (k % 8 === 0) await breathe();
         const a = (k / n) * Math.PI * 2 + r * 0.013, x = v.at[0] + Math.cos(a) * r, z = v.at[1] + Math.sin(a) * r;
         const top = fits(x, z);
         if (top === null) continue;
@@ -135,8 +139,12 @@ export class MusicVenues {
   update(dt: number, nowMs: number, night: number, walker: { x: number; z: number } | null): string | null {
     this.t += dt;
     if (this.t >= 1 || Math.abs(night - this.night) > 0.05) {
-      this.t = 0; this.night = night;
-      for (const p of this.placed) {
+      this.t = 0; this.night = night; this.todo = this.placed.length;
+    }
+    // one venue a frame: a sign is painted on a canvas, and all ten at once held a frame for 0.6 s
+    if (this.todo > 0) {
+      const p = this.placed[--this.todo];
+      if (p) {
         p.status = venueStatus(p.v, nowMs);
         const line = p.status.live ? `LIVE NOW · ${p.status.what}` : p.status.nextMs ? `NEXT SHOW ${clock(p.status.nextMs)}` : 'DARK TONIGHT';
         p.building.setState(p.status.live, night, line.toUpperCase());

@@ -12,8 +12,9 @@
 import * as THREE from 'three/webgpu';
 import {
   dot, float, max, mix, mx_fractal_noise_float, normalWorld, positionView, positionWorld,
-  pow, smoothstep, uniform, vec3,
+  pow, smoothstep, vec3,
 } from 'three/tsl';
+import { frameUniform as uniform } from './frameUniform';
 import { ClusteredLightManager, type ClusterBinningResult, type DynamicLight } from './clusteredLights';
 import type { LocalRadianceGi } from './localRadianceGi';
 import { IrradianceProbeVolume } from './probesGi';

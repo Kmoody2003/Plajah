@@ -416,10 +416,10 @@ const plural = (v: number) => (v === 6 ? 'Sixes' : `${vName(v)}s`);
 /** One short sentence of advice for the spot `seat` is in (works on the redacted view). */
 export function coachTip(viewJson: string, seat: number): string {
   const t = parse<HoldemState>(viewJson);
-  if (!t) return 'Deal a hand to get started — play chips only.';
-  if (t.over) return t.over.winner === seat ? 'You won every chip — well played!' : 'Out of chips — start a rematch and pick your spots.';
+  if (!t) return 'Deal a hand to get started. Play chips only.';
+  if (t.over) return t.over.winner === seat ? 'You won every chip. Well played!' : 'Out of chips. Start a rematch and pick your spots.';
   const hole = t.hands[seat] ?? [];
-  if (t.turn !== seat) return 'Watch how your opponent bets — big bets usually mean strong hands.';
+  if (t.turn !== seat) return 'Watch how your opponent bets. Big bets usually mean strong hands.';
   const L = legalFor(t, seat);
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   if (t.street === 'pre') {
@@ -429,14 +429,14 @@ export function coachTip(viewJson: string, seat: number): string {
     const suited = a[1] === b[1];
     const nm = val(a) === val(b) ? `A pair of ${plural(val(a)).toLowerCase()}` : `${vName(val(a))}-${vName(val(b))}${suited ? ' suited' : ' offsuit'}`;
     if (s >= 10) return `${nm} is a strong starting hand: raise.`;
-    if (s >= 7) return L.canCheck ? `${nm} is playable — check or put in a small raise.` : `${nm} is playable — calling a normal raise is fine.`;
-    if (s >= 5) return L.canCheck ? `${nm} is marginal — check and see a free flop.` : `${nm} is marginal — only call if it's cheap.`;
-    return L.canCheck ? `${nm} is weak — check, it's free.` : `${nm} is weak — folding is fine here.`;
+    if (s >= 7) return L.canCheck ? `${nm} is playable. Check or put in a small raise.` : `${nm} is playable. Calling a normal raise is fine.`;
+    if (s >= 5) return L.canCheck ? `${nm} is marginal. Check and see a free flop.` : `${nm} is marginal. Only call if it's cheap.`;
+    return L.canCheck ? `${nm} is weak. Check, it's free.` : `${nm} is weak. Folding is fine here.`;
   }
   const { level, hand, topPair, overpair } = madeStrength(hole, t.board);
   const d = t.street === 'river' ? { flush: false, straight: false, outs: 0 } : drawsFor(hole, t.board);
   if (L.canCall) {
-    if (level >= 3) return `You have ${hand.name.toLowerCase()} — strong enough to raise.`;
+    if (level >= 3) return `You have ${hand.name.toLowerCase()}, strong enough to raise.`;
     const need = L.toCall / (L.pot + L.toCall);
     if (level === 0 && d.outs) {
       const odds = Math.min(0.99, d.outs * (t.street === 'flop' ? 4 : 2) / 100);
@@ -444,11 +444,11 @@ export function coachTip(viewJson: string, seat: number): string {
     }
     return `To call ${L.toCall} into a pot of ${L.pot} you need to win ${pct(need)} of the time.`;
   }
-  if (level >= 3) return `You have ${hand.name.toLowerCase()} — bet about ¾ of the pot to build it.`;
-  if (level === 2) return `You have ${overpair ? 'an overpair' : topPair && hand.rank === 1 ? 'top pair' : hand.name.toLowerCase()} — a bet of about half the pot is solid.`;
-  if (level === 1) return 'You have a small pair — checking keeps the pot under control.';
-  if (d.outs) return `You have a ${d.flush ? 'flush' : 'straight'} draw with ${d.outs} outs — a small bet or a free card both work.`;
-  return 'Nothing yet — checking is fine; bluff only now and then.';
+  if (level >= 3) return `You have ${hand.name.toLowerCase()}. Bet about ¾ of the pot to build it.`;
+  if (level === 2) return `You have ${overpair ? 'an overpair' : topPair && hand.rank === 1 ? 'top pair' : hand.name.toLowerCase()}. A bet of about half the pot is solid.`;
+  if (level === 1) return 'You have a small pair. Checking keeps the pot under control.';
+  if (d.outs) return `You have a ${d.flush ? 'flush' : 'straight'} draw with ${d.outs} outs. A small bet or a free card both work.`;
+  return 'Nothing yet. Checking is fine; bluff only now and then.';
 }
 
 // ── GameRules adapter (string state) ──────────────────────────────────────────────

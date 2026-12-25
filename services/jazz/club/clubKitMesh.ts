@@ -70,6 +70,7 @@ export function loadClubSurface(name: ClubMat, base: string = CLUB_ASSETS): Prom
     const tiled = CLUB_TILE[name][0] > 0;
     p = Promise.all([picture(`${base}/tex/${name}_a.webp`, true, true), picture(`${base}/tex/${name}_n.webp`, false, true)]).then(([a, n]) => {
       if (!tiled) { a.wrapS = a.wrapT = n.wrapS = n.wrapT = THREE.ClampToEdgeWrapping; } else if (!CLUB_TILE[name][1]) { a.wrapT = n.wrapT = THREE.ClampToEdgeWrapping; }
+      if (name === 'poster') a.flipY = n.flipY = false;                       // its places on the sheet are counted from the top left: the prints hung upside down
       a.anisotropy = n.anisotropy = 8; return { a, n };
     });
     surfaces.set(key, p);
@@ -107,9 +108,14 @@ export function clubChairGeometry(): THREE.BufferGeometry {
     parts.push(g.index ? g.toNonIndexed() : g);
   };
   add(new THREE.CylinderGeometry(0.21, 0.2, 0.06, 16), 0, 0.46, 0);
-  const back = new THREE.CylinderGeometry(0.22, 0.22, 0.04, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
-  add(back, 0, 0.0, 0, Math.PI / 2);
-  parts[parts.length - 1].translate(0, 0.76, -0.17);
+  // the back: a curved panel standing on two posts, a rolled rail along its top
+  const span = 1.9, t0 = Math.PI - span / 2, inner = new THREE.CylinderGeometry(0.212, 0.198, 0.3, 14, 1, true, t0, span), outer = new THREE.CylinderGeometry(0.23, 0.216, 0.3, 14, 1, true, t0, span);
+  const ix = inner.getIndex()!, nn = inner.getAttribute('normal');
+  for (let i = 0; i < ix.count; i += 3) { const v = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, v); }
+  for (let i = 0; i < nn.count; i++) nn.setXYZ(i, -nn.getX(i), -nn.getY(i), -nn.getZ(i));
+  add(inner, 0, 0.75, 0); add(outer, 0, 0.75, 0);
+  add(new THREE.TorusGeometry(0.221, 0.013, 6, 14, span).rotateZ(-Math.PI / 2 - span / 2).rotateX(Math.PI / 2).rotateY(Math.PI), 0, 0.9, 0);
+  for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.011, 0.011, 0.42, 6), Math.sin(Math.PI + s * span * 0.42) * 0.214, 0.68, Math.cos(Math.PI + s * span * 0.42) * 0.214);
   for (const [x, z] of [[0.14, 0.14], [-0.14, 0.14], [0.14, -0.14], [-0.14, -0.14]]) add(new THREE.CylinderGeometry(0.014, 0.012, 0.45, 5), x, 0.225, z);
   for (const g of parts) for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
   return mergeClubParts(parts);

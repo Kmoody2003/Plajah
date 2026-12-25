@@ -334,6 +334,7 @@ export class WorldCollisionAndBreakables {
         for (let i = 0; i < list.length; i++) {
           const bp = list[i];
           if (bp.broken) continue;
+          if (bp.y - pos.y > 3 || pos.y - bp.y > 9) continue;                          // not at this level: a street's lamp post beside the freeway cut never holds a car down in it
           const dx = bp.x - pos.x, dz = bp.z - pos.z;
           const reach = CAR_HL + bp.r;
           if (dx * dx + dz * dz > reach * reach) continue;

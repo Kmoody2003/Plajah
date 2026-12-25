@@ -69,7 +69,7 @@ export function installAsyncPipelines(renderer: THREE.WebGPURenderer) {
  * frame and builds on a later one. A ship's crew coming into view then costs a few frames of a few ms each
  * instead of one 3-5 s frame. Infinity while loading (the prerender wants everything built).
  */
-export function installBuildBudget(renderer: THREE.WebGPURenderer, budgetMs: () => number) {
+export function installBuildBudget(renderer: THREE.WebGPURenderer, budgetMs: () => number, strict = false) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const r = renderer as any, nodes = r._nodes;
   if (!nodes?.needsRefresh || !r._renderObjectDirect || r.__budget) return;
@@ -79,7 +79,11 @@ export function installBuildBudget(renderer: THREE.WebGPURenderer, budgetMs: () 
   const tick = () => { spent = 0; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
   const needs = nodes.needsRefresh.bind(nodes);
   nodes.needsRefresh = (ro: { _nodeBuilderState?: unknown }, ...rest: unknown[]) => {
-    if (ro._nodeBuilderState !== undefined) return needs(ro, ...rest);
+    // three r184 starts RenderObject._nodeBuilderState as null, not undefined, so the original test below lets every build through
+    // and the budget has never deferred anything (measured 12-22: 443 builds in 12 s in the village, 0 deferred). `strict`
+    // (?realbudget) applies it for real; then unwarmed objects (~500 in the village) pop in one build a frame instead of
+    // stalling the frame: docs/era-clash-3d-playkit-adoption.md.
+    if (strict ? ro._nodeBuilderState : ro._nodeBuilderState !== undefined) return needs(ro, ...rest);
     const fresh = !nodes.nodeBuilderCache.has(nodes.getForRenderCacheKey(ro));
     if (fresh && spent >= budgetMs()) { deferred++; throw SKIP; }
     const t0 = performance.now();

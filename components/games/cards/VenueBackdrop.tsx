@@ -1,11 +1,12 @@
-// Art-directed rooms behind every Plajah table ("levels"). Layered CSS + SVG — no images to download, light on
-// phones — with ambient motion per venue: dust in a spotlight, string lights, fireflies, rain, rising lanterns.
-// Also the felt table surface itself, dressed per venue.
-import React, { Suspense, lazy } from 'react';
+// Art-directed rooms behind every Plajah table ("levels"). Three are photoreal stills rendered offline
+// (scripts/parlor-art/rooms.js), the rest layered CSS + SVG; each has its own ambient motion: dust in a spotlight,
+// string lights, fireflies, rain, rising lanterns. Also the felt table surface itself, dressed per venue.
+import React from 'react';
 import './venues.css';
 import type { Venue } from '../../../services/gamerNet/cosmetics/catalog';
 
-const ParlorStage3D = lazy(() => import('../../liveGames/ParlorStage3D').then(m => ({ default: m.ParlorStage3D })));
+/** Venues with a rendered room in public/games/parlor/art. */
+const ROOMS = new Set(['grand-parlor', 'blue-lantern-club', 'midnight-express']);
 
 /** Deterministic 0..1 for particle i (no Math.random, so layouts don't jump between renders). */
 const rnd = (i: number, k: number) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -61,13 +62,13 @@ const Pavilion = () => (
   </svg>
 );
 
-export function VenueBackdrop({ venue, className = '', stage3dEnabled = true, tension = 0.3 }: { venue: Venue; className?: string; stage3dEnabled?: boolean; tension?: number }) {
+export function VenueBackdrop({ venue, className = '' }: { venue: Venue; className?: string }) {
   return (
     <div className={`vb vb-v-${venue.id} ${className}`} aria-hidden="true">
-      {venue.stage3d && stage3dEnabled && (
-        <Suspense fallback={null}><ParlorStage3D venue="lounge" tension={tension} className="pointer-events-none absolute inset-0 opacity-50" /></Suspense>
-      )}
-      {venue.id === 'blue-lantern-club' && (<><div className="vb-stageglow" /><div className="vb-spot vb-spot-a" /><div className="vb-spot vb-spot-b" /><div className="vb-haze" /></>)}
+      {ROOMS.has(venue.id) && <div className="vb-room" style={{ backgroundImage: `url(/games/parlor/art/room-${venue.id}.webp)` }} />}
+      {venue.id === 'grand-parlor' && <div className="vb-fire" />}
+      {venue.id === 'blue-lantern-club' && <><div className="vb-stage" /><div className="vb-haze" /></>}
+      {venue.id === 'midnight-express' && <div className="vb-passing" />}
       {venue.id === 'rooftop-dusk' && (<><div className="vb-sun" /><Skyline /><svg className="vb-strings" viewBox="0 0 1200 200" preserveAspectRatio="none">
         {[0, 1].map(r => <path key={r} d={`M-20 ${30 + r * 40} Q 600 ${150 + r * 30} 1220 ${30 + r * 40}`} stroke="#2a1608" strokeWidth="1.5" fill="none" />)}
       </svg><div className="vb-bulbs">{Array.from({ length: 30 }, (_, i) => {
@@ -76,7 +77,6 @@ export function VenueBackdrop({ venue, className = '', stage3dEnabled = true, te
         return <span key={i} style={{ left: `${((-20 + 1240 * t) / 1200) * 100}%`, top: `${(y / 200) * 100}%`, '--dl': `${-rnd(i, 3) * 3}s` } as React.CSSProperties} />;
       })}</div></>)}
       {venue.id === 'moon-garden' && (<><div className="vb-moon" /><Dome /><Ferns /></>)}
-      {venue.id === 'midnight-express' && (<><div className="vb-window"><Particles kind="citylights" n={18} /><Particles kind="raindrops" n={40} /></div><div className="vb-lamp vb-lamp-a" /><div className="vb-lamp vb-lamp-b" /></>)}
       {venue.id === 'lantern-lake' && (<><div className="vb-lakeglow" /><Pavilion /><div className="vb-water" /></>)}
       {venue.ambient === 'dust' && <Particles kind="dust" n={26} />}
       {venue.ambient === 'fireflies' && <Particles kind="fireflies" n={22} />}

@@ -8,7 +8,8 @@
  */
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
-import { abs, attribute, cameraPosition, clamp, dot, exp, float, length, mix, normalView, positionLocal, positionViewDirection, positionWorld, pow, smoothstep, uniform, userData, vec3 } from 'three/tsl';
+import { abs, attribute, cameraPosition, clamp, dot, exp, float, length, mix, normalView, positionLocal, positionViewDirection, positionWorld, pow, smoothstep, userData, vec3 } from 'three/tsl';
+import { frameUniform as uniform } from '../../../../playkit/render/frameUniform';
 
 const LAMP_X = 0.62, LAMP_Y = 0.66, LAMP_Z = 1.85;   // car frame, from the floor centre: the lens sits about here on every body
 const CONE_L = 24, POOL_Z0 = 1.9, POOL_L = 13;

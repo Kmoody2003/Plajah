@@ -12,7 +12,7 @@
 //     front/rear roll-stiffness split (that split is most of a car's balance)
 // Everything runs in fixed substeps of at most 1/360 s, whatever the frame rate. Vertical motion, collisions and the body's
 // pitch/roll are shared with the arcade model (physics.ts stepChassisVertical).
-import { createCarState, stepCarPhysics, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
+import { createCarState, stepCarPhysics, heldFilter, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
 import type { CarSpec, DynIdentity, RideIdentity, TyreCompound } from './manufacturers';
 import type { BoxCollider, SurfaceType } from './world';
 
@@ -54,6 +54,9 @@ export const DRIVE_PRESETS = {
   arcade: { abs: true, tcs: true, steerLimit: true, stm: false, counterSteer: 0.50, yawAssist: 1, driftAngle: (32 * Math.PI) / 180, gripBoost: 1.18, frontBite: FRONT_BITE.arcade, tcsSlack: 0.32, brakeStab: 0.35, rollShift: ROLL_SHIFT.arcade },
   simulation: { abs: true, tcs: true, steerLimit: true, stm: true, counterSteer: 0, yawAssist: 0, gripBoost: 1.10, frontBite: FRONT_BITE.simulation, tcsSlack: 0.12, brakeStab: 0.32, rollShift: ROLL_SHIFT.simulation },
 } satisfies Record<string, DynAssists>;
+
+/** the share of the tyre's slip range kept above the grip limit at full lock (assisted steering) */
+const STEER_REACH = 0.12;
 
 const G = 9.81;
 const RHO = 1.225;
@@ -189,12 +192,12 @@ export function dynCar(spec: CarSpec): DynCar {
 interface WheelDyn { w: number; y: number; Fz: number; Fx: number; Fy: number; alpha: number; kappa: number; slide: number; /** combined slip over the peak (1 = at the limit) */ use: number }
 interface DynState { wheels: WheelDyn[]; u: number; v: number; r: number; ax: number; ay: number; axR: number; ayR: number;
   /** sprung body: height (m, relative to the static ride), pitch (nose down +), roll (right side down +) and their rates; per-corner compression and the road under each wheel (filtered by the tyre) */
-  bodyInit: boolean; yb: number; ybv: number; th: number; thv: number; ph: number; phv: number; comp: number[]; road: number[]; roadV: number[]; gear: number; shift: number; reverseHold: number; tcs: number; kbHoldT: number; kbDir: number; lastVel: [number, number]; lastYawRate: number }
+  bodyInit: boolean; yb: number; ybv: number; th: number; thv: number; ph: number; phv: number; comp: number[]; road: number[]; roadV: number[]; gear: number; shift: number; reverseHold: number; tcs: number; kbHoldT: number; kbDir: number; drift: boolean; lastVel: [number, number]; lastYawRate: number }
 const dynStates = new WeakMap<CarState, DynState>();
 function dynOf(s: CarState): DynState {
   let d = dynStates.get(s);
   if (!d) {
-    d = { wheels: [0, 1, 2, 3].map(() => ({ w: 0, y: 0, Fz: 0, Fx: 0, Fy: 0, alpha: 0, kappa: 0, slide: 0, use: 0 })), u: 0, v: 0, r: 0, ax: 0, ay: 0, axR: 0, ayR: 0, bodyInit: false, yb: 0, ybv: 0, th: 0, thv: 0, ph: 0, phv: 0, comp: [0, 0, 0, 0], road: [0, 0, 0, 0], roadV: [0, 0, 0, 0], gear: 1, shift: 0, reverseHold: 0, tcs: 1, kbHoldT: 0, kbDir: 0, lastVel: [NaN, NaN], lastYawRate: NaN };
+    d = { wheels: [0, 1, 2, 3].map(() => ({ w: 0, y: 0, Fz: 0, Fx: 0, Fy: 0, alpha: 0, kappa: 0, slide: 0, use: 0 })), u: 0, v: 0, r: 0, ax: 0, ay: 0, axR: 0, ayR: 0, bodyInit: false, yb: 0, ybv: 0, th: 0, thv: 0, ph: 0, phv: 0, comp: [0, 0, 0, 0], road: [0, 0, 0, 0], roadV: [0, 0, 0, 0], gear: 1, shift: 0, reverseHold: 0, tcs: 1, kbHoldT: 0, kbDir: 0, drift: false, lastVel: [NaN, NaN], lastYawRate: NaN };
     dynStates.set(s, d);
   }
   return d;
@@ -237,7 +240,7 @@ export function stepCarDynamics(
   const speed0 = Math.hypot(d.u, d.v), speedRatio = Math.min(1, speed0 / spec.topSpeedMps);
   const grip = assists.gripBoost ?? 1, bite = assists.frontBite ?? 1, yawA = assists.yawAssist ?? 0, driftA = assists.driftAngle ?? 0.6;
   const sens = Math.max(0.5, Math.min(1.5, input.steerSens ?? 1));
-  const isAnalog = !!input.analogSteer;
+  const isAnalog = !!input.analogSteer, held = isAnalog ? 1 : Math.max(0, Math.min(1, input.steerHeld ?? 1));
   const returning = Math.abs(input.steer) < 0.05 || Math.sign(input.steer) !== Math.sign(state.steerInputSmoothed);
   const reversingDir = Math.abs(input.steer) > 0.1 && Math.abs(state.steerInputSmoothed) > 0.08 && Math.sign(input.steer) !== Math.sign(state.steerInputSmoothed);
   let targetSteer = input.steer;
@@ -247,14 +250,15 @@ export function stepCarDynamics(
     const dir = Math.sign(input.steer);
     if (isBinaryKey) {
       if (dir !== d.kbDir) { d.kbDir = dir; d.kbHoldT = 0; }
-      else d.kbHoldT = Math.min(1, d.kbHoldT + frame);
-      // At city speeds (<45 km/h), wind swiftly to full lock (~0.13s) so coasting & street turns bite immediately;
-      // at highway speeds (>100 km/h), give a 0.12s fine-control tap zone before sweeping to full lock by ~0.27s.
+      d.kbHoldT = Math.min(1, d.kbHoldT + frame * held);
+      // The key bites at once: the first frame already asks for well over half lock, so the car starts to turn as soon as classic does (it began at a
+      // quarter lock and the first visible turn came 35-50 ms after classic's: "late" at the keyboard, 2026-12-24). A tap is still a small input,
+      // because the smoothing below only lets a one- or two-frame press through as a fraction of this; holding sweeps to full lock by ~0.10-0.17 s.
       const cityT = Math.max(0, Math.min(1, (speed0 - 11) / 18)); // 0 <= 40 km/h, 1 >= 105 km/h
-      const tapWindow = 0.055 + 0.065 * cityT;
-      const fullWindow = 0.13 + 0.14 * cityT;
-      const tapFloor = 0.24 - 0.08 * cityT;
-      const tapTop = 0.70 - 0.20 * cityT;
+      const tapWindow = 0.035 + 0.03 * cityT;
+      const fullWindow = 0.10 + 0.07 * cityT;
+      const tapFloor = 0.66 - 0.10 * cityT;
+      const tapTop = 0.86 - 0.10 * cityT;
       let mag: number;
       if (d.kbHoldT <= tapWindow) {
         const u = d.kbHoldT / Math.max(0.01, tapWindow);
@@ -273,9 +277,9 @@ export function stepCarDynamics(
     d.kbHoldT = 0;
   }
   const steerRate = isAnalog
-    ? (returning ? 32 : 28 + (20 - 28) * speedRatio)
-    : (reversingDir ? 38 : returning ? 30 : 28 + (20 - 28) * speedRatio);
-  state.steerInputSmoothed += (targetSteer - state.steerInputSmoothed) * (1 - Math.exp(-steerRate * frame));
+    ? 60                                                        // a stick is already a smooth hand: this only takes the pad's steps out (17 ms, the same at any speed)
+    : (reversingDir ? 44 : returning ? 34 : 34 + (28 - 34) * speedRatio);
+  state.steerInputSmoothed = heldFilter(state.steerInputSmoothed, targetSteer, steerRate, 34, frame, held);
   const steerExp = Math.max(0.65, Math.min(1.65, (isAnalog ? 0.96 : 1.0) / sens));
   const shaped = Math.sign(state.steerInputSmoothed) * Math.pow(Math.abs(state.steerInputSmoothed), steerExp);
   const uAbs0 = Math.max(1, Math.abs(d.u));
@@ -297,7 +301,10 @@ export function stepCarDynamics(
     : (1.62 - 0.50 * lowT - 0.34 * hiT);                      // Simulation (unassisted): wider lock for wheel/pro pad
   // Generous full-lock unlock below 58 km/h so coasting & city intersections turn sharply like a real car
   const lowSpeedUnlock = Math.max(0, 1 - uAbs0 / 16) * (effSteerMax * 0.52);
-  const baseLock = Math.min(effSteerMax, ackermann + c.alphaP * slipMargin + lowSpeedUnlock);
+  // Full lock is where the front tyres are at their best, and no more: with a wide margin past it, half the stick already asked for all the grip there
+  // is, the other half did nothing, and small corrections came out as big ones.
+  const reach = assists.steerLimit && !input.handbrake && !d.drift ? STEER_REACH + (1 - lowT) * 0.25 : 1;
+  const baseLock = Math.min(effSteerMax, ackermann * (1 + (reach < 1 ? (uAbs0 * uAbs0) / 2800 : 0)) + c.alphaP * slipMargin * reach + lowSpeedUnlock);
   // Counter-steer headroom: when steering into a slide (same sign as beta0), always unlock full lock to catch & hold the drift
   const counterSteering = shaped * beta0 > 0 && Math.abs(beta0) > 0.06;
   const lock = counterSteering ? Math.min(effSteerMax, Math.max(baseLock, Math.abs(beta0) * 1.15 + c.alphaP)) : baseLock;
@@ -347,7 +354,7 @@ export function stepCarDynamics(
   const corner = Math.min(1, Math.max(0,(Math.abs(shaped)-0.05)/0.62));
   const pressure = Math.max(0, (rawBrake-0.32)/0.68);
   const reserve = !rev && !input.handbrake && (assists.abs || assists.steerLimit)
-    ? corner * Math.min(1, Math.max(0,(d.u-2)/6)) * (yawA ? 0.43 : 0.31) : 0;
+    ? corner * Math.min(1, Math.max(0,(d.u-2)/6)) * (yawA ? 0.30 : 0.22) : 0;
   const brake = rawBrake - pressure * reserve;
 
   const n = Math.max(1, Math.ceil(frame * SIM_HZ)), h = frame / n;
@@ -379,7 +386,8 @@ export function stepCarDynamics(
     const uR = Math.max(1, Math.abs(u));
     const down = 0.5 * RHO * c.ClA * u * u;
     const aeroLoad = 1 + down / (c.m * G);
-    const rCap = (c.mu * grip * surf.grip * aeroLoad * G * 1.06) / uR;
+    // (a tyre that is braking has less left to turn with: asking for the full turn as well only swung the tail out)
+    const rCap = (c.mu * grip * surf.grip * aeroLoad * G * (assists.steerLimit && !input.handbrake && !rev ? 1.0 - 0.34 * brake * brake : 1.06)) / uR;
     // Target yaw rate matches realistic vehicle understeer gradient (no artificial 3x collapse at speed)
     const rRef = Math.max(-rCap, Math.min(rCap, (u * Math.tan(driverDelta)) / (c.L * (1 + (u * u) / 2800))));
     const beta = Math.abs(u) > 3 ? Math.atan2(v, Math.abs(u)) : 0;
@@ -397,7 +405,7 @@ export function stepCarDynamics(
       const overYaw = Math.abs(r) > Math.abs(rRef) + 0.12 && (Math.sign(r) === Math.sign(rRef) || Math.abs(rRef) < 0.04)
         ? Math.abs(r) - Math.abs(rRef) - 0.12
         : 0;
-      const slideThresh = brake > 0.2 ? 0.15 : 0.155; // ~12° trail-brake rotation headroom; ~8.9° power-on spin guard
+      const slideThresh = input.handbrake ? 0.3 : brake > 0.1 ? 0.08 : 0.10;   // the tail stays within about 6 degrees unless the handbrake throws it out
       const growingSlide = r * beta < 0 && Math.abs(r) > 0.12;
       const slide = growingSlide ? Math.max(0, Math.abs(beta) - slideThresh) : 0;
       const e = Math.max(overYaw, slide * 2.5);
@@ -406,7 +414,7 @@ export function stepCarDynamics(
         const brkFade = Math.max(0.35, 1 - brake * 0.65);
         escBrake[r > 0 ? 1 : 0] = Math.min(0.30 * c.brakeTotal, 4800 * e) * brkFade;
         // a slide that keeps growing under braking: damp the rotation itself (the brake on one front wheel alone cannot hold it once the rear is light)
-        if (brake > 0.2 && slide > 0) stmYaw = -Math.sign(r) * Math.min(1, slide * 6);
+        if (slide > 0 && !input.handbrake) stmYaw = -Math.sign(r) * Math.min(1, slide * 9);
         const cutThresh = brake > 0.2 ? 0.24 : 0.185;
         if (Math.abs(beta) > cutThresh) stmCut = Math.max(0.35, 1 - (Math.abs(beta) - cutThresh) * 3.5);
       } else if (Math.abs(rRef) > 0.08 && Math.abs(r) < Math.abs(rRef) - 0.06 && brake < 0.25) {
@@ -553,7 +561,9 @@ export function stepCarDynamics(
       const denom = Math.max(Math.abs(Vx), 2.5);
       wh.kappa = (wh.w * c.R - Vx) / denom;
       // combined slip, Magic Formula (slightly elliptical grip retention under simultaneous braking + steering, matching modern radial tyres)
-      const muE = c.mu * grip * (i >= 2 ? c.rearGrip : bite) * surf.grip * Math.max(0.65, Math.min(1.16, 1 - c.loadSens * (wh.Fz / (i < 2 ? c.fz0F : c.fz0R) - 1)));
+      // the handbrake breaks the rear tyres loose (locked rubber slides); in Arcade, power then keeps them turning loose until the driver lifts
+      const loose = i < 2 || Math.abs(u) < 6 ? 1 : input.handbrake ? 0.5 : d.drift ? 0.8 : 1;
+      const muE = c.mu * grip * loose * (i >= 2 ? c.rearGrip : bite) * surf.grip * Math.max(0.65, Math.min(1.16, 1 - c.loadSens * (wh.Fz / (i < 2 ? c.fz0F : c.fz0R) - 1)));
       const D = muE * wh.Fz;
       const sx = wh.kappa / c.kappaP, syN = wh.alpha / c.alphaP;
       // Modern sports radial combined-slip envelope: preserve strong braking AND crisp steering bite together cleanly (exponent 2.8)
@@ -661,7 +671,7 @@ export function stepCarDynamics(
     // without taking away real tyre slip, drift angle, or counter-steer physics in Simulation!
     if (!airborne && Math.abs(u) > 4) {
       const straightRelease = Math.abs(driverDelta) < 0.008 && !input.handbrake;
-      const dampGain = straightRelease ? 3.4 : (brake > 0.15 ? 2.1 : 1.05);
+      const dampGain = straightRelease ? 3.4 : (brake > 0.15 ? (assists.stm ? 6.5 : 2.1) : assists.stm ? 2.4 : 1.05);
       // Only damps excess yaw rate beyond the driver's commanded rRef (never slows intentional turn-in!)
       const excessR = r - rRef;
       if (Math.abs(r) > Math.abs(rRef) || Math.sign(r) !== Math.sign(rRef)) {
@@ -670,11 +680,14 @@ export function stepCarDynamics(
     }
     // Arcade stability: responsive turn-in tracking + smooth over-rotation damping, loosening gracefully during intentional drifts up to driftAngle
     if (yawA > 0 && !airborne && Math.abs(u) > 4) {
-      const drifting = Math.abs(beta) > 0.14 && (throttle > 0.35 || input.handbrake);
+      const drifting = d.drift && Math.abs(beta) > 0.14;
       const err = r - rRef;
       const overRot = Math.abs(r) > Math.abs(rRef) && (Math.sign(r) === Math.sign(rRef) || Math.abs(rRef) < 0.04);
       const follow = (input.handbrake ? 0.08 : drifting ? 0.24 : overRot ? 1.35 : 0.85) * 7.2;
-      const effDriftA = !input.handbrake && brake > 0.35 ? Math.min(driftA, 0.2) : driftA;
+      // A slide is the driver's choice: the handbrake starts one, and power holds it. Otherwise the tail stays within a few degrees, so the car goes
+      // where it points (held in a plain corner it crept out to 8-15 degrees, and to 24 under the brakes).
+      if (input.handbrake || (d.drift && throttle > 0.35 && Math.abs(beta) > 0.1)) d.drift = true; else d.drift = false;
+      const effDriftA = d.drift ? (!input.handbrake && brake > 0.35 ? Math.min(driftA, 0.2) : driftA) : brake > 0.1 ? 0.085 : 0.12;
       const over = r * beta < 0 && Math.abs(beta) > effDriftA ? (Math.abs(beta) - effDriftA) * Math.sign(beta) : 0;
       const overGain = brake > 0.35 ? 40 : 52;
       Mz += yawA * c.Iz * (-follow * err + overGain * over);

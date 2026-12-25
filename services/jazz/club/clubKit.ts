@@ -44,7 +44,7 @@ interface PatchOpts {
   /** the patch's place in its light-map chart, where (a, b) would waste it */ cuv?: (a: number, b: number) => [number, number]; size?: [number, number];
 }
 
-class Kit {
+export class Kit {
   mats = {} as Record<ClubMat, KitMesh>;
   charts: Chart[] = [];
   constructor(private readonly k: number) {}
@@ -168,6 +168,8 @@ export interface ClubLayout {
   barCentre: V3 | null;
   bottles: { x: number; y: number; z: number; s: number; sy: number; glass: number }[];
   stools: V3[];
+  /** the horseshoe booths: floor inside (y), outer radius, the way it opens, where a guest's eyes are, the middle of the table top, and where you stand to take it */
+  booths: { x: number; y: number; z: number; r: number; face: number; eye: V3; table: V3; stand: { x: number; z: number }; box: boolean }[];
   dance: { xHalf: number; z0: number; z1: number } | null;
   /** the neon name: centre, turn about y, width */
   sign: { x: number; y: number; z: number; ry: number; w: number };
@@ -370,8 +372,62 @@ function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLay
   // ---- a leather banquette along the wall facing the bar, between the pilasters ----
   if (spec.seating !== 'rows') for (let i = 0; i + 1 < colZ.length; i++) {
     const a = colZ[i] + colR * 1.9, b = colZ[i + 1] - colR * 1.9; if (colZ[i] < 1.8 || b - a < 1.2) continue;
+    if (spec.booths.some((q) => q.x + q.r > xHalf - 0.75 && q.z + q.r > a && q.z - q.r < b)) continue;             // a booth has this stretch of the wall
     K.box('lacquer', [xHalf - 0.6, 0, a], [xHalf, 0.16, b], 'Xy'); K.box('leather', [xHalf - 0.62, 0.16, a], [xHalf, 0.46, b], 'Xy');
     K.box('leather', [xHalf - 0.14, 0.46, a], [xHalf, 1.02, b], 'Xy'); K.box('brass', [xHalf - 0.15, 1.02, a], [xHalf, 1.04, b], 'Xy');
+  }
+
+  // ---- horseshoe booths, open towards the band: channelled leather in a lacquer shell with brass bands, on a low plinth, a lamp on the table ----
+  const booths: ClubLayout['booths'] = spec.booths.map((q) => {
+    const { x, z, r: R, face } = q, base = q.up ?? 0, step = q.up ? 0.24 : 0.15, y = base + step, half = 0.82, t0 = face + half, t1 = face + Math.PI * 2 - half, Rs = R - 0.17, Ri = Rs - 0.45, Rt = Ri - 0.05;
+    const P = (rad: number, t: number, h: number): V3 => [x + Math.cos(t) * rad, y + h, z + Math.sin(t) * rad], T = (a: number): number => t0 + (t1 - t0) * a, ribs = Math.round((t1 - t0) * Rs / 0.15);
+    // a profile (radius, height) swept round the horseshoe; `up`: how much it looks up rather than in at the table; `rib`: the channels sewn into the back
+    const sweep = (m: ClubMat, n: number, prof: [number, number][], up: number, rib = 0): void => K.patch(m, n, prof.length - 1, (a, b) => {
+      const [rad, h] = prof[Math.round(b * (prof.length - 1))], c = Math.abs(Math.sin(a * Math.PI * ribs)); return P(rad - rib * Math.sqrt(c), T(a), h);
+    }, { out: (a) => { const s = up < 0 ? 1 : -1; return [s * Math.cos(T(a)), Math.max(0, up), s * Math.sin(T(a))]; }, dens: 18, ...(m === 'leather' ? { uv: (a: number, b: number): [number, number] => [a * ribs * 0.15, b * 0.6] } : {}) });   // the drawn leather's own channels fall on the sewn ones
+    K.cyl('lacquer', [x, base, z], R + 0.1, R + 0.1, step, 48); K.disc('carpet', [x, y, z], R + 0.1, 1, 48); K.tube('brass', (t) => [x + Math.cos(t * Math.PI * 2) * (R + 0.1), y - 0.012, z + Math.sin(t * Math.PI * 2) * (R + 0.1)], 0.014, 48, 5);
+    sweep('lacquer', 48, [[Ri + 0.06, 0], [Ri + 0.06, 0.12]], 0);
+    sweep('leather', 60, [[Ri + 0.05, 0.12], [Ri + 0.005, 0.16], [Ri, 0.34], [Ri + 0.02, 0.41], [Ri + 0.08, 0.45], [Ri + 0.2, 0.462], [Rs + 0.02, 0.44]], 1);
+    sweep('leather', ribs * 6, [[Rs, 0.43], [Rs - 0.012, 0.56], [Rs, 0.74], [Rs + 0.03, 0.9], [Rs + 0.055, 1.0]], 0.2, 0.028);
+    K.tube('leather', (t) => P(Rs + 0.09, T(t), 1.02), 0.062, 56, 8, 16);
+    sweep('lacquer', 48, [[R, 0], [R, 1.0]], -1);
+    for (const h of [0.1, 0.52, 0.94]) K.tube('brass', (t) => P(R + 0.002, T(t), h), 0.011, 48, 4);
+    // the ends of the horseshoe: a stepped panel, brass along its steps
+    for (const [t, s] of [[t0, -1], [t1, 1]] as const) {
+      const e: V3 = [Math.cos(t), 0, Math.sin(t)], n: V3 = [-Math.sin(t) * s, 0, Math.cos(t) * s];
+      for (const [ra, rb, h] of [[Ri - 0.02, Ri + 0.2, 0.52], [Ri + 0.2, Rs - 0.06, 0.74], [Rs - 0.06, R + 0.015, 1.1]] as const) {
+        const o = P(ra, t, 0), w = mul(e, rb - ra), up: V3 = [0, h, 0], th = mul(n, 0.05);
+        K.quad('lacquer', add(o, th), w, up, n); K.quad('lacquer', o, w, up, mul(n, -1)); K.quad('lacquer', o, th, up, mul(e, -1)); K.quad('lacquer', add(o, w), th, up, e);
+        K.quad('brass', add(add(o, up), mul(n, -0.004)), w, mul(n, 0.058), [0, 1, 0]); K.quad('brass', add(add(o, up), mul(n, 0.054)), w, [0, -0.02, 0], n);
+      }
+    }
+    // the table and its lamp, on the side of it nearest the band
+    K.cyl('tableTop', P(0, 0, 0.7), Rt, Rt, 0.035, 36, { caps: 'Yy', dens: 30 }); K.tube('brass', (t) => P(Rt + 0.002, t * Math.PI * 2, 0.718), 0.014, 40, 5);
+    K.cyl('lacquer', P(0, 0, 0.03), 0.07, 0.045, 0.67, 10); K.cyl('brass', P(0, 0, 0), 0.24, 0.22, 0.03, 20, { caps: 'Y' });
+    const lt = face + 1.12, lr = Rt * 0.8, L0 = (h: number): V3 => P(lr, lt, h);
+    K.cyl('brass', L0(0.735), 0.042, 0.034, 0.012, 24, { caps: 'Y' }); K.cyl('brass', L0(0.747), 0.03, 0.007, 0.02, 20); K.cyl('brass', L0(0.767), 0.006, 0.005, 0.12, 8);
+    K.cyl('amber', L0(0.877), 0.066, 0.034, 0.07, 28); K.cyl('brass', L0(0.874), 0.0675, 0.0665, 0.004, 28); K.cyl('brass', L0(0.946), 0.036, 0.008, 0.014, 20, { caps: 'Y' }); K.ball('brass', L0(0.966), 0.008);
+    const lp = L0(0.91), lq = L0(0.75); glow(lp[0], lp[1], lp[2], 0.6); glow(lq[0], lq[1], lq[2], 0.3);
+    const box = !!q.up, eye = P(Rs - 0.3, face + Math.PI, 1.18), out = R + 0.75;
+    return { x, y, z, r: R, face, eye, table: P(0, 0, 0.735), stand: box ? { x: xHalf - 1.5, z } : { x: x + Math.cos(face) * out, z: z + Math.sin(face) * out }, box };
+  });
+  // a box on the side wall for a booth that is up there: a half-round balcony on stepped corbels, velvet along its rail
+  for (const q of spec.booths) if (q.up) {
+    const sx = Math.sign(q.x), wx = sx * xHalf, RB = xHalf - Math.abs(q.x) + q.r + 0.32, y = q.up, mid = sx > 0 ? Math.PI : 0, a0 = mid - Math.PI / 2, a1 = mid + Math.PI / 2;
+    const at = (rad: number, t: number, h: number): V3 => [wx + Math.cos(a0 + (a1 - a0) * t) * rad, h, q.z + Math.sin(a0 + (a1 - a0) * t) * rad];
+    const half = (m: ClubMat, rad: number, h: number, sy: number): void => K.patch(m, 28, 1, (a, b) => at(rad * b, a, h), { out: [0, sy, 0], uv: (_a, _b, p) => [p[0], p[2]], cuv: (a, b) => [0.5 + Math.cos(a * Math.PI) * b * 0.5, Math.sin(a * Math.PI) * b], size: [rad * 2, rad] });
+    const ring = (m: ClubMat, rad: number, h0: number, h1: number, inside = false): void => K.patch(m, 40, 1, (a, b) => at(rad, a, h0 + (h1 - h0) * b), { out: (a) => { const t = a0 + (a1 - a0) * a, s = inside ? -1 : 1; return [Math.cos(t) * s, 0, Math.sin(t) * s]; } });
+    half('carpet', RB, y, 1);
+    for (const [k, rr] of [1, 0.78, 0.56, 0.34].entries()) { const top = y - k * 0.17; half(k % 2 ? 'lacquer' : 'plaster', RB * rr, top - 0.17, -1); ring(k % 2 ? 'lacquer' : 'plaster', RB * rr, top - 0.17, top); K.tube('brass', (t) => at(RB * rr + 0.004, t, top - 0.16), 0.014, 40, 5); }
+    K.tube('neon', (t) => at(RB * 0.8, t, y - 0.185), 0.012, 40, 5);
+    ring('lacquer', RB + 0.03, y, y + 0.78); ring('leather', RB - 0.03, y, y + 0.78, true);
+    for (const h of [0.08, 0.36, 0.42, 0.68]) K.tube('brass', (t) => at(RB + 0.034, t, y + h), 0.012, 40, 4);
+    for (let i = 0; i <= 14; i++) { const t = (i + 0.5) / 15, p = at(RB + 0.036, t, y + 0.1); K.bar('brass', p, [p[0], y + 0.34, p[2]], 0.01, 4); }
+    K.tube('velvet', (t) => at(RB, t, y + 0.8), 0.07, 44, 8, 16);
+    for (const s of [-1, 1]) {                                                                              // the curtains drawn back at either side of the box
+      K.patch('velvet', 28, 3, (a, b) => { const w = 0.62 - 0.2 * Math.sin(b * Math.PI), d = 0.1 + 0.05 * Math.sin(a * Math.PI * 9); return [wx - sx * d, y + 2.75 * b, q.z + s * (RB - 0.1 - a * w)]; }, { out: [-sx, 0, 0] });
+    }
+    K.box('brass', [wx - sx * 0.2, y + 2.72, q.z - RB + 0.02], [wx, y + 2.8, q.z + RB - 0.02], sx > 0 ? 'X' : 'x'); K.box('lacquer', [wx - sx * 0.24, y + 2.8, q.z - RB - 0.05], [wx, y + 3.02, q.z + RB + 0.05], sx > 0 ? 'X' : 'x');
   }
 
   // ---- the house: tables with lamps (or theatre rows), where chairs and patrons go ----
@@ -458,7 +514,7 @@ function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLay
   for (let i = 0; i < 3; i++) { const x = (i - 1) * bw * 0.32, from: V3 = [x, pipeY, pipeZ], to: V3 = [x * 0.9, dH + 0.9, -bd * 0.5], d = len(sub(to, from)); stageLights.push({ from, to, angle: Math.min(0.75, Math.atan((bw * 0.24) / d)), color: 0xffc488, watts: 7 * d * d }); }
   { const from: V3 = [0, Math.min(H - 0.25, dH + 3.6), -bd - 0.3], to: V3 = [0, dH + 1.2, 0.8], d = len(sub(to, from)); stageLights.push({ from, to, angle: 0.95, color: spec.blue, watts: 3 * d * d }); }
 
-  return { K, layout: { bounds: { xHalf, zBack, zFront, height: H }, wainH, tableSpots, chairs, patrons, barCentre, bottles, stools, dance, sign, mirrorBall, fans, marquee, glows, smoke, entrance: { x: xd, z: zFront - 0.9 }, stageLights } };
+  return { K, layout: { bounds: { xHalf, zBack, zFront, height: H }, wainH, tableSpots, chairs, patrons, barCentre, bottles, stools, booths, dance, sign, mirrorBall, fans, marquee, glows, smoke, entrance: { x: xd, z: zFront - 0.9 }, stageLights } };
 }
 
 const lin = (c: number): number => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };

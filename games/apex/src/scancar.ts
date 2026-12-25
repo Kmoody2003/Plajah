@@ -15,6 +15,7 @@ import { bodyDetail } from './bodyDetail';
 // The generated mesh is only the shell. Paint is one solid clearcoat colour, wheels / brakes / suspension / engine / exhaust / lamps /
 // trim are built from the spec, and the doors, hood and trunk are real separate panels that open.
 import * as THREE from 'three';
+import { foldOpponent, foldRigPanels } from './carFold';
 import { buildTriClassIndex, forceHeroLod, installScreenSizeLod, transferTriClass, type TriClassIndex } from './carLodShare';
 import { attachCarKit } from './carKit';
 import { addSpinBlur } from './wheelBlur';
@@ -24,10 +25,11 @@ import { batchStatic, mergeByMaterial } from './carBatch';
 import { buildBodyGeometry } from './sovbody';
 import { buildDetailedEngine, type EngineArch } from './engineModels';
 import { type Vtx, toTris, toGeometry, clipRegion, splitUnion, boxRegion, sideRegion, toMesh, thicken, plane, type Tri, type Region } from './scanparts';
-import { createApexCarPaintTslMaterial, createShellPaintTslMaterial, createShellTrimTslMaterial, shellPaintSplit } from './tsl/carPaintTsl';
+import { createApexCarPaintTslMaterial, createShellPaintTslMaterial, createShellTrimTslMaterial, createWheelMetalTslMaterial, shellPaintSplit } from './tsl/carPaintTsl';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { createHeadBeamMesh } from './tsl/headBeamTsl';
+import { byteMedian, ownFrame } from './carLoadFast';
 import { createLampGlowMesh, fitLampAnchors, setLampState, type LampAnchor } from './tsl/lampGlowTsl';
 import { contactPatch, floorUV } from '../../../playkit/render/contactPatch';
 import { ShotDetail, sharedAsset } from '../../../playkit/render/shotDetail';
@@ -1122,10 +1124,9 @@ function shellPalette(geos: THREE.BufferGeometry[], px: { w: number; h: number; 
     if (hist[best] < 0.06 * total) break;
     const br = best >> 6, bg = (best >> 3) & 7, bb = best & 7;
     const near = (q: number): boolean => Math.abs((q >> 6) - br) <= 1 && Math.abs(((q >> 3) & 7) - bg) <= 1 && Math.abs((q & 7) - bb) <= 1;
-    const ch: number[][] = [[], [], []];
-    for (let i = 0; i < cell.length; i++) if (near(cell[i])) { ch[0].push(rgb[i * 3]); ch[1].push(rgb[i * 3 + 1]); ch[2].push(rgb[i * 3 + 2]); }
-    const med = (l: number[]): number => { l.sort((p, q) => p - q); return l[l.length >> 1] ?? 0; };
-    keys.push(new THREE.Vector3(lin(med(ch[0])), lin(med(ch[1])), lin(med(ch[2]))));
+    const ch = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]; let inCell = 0;
+    for (let i = 0; i < cell.length; i++) if (near(cell[i])) { inCell++; ch[0][rgb[i * 3]]++; ch[1][rgb[i * 3 + 1]]++; ch[2][rgb[i * 3 + 2]]++; }
+    keys.push(new THREE.Vector3(lin(byteMedian(ch[0], inCell)), lin(byteMedian(ch[1], inCell)), lin(byteMedian(ch[2], inCell))));
     for (let i = 0; i < 512; i++) if (near(i)) hist[i] = 0;
   }
   return keys;
@@ -1728,7 +1729,8 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   const solid = !!T.solidMaterials;
   const liveryAtlas = !!T.liveryAtlas;
   const panelDir = T.panelDir && (solid || !carZonesOff()) ? T.dir + T.panelDir : null;
-  const panelSpecs = (lean || (T.panelDir && !panelDir) || (T.zones === 'coachwork/' && !coachwork) ? {} : (T.panels ?? {})) as Record<string, TexturedPanel>;
+  // every tier has working panels (12-22): other players see a door open, whatever either machine runs. Shut, they cost nothing extra (carFold.ts)
+  const panelSpecs = ((T.panelDir && !panelDir) || (T.zones === 'coachwork/' && !coachwork) ? {} : (T.panels ?? {})) as Record<string, TexturedPanel>;
   const pnames = Object.keys(panelSpecs);
   const side = THREE.FrontSide;
   // an open panel shows the shell's inside: a dark lining on the back faces (door cards, hood and boot liners), not the paint
@@ -1833,11 +1835,14 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     ? new THREE.Matrix4().makeTranslation(align.shiftX ?? 0, 0, align.shiftZ ?? 0)
         .multiply(new THREE.Matrix4().makeRotationY((align.yawDeg ?? 0) * Math.PI / 180))
     : null;
+  // a rival comes in while the player drives: each stage of its build waits for a frame of its own (carLoadFast.ts); the player's car is waited for, and doesn't
+  const breathe = (): Promise<void> | undefined => (player || film ? undefined : ownFrame());
   const loadParts = async (file: string): Promise<Record<string, THREE.BufferGeometry>> => {
     const url = `${panelDir ?? zoneDir ?? racePaint ?? T.dir}${file}.glb`;
     let glp = _glbShared.get(url);
     if (!glp) { glp = loader.loadAsync(url); _glbShared.set(url, glp); glp.catch(() => _glbShared.delete(url)); }
     const gl = await glp;
+    await breathe();
     const parts: Record<string, THREE.BufferGeometry> = {};
     gl.scene.updateMatrixWorld(true);
     gl.scene.traverse((o) => {
@@ -1882,6 +1887,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     Promise.all(levels.map(async ([dist, file]) => [dist, await loadParts(file)] as [number, Record<string, THREE.BufferGeometry>])),
     solid ? null : load('base', true), solid ? null : load('nrm', false), solid || liveryAtlas ? null : load('mr', false),
   ]);
+  await breathe();
   // wheel-arch liners + the fitted cabin (carInterior.ts), measured on lod1 before any panel is moved onto its hinge; built once per model
   const movingCards = (coachwork || !!panelDir) && pnames.includes('doorL') && !NO_INTERIOR && !OLD_PANEL_CABIN;
   const interior = createCarInterior(movingCards ? spec.id + ':hinged' : spec.id, lean, () => ({
@@ -1937,6 +1943,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   const pxUrl = `${T.dir}base_1024.jpg`;
   if (!solid && !_pxShared.has(pxUrl)) _pxShared.set(pxUrl, loadPixels(pxUrl));
   const basePx = solid ? null : await _pxShared.get(pxUrl)!;
+  await breathe();
   let palette = _palShared.get(pxUrl);
   if (!palette && basePx && files.length) { palette = shellPalette(Object.values(files[0][1]), basePx); _palShared.set(pxUrl, palette); }
   palette?.forEach((k, i) => delightKeys[i]?.copy(k));                            // no pixels (e.g. CORS): the keys stay zero and the map is untouched
@@ -2106,9 +2113,17 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         baseLevels.set(lod, lod.levels[0].object);
         replace(lod, lvl);
       }
+      // the shell the replay shows takes the race's dents too: it joins the car's body list once, and the damage is laid on again
+      const body = (g.userData.kit as { bodyMeshes: THREE.Mesh[] } | undefined)?.bodyMeshes;
+      if (body) for (const { lvl } of entries) for (const o of lvl.children) {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !m.userData.lining && !m.userData.sharedShell && !body.includes(m)) body.push(m);
+      }
+      (g.userData.onShellSwap as (() => void) | undefined)?.();
     }, () => {
       baseLevels.forEach((base, lod) => replace(lod, base));
       baseLevels.clear();
+      (g.userData.onShellSwap as (() => void) | undefined)?.();
     });
   }
   if (map && nrm && (mr || liveryAtlas) && texSize < 2048) {
@@ -2155,7 +2170,13 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   g.userData.wheelLayout = wheelLayoutFrom(WH.map((w) => w.root), W.scale);
   // what an open panel shows: cabin and driver behind the doors, the engine under the hood, the boot under the lid.
   // Hidden while their panel is shut (nothing of them shows through the opaque generated glass).
-  const inside: { grp: THREE.Object3D; panels: string[]; always?: boolean }[] = [];
+  const inside: { grp: THREE.Object3D; panels: string[]; always?: boolean; build?: () => void }[] = [];
+  /** the engine bay and the trunk tray are hundreds of parts: off the high tier and on every opponent they are built when their lid first opens */
+  const addInside = (make: () => THREE.Object3D, panels: string[]): void => {
+    if (!lean && player) { const o = make(); g.add(o); inside.push({ grp: o, panels }); return; }
+    const grp = new THREE.Group(); grp.name = 'lazy-inside'; g.add(grp);
+    inside.push({ grp, panels, build: () => { const o = make(); grp.add(o); batchStatic(grp); if (getRegionTslContext()) sanitizeObjectForWebGPU(grp); } });
+  };
   if (pnames.length) {
     const accent = Number(spec.accent ?? spec.paint);
     if (OLD_PANEL_CABIN || NO_INTERIOR) {
@@ -2167,10 +2188,11 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     inside.push({ grp: cab, panels: pnames.filter((n) => n.startsWith('door')) });   // (only with a door open: the fitted interior covers the shut-door view)
     }
     const motorPanel = panelDir && spec.engine?.layout === 'mid-v8' ? 'trunk' : 'hood';
-    if (spec.engine && panelSpecs[motorPanel]) {
-      const e = buildDetailedEngine(stockEngineBay(spec.id, spec.engine));
+    if (spec.engine && panelSpecs[motorPanel]) addInside(() => {
+      const e = buildDetailedEngine(stockEngineBay(spec.id, spec.engine!));
       if (panelDir) {
         const box = (panelSpecs[motorPanel] as TexturedPanel & {box:number[][]}).box;
+        e.scale.setScalar(1); e.position.set(0, 0, 0);          // it comes already shrunk: measure it full size, since the fit below replaces its scale
         const bounds = new THREE.Box3().setFromObject(e);
         const size = bounds.getSize(new THREE.Vector3());
         const center = bounds.getCenter(new THREE.Vector3());
@@ -2178,18 +2200,19 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         e.scale.setScalar(scale);
         e.position.set(-center.x*scale, box[0][1]-bounds.max.y*scale, (box[0][2]+box[1][2])/2-center.z*scale);
       }
-      g.add(e); inside.push({ grp: e, panels: [motorPanel] });
-    }
-    if (panelDir) {
-      const storage = motorPanel === 'trunk' ? 'hood' : 'trunk';
+      return e;
+    }, [motorPanel]);
+    const storage = motorPanel === 'trunk' ? 'hood' : 'trunk';
+    if (panelDir) addInside(() => {
       const box = (panelSpecs[storage] as TexturedPanel & {box:number[][]}).box;
       const tray = buildTrunk(-2,0.50,0.89);
       const bounds = new THREE.Box3().setFromObject(tray);
       const size = bounds.getSize(new THREE.Vector3()), center = bounds.getCenter(new THREE.Vector3());
       tray.scale.set(1,Math.min(1,(box[0][1]-0.14)/size.y),(box[1][2]-box[0][2])/size.z);
       tray.position.set(-center.x,box[0][1]-bounds.max.y*tray.scale.y,(box[0][2]+box[1][2])/2-center.z*tray.scale.z);
-      g.add(tray); inside.push({grp:tray,panels:[storage]});
-    } else if (panelSpecs.trunk) { const tb = coachwork ? buildTrunk(-2.02, 0.535, 0.91) : buildTrunk(-2.22, 0.6, 1.0); g.add(tb); inside.push({ grp: tb, panels: ['trunk'] }); }
+      return tray;
+    }, [storage]);
+    else if (panelSpecs.trunk) addInside(() => (coachwork ? buildTrunk(-2.02, 0.535, 0.91) : buildTrunk(-2.22, 0.6, 1.0)), ['trunk']);
   }
   // a 'driver' group in buildDriver's frame even when there is no stand-in figure: the game seats the player's avatar in it
   let drv = g.getObjectByName('driver');
@@ -2203,9 +2226,11 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     const st = batchStatic(g, [...WH.flatMap((w) => [w.root, w.spin, w.steer]), lightPools.group, ...inside.map((i) => i.grp), drv]);
     (window as unknown as { carBatch: unknown }).carBatch = st;
   }
+  await breathe();
   g.add(lodFor('body', new THREE.Vector3()));                                      // after batching: merging would fold the LOD levels into one mesh
   const pivots: Record<string, { pivot: THREE.Group; axis: THREE.Vector3; angle: number; t: number; target: number }> = {};
   for (const name of pnames) {
+    await breathe();
     const ps = panelSpecs[name];
     const hinge = new THREE.Vector3(ps.hinge[0], ps.hinge[1], ps.hinge[2]);
     const pivot = new THREE.Group();
@@ -2232,6 +2257,7 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
     g.add(pivot);
     pivots[name] = { pivot, axis: new THREE.Vector3(ps.axis[0], ps.axis[1], ps.axis[2]).normalize(), angle: ps.open, t: 0, target: 0 };
   }
+  await breathe();
   // moving-parts kit (carKit.ts): suspension that follows the wheels, dents on the shell itself, the cockpit for the Dash / Driver views
   g.updateMatrixWorld(true);
   const bodyMeshes: THREE.Mesh[] = [];
@@ -2256,8 +2282,9 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
   g.userData.setHero = (on: boolean): void => { shot.setActive(on); forceHeroLod(g, on); };
   let tailGlow = 0.12;
   const wd = makeWheelDrive();                                                       // per-wheel spin, Ackermann steer and disc heat from the sim (car.ts)
-  return {
+  const rig: CarRig = {
     group: g,
+    wheelNodes: WH,
     paint: {
       set: (o) => {
         if (o.color !== undefined) setPaintColor(o.color);
@@ -2309,9 +2336,14 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         p.t += (p.target - p.t) * Math.min(1, dt * 5);
         p.pivot.quaternion.setFromAxisAngle(p.axis, p.angle * p.t);
       }
-      for (const i of inside) i.grp.visible = !!i.always || i.panels.some((k) => (pivots[k]?.t ?? 0) > 0.01 || (pivots[k]?.target ?? 0) > 0.01);
+      for (const i of inside) {
+        i.grp.visible = !!i.always || i.panels.some((k) => (pivots[k]?.t ?? 0) > 0.01 || (pivots[k]?.target ?? 0) > 0.01);
+        if (i.grp.visible && i.build) { const make = i.build; i.build = undefined; make(); }
+      }
     },
   };
+  if (lean && player) foldRigPanels(rig);                                          // an opponent's are joined in loadScanOpponentCar
+  return rig;
 }
 
 // Automatically discover every built vehicle spec in games/apex/car/<id>/spec.json
@@ -2695,6 +2727,9 @@ export async function loadScanOpponentCar(
     try {
       const rig = _oppPool.get(id)?.shift() ?? await loadTexturedScanCar(texSpec, false, quality === 'hero' || CIRCUIT_OPP_CANDIDATES.includes(id));
       rig.group.position.set(0, 0, 0); rig.group.rotation.set(0, 0, 0); rig.group.removeFromParent();
+      await ownFrame();
+      foldOpponent(rig, getRegionTslContext() ? createWheelMetalTslMaterial : null);     // ~80 draws to ~25 while its doors are shut (carFold.ts)
+      rig.group.userData.panels = rig.panels;                                            // an online player's doors, hood and trunk: panels.set('doorL', 1)
       rig.paint?.set({ color: new THREE.Color(paintHex).getHex() });
       rig.group.userData.update = rig.update;
       return rig.group;

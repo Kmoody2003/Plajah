@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Cpu, Globe, GraduationCap, Lightbulb, Music2, Palette, Sparkles, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import { gamer, isSignedIn, failed, type MatchView } from '../../../services/gamerNet/client';
 import { tableGame } from '../../../services/gamerNet/games/table';
+import { thinkMove } from '../../../services/gamerNet/games/tableBot';
 import { ChessBoard, CheckersBoard, DominoTable } from './TableBoards';
 import CardTable from './CardTable';
 import TunkTable from './TunkTable';
@@ -19,12 +20,14 @@ import SoloTable, { SOLO_GAMES } from './SoloTable';
 import TourneyHub from './TourneyHub';
 import { coachTip, howTo, isNewTo } from '../../../services/gamerNet/howto';
 import { VenueBackdrop } from '../cards/VenueBackdrop';
+import { SpotFrame, SpotPicker, inPlace, spotName, type SpotId } from './PlaySpots';
 import ParlorLocker from '../cards/ParlorLocker';
 import { applyLedger, recordParlor, useNitro, useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 import { NitroBurst, NitroToggle } from '../cards/NitroBurst';
 import { startParlorSync } from '../../../services/gamerNet/cosmetics/cloud';
-import { useSfxPrefs } from '../../../services/gamerNet/sfx/parlorSfx';
-import { useTableSfx } from '../../../services/gamerNet/sfx/useTableSfx';
+import { setSfxRoom, useSfxPrefs } from '../../../services/gamerNet/sfx/parlorSfx';
+import { useTableMoments } from './useTableMoments';
+import TableFx from './TableFx';
 import type { RhythmSettings } from './RhythmCheckers';
 import type { GrooveTempo } from '../../../services/gamerNet/rhythm/checkersGroove';
 import GameInviteSheet from '../together/GameInviteSheet';
@@ -72,7 +75,6 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
   const [coach, setCoach] = useState(() => isNewTo(gameId));
   const newHere = useMemo(() => isNewTo(gameId), [gameId, learn]); // eslint-disable-line react-hooks/exhaustive-deps
   const [screen, setScreen] = useState<Screen>('lobby');
-  const [stage3d, setStage3d] = useState(true);
   const [locker, setLocker] = useState(false);
   const [tourney, setTourney] = useState(false);
   const look = useParlorLook();
@@ -93,15 +95,22 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
   const startCpu = (rhythm = rhythmOn) => { setRhythmOn(rhythm && g.id === 'checkers'); recorded.current = false; cpuGame.current += 1; setLocal(g.initial()); setScreen('cpu'); };
   const localView = local ? (g.viewFor ? g.viewFor(local, 0) : local) : '';
   const cpuTip = useMemo(() => (coach && screen === 'cpu' && localView && localTurn === 0 ? tipFor(g.id, localView, 0) : ''), [coach, screen, localView, localTurn, g.id]);
+  // The last tip stays up, dimmed, while the CPU plays, so the table below never jumps.
+  const shownTip = useRef('');
+  if (cpuTip) shownTip.current = cpuTip; else if (!coach || screen !== 'cpu') shownTip.current = '';
   const localMove = (mv: unknown) => { if (localTurn !== 0) return; const n = g.apply(local, 0, mv); if (n) setLocal(n); };
   useEffect(() => {
     if (screen !== 'cpu' || localTurn !== 1) return;
-    const h = setTimeout(() => {
-      const view = g.viewFor ? g.viewFor(local, 1) : local;
-      const n = g.apply(local, 1, g.botMove(view, 1));
+    // The CPU thinks in a worker while the last move settles on the table; both must finish before it plays.
+    let live = true;
+    const view = g.viewFor ? g.viewFor(local, 1) : local;
+    const settle = new Promise<void>(r => setTimeout(r, g.partnered ? 700 : 520));
+    void Promise.all([thinkMove(g.id, view, 1), settle]).then(([move]) => {
+      if (!live) return;
+      const n = g.apply(local, 1, move);
       if (n) setLocal(n);
-    }, g.partnered ? 700 : 450);
-    return () => clearTimeout(h);
+    });
+    return () => { live = false; };
   }, [screen, local, localTurn, g]);
   useEffect(() => {
     if (screen !== 'cpu' || !localOutcome || recorded.current) return;
@@ -227,6 +236,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
     if (matchId && m && (m.status === 'active' || m.status === 'waiting')) await gamer.resign(matchId);
     setMatchId(null); setMv(null); setInviteCode(''); setScreen('lobby');
   };
+  const [spot, setSpot] = useState<SpotId | null>(null);
   const back = () => {
     if (screen === 'online') { void leaveOnline(); return; }
     if (searching) void cancelSearch();
@@ -244,8 +254,12 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
 
   // ───────────── sound
   const outcomeFor = (winner: number | null | undefined, draw: boolean, me: number) => (draw || winner === null || winner === undefined ? 'tie' : winner === me ? 'win' : 'lose') as 'win' | 'lose' | 'tie';
-  useTableSfx({
+  useEffect(() => { setSfxRoom(look.venue.id); }, [look.venue.id]);
+  useTableMoments({
     game: g.id,
+    me: screen === 'online' ? you : 0,
+    onBeat: g.id === 'checkers' && rhythmOn,
+    winText: nitro ? '' : g.partnered ? 'Your team wins' : 'You win',
     view: screen === 'cpu' ? localView : screen === 'online' && m && m.status !== 'waiting' && you >= 0 ? m.state : '',
     myTurn: screen === 'online' ? myTurn : localTurn === 0,
     pingTurn: screen === 'online',
@@ -263,46 +277,34 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
     return (won ? (g.partnered ? 'Your team wins!' : 'You win!') : g.partnered ? 'Their team wins' : 'You lose') + why;
   };
 
-  const tension =
-    screen === 'online' && m?.status === 'done' ? 0.92 :
-    screen === 'cpu' && localOutcome ? 0.9 :
-    screen === 'online' && m?.status === 'active' && clock > 0 && clock <= 15 ? 0.85 :
-    screen !== 'lobby' ? 0.45 : 0.2;
-
-
   return (
     <div className={`parlor-touch relative min-h-full w-full overflow-x-hidden bg-gradient-to-b from-[#07110e] via-[#070e12] to-[#05080f] text-white${nitro ? ' nitro' : ''}${nitro && ((screen === 'cpu' && localTurn === 0) || (screen === 'online' && myTurn)) ? ' nitro-myturn' : ''}`} data-testid={`table-${g.id}`}>
+      <TableFx />
       {nitro && <NitroBurst
         fire={screen === 'cpu' && localOutcome && !localOutcome.draw && localOutcome.winnerSeat === 0 ? `cpu-${cpuGame.current}` : screen === 'online' && m?.status === 'done' && you >= 0 && m.winnerSeat === you ? `online-${matchId}` : ''}
         title={g.partnered ? 'TEAM WINS' : 'YOU WIN'} />}
-      <VenueBackdrop venue={look.venue} stage3dEnabled={stage3d} tension={tension} className="pointer-events-none fixed inset-0 z-0" />
+      <VenueBackdrop venue={look.venue} className="pointer-events-none fixed inset-0 z-0" />
       {locker && <ParlorLocker onClose={() => setLocker(false)} />}
+      {spot && <SpotFrame spot={spot} game={g.id} title={g.title} onExit={() => setSpot(null)} />}
       {tourney && <TourneyHub gameId={g.id} gameTitle={g.title} onClose={() => setTourney(false)} onPlayMatch={id => { setTourney(false); setMv(null); setInviteCode(''); setMatchId(id); setScreen('online'); }} />}
-      <header className="relative z-10 flex items-center gap-2 border-b border-amber-400/20 bg-black/45 py-2 pl-2.5 pr-14 sm:pr-16 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
+      <header className="relative z-10 flex items-center gap-2 border-b border-amber-400/20 bg-black/45 py-2 pl-2.5 pr-14 sm:pr-16 parlor-head pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
         <button type="button" onClick={back} aria-label={screen === 'lobby' ? 'Back to games' : 'Leave table'} className="tap-chip shrink-0 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-sm font-semibold transition hover:bg-white/15 sm:px-3">←<span className="hidden sm:inline"> {screen === 'lobby' ? 'Games' : 'Leave'}</span></button>
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5 lg:min-w-0 lg:shrink">
           <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/25 to-emerald-600/20 text-xl text-amber-200 shadow-inner sm:flex">
             {GAME_EMBLEM[g.id] ?? '★'}
           </span>
           <div className="min-w-0">
-            <h1 className="truncate text-base font-bold tracking-tight text-amber-50 sm:text-lg">{g.title}</h1>
-            <p className="hidden truncate text-xs text-white/60 sm:block">{g.blurb}</p>
+            <h1 className="text-[14px] leading-tight max-sm:max-w-[4.7rem] sm:whitespace-nowrap font-bold tracking-tight text-amber-50 sm:text-lg">{g.title}</h1>
+            <p className="hidden truncate text-xs text-white/60 lg:block">{g.blurb}</p>
           </div>
         </div>
         <div className="ml-auto flex min-w-0 shrink items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:shrink-0 sm:gap-2 sm:overflow-visible [&::-webkit-scrollbar]:hidden">
           {howTo(g.id) && <button type="button" onClick={() => setLearn(true)} aria-label="How to play" title="How to play" className="tap-chip inline-flex items-center gap-1.5 rounded-full border border-sky-300/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-100 hover:bg-sky-500/25"><GraduationCap size={14} /><span className="hidden sm:inline">Rules</span></button>}
-          {screen === 'cpu' && <button type="button" onClick={() => setCoach(v => !v)} aria-pressed={coach} data-testid="coach-toggle" className={`tap-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${coach ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Lightbulb size={14} /><span className="hidden sm:inline">Coach {coach ? 'on' : 'off'}</span></button>}
-          {g.id === 'checkers' && screen !== 'lobby' && <button type="button" onClick={() => setRhythmOn(v => !v)} aria-pressed={rhythmOn} data-testid="rhythm-toggle" title="Rhythm mode: time your moves to the beat" className={`tap-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${rhythmOn ? 'border-fuchsia-400/60 bg-fuchsia-500/25 text-fuchsia-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Music2 size={14} /><span className="hidden sm:inline">Rhythm {rhythmOn ? 'on' : 'off'}</span></button>}
-          <button type="button" onClick={() => setSfx({ on: !sfx.on })} aria-pressed={sfx.on} aria-label={sfx.on ? 'Mute table sounds' : 'Turn table sounds on'} title={sfx.on ? 'Sound on' : 'Sound off'} data-testid="sfx-toggle" className={`tap-chip inline-flex items-center rounded-full border px-2 py-1 text-xs font-bold ${sfx.on ? 'border-white/20 bg-black/40 text-white/85' : 'border-white/10 bg-black/40 text-white/45'}`}>{sfx.on ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
+          {screen === 'cpu' && <button type="button" onClick={() => setCoach(v => !v)} aria-pressed={coach} data-testid="coach-toggle" className={`tap-chip pt-toggle inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-bold `}><Lightbulb size={14} /><span className="hidden sm:inline">Coach {coach ? 'on' : 'off'}</span></button>}
+          {g.id === 'checkers' && screen !== 'lobby' && <button type="button" onClick={() => setRhythmOn(v => !v)} aria-pressed={rhythmOn} data-testid="rhythm-toggle" title="Rhythm mode: time your moves to the beat" className={`tap-chip pt-toggle inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-bold `}><Music2 size={14} /><span className="hidden sm:inline">Rhythm {rhythmOn ? 'on' : 'off'}</span></button>}
+          <button type="button" onClick={() => setSfx({ on: !sfx.on })} aria-pressed={sfx.on} aria-label={sfx.on ? 'Mute table sounds' : 'Turn table sounds on'} title={sfx.on ? 'Sound on' : 'Sound off'} data-testid="sfx-toggle" className={`tap-chip pt-toggle inline-flex items-center border px-2 py-1 text-xs font-bold `}>{sfx.on ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
           <NitroToggle on={nitro} onChange={setNitro} />
           <button type="button" onClick={() => setLocker(true)} data-testid="style-open" title="Decks and tables" className="tap-chip inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/25"><Palette size={14} /><span className="hidden sm:inline">Style</span></button>
-          {look.venue.stage3d && <button
-            type="button"
-            onClick={() => setStage3d(v => !v)}
-            className="tap-chip hidden rounded-full border border-amber-300/25 bg-black/40 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100/80 transition hover:bg-black/65 md:block"
-          >
-            {stage3d ? '3D Lounge: On' : '3D Lounge: Off'}
-          </button>}
           {screen === 'online' && m?.status === 'active' && (
             <div className={`rounded-full border px-3 py-1 text-sm font-bold tabular-nums ${myTurn ? (clock <= 15 ? 'animate-pulse border-rose-400/60 bg-rose-500/25 text-rose-200' : 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200') : 'border-white/15 bg-white/10 text-white/75'}`} data-testid="turn">
               {myTurn ? <>Your move<span className="hidden sm:inline"> · {clock}s</span></> : <>Their move<span className="hidden sm:inline"> · {clock}s</span></>}<span className="sm:hidden"> {clock}s</span>
@@ -317,7 +319,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
             <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/40 bg-gradient-to-br from-amber-500/25 via-emerald-500/20 to-black/60 text-3xl text-amber-200 shadow-lg">
               {GAME_EMBLEM[g.id] ?? '★'}
             </div>
-            <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300/80">{look.venue.name}</div>
+            <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-amber-300/80">{spotName(look.venue)}</div>
             <h2 className="mt-1 text-2xl font-black tracking-tight text-white">{g.title}</h2>
             <p className="mt-1 text-xs text-white/65">{g.blurb}</p>
           </div>
@@ -333,6 +335,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
           {arrivingCode && signedIn && busy && screen === 'lobby' && (
             <div className="rounded-2xl border border-emerald-400/45 bg-black/55 p-4 text-center font-bold text-emerald-100 backdrop-blur-md" role="status">Taking your seat…</div>
           )}
+          {!inPlace() && !arrivingCode && <SpotPicker venue={look.venue} onPick={id => { if (searching) void cancelSearch(); setSpot(id); }} />}
           {howTo(g.id) && (
             <button type="button" onClick={() => setLearn(true)} data-testid="howto-open" className={`flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left font-bold backdrop-blur-md transition ${newHere ? 'border-sky-300/60 bg-sky-500/20 shadow-lg shadow-sky-500/10 hover:bg-sky-500/30' : 'border-white/15 bg-black/40 hover:border-sky-300/40 hover:bg-black/55'}`}>
               <GraduationCap size={22} className="shrink-0 text-sky-300" />
@@ -408,16 +411,16 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
       )}
 
       {screen === 'cpu' && local && (
-        <div className="relative z-10 px-3 pt-2 sm:p-5">
+        <div className="relative z-10 px-2.5 pt-2 sm:px-5 sm:py-3">
           {localOutcome && (
-            <div className="mx-auto mb-3.5 flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-black/60 px-4 py-3 shadow-xl backdrop-blur-md" data-testid="result">
+            <div className="mx-auto mb-2.5 flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-black/70 px-4 py-2 shadow-xl backdrop-blur-md" data-testid="result">
               <span className="flex items-center gap-2 font-bold text-amber-100"><Sparkles size={16} className="text-amber-300" /> {endLine(localOutcome.winnerSeat, localOutcome.draw, 0, (localOutcome.detail as any)?.reason)}</span>
               <button type="button" onClick={() => startCpu()} className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-sm font-bold text-slate-950">Play again</button>
             </div>
           )}
-          {coach && !localOutcome && localTurn === 0 && cpuTip && (
-            <div className="mx-auto mb-2 flex max-w-xl items-start gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-950/70 px-3 py-2 text-xs text-emerald-50 sm:mb-3 sm:gap-2.5 sm:px-4 sm:py-2.5 sm:text-sm shadow-lg backdrop-blur-md" role="status" data-testid="coach-tip">
-              <Lightbulb size={17} className="mt-0.5 shrink-0 text-emerald-300" /><span><b className="text-emerald-200">Coach: </b>{cpuTip}</span>
+          {coach && !localOutcome && shownTip.current && (
+            <div className="pt-coach" role="status" data-testid={localTurn === 0 ? 'coach-tip' : undefined} data-idle={localTurn === 0 ? undefined : ''}>
+              <Lightbulb size={17} className="shrink-0 text-emerald-300" /><span><b className="text-emerald-200">Coach: </b>{shownTip.current}</span>
             </div>
           )}
           <Board game={g.id} state={localView} you={0} myTurn={localTurn === 0} names={['You', 'CPU']} onMove={localMove} rhythm={rhythm} />
@@ -425,7 +428,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
       )}
 
       {screen === 'online' && (
-        <div className="relative z-10 px-3 pt-2 sm:p-5">
+        <div className="relative z-10 px-2.5 pt-2 sm:px-5 sm:py-3">
           {inviteCode && m?.status === 'waiting' && (
             <div className="mb-4" data-testid="code-card">
               {freshNote && <p className="mx-auto mb-2 max-w-md rounded-xl border border-sky-400/40 bg-sky-950/60 px-3 py-2 text-center text-sm text-sky-100">{freshNote}</p>}

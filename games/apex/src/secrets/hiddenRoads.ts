@@ -29,6 +29,9 @@ export interface HiddenRoad {
   length: number; note?: string;
 }
 
+/** ground a hidden road must not use */
+export type KeepOff = (x: number, z: number) => boolean;
+
 export const STEP = 4;                 // m between samples
 export const COVER = 9;                // m of natural ground over the road for it to count as inside the tunnel (the tube is 7.2 m tall)
 export const LID_HALF = 34;            // the rock lid's half width (past the cutting, which is as wide as a 12 m terrain triangle each side)
@@ -94,9 +97,9 @@ const MOVES: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1,
 /**
  * Survey a road from a to b the way an engineer would on a contour map: the cheapest line on a 16 m lattice where length costs, climbing costs more,
  * and anything past the grade cap costs a great deal (so the line contours round a hill and switches back up a slope instead of going straight
- * over), and open water is avoided. The lattice line is thinned (Douglas-Peucker) to waypoints for the spline.
+ * over), and open water is avoided, as is any ground `keepOff` names (a race track). The lattice line is thinned (Douglas-Peucker) to waypoints for the spline.
  */
-export function routeWay(a: [number, number], b: [number, number], ground: (x: number, z: number) => number, cap: number): [number, number][] {
+export function routeWay(a: [number, number], b: [number, number], ground: (x: number, z: number) => number, cap: number, keepOff?: KeepOff): [number, number][] {
   const C = 16, d = Math.hypot(b[0] - a[0], b[1] - a[1]), M = Math.max(500, d * 0.45);
   const x0 = Math.min(a[0], b[0]) - M, z0 = Math.min(a[1], b[1]) - M;
   const NX = Math.ceil((Math.max(a[0], b[0]) + M - x0) / C) + 1, NZ = Math.ceil((Math.max(a[1], b[1]) + M - z0) / C) + 1;
@@ -115,7 +118,7 @@ export function routeWay(a: [number, number], b: [number, number], ground: (x: n
       const L = C * Math.hypot(di, dj), hv = h[v], hu = h[u];
       const mid = Math.abs(di) + Math.abs(dj) === 3 ? h[(uj + Math.round(dj / 2)) * NX + ui + Math.round(di / 2)] : (hu + hv) / 2;
       const grade = Math.max(Math.abs(mid - hu), Math.abs(hv - mid)) / (L / 2);
-      const wet = hv < 1.5 ? 60 : 0;
+      const wet = hv < 1.5 ? 60 : keepOff?.(x0 + vi * C, z0 + vj * C) ? 400 : 0;
       const c = g[u] + L * (1 + 3 * grade + (grade > cap ? 80 * (grade - cap) : 0) + wet);
       if (c < g[v]) { g[v] = c; from[v] = u; heap.push(c + Math.hypot(vi - ti, vj - tj) * C, v); }
     }
@@ -136,20 +139,20 @@ export function routeWay(a: [number, number], b: [number, number], ground: (x: n
 }
 
 /** the waypoint list with every open span surveyed; the tunnel spans re-indexed to it */
-function surveyed(plan: HiddenRoadPlan, ground: (x: number, z: number) => number, cap: number): { way: [number, number][]; tunnels: [number, number][] } {
+function surveyed(plan: HiddenRoadPlan, ground: (x: number, z: number) => number, cap: number, keepOff?: KeepOff): { way: [number, number][]; tunnels: [number, number][] } {
   const tw = plan.tunnels ?? [];
   if (plan.straight) return { way: plan.way, tunnels: tw };
   const way: [number, number][] = [plan.way[0]], at: number[] = [0];
   for (let i = 0; i < plan.way.length - 1; i++) {
     const bored = tw.some(([a, b]) => i >= a && i < b);
-    const leg = bored ? [plan.way[i], plan.way[i + 1]] : routeWay(plan.way[i], plan.way[i + 1], ground, cap);
+    const leg = bored ? [plan.way[i], plan.way[i + 1]] : routeWay(plan.way[i], plan.way[i + 1], ground, cap, keepOff);
     way.push(...leg.slice(1)); at.push(way.length - 1);
   }
   return { way, tunnels: tw.map(([a, b]) => [at[a], at[b]] as [number, number]) };
 }
 
-export function designHiddenRoad(plan: HiddenRoadPlan, ground: (x: number, z: number) => number): HiddenRoad {
-  const sv = surveyed(plan, ground, (plan.maxGrade ?? (plan.surface === 'gravel' ? 0.14 : 0.10)) * 0.85);
+export function designHiddenRoad(plan: HiddenRoadPlan, ground: (x: number, z: number) => number, keepOff?: KeepOff): HiddenRoad {
+  const sv = surveyed(plan, ground, (plan.maxGrade ?? (plan.surface === 'gravel' ? 0.14 : 0.10)) * 0.85, keepOff);
   plan = { ...plan, way: sv.way, tunnels: sv.tunnels };
   const { xz, seg } = splineWay(plan.way);
   const n = xz.length, g = xz.map((p) => ground(p[0], p[1]));
@@ -297,14 +300,14 @@ export const HIDDEN_PLANS: HiddenRoadPlan[] = [
 ];
 
 /** design every hidden road on the land as graded so far, the ends snapped onto the roads they join; then the shortcut tunnels */
-export function planHiddenRoads(ground: (x: number, z: number) => number, snap: (x: number, z: number) => [number, number] | null, plans = HIDDEN_PLANS): HiddenRoad[] {
+export function planHiddenRoads(ground: (x: number, z: number) => number, snap: (x: number, z: number) => [number, number] | null, plans = HIDDEN_PLANS, keepOff?: KeepOff): HiddenRoad[] {
   const out: HiddenRoad[] = [];
   for (const p of plans) {
     const a = snap(p.way[0][0], p.way[0][1]) ?? p.way[0], b = snap(p.way[p.way.length - 1][0], p.way[p.way.length - 1][1]) ?? p.way[p.way.length - 1];
-    const r = designHiddenRoad({ ...p, way: [a, ...p.way.slice(1, -1), b] }, ground);
+    const r = designHiddenRoad({ ...p, way: [a, ...p.way.slice(1, -1), b] }, ground, keepOff);
     out.push(r);
     const sc = findTunnelShortcut(r, ground, p.id + '-tunnel', p.name.replace(/ (Road|Track|Run)$/, '') + ' Tunnel');
-    if (sc) { const t = designHiddenRoad(sc, ground); if (t.tunnels.length) out.push(t); }
+    if (sc) { const t = designHiddenRoad(sc, ground, keepOff); if (t.tunnels.length && !t.xz.some((q) => keepOff?.(q[0], q[1]))) out.push(t); }
   }
   return out;
 }

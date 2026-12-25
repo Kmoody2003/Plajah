@@ -96,7 +96,7 @@ export const TELEMETRY_GAMES: readonly GameCatalog[] = [
   {
     id: 'apex-elohim', title: 'Plajah Motorsport Apex',
     modes: ['free_roam', 'race', 'festival', 'online', 'showroom'],
-    levels: ['free', 'ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'great_lakes_cliff_raceway', 'superior_range_circuit', 'escarpment_circuit', 'pinewood_rally_stage'],
+    levels: ['free', 'ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'great_lakes_cliff_raceway', 'superior_range_circuit', 'escarpment_circuit', 'pinewood_rally_stage', 'riverwalk_arts_short_course', 'lumina_night_street_circuit', 'lumina_bay_bridge_loop', 'belle_isle_street_circuit', 'belle_isle_heritage_course', 'vintners_vale_circuit', 'strait_point_circuit', 'fjordgate_ring'],
     tutorialSteps: ['throttle', 'steer', 'brake', 'handbrake', 'camera', 'reset', 'map', 'event'],
     tutorialLabels: { throttle: 'Throttle', steer: 'Steer', brake: 'Brake / reverse', handbrake: 'Handbrake drift', camera: 'Change camera', reset: 'Reset car', map: 'Open the map', event: 'Start an event' },
     events: {

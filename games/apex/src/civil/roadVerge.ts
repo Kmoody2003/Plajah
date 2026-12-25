@@ -1,4 +1,5 @@
 import { TERMINAL_POSTS } from './guardrail';
+export { sameRoad } from './guardrail';
 /**
  * roadVerge.ts — the verge a highway department builds where a road stands above the ground beside it: past the pavement's edge a gravel shoulder (GRAVEL m,
  * falling 5 % away from the road), then an earth fill slope at 1 : SLOPE down to where it meets the ground. A car that leaves the road can drive back up it.
@@ -31,6 +32,29 @@ export interface VergeRail { road: string; side: 1 | -1; pts: [number, number, n
 export interface VergeStats { stations: number; verged: number; flush: number; railed: number; held: number; meanRun: number; maxDrop: number;
   /** why a station got no verge: no drop at the edge, the ground rising past it, water, another road there */
   why?: Record<string, number> }
+
+/** Roads that carry on from one another end to end, as one road ('k0+s2'): planned apart, each verge stopped square at the join and the outside of the bend
+ *  between them was left open down to the bare ground. Only where exactly two ends meet, and the way on bends less than 60 degrees. */
+export function joinVergeRoads<T extends VergeRoad>(roads: T[], reach = 3): T[] {
+  const out: (T | null)[] = roads.map((r) => ({ ...r }));
+  const ends = roads.flatMap((r) => (r.pts.length > 1 ? [r.pts[0], r.pts[r.pts.length - 1]] : []));
+  const dir = (p: [number, number][]): [number, number] => { const n = p.length, l = Math.hypot(p[n - 1][0] - p[n - 2][0], p[n - 1][1] - p[n - 2][1]) || 1; return [(p[n - 1][0] - p[n - 2][0]) / l, (p[n - 1][1] - p[n - 2][1]) / l]; };
+  for (let i = 0; i < out.length; i++) for (let again = true; again && out[i];) {
+    again = false;
+    for (let j = 0; j < out.length && !again; j++) {
+      const A = out[i]!, B = out[j]; if (!B || i === j || A.pts.length < 2 || B.pts.length < 2 || A.cls === 'circuit' || B.cls === 'circuit') continue;
+      for (const fa of [false, true]) for (const fb of [false, true]) {
+        if (again) continue;
+        const a = fa ? A.pts.slice().reverse() : A.pts, b = fb ? B.pts.slice().reverse() : B.pts, e = a[a.length - 1], s = b[0];
+        if (Math.hypot(e[0] - s[0], e[1] - s[1]) > reach || ends.filter((q) => Math.hypot(q[0] - s[0], q[1] - s[1]) <= reach * 2).length !== 2) continue;
+        const da = dir(a), db = dir(b.slice(0, 2)); if (da[0] * db[0] + da[1] * db[1] < 0.5) continue;
+        // the two ends overlap a little: one point stands for both
+        out[i] = { ...A, id: A.id + '+' + B.id, half: Math.max(A.half, B.half), pts: [...(a.length > 2 ? a.slice(0, -1) : a.slice(0, 1)), ...b] }; out[j] = null; again = true;
+      }
+    }
+  }
+  return out.filter((r): r is T => !!r);
+}
 
 export const GRAVEL = 1.6, SLOPE = 4, MAX_RUN = 26, STEP_DS = 3;
 const DROP = 0.12;      // a fall at the edge bigger than this is the deck standing over the ground

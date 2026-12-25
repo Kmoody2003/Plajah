@@ -67,8 +67,9 @@ export class CarProbe {
     }
     renderer.setRenderTarget(prevTarget, prevFace, prevMip);
     const p = Promise.allSettled(jobs);
-    // a compile that never settles must not keep the probe off for good: ready after 20 s whatever happened
-    const giveUp = setTimeout(() => { this.ready = true; this.warming = false; }, 20000);
+    // a compile that never settles must not keep the probe off for good: ready after two minutes whatever happened (it takes only a few ms of each
+    // frame now, playkit backgroundCompile, so a whole scene is slow; a capture before it is done compiles the rest in one frame)
+    const giveUp = setTimeout(() => { this.ready = true; this.warming = false; }, 120000);
     p.then(() => { this.ready = true; }, () => { this.ready = true; }).finally(() => { clearTimeout(giveUp); this.warming = false; });
   }
 

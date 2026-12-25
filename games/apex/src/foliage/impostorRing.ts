@@ -29,13 +29,14 @@ import {
   sin,
   smoothstep,
   texture,
-  uniform,
+  
   uv,
   varying,
   vec2,
   vec3,
   vec4,
 } from 'three/tsl';
+import { frameUniform as uniform } from '../../../../playkit/render/frameUniform';
 import type { FoliageImpostorManifest, FoliageVariantManifest, FoliageWeatherState } from './types';
 import { SUN_WEATHER_PRESET } from './adapter';
 

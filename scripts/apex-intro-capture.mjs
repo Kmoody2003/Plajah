@@ -55,7 +55,7 @@ async function profileStall(sec) {
   for (const [k, us] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 25)) log('profile', (us / 1000).toFixed(0), 'ms', k);
 }
 // the player's path: open the circuit's briefing (it starts compiling the drive view), wait as a player would, press START
-const BRIEFS = {ironport_grand_circuit: 'city', great_lakes_cliff_raceway: 'cliff', pinewood_rally_stage: 'rally', ironworks_industrial_circuit: 'ind', civic_riverfront_circuit: 'civ', harbor_district_circuit: 'harb', superior_range_circuit: 'superior', escarpment_circuit: 'escarpment'};
+const BRIEFS = {ironport_grand_circuit: 'city', great_lakes_cliff_raceway: 'cliff', pinewood_rally_stage: 'rally', ironworks_industrial_circuit: 'ind', civic_riverfront_circuit: 'civ', harbor_district_circuit: 'harb', superior_range_circuit: 'superior', escarpment_circuit: 'escarpment', belle_isle_street_circuit: 'isle', belle_isle_heritage_course: 'isle_heritage', vintners_vale_circuit: 'vintner', strait_point_circuit: 'strait', fjordgate_ring: 'fjord'};
 let BRIEF = BRIEFS[CIRCUIT];
 if (process.env.AB) {                                                   // baseline on the same boot: the race with no show, START to GO
   const ta = Date.now();

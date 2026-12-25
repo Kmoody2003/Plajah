@@ -6,7 +6,10 @@
   "include": [
     "services/gamerNet/sfx/parlorSfx.ts",
     "services/gamerNet/sfx/tableSfx.ts",
-    "services/gamerNet/sfx/useTableSfx.ts",
+    "services/gamerNet/sfx/tableCues.ts",
+    "components/games/table/useTableMoments.ts",
+    "playkit/tabletop/index.ts",
+    "tests/parlorMotion.test.ts",
     "services/gamerNet/rhythm/checkersGroove.ts",
     "services/gamerNet/rhythm/grooveEngine.ts",
     "components/games/table/RhythmCheckers.tsx",

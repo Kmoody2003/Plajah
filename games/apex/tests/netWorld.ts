@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { planRuralNetwork, worldLinesFrom } from '../src/ruralTownPlan';
-import { corridor, sanitizeRoadPolyline, softenTrackBermApron } from '../src/roadGrade';
+import { corridor, raiseBeside, sanitizeRoadPolyline, softenTrackBermApron } from '../src/roadGrade';
 import { GRID } from '../src/grid';
 import { airportKeepOut, routeAround, type KeepOut } from '../src/sim/airfieldClear';
 import { layoutAirport } from '../src/sim/airport';
@@ -13,6 +13,7 @@ import { featuresToSim, type UserMapData } from '../src/sim/data';
 import { destinationsFrom, finalNetwork, type CountryRoadLike } from '../src/civil/finalNetwork';
 import type { NetDestination, NetRoad } from '../src/civil/networkAudit';
 import { repairNetwork, type RepairStats } from '../src/civil/networkRepair';
+import { gradeHillPark } from '../src/civil/hillWall';
 import { regradeCityStreets, type RegradeStats } from '../src/civil/cityRegrade';
 import { cutAtDeep, downtownJoins, structureSpans, trimCityAtTrench, type TrenchCutStats } from '../src/civil/trenchCut';
 import { routeOverBridges } from '../src/riverBridges';
@@ -58,7 +59,7 @@ export interface NetWorld {
   repair: RepairStats | null; regrade?: RegradeStats | null; trenchCut: TrenchCutStats;
 }
 
-export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {}): NetWorld {
+export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean; rise?: number; park?: boolean } = {}): NetWorld {
   const { region, countryRoads } = loadWorld();
   const water = loadWater();
   const heights = loadHeights();
@@ -144,12 +145,14 @@ export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {})
     GRID.ox = heights.ox; GRID.oz = heights.oz;
     const tj = read<{ lines: { xz: number[][]; half: number }[] }>('trench.json');
     const gc = (region.circuits as Record<string, { xz?: number[][] }>).ironport_grand_circuit;
-    if (gc?.xz) softenTrackBermApron(heights.h, heights.W, heights.H, heights.mpp, gc.xz, corridor(tj.lines.map((l) => ({ xz: l.xz, r: l.half + 8 }))));
+    if (gc?.xz) softenTrackBermApron(heights.h, heights.W, heights.H, heights.mpp, gc.xz, corridor(tj.lines.map((l) => ({ xz: l.xz, r: l.half + 8 }))), raiseBeside(tj.lines, undefined, opts.rise));
+    const beside = corridor(tj.lines.map((l) => ({ xz: l.xz, r: l.half + 28 })));
     const circ = Object.values(region.circuits as Record<string, { xz?: number[][] }>).filter((c) => c?.xz && c.xz.length > 1).map((c) => c.xz!);
     const nearCirc = (x: number, z: number): boolean => circ.some((xz) => xz.some((p, i) => i > 0 && segD(x, z, xz[i - 1], p) < 22));
     const C = 60, cells = new Set<string>();
     for (const xz of circ) for (const p of xz) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) cells.add((Math.floor(p[0] / C) + i) + ',' + (Math.floor(p[1] / C) + j));
-    regrade = regradeCityStreets(heights.h, heights.W, heights.H, heights.mpp, city, { ox: heights.ox, oz: heights.oz, keep: (x, z) => sunken(x, z) || (cells.has(Math.floor(x / C) + ',' + Math.floor(z / C)) && nearCirc(x, z)) });
+    regrade = regradeCityStreets(heights.h, heights.W, heights.H, heights.mpp, city, { ox: heights.ox, oz: heights.oz, keep: (x, z) => sunken(x, z) || beside(x, z) || (cells.has(Math.floor(x / C) + ',' + Math.floor(z / C)) && nearCirc(x, z)) });
+    if (opts.park !== false) gradeHillPark(heights.h, heights.W, heights.H, heights.mpp, heights.ox, heights.oz);
   }
   return { roads, destinations, bounds, country: out, city, heights, hAt, repair, regrade, trenchCut: cut.stats };
 }

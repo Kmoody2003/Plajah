@@ -45,6 +45,8 @@ export class WeatherRig {
   flash = 0;
   /** under cover (the salt mine, 366 m down): no rain, no wet, no lightning; the weather picks up again on the way out */
   sheltered = false;
+  /** the camera is in a subway or rail tunnel: the rain still falls outside, but none is drawn round the camera and it is barely heard */
+  covered = false;
   private fast = false;
   private nextBolt = 6;
   private t = 0;
@@ -313,7 +315,7 @@ export class WeatherRig {
     }
     // 3D rain around the camera (in the race)
     const rain = this.cur.rain;
-    this.rain.visible = !mapMode && rain > 0.03;
+    this.rain.visible = !mapMode && !this.covered && rain > 0.03;
     const teleported = !this.rainInitialized || cam.distanceToSquared(this.lastCamera) > 120 * 120;
     if (!teleported && dt > 0.0001) this.cameraVelocity.copy(cam).sub(this.lastCamera).divideScalar(dt).clampLength(0, 120);
     else this.cameraVelocity.set(0, 0, 0);
@@ -356,7 +358,7 @@ export class WeatherRig {
       (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
     // Simulated drifting rain mist sheets across the road/city during rain & storms
-    const showMist = !mapMode && rain > 0.14;
+    const showMist = !mapMode && !this.covered && rain > 0.14;
     this.mistObj.visible = showMist;
     if (showMist) {
       if (this.mistTintU) (this.mistTintU.value as THREE.Color).setRGB(0.68 + this.flash * 0.6, 0.74 + this.flash * 0.65, 0.82 + this.flash * 0.7);
@@ -387,7 +389,7 @@ export class WeatherRig {
       this.mistAlphaAttr.needsUpdate = true;
       this.mistRotAttr.needsUpdate = true;
     }
-    if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(muted ? 0 : rain * 0.07 * (1 + this.gust * 0.6) * this.level, this.actx.currentTime, 0.3);
+    if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(muted ? 0 : rain * (this.covered ? 0.006 : 0.07) * (1 + this.gust * 0.6) * this.level, this.actx.currentTime, 0.3);
     // map overlay
     const show = mapMode && (rain > 0.03 || this.cur.fogGrey > 0.3 || this.flash > 0.02);
     this.overlay.style.display = show ? 'block' : 'none';

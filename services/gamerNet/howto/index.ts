@@ -51,13 +51,14 @@ function trickTip(t: any, you: number, R: TrickRules, canLead?: (c: string) => b
   const pick = botPlay(hand, trick, you, R, canLead);
   if (!trick.length) {
     if (canLead && legal.length < hand.length) return `Spades aren't broken yet, so you can't lead one. Try the ${card(pick)}.`;
+    if (R.trump && R.eff(pick) === R.trump) return `You're leading. A trump like the ${card(pick)} draws out the trumps the others hold.`;
     return R.power(pick) >= 12 ? `You're leading. Cash a top card like the ${card(pick)} before it can be trumped.` : `You're leading. A low card from your longest suit, like the ${card(pick)}, is safe.`;
   }
   const led = ledSuit(trick, R);
   const followed = !!led && hand.some(c => R.eff(c) === led);
   const winner = trickWinner(trick, R);
-  if (winner === partnerOf(you)) return `Your partner is winning this trick — throw a low card like the ${card(pick)}.`;
-  if (!followed && R.trump && R.eff(pick) === R.trump) return `You're out of the suit led — trump it with the ${card(pick)}.`;
+  if (winner === partnerOf(you)) return `Your partner is winning this trick. Throw a low card like the ${card(pick)}.`;
+  if (!followed && R.trump && R.eff(pick) === R.trump) return `You're out of the suit led. Trump it with the ${card(pick)}.`;
   if (followed) return `You must follow suit (lit cards). The ${card(pick)} is a good choice.`;
   return `You can't follow suit, so any card is legal. Throw away the ${card(pick)}.`;
 }
@@ -76,7 +77,7 @@ export function coachTip(game: string, view: string, you: number): string {
       if (mate) return `There's checkmate in one! Look at your ${PIECE[mate.piece]}.`;
       if (c.inCheck()) return 'You\'re in check: move your king, block the attack, or capture the attacker.';
       const grab = moves.filter(m => m.captured).sort((a, b) => VAL[b.captured!] - VAL[a.captured!])[0];
-      if (grab && VAL[grab.captured!] >= 3) return `You can capture a ${PIECE[grab.captured!]} on ${grab.to} — but check whether it\'s defended first.`;
+      if (grab && VAL[grab.captured!] >= 3) return `You can capture a ${PIECE[grab.captured!]} on ${grab.to} , but check whether it\'s defended first.`;
       if (s.moves.length < 12) return 'Opening: control the centre, bring out knights and bishops, and castle early.';
       return 'Before you move, ask: what is my opponent threatening? Then look for checks and captures.';
     }
@@ -84,14 +85,14 @@ export function coachTip(game: string, view: string, you: number): string {
       const s = JSON.parse(view) as CK.CheckersState;
       const moves = CK.legalMoves(s);
       const jump = moves.find(m => Math.abs(m[1] - m[0]) > 9);
-      if (jump) return moves.some(m => m.length > 2) ? 'A multi-jump is on — captures are compulsory, keep jumping.' : 'You must jump — captures are compulsory. The lit pieces can capture.';
+      if (jump) return moves.some(m => m.length > 2) ? 'A multi-jump is on. Captures are compulsory, so keep jumping.' : 'You must jump, because captures are compulsory. The lit pieces can capture.';
       return 'Keep your back row filled to stop enemy kings, and push toward the centre.';
     }
     if (game === 'dominoes') {
       const t = JSON.parse(view) as DO.DominoState;
       const hand = t.hands[you] ?? [];
       const fits = hand.filter(x => DO.playableEnds(t.line, x).length);
-      if (!fits.length) return (t as any).boneCount ?? t.bone.length ? 'Nothing fits either end — draw from the boneyard.' : 'Nothing fits and the boneyard is empty — you pass.';
+      if (!fits.length) return (t as any).boneCount ?? t.bone.length ? 'Nothing fits either end. Draw from the boneyard.' : 'Nothing fits and the boneyard is empty, so you pass.';
       const heavy = [...fits].sort((a, b) => DO.pips(b) - DO.pips(a))[0];
       return `Play heavy tiles first: the ${heavy} fits. Pips left in your hand count for your opponent.`;
     }
@@ -108,13 +109,13 @@ export function coachTip(game: string, view: string, you: number): string {
       return trickTip(t, you, SP.R, c => t.broken || c[1] !== 'S');
     }
     if (game === 'euchre') {
-      if (t.phase === 'call1') return `The upcard is the ${card(t.upcard)}. Order it up with 3+ trumps (bowers count — the same-colour jack is trump too).`;
+      if (t.phase === 'call1') return `The upcard is the ${card(t.upcard)}. Order it up with 3+ trumps (bowers count: the same-colour jack is trump too).`;
       if (t.phase === 'call2') return t.dealer === you ? 'Stick the dealer: you must name trump. Pick the suit where you hold the most and highest cards.' : 'Name trump only if you hold three or more cards of a suit, ideally with a jack.';
       if (t.phase === 'discard') return 'Discard a lone low card from a side suit so you can trump that suit later.';
       return trickTip(t, you, EU.rulesFor(t.trump));
     }
     if (game === 'bidwhist') {
-      if (t.phase === 'bid') { const b = BW.bestContract(t.hands[you]); return `Your hand looks best ${b.bid.mode === 'up' ? 'uptown' : b.bid.mode === 'down' ? 'downtown' : 'in no trump'} — about ${Math.max(0, b.books - 6)} over the book. Bid only what you can make with your partner\'s help.`; }
+      if (t.phase === 'bid') { const b = BW.bestContract(t.hands[you]); const over = b.books - 6, how = b.bid.mode === 'up' ? 'uptown' : b.bid.mode === 'down' ? 'downtown' : 'in no trump'; return over >= 1 ? `Your hand looks best ${how}, good for about ${over} over the book. Bid only what you can make with your partner\'s help.` : `This hand is weak. Pass if you can. If you must bid, bid low and ${how}.`; }
       if (t.phase === 'kitty') return 'Lay away cards from your shortest side suits so you can trump them, and keep your strong trumps.';
       return trickTip(t, you, BW.rulesFor(t.bid?.mode ?? 'up', t.trump));
     }

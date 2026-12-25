@@ -5,6 +5,7 @@ import type { CarSpec } from './manufacturers';
 import type { CarState } from './physics';
 import { ChoraRadioManager, type RadioPreset } from './choraRadio';
 import { InCarEngineSynth } from './inCarEngineAudio';
+import { TunnelEcho } from './tunnelEcho';
 
 export type StationInfo = RadioPreset;
 export type SirenMode = 'wail' | 'yelp' | 'phaser';
@@ -24,6 +25,7 @@ export class GameAudio {
   private engineBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private inCarEngine: InCarEngineSynth | null = null;
+  private echo: TunnelEcho | null = null;
   private engOsc1: OscillatorNode | null = null;
   private engOsc2: OscillatorNode | null = null;
   private engSub: OscillatorNode | null = null;
@@ -164,6 +166,7 @@ export class GameAudio {
     sfxBus.gain.value = this.sfxLevel;
     sfxBus.connect(master);
     this.sfxBus = sfxBus;
+    this.echo = new TunnelEcho(ctx, [engineBus, sfxBus], master);
 
     // Engine multi-harmonic exhaust + sub-octave rumble + waveshaper saturation
     const engFilter = ctx.createBiquadFilter();
@@ -548,6 +551,11 @@ export class GameAudio {
     this.setSfxLevel(v);
   }
   /** silence or restore everything (menus, replays) without losing the mute setting */
+  /** how deep in a tunnel the ear is, 0..1: the engine and the tyres ring off its walls (the music does not) */
+  setTunnel(k: number): void { this.echo?.set(k); }
+  /** how loud the tunnel's echo is right now, 0 in the open */
+  tunnelWet(): number { return this.echo?.heard ?? 0; }
+
   setPaused(p: boolean) {
     this.paused = p;
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(p || this.muted ? 0 : this.level, this.ctx.currentTime, 0.05);

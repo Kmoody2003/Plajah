@@ -18,13 +18,13 @@
       "sector": "opera_marina",
       "name": "Grand Riverfront Lyric Opera",
       "archetype": "opera_glass_vault",
-      "x": 6433.34,
-      "z": -2272.7,
-      "rotY": -2.3722,
+      "x": 6443.71,
+      "z": -2206.58,
+      "rotY": -2.3818,
       "w": 46,
       "d": 34,
       "h": 19,
-      "circuitDist": 471,
+      "circuitDist": 305,
       "recipe": {
         "family": "cultural",
         "seed": 827063,
@@ -40,7 +40,12 @@
           "h": 19,
           "bays": 7
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-002",
@@ -48,13 +53,13 @@
       "sector": "opera_marina",
       "name": "Ironport Philharmonic Crown Hall",
       "archetype": "opera_glass_vault",
-      "x": 6121.36,
-      "z": -1973.52,
-      "rotY": -2.3417,
+      "x": 6163.25,
+      "z": -1934.61,
+      "rotY": -2.342,
       "w": 42,
       "d": 30,
       "h": 18,
-      "circuitDist": 83.9,
+      "circuitDist": 31,
       "recipe": {
         "family": "cultural",
         "seed": 221288,
@@ -70,7 +75,12 @@
           "h": 18,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-003",
@@ -78,13 +88,13 @@
       "sector": "opera_marina",
       "name": "Harbor Ballet & Sail Palace",
       "archetype": "sail_concert_hall",
-      "x": 6354.24,
-      "z": -2148.04,
-      "rotY": -2.377,
+      "x": 6367.77,
+      "z": -2135.51,
+      "rotY": -2.3818,
       "w": 44,
       "d": 32,
       "h": 21,
-      "circuitDist": 323.4,
+      "circuitDist": 214,
       "recipe": {
         "family": "cultural",
         "seed": 383968,
@@ -100,7 +110,12 @@
           "h": 21,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-004",
@@ -108,13 +123,13 @@
       "sector": "opera_marina",
       "name": "Great Lakes Acoustic Sail Hall",
       "archetype": "sail_concert_hall",
-      "x": 6560.17,
-      "z": -2347.5,
-      "rotY": -2.3879,
+      "x": 6575.37,
+      "z": -2333.61,
+      "rotY": -2.4163,
       "w": 38,
       "d": 28,
       "h": 18,
-      "circuitDist": 605,
+      "circuitDist": 465,
       "recipe": {
         "family": "cultural",
         "seed": 567394,
@@ -130,7 +145,12 @@
           "h": 18,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-005",
@@ -138,13 +158,13 @@
       "sector": "amphitheatre_beach",
       "name": "Waterside Symphony Wave Hall",
       "archetype": "wave_recital_hall",
-      "x": 5524.2,
-      "z": -724.8,
-      "rotY": -2.3069,
+      "x": 5514.63,
+      "z": -738.01,
+      "rotY": -2.2633,
       "w": 36,
       "d": 24,
       "h": 15,
-      "circuitDist": 64,
+      "circuitDist": 28,
       "recipe": {
         "family": "cultural",
         "seed": 962773,
@@ -160,7 +180,12 @@
           "h": 15,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-006",
@@ -168,13 +193,13 @@
       "sector": "amphitheatre_beach",
       "name": "Belle Isle Choral Recital Pavilion",
       "archetype": "wave_recital_hall",
-      "x": 5234.34,
-      "z": -285.4,
-      "rotY": -1.7015,
+      "x": 5215.39,
+      "z": -285.16,
+      "rotY": -1.7076,
       "w": 32,
       "d": 22,
       "h": 14,
-      "circuitDist": 54.6,
+      "circuitDist": 27,
       "recipe": {
         "family": "cultural",
         "seed": 263847,
@@ -190,7 +215,12 @@
           "h": 14,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-007",
@@ -198,13 +228,13 @@
       "sector": "museum_gardens",
       "name": "Riverwalk Museum of Glass Art",
       "archetype": "sculpted_glass_museum",
-      "x": 5937.12,
-      "z": -1465.38,
-      "rotY": -1.885,
+      "x": 5997.61,
+      "z": -1678.46,
+      "rotY": -0.0425,
       "w": 36,
       "d": 26,
       "h": 16,
-      "circuitDist": 64,
+      "circuitDist": 44,
       "recipe": {
         "family": "cultural",
         "seed": 62719,
@@ -220,7 +250,12 @@
           "h": 16,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-008",
@@ -228,13 +263,13 @@
       "sector": "museum_gardens",
       "name": "Contemporary Crystal Fin Pavilion",
       "archetype": "sculpted_glass_museum",
-      "x": 5996.74,
-      "z": -1659.8,
-      "rotY": -1.9379,
+      "x": 6045.71,
+      "z": -1675.26,
+      "rotY": -0.05,
       "w": 34,
       "d": 24,
       "h": 19,
-      "circuitDist": 64,
+      "circuitDist": 90,
       "recipe": {
         "family": "cultural",
         "seed": 269979,
@@ -250,7 +285,12 @@
           "h": 19,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-009",
@@ -258,13 +298,13 @@
       "sector": "opera_marina",
       "name": "Lakefront Digital Arts Drums",
       "archetype": "sculpted_glass_museum",
-      "x": 6248.02,
-      "z": -2047.83,
-      "rotY": -2.3813,
+      "x": 6260.43,
+      "z": -2040.19,
+      "rotY": -2.3624,
       "w": 42,
       "d": 22,
       "h": 17,
-      "circuitDist": 185.5,
+      "circuitDist": 86,
       "recipe": {
         "family": "cultural",
         "seed": 149080,
@@ -280,7 +320,12 @@
           "h": 17,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-010",
@@ -288,13 +333,13 @@
       "sector": "museum_gardens",
       "name": "Spiral Rotunda of Modern Art",
       "archetype": "spiral_gallery_rotunda",
-      "x": 5967.34,
-      "z": -1567.03,
-      "rotY": -1.8696,
+      "x": 5944.57,
+      "z": -1567.17,
+      "rotY": -1.9088,
       "w": 32,
       "d": 30,
       "h": 18,
-      "circuitDist": 64,
+      "circuitDist": 31,
       "recipe": {
         "family": "cultural",
         "seed": 5455,
@@ -310,7 +355,12 @@
           "h": 18,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-011",
@@ -318,13 +368,13 @@
       "sector": "museum_gardens",
       "name": "Aurora Helical Design Museum",
       "archetype": "spiral_gallery_rotunda",
-      "x": 5761.21,
-      "z": -1048.8,
-      "rotY": -2.0456,
+      "x": 5746.75,
+      "z": -1051.74,
+      "rotY": -0.4223,
       "w": 36,
       "d": 32,
       "h": 20,
-      "circuitDist": 64,
+      "circuitDist": 54,
       "recipe": {
         "family": "cultural",
         "seed": 641854,
@@ -340,7 +390,12 @@
           "h": 20,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-012",
@@ -348,13 +403,13 @@
       "sector": "parklands",
       "name": "Foundry Glassworks Spiral Wing",
       "archetype": "spiral_gallery_rotunda",
-      "x": 5067.86,
-      "z": 805.75,
-      "rotY": -1.7226,
+      "x": 5317.67,
+      "z": 610.86,
+      "rotY": -0.2786,
       "w": 28,
       "d": 26,
       "h": 15,
-      "circuitDist": 489,
+      "circuitDist": 555,
       "recipe": {
         "family": "cultural",
         "seed": 693707,
@@ -370,7 +425,12 @@
           "h": 15,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        3.9,
+        3.9,
+        4.1
+      ]
     },
     {
       "id": "CUL-013",
@@ -378,13 +438,13 @@
       "sector": "museum_gardens",
       "name": "New Horizon Cantilever Museum",
       "archetype": "cantilever_monolith_museum",
-      "x": 5980.86,
-      "z": -1451.16,
-      "rotY": -1.885,
+      "x": 5915.36,
+      "z": -1492.09,
+      "rotY": -1.9269,
       "w": 38,
       "d": 26,
       "h": 17,
-      "circuitDist": 110,
+      "circuitDist": 28,
       "recipe": {
         "family": "cultural",
         "seed": 312598,
@@ -400,7 +460,12 @@
           "h": 17,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-014",
@@ -408,13 +473,13 @@
       "sector": "museum_gardens",
       "name": "Kinetic Sculpture Monolith Hall",
       "archetype": "cantilever_monolith_museum",
-      "x": 6011.3,
-      "z": -1553.49,
-      "rotY": -1.8696,
+      "x": 6093.81,
+      "z": -1672.69,
+      "rotY": -0.0563,
       "w": 34,
       "d": 24,
       "h": 15,
-      "circuitDist": 110,
+      "circuitDist": 136,
       "recipe": {
         "family": "cultural",
         "seed": 657244,
@@ -430,7 +495,12 @@
           "h": 15,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-015",
@@ -438,13 +508,13 @@
       "sector": "opera_marina",
       "name": "Crystal Basin Photography Cube",
       "archetype": "cantilever_monolith_museum",
-      "x": 6174.43,
-      "z": -1921.96,
-      "rotY": -2.3417,
+      "x": 6125.78,
+      "z": -1902.98,
+      "rotY": -2.3721,
       "w": 30,
       "d": 22,
       "h": 14,
-      "circuitDist": 41.7,
+      "circuitDist": 27,
       "recipe": {
         "family": "cultural",
         "seed": 498055,
@@ -460,7 +530,12 @@
           "h": 14,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-016",
@@ -468,13 +543,13 @@
       "sector": "museum_gardens",
       "name": "Maritime Architecture Center",
       "archetype": "cantilever_monolith_museum",
-      "x": 6039.67,
-      "z": -1643.3,
-      "rotY": -1.9379,
+      "x": 6035.05,
+      "z": -1620.71,
+      "rotY": 3.0941,
       "w": 40,
       "d": 28,
       "h": 18,
-      "circuitDist": 109.8,
+      "circuitDist": 100,
       "recipe": {
         "family": "cultural",
         "seed": 280120,
@@ -490,7 +565,12 @@
           "h": 18,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-017",
@@ -498,13 +578,13 @@
       "sector": "museum_gardens",
       "name": "Ironport Museum of Fine Arts",
       "archetype": "beaux_arts_museum",
-      "x": 5802.12,
-      "z": -1027.77,
-      "rotY": -2.0456,
+      "x": 5798.1,
+      "z": -1025.96,
+      "rotY": -0.4709,
       "w": 44,
       "d": 30,
       "h": 17,
-      "circuitDist": 110,
+      "circuitDist": 111,
       "recipe": {
         "family": "cultural",
         "seed": 376668,
@@ -520,7 +600,12 @@
           "h": 17,
           "bays": 8
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-018",
@@ -528,13 +613,13 @@
       "sector": "museum_gardens",
       "name": "Great Lakes Natural History Hall",
       "archetype": "beaux_arts_museum",
-      "x": 6088.21,
-      "z": -1624.63,
-      "rotY": -1.9379,
+      "x": 6090.72,
+      "z": -1617.78,
+      "rotY": 3.0853,
       "w": 40,
       "d": 28,
       "h": 16,
-      "circuitDist": 90.4,
+      "circuitDist": 153,
       "recipe": {
         "family": "cultural",
         "seed": 909134,
@@ -550,7 +635,12 @@
           "h": 16,
           "bays": 7
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-019",
@@ -558,13 +648,13 @@
       "sector": "parklands",
       "name": "Institute of Classical Antiquity",
       "archetype": "beaux_arts_museum",
-      "x": 5150.78,
-      "z": 378.71,
-      "rotY": -1.2706,
+      "x": 5219.81,
+      "z": 373.62,
+      "rotY": -1.5458,
       "w": 36,
       "d": 24,
       "h": 15,
-      "circuitDist": 54.2,
+      "circuitDist": 318,
       "recipe": {
         "family": "cultural",
         "seed": 973487,
@@ -580,7 +670,12 @@
           "h": 15,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-020",
@@ -588,13 +683,13 @@
       "sector": "parklands",
       "name": "Founders Memorial Art Rotunda",
       "archetype": "beaux_arts_museum",
-      "x": 5214.74,
-      "z": 496.47,
-      "rotY": -1.5393,
+      "x": 5225.12,
+      "z": 497.52,
+      "rotY": -1.4126,
       "w": 32,
       "d": 26,
       "h": 15,
-      "circuitDist": 181.3,
+      "circuitDist": 442,
       "recipe": {
         "family": "cultural",
         "seed": 710304,
@@ -610,7 +705,12 @@
           "h": 15,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        3.9,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-021",
@@ -618,13 +718,13 @@
       "sector": "museum_gardens",
       "name": "Riverfront Heritage Library",
       "archetype": "library_rotunda_hall",
-      "x": 5848.37,
-      "z": -1004,
-      "rotY": -2.0456,
+      "x": 5847.66,
+      "z": -999.03,
+      "rotY": -0.4844,
       "w": 38,
       "d": 28,
       "h": 16,
-      "circuitDist": 89.5,
+      "circuitDist": 168,
       "recipe": {
         "family": "cultural",
         "seed": 922479,
@@ -640,7 +740,12 @@
           "h": 16,
           "bays": 7
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-022",
@@ -648,13 +753,13 @@
       "sector": "parklands",
       "name": "Municipal Letters & Archive Hall",
       "archetype": "library_rotunda_hall",
-      "x": 5162.57,
-      "z": 731.19,
-      "rotY": -1.8531,
+      "x": 5266.78,
+      "z": 589.19,
+      "rotY": -0.5779,
       "w": 34,
       "d": 24,
       "h": 14,
-      "circuitDist": 406.4,
+      "circuitDist": 534,
       "recipe": {
         "family": "cultural",
         "seed": 861247,
@@ -670,7 +775,12 @@
           "h": 14,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        2.9,
+        3.4,
+        4.1
+      ]
     },
     {
       "id": "CUL-023",
@@ -678,13 +788,13 @@
       "sector": "museum_gardens",
       "name": "Maritime Rare Manuscript Library",
       "archetype": "library_rotunda_hall",
-      "x": 6030.32,
-      "z": -1435.09,
-      "rotY": -1.885,
+      "x": 6257.96,
+      "z": -1441.8,
+      "rotY": 1.4819,
       "w": 30,
       "d": 22,
       "h": 13,
-      "circuitDist": 78.3,
+      "circuitDist": 28,
       "recipe": {
         "family": "cultural",
         "seed": 685342,
@@ -700,7 +810,12 @@
           "h": 13,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-024",
@@ -708,13 +823,13 @@
       "sector": "museum_gardens",
       "name": "Civic Academy of Sciences",
       "archetype": "observatory_science_hall",
-      "x": 6061,
-      "z": -1538.19,
-      "rotY": -1.8696,
+      "x": 5979.24,
+      "z": -1623.19,
+      "rotY": 3.0991,
       "w": 38,
       "d": 28,
       "h": 16,
-      "circuitDist": 89.1,
+      "circuitDist": 46,
       "recipe": {
         "family": "cultural",
         "seed": 606030,
@@ -730,7 +845,12 @@
           "h": 16,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-025",
@@ -738,13 +858,13 @@
       "sector": "parklands",
       "name": "Great Lakes Twin Observatory",
       "archetype": "observatory_science_hall",
-      "x": 5207.52,
-      "z": -70.4,
-      "rotY": -1.8382,
+      "x": 5209.07,
+      "z": -71.9,
+      "rotY": -1.6146,
       "w": 42,
       "d": 30,
       "h": 17,
-      "circuitDist": 58.1,
+      "circuitDist": 30,
       "recipe": {
         "family": "cultural",
         "seed": 738710,
@@ -760,7 +880,12 @@
           "h": 17,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-026",
@@ -768,13 +893,13 @@
       "sector": "museum_gardens",
       "name": "Riverfront Planetarium Sphere",
       "archetype": "observatory_science_hall",
-      "x": 5899.96,
-      "z": -977.48,
-      "rotY": -2.0456,
+      "x": 5896.61,
+      "z": -972.4,
+      "rotY": -0.4737,
       "w": 32,
       "d": 26,
       "h": 14,
-      "circuitDist": 31.5,
+      "circuitDist": 223,
       "recipe": {
         "family": "cultural",
         "seed": 34280,
@@ -790,7 +915,12 @@
           "h": 14,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-027",
@@ -798,13 +928,13 @@
       "sector": "museum_gardens",
       "name": "Showcase Victorian Palm House",
       "archetype": "botanical_pavilion",
-      "x": 6144.44,
-      "z": -1398,
-      "rotY": -1.885,
+      "x": 6248.11,
+      "z": -1387.31,
+      "rotY": 1.4556,
       "w": 42,
       "d": 30,
       "h": 15,
-      "circuitDist": 34.7,
+      "circuitDist": 32,
       "recipe": {
         "family": "cultural",
         "seed": 865453,
@@ -820,7 +950,12 @@
           "h": 15,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-028",
@@ -828,13 +963,13 @@
       "sector": "museum_gardens",
       "name": "Orchid & Eden Geodesic Biomes",
       "archetype": "botanical_pavilion",
-      "x": 6260.89,
-      "z": -1558.24,
-      "rotY": -1.9379,
+      "x": 6264.11,
+      "z": -1562.02,
+      "rotY": 1.4719,
       "w": 40,
       "d": 28,
       "h": 14,
-      "circuitDist": 94.4,
+      "circuitDist": 31,
       "recipe": {
         "family": "cultural",
         "seed": 481432,
@@ -850,7 +985,12 @@
           "h": 14,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-029",
@@ -858,13 +998,13 @@
       "sector": "parklands",
       "name": "Fern & Lotus Conservatory Domes",
       "archetype": "botanical_pavilion",
-      "x": 5167.02,
-      "z": 39.46,
-      "rotY": -1.9309,
+      "x": 5209.39,
+      "z": 25.75,
+      "rotY": -0.0012,
       "w": 34,
       "d": 26,
       "h": 13,
-      "circuitDist": 56.4,
+      "circuitDist": 29,
       "recipe": {
         "family": "cultural",
         "seed": 258770,
@@ -880,7 +1020,12 @@
           "h": 13,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        3.9,
+        4.1
+      ]
     },
     {
       "id": "CUL-030",
@@ -888,13 +1033,13 @@
       "sector": "parklands",
       "name": "Mediterranean Citrus Orangery",
       "archetype": "citrus_orangery",
-      "x": 5101.47,
-      "z": 810.89,
-      "rotY": -1.7226,
+      "x": 5217.18,
+      "z": 446.04,
+      "rotY": -1.5595,
       "w": 34,
       "d": 18,
       "h": 11,
-      "circuitDist": 489.2,
+      "circuitDist": 391,
       "recipe": {
         "family": "cultural",
         "seed": 505473,
@@ -910,7 +1055,12 @@
           "h": 11,
           "bays": 7
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.4,
+        4.1
+      ]
     },
     {
       "id": "CUL-031",
@@ -918,9 +1068,9 @@
       "sector": "museum_gardens",
       "name": "Alpine Flora Glass Orangery",
       "archetype": "citrus_orangery",
-      "x": 5725.64,
-      "z": -1067.09,
-      "rotY": -2.0456,
+      "x": 5691.39,
+      "z": -1010.56,
+      "rotY": -2.0518,
       "w": 30,
       "d": 16,
       "h": 10,
@@ -940,7 +1090,12 @@
           "h": 10,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        3.9,
+        4.1
+      ]
     },
     {
       "id": "CUL-032",
@@ -948,13 +1103,13 @@
       "sector": "parklands",
       "name": "Prairie Heritage Seed Conservatory",
       "archetype": "citrus_orangery",
-      "x": 5141.01,
-      "z": 816.94,
-      "rotY": -1.7226,
+      "x": 5213.61,
+      "z": 285.69,
+      "rotY": -1.5433,
       "w": 28,
       "d": 16,
       "h": 9.5,
-      "circuitDist": 492.4,
+      "circuitDist": 230,
       "recipe": {
         "family": "cultural",
         "seed": 737297,
@@ -970,7 +1125,12 @@
           "h": 9.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-033",
@@ -978,13 +1138,13 @@
       "sector": "opera_marina",
       "name": "Marina Boardwalk Timber Pavilion",
       "archetype": "waterfront_timber_pier",
-      "x": 6587.55,
-      "z": -2318.33,
-      "rotY": -2.3879,
+      "x": 6590.57,
+      "z": -2423.95,
+      "rotY": 0.7509,
       "w": 28,
       "d": 18,
       "h": 11,
-      "circuitDist": 598.5,
+      "circuitDist": 555,
       "recipe": {
         "family": "cultural",
         "seed": 306615,
@@ -1000,7 +1160,12 @@
           "h": 11,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-034",
@@ -1008,13 +1173,13 @@
       "sector": "amphitheatre_beach",
       "name": "Beach Promenade Butterfly Deck",
       "archetype": "waterfront_timber_pier",
-      "x": 5228.22,
-      "z": -186.77,
-      "rotY": -1.6892,
+      "x": 5156.86,
+      "z": -185.54,
+      "rotY": 1.557,
       "w": 26,
       "d": 16,
       "h": 10,
-      "circuitDist": 58.7,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 384408,
@@ -1030,7 +1195,12 @@
           "h": 10,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-035",
@@ -1038,13 +1208,13 @@
       "sector": "amphitheatre_beach",
       "name": "Twilight Jazz Boardwalk Lounge",
       "archetype": "waterfront_timber_pier",
-      "x": 5433.21,
-      "z": -625.7,
-      "rotY": -2.2961,
+      "x": 5384.21,
+      "z": -672.69,
+      "rotY": 0.7872,
       "w": 30,
       "d": 18,
       "h": 11.5,
-      "circuitDist": 64,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 787177,
@@ -1060,7 +1230,12 @@
           "h": 11.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-036",
@@ -1068,13 +1243,13 @@
       "sector": "opera_marina",
       "name": "Ironport Yacht Club Boathouse",
       "archetype": "boathouse_marina_club",
-      "x": 6275.58,
-      "z": -2018.84,
-      "rotY": -2.3813,
+      "x": 6177.85,
+      "z": -2031.92,
+      "rotY": 0.8013,
       "w": 30,
       "d": 20,
       "h": 12,
-      "circuitDist": 172.2,
+      "circuitDist": 47,
       "recipe": {
         "family": "cultural",
         "seed": 643422,
@@ -1090,7 +1265,12 @@
           "h": 12,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-037",
@@ -1098,13 +1278,13 @@
       "sector": "opera_marina",
       "name": "East Quay Rowing & Sail Loft",
       "archetype": "boathouse_marina_club",
-      "x": 6484.82,
-      "z": -2219.55,
-      "rotY": -2.3722,
+      "x": 6432.89,
+      "z": -2276.18,
+      "rotY": 0.7562,
       "w": 26,
       "d": 18,
       "h": 11,
-      "circuitDist": 457.3,
+      "circuitDist": 368,
       "recipe": {
         "family": "cultural",
         "seed": 82738,
@@ -1120,7 +1300,12 @@
           "h": 11,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-038",
@@ -1128,13 +1313,13 @@
       "sector": "amphitheatre_beach",
       "name": "Harbor Point Lighthouse Club",
       "archetype": "boathouse_marina_club",
-      "x": 5351.85,
-      "z": -530.65,
-      "rotY": -2.2385,
+      "x": 5297.03,
+      "z": -575.49,
+      "rotY": 0.8961,
       "w": 24,
       "d": 16,
       "h": 11.5,
-      "circuitDist": 64,
+      "circuitDist": 23,
       "recipe": {
         "family": "cultural",
         "seed": 619645,
@@ -1150,7 +1335,12 @@
           "h": 11.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-039",
@@ -1158,13 +1348,13 @@
       "sector": "opera_marina",
       "name": "Riverwalk Sunset Ferry Terminal",
       "archetype": "ferry_terminal_arch",
-      "x": 6034.94,
-      "z": -1745.31,
-      "rotY": -2.0809,
+      "x": 5966.29,
+      "z": -1783.97,
+      "rotY": 1.0803,
       "w": 36,
       "d": 22,
       "h": 14,
-      "circuitDist": 63.8,
+      "circuitDist": 27,
       "recipe": {
         "family": "cultural",
         "seed": 539208,
@@ -1180,7 +1370,12 @@
           "h": 14,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-040",
@@ -1188,13 +1383,13 @@
       "sector": "amphitheatre_beach",
       "name": "Oyster Pier Campanile Terminal",
       "archetype": "ferry_terminal_arch",
-      "x": 5287.61,
-      "z": -442.17,
-      "rotY": -2.1134,
+      "x": 5226.49,
+      "z": -473.82,
+      "rotY": 1.0546,
       "w": 30,
       "d": 18,
       "h": 12.5,
-      "circuitDist": 63.7,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 214535,
@@ -1210,7 +1405,12 @@
           "h": 12.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-041",
@@ -1218,13 +1418,13 @@
       "sector": "amphitheatre_beach",
       "name": "Starlight Deco Film Palace",
       "archetype": "art_cinema_theater",
-      "x": 5327,
-      "z": -418.41,
-      "rotY": -2.1134,
+      "x": 5271.71,
+      "z": -448.15,
+      "rotY": -2.087,
       "w": 30,
       "d": 22,
       "h": 16,
-      "circuitDist": 90.4,
+      "circuitDist": 26,
       "recipe": {
         "family": "cultural",
         "seed": 425878,
@@ -1240,7 +1440,12 @@
           "h": 16,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-042",
@@ -1248,13 +1453,13 @@
       "sector": "opera_marina",
       "name": "Grand Marquee Repertory House",
       "archetype": "art_cinema_theater",
-      "x": 6092.22,
-      "z": -1830.87,
-      "rotY": -2.236,
+      "x": 6044.74,
+      "z": -1811.39,
+      "rotY": -2.1668,
       "w": 28,
       "d": 20,
       "h": 15,
-      "circuitDist": 51.9,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 289589,
@@ -1270,7 +1475,12 @@
           "h": 15,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-043",
@@ -1278,13 +1488,13 @@
       "sector": "amphitheatre_beach",
       "name": "Boulevard Independent Cinema",
       "archetype": "art_cinema_theater",
-      "x": 5251.88,
-      "z": -58.25,
-      "rotY": -1.8382,
+      "x": 5204.98,
+      "z": -120.5,
+      "rotY": -1.5995,
       "w": 24,
       "d": 18,
       "h": 13.5,
-      "circuitDist": 47.3,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 744058,
@@ -1300,7 +1510,12 @@
           "h": 13.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-044",
@@ -1308,13 +1523,13 @@
       "sector": "opera_marina",
       "name": "Festival Media & Broadcast Hall",
       "archetype": "art_cinema_theater",
-      "x": 6381.93,
-      "z": -2119.17,
-      "rotY": -2.377,
+      "x": 6323.5,
+      "z": -2100.6,
+      "rotY": -2.3871,
       "w": 32,
       "d": 22,
       "h": 15.5,
-      "circuitDist": 315.6,
+      "circuitDist": 166,
       "recipe": {
         "family": "cultural",
         "seed": 443473,
@@ -1330,7 +1545,12 @@
           "h": 15.5,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-045",
@@ -1338,13 +1558,13 @@
       "sector": "opera_marina",
       "name": "Canal Street Jazz Rotunda",
       "archetype": "jazz_cabaret_rotunda",
-      "x": 6128.41,
-      "z": -1802.48,
-      "rotY": -2.236,
+      "x": 6073.48,
+      "z": -1846.81,
+      "rotY": -2.2561,
       "w": 24,
       "d": 24,
       "h": 14,
-      "circuitDist": 85.7,
+      "circuitDist": 28,
       "recipe": {
         "family": "cultural",
         "seed": 534913,
@@ -1360,7 +1580,12 @@
           "h": 14,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-046",
@@ -1368,13 +1593,13 @@
       "sector": "amphitheatre_beach",
       "name": "Lakeview Acoustic Cabaret Club",
       "archetype": "jazz_cabaret_rotunda",
-      "x": 5279.95,
-      "z": -279.4,
-      "rotY": -1.7015,
+      "x": 5277.36,
+      "z": -226.02,
+      "rotY": -0.0075,
       "w": 22,
       "d": 22,
       "h": 13,
-      "circuitDist": 32,
+      "circuitDist": 94,
       "recipe": {
         "family": "cultural",
         "seed": 537164,
@@ -1390,7 +1615,12 @@
           "h": 13,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-047",
@@ -1398,13 +1628,13 @@
       "sector": "parklands",
       "name": "Velvet Brass Listening Room",
       "archetype": "jazz_cabaret_rotunda",
-      "x": 5125.81,
-      "z": 190.68,
-      "rotY": -1.4875,
+      "x": 5265.29,
+      "z": 80.89,
+      "rotY": 3.1391,
       "w": 20,
       "d": 20,
       "h": 12,
-      "circuitDist": 38.9,
+      "circuitDist": 26,
       "recipe": {
         "family": "cultural",
         "seed": 741007,
@@ -1420,7 +1650,12 @@
           "h": 12,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-048",
@@ -1428,9 +1663,9 @@
       "sector": "amphitheatre_beach",
       "name": "Civic Amphitheater Bandshell",
       "archetype": "amphitheater_shell_stage",
-      "x": 5467.63,
-      "z": -595.19,
-      "rotY": -2.2961,
+      "x": 5469.59,
+      "z": -566.43,
+      "rotY": 3.074,
       "w": 38,
       "d": 26,
       "h": 16,
@@ -1450,7 +1685,12 @@
           "h": 16,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-049",
@@ -1458,13 +1698,13 @@
       "sector": "parklands",
       "name": "Riverwalk Festival Shell Stage",
       "archetype": "amphitheater_shell_stage",
-      "x": 5197.23,
-      "z": 626.03,
-      "rotY": -1.8054,
+      "x": 5367.7,
+      "z": 620.98,
+      "rotY": -0.1051,
       "w": 32,
       "d": 22,
       "h": 14,
-      "circuitDist": 304,
+      "circuitDist": 565,
       "recipe": {
         "family": "cultural",
         "seed": 493673,
@@ -1480,7 +1720,12 @@
           "h": 14,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-050",
@@ -1488,13 +1733,13 @@
       "sector": "amphitheatre_beach",
       "name": "Twilight Dance Acoustic Pavilion",
       "archetype": "amphitheater_shell_stage",
-      "x": 5387.97,
-      "z": -502.17,
-      "rotY": -2.2385,
+      "x": 5336.07,
+      "z": -544.26,
+      "rotY": -2.2455,
       "w": 28,
       "d": 20,
       "h": 12.5,
-      "circuitDist": 110,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 626964,
@@ -1510,7 +1755,12 @@
           "h": 12.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-051",
@@ -1518,13 +1768,13 @@
       "sector": "parklands",
       "name": "Marble Rotunda Sculpture Court",
       "archetype": "sculpture_garden_pergola",
-      "x": 5188.99,
-      "z": 366.89,
-      "rotY": -1.2706,
+      "x": 5217.62,
+      "z": 325.7,
+      "rotY": -1.5471,
       "w": 22,
       "d": 22,
       "h": 9.5,
-      "circuitDist": 50.3,
+      "circuitDist": 270,
       "recipe": {
         "family": "cultural",
         "seed": 264826,
@@ -1540,7 +1790,12 @@
           "h": 9.5,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-052",
@@ -1548,13 +1803,13 @@
       "sector": "museum_gardens",
       "name": "Bougainvillea Promenade Walk",
       "archetype": "sculpture_garden_pergola",
-      "x": 6175.68,
-      "z": -1502.86,
-      "rotY": -1.8696,
+      "x": 6314.94,
+      "z": -1493.5,
+      "rotY": -1.6371,
       "w": 28,
       "d": 16,
       "h": 8.5,
-      "circuitDist": 31,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 655847,
@@ -1570,7 +1825,12 @@
           "h": 8.5,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-053",
@@ -1578,13 +1838,13 @@
       "sector": "parklands",
       "name": "Reflection Pool Obelisk Terrace",
       "archetype": "sculpture_garden_pergola",
-      "x": 5210.07,
-      "z": 55.67,
-      "rotY": -1.9309,
+      "x": 5204.8,
+      "z": 85.38,
+      "rotY": -1.522,
       "w": 26,
       "d": 20,
       "h": 9,
-      "circuitDist": 50.4,
+      "circuitDist": 30,
       "recipe": {
         "family": "cultural",
         "seed": 122561,
@@ -1600,7 +1860,12 @@
           "h": 9,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-054",
@@ -1608,13 +1873,13 @@
       "sector": "museum_gardens",
       "name": "Bronze Ribbon Fountain Court",
       "archetype": "sculpture_garden_pergola",
-      "x": 5955.1,
-      "z": -949.14,
-      "rotY": -2.0456,
+      "x": 5945.03,
+      "z": -944.34,
+      "rotY": -0.4698,
       "w": 20,
       "d": 20,
       "h": 8.5,
-      "circuitDist": 30.5,
+      "circuitDist": 279,
       "recipe": {
         "family": "cultural",
         "seed": 838818,
@@ -1630,7 +1895,12 @@
           "h": 8.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-055",
@@ -1638,13 +1908,13 @@
       "sector": "parklands",
       "name": "Cypress Garden Belvedere Plaza",
       "archetype": "sculpture_garden_pergola",
-      "x": 5177.84,
-      "z": 136.87,
-      "rotY": -1.8063,
+      "x": 5257.41,
+      "z": 31.37,
+      "rotY": -0.0025,
       "w": 24,
       "d": 15,
       "h": 8,
-      "circuitDist": 48.1,
+      "circuitDist": 23,
       "recipe": {
         "family": "cultural",
         "seed": 178967,
@@ -1660,7 +1930,12 @@
           "h": 8,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-056",
@@ -1668,13 +1943,13 @@
       "sector": "museum_gardens",
       "name": "Rose Conservatory Pergola Court",
       "archetype": "sculpture_garden_pergola",
-      "x": 6200.22,
-      "z": -1581.57,
-      "rotY": -1.9379,
+      "x": 6283.18,
+      "z": -1658.43,
+      "rotY": 1.3974,
       "w": 22,
       "d": 18,
       "h": 8.5,
-      "circuitDist": 29.5,
+      "circuitDist": 26,
       "recipe": {
         "family": "cultural",
         "seed": 816519,
@@ -1690,7 +1965,12 @@
           "h": 8.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        3.9,
+        4.1
+      ]
     },
     {
       "id": "CUL-057",
@@ -1698,13 +1978,13 @@
       "sector": "parklands",
       "name": "Civic Overlook Balustrade Dome",
       "archetype": "sculpture_garden_pergola",
-      "x": 5241.97,
-      "z": 636.73,
-      "rotY": -1.8054,
+      "x": 5600.72,
+      "z": 214.79,
+      "rotY": 2.4216,
       "w": 18,
       "d": 18,
       "h": 9,
-      "circuitDist": 323.5,
+      "circuitDist": 171,
       "recipe": {
         "family": "cultural",
         "seed": 495872,
@@ -1720,7 +2000,12 @@
           "h": 9,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-058",
@@ -1728,13 +2013,13 @@
       "sector": "museum_gardens",
       "name": "East Bank Botanical Pergola",
       "archetype": "sculpture_garden_pergola",
-      "x": 6206.26,
-      "z": -1377.91,
-      "rotY": -1.885,
+      "x": 6248.29,
+      "z": -1331.24,
+      "rotY": 1.443,
       "w": 30,
       "d": 16,
       "h": 8.5,
-      "circuitDist": 98.7,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 806679,
@@ -1750,7 +2035,12 @@
           "h": 8.5,
           "bays": 7
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-059",
@@ -1758,13 +2048,13 @@
       "sector": "opera_marina",
       "name": "Riverwalk Ceramic & Kiln Guild",
       "archetype": "atelier_gallery_courtyard",
-      "x": 6413.77,
-      "z": -2085.98,
-      "rotY": -2.377,
+      "x": 6479.29,
+      "z": -2025.85,
+      "rotY": 0.8093,
       "w": 26,
       "d": 18,
       "h": 12,
-      "circuitDist": 308.9,
+      "circuitDist": 144,
       "recipe": {
         "family": "cultural",
         "seed": 971070,
@@ -1780,7 +2070,12 @@
           "h": 12,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-060",
@@ -1788,13 +2083,13 @@
       "sector": "museum_gardens",
       "name": "Foundry Printmaking Atelier",
       "archetype": "atelier_gallery_courtyard",
-      "x": 6012.91,
-      "z": -919.43,
-      "rotY": -2.0456,
+      "x": 6006.28,
+      "z": -926.3,
+      "rotY": 0.9343,
       "w": 30,
       "d": 20,
       "h": 13,
-      "circuitDist": 95.5,
+      "circuitDist": 246,
       "recipe": {
         "family": "cultural",
         "seed": 927975,
@@ -1810,7 +2105,12 @@
           "h": 13,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-061",
@@ -1818,13 +2118,13 @@
       "sector": "parklands",
       "name": "Artisan Glassblowing Foundry",
       "archetype": "atelier_gallery_courtyard",
-      "x": 5260.72,
-      "z": 495.03,
-      "rotY": -1.5393,
+      "x": 5213.23,
+      "z": 245.31,
+      "rotY": -1.5283,
       "w": 24,
       "d": 18,
       "h": 11.5,
-      "circuitDist": 194.6,
+      "circuitDist": 190,
       "recipe": {
         "family": "cultural",
         "seed": 689244,
@@ -1840,7 +2140,12 @@
           "h": 11.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-062",
@@ -1848,13 +2153,13 @@
       "sector": "amphitheatre_beach",
       "name": "Textile & Tapestry Loft Guild",
       "archetype": "atelier_gallery_courtyard",
-      "x": 5558.29,
-      "z": -693.92,
-      "rotY": -2.3069,
+      "x": 5553.25,
+      "z": -614.59,
+      "rotY": -0.0764,
       "w": 28,
       "d": 18,
       "h": 12.5,
-      "circuitDist": 110,
+      "circuitDist": 126,
       "recipe": {
         "family": "cultural",
         "seed": 974021,
@@ -1870,7 +2175,12 @@
           "h": 12.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-063",
@@ -1878,13 +2188,13 @@
       "sector": "opera_marina",
       "name": "Ironport Violin & Luthier Works",
       "archetype": "atelier_gallery_courtyard",
-      "x": 6307.28,
-      "z": -1985.51,
-      "rotY": -2.3813,
+      "x": 6295.2,
+      "z": -1958.72,
+      "rotY": -0.3459,
       "w": 22,
       "d": 16,
       "h": 11,
-      "circuitDist": 163.6,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 859959,
@@ -1900,7 +2210,12 @@
           "h": 11,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-064",
@@ -1908,13 +2223,13 @@
       "sector": "museum_gardens",
       "name": "Sculpture Foundry Casting Loft",
       "archetype": "atelier_gallery_courtyard",
-      "x": 6237.8,
-      "z": -1483.73,
-      "rotY": -1.8696,
+      "x": 6262.52,
+      "z": -1489.0,
+      "rotY": 1.5032,
       "w": 32,
       "d": 20,
       "h": 13.5,
-      "circuitDist": 96,
+      "circuitDist": 27,
       "recipe": {
         "family": "cultural",
         "seed": 896455,
@@ -1930,7 +2245,12 @@
           "h": 13.5,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-065",
@@ -1938,13 +2258,13 @@
       "sector": "parklands",
       "name": "North-Light Painting Studio Row",
       "archetype": "atelier_gallery_courtyard",
-      "x": 5171.65,
-      "z": 186.85,
-      "rotY": -1.4875,
+      "x": 5208.54,
+      "z": 180.86,
+      "rotY": -1.5032,
       "w": 28,
       "d": 16,
       "h": 11,
-      "circuitDist": 44.2,
+      "circuitDist": 126,
       "recipe": {
         "family": "cultural",
         "seed": 169411,
@@ -1960,7 +2280,12 @@
           "h": 11,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-066",
@@ -1968,13 +2293,13 @@
       "sector": "amphitheatre_beach",
       "name": "Lakeside Pottery & Glaze Studio",
       "archetype": "atelier_gallery_courtyard",
-      "x": 5273.89,
-      "z": -181.33,
-      "rotY": -1.6892,
+      "x": 5277.0,
+      "z": -178.02,
+      "rotY": 3.1341,
       "w": 22,
       "d": 16,
       "h": 10.5,
-      "circuitDist": 39.8,
+      "circuitDist": 96,
       "recipe": {
         "family": "cultural",
         "seed": 863440,
@@ -1990,7 +2315,12 @@
           "h": 10.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-067",
@@ -1998,13 +2328,13 @@
       "sector": "opera_marina",
       "name": "Villa Belvedere Art Gallery",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6619.03,
-      "z": -2284.79,
-      "rotY": -2.3879,
+      "x": 6536.16,
+      "z": -2306.29,
+      "rotY": -2.3942,
       "w": 22,
       "d": 16,
       "h": 15,
-      "circuitDist": 594.3,
+      "circuitDist": 426,
       "recipe": {
         "family": "cultural",
         "seed": 823712,
@@ -2020,7 +2350,12 @@
           "h": 15,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-068",
@@ -2028,13 +2363,13 @@
       "sector": "museum_gardens",
       "name": "Maison Lumiere Mansard Bistro",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6326.22,
-      "z": -1533.12,
-      "rotY": -1.9379,
+      "x": 6317.75,
+      "z": -1533.06,
+      "rotY": -1.6508,
       "w": 24,
       "d": 16,
       "h": 16.5,
-      "circuitDist": 164.3,
+      "circuitDist": 25,
       "recipe": {
         "family": "cultural",
         "seed": 403794,
@@ -2050,7 +2385,12 @@
           "h": 16.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-069",
@@ -2058,13 +2398,13 @@
       "sector": "amphitheatre_beach",
       "name": "Palazzo Riviera Terrace Studio",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5596.83,
-      "z": -659,
-      "rotY": -2.3069,
+      "x": 5593.19,
+      "z": -611.44,
+      "rotY": -0.0788,
       "w": 26,
       "d": 18,
       "h": 14,
-      "circuitDist": 88.9,
+      "circuitDist": 90,
       "recipe": {
         "family": "cultural",
         "seed": 788474,
@@ -2080,7 +2420,12 @@
           "h": 14,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-070",
@@ -2088,13 +2433,13 @@
       "sector": "parklands",
       "name": "Promenade Courtyard Bookshop",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5232.94,
-      "z": 353.29,
-      "rotY": -1.2706,
+      "x": 5206.86,
+      "z": 140.94,
+      "rotY": -1.5057,
       "w": 24,
       "d": 18,
       "h": 13.5,
-      "circuitDist": 56.9,
+      "circuitDist": 86,
       "recipe": {
         "family": "cultural",
         "seed": 755300,
@@ -2110,7 +2455,12 @@
           "h": 13.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-071",
@@ -2118,13 +2468,13 @@
       "sector": "opera_marina",
       "name": "Grand Boulevard Opera Hotel",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6516.82,
-      "z": -2186.51,
-      "rotY": -2.3722,
+      "x": 6507.28,
+      "z": -2167.89,
+      "rotY": 2.3642,
       "w": 30,
       "d": 20,
       "h": 19,
-      "circuitDist": 452.6,
+      "circuitDist": 286,
       "recipe": {
         "family": "cultural",
         "seed": 787686,
@@ -2140,7 +2490,12 @@
           "h": 19,
           "bays": 7
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-072",
@@ -2148,13 +2503,13 @@
       "sector": "museum_gardens",
       "name": "Marina Watchtower Residences",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6272.83,
-      "z": -1356.27,
-      "rotY": -1.885,
+      "x": 6300.91,
+      "z": -1348.8,
+      "rotY": -1.6936,
       "w": 20,
       "d": 16,
       "h": 16,
-      "circuitDist": 168.5,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 383781,
@@ -2170,7 +2525,12 @@
           "h": 16,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-073",
@@ -2178,13 +2538,13 @@
       "sector": "amphitheatre_beach",
       "name": "Cypress Court Writers Guild",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5371.54,
-      "z": -391.56,
-      "rotY": -2.1134,
+      "x": 5247.2,
+      "z": -408.92,
+      "rotY": -2.0126,
       "w": 22,
       "d": 15,
       "h": 14.5,
-      "circuitDist": 90.1,
+      "circuitDist": 23,
       "recipe": {
         "family": "cultural",
         "seed": 202799,
@@ -2200,7 +2560,12 @@
           "h": 14.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-074",
@@ -2208,13 +2573,13 @@
       "sector": "parklands",
       "name": "Esplanade Pastry & Espresso",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5206.75,
-      "z": 744.01,
-      "rotY": -1.8531,
+      "x": 5571.72,
+      "z": 181.39,
+      "rotY": 2.2526,
       "w": 18,
       "d": 14,
       "h": 11.5,
-      "circuitDist": 422.2,
+      "circuitDist": 130,
       "recipe": {
         "family": "cultural",
         "seed": 417298,
@@ -2230,7 +2595,12 @@
           "h": 11.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-075",
@@ -2238,13 +2608,13 @@
       "sector": "opera_marina",
       "name": "Villa Solare Architecture Firm",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6075.09,
-      "z": -1722.85,
-      "rotY": -2.0809,
+      "x": 6012.16,
+      "z": -1759.47,
+      "rotY": -2.0613,
       "w": 26,
       "d": 18,
       "h": 15,
-      "circuitDist": 109.5,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 273475,
@@ -2260,7 +2630,12 @@
           "h": 15,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-076",
@@ -2268,13 +2643,13 @@
       "sector": "museum_gardens",
       "name": "Lakeside Rare Books House",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5929.11,
-      "z": -1578.81,
-      "rotY": -1.8696,
+      "x": 6323.59,
+      "z": -1595.15,
+      "rotY": -1.7175,
       "w": 20,
       "d": 14,
       "h": 13.5,
-      "circuitDist": 24,
+      "circuitDist": 23,
       "recipe": {
         "family": "cultural",
         "seed": 561367,
@@ -2290,7 +2665,12 @@
           "h": 13.5,
           "bays": 4
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-077",
@@ -2298,13 +2678,13 @@
       "sector": "amphitheatre_beach",
       "name": "Palm Terrace Boutique Suites",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5342,
-      "z": -332.04,
-      "rotY": -1.9003,
+      "x": 5341.28,
+      "z": -223.62,
+      "rotY": -0.005,
       "w": 28,
       "d": 18,
       "h": 17,
-      "circuitDist": 43.3,
+      "circuitDist": 158,
       "recipe": {
         "family": "cultural",
         "seed": 903741,
@@ -2320,7 +2700,12 @@
           "h": 17,
           "bays": 6
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-078",
@@ -2328,13 +2713,13 @@
       "sector": "parklands",
       "name": "Riviera Film Production Office",
       "archetype": "mediterranean_terrace_villa",
-      "x": 5282.61,
-      "z": 337.91,
-      "rotY": -1.2706,
+      "x": 5305.32,
+      "z": 78.97,
+      "rotY": 3.1403,
       "w": 24,
       "d": 16,
       "h": 15.5,
-      "circuitDist": 89.5,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 853538,
@@ -2350,7 +2735,12 @@
           "h": 15.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-079",
@@ -2358,13 +2748,13 @@
       "sector": "opera_marina",
       "name": "Marble Arch Chamber Ensemble",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6343.12,
-      "z": -1947.83,
-      "rotY": -2.3813,
+      "x": 6339.57,
+      "z": -1944.22,
+      "rotY": -0.2913,
       "w": 22,
       "d": 16,
       "h": 13,
-      "circuitDist": 163,
+      "circuitDist": 24,
       "recipe": {
         "family": "cultural",
         "seed": 701836,
@@ -2380,7 +2770,12 @@
           "h": 13,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     },
     {
       "id": "CUL-080",
@@ -2388,13 +2783,13 @@
       "sector": "museum_gardens",
       "name": "Waterside Culinary Arts House",
       "archetype": "mediterranean_terrace_villa",
-      "x": 6075.17,
-      "z": -887.43,
-      "rotY": -2.0456,
+      "x": 6053.5,
+      "z": -900.94,
+      "rotY": -2.2196,
       "w": 24,
       "d": 18,
       "h": 12.5,
-      "circuitDist": 165.4,
+      "circuitDist": 195,
       "recipe": {
         "family": "cultural",
         "seed": 470410,
@@ -2410,7 +2805,12 @@
           "h": 12.5,
           "bays": 5
         }
-      }
+      },
+      "apron": [
+        4.4,
+        5.5,
+        4.1
+      ]
     }
   ]
 }

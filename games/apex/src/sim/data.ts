@@ -19,6 +19,8 @@ export interface GeneratedRoads {
   country?: { roads: { kind: string; xz: number[][]; half?: number }[] }[];
   /** the downtown street runs (city_streets.json): [{ c: street | arterial | freeway | ramp, p }] */
   city?: { c: string; p: number[][]; ow?: number; gen?: string }[];
+  /** roads under standing ground (civil/jeffersonTunnel.ts): they meet only the freeways at their ends */
+  under?: { id: string; pts: number[][]; half: number }[];
   /** shoreline_highway.json */
   shoreline?: { xz: number[][] } | null;
 }
@@ -53,6 +55,7 @@ export function featuresToSim(map: UserMapData | null, gen: GeneratedRoads = {})
     const ow = r.ow === 1 || undefined;
     out.roads.push({ id: `c${i}`, cls: CITY[r.c] ?? 'street', pts: p2(r.p), half: CITY_HALF[r.c], limited: r.c === 'freeway' || r.c === 'ramp' || undefined, oneway: ow, lanes: ow && r.c === 'street' ? 2 : undefined, speed: ow && r.c === 'street' ? 14 : undefined });
   });
+  gen.under?.forEach((r) => out.roads.push({ id: r.id, cls: 'highway', pts: p2(r.pts), half: r.half, limited: true }));
   if (gen.shoreline && gen.shoreline.xz.length >= 2) out.roads.push({ id: 'shoreline', cls: 'collector', speed: 20, pts: p2(gen.shoreline.xz) });
   for (const f of map?.features ?? []) {
     if (!f.pts || !f.pts.length) continue;

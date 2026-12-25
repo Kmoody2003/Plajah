@@ -48,7 +48,7 @@ function world() {
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, dx = x - cx, dz = z - cz, c = Math.cos(it.rotY), s = Math.sin(it.rotY), u = dx * c - dz * s, v = dx * s + dz * c;
     return Math.abs(u) < it.w / 2 + m && Math.abs(v) < it.d / 2 + m;
   });
-  const water = (x: number, z: number): boolean => nw.hAt(x, z) < 2.5;
+  const water = (x: number, z: number): boolean => nw.hAt(x, z) < 1.2;   // the game's own water line for the riverfront
   const road = (x: number, z: number): { x: number; z: number; half: number } | null => {
     let best: { x: number; z: number; half: number } | null = null, bd = 700;
     for (const l of local) if (l.pub) { const [d, px, pz] = near(x, z, l.pts); if (d < bd) { bd = d; best = { x: px, z: pz, half: l.half }; } }

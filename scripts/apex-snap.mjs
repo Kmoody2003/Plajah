@@ -1,0 +1,20 @@
+// Photographs views in the page scripts/apex-hold.mjs keeps open; each picture is taken once the canvas has really changed from the last one and has settled.
+// usage: node scripts/apex-snap.mjs <jobDir> <shots.json> <outDir> [names,comma] [tod]       shots.json: [[name, [x, up, z], [ax, up, az]]]
+import fs from 'node:fs';
+const [dir, file, out, names, tod = 'clear'] = process.argv.slice(2), only = names ? names.split(',') : null, tEnd = Date.now() + 105000;
+const run = async (js) => { const id = 's' + Date.now(); fs.writeFileSync(`${dir}/${id}.tmp`, JSON.stringify({eval: js})); fs.renameSync(`${dir}/${id}.tmp`, `${dir}/${id}.job.json`); const d = `${dir}/${id}.done.json`; while (!fs.existsSync(d)) { if (Date.now() > tEnd) { console.log('timed out'); process.exit(2); } await new Promise((r) => setTimeout(r, 100)); } const r = JSON.parse(fs.readFileSync(d, 'utf8')); fs.unlinkSync(d); return r; };
+fs.mkdirSync(out, {recursive: true});
+for (const [name, p, q] of JSON.parse(fs.readFileSync(file, 'utf8')).filter((s) => !only || only.includes(s[0]))) {
+  const r = await run(`(async () => { const R = window.regionViewer, W = window, c = R.renderer.domElement, g = (x, z) => Math.max(0, R.groundH(x, z)), p = ${JSON.stringify(p)}, q = ${JSON.stringify(q)}, t0 = performance.now();
+    if (!W.__held) { W.__held = 1; W.cineJump?.(0); for (const el of document.body.querySelectorAll('body > *')) if (!el.contains(c)) el.style.visibility = 'hidden'; for (let e = c.parentElement; e && e !== document.body; e = e.parentElement) for (const s of e.children) if (!s.contains(c)) s.style.visibility = 'hidden'; }
+    if (R.camera.near === 0.75) { dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); await new Promise((k) => setTimeout(k, 1500)); }   // the menu's film steers the sky and the culling: end it
+    for (const id of ['tLab']) { const el = document.getElementById(id); if (el?.checked) { el.checked = false; el.dispatchEvent(new Event('change')); el.dispatchEvent(new Event('input')); } } R.scene.traverse((o) => { if (o.isSprite && o.parent?.name !== 'lights') o.visible = false; });
+    const put = () => { R.cam(p[0], g(p[0], p[2]) + p[1], p[2], q[0], g(q[0], q[2]) + q[1], q[2]); }; W.setTod?.(${JSON.stringify(tod)}); R.wx.setWeather('clear', false, true); put();
+    const t = document.createElement('canvas'); t.width = 64; t.height = 36; const x = t.getContext('2d', {willReadFrequently: true});
+    const big = document.createElement('canvas'); big.width = c.width; big.height = c.height; const bx = big.getContext('2d');
+    const raf = () => new Promise((k) => requestAnimationFrame(k)), look = async () => { for (let k = 0; k < 400; k++) { await raf(); x.clearRect(0, 0, 64, 36); x.drawImage(c, 0, 0, 64, 36); const d = x.getImageData(0, 0, 64, 36).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] > 6) lit++; if (lit > 200) { bx.drawImage(c, 0, 0); return d; } } throw new Error('blank'); }   /* a canvas the game did not draw to this frame reads back blank */, diff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]); return s / (a.length / 2); };
+    let prev = null, calm = 0, n = 0; while (performance.now() - t0 < 14000) { for (let i = 0; i < 6; i++) await raf(); put(); const a = await look(); n++; const moved = !W.__lastShot || diff(a, W.__lastShot) > 6;   /* while new shaders compile the game repeats its last picture, a little shifted */ calm = moved && prev && diff(a, prev) < 3 ? calm + 1 : 0; prev = a; if (calm >= 4 && performance.now() - t0 > 3000) break; }
+    W.__lastShot = prev; const u = big.toDataURL('image/jpeg', 0.86); return {ok: calm >= 4, s: +((performance.now() - t0) / 1000).toFixed(1), looks: n, u}; })()`);
+  if (!r?.u) { console.log(name, JSON.stringify(r).slice(0, 300)); continue; }
+  fs.writeFileSync(`${out}/${name}.jpg`, Buffer.from(r.u.split(',')[1], 'base64')); console.log(name, r.ok ? 'ok' : 'NOT SETTLED', r.s + ' s', r.looks);
+}

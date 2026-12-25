@@ -43,7 +43,7 @@ for (let y = 0; y < H; y++) {
 }
 
 const gz = zlib.gzipSync(Buffer.concat([hi, lo]), { level: 9 });
-fs.writeFileSync(OUT_PATH, gz);
+fs.writeFileSync(OUT_PATH + '.tmp', gz); fs.renameSync(OUT_PATH + '.tmp', OUT_PATH);   // swapped in: a running dev server can hold the old one open
 
 // Round-trip verification (bit-for-bit lossless check)
 const dec = zlib.gunzipSync(gz);

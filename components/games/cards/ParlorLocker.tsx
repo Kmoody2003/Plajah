@@ -69,7 +69,7 @@ export default function ParlorLocker({ onClose }: { onClose(): void }) {
         <div className="grid flex-1 overflow-hidden md:grid-cols-[1.25fr_1fr]">
           {/* stage */}
           <div className="relative min-h-[300px] overflow-hidden border-b border-white/10 md:border-b-0 md:border-r">
-            <VenueBackdrop venue={tab === 'tables' ? venue : look.venue} stage3dEnabled={false} />
+            <VenueBackdrop venue={tab === 'tables' ? venue : look.venue} />
             <div className="relative z-10 flex h-full flex-col items-center justify-center gap-4 p-5">
               {tab === 'decks' ? (
                 <>
@@ -119,7 +119,7 @@ export default function ParlorLocker({ onClose }: { onClose(): void }) {
                 return (
                   <button key={v.id} type="button" onClick={() => setVsel(v.id)} data-testid={`venue-${v.id}`}
                     className={`flex w-full items-center gap-3 rounded-2xl border p-2.5 text-left transition ${vsel === v.id ? 'border-amber-300/60 bg-amber-400/10' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07]'}`}>
-                    <span className={`relative h-12 w-16 shrink-0 overflow-hidden rounded-lg ${open ? '' : 'opacity-40 grayscale'}`}><VenueBackdrop venue={v} stage3dEnabled={false} /></span>
+                    <span className={`relative h-12 w-16 shrink-0 overflow-hidden rounded-lg ${open ? '' : 'opacity-40 grayscale'}`}><VenueBackdrop venue={v} /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block font-bold">{v.name}</span>
                       <span className="block truncate text-xs text-white/55">{open ? v.story : `Unlocks at Parlor level ${v.level}`}</span>

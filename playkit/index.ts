@@ -44,3 +44,6 @@ export * from './stream/bootTrace';
 export * from './stream/loadBudget';
 // Rust kernels (rust/plajah-mesh → mesh/plajah_mesh.wasm): platform default for every Plajah game; TS fallback built in
 export * from './mesh/meshWasm';
+
+// Card and board games: piece and card motion, table sound, moment effects
+export * from './tabletop';

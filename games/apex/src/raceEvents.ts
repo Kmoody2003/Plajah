@@ -9,11 +9,15 @@ export class RaceEvents {
     this.entries.push({t,apply});
     this.cursor = this.entries.length;
   }
+  /** everything put back as it was before the first event; the next seek applies what is due again (a car's shell was swapped for another) */
+  rewind(): void {
+    for (const reset of this.resets.values()) reset();
+    this.cursor = 0;
+  }
+  /** events before the playhead are still to be applied */
+  get stale(): boolean { return this.cursor < this.entries.length; }
   seek(t: number): void {
-    if (this.cursor && this.entries[this.cursor-1].t > t) {
-      for (const reset of this.resets.values()) reset();
-      this.cursor = 0;
-    }
+    if (this.cursor && this.entries[this.cursor-1].t > t) this.rewind();
     while (this.cursor < this.entries.length && this.entries[this.cursor].t <= t)
       this.entries[this.cursor++].apply();
   }

@@ -21,6 +21,8 @@ export interface PersistentCulturalEntry {
   h: number;
   circuitDist: number;
   recipe: PartRecipe;
+  /** how far its paving runs out in front, to the sides and behind before it meets a street's footway (tools/plan_plaza_aprons.py) */
+  apron?: [number, number, number];
 }
 
 export interface PersistentCulturalPlan {

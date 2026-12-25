@@ -7,6 +7,8 @@
  * else /games/apex/avatar/player.json (the designer's Save in dev), else the default avatar.
  */
 import * as THREE from 'three';
+import { warmAaaHairAtlas } from '../../../../playkit/avatar/wardrobe/hairEngine';
+import { ownFrame } from '../carLoadFast';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AVATAR_STORAGE_KEY, DEFAULT_AVATAR, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
@@ -88,6 +90,8 @@ function loadTemplate() {
 export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
   const t = await loadTemplate();
   if (!t) return null;
+  await warmAaaHairAtlas(ownFrame);                                              // the player may be driving by now: the hair's texture first, in slices, then the figure
+  await ownFrame();
   return build(t.scene, t.config, t.bones, false);
 }
 
@@ -220,7 +224,7 @@ function bakeStaticMorphs(m: THREE.Mesh): void {
   m.morphTargetInfluences = ni;
 }
 
-interface Seated { av: PlayerAvatar; sx: number }
+interface Seated { av: PlayerAvatar; sx: number; due?: number; first?: boolean }
 const seated = new WeakMap<THREE.Object3D, Seated>();
 
 function seat(driverGroup: THREE.Object3D): Seated | null {
@@ -278,13 +282,16 @@ function pose(driverGroup: THREE.Object3D, st: Seated, wheel: THREE.Object3D | n
  * Put the player's avatar in a car's driver group (scancar's 'driver'), in place of the helmeted stand-in, and pose it
  * every frame: hands on the cockpit's wheel when one is given, head folded away in the first-person Driver view.
  * Returns whether the driver group should be shown (always, once the avatar sits there; the stand-in only outside the
- * Driver view).
+ * Driver view). `every` (seconds) poses less often: behind the glass of a chase view, 15 times a second looks the same and costs a quarter.
  */
-export function updatePlayerDriver(driverGroup: THREE.Object3D, firstPerson: boolean, wheel?: THREE.Object3D | null, dt = 1 / 60): boolean {
+export function updatePlayerDriver(driverGroup: THREE.Object3D, firstPerson: boolean, wheel?: THREE.Object3D | null, dt = 1 / 60, every = 0): boolean {
   const st = seat(driverGroup);
   if (!st) return !firstPerson;
+  st.due = (st.due ?? 0) + dt;
+  if (st.due < every && st.first === firstPerson) return true;
   pose(driverGroup, st, wheel, firstPerson);
-  st.av.tick(dt);
+  st.av.tick(Math.min(st.due, 0.1));
+  st.due = 0; st.first = firstPerson;
   return true;
 }
 

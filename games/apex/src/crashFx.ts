@@ -100,6 +100,8 @@ export class SimCrash {
   readonly ledger = new CrushLedger([]);
   private readonly fold: Crushable;
   private readonly orig = new Map<THREE.BufferGeometry, { p: Float32Array; n: Float32Array | null }>();
+  /** remember the untouched shape of any shell that joined the car since (the replay's best body) */
+  private readonly keep: () => void;
   private readonly half: { w: number; l: number; h: number };
   /** which way a bent nose pulls (-1 right .. +1 left), from where the front hits landed */
   pullSide = 0;
@@ -107,12 +109,13 @@ export class SimCrash {
     this.fold = new Crushable(root, kit.bodyMeshes);
     const z = kit.zones;
     this.half = { w: Math.max(0.6, z.left.max.x), l: Math.max(1.5, z.front.max.z), h: Math.max(1, z.left.max.y) };
-    for (const m of kit.bodyMeshes) {
+    this.keep = () => { for (const m of kit.bodyMeshes) {
       const g = m.geometry;
       if (this.orig.has(g)) continue;
       const p = g.getAttribute('position') as THREE.BufferAttribute, n = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
       this.orig.set(g, { p: Float32Array.from(p.array as ArrayLike<number>), n: n ? Float32Array.from(n.array as ArrayLike<number>) : null });
-    }
+    } };
+    this.keep();
   }
 
   /**
@@ -133,6 +136,7 @@ export class SimCrash {
     const pz = zone === 'front' ? l : zone === 'rear' ? -l : Math.max(-l, Math.min(l, hz * l * 1.2));
     const point = new THREE.Vector3(px, 0.55, pz);
     if (added > 0.002) {
+      this.keep();
       const [dx, dz] = ZONE_IN[zone];
       const ev: CrushEvent = { car: 0, other: -1, zone, lx: px, ly: 0.55, lz: pz, dx, dz, depth, added, radius: Math.min(0.95, 0.45 + width * 0.3), energy: E, closing, torn: [] };
       this.fold.crush(ev, now);

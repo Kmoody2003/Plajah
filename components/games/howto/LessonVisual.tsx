@@ -3,6 +3,7 @@
 import React from 'react';
 import type { Visual } from '../../../services/gamerNet/howto';
 import PlayingCard from '../cards/PlayingCard';
+import { BoardArt, checkerCode, checkerImg, chessImg, DominoTile } from '../table/BoardArt';
 
 const GLYPH: Record<string, string> = { S: '♠', H: '♥', D: '♦', C: '♣' };
 
@@ -14,56 +15,19 @@ export function MiniCard({ c, onPick, mark }: { c: string; onPick?(): void; mark
   return <PlayingCard c={c} size="sm" onClick={onPick} mark={mark} />;
 }
 
-const PIECES: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙', k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const still = (codes: string[]) => codes.flatMap((code, cell) => (code ? [{ id: cell, code, cell }] : []));
+
 function ChessMini({ fen, marks, pick }: { fen: string; marks?: string[]; pick: PickState }) {
-  const rows = fen.split(' ')[0].split('/');
-  const cells: { sq: string; p: string; dark: boolean }[] = [];
-  rows.forEach((row, r) => {
-    let f = 0;
-    for (const ch of row) {
-      if (/\d/.test(ch)) { for (let k = 0; k < Number(ch); k++, f++) cells.push({ sq: 'abcdefgh'[f] + (8 - r), p: '', dark: (r + f) % 2 === 1 }); }
-      else { cells.push({ sq: 'abcdefgh'[f] + (8 - r), p: ch, dark: (r + f) % 2 === 1 }); f++; }
-    }
-  });
-  return (
-    <div className="mx-auto grid w-full max-w-[18rem] grid-cols-8 overflow-hidden rounded-lg border-4 border-[#3d2112] shadow-xl" data-testid="howto-chess">
-      {cells.map(({ sq, p, dark }) => {
-        const m = pick.marked?.[sq];
-        const glow = marks?.includes(sq);
-        return (
-          <button key={sq} type="button" disabled={!pick.onPick} onClick={() => pick.onPick?.(sq)} aria-label={`${sq}${p ? ' ' + p : ''}`}
-            className={`relative flex aspect-square items-center justify-center text-[1.35rem] leading-none sm:text-2xl ${dark ? 'bg-[#b58863]' : 'bg-[#f0d9b5]'} ${p && p === p.toUpperCase() ? 'text-white [text-shadow:0_0_2px_#000,0_1px_2px_#000]' : 'text-slate-900'} ${pick.onPick ? 'cursor-pointer hover:brightness-110' : ''}`}>
-            {glow && <span className="absolute inset-0 bg-amber-300/45" />}
-            {m && <span className={`absolute inset-0 ${m === 'right' ? 'bg-emerald-400/60' : 'bg-rose-500/55'}`} />}
-            <span className="relative">{PIECES[p] ?? ''}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
+  const codes = fen.split(' ')[0].split('/').flatMap(row => [...row].flatMap(ch => (/\d/.test(ch) ? Array<string>(Number(ch)).fill('') : [`${ch === ch.toUpperCase() ? 'w' : 'b'}${ch.toLowerCase()}`])));
+  const squares = codes.map((code, i) => { const id = `${'abcdefgh'[i % 8]}${8 - Math.floor(i / 8)}`; return { id, label: `${id}${code ? ` ${code}` : ''}`, live: !!pick.onPick, mark: pick.marked?.[id] ?? (marks?.includes(id) ? 'glow' as const : undefined) }; });
+  return <div className="mx-auto w-full max-w-[25rem]"><BoardArt kind="chess" testId="howto-chess" flip={false} squares={squares} pieces={still(codes)} path={[]} turnNo={0} onTap={pick.onPick ? c => pick.onPick!(squares[c].id) : undefined} img={chessImg} coords /></div>;
 }
 
 function CheckersMini({ board, marks, pick }: { board: string; marks?: number[]; pick: PickState }) {
-  return (
-    <div className="mx-auto grid w-full max-w-[18rem] grid-cols-8 overflow-hidden rounded-lg border-4 border-[#3d2112] shadow-xl" data-testid="howto-checkers">
-      {[...board].map((ch, i) => {
-        const dark = (Math.floor(i / 8) + (i % 8)) % 2 === 1;
-        const m = pick.marked?.[String(i)];
-        return (
-          <button key={i} type="button" disabled={!pick.onPick || !dark} onClick={() => pick.onPick?.(String(i))} aria-label={`square ${i}`}
-            className={`relative flex aspect-square items-center justify-center ${dark ? 'bg-[#2f4a3a]' : 'bg-[#e8dcc0]'} ${pick.onPick && dark ? 'cursor-pointer hover:brightness-125' : ''}`}>
-            {marks?.includes(i) && <span className="absolute inset-0 bg-amber-300/40" />}
-            {m && <span className={`absolute inset-0 ${m === 'right' ? 'bg-emerald-400/60' : 'bg-rose-500/55'}`} />}
-            {ch !== '.' && (
-              <span className={`relative flex h-[78%] w-[78%] items-center justify-center rounded-full border-2 text-[10px] font-black shadow-md ${ch.toLowerCase() === 'b' ? 'border-slate-500 bg-slate-900 text-amber-300' : 'border-rose-300 bg-rose-600 text-amber-100'}`}>
-                {ch === 'B' || ch === 'R' ? '♛' : ''}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
+  const codes = [...board].map(checkerCode);
+  const dark = (i: number) => (Math.floor(i / 8) + (i % 8)) % 2 === 1;
+  const squares = codes.map((code, i) => ({ id: i, label: `square ${i}${code ? ` ${code}` : ''}`, live: !!pick.onPick && dark(i), mark: pick.marked?.[String(i)] ?? (marks?.includes(i) ? 'glow' as const : undefined) }));
+  return <div className="mx-auto w-full max-w-[25rem]"><BoardArt kind="checkers" testId="howto-checkers" flip={false} squares={squares} pieces={still(codes)} path={[]} turnNo={0} onTap={pick.onPick ? c => { if (dark(c)) pick.onPick!(String(c)); } : undefined} img={checkerImg} /></div>;
 }
 
 function TttMini({ board, marks, pick }: { board: string; marks?: number[]; pick: PickState }) {
@@ -82,21 +46,9 @@ function TttMini({ board, marks, pick }: { board: string; marks?: number[]; pick
   );
 }
 
-const PIP: Record<number, number[]> = { 0: [], 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-const Half = ({ n }: { n: number }) => (
-  <span className="grid h-9 w-9 grid-cols-3 grid-rows-3 p-1">
-    {Array.from({ length: 9 }, (_, i) => <span key={i} className={`m-auto h-1.5 w-1.5 rounded-full ${PIP[n]?.includes(i) ? 'bg-slate-900' : ''}`} />)}
-  </span>
-);
 function Tile({ t, pick }: { t: string; pick: PickState }) {
   const [a, b] = t.split('-').map(Number);
-  const Tag = pick.onPick ? 'button' : 'div';
-  return (
-    <Tag {...(pick.onPick ? { type: 'button', onClick: () => pick.onPick!(t) } : {})} data-tile={t} aria-label={`tile ${a}-${b}`}
-      className={`flex items-center rounded-lg border border-stone-400 bg-gradient-to-b from-[#fffdf5] to-[#e9e0c8] shadow-md ${pick.onPick ? 'cursor-pointer hover:-translate-y-1' : ''} ${ring(pick.marked?.[t])}`}>
-      <Half n={a} /><span className="h-7 w-px bg-stone-500" /><Half n={b} />
-    </Tag>
-  );
+  return <DominoTile a={a} b={b} unit={40} onClick={pick.onPick ? () => pick.onPick!(t) : undefined} className={`transition-transform ${pick.onPick ? 'cursor-pointer hover:-translate-y-1' : ''} ${ring(pick.marked?.[t])}`} />;
 }
 
 export default function LessonVisual({ v, pick = {} }: { v: Visual; pick?: PickState }) {
@@ -144,7 +96,7 @@ export default function LessonVisual({ v, pick = {} }: { v: Visual; pick?: PickS
       return (
         <div className="flex flex-col items-center gap-1.5">
           {v.label && <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">{v.label}</span>}
-          <div className={`flex flex-wrap justify-center ${v.line ? 'gap-0.5' : 'gap-2'}`}>{v.tiles.map(t => <Tile key={t} t={t} pick={pick} />)}</div>
+          <div className={`flex flex-wrap justify-center ${v.line ? 'gap-px' : 'gap-2.5'} pb-2`}>{v.tiles.map(t => <Tile key={t} t={t} pick={pick} />)}</div>
         </div>
       );
   }

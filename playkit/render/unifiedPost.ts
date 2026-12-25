@@ -17,7 +17,7 @@
 import * as THREE from 'three/webgpu';
 import {
   colorToDirection, directionToColor, float, length, luminance, max, metalness, mix, mrt,
-  normalView, output, pass, reference, renderOutput, roughness, rtt, sample, screenUV,
+  normalView, output, pass, reference, renderGroup, renderOutput, roughness, rtt, sample, screenUV,
   smoothstep, texture3D, uniform, vec2, vec3, vec4, velocity,
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -121,6 +121,8 @@ export interface PlaykitPostHandle {
   setBloom(strength: number): void;
   setLut(preset: PlaykitLutPreset, strength?: number): void;
   setInternalScale(scale: number): void;
+  /** the camera cut or jumped: edge smoothing starts fresh instead of blending the last shot into this one (with the temporal upscaler) */
+  cut(): void;
   /**
    * Build, in the background where the backend allows, the pipelines the scene pass needs to draw `scene` from `camera`. The scene pass draws into its own
    * target (its own format, samples and MRT), so pipelines compiled for the canvas do not serve it and its first real frame compiles everything again.
@@ -245,9 +247,19 @@ export function createPlaykitPostPipeline(
     const mrtSpec: Record<string, any> = { output };
     if (useAo || useSsr) mrtSpec.normal = directionToColor(normalView);
     if (useSsr) mrtSpec.metalrough = vec2(metalness, roughness);
-    if (useTraa) mrtSpec.velocity = velocity;
+    if (useTraa) {
+      // three keeps last frame's camera matrix in every object's own uniforms, so a moving camera changed (and re-uploaded) the data of every object
+      // in the world, every frame. It is one value per camera: it goes with the other camera uniforms, as the previous projection already does.
+      (velocity as unknown as { previousCameraViewMatrix?: { setGroup(g: unknown): unknown } }).previousCameraViewMatrix?.setGroup(renderGroup);
+      mrtSpec.velocity = velocity;
+    }
     if (Object.keys(mrtSpec).length > 1) {
-      scenePass.setMRT(mrt(mrtSpec));
+      const sceneMrt = mrt(mrtSpec);
+      // three blends only the colour target unless told otherwise: every other target was overwritten by whatever drew last, so a see-through card
+      // (spray, mist, smoke) stamped its whole square into the normals, roughness and motion however clear it was. Each material's own blending now
+      // goes for all of them (an opaque material still has none).
+      for (const name of Object.keys(mrtSpec)) if (name !== 'output') sceneMrt.setBlendMode(name, new THREE.BlendMode(THREE.MaterialBlending));
+      scenePass.setMRT(sceneMrt);
     }
 
     // Sprites (snow, embers, fireflies, dust) have no geometric normal: give them a flat MRT output
@@ -262,15 +274,21 @@ export function createPlaykitPostPipeline(
       // velocity of what is behind them. A solid flat normal stamped each card's whole square into AO (a dark rectangle) and SSR (a light one).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const clearSpec: Record<string, any> = { output };
-      if (useAo || useSsr) clearSpec.normal = vec4(0.5, 0.5, 1.0, 0.0);
-      if (useSsr) clearSpec.metalrough = vec4(0.0, 1.0, 0.0, 0.0);
+      if (useAo || useSsr) clearSpec.normal = vec4(0.0, 0.0, 0.0, 0.0);
+      if (useSsr) clearSpec.metalrough = vec4(0.0, 0.0, 0.0, 0.0);
       if (useTraa) clearSpec.velocity = vec4(0.0, 0.0, 0.0, 0.0);
       const clear = mrt(clearSpec);
       scene.traverse((o) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const m = (o as THREE.Points).material as any;
-        if (!((o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite) || !m?.isNodeMaterial) return;
-        m.mrtNode = m.transparent && !m.depthWrite ? clear : flat;
+        if (!m?.isNodeMaterial) return;
+        const seeThrough = m.transparent && !m.depthWrite;
+        // rain streaks (lines) and additive glows are light in the air as well: nothing of them belongs in the other targets
+        if (!((o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite || (seeThrough && ((o as THREE.Line).isLine || m.blending === THREE.AdditiveBlending)))) return;
+        const own = seeThrough ? clear : flat;
+        // only while a pass with these extra targets draws. In any other (a reflection probe, a direct draw) three takes the material's own list as the
+        // whole output, finds none of its names among the targets, and builds a shader with no output at all: a GPU error and no sprite
+        Object.defineProperty(m, 'mrtNode', { configurable: true, enumerable: true, get: () => (renderer.getMRT() ? own : null), set: () => { /* the pipeline's */ } });
       });
     }
 
@@ -477,6 +495,7 @@ export function createPlaykitPostPipeline(
     return {
       render: () => pipeline.render(),
       setAerial: (p: AerialPerspectiveParams) => { ap?.set(p); },
+      cut: () => { tup?.cut(); },
       setBloom: (s: number) => {
         if (bloomStrengthControl) bloomStrengthControl.value = s;
       },

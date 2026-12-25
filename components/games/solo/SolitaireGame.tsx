@@ -2,6 +2,7 @@
 // selected and the next tap picks where it goes. Drag works on desktop too (optional). The parent page
 // supplies the header, back button and background; this renders only the felt and its controls.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { cue } from '../table/TableFx';
 import { playSfxSeq, playSfx } from '../../../services/gamerNet/sfx/parlorSfx';
 import { blackjackSfx, solitaireSfx } from '../../../services/gamerNet/sfx/tableSfx';
 import * as K from '../../../services/gamerNet/games/solo/klondike';
@@ -10,6 +11,7 @@ import { SUIT_GLYPH } from '../../../services/gamerNet/games/cards';
 import PlayingCard, { type CardSize } from '../cards/PlayingCard';
 import { FeltTable } from '../cards/VenueBackdrop';
 import { useParlorLook } from '../../../services/gamerNet/cosmetics/store';
+import '../table/parlor.css';
 
 export interface SolitaireGameProps { coach?: boolean; onResult?(r: 'win' | 'loss' | 'draw'): void }
 
@@ -64,7 +66,7 @@ const Slot = ({ children, label, outline, onClick, testid, onDrop }: {
   </div>
 );
 
-const btn = 'rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-sm disabled:opacity-40 sm:text-sm';
+const btn = 'rounded-full px-3 py-1.5 min-h-[36px] text-xs font-bold transition shadow-sm disabled:opacity-40 sm:text-sm';
 const ghost = `${btn} border border-white/15 bg-white/10 text-white hover:bg-white/20`;
 const gold = `${btn} bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 hover:brightness-105`;
 
@@ -75,7 +77,11 @@ export default function SolitaireGame({ coach = false, onResult }: SolitaireGame
   const [s, setS] = useState<K.KlondikeState>(() => K.deal(newSeed(), 1));
   const [hist, setHist] = useState<K.KlondikeState[]>([]);
   const prevS = useRef<K.KlondikeState | null>(null);
-  useEffect(() => { const names = solitaireSfx(prevS.current, s); prevS.current = s; if (names.length) playSfxSeq(names, 0.08); }, [s]);
+  useEffect(() => { const was = prevS.current, names = solitaireSfx(was, s); prevS.current = s;
+    // A card home on its foundation rings a note higher with every rank.
+    const home = was && names.includes('tick') ? s.foundations.findIndex((f, i) => f.length > was.foundations[i].length) : -1;
+    if (home >= 0) { playSfx('card'); cue('home', `[data-testid="sol-foundation-${home}"]`, { delay: 60, pitch: 2 ** ((s.foundations[home].length - 1) / 12) }); }
+    else if (names.length) playSfxSeq(names, 0.08); }, [s]);
   const [sel, setSel] = useState<Sel>(null);
   const [shownHint, setShownHint] = useState<K.Hint | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -234,17 +240,16 @@ export default function SolitaireGame({ coach = false, onResult }: SolitaireGame
   const wasteShown = s.drawCount === 3 ? s.waste.slice(-3) : s.waste.slice(-1);
 
   return (
-    <div className="mx-auto w-full max-w-2xl select-none" data-testid="solitaire">
+    <div className="mx-auto w-full select-none" style={{ maxWidth: 'max(40rem, min(88dvh, 56rem))' }} data-testid="solitaire">
       {/* Status + controls */}
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/25 bg-black/45 px-3 py-2 text-sm shadow-lg backdrop-blur-md">
-        <div className="flex items-center gap-3 text-xs font-semibold text-amber-100/85 sm:text-sm">
-          <span data-testid="sol-moves">Moves <b className="text-amber-300">{s.moves}</b></span>
-          <span data-testid="sol-timer">Time <b className="tabular-nums text-amber-300">{fmtTime(elapsed)}</b></span>
-          <span className="hidden text-white/50 sm:inline">Draw {s.drawCount}</span>
+      <div className="pt-bar max-sm:justify-center">
+        <div className="flex items-center gap-4">
+          <span className="pt-score" data-testid="sol-moves">Moves <b>{s.moves}</b></span>
+          <span className="pt-score" data-testid="sol-timer">Time <b>{fmtTime(elapsed)}</b></span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" className={ghost} onClick={() => newGame()} data-testid="sol-new">New game</button>
-          <button type="button" className={ghost} onClick={toggleDraw} data-testid="sol-draw-toggle" aria-pressed={prefDraw === 3}>
+          <button type="button" className={ghost} onClick={toggleDraw} data-testid="sol-draw-toggle" title="Cards turned from the stock at a time">
             {prefDraw === 1 ? 'Draw 1' : 'Draw 3'}
           </button>
           <button type="button" className={ghost} onClick={undo} disabled={!hist.length || auto || won} data-testid="sol-undo">Undo</button>
@@ -360,8 +365,8 @@ export default function SolitaireGame({ coach = false, onResult }: SolitaireGame
 
       {/* Coach + messages */}
       {coach && !won && (
-        <p className="mt-2.5 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-center text-sm font-medium text-emerald-100" data-testid="sol-coach">
-          {coachHint ? <><b className="text-emerald-300">Coach:</b> {coachHint.why}</> : 'Coach: no moves left — Undo a few moves or start a new game.'}
+        <p className="pt-coach mt-2.5" data-testid="sol-coach">
+          {coachHint ? <span><b className="text-emerald-200">Coach: </b>{coachHint.why}</span> : 'No moves left. Undo a few moves or start a new game.'}
         </p>
       )}
       <div className="mt-2 min-h-[22px] text-center text-xs font-medium text-amber-100/80 sm:text-sm" data-testid="sol-msg" aria-live="polite">

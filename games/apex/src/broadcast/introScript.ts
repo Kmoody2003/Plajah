@@ -178,6 +178,24 @@ export function introLines(f: IntroFacts, host: IntroHost, seed = 0): Record<Int
     out.open = [fill((host.kind === 'radio' ? station + ' is live in Ironport, the Motor City. ' : 'Welcome to Ironport, the Motor City. ') + 'Apex organizes the Festival and the Circuit Series.', f, 'open')];
     out.track = [fill('From the river docks to the assembly lines, generations of Ironport workers built the cars that put this city on the map.', f, 'track')];
   }
+  // the courses with a story of their own: [the place the show opens in, the course in one sentence]
+  const place = ([
+    [/belle.?isle.*heritage/i, 'Belle Isle', 'This is the first layout ever run here: the short way round, inside the long course, on the same park roads.'],
+    [/belle.?isle/i, 'Belle Isle', 'On Monday these are park roads again. This weekend they are walled in, from the Casino to the Scott Fountain and round by the Conservatory.'],
+    [/vintner/i, "Vintner's Vale", 'The estate laid this track through its own vines: up to the blind crest at Press House, then down the Trellis Esses to the Cellar.'],
+    [/strait.?point/i, 'Strait Point', 'Along the bluff beside the lake, up Signal Hill to the old light, and down the Plunge to Bluff Hairpin.'],
+    [/fjordgate/i, 'Fjordgate', 'Miners cut this road to haul ore over the mountain. It climbs the Skywall to the summit, then falls along the gorge back to the fjord.'],
+  ] as [RegExp, string, string][]).find((q) => q[0].test(f.circuit));
+  if (place) {
+    out.open = [fill((host.kind === 'radio' ? station + ' is live at ' + place[1] + '. ' : 'Welcome to ' + place[1] + '. ') + 'Apex organizes the Festival and the Circuit Series.', f, 'open')];
+    out.track = [fill(place[2], f, 'track')];
+  }
+  if (/lumina/i.test(f.circuit)) {
+    out.open = [fill((host.kind === 'radio' ? station + ' is live in Lumina Bay. ' : 'Welcome to Lumina Bay. ') + 'Apex organizes the Festival and the Circuit Series.', f, 'open')];
+    out.track = [fill(/bridge/i.test(f.circuit)
+      ? 'Tonight the race takes the Lumina Bay Bridge: Bayfront Drive, the upper deck across the bay, and back along the Corniche and the seawall.'
+      : 'Tonight the streets of the city of lights are closed: down the seawall, through the towers of the downtown, and back to the bay.', f, 'track')];
+  }
   return out;
 }
 

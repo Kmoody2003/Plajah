@@ -11,7 +11,7 @@
  *   - a street that ran down the freeway's line inside the cut is gone; a piece left shorter than 12 m is dropped
  * The trench's own carriageways and ramps (c 'freeway' / 'ramp') are left alone.
  */
-export interface TrenchLineLike { xz: number[][]; depth: number[]; half: number; c?: string; /** the top of the cut each side (+ normal, - normal; normal = (-dz, dx)): a wall's or an embankment's */ es?: number[][] }
+export interface TrenchLineLike { xz: number[][]; depth: number[]; half: number; c?: string; /** how far the cut in the ground reaches each side (bake_city_edges.py) */ cut?: number[][]; /** the top of the cut each side (+ normal, - normal; normal = (-dz, dx)): a wall's or an embankment's */ es?: number[][] }
 export interface CityRunLike { c: string; p: number[][] }
 export interface TrenchCutStats { crossings: number; shallowCut: number; endsCut: number; dropped: number }
 
@@ -26,7 +26,7 @@ function index(lines: TrenchLineLike[]): (x: number, z: number) => { inHole: boo
   const C = 40, h = new Map<string, Seg[]>();
   for (const l of lines) for (let i = 0; i < l.xz.length - 1; i++) {
     if (Math.min(l.depth[i], l.depth[i + 1]) <= HOLE_DEPTH) continue;
-    const rp = l.es ? Math.max(l.es[i][0], l.es[i + 1][0]) : l.half + HOLE_PAD, rn = l.es ? Math.max(l.es[i][1], l.es[i + 1][1]) : l.half + HOLE_PAD;
+    const e = l.cut ?? l.es, rp = e ? Math.max(e[i][0], e[i + 1][0]) : l.half + HOLE_PAD, rn = e ? Math.max(e[i][1], e[i + 1][1]) : l.half + HOLE_PAD;
     const s: Seg = { ax: l.xz[i][0], az: l.xz[i][1], bx: l.xz[i + 1][0], bz: l.xz[i + 1][1], da: l.depth[i], db: l.depth[i + 1], r: Math.max(rp, rn), rp, rn };
     const x0 = Math.floor((Math.min(s.ax, s.bx) - s.r) / C), x1 = Math.floor((Math.max(s.ax, s.bx) + s.r) / C);
     const z0 = Math.floor((Math.min(s.az, s.bz) - s.r) / C), z1 = Math.floor((Math.max(s.az, s.bz) + s.r) / C);

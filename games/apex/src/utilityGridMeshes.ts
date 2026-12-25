@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { asGroundPaint, layOnGround } from '../../../playkit/render/groundPaint';
 import { Kit, PAL, mat } from './library/kit';
 import type { UtilityGrid } from './utilityGrid';
 
@@ -21,24 +22,26 @@ const CELL = 400;
 type Inst = { x: number; y: number; z: number; rot: number };
 
 /** one InstancedMesh per occupied cell, each with its own bounds and a view distance the spatial culler honours */
-function cells(name: string, geo: THREE.BufferGeometry, m: THREE.Material, items: Inst[], maxDist: number, shadow = false): THREE.Group {
+function* cells(name: string, geo: THREE.BufferGeometry, m: THREE.Material, items: Inst[], maxDist: number, shadow = false, flush?: { w: number; l: number; surface: GridMeshOpts['surface'] }): Generator<void, THREE.Group> {
   const g = new THREE.Group(); g.name = name;
   const by = new Map<string, Inst[]>();
   for (const it of items) { const k = Math.floor(it.x / CELL) + ',' + Math.floor(it.z / CELL); let l = by.get(k); if (!l) { l = []; by.set(k, l); } l.push(it); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   for (const [, l] of by) {
     const im = new THREE.InstancedMesh(geo, m, l.length);
-    l.forEach((t, i) => { q.setFromAxisAngle(up, t.rot); p.set(t.x, t.y, t.z); im.setMatrixAt(i, m4.compose(p, q, one)); });
+    if (flush) { l.forEach((t, i) => im.setMatrixAt(i, layOnGround(flush.surface, t.x, t.z, t.rot, flush.w, flush.l, 0.03, m4))); asGroundPaint(im); }   // flat in the road, tilted with it
+    else l.forEach((t, i) => { q.setFromAxisAngle(up, t.rot); p.set(t.x, t.y, t.z); im.setMatrixAt(i, m4.compose(p, q, one)); });
     im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.computeBoundingBox();
     im.castShadow = shadow; im.receiveShadow = true;
     im.userData.maxDist = maxDist;
     g.add(im);
+    yield;
   }
   return g;
 }
 /** a lid flush in the road: drawn over the asphalt without fighting it */
 function lidMat(color: number, rough: number, metal: number): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   return m;
 }
 function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -47,33 +50,40 @@ function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return g;
 }
 
-export function buildUtilityGridMeshes(plan: UtilityGrid, o: GridMeshOpts): { street: THREE.Group; works: THREE.Group; turbines: THREE.Group; update: (dt: number) => void } {
+/** in steps: the caller goes on with the next when its frame has time for it */
+export function* buildUtilityGridMeshes(plan: UtilityGrid, o: GridMeshOpts): Generator<void, { street: THREE.Group; works: THREE.Group; turbines: THREE.Group; update: (dt: number) => void }> {
   const street = new THREE.Group(); street.name = 'utility-street';
   const works = new THREE.Group(); works.name = 'utility-works';
   const turbines = new THREE.Group(); turbines.name = 'wind-farm';   // kept apart: their rotors turn, so they are never merged
 
   // ── lids in the road: sanitary and storm manholes, water valve boxes, electric vaults ──
-  const lid = new THREE.CylinderGeometry(0.33, 0.33, 0.05, 16), valve = new THREE.CylinderGeometry(0.12, 0.12, 0.05, 10), vault = new THREE.BoxGeometry(0.85, 0.05, 1.25);
-  const rim = new THREE.RingGeometry(0.33, 0.4, 16); rim.rotateX(-Math.PI / 2); rim.translate(0, 0.024, 0);
+  // Unit-size flat shapes scaled by the matrix. They were 5 cm thick level plates: on a grade half of each sank and the rest stood out of the road as black scraps.
+  const disc = new THREE.CircleGeometry(0.5, 16).rotateX(-Math.PI / 2), plate = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const rim = new THREE.RingGeometry(0.4125, 0.5, 16).rotateX(-Math.PI / 2);
+  const flush = (w: number, l = w) => ({ w, l, surface: o.surface });
   const lidAt = (c: { x: number; z: number; rot: number }): Inst => ({ x: c.x, y: o.surface(c.x, c.z) + 0.004, z: c.z, rot: c.rot });
   const byKind = (k: string): Inst[] => plan.covers.filter((c) => c.kind === k).map(lidAt);
   const sewer = byKind('sewer'), storm = byKind('storm');
-  street.add(cells('manholes-sewer', lid, lidMat(0x2f2c29, 0.55, 0.65), sewer, 260));
-  street.add(cells('manholes-storm', lid, lidMat(0x3b3a35, 0.6, 0.55), storm, 260));
-  street.add(cells('manhole-rims', rim, lidMat(0x55534f, 0.8, 0.2), [...sewer, ...storm], 160));
-  street.add(cells('water-valves', valve, lidMat(0x34322f, 0.6, 0.6), byKind('water'), 160));
-  street.add(cells('electric-vaults', vault, lidMat(0x55575a, 0.5, 0.7), byKind('electric'), 220));
+  street.add(yield* cells('manholes-sewer', disc, lidMat(0x2f2c29, 0.55, 0.65), sewer, 260, false, flush(0.66)));
+  street.add(yield* cells('manholes-storm', disc, lidMat(0x3b3a35, 0.6, 0.55), storm, 260, false, flush(0.66)));
+  street.add(yield* cells('manhole-rims', rim, lidMat(0x55534f, 0.8, 0.2), [...sewer, ...storm], 160, false, flush(0.8)));
+  street.add(yield* cells('water-valves', disc, lidMat(0x34322f, 0.6, 0.6), byKind('water'), 160, false, flush(0.24)));
+  street.add(yield* cells('electric-vaults', plate, lidMat(0x55575a, 0.5, 0.7), byKind('electric'), 220, false, flush(0.85, 1.25)));
 
   // ── kerb inlets: the grate in the gutter and the dark mouth in the kerb face ──
-  const grate = new THREE.BoxGeometry(0.5, 0.05, 0.95), mouth = new THREE.BoxGeometry(0.1, 0.13, 1.05);
+  const mouth = new THREE.BoxGeometry(0.1, 0.13, 1.05);
   const gr: Inst[] = [], mo: Inst[] = [];
+  let at = 0;
   for (const n of plan.inlets) {
+    if ((++at & 127) === 0) yield;
     const y = o.surface(n.x, n.z);
     gr.push({ x: n.x, y: y + 0.004, z: n.z, rot: n.rot });
-    mo.push({ x: n.x + n.nx * 0.33, y: y + 0.07, z: n.z + n.nz * 0.33, rot: n.rot });
+    // the mouth is a hole in a kerb face: only where there is a kerb behind it (a driveway or a corner without one left a black bar lying on the ground)
+    const rise = Math.max(o.surface(n.x + n.nx * 0.6, n.z + n.nz * 0.6), o.surface(n.x + n.nx * 0.9, n.z + n.nz * 0.9)) - y;
+    if (rise > 0.1 && rise < 0.4) mo.push({ x: n.x + n.nx * 0.33, y: y + 0.07, z: n.z + n.nz * 0.33, rot: n.rot });
   }
-  street.add(cells('storm-inlets', grate, lidMat(0x1d1e1f, 0.5, 0.7), gr, 200));
-  street.add(cells('storm-inlet-mouths', mouth, new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 1 }), mo, 140));
+  street.add(yield* cells('storm-inlets', plate, lidMat(0x1d1e1f, 0.5, 0.7), gr, 200, false, flush(0.5, 0.95)));
+  street.add(yield* cells('storm-inlet-mouths', mouth, new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 1 }), mo, 140));
 
   // ── fire hydrants on the footway ──
   {
@@ -83,7 +93,7 @@ export function buildUtilityGridMeshes(plan: UtilityGrid, o: GridMeshOpts): { st
     for (const s of [-1, 1]) { const n = new THREE.CylinderGeometry(0.045, 0.045, 0.14, 8); n.rotateZ(Math.PI / 2); n.translate(s * 0.15, 0.42, 0); parts.push(n); }
     const steamer = new THREE.CylinderGeometry(0.06, 0.06, 0.14, 8); steamer.rotateX(Math.PI / 2); steamer.translate(0, 0.38, 0.14); parts.push(steamer);
     const items = plan.water.hydrants.map((h) => ({ x: h.x, y: Math.max(o.ground(h.x, h.z), o.surface(h.x, h.z)), z: h.z, rot: (h.x * 7.1 + h.z * 3.3) % 6.28 }));
-    street.add(cells('hydrants', merged(parts), new THREE.MeshStandardMaterial({ color: 0xb0281d, roughness: 0.55, metalness: 0.25 }), items, 190, true));
+    street.add(yield* cells('hydrants', merged(parts), new THREE.MeshStandardMaterial({ color: 0xb0281d, roughness: 0.55, metalness: 0.25 }), items, 190, true));
   }
 
   // ── wooden distribution poles, crossarms, insulators, pole-top transformers and the three conductors ──
@@ -98,9 +108,9 @@ export function buildUtilityGridMeshes(plan: UtilityGrid, o: GridMeshOpts): { st
     for (const lx of [-1.05, 0, 1.05]) { const c = new THREE.CylinderGeometry(0.05, 0.07, 0.22, 8); c.translate(lx, ARM_Y + 0.16, 0); ins.push(c); }
     const can = new THREE.CylinderGeometry(0.3, 0.3, 0.95, 12); can.translate(0, 8.4, 0.38);
     const poles = plan.power.poles.map((p) => ({ x: p.x, y: o.ground(p.x, p.z) - 0.4, z: p.z, rot: p.rot }));
-    street.add(cells('dist-poles', merged([pole, arm, brace, brace2]), wood, poles, 700, true));
-    street.add(cells('dist-insulators', merged(ins), new THREE.MeshStandardMaterial({ color: 0x8a9a8c, roughness: 0.35 }), poles, 320));
-    street.add(cells('dist-transformers', can, new THREE.MeshStandardMaterial({ color: 0x8e9396, roughness: 0.5, metalness: 0.5 }), plan.power.poles.flatMap((p, i) => (p.tx ? [poles[i]] : [])), 420, true));
+    street.add(yield* cells('dist-poles', merged([pole, arm, brace, brace2]), wood, poles, 700, true));
+    street.add(yield* cells('dist-insulators', merged(ins), new THREE.MeshStandardMaterial({ color: 0x8a9a8c, roughness: 0.35 }), poles, 320));
+    street.add(yield* cells('dist-transformers', can, new THREE.MeshStandardMaterial({ color: 0x8e9396, roughness: 0.5, metalness: 0.5 }), plan.power.poles.flatMap((p, i) => (p.tx ? [poles[i]] : [])), 420, true));
     // the conductors: three per span, sagging, one line mesh per cell
     const by = new Map<string, number[]>();
     for (const [a, b] of plan.power.wires) {

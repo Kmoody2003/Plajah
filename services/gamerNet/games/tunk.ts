@@ -281,40 +281,40 @@ export function botMoveFor(t: View, seat: number): TunkMove {
 export function coachTip(viewJson: string, seat: number): string {
   const t = parse<View>(viewJson);
   if (!t) return 'Deal a hand to get started.';
-  if (t.over) return t.over.winner === seat ? 'You won the match — nice tunking!' : 'Good game — start a rematch and try tunking earlier.';
+  if (t.over) return t.over.winner === seat ? 'You won the match. Nice tunking!' : 'Good game. Start a rematch and try tunking earlier.';
   const hand = t.hands[seat] ?? [];
   const total = handTotal(hand);
   if (t.turn !== seat) {
     return t.tunker === seat
-      ? `You tunked with ${total} — your opponent gets one last turn to beat it.`
-      : 'Watch what your opponent takes from the discard pile — it tells you what they are building.';
+      ? `You tunked with ${total}. Your opponent gets one last turn to beat it.`
+      : 'Watch what your opponent takes from the discard pile. It tells you what they are building.';
   }
   if (t.phase === 'start') {
     const top = t.discard[t.discard.length - 1];
-    if (t.tunker !== null) return 'They tunked — this is your last turn, so take what lowers your hand and dump your highest card.';
-    if (total <= 6 && t.locked[seat]) return `Your hand is only ${total}, but you're locked this turn — your opponent hit your spread.`;
-    if (total <= 6) return `Your hand is only ${total} — that's low enough to tunk now.`;
-    if (total <= 10 && stockLeft(t) <= 10 && !t.locked[seat]) return `Only ${stockLeft(t)} cards left in the stock and your hand is ${total} — tunking is a good bet.`;
+    if (t.tunker !== null) return 'They tunked. This is your last turn, so take what lowers your hand and dump your highest card.';
+    if (total <= 6 && t.locked[seat]) return `Your hand is only ${total}, but you're locked this turn. Your opponent hit your spread.`;
+    if (total <= 6) return `Your hand is only ${total}. That's low enough to tunk now.`;
+    if (total <= 10 && stockLeft(t) <= 10 && !t.locked[seat]) return `Only ${stockLeft(t)} cards left in the stock and your hand is ${total}. Tunking is a good bet.`;
     if (top) {
       const helps = cardHelps(hand, t.spreads, top);
       if (helps === 'spread') {
         const s = spreadsIn([...hand, top]).find(x => x.includes(top))!;
         const kind = spreadKind(s);
         return kind === 'set'
-          ? `The ${cardLabel(top)} on the discard pile completes your ${rankWord(top[0])} — take it.`
-          : `The ${cardLabel(top)} on the discard pile finishes a run for you — take it.`;
+          ? `The ${cardLabel(top)} on the discard pile completes your ${rankWord(top[0])}. Take it.`
+          : `The ${cardLabel(top)} on the discard pile finishes a run for you. Take it.`;
       }
-      if (helps === 'hit') return `The ${cardLabel(top)} on the discard pile fits a spread on the table — take it and hit.`;
+      if (helps === 'hit') return `The ${cardLabel(top)} on the discard pile fits a spread on the table. Take it and hit.`;
     }
-    if (t.locked[seat]) return "You're locked this turn (your spread was hit), so you can't tunk — draw a card.";
-    return 'Nothing on the discard pile helps you — draw from the stock.';
+    if (t.locked[seat]) return "You're locked this turn (your spread was hit), so you can't tunk. Draw a card.";
+    return 'Nothing on the discard pile helps you. Draw from the stock.';
   }
   const sp = spreadsIn(hand)[0];
-  if (sp) return `Lay down ${sp.map(cardLabel).join(' ')} — spreading cuts ${handTotal(sp)} points from your hand.`;
+  if (sp) return `Lay down ${sp.map(cardLabel).join(' ')}. Spreading cuts ${handTotal(sp)} points from your hand.`;
   const hit = findHit(hand, t.spreads);
-  if (hit) return `Hit with your ${cardLabel(hit.card)} — it fits a spread on the table${hand.length === 1 ? ' and takes you out' : ''}.`;
+  if (hit) return `Hit with your ${cardLabel(hit.card)}. It fits a spread on the table${hand.length === 1 ? ' and takes you out' : ''}.`;
   const d = pickDiscard(hand, t.drewDiscard);
-  if (hand.length === 1) return `Discard your ${cardLabel(d)} to go out — that's double points!`;
+  if (hand.length === 1) return `Discard your ${cardLabel(d)} to go out. That's double points!`;
   return nearSpread(d, hand)
     ? `Discard your ${cardLabel(d)}: it's your highest card at ${cardValue(d)} points.`
     : `Discard your ${cardLabel(d)}: it's ${cardValue(d)} point${cardValue(d) === 1 ? '' : 's'} and doesn't fit a spread.`;

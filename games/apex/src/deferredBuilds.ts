@@ -32,6 +32,8 @@ export interface DeferredBuilds {
   startBudgetMs: number;
   /** ordinary meshes the frame had no budget for start between frames, in slices of this many milliseconds */
   sliceMs: number;
+  /** how a started build runs its stages; playkit's backgroundCompile keeps them inside a frame budget. Default: three's own buildAsync */
+  build: ((builder: object, size: number) => Promise<unknown>) | null;
   /** builds started / finished / failed (failed ones fall back to the normal synchronous build), draws skipped while waiting, and builds queued to start
    *  between frames (non-zero means a backlog) */
   stats(): { started: number; done: number; failed: number; skipped: number; pending: number; buildMs: number; queued: number; startMs: number; maxStartMs: number; frames: number };
@@ -48,18 +50,35 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
   const st = { started: 0, done: 0, failed: 0, skipped: 0, pending: 0, buildMs: 0, queued: 0, startMs: 0, maxStartMs: 0, frames: 0 };
   let startsThisFrame = 0, frameId = -1, startMsThisFrame = 0;
   const plainBuilt = new WeakMap<object, unknown>();
+  /** shader keys being built: meshes that share a shader (playkit sharedInstancing, ordinary meshes) wait for the one build instead of starting their own */
+  const building = new Set<unknown>();
   // Builds the frame had no budget for wait here, each with the renderer view pinned at its draw, and start in short slices between frames: on a
   // slow countdown (frames ~1 s apart, 300+ first-time shaders) a per-frame allowance alone drained 2–3 a second and left whole cars undrawn.
-  const queue: { ro: AnyObj; data: AnyObj; view: AnyObj }[] = [];
+  const queue: { ro: AnyObj; data: AnyObj; view: AnyObj; key: unknown }[] = [];
+  /** shader keys already in the queue: one entry per shader, however many meshes wait for it (2,100 entries stood for ~150 shaders, 2026-12-22) */
+  const queuedKeys = new Map<unknown, number>();
+  /** how much of the picture waits for a shader: the summed size of the meshes that sat out for it, so the road and the towers go before a sign */
+  const wants = (key: unknown, object: AnyObj): void => {
+    const r = object.geometry?.boundingSphere?.radius;
+    queuedKeys.set(key, (queuedKeys.get(key) ?? 0) + Math.min(500, r > 0 ? r : 1) * Math.min(64, Math.max(1, object.count ?? 1)));
+  };
+  const takeNext = (): (typeof queue)[number] => {
+    let bi = 0, bw = -1;
+    for (let i = 0; i < queue.length; i++) { const w = queuedKeys.get(queue[i].key) ?? 0; if (w > bw) { bw = w; bi = i; } }
+    const q = queue[bi]; queue[bi] = queue[queue.length - 1]; queue.pop();
+    return q;
+  };
   let pumping = false;
   const tick = new MessageChannel();
   const pump = (): void => {
     const until = performance.now() + api.sliceMs;
     while (queue.length && performance.now() < until) {
-      const q = queue.shift()!;
+      const q = takeNext();
       q.data.__dbQueued = false;
-      if (q.data.nodeBuilderState !== undefined || q.data.__dbPending || q.data.__dbFailed) continue;
-      if (nodes.nodeBuilderCache.get(nodes.getForRenderCacheKey(q.ro)) !== undefined) continue;   // another build made it meanwhile: the draw takes it
+      if (q.data.nodeBuilderState !== undefined || q.data.__dbPending || q.data.__dbFailed) { queuedKeys.delete(q.key); continue; }
+      const key = nodes.getForRenderCacheKey(q.ro);
+      queuedKeys.delete(q.key);
+      if (building.has(key) || nodes.nodeBuilderCache.get(key) !== undefined) continue;   // another build made it meanwhile: the draw takes it
       const t0 = performance.now();
       try { start(q.ro, q.data, q.view); } catch { q.data.__dbFailed = true; }
       const dt = performance.now() - t0; st.startMs += dt; st.maxStartMs = Math.max(st.maxStartMs, dt);
@@ -67,13 +86,13 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
     if (queue.length) tick.port2.postMessage(0); else pumping = false;
   };
   tick.port1.onmessage = pump;
-  const enqueue = (ro: AnyObj, data: AnyObj): void => {
-    if (data.__dbQueued) return;
-    data.__dbQueued = true;
-    queue.push({ ro, data, view: pinned() });
+  const enqueue = (ro: AnyObj, data: AnyObj, key: unknown): void => {
+    if (data.__dbQueued || queuedKeys.has(key)) return;
+    data.__dbQueued = true; wants(key, ro.object);
+    queue.push({ ro, data, view: pinned(), key });
     if (!pumping) { pumping = true; tick.port2.postMessage(0); }
   };
-  const api: DeferredBuilds = { enabled: true, startsPerFrame: 3, startBudgetMs: Infinity, sliceMs: 6, deferMesh: null,
+  const api: DeferredBuilds = { enabled: true, startsPerFrame: 3, startBudgetMs: Infinity, sliceMs: 6, build: null, deferMesh: null,
     stats: () => ({ ...st, queued: queue.length }) };
 
   /** the renderer as the draw saw it: target, MRT and cube face fixed, everything else read live */
@@ -94,10 +113,11 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
     const builder = nodes._createNodeBuilder(ro, ro.material) as AnyObj;
     builder.renderer = view;
     data.__dbPending = true;
+    building.add(key);
     st.started++; st.pending++;
     const t0 = performance.now();
     let p: Promise<unknown>;
-    try { p = builder.buildAsync(); } catch (e) { p = Promise.reject(e); }
+    try { p = api.build ? api.build(builder, ro.object.boundingSphere?.radius ?? ro.object.geometry?.boundingSphere?.radius ?? 0) : builder.buildAsync(); } catch (e) { p = Promise.reject(e); }
     p.then(() => {
       builder.renderer = renderer;
       // another draw may have built it synchronously meanwhile (deferral switched off, a compileAsync warm): keep that one
@@ -112,7 +132,7 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
       data.__dbFailed = true;                                   // the next draw takes three's synchronous path, which reports the error and falls back as usual
       st.failed++;
       console.warn('[apex] deferred shader build failed, building in-frame instead:', e);
-    }).finally(() => { data.__dbPending = false; st.pending--; st.buildMs += performance.now() - t0; });
+    }).finally(() => { data.__dbPending = false; building.delete(key); st.pending--; st.buildMs += performance.now() - t0; });
   };
 
   renderer._renderObjectDirect = function (this: AnyObj, object: AnyObj, material: AnyObj, scene: unknown, camera: unknown, lightsNode: unknown, group: unknown, clippingContext: unknown, passId: unknown) {
@@ -126,9 +146,9 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
       else if (!ro._nodeBuilderState) {                               // null until three builds it
         const data = nodes.get(ro) as AnyObj;
         if (data.nodeBuilderState === undefined && !data.__dbFailed) {
-          const cached = nodes.nodeBuilderCache.get(nodes.getForRenderCacheKey(ro));
+          const key = nodes.getForRenderCacheKey(ro), cached = nodes.nodeBuilderCache.get(key);
           if (cached === undefined) {
-            if (!data.__dbPending && !data.__dbQueued) {
+            if (!data.__dbPending && !data.__dbQueued && !building.has(key)) {
               const fid = nodes.nodeFrame?.frameId ?? 0;
               if (fid !== frameId) { frameId = fid; st.frames++; startsThisFrame = 0; startMsThisFrame = 0; }
               // a time budget, not only a count: the countdown's frames can be a second long while hundreds of meshes wait, and a fixed 3 starts per
@@ -137,7 +157,8 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
                 const t0 = performance.now();
                 startsThisFrame++; start(ro, data);
                 const dt = performance.now() - t0; startMsThisFrame += dt; st.startMs += dt; st.maxStartMs = Math.max(st.maxStartMs, dt);
-              } else if (plain) enqueue(ro, data);           // ordinary meshes queue for the between-frames pump; instanced chunks keep their old pace
+              } else if (queuedKeys.has(key)) wants(key, object);
+              else if (api.deferMesh !== null) enqueue(ro, data, key);   // a drive: everything queues for the between-frames pump (city chunks too: at 2 s a frame they got 1-2 starts); on the menu instanced chunks keep their old pace
             }
             st.skipped++;
             return;                                             // sits out until its shader is built
@@ -147,5 +168,10 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
     }
     return orig.call(this, object, material, scene, camera, lightsNode, group, clippingContext, passId);
   };
+
+  // A mesh dropped while it still waits for its shader (a light came or went, its material changed) has no bindings yet, but three's clean-up asks for them, and asking
+  // builds the whole shader inside the frame only to delete it: 17 s of one 22 s frame on entering a club (2026-12-25). Nothing was made, so there is nothing to delete.
+  const bindings = renderer._bindings as AnyObj | undefined, dropBindings = bindings?.deleteForRender as ((ro: AnyObj) => void) | undefined;
+  if (bindings && dropBindings) bindings.deleteForRender = function (this: AnyObj, ro: AnyObj) { if (ro._bindings !== null) dropBindings.call(this, ro); };
   return api;
 }

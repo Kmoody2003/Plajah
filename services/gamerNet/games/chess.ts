@@ -43,41 +43,96 @@ export function result(s: ChessState): { winner: 0 | 1 | null; reason: ChessEnd 
   return null;
 }
 
-// ── CPU: small alpha-beta on material + centre, for local play only ──────────────────
+// ── CPU: alpha-beta on material + piece placement, for local play only ──────────────────
+// The score is updated move by move (never re-read from the board), captures are followed to the end so it doesn't
+// hang pieces past its horizon, and it stops at a time budget. The browser runs it in a worker (tableBot.ts).
 const VAL: Record<string, number> = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
-function evaluate(c: Chess, side: 'w' | 'b'): number {
-  let v = 0;
-  const board = c.board();
-  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
-    const sq = board[r][f]; if (!sq) continue;
-    const centre = (sq.type === 'n' || sq.type === 'p') ? 10 - 3 * (Math.abs(3.5 - r) + Math.abs(3.5 - f)) : 0;
-    v += (sq.color === side ? 1 : -1) * (VAL[sq.type] + centre);
+/** chess.js's own move form (0x88 squares: file = sq & 15, rank 8 = row 0). Its public move() rebuilds the whole legal
+ *  move list on every call, far too slow to search with, so the CPU uses the same make/undo steps underneath. The
+ *  chosen move still goes through play(), so the CPU can never make an illegal one. */
+interface Raw { color: 'w' | 'b'; from: number; to: number; piece: string; captured?: string; promotion?: string; flags: number }
+interface Engine { _moves(o: { legal: boolean }): Raw[]; _makeMove(m: Raw): void; _undoMove(): unknown; _isKingAttacked(c: 'w' | 'b'): boolean }
+/** Placement bonus: rank from the piece's own side (0 = home) and distance from the centre. */
+function place(type: string, color: string, sq: number, endgame: boolean): number {
+  const f = sq & 15, r = color === 'w' ? 7 - (sq >> 4) : sq >> 4;
+  const df = Math.abs(3.5 - f), dr = Math.abs(3.5 - r), centre = 7 - df - dr; // 6 in the middle, 0 in a corner
+  switch (type) {
+    case 'p': return r * (endgame ? 12 : 4) + (df < 1 && r >= 3 ? 22 : 0) - (df < 1 && r === 1 ? 14 : 0);
+    case 'n': return centre * 9 - 28;
+    case 'b': return centre * 5 - (r === 0 ? 14 : 0) - (df < 1 && r === 2 ? 16 : 0); // not in front of its own centre pawns
+    case 'r': return (r === 6 ? 20 : 0) + (df < 2 ? 6 : 0);
+    case 'q': return centre * (endgame ? 4 : 1);
+    default: return endgame ? centre * 8 : (r === 0 ? (f === 6 || f === 2 ? 34 : 0) : -28 * r);
   }
+}
+/** What a move adds for the side making it. */
+function gain(m: Raw, eg: boolean): number {
+  let v = place(m.promotion ?? m.piece, m.color, m.to, eg) - place(m.piece, m.color, m.from, eg);
+  if (m.captured) v += VAL[m.captured] + place(m.captured, m.color === 'w' ? 'b' : 'w', m.to, eg);
+  if (m.promotion) v += VAL[m.promotion] - VAL.p;
   return v;
 }
-function search(c: Chess, depth: number, alpha: number, beta: number, side: 'w' | 'b'): number {
-  if (c.isCheckmate()) return c.turn() === side ? -100000 - depth : 100000 + depth;
-  if (c.isDraw()) return 0;
-  if (depth === 0) return evaluate(c, side);
-  const maxi = c.turn() === side;
-  const moves = c.moves({ verbose: true }).sort((a, b) => (b.captured ? VAL[b.captured] : 0) - (a.captured ? VAL[a.captured] : 0));
-  let best = maxi ? -Infinity : Infinity;
-  for (const m of moves) {
-    c.move(m); const v = search(c, depth - 1, alpha, beta, side); c.undo();
-    if (maxi) { best = Math.max(best, v); alpha = Math.max(alpha, v); } else { best = Math.min(best, v); beta = Math.min(beta, v); }
-    if (beta <= alpha) break;
+const order = (m: Raw) => (m.captured ? 1000 + VAL[m.captured] * 10 - VAL[m.piece] : 0) + (m.promotion ? 9000 : 0);
+
+class OutOfTime extends Error {}
+/** Negamax: `score` is the running total for the side to move. */
+function search(e: Engine, us: 'w' | 'b', depth: number, alpha: number, beta: number, score: number, eg: boolean, stop: () => void, quiet = 0): number {
+  stop();
+  let best = -Infinity, any = false;
+  if (depth <= 0) {
+    best = score; // standing pat: nobody has to capture
+    if (best >= beta || quiet >= 5) return best;
+    alpha = Math.max(alpha, best);
   }
+  const them = us === 'w' ? 'b' : 'w';
+  const moves = e._moves({ legal: false });
+  for (const m of (depth <= 0 ? moves.filter(x => x.captured || x.promotion) : moves).sort((a, b) => order(b) - order(a))) {
+    e._makeMove(m);
+    let v = -Infinity;
+    try {
+      if (e._isKingAttacked(us)) continue; // not legal: leaves the king in check
+      any = true;
+      v = -search(e, them, depth - 1, -beta, -alpha, -(score + gain(m, eg)), eg, stop, depth <= 0 ? quiet + 1 : 0);
+    } finally { e._undoMove(); }
+    if (v > best) best = v;
+    if (best > alpha) alpha = best;
+    if (alpha >= beta) break;
+  }
+  if (depth > 0 && !any) return e._isKingAttacked(us) ? -100000 - depth : 0;
   return best;
 }
-export function cpuMove(s: ChessState, depth = 2, rnd: () => number = Math.random): { from: string; to: string; promotion?: string } {
+const uci = (sq: number) => 'abcdefgh'[sq & 15] + (8 - (sq >> 4));
+export function cpuMove(s: ChessState, depth = 2, rnd: () => number = Math.random, budgetMs = 900): { from: string; to: string; promotion?: string } {
   const c = replay(s.moves)!;
-  const side = c.turn();
-  let best: { from: string; to: string; promotion?: string } | null = null, bv = -Infinity;
-  for (const m of c.moves({ verbose: true })) {
-    c.move(m); const v = search(c, depth, -Infinity, Infinity, side) + rnd() * 5; c.undo();
-    if (v > bv) { bv = v; best = { from: m.from, to: m.to, ...(m.promotion ? { promotion: m.promotion } : {}) }; }
+  const e = c as unknown as Engine;
+  const us = c.turn(), them = us === 'w' ? 'b' : 'w', men = c.board().flat().filter(x => !!x).map(x => x!);
+  const eg = men.reduce((n, p) => n + (p.type === 'p' ? 0 : VAL[p.type]), 0) < 2600;
+  const at = (sq: string) => (8 - Number(sq[1])) * 16 + sq.charCodeAt(0) - 97;
+  const score = men.reduce((n, p) => n + (p.color === us ? 1 : -1) * (VAL[p.type] + place(p.type, p.color, at(p.square), eg)), 0);
+  const end = Date.now() + budgetMs;
+  let ticks = 0;
+  let moves = e._moves({ legal: true }).sort((a, b) => order(b) - order(a));
+  const drawn = new Set(moves.filter(m => { c.move({ from: uci(m.from), to: uci(m.to), promotion: m.promotion }); const d = c.isThreefoldRepetition(); c.undo(); return d; }));
+  // One ply deeper each pass, best line first. A pass cut short by the clock is dropped.
+  for (let d = 0; d <= depth; d++) {
+    const stop = () => { if (d > 0 && (++ticks & 255) === 0 && Date.now() > end) throw new OutOfTime(); };
+    const seen: { m: Raw; v: number }[] = [];
+    let top = -Infinity;
+    try {
+      for (const m of moves) {
+        let v = 0;
+        if (!drawn.has(m)) {
+          e._makeMove(m);
+          // The window stays 6 points open so the small random nudge can pick between equal moves.
+          try { v = -search(e, them, d, -Infinity, -(top - 6), -(score + gain(m, eg)), eg, stop); } finally { e._undoMove(); }
+        }
+        v += rnd() * 5; seen.push({ m, v }); if (v > top) top = v;
+      }
+    } catch (x) { if (x instanceof OutOfTime) break; throw x; }
+    seen.sort((a, b) => b.v - a.v); moves = seen.map(x => x.m);
   }
-  return best!;
+  const best = moves[0];
+  return { from: uci(best.from), to: uci(best.to), ...(best.promotion ? { promotion: best.promotion } : {}) };
 }
 
 export const initial = () => JSON.stringify(START);

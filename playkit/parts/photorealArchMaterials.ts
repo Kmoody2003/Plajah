@@ -41,11 +41,12 @@ import {
   smoothstep,
   step,
   texture,
-  uniform,
+  
   vec2,
   vec3,
   vec4,
 } from 'three/tsl';
+import { frameUniform as uniform } from '../render/frameUniform';
 import type { PartMaterial } from './materials';
 
 // Materials with the same shader key share one compiled shader, and with it these nodes. So the value must come from the

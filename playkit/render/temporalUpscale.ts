@@ -44,6 +44,9 @@ export class TemporalUpscaleNode extends TempNode {
   /** internal / output; the pipeline keeps it in step with the scene pass */
   scale = 1;
 
+  /** the camera cut: the next frame starts a new history (the last shot has nothing to add to this one) */
+  cut(): void { this._reset.value = 1; }
+
   private _jitterIndex = 0;
   private _jitter = uniform(new Vector2());           // this frame's jitter, internal pixels
   private _reset = uniform(1);
@@ -252,7 +255,9 @@ export class TemporalUpscaleNode extends TempNode {
       const historyColor = historyNode.sample(historyUV);
       const motionFactor = uvNode.sub(historyUV).mul(inSize).length().div(this.maxVelocityLength).saturate();
       // a sample that landed squarely on this pixel (wmax near 1) carries more weight than one half a pixel away
-      const currentWeight = mix(float(0.05), float(0.3), wmax).add(motionFactor.mul(2)).saturate().toVar();
+      // Motion raises it only so far. Raised to 1, as TRAA does, a pan or the roadside at speed kept nothing of the last frames and every edge there was
+      // a bare staircase; the velocity says where the history went, and the tighter clip below keeps it from ghosting.
+      const currentWeight = mix(float(0.05), float(0.3), wmax).add(motionFactor.mul(2)).min(0.5).toVar();
       currentWeight.assign(hasValidHistory.select(currentWeight, 1));
 
       const mean = m1.div(9);

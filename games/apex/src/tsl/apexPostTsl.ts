@@ -91,6 +91,8 @@ export interface ApexPostStageHandle {
     hazeCap?: number;
     hazeSun?: number;
     mistBoost?: number;
+    /** 0..1: how much blue skylight tints the shadows (0 indoors) */
+    coolShadows?: number;
     fogColor?: THREE.Color;
     sunColor?: THREE.Color;
     sunDir?: THREE.Vector3;
@@ -106,6 +108,8 @@ export interface ApexPostStageHandle {
     camera?: THREE.Camera;
     /** the player car's world matrix: pixels inside its box move with the camera and stay sharp (null = no car) */
     carMatrix?: THREE.Matrix4 | null;
+    /** its half width, height and half length, when it is not a car (the railway coach) */
+    carBox?: THREE.Vector3 | null;
     /** fraction of a frame the shutter is open (0 = no motion blur, 0.5 = a 180-degree film shutter) */
     motion?: number;
     /** near depth of field: everything closer than `dofNear` m goes soft (the dash in the Driver view), by `dofNearStrength` 0..1 */
@@ -145,6 +149,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
   const uHazeOn = uniform(1);
   const uHazeDensity = uniform(0.00018);
   const uMistBoost = uniform(0.28);
+  const uCool = uniform(1);                       // sky-blue in the shadows: 1 outdoors, 0 under ground, where no sky fills them
   const uHazeStart = uniform(380);
   const uHazeCap = uniform(0.38);
   const uHazeSun = uniform(0);
@@ -168,6 +173,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
   const uPrevViewProj = uniform(new THREE.Matrix4());
   const uCarInv = uniform(new THREE.Matrix4());
   const uCarOn = uniform(0);
+  const uCarBox = uniform(new THREE.Vector3(1.15, 1.7, 2.6));                        // its half width, its height, its half length
   const uMotion = uniform(0);
   const uDofNear = uniform(0);
   const uDofNearStr = uniform(0);
@@ -220,7 +226,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
           // Crisp shadow anchor (removes milky low-end lift without crushing golden-hour dry asphalt) + cool-shadow / warm-sun split
           const toeScale = mix(float(0.90), float(1.03), smoothstep(float(0.02), float(0.30), sl));
           col = col.mul(toeScale);
-          col = mix(col.mul(vec3(0.91, 0.96, 1.07)), col, smoothstep(float(0.04), float(0.46), sl));
+          col = mix(col.mul(mix(vec3(1, 1, 1), vec3(0.91, 0.96, 1.07), uCool)), col, smoothstep(float(0.04), float(0.46), sl));
           col = mix(col, col.mul(vec3(1.06, 1.00, 0.88)), smoothstep(float(0.14), float(0.68), sl).mul(0.075));
         }
         if (ctx.depth) {
@@ -277,20 +283,21 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       if (isDirect) {
         // Apply Playkit's cool shadow lift + warm highlight filmic grade inline (zero extra RTT pass!)
         const sl = luminance(sharp0);
-        sharp0 = mix(sharp0.mul(vec3(0.94, 0.98, 1.05)), sharp0, smoothstep(float(0.05), float(0.5), sl));
+        sharp0 = mix(sharp0.mul(mix(vec3(1, 1, 1), vec3(0.94, 0.98, 1.05), uCool)), sharp0, smoothstep(float(0.05), float(0.5), sl));
         sharp0 = mix(sharp0, sharp0.mul(vec3(1.05, 1.0, 0.88)), smoothstep(float(0.10), float(0.65), sl).mul(0.04));
       }
 
       // 1. Camera motion blur: every pixel is put back where it was a frame ago (its depth, this frame's camera, last frame's camera) and
       // smeared along that path over the open shutter. The player car (and the cockpit inside it) rides with the camera, so pixels inside
-      // its box are left sharp. Five taps centred on the pixel; capped so a hard turn never smears the frame into mush.
+      // its box are left sharp. The box starts just above the road (the car's origin is at its wheels' feet): it used to reach 0.4 m under it, so a
+      // rectangle of asphalt round the car and past the bumper stayed sharp too, a hard-edged dark panel trailing the car. Five taps centred on the pixel; capped so a hard turn never smears the frame into mush.
       const viewP = getViewPosition(uv0, rawZ, uInvProj);
       const worldP = uCamWorld.mul(vec4(viewP, float(1.0)));
       const prevClip = uPrevViewProj.mul(vec4(worldP.xyz, float(1.0)));
       const pw = max(prevClip.w, float(1e-4));
       const prevUv = vec2(prevClip.x.div(pw).mul(0.5).add(0.5), float(1.0).sub(prevClip.y.div(pw).mul(0.5).add(0.5)));
       const carL = uCarInv.mul(vec4(worldP.xyz, float(1.0)));
-      const inCar = step(abs(carL.x), float(1.15)).mul(step(abs(carL.z), float(2.6))).mul(step(carL.y, float(1.7))).mul(step(float(-0.4), carL.y)).mul(uCarOn);
+      const inCar = step(abs(carL.x), uCarBox.x).mul(step(abs(carL.z), uCarBox.z)).mul(step(carL.y, uCarBox.y)).mul(smoothstep(float(0.06), float(0.2), carL.y)).mul(uCarOn);
       const velRaw = uv0.sub(prevUv).mul(uMotion).mul(float(1.0).sub(inCar)).mul(step(float(0.0), prevClip.w));
       const velLen = length(vec2(velRaw.x.mul(uAspect), velRaw.y));
       const vel = velRaw.mul(min(float(1.0), float(0.032).div(max(velLen, float(1e-5)))));
@@ -349,8 +356,8 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
           .mul(float(0.32).add(min(lumW, float(1.5)).mul(0.55)));
         const glint2 = pow(max(float(0.0), dot(n3, normalize(vec3(0.45, -0.5, 0.74)))), float(18.0)).mul(0.14);
         const rimDark = smoothstep(float(0.50), float(0.96), curve).mul(0.24);
-        const rimSpec = smoothstep(float(0.65), float(0.98), curve).mul(0.14);
-        const wc = mix(refr, bl, float(1.0).sub(curve).mul(0.82)).mul(float(1.0).sub(rimDark)).add(vec3(glint.add(glint2), glint.add(glint2), glint.add(glint2).add(rimSpec)));
+        const rimSpec = smoothstep(float(0.65), float(0.98), curve).mul(min(lumW, float(1.0))).mul(0.16);   // the scene's own light on the rim (it was a fixed blue: neon rings at night)
+        const wc = mix(refr, bl, float(1.0).sub(curve).mul(0.82)).mul(float(1.0).sub(rimDark)).add(vec3(glint.add(glint2).add(rimSpec)));
         col = mix(col, wc, clamp(w.a, 0.0, 1.0).mul(uWaterOn));
       }
 
@@ -445,6 +452,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       if (opts.hazeCap !== undefined) uHazeCap.value = opts.hazeCap;
       if (opts.hazeSun !== undefined) uHazeSun.value = opts.hazeSun;
       if (opts.mistBoost !== undefined) uMistBoost.value = opts.mistBoost;
+      if (opts.coolShadows !== undefined) uCool.value = opts.coolShadows;
       if (opts.fogColor) uFogCol.value.copy(opts.fogColor);
       if (opts.sunColor) uSunCol.value.copy(opts.sunColor);
       if (opts.dofStrength !== undefined) uDofStrength.value = opts.dofStrength;
@@ -463,7 +471,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       if (opts.dofNear !== undefined) uDofNear.value = opts.dofNear;
       if (opts.dofNearStrength !== undefined) uDofNearStr.value = opts.dofNearStrength;
       if (opts.dofMaxPx !== undefined) uDofMaxPx.value = opts.dofMaxPx;
-      if (opts.carMatrix) { uCarInv.value.copy(opts.carMatrix).invert(); uCarOn.value = 1; } else uCarOn.value = 0;
+      if (opts.carMatrix) { uCarInv.value.copy(opts.carMatrix).invert(); uCarOn.value = 1; if (opts.carBox) uCarBox.value.copy(opts.carBox); else uCarBox.value.set(1.15, 1.7, 2.6); } else uCarOn.value = 0;
       const cam = opts.camera as THREE.PerspectiveCamera | undefined;
       if (cam) {
         cam.updateMatrixWorld();

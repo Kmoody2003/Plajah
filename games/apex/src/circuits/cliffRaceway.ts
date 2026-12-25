@@ -932,13 +932,14 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
   // 10. Stadium light towers
   {
     const towerSpots: { x: number; y: number; z: number; ry: number }[] = [];
-    for (let i = 8; i < n; i += 24) {
+    // one every 72 m, side to side: at 144 m the road between two was black at night
+    for (let i = 8; i < n; i += 12) {
       if (inTunnel(i)) continue;
-      const side = i % 48 < 24 ? 1 : -1;
+      const side = i % 24 < 12 ? 1 : -1;
       if (side < 0 && inPit(i)) continue;
       const p = at(i, ROAD_HALF + 11.5, side);
       if (p.y > 0.1) {
-        towerSpots.push({ x: p.x, y: p.y, z: p.z, ry: Math.atan2(-p.tz, p.tx) });
+        towerSpots.push({ x: p.x, y: p.y, z: p.z, ry: Math.atan2(p.tz * side, -p.tx * side) });      // the lamps face the road (they faced along it, away from the cars)
       }
     }
     if (towerSpots.length > 0) {
@@ -957,11 +958,14 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
         new THREE.MeshBasicMaterial({ color: 0xfff1cf }),
         towerSpots.length,
       );
+      // the light it throws on the road (nightLamps.ts), and the lamp face, which the region dims by day
+      group.userData.lamps = towerSpots.map((s) => ({ x: s.x, y: s.y + 24, z: s.z, r: 2.5, g: 2.28, b: 1.9, range: 84 }));
+      group.userData.lampFaces = [lampInst.material];
       const euler = new THREE.Euler();
       towerSpots.forEach((s, i) => {
         m4.makeTranslation(s.x, s.y + 12, s.z);
         poleInst.setMatrixAt(i, m4);
-        euler.set(0.35, s.ry + Math.PI / 2, 0, 'YXZ');
+        euler.set(0.62, s.ry, 0, 'YXZ');
         q.setFromEuler(euler);
         m4.compose(new THREE.Vector3(s.x, s.y + 24.4, s.z), q, new THREE.Vector3(1, 1, 1));
         headInst.setMatrixAt(i, m4);

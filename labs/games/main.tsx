@@ -28,6 +28,7 @@ function PartyMatchSheet() {
   );
 }
 import TableGame from '../../components/games/table/TableGame';
+import VenueTable from '../../components/games/table/VenueTable';
 
 function ConcourseLab() {
   useConcourseFont();
@@ -57,4 +58,9 @@ function Lab() {
   if (view === 'hub') return <div style={{ padding: 16 }}><button onClick={() => setView('game')} style={{ marginBottom: 12 }}>← Game</button><GamerHub /></div>;
   return <CyberTicTacToe onExit={() => setView('hub')} onOpenLeaderboard={() => setView('hub')} />;
 }
-createRoot(document.getElementById('root')!).render(<><Lab /><PartyMatchSheet /></>);
+// ?venueTable=train — the games as Apex's observation car lays them on its table (see-through).
+const onTrain = new URLSearchParams(location.search).get('venueTable');
+// ?venueTv=blue-lantern&ear=1 — the channel's player as the game's venues open it.
+const venueTv = new URLSearchParams(location.search).get('venueTv');
+const TvVenueEmbed = React.lazy(() => import('../../components/tv/TvVenueEmbed'));
+createRoot(document.getElementById('root')!).render(venueTv ? <React.Suspense fallback={null}><TvVenueEmbed channel={venueTv} /></React.Suspense> : onTrain ? <VenueTable venue={onTrain} game={new URLSearchParams(location.search).get('game') ?? undefined} /> : <><Lab /><PartyMatchSheet /></>);

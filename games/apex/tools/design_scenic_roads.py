@@ -117,7 +117,8 @@ def relax_radius(xz, min_r, iters=1500, m=4):
     return np.c_[np.interp(si, s, P[:, 0]), np.interp(si, s, P[:, 1])]
 
 
-def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
+def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic", known=None, plot=True):
+    """known: already designed roads (rows as written) that these may join or cross; a road's "over" lists roads it flies over; "arch" raises a bridge's middle"""
     hm = json.load(open(os.path.join(R, "height2.json"))); W, H, mpp = hm["w"], hm["h"], hm["mpp"]; OX, OZ = hm.get("ox", 0), hm.get("oz", 0)
     hi = np.fromfile(os.path.join(R, "height2.u16"), dtype="<u2").reshape(H, W).astype(np.float32) * (hm["max"] - hm["min"]) / 65535.0 + hm["min"]
     def gnd(x, z):
@@ -127,7 +128,7 @@ def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
     B = np.array([[it["bx"], it["bz"], 0.5 * min(it["w"], it["d"])] for it in items])
     out = []
     report = []
-    done = {}
+    done = {r["name"]: (np.array(r["xz"], float), np.array(r["y"], float)) for r in known or []}
     def snap(other, p):                                                                         # nearest sample of an already designed road
         oxz, oy = done[other]; k = int(np.argmin(np.hypot(oxz[:, 0] - p[0], oxz[:, 1] - p[1]))); return k, oxz[k], oy[k]
     for rd in ROADS:
@@ -149,7 +150,8 @@ def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
             b = i
             while b < n and wet[b]: b += 1
             ga = g[a] if a >= 0 else 4.0; gb = g[b] if b < n else 4.0
-            g[i] = max(4.0, ga + (gb - ga) * (i - a) / max(1, b - a))
+            t = (i - a) / max(1, b - a)
+            g[i] = max(4.0, ga + (gb - ga) * t) + rd.get("arch", 0.0) * math.sin(math.pi * t)
         gs = gaussian_filter1d(g, 3)
         if "endFrom" in rd: g[-1] = done[rd["endFrom"]][1][-1]                                  # a junction: meet the other road at its height
         if pin0 is not None: g[0] = pin0
@@ -166,12 +168,12 @@ def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
                 if dmin[i] < 2.5:
                     a0 = i
                     while i < n - 6 and dmin[i] < 2.5: i += 1
-                    c = a0 + int(np.argmin(dmin[a0:i])); pins[c] = float(oy[jmin[c]])
+                    c = a0 + int(np.argmin(dmin[a0:i])); pins[c] = float(oy[jmin[c]]) + (6.9 if oname in rd.get("over", ()) else 0.0)
                     print(f"  {rd['name']}: crosses {oname} at {xz[c].round().tolist()}, pinned to {pins[c]:.2f} m (was ground {g[c]:.2f})")
                 i += 1
         # T junctions: the joining road's samples inside the other road's footprint (its half-width + shoulder + 3 m) sit at that road's height, so
         # the mouth is flush (only the end sample used to be pinned: the crest road ran up to 1 m under Finger Lake Loop's deck for its last 10 m)
-        halfs = {r["name"]: r["half"] for r in ROADS}
+        halfs = {r["name"]: r["half"] for r in list(known or []) + ROADS}
         for key, ends in (("startOn", range(0, min(n, 8))), ("endOn", range(max(0, n - 8), n)), ("endFrom", range(max(0, n - 8), n))):
             if key not in rd: continue
             oxz, oy = done[rd[key]]; reach = halfs[rd[key]] + 1.6 + 3.0
@@ -221,9 +223,10 @@ def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
         out.append({"name": rd["name"], "surface": rd["surface"], "half": rd["half"], "speed": rd["speed"],
                     "xz": [[round(float(a), 2), round(float(b), 2)] for a, b in xz], "y": [round(float(a), 2) for a in y], "bank": [round(float(a), 4) for a in bank]})
         done[rd["name"]] = (xz, y)
-        draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag)
+        if plot: draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag)
     json.dump({"roads": out}, open(os.path.join(R, out_name), "w"), separators=(",", ":"))
     for r in report: print(json.dumps(r))
+    return out
 
 
 def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag="scenic"):

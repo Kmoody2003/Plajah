@@ -294,6 +294,9 @@ export class SpatialCuller {
   private lastShadowCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
   private shadowFrameToggle = 0;
 
+  /** where each instanced mesh was found last time: indexing runs again whenever a district lands, and measuring 100,000 instances anew held a frame 0.3 s */
+  private found = new WeakMap<THREE.Object3D, { version: number; count: number; x: number; z: number; at: THREE.Sphere }>();
+
   indexGroups(groups: THREE.Object3D[]): void {
     this.entries.length = 0;
     this.buckets.length = 0;
@@ -327,6 +330,9 @@ export class SpatialCuller {
           if (!im.geometry.boundingSphere) im.geometry.computeBoundingSphere();
           const baseBs = im.geometry.boundingSphere;
           if (!baseBs) return;
+          const e = im.matrixWorld.elements, had = this.found.get(im);
+          if (had && had.version === im.instanceMatrix.version && had.count === im.count && had.x === e[12] && had.z === e[14]) sphere.copy(had.at);
+          else {
           box.makeEmpty();
           // Sample up to 512 instances evenly to bound static InstancedMeshes in O(1) without blocking boot
           const stride = Math.max(1, Math.floor(im.count / 512));
@@ -339,6 +345,8 @@ export class SpatialCuller {
           if (box.isEmpty()) return;
           box.getBoundingSphere(sphere);
           sphere.radius += baseBs.radius + 4;
+          this.found.set(im, { version: im.instanceMatrix.version, count: im.count, x: e[12], z: e[14], at: sphere.clone() });
+          }
         } else {
           if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
           const bs = m.geometry.boundingSphere;

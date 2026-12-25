@@ -390,3 +390,45 @@ Kenne's goal: the densest games in a browser at a 60 fps baseline, tuned for del
   - `heroTrees`, `neonFoliage`, `foliage`, `fronds` and `treeAtlas` all green.
 - **Live, headless, low tier, free roam at Ironport:** the tree field builds from the source modules plus the stub, with 0 errors.
 - **If ez-tree is upgraded:** re-run `ezTreeLean.test.ts`. The plugin depends on the package keeping `src/lib/index.js` and `./textures`.
+
+
+### Session 5 (2026-12-21): shared shader builds for instanced meshes (uncommitted)
+
+- **Correction:** the "26,600 draw calls" figure was `renderer.info.render.calls`, which on WebGPURenderer counts render passes since page load. `drawCalls` is per frame. `frameStats().calls` now reports it. `calls` in older perf reports is not draws.
+- **Cause of the missing city on the high tier:** three keys every InstancedMesh's shader on its own uuid. About 2,700 draws a frame sat out waiting for a build, and 3 builds started per frame.
+- **Fix:** `playkit/render/sharedInstancing.ts`. Identical material + vertex layout = one build; each mesh binds its own instance buffers. Static-usage matrices or `userData.staticInstances = true` only; moving instances keep three's path. `?sharedinst=0` turns it off. `deferredBuilds.ts` starts one build per shader key.
+- **Measured** (RTX 4070, headless Chromium, WebGPU, `tier=high`, 1080p; the machine was busy, so times are indicative and counts are reliable), Grand Circuit 66 %: off 678 draws, 211 ms render CPU, 683 ms frame; on, two runs: 1,938 draws, 77 ms, 92 ms and 1,913 draws, 154 ms, 189 ms. Timing varied 2x between identical runs and the off run had not finished loading, so do not quote a speedup. Fully built reference (`sharedinst=0&syncbuild=1`), two runs: 1,835 and 1,786 draws, 204 and 142 ms, same buildings and materials at 66 %. No reference picture exists for hero-block (its screenshot timed out).
+- **Tools:** `tools/perf/drawTally.mjs` (draws by pass and source, screenshots, `--profile`), `tools/perf/cpuTop.mjs` (reads the profile).
+- **Merged city cells on the high tier:** default since `9b266bc38` (another session; `?citycells=0` turns it off). Checked 12-22 on current code: 1,479 draws at hero-block and 1,064 at 66 %; trim, off-screen shadows and variant textures correct. Tests: `tests/cityCells.test.ts`.
+- **Open:**
+  - With background builds the circuit road at 66 % is dark while the pavement next to it is sunlit; with `syncbuild=1` it is lit. Also happens with `sharedinst=0`, so it predates this change.
+  - The shadow pass re-hashes the material key of up to ~1,100 draws a frame: the shared shadow material's version moves whenever `alphaTest` switches between casters.
+- **Tests:** `tests/sharedInstancing.test.ts` 4/4.
+
+### Session 6 (2026-12-22): ground paint and earlier city textures (uncommitted)
+
+- **Road paint looked like floating slabs.** Markings built as their own meshes wrote depth 3.5 cm (plus polygon offset) over the road, so GTAO and the contact shadows drew a dark edge round every bar. `playkit/render/groundPaint.ts`: `asGroundPaint(mesh)` stops the depth write and draws after the road; `layOnGround(...)` tilts a plate to the road. Use both for any new marking.
+- **Used by:** junction stop lines and crosswalks, street centre and lane lines, parking stalls, scenic, country and industrial road lines, manhole lids, valve and vault covers, gutter grates. Not converted: cliff raceway, airport, pit road, rail crossings, Lumina courses, parking garage.
+- **Black scraps by kerbs** were 5 cm thick level lids and grates. They are flat and tilted now; an inlet mouth is drawn only where a kerb stands behind it.
+- **City textures on the full high tier** start when the blocks round the player are in (`earlyTextures` in `region.ts`), not after the whole core. At hero-block the walls were flat stand-ins until ~165 s after boot; now textured at the first sample.
+- **Tool:** `tools/perf/cellProbe.mjs` (`--closeups=N` photographs crossings). Its `standIn` count also includes materials created after their texture had arrived, so it over-reports.
+- **Paint joints measured** (`--seams`): largest step between end-to-end pieces 6.8 mm, 0.31 px. The small jagged steps at distance are aliasing at the 0.65 internal scale.
+- **Street cars were one flat colour** because their windows, wheels and lamps were painted by an `onBeforeCompile` patch, which WebGPURenderer ignores.
+  - `src/tsl/libraryCarTsl.ts`: `farCarMaterial` (distant cars get glass, tyres and lamps back) and `detailCarMaterial` (textured models).
+  - `src/streetCars.ts`: textured `car/<id>_hy` models for traffic and parked cars near the camera. High tier: within 60 m, up to 36 parked. Lean tier: 32 m, 12 parked, 5 models. `?streetcars=0` turns them off.
+  - Lab: `street-cars-lab.html`, photographed by `tools/perf/streetCarsLab.mjs`.
+  - Known limits: the lettering on the police car, van and mail truck is garbled in the source textures, and the distant police car is plain blue.
+  - Cost, high tier: 22 more draws and about 357k triangles at hero-block, none at circuit-33 (no cars within 60 m). Headless frame times were too noisy to use.
+- **Parked cars no longer differ between loads.** They read the live `window.perfTier` as their models arrived, and the frame governor lowers that during loading. They now wait for `startsOnFullTier()` (`src/startTier.ts`), settled once in `region.ts`: the full high tier gets 10 distant kinds with shadows, everything else (pace mode included) 4 without. The detailed cars' range uses it too. Use it for anything built once.
+- **Open:** traffic still reads the live tier when it is built (`simLayer.ts`: 72 or 240 cars, 5 or 26 kinds).
+- **Comparing with `drawTally.mjs`:** a custom query replaces the default `tier=high`, so pass it yourself or the two runs can land on different tiers.
+- **Tests (12-22):** 622 of 635 pass. Failing: `gtrPanels` (9), `championshipFit` (2), `atmosphere` (1), none of which load this session's files, and the `life` build-time limit, which passes when run alone.
+
+
+### Street circuits, New Belle Isle, three tracks and the riverfront (2026-12-25, uncommitted)
+
+- **Rule:** a street course is a lap along working streets; its barriers exist only while it is raced. Plans and reasons: `docs/apex-elohim/street-districts.md`, `docs/apex-elohim/dedicated-tracks.md`.
+- **New courses:** Belle Isle Street Circuit, Belle Isle Heritage Course, Vintner's Vale, Strait Point, Fjordgate Ring. Civic, Riverwalk and Harbor were re-laid on real streets under their old ids. Ironworks keeps its line.
+- **Map data changed:** `height2.*`, `albedo*.jpg`, `landclass.png`, `water_flow.png`, `civic_riverfront.json`, both architecture plans. Originals: `D:/plajah-backups/apex-before-strait`, `-landscape`, `-seawall`.
+- **Faster checks:** `scripts/apex-hold.mjs` keeps one page open; `apex-snap.mjs` (pictures) and `apex-held.mjs` (probe, lap) use it. The probe takes about 3 s for nine courses. It tests real wall edges now, not boxes round them, so older "building on the course" counts for diagonal streets were too high.
+- **Fixed on the way:** driveways of the new districts were dropped as islands by the network repair; mountain switchbacks were put into street junctions; paving of the cultural buildings ran over the footway; a 36 % dip in the Pinewood stage beside a railway portal; upside-down pylon legs.

@@ -20,7 +20,7 @@ export const LEVEL_XP = [0, 300, 800, 1500, 2400, 3500, 4800, 6300, 8000, 10000,
 export const MAX_DISC_LEVEL = 10;
 export const levelFor = (xp: number): number => { let l = 0; while (l < MAX_DISC_LEVEL && xp >= LEVEL_XP[l + 1]) l++; return l; };
 
-export const STREET = new Set(['ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'riverwalk_arts_short_course']);
+export const STREET = new Set(['ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'riverwalk_arts_short_course', 'lumina_night_street_circuit', 'lumina_bay_bridge_loop', 'belle_isle_street_circuit', 'belle_isle_heritage_course']);
 export const MOUNTAIN = new Set(['superior_range_circuit', 'escarpment_circuit']);
 export const disciplineOf = (circuit: string): Discipline => (circuit === 'pinewood_rally_stage' ? 'dirt' : STREET.has(circuit) ? 'street' : 'road');
 

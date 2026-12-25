@@ -53,6 +53,8 @@ const HqReviewPublic = React.lazy(() => import('./components/HqReviewPublic'));
 const UniversalLibraryLab = React.lazy(() => import('./components/shared/UniversalLibrary/UniversalLibraryLab'));
 // A seat in a game's music venue (?venueTv=opus|blue-lantern): only that channel's player, full screen.
 const TvVenueEmbed = React.lazy(() => import('./components/tv/TvVenueEmbed'));
+// The Parlor and board games on a table inside a game's world (?venueTable=train|club): see-through, over the game's own view.
+const VenueTable = React.lazy(() => import('./components/games/table/VenueTable'));
 // The full platform (App + GlobalPlayerProvider) is code-split so the local-media fast path below
 // can boot without it. Normal launches start fetching it at once (see the final render branch).
 const loadFullApp = () => import('./src/FullApp');
@@ -425,12 +427,22 @@ const isAmboOp = !!search.get('amboOp');
 const isUlLab = search.get('ullab') === '1';
 const isPrompterWindow = search.get('role') === 'prompter';
 const venueTv = search.get('venueTv');
+const venueTable = search.get('venueTable');
 
 if (venueTv === 'opus' || venueTv === 'blue-lantern') {
   root.render(
     <ErrorBoundary>
       <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#000' }} />}>
         <TvVenueEmbed channel={venueTv} />
+      </React.Suspense>
+    </ErrorBoundary>
+  );
+} else if (venueTable === 'train' || venueTable === 'club') {
+  document.documentElement.classList.add('venue-page');
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={null}>
+        <VenueTable venue={venueTable} game={search.get('game') ?? undefined} />
       </React.Suspense>
     </ErrorBoundary>
   );

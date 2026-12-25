@@ -33,14 +33,20 @@
 /* corners */
 .pc-corner { position: absolute; display: flex; flex-direction: column; align-items: center; gap: .04em; z-index: 2; letter-spacing: -.04em; }
 .pc-corner b { font-size: 1em; font-weight: 800; }
+.pc-corner b.ten { display: block; transform: scaleX(.78); transform-origin: 0 50%; margin-right: -.28em; letter-spacing: -.08em; }
+.pc-court-fig { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pc-court-neon .pc-court-fig { filter: drop-shadow(0 0 3px currentColor); }
 .pc-corner i { font-style: normal; font-size: .82em; }
 .pc-corner.tl { left: 6%; top: 4.5%; }
 .pc-corner.br { right: 6%; bottom: 4.5%; transform: rotate(180deg); }
 .pc-xs .pc-corner.br { display: none; }
+/* Tiny cards are read, not admired: rank over suit, as large as fits. */
+.pc-xs:not(.pc-down) .pc-art { display: none; }
+.pc-xs .pc-corner.tl { inset: 0; justify-content: center; font-size: 1.85em; gap: 0; } .pc-xs .pc-corner b.ten { margin-right: 0; transform-origin: 50% 50%; } .pc-xs .pc-corner.pc-jk { writing-mode: horizontal-tb; }
 
 /* art area */
 .pc-art { position: absolute; inset: 14% 17%; display: flex; align-items: center; justify-content: center; }
-.pc-pips .pc-pip { position: absolute; transform: translate(-50%, -50%); font-size: 1.05em; line-height: 1; }
+.pc-pips .pc-pip { position: absolute; transform: translate(-50%, -50%); font-size: .98em; line-height: 1; }
 .pc-pips .pc-pip.flip { transform: translate(-50%, -50%) rotate(180deg); }
 .pc-ace-suit { font-size: 2.6em; line-height: 1; position: relative; z-index: 1; filter: drop-shadow(0 1px 0 rgba(255,255,255,.4)); }
 .pc-ace-suit.small { font-size: 1.9em; }
@@ -59,10 +65,10 @@
 .pc-xs .pc-court-letter { font-size: 1.5em; }
 
 /* jokers */
-.pc-joker { flex-direction: column; }
-.pc-joker-star { font-size: 2.4em; color: var(--pc-accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--pc-accent) 60%, transparent)); }
-.pc-red .pc-joker-star { color: var(--pc-red); }
-.pc-joker-word { font-size: .5em; letter-spacing: .25em; margin-top: .3em; }
+.pc-corner.pc-jk { font: 800 .46em/1.02 system-ui, sans-serif; writing-mode: vertical-rl; text-orientation: upright; letter-spacing: -.12em; }
+.pc-joker { flex-direction: column; inset: 12% 14% 9% 20%; }
+.pc-joker-fig { width: 100%; height: auto; display: block; }
+.pc-joker-word { font: italic 700 .72em/1 Georgia, serif; margin-top: .15em; }
 
 /* backs */
 .pc-down { background: var(--pc-back2); border-color: color-mix(in srgb, var(--pc-accent) 60%, #000); }
@@ -145,7 +151,11 @@
 .hand-fan { --hf-w: 3.7rem; container-type: inline-size; display: flex; justify-content: center; align-items: flex-end;
   padding: calc(var(--hf-w) * .24) calc(var(--hf-w) * .16) 0; }
 @media (min-width: 640px) { .hand-fan { --hf-w: 4.4rem; } }
-@media (min-width: 1024px) { .hand-fan { --hf-w: 4.6rem; } }
+@media (min-width: 640px) {
+  .hand-fan { --hf-w: clamp(4.2rem, 11.4dvh, 6.4rem); }
+  /* With room to spare the hand rests on the table's edge instead of in a box. */
+  .pt-play .hand-dock { background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; margin-top: 0; padding: 0 .6rem .2rem; position: relative; z-index: 8; }
+}
 .hand-fan .pc { --pc-w: var(--hf-w); }
 .hf-slot { position: relative; flex-shrink: 0; transform-origin: 50% 120%;
   transform: translateY(var(--dy, 0)) rotate(var(--rot, 0deg)); transition: transform .25s cubic-bezier(.2,.9,.3,1.2); }

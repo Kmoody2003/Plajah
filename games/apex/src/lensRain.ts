@@ -18,6 +18,7 @@ interface Drop {
   age: number; life: number;     // beads and splash droplets evaporate / shed; big drops live until they run off
   trail: number;                 // distance run since the last bead
   stretch: number;               // 1 round .. 2.5 drawn out by its own speed
+  hold: number;                  // how well this spot of glass grips it (0.45 slick .. 1.3 sticky): drops let go one by one, not all together
 }
 
 const SPRITE = 96;
@@ -74,6 +75,8 @@ export interface LensWaterInput {
   gust: number;
   /** false under cover (a tunnel, a bridge deck), in the map, in a menu */
   exposed: boolean;
+  /** under a roof: no spray reaches the glass and the drops on it dry off in a few seconds */
+  covered?: boolean;
   mode: LensWaterMode;
   /** the camera's pitch-up, radians: a lens pointing at the sky catches more */
   aspect: number;
@@ -103,6 +106,8 @@ export class LensRain {
   private maxDrops: number;
   private pendingSplash = 0;
   private pendingMist = 0;
+  /** a drop is on the move: the glass is repainted often enough for it to slide, not step */
+  private running = false;
 
   constructor(private random: () => number = Math.random, tier: 'low' | 'mid' | 'high' = 'mid') {
     this.W = tier === 'high' ? 768 : tier === 'mid' ? 512 : 384; this.H = Math.round(this.W * 9 / 16);
@@ -139,7 +144,7 @@ export class LensRain {
       if (this.drops[k].r > r) { const d = this.drops[k]; d.r = Math.min(0.03, Math.sqrt(d.r * d.r + r * r)); return; }
       this.drops.splice(k, 1);
     }
-    this.drops.push({ x, y, r, vx, vy, age: 0, life, trail: 0, stretch: 1 });
+    this.drops.push({ x, y, r, vx, vy, age: 0, life, trail: 0, stretch: 1, hold: 0.45 + this.random() * 0.85 });
   }
 
   update(o: LensWaterInput): void {
@@ -191,9 +196,12 @@ export class LensRain {
     }
     // ---- motion
     const aspect = Math.max(0.3, o.aspect);
-    const grav = 0.06;                                                            // screen heights per s^2 a heavy drop would accelerate at
-    const air = Math.min(1.6, Math.pow(sp / 30, 2));                               // dynamic pressure of the airflow over the glass (0 at rest, 1 at ~108 km/h)
+    const grav = 0.09;                                                            // the weight of a middling drop, against the grip of the glass below
+    const air = Math.min(2.2, Math.pow(sp / 28, 2));                              // dynamic pressure of the airflow over the glass (0 at rest, 1 at ~100 km/h)
     const cross = Math.max(-1, Math.min(1, o.crossWind / 12));
+    const feed = o.exposed ? o.rain * 0.0011 : 0;                                 // fine rain between the drops soaks into them, so they grow until they run
+    const dry = 0.00022 + air * 0.00075;                                          // and the airflow shears the small ones off the glass
+    this.running = false;
     for (const d of this.drops) {
       d.age += dt;
       // pinning: surface tension holds a drop until its weight or the drag on it wins (bigger drops let go first)
@@ -205,30 +213,36 @@ export class LensRain {
         fx += (d.x - 0.5) * air * 0.12 * mass;
       } else {
         // a forward lens: drops run down, and at speed are swept outward from the centre and back over the hood of the lens
-        fy = grav * mass - air * 0.04 * mass;
-        fx += (d.x - 0.5) * air * 0.18 * mass;
-        fy += (d.y - 0.55) * air * 0.12 * mass;
+        fy = grav * mass - air * 0.02 * mass;
+        fx += (d.x - 0.5) * air * 0.34 * mass;
+        fy += (d.y - 0.45) * air * 0.24 * mass;
       }
       const f = Math.hypot(fx, fy);
-      const pin = 0.035 * (0.6 + 0.4 * Math.min(1, d.age / 0.5));
+      // (a drop already running is held far less than one at rest: it goes all the way once it goes. A shaken, wind-blown glass grips less)
+      const moving = d.vx * d.vx + d.vy * d.vy > 0.0004;
+      const pin = 0.034 * d.hold * (0.6 + 0.4 * Math.min(1, d.age / 0.5)) * (moving ? 0.35 : 1) / (1 + air * 0.5);
       if (f > pin) {
         const k = (f - pin) / f;
-        d.vx += fx * k * dt * 3; d.vy += fy * k * dt * 3;
+        d.vx += fx * k * dt * 11; d.vy += fy * k * dt * 11;
+        d.vx *= Math.exp(-dt * 1.4); d.vy *= Math.exp(-dt * 1.4);
       } else { d.vx *= Math.exp(-dt * 12); d.vy *= Math.exp(-dt * 12); }
       // drag from the glass: a running drop wanders (it follows the dry/wet path), never accelerates without bound
-      const vmax = ws ? 0.9 : 0.45;
+      const vmax = ws ? 1.1 : 0.8;
       const v = Math.hypot(d.vx, d.vy);
       if (v > vmax) { d.vx *= vmax / v; d.vy *= vmax / v; }
       d.vx += (R() - 0.5) * v * 0.6 * dt;
       d.x += d.vx * dt / aspect * 1.7; d.y += d.vy * dt;
       d.stretch += (1 + Math.min(1.6, v * 5) - d.stretch) * Math.min(1, dt * 8);
+      if (!moving && d.age > 0.4) d.r += (feed * Math.min(1, 0.004 / d.r) - dry) * dt;
+      if (d.r < 0.0012) d.r = 0;                                                  // gone: sheared off or dried up
+      if (v > 0.02) this.running = true;
       // a running drop leaves beads behind it and gets lighter
       if (v > 0.02 && d.r > 0.0035) {
         d.trail += v * dt;
-        if (d.trail > d.r * 2.2) { d.trail = 0; d.r *= 0.985; if (this.drops.length < this.maxDrops) this.drops.push({ x: d.x - d.vx * 0.02, y: d.y - d.vy * 0.02, r: d.r * (0.18 + R() * 0.15), vx: 0, vy: 0, age: 0, life: 2.5 + R() * 5, trail: 0, stretch: 1 }); }
+        if (d.trail > d.r * 2.2) { d.trail = 0; d.r *= 0.985; if (this.drops.length < this.maxDrops) this.drops.push({ x: d.x - d.vx * 0.02, y: d.y - d.vy * 0.02, r: d.r * (0.18 + R() * 0.15), vx: 0, vy: 0, age: 0, life: 2.5 + R() * 5, trail: 0, stretch: 1, hold: 1.3 }); }
       }
     }
-    // merging: run inside the 20 Hz repaint window (eliminates O(n^2) checks on skipped frames)
+    // merging: run inside the repaint window (eliminates O(n^2) checks on skipped frames)
     if (this.redraw <= dt) {
       const n = this.drops.length;
       for (let i = 0; i < n; i++) {
@@ -247,6 +261,7 @@ export class LensRain {
         }
       }
     }
+    if (o.covered) { this.pendingSplash = this.pendingMist = 0; for (const d of this.drops) { d.r -= 0.004 * dt; if (d.r < 0.0008) d.r = 0; } }
     this.drops = this.drops.filter((d) => d.r > 0 && d.age < d.life && d.x > -0.05 && d.x < 1.05 && d.y > -0.05 && d.y < 1.06);
     // sheets drain down (or are blown off) and thin out
     for (const fl of this.films) { fl.y += (fl.vy + (ws ? -air * 0.3 : air * 0.05)) * dt; fl.a -= dt * (0.35 + air * 0.6); fl.r += dt * 0.04; }
@@ -256,7 +271,7 @@ export class LensRain {
     this.uniforms.uLensWaterOn.value = this.amount;
     if (this.amount === 0 && !hadWater) return;
     this.redraw -= dt;
-    if (this.redraw <= 0) { this.paint(); this.redraw = 1 / 20; }
+    if (this.redraw <= 0) { this.paint(); this.redraw = this.running ? 1 / 40 : 1 / 20; }
   }
 
   private paint(): void {

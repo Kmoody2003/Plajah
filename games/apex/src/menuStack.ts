@@ -28,7 +28,7 @@ export function stackForTag(tag: string): StackId {
   if (/CIRCUIT|ROAD COURSE|RALLY|STREET COURSE/.test(t)) return 'circuits';
   if (/PURSUIT|COURIER|CAREER/.test(t)) return 'modes';
   if (/ONLINE/.test(t)) return 'online';
-  if (/AIRFIELD|TRAILS|CHORA|WORLD MAP/.test(t)) return 'world';
+  if (/AIRFIELD|RAILWAY|BLUE LANTERN|TRAILS|CHORA|WORLD MAP/.test(t)) return 'world';
   return 'venues';                                       // oval, derby, laser tag, supercross, motocross, truck pull, anything new
 }
 

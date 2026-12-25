@@ -287,6 +287,10 @@ export class ClubCast {
   private readonly pool = new Map<string, PlaykitMusicianInstance>();
   readonly instrGeos: SharedInstrumentGeos;
   private loadToken = 0;
+  /** builds a player's shaders before they are seen (Apex, where a mesh without its shader is left out of the picture); shown at once without it */
+  beforeShow?: (o: THREE.Object3D) => Promise<unknown>;
+  /** nobody in this lineup is still on the way */
+  get full(): boolean { return this.seats.length > 0 && this.seats.every((s) => s.av && s.av.container.visible); }
   private disposed = false;
   private shadowSeat: Seat | null = null;
   private shadowsOn = false;
@@ -484,7 +488,10 @@ export class ClubCast {
         this.pool.set(seat.key, av);
         // the lineup may have changed while this one loaded: mount it if its chair is still here
         const now = this.seats.find((s) => s.key === seat.key && !s.av);
-        if (now) this.mount(now, av);
+        if (now) {
+          this.mount(now, av);
+          if (this.beforeShow) { av.container.visible = false; void this.beforeShow(av.container).catch(() => null).then(() => { av.container.visible = true; }); }
+        }
       } catch (e) {
         console.warn('[jazz-club] musician failed to load', seat.key, e);
       }

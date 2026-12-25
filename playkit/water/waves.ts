@@ -10,7 +10,8 @@
 // `heightAt / normalAt / flowAt` (it is a `Surface` for playkit/water/buoyancy.ts and wake.ts), and on the GPU add
 // `sea.displaceNode(rest, A, camDist)` to a material's position and `sea.slopeNode(rest, A, fragDist)` to its normal.
 import * as THREE from 'three/webgpu';
-import { float, vec2, vec3, sin, cos, smoothstep, uniform } from 'three/tsl';
+import { float, vec2, vec3, sin, cos, smoothstep, } from 'three/tsl';
+import { frameUniform as uniform } from '../render/frameUniform';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;

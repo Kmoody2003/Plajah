@@ -7,12 +7,15 @@
 //
 // Also: a registry of the tunnels so the frame can ask how deep inside one the camera is (the eye's adaptation, the sky fill turned down) and where
 // nothing may grow (the cutting under the rock lid).
+import { apexNight } from './nightLight';
+import { nightCarLight } from '../../../playkit/render/nightRadiance';
 import * as THREE from 'three';
 import * as GPU from 'three/webgpu';
-import { attribute, float, lights, texture as tslTexture, uniform, uv, vec3, vertexColor, cos, exp, min, max, abs, pow, clamp } from 'three/tsl';
+import { attribute, cameraPosition, cross, dFdx, dFdy, dot, float, length, lights, normalize, positionWorld, reflect, sign, smoothstep, texture as tslTexture, uv, vec3, vertexColor, cos, exp, min, max, abs, pow, clamp } from 'three/tsl';
+import { frameUniform as uniform } from '../../../playkit/render/frameUniform';
 
 /** set by the region before it builds anything: node materials on the WebGPU renderer, classic (baked) ones on WebGL */
-export const tunnelRenderCfg = { node: true, off: typeof location !== 'undefined' && location.search.includes('tunnels=old') };   // ?tunnels=old: review switch, the tunnels as they were
+export const tunnelRenderCfg: { node: boolean; off: boolean; /** builds an object's shaders ahead of its first draw (set by the region) */ warm?: (o: import('three').Object3D) => void | Promise<unknown>; /** the player's headlights (apexMaterialsTsl.ts shared uniforms), WebGPU */ shared?: { uHlPos: any; uHlDir: any; uHlPower: any } } = { node: true, off: typeof location !== 'undefined' && location.search.includes('tunnels=old') };   // ?tunnels=old: review switch, the tunnels as they were
 /** the daylight at the portals (0 at night .. 1 at noon); the region sets it every frame */
 export const tunnelDaylight = uniform(1);
 
@@ -35,6 +38,8 @@ export interface TunnelSpec {
   footHalf: number;
   /** lamps: 'led' white (modern) or 'sodium' */
   lamp?: 'led' | 'sodium';
+  /** bored under ground that stays as it is (streets and parks over it): the questions asked by x,z alone never find it */
+  deep?: boolean;
 }
 
 // ---------- the registry ----------
@@ -66,11 +71,14 @@ export function tunnelDepth(x: number, y: number, z: number): number {
   return k;
 }
 /** inside a tunnel's tube (x,z only, any depth past the portals) */
-export function inTunnelTube(x: number, z: number): boolean {
+/** (given a height too, the bores under standing ground answer as well) */
+export function inTunnelTube(x: number, z: number, y?: number): boolean {
   if (tunnelRenderCfg.off) return false;
   for (const zn of zones) {
+    if (zn.spec.deep && y === undefined) continue;
     const h = nearRing(zn, x, z, 8); if (!h) continue;
     const s = zn.s[h.i] + h.along;
+    if (zn.spec.deep && Math.abs(y! - zn.spec.rings[h.i].y - 3) > 5) continue;
     if (Math.abs(h.lat) <= zn.spec.wallHalf + 0.5 && s > 0 && s < zn.len) return true;
   }
   return false;
@@ -79,6 +87,7 @@ export function inTunnelTube(x: number, z: number): boolean {
 export function inTunnelCut(x: number, z: number): boolean {
   if (tunnelRenderCfg.off) return false;
   for (const zn of zones) {
+    if (zn.spec.deep) continue;
     const h = nearRing(zn, x, z, zn.spec.footHalf + 8); if (!h) continue;
     const s = zn.s[h.i] + h.along;
     if (Math.abs(h.lat) <= zn.spec.footHalf && s > -6 && s < zn.len + 6) return true;
@@ -107,6 +116,7 @@ export function sealTunnelGround(heights: Float32Array, W: number, H: number, mp
   let lowered = 0;
   if (tunnelRenderCfg.off) return 0;
   for (const zn of zones) {
+    if (zn.spec.deep) continue;
     const sp = zn.spec, reach = sp.wallHalf + margin;
     const i0 = Math.max(0, Math.floor((zn.minX - reach - ox) / mpp + W / 2)), i1 = Math.min(W - 1, Math.ceil((zn.maxX + reach - ox) / mpp + W / 2));
     const j0 = Math.max(0, Math.floor((zn.minZ - reach - oz) / mpp + H / 2)), j1 = Math.min(H - 1, Math.ceil((zn.maxZ + reach - oz) / mpp + H / 2));
@@ -158,7 +168,7 @@ export function updateTunnels(dt: number, cam: THREE.Vector3): void {
 // ---------- the light in the tube ----------
 const LAMP_LED = new THREE.Color(1.0, 0.95, 0.86), LAMP_NA = new THREE.Color(1.0, 0.72, 0.38);
 /** per ring: the lamps' light (threshold zones brighter) and the daylight falling in at the portals */
-function lightRows(spec: TunnelSpec, s: number[], len: number): { lamp: number[]; day: number[]; lampAt: boolean[] } {
+function lightRows(spec: Pick<TunnelSpec, 'rings'>, s: number[], len: number): { lamp: number[]; day: number[]; lampAt: boolean[] } {
   const lamp: number[] = [], day: number[] = [], lampAt: boolean[] = [];
   const n = spec.rings.length;
   for (let i = 0; i < n; i++) {
@@ -182,7 +192,23 @@ function liningMaterial(map: THREE.Texture | null, lampGain: number, dayGain: nu
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const tl: any = attribute('tl', 'vec2');
     const albedo = map ? vertexColor().rgb.mul(tslTexture(map, uv()).rgb) : vertexColor().rgb;
-    m.colorNode = albedo.mul(tl.x.mul(lampGain).add(tl.y.mul(tunnelDaylight).mul(dayGain)));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let col: any = albedo.mul(tl.x.mul(lampGain).add(tl.y.mul(tunnelDaylight).mul(dayGain)));
+    const hl = tunnelRenderCfg.shared;
+    if (hl) {
+      // glazed tile (concrete far less): the car's headlights light the wall ahead and flash back off it, and at a low angle the lamps run along it
+      const gloss = map === tileTex && map ? 1.0 : 0.22;
+      const V = normalize(cameraPosition.sub(positionWorld)), n0 = normalize(cross(dFdx(positionWorld), dFdy(positionWorld))), N = n0.mul(sign(dot(n0, V)));
+      const to = positionWorld.sub(hl.uHlPos), d = length(to), L = to.div(max(d, float(0.25)));
+      const cone = smoothstep(float(0.50), float(0.97), dot(L, hl.uHlDir)), fall = float(1.0).div(d.mul(0.04).add(d.mul(d).mul(0.0016)).add(1.0));
+      const beam = apexNight.light ? float(0.0) : cone.mul(fall).mul(hl.uHlPower), facing = clamp(dot(N, L.negate()), 0.0, 1.0);
+      const R = reflect(L, N), flash = pow(clamp(dot(R, V), 0.0, 1.0), float(26.0));
+      const graze = pow(float(1.0).sub(clamp(dot(N, V), 0.0, 1.0)), float(4.0));
+      col = col.add(albedo.mul(vec3(1.0, 0.95, 0.86)).mul(beam).mul(facing.mul(1.1).add(0.16)))
+        .add(vec3(1.0, 0.96, 0.88).mul(beam.mul(flash).mul(1.5).add(tl.x.mul(graze).mul(lampGain * 1.4))).mul(gloss));
+      if (apexNight.light) col = col.add(nightCarLight(apexNight.light, albedo, N, V, gloss === 1.0 ? 0.3 : 0.7, gloss));   // every car's lamps, not only the player's
+    }
+    m.colorNode = col;
     return m as unknown as THREE.Material;
   }
   return new THREE.MeshBasicMaterial({ map, vertexColors: true, side: THREE.DoubleSide });
@@ -196,7 +222,7 @@ function bakeClassic(g: THREE.BufferGeometry, lampGain: number, dayGain: number)
 }
 
 /** the shell's own lining (tunnelLining.ts) uses the same light: lamp rows and the daylight at the portals */
-export { liningMaterial as tunnelLiningMaterial };
+export { liningMaterial as tunnelLiningMaterial, lightRows as tunnelLightRows };
 
 // ---------- geometry helpers ----------
 class Builder {
@@ -444,7 +470,7 @@ export function buildTunnelKit(spec: TunnelSpec): TunnelKit {
   for (const [i, out] of [[0, -1], [n - 1, 1]] as [number, number][]) {
     const { t } = frame(i), face = t.clone().multiplyScalar(out);
     const c = V(pt(i, 0, spec.plateY)).addScaledVector(face, spec.plateOut + 0.06);
-    fit.box(c.clone().addScaledVector(face, -0.04), new THREE.Vector3().crossVectors(up, face).normalize(), up, face, Math.min(5.4, W * 0.62) + 0.1, 0.5, 0.04, dark, [1.2, 0]);
+    fit.box(c.clone().addScaledVector(face, -0.09), new THREE.Vector3().crossVectors(up, face).normalize(), up, face, Math.min(5.4, W * 0.62) + 0.1, 0.5, 0.04, dark, [1.2, 0]);
     sign(c, face, Math.min(10.8, W * 1.24), 0.86, A.plate, new THREE.Color(0.85, 0.85, 0.85), [1, 0]);
   }
   const fitMesh = new THREE.Mesh(bakeClassic(fit.geometry(), 0.15, 1.0), liningMaterial(null, 0.15, 1.0));
@@ -500,7 +526,7 @@ export function tunnelRoadVariants(mesh: THREE.Mesh, spans: { first: number; cou
 }
 function roadVariantMaterial(src: THREE.Material & { emissiveNode?: unknown; colorNode?: unknown }, tileM: number, s0: number, s1: number, gain: number): THREE.Material {
   const m = (src as unknown as GPU.MeshStandardNodeMaterial).clone();
-  m.lightsNode = lights([]);
+  m.lightsNode = lights(apexNight.light ? [apexNight.light] : []);   // the cars' lamps and the tunnel's own, never the sun
   m.envMapIntensity = 0.05;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const base: any = src.colorNode ? vec3(src.colorNode as any) : vec3(0.06, 0.06, 0.065);
@@ -516,7 +542,7 @@ function roadVariantMaterial(src: THREE.Material & { emissiveNode?: unknown; col
   const own: any = base.mul(lampC.mul(lampL.mul(0.26 * gain)).add(vec3(dayL)));
   // the car's headlight pool (the source's emissive) kept but weak: in a lit tube dipped beams add little, and at full strength under the exposure
   // lift they washed the asphalt out brighter than the tiles (the road went near white ahead of the car)
-  m.emissiveNode = src.emissiveNode ? own.add((src.emissiveNode as any).mul(0.18)) : own;
+  m.emissiveNode = src.emissiveNode ? own.add((src.emissiveNode as any).mul(0.34)) : own;
   m.name = (src.name || 'road') + ':tunnel';
   return m as unknown as THREE.Material;
 }

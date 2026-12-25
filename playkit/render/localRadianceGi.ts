@@ -5,7 +5,8 @@
 // `gi.localRadiance` is set. One texture per material (WebGPU allows 16 per stage). The WebGL fallback is unchanged.
 
 import * as THREE from 'three/webgpu';
-import { abs, float, max, mix, positionWorld, smoothstep, texture, uniform, vec3 } from 'three/tsl';
+import { abs, float, max, mix, positionWorld, smoothstep, texture, vec3 } from 'three/tsl';
+import { frameUniform as uniform } from './frameUniform';
 import type { RadianceMap } from '../world/radiance/radianceMap';
 
 export interface LocalRadianceGi {

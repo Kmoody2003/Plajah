@@ -6,13 +6,14 @@
 //                        object that has not moved is left alone, so a still valley costs a comparison per object
 //   installOneMatrixPass three walks the whole scene's matrices again for every shadow cascade; the view's own pass has just done it
 //   StridedCSM           the far shadow cascade is redrawn when the view or the sun has moved, or every few frames
-// Switches for an A/B: ?nospeed (all off), ?noshare, ?nosharemorphs, ?noarena, ?nostill, ?noonepass, ?noshadowstride.
+// Switches for an A/B: ?nospeed (all off), ?noshare, ?nosharemorphs, ?noarena, ?nostill, ?noonepass, ?noshadowkeys, ?noshadowstride.
 import * as THREE from 'three/webgpu';
 import { ShadowNode } from 'three/webgpu';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { installSharedInstancing } from '../../../../playkit/render/sharedInstancing';
 import { installSharedMorphs } from '../../../../playkit/render/sharedMorphs';
 import { installUniformArena } from '../../../../playkit/render/uniformArena';
+import { installSteadyShadowKeys } from '../../../../playkit/render/steadyShadowKeys';
 
 const params = new URLSearchParams(location.search);
 const off = (k: string) => params.has('nospeed') || params.has(k);
@@ -28,6 +29,7 @@ export function installSpeed(renderer: THREE.WebGPURenderer) {
   }
   if (!off('nosharemorphs')) installSharedMorphs(renderer);   // one shader for every clone of a face, not one each
   if (!off('noarena')) installUniformArena(renderer);
+  if (!off('noshadowkeys')) installSteadyShadowKeys();   // the shadow pass re-hashed every caster's material each frame
 }
 
 export const still = { on: true };

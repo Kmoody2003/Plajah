@@ -122,6 +122,23 @@ let cachedAtlas: AaaHairAtlas | null = null;
  */
 export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
   if (cachedAtlas && cachedAtlas.size === size) return cachedAtlas;
+  const steps = hairAtlasSteps(size);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; }
+}
+
+/** Make the atlas ahead of the first head of hair, a clump of strands at a time: `rest` is awaited whenever `budgetMs` is spent, so a running game keeps its
+ *  frames (in one go it is over half a second of the game thread). Same pixels as getAaaHairAtlas, which then returns it from the cache. */
+export async function warmAaaHairAtlas(rest: () => Promise<void>, budgetMs = 10, size = 1024): Promise<void> {
+  if (cachedAtlas && cachedAtlas.size === size) return;
+  const steps = hairAtlasSteps(size);
+  for (let from = performance.now(); !steps.next().done;) {
+    if (performance.now() - from < budgetMs) continue;
+    await rest(); from = performance.now();
+    if (cachedAtlas && cachedAtlas.size === size) return;                       // someone needed it at once and made it
+  }
+}
+
+function* hairAtlasSteps(size: number): Generator<void, AaaHairAtlas> {
 
   const columns = 8;
   const colW = size / columns;
@@ -216,6 +233,7 @@ export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
       const clumpShift = 0.18 + rand() * 0.64;
 
       for (let st = 0; st < spec.strandsPerClump; st++) {
+        if (st % 12 === 11) yield;
         const depthLayer = st / Math.max(1, spec.strandsPerClump - 1);
         const offsetFrac = (rand() - 0.5) * 2;
         const sLen = clamp(clumpLen * (0.74 + rand() * 0.30), 0.32, 0.995);
@@ -272,6 +290,7 @@ export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
   }
 
   for (let y = 0; y < size; y++) {
+    if ((y & 31) === 31) yield;
     const v = y / (size - 1);
     const rootToTip = 0.68 + 0.34 * smoothstep(0.0, 0.26, v) + 0.12 * smoothstep(0.62, 1.0, v);
     for (let x = 0; x < size; x++) {

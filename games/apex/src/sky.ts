@@ -348,6 +348,9 @@ export class Sky {
       if (this.tslSky) this.tslSky.setNightStormTexture(t);
     });
   }
+  /** use this texture for a named panorama instead of its file, and how much procedural sky is mixed over it (1 = the usual) */
+  override(name: string, t: THREE.Texture): void { this.tex[name] = t; }
+  setPhysicalMix(k: number): void { const u = this.tslSky?.debug.uPhysK; if (u) u.value = k; }
   private load(name: string, cb: (t: THREE.Texture) => void): void {
     if (this.tex[name]) { cb(this.tex[name]); return; }
     this.loader.load(TEX + name + '.jpg', (t) => {

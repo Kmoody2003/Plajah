@@ -42,6 +42,7 @@ export class InstanceVisibility {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false; // CPU union includes shadow-only casters.
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.userData.staticInstances = true;   // only the packing changes, no instance moves (playkit sharedInstancing)
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     const baseSphere = geometry.boundingSphere!;
     const n = matrices.length;
@@ -205,6 +206,8 @@ export class CityVisibility {
   private view = new THREE.Frustum();
   private shadows: THREE.Frustum[] = [];
   private matrix = new THREE.Matrix4();
+  private lightCam = new THREE.OrthographicCamera();
+  private lookTarget = new THREE.Vector3();
   viewDist = Infinity; shadowDist = Infinity;
   /** `slice` of `slices`: only that share of the batches is refreshed this call (frustums are still built every call), spreading the cost over several frames. */
   update(camera: THREE.PerspectiveCamera, lights: readonly THREE.DirectionalLight[], slice = 0, slices = 1): void {
@@ -215,8 +218,13 @@ export class CityVisibility {
     for (const light of lights) {
       if (!light.visible || !light.castShadow) continue;
       light.updateMatrixWorld(); light.target.updateMatrixWorld();
-      light.shadow.updateMatrices(light);
-      const shadowCamera = light.shadow.camera;
+      // where the light looks now, worked out on a camera of our own. shadow.updateMatrices(light) also moves the matrix the shaders read the shadow map
+      // with: on a frame that does not redraw the map (the far cascade, most frames) its shadows slid with the camera and snapped back at the redraw
+      const own = light.shadow.camera, shadowCamera = this.lightCam;
+      shadowCamera.projectionMatrix.copy(own.projectionMatrix); shadowCamera.up.copy(own.up);
+      shadowCamera.position.setFromMatrixPosition(light.matrixWorld);
+      shadowCamera.lookAt(this.lookTarget.setFromMatrixPosition(light.target.matrixWorld));
+      shadowCamera.updateMatrixWorld();
       const frustum = this.shadows[index] ?? (this.shadows[index] = new THREE.Frustum());
       frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse));
       frustums.push(frustum); index++;

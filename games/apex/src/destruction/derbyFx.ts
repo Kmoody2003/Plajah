@@ -5,6 +5,7 @@
 // Budget (Intel iGPU, memory rift_realm_intel_perf): one deformable level per rival (lod1, or lod2 on the low tier), crush only touches vertices
 // near the hit, normals are rebuilt at most every 0.2 s per car, shards are one InstancedMesh, torn panels are a handful of meshes.
 
+import { onCar } from '../carKit';
 import * as THREE from 'three/webgpu';
 import type { VehicleModel } from '../vehicleModels';
 import { crushPlane, DERBY_PARTS, splitByRegions, type PartSpec } from './crush';
@@ -28,6 +29,7 @@ export class Crushable {
     const rootInv = _m.copy(this.root.matrixWorld).invert();
     const list: THREE.Mesh[] = [...this.meshes, ...this.parts.filter((p) => p.attached).map((p) => p.mesh)];
     for (const m of list) {
+      if (!onCar(m, this.root)) continue;
       const toMesh = new THREE.Matrix4().multiplyMatrices(rootInv, m.matrixWorld).invert();
       _p.set(ev.lx, ev.ly, ev.lz).applyMatrix4(toMesh);
       _d.set(ev.dx, 0, ev.dz).transformDirection(toMesh);

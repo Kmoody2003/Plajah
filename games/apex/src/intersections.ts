@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { asGroundPaint, layOnGround } from '../../../playkit/render/groundPaint';
 import { sampleAt } from './sim/geom';
 import type { RoadGraph } from './sim/network';
 import type { Lamp, SignalSystem } from './sim/signals';
@@ -46,16 +47,24 @@ export function buildIntersections(sig: SignalSystem, g: RoadGraph, ground: (x: 
     q.setFromAxisAngle(up, Math.atan2(-dx, -dz));
     return frame.compose(v.set(x, y ?? ground(x, z), z), q, one).clone();
   };
-  const put = (list: THREE.Matrix4[], F: THREE.Matrix4, lx: number, ly: number, lz: number, sx = 1, sy = 1, sz = 1, groundEach?: boolean): void => {
+  const put = (list: THREE.Matrix4[], F: THREE.Matrix4, lx: number, ly: number, lz: number, sx = 1, sy = 1, sz = 1): void => {
     local.compose(v.set(lx, ly, lz), new THREE.Quaternion(), sc.set(sx, sy, sz));
     m4.multiplyMatrices(F, local);
-    if (groundEach) { const e = m4.elements; e[13] = ground(e[12], e[14]) + ly; }
     list.push(m4.clone());
   };
   // a pole or post stands only off the road: clear of every carriageway the sim knows (with a margin) and of keepOut
   const clear = (x: number, z: number): boolean => { const n = g.nearestEdge(x, z, 16); if (n && n.d < n.edge.half + 0.7) return false; return !keepOut?.(x, z); };
   /** slide a pole out from offset ox (to the driver's right of F's origin along r) until it is clear; null when nothing within 4 m is */
   const clearOffset = (x0: number, z0: number, rx: number, rz: number, ox: number): number | null => { for (let k = 0; k <= 8; k++) { const o = ox + k * 0.5; if (clear(x0 + rx * o, z0 + rz * o)) return o; } return null; };
+  /** paint on the road at F's local (lx, lz), sx across by sz along, in pieces of 1.5 m at most, each tilted to the road under it: one level plate
+   *  over a crowned or sloping junction showed daylight under one end and sank at the other */
+  const lay = (list: THREE.Matrix4[], F: THREE.Matrix4, lx: number, lz: number, sx: number, sz: number): void => {
+    const e = F.elements, yaw = Math.atan2(e[8], e[10]), nx = Math.ceil(sx / 1.5 - 1e-6), nz = Math.ceil(sz / 1.5 - 1e-6), w = sx / nx, l = sz / nz;
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      const px = lx - sx / 2 + (i + 0.5) * w, pz = lz - sz / 2 + (k + 0.5) * l;
+      list.push(layOnGround(ground, e[12] + e[0] * px + e[8] * pz, e[14] + e[2] * px + e[10] * pz, yaw, w, l, 0.035));
+    }
+  };
   let dropped = 0;
   // Crosswalks: only one per approach where the sim marks one (src/sim/signals.ts: signals and all-way stops on streets), only where people walk (paintOk: a
   // city or town street, off the race courses), and never over other paint. Junction nodes a short way apart, a divided avenue's two carriageways or a
@@ -163,13 +172,13 @@ export function buildIntersections(sig: SignalSystem, g: RoadGraph, ground: (x: 
       const half = a.half;
       // stop line, 45 cm, just behind the line: the approach's own lanes (centre line to curb), or the whole carriageway of a one-way road
       if (lineOk.has(j.id + ':' + ai)) {
-        if (e.twin < 0) put(lists.line, F, 0, 0.035, 0.25, Math.max(1, 2 * half - 0.8), 1, 0.45, true);
-        else put(lists.line, F, half / 2, 0.035, 0.25, Math.max(1, half - 0.4), 1, 0.45, true);
+        if (e.twin < 0) lay(lists.line, F, 0, 0.25, Math.max(1, 2 * half - 0.8), 0.45);
+        else lay(lists.line, F, half / 2, 0.25, Math.max(1, half - 0.4), 0.45);
       }
       // continental crosswalk in front of the line: 50 cm bars along the road, 3 m long, every 1.1 m across the whole width, centred on the road
       if (zebraOk.has(j.id + ':' + ai)) {
         const bars = Math.max(1, Math.floor((2 * half - 0.6) / 1.1) + 1), x0 = -((bars - 1) * 1.1) / 2;
-        for (let k = 0; k < bars; k++) put(lists.zebra, F, x0 + k * 1.1, 0.035, -2.4, 0.5, 1, 3.0, true);
+        for (let k = 0; k < bars; k++) lay(lists.zebra, F, x0 + k * 1.1, -2.4, 0.5, 3.0);
       }
       if (j.control === 'signal') {
         // far side: the pole beyond the junction on the right of the departing lanes, the mast arm reaching back over the approach
@@ -260,6 +269,7 @@ export function buildIntersections(sig: SignalSystem, g: RoadGraph, ground: (x: 
       const im = new THREE.InstancedMesh(geo, mat, sub.length);
       sub.forEach((m, i) => im.setMatrixAt(i, m));
       im.castShadow = shadow; im.receiveShadow = true; im.name = 'junction-' + name;
+      if (name === 'line' || name === 'zebra') asGroundPaint(im);
       im.computeBoundingSphere();
       const bs = im.boundingSphere!;
       group.add(im);

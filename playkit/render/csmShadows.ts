@@ -143,6 +143,42 @@ export function computeTightDirectionalShadowFrustum(input: TightShadowFrustumIn
   };
 }
 
+const _dir = new THREE.Vector3(), _eye = new THREE.Vector3(), _center = new THREE.Vector3(), _a = new THREE.Vector3(), _v = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0), _orient = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _toLight = new THREE.Matrix4(), _box = new THREE.Box3();
+
+/** the size steps a cascade's box may take: each 12% wider than the last */
+const EXTENT_STEP = Math.log(1.12);
+
+/**
+ * The width a cascade's box is drawn at, for a wanted width: rounded up to a step, and held there until the wanted width no longer fits or has shrunk
+ * by two steps. The size of a shadow texel follows the width, so a box that breathed with every small lens change (speed widening the view, a replay
+ * camera zooming) redrew every shadow edge on a new grid each frame: the edges crawled.
+ */
+export function steadyExtent(wanted: number, held: number): number {
+  if (!(wanted > 0)) return held;
+  if (held > 0 && wanted <= held && wanted > held * Math.exp(-EXTENT_STEP * 2)) return held;
+  return Math.exp(Math.ceil(Math.log(wanted) / EXTENT_STEP - 1e-6) * EXTENT_STEP);
+}
+
+/**
+ * How far the near (sharp) cascade reaches, in metres, so a subject `distance` away sits inside it. Steps with a margin, so a car moving toward or
+ * away from a trackside lens does not shift the seam between the cascades every frame.
+ */
+export function nearCascadeReach(distance: number, base: number, held: number): number {
+  const want = Math.max(base, distance * 1.15 + 8);
+  if (held >= want && held <= Math.max(base, want * 1.6)) return held;
+  return want <= base ? base : want * 1.2;
+}
+
+/**
+ * The width of a box that holds a slice of the view from `near` to `far` metres, for a lens of `fov` degrees. A game whose view widens with speed
+ * gives its widest lens: the box is then one size for the whole drive, instead of stepping (and moving every shadow edge) as the car pulls away.
+ */
+export function cascadeWidth(near: number, far: number, fov: number, aspect: number): number {
+  const k = Math.tan((Math.min(fov, 150) * Math.PI) / 360) * Math.hypot(1, aspect);
+  return Math.max(2 * far * k, Math.hypot(far - near, (far + near) * k));
+}
+
 export interface PlaykitCsmOptions {
   cascades?: number;
   maxFar?: number;
@@ -178,8 +214,18 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
   private readonly pkBiases: number[];
   private readonly pkNormalBiases: number[];
   private readonly pkCustomBreaks: number[] | null;
-  private readonly pkFarStride: number;
+  /** cascades past the near one are redrawn with every Nth shadow update */
+  farStride: number;
   private pkUpdateTick = 0;
+  private readonly pkBaseFar: number;
+  private readonly pkSplits: number[];
+  private pkReach = 0;
+  private pkWidest = 0;
+  private readonly pkHeld: number[] = [];
+  /** per cascade: the world point its texel grid is measured from (kept near the view) */
+  private readonly pkAnchor: THREE.Vector3[] = [];
+  /** true: every cascade is redrawn with every shadow update (a replay's long lens shows cars in the far one) */
+  allCascades = false;
 
   constructor(light: THREE.DirectionalLight, opts: PlaykitCsmOptions = {}) {
     const cascades = Math.max(2, Math.min(3, opts.cascades ?? 2));
@@ -200,13 +246,15 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
         for (const b of customBreaks) target.push(b);
       },
     });
+    this.pkSplits = customBreaks;                       // read by the callback above: setSubject moves the first split in place
+    this.pkBaseFar = maxFar;
 
     this.fade = opts.fade ?? true;
-    this.pkCustomBreaks = customBreaks;
+    this.pkCustomBreaks = [...customBreaks];
     this.pkMapSizes = opts.mapSizes ?? (cascades === 2 ? [2048, 1024] : [2048, 1024, 1024]);
     this.pkBiases = opts.biases ?? [-0.00028, -0.00068, -0.00105];
     this.pkNormalBiases = opts.normalBiases ?? [0.16, 0.52, 0.88];
-    this.pkFarStride = Math.max(1, opts.farCascadeStride ?? 1);
+    this.farStride = Math.max(1, opts.farCascadeStride ?? 1);
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -289,6 +337,89 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
     })();
   }
 
+  /**
+   * Keep a subject inside the sharp near cascade: `distance` in metres from the camera, or 0 for the usual splits. A long trackside lens has its
+   * car 60-250 m away, which is the coarse far cascade (or past the shadows altogether). Returns true when the splits moved.
+   */
+  setSubject(distance: number): boolean {
+    const first = (this.pkCustomBreaks ?? [0.24])[0], base = first * this.pkBaseFar;
+    const reach = distance > 0 ? nearCascadeReach(Math.min(distance, 300), base, this.pkReach || base) : base;
+    if (reach === (this.pkReach || base)) return false;
+    this.pkReach = reach;
+    this.maxFar = Math.max(this.pkBaseFar, reach * 1.6);
+    this.pkSplits[0] = reach / this.maxFar;
+    if (this.camera) this.updateFrustums();
+    return true;
+  }
+
+  /** the widest lens this drive will use, in degrees (0: size the boxes for the lens as it is). See cascadeWidth. */
+  setWidestLens(fov: number): void {
+    if (Math.abs(fov - this.pkWidest) < 0.01) return;
+    this.pkWidest = fov; this.pkHeld.length = 0;
+    if (this.camera) this.updateFrustums();
+  }
+
+  /** the boxes at steady sizes (steadyExtent) */
+  _updateShadowBounds(): void {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (CSMShadowNode.prototype as any)._updateShadowBounds.call(this);
+    for (let i = 0; i < this.lights.length; i++) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cam = (this.lights[i] as any).shadow.camera as THREE.OrthographicCamera;
+      let want = cam.right - cam.left;
+      if (this.pkWidest > 0) {
+        const c = this.camera as THREE.PerspectiveCamera, far = Math.min(c.far, this.maxFar);
+        want = Math.max(want, cascadeWidth(i ? this.breaks[i - 1] * far : c.near, this.breaks[i] * far, this.pkWidest, c.aspect) * 1.02);
+      }
+      const w = this.pkHeld[i] = steadyExtent(want, this.pkHeld[i] ?? 0);
+      cam.left = cam.bottom = -w / 2; cam.right = cam.top = w / 2;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /** a cut or a jump: let the boxes take their best size again */
+  resetExtents(): void { this.pkHeld.length = 0; if (this.camera) this.updateFrustums(); }
+
+  /**
+   * Place the cascades for this frame. As three's CSMShadowNode.updateBefore, with two differences:
+   * - the texel grid is measured from a point near the view instead of the world's origin. Measured from the origin, a sun that turns by a
+   *   thousandth of a degree slides the grid by centimetres 5 km out, so every shadow edge crawled whenever the clock ran. The point moves along in
+   *   whole texels, so moving it never shows.
+   * - the lights' world matrices are brought up to date here: a game that updates its own scene matrices drew a cut's first shadows from the old camera.
+   */
+  private placeCascades(): void {
+    const light = this.light as THREE.DirectionalLight, camera = this.camera as THREE.Camera, parent = light.parent;
+    _dir.subVectors(light.target.position, light.position).normalize();
+    _orient.lookAt(light.position, light.target.position, _up);
+    _inv.copy(_orient).invert();
+    _toLight.multiplyMatrices(_inv, camera.matrixWorld);
+    _eye.setFromMatrixPosition(camera.matrixWorld);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const frustums = this.frustums as any[];
+    for (let i = 0; i < frustums.length; i++) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const lw = this.lights[i] as any, cam = lw.shadow.camera as THREE.OrthographicCamera;
+      if (lw.parent === null && parent) { parent.add(lw.target); parent.add(lw); }
+      const texel = (cam.right - cam.left) / lw.shadow.mapSize.width;
+      _box.makeEmpty();
+      for (const set of [frustums[i].vertices.near, frustums[i].vertices.far]) for (let j = 0; j < 4; j++) _box.expandByPoint(_v.copy(set[j]).applyMatrix4(_toLight));
+      _box.getCenter(_center);
+      const anchor = this.pkAnchor[i] ??= _eye.clone();
+      _a.copy(anchor).applyMatrix4(_inv);
+      _center.x = _a.x + Math.round((_center.x - _a.x) / texel) * texel;
+      _center.y = _a.y + Math.round((_center.y - _a.y) / texel) * texel;
+      _center.z = _box.max.z + this.lightMargin;
+      if (anchor.distanceToSquared(_eye) > 64 * 64) {
+        _v.copy(_eye).applyMatrix4(_inv);
+        anchor.set(_a.x + Math.round((_v.x - _a.x) / texel) * texel, _a.y + Math.round((_v.y - _a.y) / texel) * texel, _v.z).applyMatrix4(_orient);
+      }
+      _center.applyMatrix4(_orient);
+      lw.position.copy(_center);
+      lw.target.position.copy(_center).add(_dir);
+      lw.updateMatrixWorld(true); lw.target.updateMatrixWorld(true);
+    }
+  }
+
   /** Propagate parent `light.shadow.needsUpdate` (and optional far-cascade stagger) before shadow renders. */
   syncCascadeUpdates(forceAll = false): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -305,7 +436,7 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
       if (!sh) continue;
       sh.autoUpdate = auto;
       if (auto) continue;
-      if (forceAll || i === 0 || (this.pkUpdateTick % this.pkFarStride) === 0) {
+      if (forceAll || this.allCascades || i === 0 || (this.pkUpdateTick % Math.max(1, this.farStride)) === 0) {
         sh.needsUpdate = true;
       }
     }
@@ -317,7 +448,9 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   override updateBefore(frame: any): boolean | undefined {
     this.syncCascadeUpdates(false);
-    return super.updateBefore(frame);
+    void frame;
+    this.placeCascades();
+    return undefined;
   }
 
   /** Diagnostic read of Cascade 0's approximate world texel size (cm). */
@@ -346,6 +479,8 @@ export interface PlaykitSunShadowControllerOptions {
   tightHalfExtent?: { high?: number; mid?: number; low?: number };
   /** Forward frustum bias fraction [0..0.6] for tight single-cascade mode (default 0.42). */
   forwardBias?: number;
+  /** A discrete desktop GPU: larger cascade maps (4096 near, 2048 far), a shadow texel of about 5 cm by the car. */
+  crisp?: boolean;
   /** Override map size for single-cascade mode. */
   singleMapSize?: number;
 }
@@ -401,10 +536,10 @@ export class PlaykitSunShadowController {
       const csm = new PlaykitCSMShadowNode(sun, {
         cascades: 2,
         maxFar: opts.csmMaxFar ?? (isHigh ? 260 : 180),
-        mapSizes: isHigh ? [2048, 1024] : [1536, 1024],
+        mapSizes: opts.crisp ? [4096, 2048] : isHigh ? [2048, 1024] : [1536, 1024],
         biases: isHigh ? [-0.00028, -0.00068] : [-0.00036, -0.0008],
-        normalBiases: isHigh ? [0.16, 0.52] : [0.22, 0.62],
-        customBreaks: isHigh ? [0.23, 1.0] : [0.28, 1.0],
+        normalBiases: opts.crisp ? [0.1, 0.4] : isHigh ? [0.16, 0.52] : [0.22, 0.62],
+        customBreaks: opts.crisp ? [0.18, 1.0] : isHigh ? [0.23, 1.0] : [0.28, 1.0],
         fade: true,
         lightMargin: 190,
         farCascadeStride: isHigh ? 2 : 3,
@@ -446,11 +581,18 @@ export class PlaykitSunShadowController {
     tightMode: boolean;
     overviewHalfExtent?: number;
     sunDistance?: number;
+    /** metres from the camera to what the shot is about (a replay's car): kept inside the sharp near cascade. 0 or left out: the usual splits */
+    subject?: number;
+    /** the widest lens this drive uses, in degrees (setWidestLens). 0 or left out: the lens as it is */
+    widestFov?: number;
   }): TightShadowFrustumOutput | null {
     const { focus, sunDir, tightMode } = opts;
     const sunDist = opts.sunDistance ?? 3000;
 
     if (this.csmNode) {
+      this.csmNode.setSubject(opts.subject ?? 0);
+      this.csmNode.setWidestLens(opts.widestFov ?? 0);
+      this.csmNode.allCascades = (opts.subject ?? 0) > 0;
       this.sun.target.position.copy(focus);
       this.sun.position.set(
         focus.x + sunDir.x * sunDist,

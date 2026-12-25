@@ -28,8 +28,9 @@ import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
 import {
   cameraPosition, clamp, float, length, mix,
-  positionWorld, sin, smoothstep, texture as tslTexture, uniform, uv, vec2, vec3, vertexColor,
+  positionWorld, sin, smoothstep, texture as tslTexture, uv, vec2, vec3, vertexColor,
 } from 'three/tsl';
+import { frameUniform as uniform } from '../../../playkit/render/frameUniform';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 

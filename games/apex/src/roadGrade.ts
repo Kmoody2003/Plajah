@@ -31,6 +31,22 @@ export interface GradeRoad {
    *  a deck `r` metres either side of the crossing (default 18: the freeway's carriageway and shoulders); the approaches run up to it on the
    *  class's vertical curves. The ground under the deck is left alone (the road mesh bridges it). */
   over?: { x: number; z: number; r?: number; clear?: number }[];
+  /** ends that meet a road graded elsewhere (a scenic road): the finished surface there, and the climb per metre going away from the end into this road */
+  ties?: { end: 0 | 1; y: number; slope?: number }[];
+}
+
+/** Brings a profile's end to `y` (and to `slope`, if given), the change easing out along the road with no kink where it stops. The solver keeps its class's
+ *  grade, so where a 6 % road met the end of a steeper scenic road it could leave air between the two pavements. Changes `y` in place. */
+export function tieProfileEnd(y: number[] | Float32Array | Float64Array, step: number, tie: { end: 0 | 1; y: number; slope?: number }): void {
+  const n = y.length; if (n < 3) return;
+  const at = (k: number): number => (tie.end === 0 ? k : n - 1 - k);
+  const d = tie.y - y[at(0)], m = tie.slope === undefined ? 0 : tie.slope - (y[at(1)] - y[at(0)]) / step;
+  if (Math.abs(d) < 0.01 && Math.abs(m) < 0.005) return;
+  const L = Math.min((n - 1) * step * 0.7, Math.max(60, Math.abs(d) * 25, Math.abs(m) * 600));
+  for (let k = 0; k < n && k * step < L; k++) {
+    const t = k * step / L, t2 = t * t, t3 = t2 * t;
+    y[at(k)] += d * (2 * t3 - 3 * t2 + 1) + m * L * (t3 - 2 * t2 + t);
+  }
 }
 
 const RULES = ROAD_RULES;
@@ -170,6 +186,8 @@ export function softenTrackBermApron(
   mpp: number,
   trackXz: number[][],
   locked?: (x: number, z: number) => boolean,
+  /** the most a place may be raised (raiseBeside: the streets beside a sunken freeway stay level with its walls) */
+  limit?: (x: number, z: number) => number,
 ): { cellsRaised: number; maxRaise: number } {
   if (!trackXz || trackXz.length < 4) return { cellsRaised: 0, maxRaise: 0 };
 
@@ -260,7 +278,7 @@ export function softenTrackBermApron(
       // Soft feather near outer reach so there is zero step edge where apron meets flat downtown
       const edgeT = Math.min(1, Math.max(0, (REACH - minDist) / 55));
       const feather = edgeT * edgeT * (3 - 2 * edgeT);
-      const nextH = h + (bestFloor - h) * feather;
+      const nextH = h + Math.min((bestFloor - h) * feather, limit?.(wx, wz) ?? Infinity);
       if (nextH > h + 0.02) {
         heights[k] = nextH;
         cellsRaised++;
@@ -447,6 +465,7 @@ function gradeOneRoad(ctx: GradeRoadsCtx, r: GradeRoad): void {
   const hard = S.map((p, i) => !Number.isNaN(overY[i]) || lock[idx(p[0], p[1])] === 1);
   const wet = raw.map((h) => h < WATER);
   const bed = r.design ? roadBed(r.half) : 0.15;
+  const skipTie = (e: 0 | 1): boolean => { const i = e ? n - 1 : 0; return wet[i] || !Number.isNaN(overY[i]); };   // water and overpasses keep their own level
   // a designed road meets the road it crosses at that road's surface (not its bed); over water its profile keeps a deck's clearance
   // and where it runs through a corridor the grade pass may not touch (a bridge approach, a scenic road) the ground there is a floor:
   // the road keeps its curves and never dips into it (where it runs well above it, the road mesh bridges the gap)
@@ -463,6 +482,7 @@ function gradeOneRoad(ctx: GradeRoadsCtx, r: GradeRoad): void {
     const DECK = 4.4, lifted = y.map((v, i) => (wet[i] ? Math.max(v, DECK) : v));
     y = designProfile({ ground: lifted, step: STEP, rule: R, hard: hard.map((h, i) => h || wet[i]), smooth: 0, curves: true, floor }).y;
   }
+  for (const t of r.ties ?? []) if (!skipTie(t.end)) tieProfileEnd(y, STEP, { ...t, y: t.y - SURFACE_LIFT });
   if (r.onProfile) {
     const ptsOut = new Float32Array(n * 3);
     const flagsOut = new Uint8Array(n);
@@ -544,6 +564,17 @@ function finishGradeRoads(ctx: GradeRoadsCtx): GradeStats {
 }
 
 /** a quick corridor test: points with a radius, hashed on a 40 m grid */
+/** how far the ground may be raised beside these lines: not at all within `flat` metres of a line's edge, then no steeper than a street may climb. The streets that
+ * ran from there straight up the circuit's hill are closed (civil/hillWall.ts) */
+export function raiseBeside(lines: { xz: number[][]; half: number }[], flat = 34, slope = 0.1, reach = 280): (x: number, z: number) => number {
+  const C = 40, R = Math.ceil(reach / C), h = new Map<number, number[]>();
+  for (const l of lines) for (const p of l.xz) { const k = Math.floor(p[0] / C) * 8192 + Math.floor(p[1] / C); let a = h.get(k); if (!a) h.set(k, (a = [])); a.push(p[0], p[1], l.half); }
+  return (x, z) => {
+    const cx = Math.floor(x / C), cz = Math.floor(z / C); let d = Infinity;
+    for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) { const q = h.get((cx + a) * 8192 + cz + b); if (q) for (let k = 0; k < q.length; k += 3) d = Math.min(d, Math.hypot(q[k] - x, q[k + 1] - z) - q[k + 2]); }
+    return d >= reach ? Infinity : Math.max(0, d - flat) * slope;
+  };
+}
 export function corridor(lines: { xz: number[][]; r: number }[]): (x: number, z: number) => boolean {
   const C = 40, h = new Map<number, number[]>();
   for (const l of lines) for (let i = 0; i < l.xz.length - 1; i++) {

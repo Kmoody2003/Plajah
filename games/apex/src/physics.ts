@@ -13,6 +13,16 @@ export interface CarInput {
   analogPedals?: boolean;
   /** User steering sensitivity multiplier (0.5..1.5, default 1.0) from Settings > Driving. */
   steerSens?: number;
+  /** Keyboard steering: how much of the time since the last step the key was down (0..1; left out: all of it). `steer` is then the key's side at full
+   *  value, so a key pressed late in a long frame counts from the moment it went down instead of as a light touch of the wheel. */
+  steerHeld?: number;
+}
+
+/** a filtered value after `dt`, moving toward `target` for the last `held` part of it and toward 0 before that */
+export function heldFilter(value: number, target: number, rate: number, releaseRate: number, dt: number, held = 1): number {
+  const h = Math.max(0, Math.min(1, held));
+  if (h < 1) value *= Math.exp(-releaseRate * dt * (1 - h));
+  return value + (target - value) * (1 - Math.exp(-rate * dt * h));
 }
 
 export interface CarState {
@@ -157,13 +167,9 @@ export function stepCarPhysics(
   const sens = THREE.MathUtils.clamp(input.steerSens ?? 1, 0.5, 1.5);
   const isReturning = Math.abs(input.steer) < 0.05 || Math.sign(input.steer) !== Math.sign(state.steerInputSmoothed);
   const steerRate = input.analogSteer
-    ? (isReturning ? 26.0 : THREE.MathUtils.lerp(22.0, 15.5, speedRatio))
-    : (isReturning ? 18.5 : THREE.MathUtils.lerp(15.0, 10.2, speedRatio));
-  state.steerInputSmoothed = THREE.MathUtils.lerp(
-    state.steerInputSmoothed,
-    input.steer,
-    1 - Math.exp(-steerRate * safeDt)
-  );
+    ? (isReturning ? 60.0 : 50.0)
+    : (isReturning ? 26.0 : THREE.MathUtils.lerp(20.0, 16.0, speedRatio));
+  state.steerInputSmoothed = heldFilter(state.steerInputSmoothed, input.steer, steerRate, 26, safeDt, input.steerHeld);
   // Subtle non-linear center precision curve (fine micro-corrections around center, decisive lock into corners; analog inputs avoid double-curving)
   const steerExp = (input.analogSteer ? 1.0 : 1.12) / sens;
   const steerShaped = Math.sign(state.steerInputSmoothed) * Math.pow(Math.abs(state.steerInputSmoothed), THREE.MathUtils.clamp(steerExp, 0.65, 1.65));

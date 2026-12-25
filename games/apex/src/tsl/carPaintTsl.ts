@@ -14,7 +14,7 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, log2, materialColor, materialRoughness, max, min, mix, mod,
+  abs, attribute, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, log2, materialColor, materialRoughness, max, min, mix, mod,
   normalView, normalWorld, normalize, positionLocal, positionViewDirection, positionWorld, pow,
   reflect, sign, sin, smoothstep, step, texture as tslTexture, uniform, uv, vec2, vec3, vec4, atan,
 } from 'three/tsl';
@@ -520,4 +520,15 @@ export function createShellPaintTslMaterial(params: THREE.MeshPhysicalMaterialPa
   }
   mat.colorNode = vec4(rgb, float(1));
   return { mat, setMap };
+}
+
+/** An opponent's wheel metals (carFold.ts foldWheels): alloy, lip, hub, nuts and caliper in one draw, each vertex carrying its own finish. */
+export function createWheelMetalTslMaterial(): THREE.MeshPhysicalNodeMaterial {
+  const mat = new THREE.MeshPhysicalNodeMaterial({ side: THREE.DoubleSide });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const surf = attribute('surf', 'vec4') as any;
+  mat.colorNode = vec4(attribute('color', 'vec3') as any, 1);
+  mat.roughnessNode = surf.x; mat.metalnessNode = surf.y; mat.clearcoatNode = surf.z; mat.clearcoatRoughnessNode = surf.w;
+  mat.name = 'wheel-metal';
+  return mat;
 }

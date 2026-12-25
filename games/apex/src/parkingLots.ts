@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { asGroundPaint } from '../../../playkit/render/groundPaint';
 import { loadCarLibraryModels, populateChunkedLibraryCars } from './carLibraryInstancer';
+import { startsOnFullTier } from './startTier';
 
 /**
  * Parking lots (region/parking_lots.json, made by tools/access_and_parking.py): [x, z, width, depth, rotation]. Each is a dark asphalt pad with white stall lines and parked cars, built from
@@ -52,12 +54,12 @@ export function buildParkingLots(lots: number[][], ground: (x: number, z: number
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
   const pad = new THREE.Mesh(g, asphalt); pad.receiveShadow = true; group.add(pad);
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lpos, 3)); lg.setIndex(lidx); lg.computeVertexNormals();
-  group.add(new THREE.Mesh(lg, line));
+  group.add(asGroundPaint(new THREE.Mesh(lg, line)));
   const lotCarsGroup = new THREE.Group();
   lotCarsGroup.name = 'parking-lot-library-cars';
   group.add(lotCarsGroup);
-  void loadCarLibraryModels().then((models) => {
-    populateChunkedLibraryCars(lotCarsGroup, carEntries, models, false);
+  void Promise.all([loadCarLibraryModels(), startsOnFullTier()]).then(([models, full]) => {
+    populateChunkedLibraryCars(lotCarsGroup, carEntries, models, false, full);
   });
   const near = (x: number, z: number, rr: number): boolean => {
     const a = grid.get(Math.floor(x / 200) * 8192 + Math.floor(z / 200)); if (!a) return false;

@@ -2,8 +2,10 @@
 // Solitaire, How to Play). Real pip layouts, court-card art, jokers, the equipped deck skin and its tier
 // (Standard / Gilded / Living). Keeps the data-card hook the tests and lessons rely on.
 import React from 'react';
+import StillArt from './StillArt';
 import './cards.css';
 import CardBack from './CardBack';
+import CourtArt, { JokerArt } from './CourtArt';
 import { useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 import type { DeckSkin, SkinTier } from '../../../services/gamerNet/cosmetics/catalog';
 
@@ -13,7 +15,7 @@ const SUIT_NAME: Record<string, string> = { S: 'spades', H: 'hearts', D: 'diamon
 const RANK_NAME: Record<string, string> = { A: 'Ace', K: 'King', Q: 'Queen', J: 'Jack', T: '10' };
 
 // Classic pip positions in a 100×100 art box: [x, y]. Pips below the middle print upside down, like a real deck.
-const L = 24, C = 50, R = 76;
+const L = 26, C = 50, R = 74;
 const PIPS: Record<string, [number, number][]> = {
   '2': [[C, 10], [C, 90]],
   '3': [[C, 10], [C, 50], [C, 90]],
@@ -46,14 +48,16 @@ export interface PlayingCardProps {
   testId?: string;
 }
 
-function Face({ c, size }: { c: string; size: CardSize }) {
+/** A printed face never changes, so it is drawn once per card. */
+const Face = React.memo(FaceArt);
+function FaceArt({ c, size, skinId }: { c: string; size: CardSize; skinId: string }) {
   const joker = c === 'BJ' || c === 'LJ';
   if (joker) {
     return (
       <>
-        <span className="pc-corner tl"><b>{c === 'BJ' ? 'BIG' : 'LTL'}</b><i>★</i></span>
-        <span className="pc-art pc-joker"><span className="pc-joker-star">★</span>{size !== 'xs' && <span className="pc-joker-word">JOKER</span>}</span>
-        <span className="pc-corner br"><b>{c === 'BJ' ? 'BIG' : 'LTL'}</b><i>★</i></span>
+        <span className="pc-corner tl pc-jk">{size === 'xs' ? <b>★</b> : 'JOKER'}</span>
+        <span className="pc-art pc-joker"><StillArt id={`${skinId} ${c}`} className="pc-joker-fig"><JokerArt /></StillArt><span className="pc-joker-word">{c === 'BJ' ? 'Big' : 'Little'}</span></span>
+        <span className="pc-corner br pc-jk">JOKER</span>
       </>
     );
   }
@@ -63,13 +67,11 @@ function Face({ c, size }: { c: string; size: CardSize }) {
   const pips = size === 'md' || size === 'lg';
   return (
     <>
-      <span className="pc-corner tl"><b>{rank}</b><i>{g}</i></span>
+      <span className="pc-corner tl"><b className={r === 'T' ? 'ten' : undefined}>{rank}</b><i>{g}</i></span>
       {court ? (
         <span className="pc-art pc-court">
           <span className="pc-court-frame">
-            <span className="pc-court-crown" aria-hidden="true">{r === 'K' ? '♛' : r === 'Q' ? '❦' : '⚜'}</span>
-            <span className="pc-court-letter">{r}</span>
-            <span className="pc-court-suit">{g}</span>
+            {size === 'xs' ? <span className="pc-court-letter">{r}</span> : <StillArt id={`${skinId} ${c}`} className="pc-court-fig" fit="cover"><CourtArt r={r} s={s} /></StillArt>}
           </span>
         </span>
       ) : r === 'A' ? (
@@ -81,7 +83,7 @@ function Face({ c, size }: { c: string; size: CardSize }) {
       ) : (
         <span className="pc-art pc-ace"><span className="pc-ace-suit small">{g}</span></span>
       )}
-      <span className="pc-corner br"><b>{rank}</b><i>{g}</i></span>
+      <span className="pc-corner br"><b className={r === 'T' ? 'ten' : undefined}>{rank}</b><i>{g}</i></span>
     </>
   );
 }
@@ -101,7 +103,7 @@ export default function PlayingCard({ c, size = 'md', faceDown, onClick, dim, ra
     faceDown ? 'pc-down' : red ? 'pc-red' : 'pc-black', onClick ? 'pc-live' : '', dim ? 'pc-dim' : '', raised ? 'pc-raised' : '',
     mark ? `pc-mark-${mark}` : '', glow ? 'pc-glow' : '', className,
   ].filter(Boolean).join(' ');
-  const body = faceDown ? <CardBack skin={sk} /> : <Face c={c} size={size} />;
+  const body = !faceDown ? <Face c={c} size={size} skinId={sk.id} /> : t >= 3 ? <CardBack skin={sk} /> : <StillArt id={`${sk.id} back`} className="pc-backart"><CardBack skin={sk} /></StillArt>;
   const sheen = t >= 2 ? <span className="pc-sheen" aria-hidden="true" /> : null;
   if (onClick) {
     return <button type="button" className={cls} style={vars} onClick={onClick} data-card={faceDown ? undefined : c} aria-label={label} title={title} data-testid={testId}>{body}{sheen}</button>;

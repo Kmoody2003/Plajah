@@ -6,6 +6,7 @@
  * Kinds: 0 headlamp core, 1 tail lamp (running + brake), 2 centre / third brake lamp, 3 reverse lamp, 4 daytime running light (always on).
  */
 import * as THREE from 'three';
+import { firstHitZ } from '../carLoadFast';
 import * as THREE_GPU from 'three/webgpu';
 import { abs, attribute, dot, exp, float, min, normalView, positionViewDirection, step, userData, uv, vec3 } from 'three/tsl';
 
@@ -90,12 +91,8 @@ export function fitLampAnchors(meshes: THREE.Mesh[], head?: { x: number; y: numb
   for (const m of meshes) { m.updateWorldMatrix(true, false); box.expandByObject(m); }
   if (box.isEmpty()) return [];
   const hw = (box.max.x - box.min.x) / 2, ht = box.max.y - Math.max(0, box.min.y);
-  const rc = new THREE.Raycaster();
   const surf = (x: number, y: number, dir: 1 | -1, fallback: number): number => {
-    rc.set(new THREE.Vector3(x, y, dir > 0 ? box.max.z + 2 : box.min.z - 2), new THREE.Vector3(0, 0, -dir));
-    rc.far = (box.max.z - box.min.z) / 2 + 2;
-    const hit = rc.intersectObjects(meshes, false)[0];
-    return hit ? hit.point.z : fallback;
+    return firstHitZ(meshes, new THREE.Vector3(x, y, dir > 0 ? box.max.z + 2 : box.min.z - 2), new THREE.Vector3(0, 0, -dir), (box.max.z - box.min.z) / 2 + 2) ?? fallback;
   };
   const out: LampAnchor[] = [];
   const hx = head?.x ?? hw * 0.66, hy = head?.y ?? ht * 0.5, hwid = Math.min(0.26, (head?.w ?? 0.3) * 0.8);

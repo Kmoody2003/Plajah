@@ -913,8 +913,9 @@ export class Replay {
     const clearNow = isSegmentClear3D(this.world, rig.want.x, rig.want.y, rig.want.z, s.x, s.y + 0.72, s.z, 0.85);
     if (!clearNow) {
       this.occludedTimer += playDt;
-      // (the heli gets a second to climb over what blocks it before the cut)
-      if (this.occludedTimer > (activeType === 'heli' ? 1.2 : 0.14) && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake' && activeType !== 'dashcam') {
+      // (the heli gets a moment to swing or climb clear; it opens on its best bearing, so a shot that opens blocked has none: never open on a wall)
+      const patience = activeType === 'heli' ? (this.cameraCut ? 0 : 0.45) : 0.14;
+      if (this.occludedTimer > patience && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake' && activeType !== 'dashcam') {
         const inTun = (s.flags & REPLAY_FLAG_TUNNEL) !== 0 || !!this.world.inTunnel?.(s.x, s.z);
         this.overrideType = inTun ? 'tunnel-chase' : 'chase-dolly';
         this.cameraCut = true;

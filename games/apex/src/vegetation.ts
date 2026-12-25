@@ -27,6 +27,8 @@ export interface VegetationOpts {
   ok: (x: number, z: number) => boolean;                   // not a road, pavement, building or water
   /** true where the terrain draws paving for this ground colour (0..1 sRGB) */
   paved?: (x: number, z: number, r: number, g: number, b: number) => boolean;
+  /** a road verge's say over a plant (showcaseStretch.ts): grow or not, and how straw-dry (0..1); null = leave it alone */
+  verge?: (x: number, z: number, rand: number) => { grow: boolean; dry: number } | null;
   maxDim?: number;                                         // optional max pixel edge for decoded landclass/albedo on mobile
 }
 
@@ -181,7 +183,7 @@ export class Vegetation {
   /** the ground's rules changed (the roads as built are known): drop every streamed cell so each grows again under the new rule */
   regrow(): void {
     for (const sp of this.species) { sp.cells.clear(); sp.total = 0; sp.dirty = true; }
-    this.shrubCells.clear();
+    this.shrubCells.clear(); this.half = null;
     this.dirty = true; this.pending = true;
   }
   /** every plant in the streamed cells (x, z, species), for the road-footprint audit */
@@ -701,14 +703,28 @@ export class Vegetation {
     return true;
   }
 
-  private genCell(sp: Species, ci: number, cj: number): Float32Array {
-    const out: number[] = [];
+  /** the cell being filled a few columns at a time (update): a dense one is 5-15 ms in one go */
+  private half: { sp: Species; key: number; ci: number; cj: number; a: number; out: number[] } | null = null;
+  /** go on with it until the time is up; true when nothing is left half done */
+  private finishHalf(until: number): boolean {
+    const h = this.half; if (!h) return true;
+    const cell = this.genCell(h.sp, h.ci, h.cj, h, until);
+    if (!cell) return false;
+    this.half = null;
+    if (!h.sp.cells.has(h.key)) { h.sp.cells.set(h.key, cell); h.sp.dirty = true; this.dirty = true; }
+    return true;
+  }
+
+  private genCell(sp: Species, ci: number, cj: number): Float32Array;
+  private genCell(sp: Species, ci: number, cj: number, job: { a: number; out: number[] }, until: number): Float32Array | null;
+  private genCell(sp: Species, ci: number, cj: number, job?: { a: number; out: number[] }, until = Infinity): Float32Array | null {
+    const out: number[] = job?.out ?? [];
     const s: Sample = { sand: 0, forest: 0, field: 0, r: 0, g: 0, b: 0, y: 0, slope: 0 };
     // Exact integer subdivision of CELL (32 m) so world coordinates ALWAYS stay locked to [ci*32, (ci+1)*32) with zero drift anywhere on the 150 km² map!
     const n = Math.max(1, Math.round(CELL / sp.spacing));
     const step = CELL / n;
     const i0 = ci * n, j0 = cj * n;
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+    for (let a = job?.a ?? 0; a < n; a++) { if (job && a > job.a && performance.now() > until) { job.a = a; return null; } for (let b = 0; b < n; b++) {
       const gi = i0 + a, gj = j0 + b;
       const x = ci * CELL + (a + ihash(gi, gj, sp.seed * 17 + 1)) * step;
       const z = cj * CELL + (b + ihash(gi, gj, sp.seed * 17 + 2)) * step;
@@ -725,8 +741,14 @@ export class Vegetation {
       if (this.o.paved?.(x, z, s.r, s.g, s.b)) continue;
       if (!this.o.ok(x, z)) continue;
       if (extraClear > 0 && (!this.o.ok(x + extraClear, z) || !this.o.ok(x - extraClear, z) || !this.o.ok(x, z + extraClear) || !this.o.ok(x, z - extraClear))) continue;
+      const vg = this.o.verge?.(x, z, ihash(gi, gj, 23));
+      if (vg) {
+        if (!vg.grow) continue;
+        // toward straw at the same lightness, as the ground under it dries (cliffGroundLayer's verge)
+        if (vg.dry > 0 && sp.name.startsWith('grass')) { const L = r.col[0] * 0.3 + r.col[1] * 0.59 + r.col[2] * 0.11, k = vg.dry * 0.7; r.col = [r.col[0] + (L * 1.3 - r.col[0]) * k, r.col[1] + (L * 1.08 - r.col[1]) * k, r.col[2] + (L * 0.58 - r.col[2]) * k]; }
+      }
       out.push(x, s.y - 0.03, z, r.rot ?? ihash(gi, gj, 6) * 6.2832, r.scale, r.col[0], r.col[1], r.col[2]);
-    }
+    } }
     return new Float32Array(out);                      // 8 floats per plant: x y z, rotation, scale, r g b
   }
 
@@ -783,7 +805,7 @@ export class Vegetation {
     this.lastCam.set(1e9, 1e9);
     const savedTime = this.sinceRebuild;
     // Run 3 fast warm passes (~45 ms total) to completely fill foreground + mid + far cells around spawn
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 14; k++) {
       this.sinceRebuild = 1;
       this.update(0.016, pos, fwd);
       if (!this.pending) break;
@@ -868,9 +890,10 @@ export class Vegetation {
     }
     // Round-robin pass in priority order (grassNear -> vergeWild -> grassMid -> farmCrops -> grassFar -> shrubs -> rocks)
     // so foreground roadside 3D grass around the player car ALWAYS populates first and NEVER gets starved by distant layers!
-    let progressed = true;
+    let progressed = this.finishHalf(t0 + budget);
+    if (!progressed) remaining = true;
     let round = 0;
-    while (progressed) {
+    fill: while (progressed) {
       progressed = false;
       for (const q of queues) {
         if (q.idx >= q.need.length) continue;
@@ -884,9 +907,9 @@ export class Vegetation {
             break;
           }
           const n = q.need[q.idx++];
-          q.sp.cells.set(n.key, this.genCell(q.sp, n.ci, n.cj));
-          q.sp.dirty = true;
-          this.dirty = true;
+          if (q.sp.cells.has(n.key)) { progressed = true; continue; }                 // (the one finished above)
+          this.half = { sp: q.sp, key: n.key, ci: n.ci, cj: n.cj, a: 0, out: [] };
+          if (!this.finishHalf(t0 + budget)) { remaining = true; break fill; }
           progressed = true;
         }
         if (q.idx < q.need.length && performance.now() - t0 > budget) {

@@ -2,8 +2,17 @@
 // Grit and pebble speckle, darker packed-dirt patches, verge grass creeping over the strip edges (uv.x 0 / 1), roughness and a small normal tilt,
 // all from world-position noise: no textures, no extra pass. WebGPU gets the TSL twin (tsl/worldTsl.ts createApexShoulderTslMaterial).
 import * as THREE from 'three';
-import { createApexShoulderTslMaterial } from './tsl/worldTsl';
+import { createApexDirtRoadTslMaterial, createApexShoulderTslMaterial } from './tsl/worldTsl';
+import { cliffSurfaces } from './cliffSurfaces';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
+
+/** Every unpaved road ('road': wheel tracks, a loose crown, ragged grassy edges) and the gravel beside roads ('verge') from the scanned soil. null without
+ *  WebGPU or the scans: the caller keeps its plain material. */
+export function makeDirtRoadMaterial(kind: 'road' | 'verge', polygonOffsetFactor = 0, polygonOffsetUnits = 0): THREE.Material | null {
+  const ctx = getRegionTslContext(), cs = cliffSurfaces();
+  if (!ctx || !cs) return null;
+  return createApexDirtRoadTslMaterial({ kind, dirt: cs.dirt.diff, grass: cs.grass.diff, groundNrm: cs.groundNrm, wet: ctx.shared.uWet, pool: ctx.shared.uPool, gi: ctx.gi, polygonOffsetFactor, polygonOffsetUnits }) as unknown as THREE.Material;
+}
 
 export function makeShoulderMaterial(colorHex = 0x8b8274, polygonOffsetFactor = -2, polygonOffsetUnits = -4): THREE.Material {
   const tslCtx = getRegionTslContext();

@@ -9,6 +9,7 @@ import { sampleLiveNotesAt } from '../../../../services/opus/liveNoteTracker';
 import type { OpusRigId } from '../../../../services/opus/types';
 import { ClubCast, DRUM_RIGS } from '../../../../services/jazz/club/clubCast';
 import { AT_REST, TuneParts } from '../../../../services/jazz/club/clubParts';
+import { bandFrontTexture } from '../../../../services/jazz/club/clubTextures';
 import { createClubMats } from '../../../../services/jazz/club/clubInstruments';
 import { clubVenueFor, type ClubVenueSpec } from '../../../../services/jazz/club/clubVenues';
 
@@ -22,17 +23,18 @@ export class ClubBand {
   private cast: ClubCast;
   private lights = new THREE.Group();
   private wash: THREE.SpotLight[] = [];
+  private watts = 0;
   private tuneId = '';
   private tune: { sched: ScheduledTune; composed: ComposedTune; parts: TuneParts; style: JazzStyle | null } | null = null;
   private lineup = '';
   private frameNo = 0;
   private spec: ClubVenueSpec | null = null;
 
-  constructor() {
-    const mats = createClubMats(undefined);
+  constructor(warm?: (o: THREE.Object3D) => Promise<unknown>) {
+    const mats = createClubMats(bandFrontTexture());
     // the game's eye is opened wider in here than the channel's cameras (CLUB_EXPOSURE) and there is no room in the varnish to darken it: the woods come down to match
     for (const k of ['woodMaple', 'violinWood', 'sunburstWood', 'spruceLight', 'copper'] as const) (mats[k] as THREE.MeshStandardMaterial).color.multiplyScalar(0.18);
-    this.cast = new ClubCast(mats);
+    this.cast = new ClubCast(mats); this.cast.beforeShow = warm;
     this.group.name = 'club-band';
     this.group.add(this.cast.group, this.lights);
     for (let i = 0; i < 3; i++) { const s = new THREE.SpotLight(0xffc488, 0, 0, 0.5, 0.7, 2); this.wash.push(s); this.lights.add(s, s.target); }
@@ -47,17 +49,23 @@ export class ClubBand {
       const x = (i - 1) * spec.bandW * 0.32;
       s.position.set(x, pipeY, pipeZ); s.target.position.set(x * 0.9, spec.deckH + 0.9, -spec.bandD * 0.5);
       const d = s.position.distanceTo(s.target.position);
-      s.angle = Math.min(0.75, Math.atan((spec.bandW * 0.3) / d)); s.intensity = 3.2 * d * d;
+      s.angle = Math.min(0.75, Math.atan((spec.bandW * 0.3) / d)); this.watts = 3.2 * d * d;
     });
   }
 
-  /** each frame while the walker is in the room. `live`: the channel is airing from here. */
-  update(dt: number, ms: number, live: boolean, anyRoom = false): void {
-    ms += BAND_DEBUG.shiftMs;
-    const spec = this.spec; this.group.visible = live && !!spec;
+  /** everyone on the stand has walked on */
+  get seated(): boolean { return this.cast.full; }
+
+  /** Dark is a light turned down, not one taken out: every surface's shader is built for the lights there are, and one more or less rebuilds them all. */
+  private show(on: boolean): void { this.cast.group.visible = on; for (const w of this.wash) w.intensity = on ? this.watts : 0; }
+
+  /** each frame while the walker is in the room. `live`: the channel is airing from here. `heardMs`: the moment of the channel coming out of the speakers, when its sound is on (booth.ts). */
+  update(dt: number, ms: number, live: boolean, anyRoom = false, heardMs = ms): void {
+    ms += BAND_DEBUG.shiftMs; heardMs += BAND_DEBUG.shiftMs;
+    const spec = this.spec; this.show(live && !!spec);
     if (!live || !spec) return;
-    const on = jazzOnAir(ms);
-    if (!anyRoom && clubVenueFor(on.tune.plan.venue).id !== spec.id) { this.group.visible = false; return; }   // the minute the channel moves on, the stand is cleared
+    const on = jazzOnAir(heardMs);
+    if (!anyRoom && clubVenueFor(on.tune.plan.venue).id !== spec.id) { this.show(false); return; }   // the minute the channel moves on, the stand is cleared
     if (on.tune.plan.id !== this.tuneId) {
       this.tuneId = on.tune.plan.id;
       const composed = composeTune(on.tune.plan);

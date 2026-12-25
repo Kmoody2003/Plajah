@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadCarLibraryModels, populateChunkedLibraryCars } from './carLibraryInstancer';
+import { startsOnFullTier } from './startTier';
 
 /**
  * Parked cars, so the streets look lived in:
@@ -77,8 +78,8 @@ export function buildParkedCars(o: {
     color: palette[i % palette.length],
   }));
   // Populate with real 3D Car Library models (sedans, SUVs, coupes, pickups) chunked by 220 m cells (zero generic blocks!)
-  void loadCarLibraryModels().then((models) => {
-    populateChunkedLibraryCars(group, entries, models, true);
+  void Promise.all([loadCarLibraryModels(), startsOnFullTier()]).then(([models, full]) => {
+    populateChunkedLibraryCars(group, entries, models, true, full);
     o.onLoaded?.();
   });
   const C = 24, grid = new Map<number, ParkedCar[]>();

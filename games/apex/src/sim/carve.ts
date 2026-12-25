@@ -10,7 +10,7 @@ import { landsideRoads, landsideSites } from './halcyon';
  */
 const smooth = (t: number): number => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
-export interface RailCarve { profile: RailProfile; double: boolean }
+export interface RailCarve { profile: RailProfile; double: boolean; /** a city line: its boxes lie under streets and yards, no earth is banked over them */ city?: boolean }
 
 /** bed half-width: 14 m single, 17 m double; the slope out to natural ground takes another 38 m */
 export const railFlat = (double: boolean): number => (double ? 17 : 14);
@@ -23,6 +23,7 @@ export function carveRail(heights: Float32Array, W: number, H: number, mpp: numb
   const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
   // Flat stride-4 arrays per 24 m cell: [x, z, y, flat, ...] — zero per-sample object GC
   const cells = new Map<number, number[]>();
+  const ends = new Map<number, [number, number]>();
   const occX: number[] = [], occZ: number[] = [];
   let n = 0;
   for (const l of lines) {
@@ -42,6 +43,9 @@ export function carveRail(heights: Float32Array, W: number, H: number, mpp: numb
         let arr = cells.get(key);
         if (!arr) { arr = []; cells.set(key, arr); occX.push(cx); occZ.push(cz); }
         arr.push(x, z, y, flat);
+        // the last open point before a tunnel mouth, with the way into the hill
+        const into = k === 0 && P.mode[j] === 'tunnel' ? 1 : k === 0 && i > 0 && P.mode[i - 1] === 'tunnel' ? -1 : 0;
+        if (into) { const o = P.pts[i + into], L = Math.hypot(o[0] - x, o[1] - z) || 1; ends.set(x * 7919 + z, [(o[0] - x) / L, (o[1] - z) / L]); }
         n++;
       }
     }
@@ -95,14 +99,17 @@ export function carveRail(heights: Float32Array, W: number, H: number, mpp: numb
         if (Math.floor(x / CELL) !== cx) continue;
         const k = row + ix;
         if (heights[k] < 2.6) continue;                                       // never fill the river: a rail crossing water is a bridge or a tunnel, not a bank across it
-        let best2 = maxR2 + 1e-3, by = 0, bflat = 0;
+        let best2 = maxR2 + 1e-3, by = 0, bflat = 0, bm = -1;
         for (let m = 0; m < cLen; m += 4) {
           const ddx = cand[m] - x, ddz = cand[m + 1] - z;
           const d2 = ddx * ddx + ddz * ddz;
-          if (d2 < best2) { best2 = d2; by = cand[m + 2]; bflat = cand[m + 3]; }
+          if (d2 < best2) { best2 = d2; by = cand[m + 2]; bflat = cand[m + 3]; bm = m; }
         }
         const lim = bflat + RAIL_REACH;
         if (best2 > lim * lim) continue;
+        // past a tunnel mouth the hill stands: the open cutting stops at the portal's face
+        const e = ends.get(cand[bm] * 7919 + cand[bm + 1]);
+        if (e && (x - cand[bm]) * e[0] + (z - cand[bm + 1]) * e[1] > mpp * 1.1) continue;
         const best = Math.sqrt(best2);
         const w = 1 - smooth((best - bflat) / RAIL_REACH);
         heights[k] = heights[k] * (1 - w) + (by - 0.25) * w;
@@ -111,6 +118,72 @@ export function carveRail(heights: Float32Array, W: number, H: number, mpp: numb
     }
   }
   return touched;
+}
+
+/**
+ * The track kept open after every other earthwork: roads, scenic banks and venues are graded once the railway has dug its bed, and their side slopes ran
+ * over it (the rails went into the hillside beside the coast highway). Ground above the bed comes down to it, with cut slopes of 1 in 1.6 back up; pavement
+ * and its shoulder are never touched. Where a road's cutting took the bank from under the track the bank is put back.
+ */
+export function clearTrack(heights: Float32Array, W: number, H: number, mpp: number, lines: RailCarve[], roadGap?: (x: number, z: number) => number): number {
+  const top = new Map<number, number>(), floor = new Map<number, [number, number]>();
+  for (const l of lines) {
+    const P = l.profile, bed = (l.double ? 6.2 : 3.9) + mpp * 0.75, R = bed + 30, rc = Math.ceil(R / mpp);
+    for (let i = 0; i + 1 < P.pts.length; i++) {
+      if (P.mode[i] === 'tunnel' || P.mode[i + 1] === 'tunnel') continue;
+      const [ax, az] = P.pts[i], ex = P.pts[i + 1][0] - ax, ez = P.pts[i + 1][1] - az, L2 = ex * ex + ez * ez || 1;
+      const deep = P.mode.slice(Math.max(0, i - 1), i + 3).every((m) => m === 'bridge'), drop = deep ? 2.4 : 0.35, ci = Math.round((ax - GRID.ox) / mpp + W / 2), cj = Math.round((az - GRID.oz) / mpp + H / 2);
+      // a portal's face holds the hill behind it: nothing is dug past the end of the open track
+      const shutA = i > 0 && P.mode[i - 1] === 'tunnel', shutB = i + 2 < P.pts.length && P.mode[i + 2] === 'tunnel';
+      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let q = Math.max(0, ci - rc); q <= Math.min(W - 1, ci + rc); q++) {
+        const x = (q - W / 2) * mpp + GRID.ox, z = (j - H / 2) * mpp + GRID.oz, u = ((x - ax) * ex + (z - az) * ez) / L2;
+        const over = mpp * 1.1 / Math.sqrt(L2);                                        // the cell the portal's face stands in is open
+        if ((shutA && u < -over) || (shutB && u > 1 + over)) continue;
+        const t = Math.max(0, Math.min(1, u)), d = Math.hypot(ax + ex * t - x, az + ez * t - z);
+        // another line's own bed is its floor (two tracks side by side at different heights: the lower one may not dig the higher one's bank away)
+        if (P.mode[i] === 'ground' && d < bed) { const b = P.y[i] + (P.y[i + 1] - P.y[i]) * t - 0.35, k = j * W + q, f = floor.get(k); if (!f || d < f[0]) floor.set(k, [d, b]); }
+        if (d > R) continue;
+        const y = P.y[i] + (P.y[i + 1] - P.y[i]) * t - drop + Math.max(0, d - bed) / 1.6, k = j * W + q;
+        if (heights[k] > y && y < (top.get(k) ?? Infinity)) top.set(k, y);
+      }
+    }
+  }
+  // a tunnel's roof under earth: where a road's cutting or a low slope leaves less than the lining's height over the rails, a bank goes over the box
+  const cover = new Map<number, number>();
+  for (const l of lines) {
+    if (l.city) continue;
+    const P = l.profile, roof = (l.double ? 7.4 : 4.6) + mpp * 0.6, R = roof + 16, rc = Math.ceil(R / mpp);
+    for (let i = 0; i + 1 < P.pts.length; i++) {
+      if (P.mode[i] !== 'tunnel' || P.mode[i + 1] !== 'tunnel') continue;
+      const [ax, az] = P.pts[i], ex = P.pts[i + 1][0] - ax, ez = P.pts[i + 1][1] - az, L2 = ex * ex + ez * ez || 1, ci = Math.round((ax - GRID.ox) / mpp + W / 2), cj = Math.round((az - GRID.oz) / mpp + H / 2);
+      for (let j = Math.max(0, cj - rc); j <= Math.min(H - 1, cj + rc); j++) for (let q = Math.max(0, ci - rc); q <= Math.min(W - 1, ci + rc); q++) {
+        const x = (q - W / 2) * mpp + GRID.ox, z = (j - H / 2) * mpp + GRID.oz, t = ((x - ax) * ex + (z - az) * ez) / L2; if (t < 0 || t > 1) continue;
+        const d = Math.hypot(ax + ex * t - x, az + ez * t - z); if (d > R) continue;
+        const y = P.y[i] + (P.y[i + 1] - P.y[i]) * t + 6.7 - Math.max(0, d - roof) / 1.8, k = j * W + q;
+        if (heights[k] < y && heights[k] >= 2.6 && y > (cover.get(k) ?? -1e9) && !top.has(k) && !floor.has(k)) cover.set(k, y);
+      }
+    }
+  }
+  let n = 0;
+  for (const [k, y] of cover) {
+    const x = (k % W - W / 2) * mpp + GRID.ox, z = (Math.floor(k / W) - H / 2) * mpp + GRID.oz, gap = roadGap ? roadGap(x, z) : 1e9;
+    if (gap < 2 || heights[k] >= y) continue;
+    heights[k] = Math.max(heights[k], y - Math.max(0, 5 - gap) * 0.4); n++;
+  }
+  for (const [k, want] of top) {
+    const y = Math.max(want, floor.get(k)?.[1] ?? -1e9); if (heights[k] <= y) continue;
+    const x = (k % W - W / 2) * mpp + GRID.ox, z = (Math.floor(k / W) - H / 2) * mpp + GRID.oz, gap = roadGap ? roadGap(x, z) : 1e9;
+    if (gap < 1.5) continue;
+    const to = y + (1 - Math.min(1, (gap - 1.5) / 3)) * 5;                      // the road's own shoulder eases into the cut (a height, not a step: run twice it digs no deeper)
+    if (heights[k] > to) { heights[k] = to; n++; }
+  }
+  for (const [k, [d, y]] of floor) {
+    if (heights[k] >= y - 0.8 || heights[k] < 2.6) continue;
+    const x = (k % W - W / 2) * mpp + GRID.ox, z = (Math.floor(k / W) - H / 2) * mpp + GRID.oz;
+    if (roadGap && roadGap(x, z) < 1.5) continue;
+    heights[k] = y; n++; void d;
+  }
+  return n;
 }
 
 interface BoundedShape {

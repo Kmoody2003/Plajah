@@ -33,6 +33,34 @@ function frame(P: RailProfile, i: number): { tx: number; tz: number; nx: number;
   return { tx: dx, tz: dz, nx: -dz, nz: dx };
 }
 
+/** the plan position at a fractional profile index */
+function along(P: RailProfile, f: number): { x: number; z: number; y: number; g: number } {
+  const i = Math.max(0, Math.min(P.pts.length - 2, Math.floor(f))), t = f - i, m = (a: number, b: number): number => a + (b - a) * t;
+  return { x: m(P.pts[i][0], P.pts[i + 1][0]), z: m(P.pts[i][1], P.pts[i + 1][1]), y: m(P.y[i], P.y[i + 1]), g: m(P.g[i], P.g[i + 1]) };
+}
+type Gap = (x: number, z: number) => number;
+/** how clear of every road a pier `w` wide across the track stands at index f (metres of verge between it and the nearest pavement) */
+function pierGap(P: RailProfile, f: number, w: number, gap: Gap): number {
+  const p = along(P, f), t = frame(P, Math.round(f));
+  let d = 1e9; for (const u of [-0.5, -0.25, 0, 0.25, 0.5]) d = Math.min(d, gap(p.x + t.nx * w * u, p.z + t.nz * w * u));
+  return d;
+}
+/**
+ * Where a bridge's piers stand: as near the even spacing as they can with `pad` metres of verge between them and any road under the bridge (the span over a
+ * junction opens out to clear both roads). One with no clear ground within half a span is left out, and so is one crowded against its neighbour.
+ */
+export function pierSpots(P: RailProfile, a: number, e: number, step: number, w: number, gap: Gap | undefined, pad: number): number[] {
+  const spans = Math.max(1, Math.round((e - a) / step)), out: number[] = [];
+  for (let k = 1; k < spans; k++) {
+    const want = a + ((e - a) * k) / spans;
+    if (!gap) { out.push(Math.round(want)); continue; }
+    let at = NaN;
+    for (let d = 0; d <= step * 0.75 && Number.isNaN(at); d += 0.2) for (const f of [want + d, want - d]) if (f > a + 1 && f < e - 1 && pierGap(P, f, w, gap) >= pad) { at = f; break; }
+    if (!Number.isNaN(at) && (!out.length || at - out[out.length - 1] > step * 0.4)) out.push(at);
+  }
+  return out;
+}
+
 export function bridgeType(line: RailLine, b: { from: number; to: number; water: boolean }): { type: BridgeType; height: number } {
   const P = line.profile;
   let h = 0; for (let i = b.from; i <= b.to; i++) h = Math.max(h, P.y[i] - Math.max(P.g[i], 0));
@@ -42,31 +70,63 @@ export function bridgeType(line: RailLine, b: { from: number; to: number; water:
   return { type: 'girder', height: h };
 }
 
-export function planRailStructures(net: RailNetwork): RailStructurePlan {
+/** does the arch come lower than 5 m over a road anywhere across the deck's width */
+function archBlocks(P: RailProfile, f0: number, f1: number, len: number, top: number, ground: number, w: number, gap: Gap, finished?: Gap): boolean {
+  for (let u = 0.02; u < 1; u += 0.04) {
+    const p = along(P, f0 + (f1 - f0) * u), fr = frame(P, Math.round(f0 + (f1 - f0) * u)), c = 2 * u - 1;
+    const soffit = ground + (top - 2.2 - ground) * Math.sqrt(1 - c * c);
+    if (soffit < (finished ? finished(p.x, p.z) : p.g) + 5 && [-0.45, 0, 0.45].some((k) => gap(p.x + fr.nx * w * k, p.z + fr.nz * w * k) < 0)) return true;
+  }
+  void len; return false;
+}
+
+export function planRailStructures(net: RailNetwork, /** the finished ground, roads graded: an arch's headroom is measured from it */ finished?: (x: number, z: number) => number): RailStructurePlan {
   const out: RailStructurePlan = { bridges: [], piers: [], caps: [], walls: [], beams: [], arches: [], portals: [] };
+  // the other lines' open track, for the piers of a bridge over it
+  const open = net.lines.map((l) => l.profile.pts.flatMap((p, i): [number, number, number, number][] => (l.profile.mode[i] === 'tunnel' || i + 1 >= l.profile.pts.length ? [] : [[p[0], p[1], ...l.profile.pts[i + 1]] as [number, number, number, number]])));
   for (const line of net.lines) {
     const P = line.profile, n = P.pts.length, w = deckWidth(line), dbl = line.tracks === 2;
+    const reach = new Map<string, boolean>(), others = net.lines.flatMap((l, k) => (l === line ? [] : open[k].filter((s) => { const key = `${Math.round(s[0] / 60)},${Math.round(s[1] / 60)}`; let v = reach.get(key); if (v === undefined) { v = P.pts.some((p) => Math.abs(p[0] - s[0]) < 100 && Math.abs(p[1] - s[1]) < 100); reach.set(key, v); } return v; }).map((s) => ({ s, bed: (l.tracks === 2 ? l.trackSpacing / 2 : 0) + 2.4 }))));
+    // clear of the roads' pavement and of another line's trains
+    const clearGap: Gap | undefined = net.roadGap && ((x, z) => {
+      let d = net.roadGap!(x, z);
+      for (const { s, bed } of others) { if (Math.abs(s[0] - x) > 40 || Math.abs(s[1] - z) > 40) continue; const ex = s[2] - s[0], ez = s[3] - s[1], t = Math.max(0, Math.min(1, ((x - s[0]) * ex + (z - s[1]) * ez) / (ex * ex + ez * ez || 1))); d = Math.min(d, Math.hypot(s[0] + ex * t - x, s[1] + ez * t - z) - bed); }
+      return d;
+    });
     for (const b of P.bridges) {
       const a = Math.max(0, b.from), e = Math.min(n - 1, b.to), { type, height } = bridgeType(line, b);
       out.bridges.push({ line: line.index, from: a, to: e, type, height });
       const step = type === 'truss' ? 6 : type === 'city' ? 3 : 4;
       const under = (i: number): number => P.y[i] - DECK_DEPTH - (type === 'truss' ? TRUSS_DEPTH : 0);
       // the piers: spaced evenly between the abutments
-      const spans = Math.max(1, Math.round((e - a) / step)), at: number[] = [];
-      for (let k = 1; k < spans; k++) at.push(Math.round(a + ((e - a) * k) / spans));
-      for (const i of at) {
-        const f = frame(P, i), top = under(i), base = Math.min(P.g[i], top - 3) - 3, h = top - base;
+      const gap = clearGap, pw = type === 'truss' ? w + 1 : w * 0.78;
+      const at = pierSpots(P, a, e, step, type === 'city' ? 0 : pw, type === 'city' ? undefined : gap, type === 'arch' ? 4 : 2.6);
+      for (const s of at) {
+        let q = along(P, s), i = Math.round(s), f = frame(P, i), legs = [1, 1].map(() => w * 0.5 + 0.65);
+        if (type === 'city' && gap) {
+          // the two columns off the streets' pavement: the bent slid up to 12 m along the line, its columns set out as far as 14 m wider (a straddle bent over a freeway), the nearest that clears
+          let best = Infinity;
+          for (let d = -1.2; d <= 1.21; d += 0.3) {
+            const p = along(P, s + d), fr = frame(P, Math.round(s + d));
+            const reach = [-1, 1].map((sd) => { for (let o = 0; o <= 14; o += 0.5) { const L = w * 0.5 + 0.65 + o; if (gap(p.x + fr.nx * sd * L, p.z + fr.nz * sd * L) >= 1.2) return L; } return NaN; });
+            const cost = Math.abs(d) * 2 + reach.reduce((c, L) => c + (Number.isNaN(L) ? 100 : L - w * 0.5), 0);
+            if (cost < best) { best = cost; q = p; i = Math.round(s + d); f = fr; legs = reach; }
+          }
+          // no ground for a column on either side: the girders carry on to the next bent
+          if (legs.some((L) => Number.isNaN(L))) continue;
+        }
+        const top = q.y - DECK_DEPTH - (type === 'truss' ? TRUSS_DEPTH : 0), base = Math.min(q.g, top - 3) - 3, h = top - base;
         const yaw = Math.atan2(f.tx, f.tz);
         if (type === 'city') {
           // NYC / Ironport Elevated ("El") riveted steel portal bent: twin side steel columns straddling the
           // boulevard/race carriageway (zero center pillar in traffic!), heavy cross-girder & diagonal knee braces.
-          const legOff = w * 0.5 + 0.65;
           for (const sd of [-1, 1]) {
-            const lx = P.pts[i][0] + f.nx * sd * legOff;
-            const lz = P.pts[i][1] + f.nz * sd * legOff;
+            const legOff = legs[sd < 0 ? 0 : 1];
+            const lx = q.x + f.nx * sd * legOff;
+            const lz = q.z + f.nz * sd * legOff;
             out.piers.push({ x: lx, z: lz, yaw, w: 0.92, d: 0.92, y0: base, y1: top - 1.1, steel: true });
             // Grounded concrete crash-pier footing extending all the way down into the subsurface foundation (never floats over road cuts!)
-            const pedTop = Math.min(P.g[i] + 0.35, top - 5.2);
+            const pedTop = Math.min(q.g + 0.35, top - 5.2);
             const pedBot = base - 2.2;
             const pedH = Math.max(2.2, pedTop - pedBot);
             out.walls.push({ x: lx, y: pedBot + pedH * 0.5, z: lz, yaw, w: 1.45, h: pedH, d: 1.45 });
@@ -74,19 +134,19 @@ export function planRailStructures(net: RailNetwork): RailStructurePlan {
             const kneeY = Math.max(base + 3.2, top - 3.0);
             out.beams.push({
               a: [lx, kneeY, lz],
-              b: [P.pts[i][0] + f.nx * sd * (legOff - 2.3), top - 0.85, P.pts[i][1] + f.nz * sd * (legOff - 2.3)],
+              b: [q.x + f.nx * sd * (legOff - 2.3), top - 0.85, q.z + f.nz * sd * (legOff - 2.3)],
               t: 0.34,
             });
           }
           // Heavy riveted cross-girder beam spanning cleanly above the street between the twin steel columns
           out.beams.push({
-            a: [P.pts[i][0] - f.nx * (legOff + 0.35), top - 0.55, P.pts[i][1] - f.nz * (legOff + 0.35)],
-            b: [P.pts[i][0] + f.nx * (legOff + 0.35), top - 0.55, P.pts[i][1] + f.nz * (legOff + 0.35)],
+            a: [q.x - f.nx * (legs[0] + 0.35), top - 0.55, q.z - f.nz * (legs[0] + 0.35)],
+            b: [q.x + f.nx * (legs[1] + 0.35), top - 0.55, q.z + f.nz * (legs[1] + 0.35)],
             t: 1.05,
           });
         } else {
           // tall piers get thicker along the track (a 1:40 batter each way), so a 150 m tower is not a stick
-          out.piers.push({ x: P.pts[i][0], z: P.pts[i][1], yaw, w: type === 'truss' ? w + 1 : w * 0.78, d: Math.max(2.4, h * 0.05), y0: base, y1: top, steel: type === 'truss' });
+          out.piers.push({ x: q.x, z: q.z, yaw, w: pw, d: Math.max(2.4, h * 0.05), y0: base, y1: top, steel: type === 'truss' });
         }
       }
       // Longitudinal dark-steel plate girders, upper safety parapet truss rails & diagonal lattice struts along NYC-style city elevated viaducts
@@ -133,6 +193,8 @@ export function planRailStructures(net: RailNetwork): RailStructurePlan {
         out.walls.push({ x: P.pts[i][0], y: bot + h / 2, z: P.pts[i][1], yaw, w: w + 2, h, d: 3 });
         for (const sd of [-1, 1]) {
           const lat = sd * (w / 2 + 0.6), back = dir * 5;
+          // no wing wall across a road that passes the bridge's end
+          if (gap && [-4, 0, 4].some((u) => gap(P.pts[i][0] + f.nx * lat + f.tx * (back + u), P.pts[i][1] + f.nz * lat + f.tz * (back + u)) < 1)) continue;
           out.walls.push({ x: P.pts[i][0] + f.nx * lat + f.tx * back, y: bot + h / 2, z: P.pts[i][1] + f.nz * lat + f.tz * back, yaw, w: 0.8, h, d: 9 });
         }
       }
@@ -140,11 +202,13 @@ export function planRailStructures(net: RailNetwork): RailStructurePlan {
       if (type === 'arch') {
         const ends = [a, ...at, e];
         for (let k = 0; k + 1 < ends.length; k++) {
-          const i0 = ends[k], i1 = ends[k + 1], im = Math.round((i0 + i1) / 2), f = frame(P, im);
-          const len = Math.hypot(P.pts[i1][0] - P.pts[i0][0], P.pts[i1][1] - P.pts[i0][1]), top = (P.y[i0] + P.y[i1]) / 2 - DECK_DEPTH;
-          const ground = Math.max(Math.min(P.g[i0], P.g[i1]), top - len * 0.85);
+          const p0 = along(P, ends[k]), p1 = along(P, ends[k + 1]);
+          const len = Math.hypot(p1.x - p0.x, p1.z - p0.z), top = (p0.y + p1.y) / 2 - DECK_DEPTH, tx = (p1.x - p0.x) / len, tz = (p1.z - p0.z) / len;
+          const ground = Math.max(Math.min(p0.g, p1.g), top - len * 0.85);
           if (top - ground < 4) continue;
-          out.arches.push({ x: (P.pts[i0][0] + P.pts[i1][0]) / 2, z: (P.pts[i0][1] + P.pts[i1][1]) / 2, yaw: Math.atan2(-f.tz, f.tx), len, top, spring: ground - top, depth: w * 0.86 });
+          // a road through the span has 5 m under the arch over its whole width; where the arch would come lower the deck spans it open
+          if (gap && archBlocks(P, ends[k], ends[k + 1], len, top, ground, w, gap, finished)) continue;
+          out.arches.push({ x: (p0.x + p1.x) / 2, z: (p0.z + p1.z) / 2, yaw: Math.atan2(-tz, tx), len, top, spring: ground - top, depth: w * 0.86 });
         }
       }
       // the truss: two Warren girders under the deck edges (top and bottom chords, diagonals every 6 m) and lateral bracing between the bottom chords
@@ -166,8 +230,11 @@ export function planRailStructures(net: RailNetwork): RailStructurePlan {
     }
     // tunnel portals: an arched face in rock cuttings and long tunnels; a square box mouth with a parapet where a short cut-and-cover passes under a street
     for (const t of P.tunnels) {
-      const box = (t.to - t.from) * 10 <= 90, ow = dbl ? 6.4 : 3.6, oh = box ? 5.6 : 6.2;
+      const ow = dbl ? 6.4 : 3.6;
       for (const [i, dir] of [[t.from, 1], [t.to, -1]] as [number, 1 | -1][]) {
+        // a low box mouth where the line only dips under a road or a street's fill; the tall arched face where it goes into a hill
+        let hill = -1e9; for (let k = 0; k <= 8; k++) { const q = Math.max(0, Math.min(n - 1, i + dir * k)); hill = Math.max(hill, P.g[q] - P.y[q]); }
+        const box = (t.to - t.from) * 10 <= 90 || hill < 10, oh = box ? 5.6 : 6.2;
         const f = frame(P, i);
         out.portals.push({ x: P.pts[i][0], y: P.y[i], z: P.pts[i][1], yaw: Math.atan2(f.tx, f.tz), ow, oh, box, dir });
       }

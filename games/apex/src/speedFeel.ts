@@ -116,6 +116,9 @@ export interface SpeedFeel {
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
 const smooth = (x: number): number => { const t = clamp01(x); return t * t * (3 - 2 * t); };
 
+/** the widest lens a view reaches, in degrees: flat out and on the throttle */
+export function widestLens(view = 0): number { const v = speedView(view); return v.fov0 + v.fovFx + v.fovDanger + v.fovKick; }
+
 /** the feel at `mps` metres per second in camera view `view` (0 chase .. 5 bumper; see VIEW_NAMES) */
 export function speedFeel(mps: number, view = 0): SpeedFeel {
   const v = speedView(view);

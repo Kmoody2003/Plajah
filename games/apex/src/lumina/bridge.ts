@@ -54,12 +54,9 @@ function hangerColor(u: number): THREE.Color {
   return k > 0.5 ? violet.clone().lerp(pink, (k - 0.5) * 2) : blue.clone().lerp(violet, k * 2);
 }
 
-export function buildLuminaBridge(o: { ground: (x: number, z: number) => number }): LuminaBridge {
-  const B = BRIDGE, group = new THREE.Group(); group.name = 'lumina-bay-bridge';
-  const xz = catmullXZ(B.cp, STEP), n = xz.length, L = (n - 1) * STEP;
-  // the path's arc length at a control point
-  const sAt = (p: [number, number]): number => { let bi = 0, bd = 1e18; xz.forEach((q, i) => { const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (d < bd) { bd = d; bi = i; } }); return bi * STEP; };
-  const sA1 = sAt(B.cp[B.a1]), sT1 = sAt(B.cp[B.t1]), sT2 = sAt(B.cp[B.t2]), sA2 = sAt(B.cp[B.a2]);
+/** the bridge's centre line frames and deck profile (pure: no meshes), shared by the build and the race courses that cross it */
+function deckFrames(xz: [number, number][]) {
+  const B = BRIDGE, n = xz.length, L = (n - 1) * STEP;
   // frames: tangent (tx, tz) and the left normal (nx, nz)
   const tx: number[] = [], tz: number[] = [], nx: number[] = [], nz: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -78,6 +75,22 @@ export function buildLuminaBridge(o: { ground: (x: number, z: number) => number 
   };
   const P = xz.map((_, i) => prof(i * STEP));
   const at = (i: number, lat: number, y: number): V3 => [xz[i][0] + nx[i] * lat, y, xz[i][1] + nz[i] * lat];
+  return { tx, tz, nx, nz, W, half, END, P, at };
+}
+
+/** each deck's driving centre line with its design height (upper = southbound, lower = northbound), north landing to south landing; no meshes */
+export function bridgeDeckLanes(): { upper: V3[]; lower: V3[]; half: number } {
+  const xz = catmullXZ(BRIDGE.cp, STEP), { P, at, half } = deckFrames(xz);
+  return { upper: xz.map((_, i) => at(i, P[i].lat, P[i].yU)), lower: xz.map((_, i) => at(i, -P[i].lat, P[i].yL)), half };
+}
+
+export function buildLuminaBridge(o: { ground: (x: number, z: number) => number }): LuminaBridge {
+  const B = BRIDGE, group = new THREE.Group(); group.name = 'lumina-bay-bridge';
+  const xz = catmullXZ(B.cp, STEP), n = xz.length, L = (n - 1) * STEP;
+  // the path's arc length at a control point
+  const sAt = (p: [number, number]): number => { let bi = 0, bd = 1e18; xz.forEach((q, i) => { const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (d < bd) { bd = d; bi = i; } }); return bi * STEP; };
+  const sA1 = sAt(B.cp[B.a1]), sT1 = sAt(B.cp[B.t1]), sT2 = sAt(B.cp[B.t2]), sA2 = sAt(B.cp[B.a2]);
+  const { tx, tz, nx, nz, W, half, P, at } = deckFrames(xz);
   const bk = new Buckets();
   const WHITE = 0xe9ecef, CONC = 0xd2d5d9;
 

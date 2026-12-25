@@ -33,14 +33,16 @@ export interface Crossing {
   rx: number; rz: number; half: number;
 }
 export type CrossingKind = 'level' | 'railOver' | 'roadOver' | 'railUnder';
-export interface RailNetwork { lines: RailLine[]; crossings: Crossing[] }
+export interface RailNetwork { lines: RailLine[]; crossings: Crossing[];
+  /** metres from (x, z) to the edge of the nearest road's pavement (negative: on it; 1e9: none within 40 m), every road counted, the scenic ones too: a bridge's piers and walls stand clear of it */
+  roadGap?: (x: number, z: number) => number }
 
 /** where a platform can go near arc length s: the nearest place with 70 m of open ground either side (stations are not built in tunnels or on viaducts);
  * `dir` limits the search to one way (the ends of a line search inward). Falls back to s. */
-export function platformSpot(P: RailProfile, s: number, dir: 0 | 1 | -1 = 0): number {
+export function platformSpot(P: RailProfile, s: number, dir: 0 | 1 | -1 = 0, /** is the track here clear of every other line's (a platform is not built across one) */ clear?: (s: number) => boolean): number {
   // open ground, or a city viaduct or subway the whole platform length (an elevated or underground station)
   const fo = (c: number): number => (P.forced?.[Math.max(0, Math.min(P.pts.length - 1, Math.round(c / 10)))] ?? 0) === 2 ? 1 : 0;
-  const ok = (c: number): boolean => { if (c < 140 || c > P.len - 140) return false; const f0 = fo(c - 70), m0 = profileModeAt(P, c - 70); for (let q = -70; q <= 70; q += 10) { const m = profileModeAt(P, c + q); if (f0 ? !fo(c + q) || m !== m0 : m !== 'ground') return false; } return true; };
+  const ok = (c: number): boolean => { if (c < 140 || c > P.len - 140) return false; const f0 = fo(c - 70), m0 = profileModeAt(P, c - 70); for (let q = -70; q <= 70; q += 10) { const m = profileModeAt(P, c + q); if (f0 ? !fo(c + q) || m !== m0 : m !== 'ground') return false; if (f0 && clear && !clear(c + q)) return false; } return true; };
   if (ok(s)) return s;
   for (let d = 10; d <= 1500; d += 10) { if (dir >= 0 && ok(s + d)) return s + d; if (dir <= 0 && ok(s - d)) return s - d; }
   return s;
@@ -51,7 +53,34 @@ export const RAIL_OVER_CLEAR = 7.2, ROAD_OVER_CLEAR = 7.4;
 /** rail head to the street over a cut-and-cover box (5.2 m to the roof slab, a 1 m slab) */
 export const BOX_CLEAR = 6.2;
 
-interface Hit { s: number; x: number; z: number; e: RoadGraph['edges'][number]; k: number; edgeS: number; /** a designed road the sim does not drive (a scenic highway): always bridged, never a listed crossing */ fixed?: boolean }
+/** room between two lines' rail heads where they cross: a train (4.4 m) and the upper line's deck; between two tunnels, the lower one's lining and a slab */
+export const LINE_OVER_CLEAR = 6.8, LINE_TUNNEL_CLEAR = 7.4;
+export interface LineCrossing { a: { line: number; s: number; tunnel: boolean }; b: { line: number; s: number; tunnel: boolean }; x: number; z: number; /** a's rails over b's */ dy: number; need: number; /** how far along either track the two overlap in plan, each way */ reach: number }
+/** every place two lines' tracks cross in plan */
+export function lineCrossings(lines: RailLine[]): LineCrossing[] {
+  const out: LineCrossing[] = [];
+  for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+    const A = lines[i].profile, B = lines[j].profile, cells = new Map<number, number[]>(), key = (x: number, z: number): number => Math.floor(x / 40) * 65536 + Math.floor(z / 40);
+    for (let k = 0; k + 1 < B.pts.length; k++) for (const q of new Set([key(...B.pts[k]), key(...B.pts[k + 1]), key(B.pts[k][0], B.pts[k + 1][1]), key(B.pts[k + 1][0], B.pts[k][1])])) { const c = cells.get(q); if (c) c.push(k); else cells.set(q, [k]); }
+    for (let k = 0; k + 1 < A.pts.length; k++) for (const m of new Set([key(...A.pts[k]), key(...A.pts[k + 1]), key(A.pts[k][0], A.pts[k + 1][1]), key(A.pts[k + 1][0], A.pts[k][1])].flatMap((q) => cells.get(q) ?? []))) {
+      const h = segIntersect(A.pts[k], A.pts[k + 1], B.pts[m], B.pts[m + 1]); if (!h) continue;
+      const sa = A.cum[k] + h.t * (A.cum[k + 1] - A.cum[k]), sb = B.cum[m] + h.u * (B.cum[m + 1] - B.cum[m]);
+      if (out.some((c) => c.a.line === i && c.b.line === j && Math.abs(c.a.s - sa) < 1 && Math.abs(c.b.s - sb) < 1)) continue;
+      const ta = profileTangent(A, sa), tb = profileTangent(B, sb), sin = Math.max(0.2, Math.abs(ta[0] * tb[1] - ta[1] * tb[0]));
+      const at = A.mode[k] === 'tunnel' && A.mode[k + 1] === 'tunnel', bt = B.mode[m] === 'tunnel' && B.mode[m + 1] === 'tunnel';
+      const wide = (l: RailLine): number => (l.tracks === 2 ? l.trackSpacing / 2 : 0) + 2.8;
+      out.push({ a: { line: i, s: sa, tunnel: at }, b: { line: j, s: sb, tunnel: bt }, x: A.pts[k][0] + (A.pts[k + 1][0] - A.pts[k][0]) * h.t, z: A.pts[k][1] + (A.pts[k + 1][1] - A.pts[k][1]) * h.t, dy: profileY(A, sa) - profileY(B, sb), need: at && bt ? LINE_TUNNEL_CLEAR : LINE_OVER_CLEAR, reach: Math.min(90, (wide(lines[i]) + wide(lines[j])) / sin) });
+    }
+  }
+  return out;
+}
+/** no other line within a platform's width (and a second one's) of the track at s, at about its height or just under or over it */
+function clearOfLines(lines: RailLine[], line: RailLine): (s: number) => boolean {
+  const pts = lines.filter((l) => l !== line).flatMap((l) => l.profile.pts.map((p, i): [number, number, number] => [p[0], p[1], l.profile.y[i]]));
+  return (s) => { const i = Math.max(0, Math.min(line.profile.pts.length - 1, Math.round(s / 10))), [x, z] = line.profile.pts[i], y = line.profile.y[i]; return !pts.some((p) => Math.abs(p[0] - x) < 19 && Math.abs(p[1] - z) < 19 && Math.abs(p[2] - y) < 12 && Math.hypot(p[0] - x, p[1] - z) < 19); };
+}
+
+interface Hit { s: number; x: number; z: number; e: RoadGraph['edges'][number]; k: number; edgeS: number; /** a designed road the sim does not drive (a scenic highway): never at grade, never a listed crossing */ fixed?: boolean; /** its own designed height here (its banks and cuts are not in the ground yet when the line is laid) */ designY?: number }
 /** every place a line's track crosses a road edge (one per road, the twin left out) */
 function roadHits(P: RailProfile, graph: RoadGraph): Hit[] {
   const out: Hit[] = [];
@@ -77,6 +106,16 @@ function roadSpan(P: RailProfile, h: Hit): { half: number; along: number; rx: nu
   const t = profileTangent(P, h.s), half = Math.max(ROAD_CLASS[e.cls as RoadClass].half, (e as { half?: number }).half ?? 0);
   return { half, along: half / Math.max(0.35, Math.abs(rx * t[1] - rz * t[0])), rx, rz };
 }
+/** how far the track stays under (or over) a road it meets at a shallow angle, back and on from the crossing: until its bed is clear of the pavement */
+function overlap(P: RailProfile, h: Hit, half: number): [number, number] {
+  const p = h.e.pts, near = (s: number): boolean => {
+    const i = Math.max(0, Math.min(P.pts.length - 1, Math.round(s / 10))), [x, z] = P.pts[i];
+    for (let k = 0; k + 1 < p.length; k++) { const ex = p[k + 1][0] - p[k][0], ez = p[k + 1][1] - p[k][1], t = Math.max(0, Math.min(1, ((x - p[k][0]) * ex + (z - p[k][1]) * ez) / (ex * ex + ez * ez || 1))); if (Math.hypot(p[k][0] + ex * t - x, p[k][1] + ez * t - z) < half + 8) return true; }
+    return false;
+  };
+  let a = 0, b = 0; while (a < 250 && near(h.s - a - 10)) a += 10; while (b < 250 && near(h.s + b + 10)) b += 10;
+  return [a, b];
+}
 function profileTangent(P: RailProfile, s: number): P2 {
   const i = Math.max(0, Math.min(P.pts.length - 2, Math.floor(s / 10))), a = P.pts[i], b = P.pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   return [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
@@ -89,30 +128,47 @@ function profileTangent(P: RailProfile, s: number): P2 {
  * short cut-and-cover box (the street stays on the ground, the railway goes under it). On the level a country highway is lifted over the line and anything
  * else (a downtown freeway) is bridged by the railway.
  */
+function portalNear(P: RailProfile, s: number, reach: number): boolean {
+  for (let d = -reach; d <= reach; d += 10) if (profileModeAt(P, s + d) === 'tunnel') return true;
+  return false;
+}
+/** a road whose end, within 45 m of the track, stands more above the rails than a 12 % ramp from the panel's edge can lose */
+function noRamp(h: Hit, railY: number, ground: (x: number, z: number) => number): boolean {
+  const p = h.e.pts, ends: [P2, number][] = [[p[0], h.edgeS], [p[p.length - 1], h.e.len - h.edgeS]];
+  return ends.some(([q, run]) => run < 45 && ground(q[0], q[1]) - railY > 6 + 0.12 * Math.max(0, run - 7));
+}
 function classify(P: RailProfile, h: Hit, ground: (x: number, z: number) => number, city: ForcedSection[], dip?: Map<Hit, number>): { kind: CrossingKind; railY: number; roadY: number } {
-  const railY = profileY(P, h.s), roadY = dip?.get(h) ?? ground(h.x, h.z), m = profileModeAt(P, h.s);
+  const railY = profileY(P, h.s), roadY = dip?.get(h) ?? h.designY ?? ground(h.x, h.z), m = profileModeAt(P, h.s);
   const near = city.find((f) => h.s > f.from - 60 && h.s < f.to + 60), designed = /^g\d/.test(h.e.road);
+  // a scenic road on a bank above the line: the railway goes under it in a box; level with it or below, the railway bridges it
+  if (h.designY !== undefined) return { kind: railY < roadY - 1.5 ? 'railUnder' : 'railOver', railY, roadY };
   if (m === 'tunnel') return { kind: 'railUnder', railY, roadY };
   if (m === 'bridge') return { kind: 'railOver', railY, roadY };
   if (near) return { kind: near.mode === 'subway' ? 'railUnder' : 'railOver', railY, roadY };
   if (railY < roadY - 4.5) return { kind: designed ? 'roadOver' : 'railUnder', railY, roadY };
   if (railY > roadY + 3) return { kind: 'railOver', railY, roadY };
   if (h.fixed) return { kind: 'railOver', railY, roadY };
-  if (h.e.cls !== 'highway' && h.e.cls !== 'ramp') return { kind: 'level', railY, roadY };
+  if (h.e.cls !== 'highway' && h.e.cls !== 'ramp') {
+    // a line diving to its portal, already well below the street: the box starts here (gates over a 4 m deep trench are no crossing)
+    if (railY < roadY - 3.5 && portalNear(P, h.s, 120)) return { kind: 'railUnder', railY, roadY };
+    // the road comes off a junction metres above the rails with no room to ramp down to them: it bridges the line
+    if (designed && noRamp(h, railY, ground)) return { kind: 'roadOver', railY, roadY };
+    return { kind: 'level', railY, roadY };
+  }
   return { kind: designed ? 'roadOver' : 'railOver', railY, roadY };
 }
 
-export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], ground: (x: number, z: number) => number, graph?: RoadGraph | null, fixedRoads?: RoadGraph | null): RailNetwork {
+export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], ground: (x: number, z: number) => number, graph?: RoadGraph | null, fixedRoads?: RoadGraph | null, /** a fixed road's designed surface at a point on it */ fixedY?: (x: number, z: number) => number | undefined): RailNetwork {
   const hitsOf: Hit[][] = [], cityOf: ForcedSection[][] = [], dipOf: Map<Hit, number>[] = [];
-  const lines: RailLine[] = inputs.filter((l) => l.pts.length >= 2).map((l, index) => {
+  const lay = (l: RailLineInput, index: number, cityGrade: number, other: HeightLimit[] = []): { line: RailLine; hits: Hit[]; city: ForcedSection[]; dip: Map<Hit, number>; tight: boolean } => {
     // mountain lines and city metros (electric multiple units, which climb 4 % like a light-rail line) are steeper than the main lines
-    const base = l.scenic ? { maxGrade: 0.04, tunnelWater: Infinity } : { maxGrade: l.city ? 0.04 : l.kind === 'double' ? 0.03 : 0.035 };
+    const base = l.scenic ? { maxGrade: 0.04, tunnelWater: Infinity } : { maxGrade: l.city ? cityGrade : l.kind === 'double' ? 0.03 : 0.035 };
     // the drawn sections as arc lengths on the smoothed track (railProfile smooths the same way, so they line up)
     const sm = smoothPath(l.pts), cum = cumLen(sm);
     const forced: ForcedSection[] = (l.sections ?? []).map((q) => { const a = project(sm, cum, q.a[0], q.a[1]).s, b = project(sm, cum, q.b[0], q.b[1]).s; return { from: Math.min(a, b), to: Math.max(a, b), mode: q.mode, station: true }; });
-    let profile = railProfile(l.pts, ground, { ...base, forced });
+    let profile = railProfile(l.pts, ground, { ...base, forced, limits: other });
     // the designed roads (the scenic highways and passes) keep their own profile: the railway always bridges them, with full headroom (no level crossing, no dip)
-    const hits = [...(graph ? roadHits(profile, graph) : []), ...(fixedRoads ? roadHits(profile, fixedRoads).map((h) => ({ ...h, fixed: true })) : [])], city = l.city ? forced : [];
+    const hits = [...(graph ? roadHits(profile, graph) : []), ...(fixedRoads ? roadHits(profile, fixedRoads).map((h) => ({ ...h, fixed: true, designY: fixedY?.(h.x, h.z) })) : [])], city = l.city ? forced : [];
     // grade separation: where the railway must bridge a road it is held up over it (a short viaduct over the road's width and 12 m either side), where it runs
     // under one it is held down; then the profile is laid again with those bounds, until no crossing asks for more (a bridge raised for one road can lift the line over its neighbour)
     const lim = new Map<Hit, HeightLimit>(), extra: ForcedSection[] = [], dip = new Map<Hit, number>();
@@ -127,31 +183,61 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
       const span = (h: Hit, from: number, to: number, mode: 'viaduct' | 'subway'): void => { if (!inSpan(h.s, mode)) { extra.push({ from, to, mode, clear: 0 }); more = true; } };
       for (const h of hits) {
         const c = classify(profile, h, ground, city, dip), sp = roadSpan(profile, h), m = profileModeAt(profile, h.s);
+        const [back, on] = h.fixed ? overlap(profile, h, (h.e as { half?: number }).half ?? sp.half) : [0, 0], reach = Math.max(sp.along, back, on);
         if (c.kind === 'railOver') {
           // a rail bridge over the road: where the line is already 3 m or more over it the road dips under (an underpass); nearer the ground the line is lifted
           if (c.railY < c.roadY + RAIL_OVER_CLEAR - 0.05) {
             if ((c.railY - c.roadY >= 3 && !h.fixed) || dip.has(h)) { dip.set(h, c.railY - RAIL_OVER_CLEAR); more = true; }
-            else bound(h, sp.along + 12, c.roadY + RAIL_OVER_CLEAR);
+            else bound(h, reach + 12, c.roadY + RAIL_OVER_CLEAR);
           }
-          if (m !== 'bridge') span(h, h.s - sp.along - 12, h.s + sp.along + 12, 'viaduct');
+          if (m !== 'bridge') span(h, h.s - Math.max(sp.along, back) - 12, h.s + Math.max(sp.along, on) + 12, 'viaduct');
         } else if (c.kind === 'railUnder') {
           // under a street: held down, and a short cut-and-cover box under the road's width (the street is on the ground over it)
-          if (c.railY > c.roadY - BOX_CLEAR + 0.05) bound(h, sp.along + 8, undefined, c.roadY - BOX_CLEAR);
-          if (m !== 'tunnel') span(h, h.s - sp.along - 6, h.s + sp.along + 6, 'subway');
+          if (c.railY > c.roadY - BOX_CLEAR + 0.05) bound(h, reach + 8, undefined, c.roadY - BOX_CLEAR);
+          if (m !== 'tunnel' || h.fixed) span(h, h.s - Math.max(sp.along, back) - 6, h.s + Math.max(sp.along, on) + 6, 'subway');
         }
       }
       if (!more) break;
-      profile = railProfile(l.pts, ground, { ...base, forced: [...forced, ...extra], limits: [...lim.values()] });
+      profile = railProfile(l.pts, ground, { ...base, forced: [...forced, ...extra], limits: [...other, ...lim.values()] });
     }
-    hitsOf.push(hits); cityOf.push(city); dipOf.push(dip);
-    return { index, id: l.id, name: l.name || `Line ${index + 1}`, kind: l.kind, service: l.service ?? 'mixed', profile, stops: [], tracks: l.kind === 'double' ? 2 : 1, trackSpacing: l.kind === 'double' ? 4.6 : 0, scenic: l.scenic, city: l.city };
+    // a street still less than a box's roof over the rails: the line could not climb or dive steeply enough
+    const tight = hits.some((h) => { const c = classify(profile, h, ground, city, dip); return c.kind === 'railUnder' && c.railY > c.roadY - BOX_CLEAR + 1; });
+    const line: RailLine = { index, id: l.id, name: l.name || `Line ${index + 1}`, kind: l.kind, service: l.service ?? 'mixed', profile, stops: [], tracks: l.kind === 'double' ? 2 : 1, trackSpacing: l.kind === 'double' ? 4.6 : 0, scenic: l.scenic, city: l.city };
+    return { line, hits, city, dip, tight };
+  };
+  const lines: RailLine[] = inputs.filter((l) => l.pts.length >= 2).map((l, index) => {
+    // the metro came up from its subway at 4 % so slowly that streets crossed it 3 m over the rails: a city line that needs it takes 6 %, a light-rail line's limit
+    let q = lay(l, index, 0.04);
+    if (l.city && q.tight) q = lay(l, index, 0.06);
+    hitsOf.push(q.hits); cityOf.push(q.city); dipOf.push(q.dip);
+    return q.line;
   });
+  // where two lines cross, one passes over the other with a train's room between them: the upper line is laid again, held up over the lower one (the lower held
+  // down where both are in tunnels). Two lines used to run through each other wherever their heights happened to meet.
+  const used = inputs.filter((l) => l.pts.length >= 2), hold: HeightLimit[][] = lines.map(() => []);
+  for (let pass = 0; pass < 4; pass++) {
+    const redo = new Set<number>();
+    for (const c of lineCrossings(lines)) {
+      if (Math.abs(c.dy) >= c.need) continue;
+      const [up, dn] = c.dy >= 0 ? [c.a, c.b] : [c.b, c.a], both = up.tunnel && dn.tunnel, move = both ? dn : up, stay = both ? up : dn;
+      if (!lines[move.line].city) continue;                                       // only the metro climbs or dives for another line; a main line keeps its easy grades
+      const S = lines[stay.line].profile, near = S.y.slice(Math.max(0, Math.floor((stay.s - c.reach) / 10)), Math.ceil((stay.s + c.reach) / 10) + 1);
+      hold[move.line].push(both ? { s: move.s, half: c.reach, maxY: Math.min(...near) - c.need - 0.3 } : { s: move.s, half: c.reach, minY: Math.max(...near) + c.need + 0.3 });
+      redo.add(move.line);
+    }
+    if (!redo.size) break;
+    for (const k of redo) {
+      let q = lay(used[k], k, 0.04, hold[k]);
+      if (q.tight) q = lay(used[k], k, 0.06, hold[k]);
+      hitsOf[k] = q.hits; cityOf[k] = q.city; dipOf[k] = q.dip; lines[k] = q.line;
+    }
+  }
   // stations snap to the nearest line within 120 m, and to every other line within 160 m (an interchange: Kettle Hills, Finger Lake, Ironport Central)
   for (const st of stationsIn) {
     const hits: { line: RailLine; s: number; d: number }[] = [];
     for (const line of lines) { const pr = project(line.profile.pts, line.profile.cum, st.x, st.z); if (pr.d < 160) hits.push({ line, s: pr.s, d: pr.d }); }
     hits.sort((a, b) => a.d - b.d);
-    for (const h of hits) if ((h === hits[0] && h.d < 120) || (h !== hits[0] && h.d < 160)) h.line.stops.push({ s: platformSpot(h.line.profile, h.s), name: st.name || 'Station', kind: st.kind, id: st.id });
+    for (const h of hits) if ((h === hits[0] && h.d < 120) || (h !== hits[0] && h.d < 160)) h.line.stops.push({ s: platformSpot(h.line.profile, h.s, 0, clearOfLines(lines, h.line)), name: st.name || 'Station', kind: st.kind, id: st.id });
   }
   for (const line of lines) {
     line.stops.sort((a, b) => a.s - b.s);
@@ -172,16 +258,29 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
       crossings.push({ id: crossings.length, line: line.index, s: h.s, x: h.x, z: h.z, roadClass: e.cls, level: c.kind === 'level', kind: c.kind, railY: c.railY, roadY: c.roadY, groundY: ground(h.x, h.z), edge: e.id, edgeS: h.edgeS, twin: e.twin, twinS: e.twin >= 0 ? e.len - h.edgeS : 0, closed: false, closedFor: 0, rx: sp.rx, rz: sp.rz, half: sp.half });   // the road's own width where it has one (a 6.4 m collector)
     }
   }
-  return { lines, crossings };
+  const graphs = [graph, fixedRoads].filter((g): g is RoadGraph => !!g);
+  const roadGap = (x: number, z: number): number => {
+    let best = 1e9;
+    for (const g of graphs) for (const e of g.edgesNear(x, z, 40)) {
+      if (e.twin >= 0 && e.twin < e.id) continue;
+      const half = Math.max(ROAD_CLASS[e.cls as RoadClass].half, (e as { half?: number }).half ?? 0);
+      for (let k = 0; k + 1 < e.pts.length; k++) {
+        const a = e.pts[k], b = e.pts[k + 1], ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1)));
+        best = Math.min(best, Math.hypot(a[0] + ex * t - x, a[1] + ez * t - z) - half);
+      }
+    }
+    return best;
+  };
+  return { lines, crossings, roadGap };
 }
 
 /**
  * Where a road crosses a railway at grade the pavement is flush with the rails: one patch per level crossing, on the track across the road's width,
  * at the panel height (1 cm under the rail heads). The road grade pass (roadGrade.ts gradeRoads, `fixed`) makes every road through it meet it on its
- * vertical curves. A crossing whose road runs metres above or below the track either side (it was laid out as a level crossing over a cutting or
- * an embankment) is left alone: it is not a place a road can meet the rails.
+ * vertical curves. Every gated crossing gets one: where the land either side is metres higher or lower the road ramps to the rails (one that cannot is
+ * a bridge or a box already: classify). Left out, the gates and markings stood on a road that passed metres over or under the track.
  */
-export function levelCrossingPatches(net: RailNetwork, ground: (x: number, z: number) => number): { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number }[] {
+export function levelCrossingPatches(net: RailNetwork): { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number }[] {
   const out: ReturnType<typeof levelCrossingPatches> = [];
   for (const c of net.crossings) {
     if (!c.level) continue;
@@ -190,9 +289,6 @@ export function levelCrossingPatches(net: RailNetwork, ground: (x: number, z: nu
     const L = Math.max(1e-6, P.cum[i + 1] - P.cum[i]), t = Math.max(0, Math.min(1, (c.s - P.cum[i]) / L));
     const y = P.y[i] + (P.y[i + 1] - P.y[i]) * t;
     const ax = (P.pts[i + 1][0] - P.pts[i][0]) / L, az = (P.pts[i + 1][1] - P.pts[i][1]) / L;
-    // the road either side, 35 m out: a road that far above or below the rails is not at grade here
-    const side = [-35, 35].map((d) => ground(c.x + c.rx * d, c.z + c.rz * d));
-    if (side.some((h) => Math.abs(h - y) > 3)) continue;
     const span = line.tracks === 2 ? line.trackSpacing + 3 : 2.6;
     // across: the panel half-length along the road (span + 1.4, railScenes.ts) and a little more, so the road holds the height over the whole deck
     out.push({ x: c.x, z: c.z, ax, az, along: c.half / Math.max(0.35, Math.abs(c.rx * az - c.rz * ax)) + 3, across: span + 4.4, y: y + 0.02, slope: (P.y[i + 1] - P.y[i]) / L });
@@ -207,6 +303,13 @@ export function levelCrossingPatches(net: RailNetwork, ground: (x: number, z: nu
  */
 export function overpassPatches(net: RailNetwork): { x: number; z: number; ax: number; az: number; along: number; across: number; y: number; slope: number; deck: boolean }[] {
   const out: ReturnType<typeof overpassPatches> = [];
+  // a gated crossing of another line close by on the same street: the street over the box is at that crossing's height, not stepped down between the two
+  const levels = net.crossings.filter((c) => c.level);
+  const boxY = (c: Crossing): number => {
+    let bd = 40, y = c.roadY;
+    for (const q of levels) { const dx = q.x - c.x, dz = q.z - c.z, d = Math.hypot(dx, dz); if (d < bd && Math.abs(dx * c.rz - dz * c.rx) < 5 && Math.abs(q.rx * c.rx + q.rz * c.rz) > 0.9) { bd = d; y = q.railY + (c.roadY - q.railY) * Math.min(1, Math.max(0, d - 20) / 30); } }
+    return Math.max(y, c.railY + BOX_CLEAR - 0.2);
+  };
   for (const c of net.crossings) {
     const line = net.lines[c.line], P = line.profile, t = profileTangent(P, c.s);
     const sin = Math.max(0.35, Math.abs(c.rx * t[1] - c.rz * t[0]));
@@ -214,7 +317,7 @@ export function overpassPatches(net: RailNetwork): { x: number; z: number; ax: n
     // a street over a cut-and-cover box: the ground over the box is put back at the street's height (the cutting either side was dug by the rail carve)
     // an underpass: the road dips under the rail bridge, the ground with it
     else if (c.kind === 'railOver' && c.roadY < c.groundY - 0.3) out.push({ x: c.x, z: c.z, ax: t[0], az: t[1], along: c.half / sin + 2, across: 22, y: c.roadY, slope: 0, deck: false });
-    else if (c.kind === 'railUnder' && c.roadY - c.railY < 16) out.push({ x: c.x, z: c.z, ax: t[0], az: t[1], along: c.half / sin + 2, across: 30, y: c.roadY, slope: 0, deck: false });
+    else if (c.kind === 'railUnder' && c.roadY - c.railY < 16) out.push({ x: c.x, z: c.z, ax: t[0], az: t[1], along: c.half / sin + 2, across: 30, y: boxY(c), slope: 0, deck: false });
   }
   return out;
 }
@@ -237,6 +340,17 @@ export function railCorridors(net: RailNetwork): { xz: number[][]; r: number }[]
     if (run.length >= 2) out.push({ xz: run, r });
   }
   return out;
+}
+
+/** is open track within `r` metres of (x, z), on the ground or too low over it (under 4.5 m) to pass beneath */
+export function openTrackNear(net: RailNetwork, x: number, z: number, r = 4): boolean {
+  for (const l of net.lines) { const P = l.profile;
+    for (let i = 0; i + 1 < P.pts.length; i++) {
+      const a = P.pts[i], b = P.pts[i + 1]; if (Math.abs(a[0] - x) > 20 || Math.abs(a[1] - z) > 20 || P.mode[i] === 'tunnel' || (P.mode[i] === 'bridge' && P.y[i] - P.g[i] > 6.5)) continue;
+      const ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1)));
+      if (Math.hypot(a[0] + ex * t - x, a[1] + ez * t - z) < r) return true;
+    } }
+  return false;
 }
 
 export type { TrainKind } from './timetable';

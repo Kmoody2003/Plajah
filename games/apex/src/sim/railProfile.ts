@@ -139,10 +139,17 @@ export function railProfile(drawn: P2[], ground: (x: number, z: number) => numbe
   const mode: RailMode[] = y.map((v, i) => (v > g[i] + FILL_MAX * 0.5 && (water[i] || bridges.some((b) => i >= b.from && i <= b.to)) ? 'bridge' : v < g[i] - CUT_MAX || (water[i] && v < g[i]) ? 'tunnel' : v > g[i] + FILL_MAX ? 'bridge' : 'ground'));
   // a ground point with water under it has to be a bridge
   for (let i = 0; i < n; i++) if (water[i] && mode[i] === 'ground') mode[i] = 'bridge';
+  // marsh and foreshore too low to be banked (carveRail never fills them): a trestle, not rails in the air
+  for (let i = 0; i < n; i++) if (mode[i] === 'ground' && g[i] < 2.6 && y[i] > g[i] + 2.5) { mode[i] = 'bridge'; if (i > 0 && mode[i - 1] === 'ground') mode[i - 1] = 'bridge'; if (i + 1 < n && g[i + 1] >= 2.6) { mode[i + 1] = 'bridge'; i++; } }
   for (let i = 0; i < n; i++) if (forcedMode[i]) mode[i] = forcedMode[i]!;
   // a viaduct carries on down its ramp until the rail is within 2.5 m of the ground (no bank across the streets at its foot): the abutment is there
   for (let i = 1; i < n; i++) if (forcedMode[i - 1] === 'bridge' || (mode[i - 1] === 'bridge' && forced[i - 1])) { let j = i; while (j < n && !forcedMode[j] && y[j] > g[j] + 2.5) { mode[j] = 'bridge'; forced[j] = 1; j++; } }
   for (let i = n - 2; i >= 0; i--) if (forcedMode[i + 1] === 'bridge' || (mode[i + 1] === 'bridge' && forced[i + 1])) { let j = i; while (j >= 0 && !forcedMode[j] && y[j] > g[j] + 2.5) { mode[j] = 'bridge'; forced[j] = 1; j--; } }
+  // a short open slot between two tunnels, still metres down, stays covered (a 20 m gap between two street boxes was a pit the streets' ground filled in)
+  for (let i = 1; i < n; i++) if (mode[i] !== 'tunnel' && mode[i - 1] === 'tunnel') {
+    let j = i; while (j < n && mode[j] === 'ground' && y[j] < g[j] - 3) j++;
+    if (j < n && j > i && j - i <= 8 && mode[j] === 'tunnel') for (let k = i; k < j; k++) { mode[k] = 'tunnel'; forced[k] = Math.max(forced[k], 1); }
+  }
   const runs = (m: RailMode): { from: number; to: number }[] => { const out: { from: number; to: number }[] = []; for (let i = 0; i < n; i++) if (mode[i] === m) { let j = i; while (j + 1 < n && mode[j + 1] === m) j++; out.push({ from: i, to: j }); i = j; } return out; };
   const bridgeRuns = runs('bridge').filter((r) => r.to - r.from >= 1).map((r) => ({ ...r, water: water.slice(r.from, r.to + 1).some(Boolean)}));
   const tunnelRuns = runs('tunnel').filter((r) => r.to - r.from >= 2);

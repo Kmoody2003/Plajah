@@ -1,3 +1,5 @@
+import { dirtStones, layDirt, type DirtStation } from '../dirtRoad';
+import { makeDirtRoadMaterial } from '../shoulderMaterial';
 import * as THREE from 'three';
 import { loadTexTwin } from '../texTwin';
 
@@ -285,13 +287,26 @@ function buildGravelRibbon(
     }
   }
 
+  // the stage is a dirt road like any other (dirtRoad.ts): ruts, windrows and loose stone across the carriageway, the shoulders running out into grass
+  const dirt = makeDirtRoadMaterial('road');
+  if (dirt) {
+    const v3 = (r: number, c: number): [number, number, number] => { const q = (r * 4 + c) * 3; return [pos[q], pos[q + 1], pos[q + 2]]; };
+    const st: DirtStation[] = Array.from({ length: ringCount }, (_, r) => { const l = v3(r, 1), q = v3(r, 2); return { l, r: q, m: [(l[0] + q[0]) / 2, (l[1] + q[1]) / 2, (l[2] + q[2]) / 2], s: uv[r * 8 + 1] * tileLength, k: Math.min(1, r / 3, (ringCount - 1 - r) / 3) }; });
+    const d = layDirt(st), base = d.pos.length / 3;
+    for (let r = 0; r + 1 < ringCount; r++) for (const k of [0, 2]) { const a = base + r * 4 + k, b = a + 4; d.idx.push(a, b, a + 1, a + 1, b, b + 1); }
+    for (const v of pos) d.pos.push(v);
+    for (let i = 0; i < uv.length; i += 2) d.uv.push(uv[i], uv[i + 1] * tileLength / 8);
+    dirtStones.add(st);
+    pos.length = 0; uv.length = 0; idx.length = 0; for (const v of d.pos) pos.push(v); for (const v of d.uv) uv.push(v); for (const v of d.idx) idx.push(v);
+  }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
 
-  const mesh = new THREE.Mesh(geo, getGravelMat());
+  const mesh = new THREE.Mesh(geo, dirt ?? getGravelMat());
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   return mesh;
@@ -1152,7 +1167,7 @@ function buildFloodlightTowers(
     if (idx < 0 || idx >= m) return;
     const s = samples[idx];
     const p = offsetAt(s, off, side, ground);
-    const ry = Math.atan2(-s.tz, s.tx) + (side < 0 ? Math.PI : 0);
+    const ry = Math.atan2(s.tz * side, -s.tx * side);                          // facing the road
     spots.push({ x: p.x, y: p.y, z: p.z, ry });
   };
 
@@ -1167,6 +1182,7 @@ function buildFloodlightTowers(
   }
 
   if (spots.length === 0) return g;
+  g.userData.lamps = spots.map((s) => ({ x: s.x, y: s.y + 9.8, z: s.z, r: 2.1, g: 1.94, b: 1.6, range: 48 }));
   const count = spots.length;
 
   const baseGeo = new THREE.BoxGeometry(1.6, 0.35, 2.2);
@@ -1201,7 +1217,7 @@ function buildFloodlightTowers(
     mastIM.setMatrixAt(i, m4);
 
     // Tilt floodlight head down toward the gravel stage
-    e.set(0.42, sp.ry + Math.PI / 2, 0, 'YXZ');
+    e.set(0.62, sp.ry, 0, 'YXZ');
     q.setFromEuler(e);
     m4.compose(new THREE.Vector3(sp.x, sp.y + 9.9, sp.z), q, new THREE.Vector3(1, 1, 1));
     headIM.setMatrixAt(i, m4);

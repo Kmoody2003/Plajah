@@ -1,0 +1,242 @@
+// Rivals and traffic: the player's car build in a third of the draws.
+//
+// An opponent is the same rig the player drives, with working doors, hood and trunk. While those are shut (all race long) it still cost ~80 draws a
+// car (Ironport grid, 2026-12-22): 44 were wheel hardware (11 meshes a wheel, one material each, some of 56 triangles) and ~35 the shell, cut into
+// four shut panels that each brought their own paint, lining, trim, chrome, glass and seal. Eleven rivals were three quarters of the main scene.
+//   - shell: while every panel is shut, body and panels draw as one mesh per material at each LOD level. Same triangles, same materials.
+//     The real panels stay in the rig, hidden. The moment one is told to open (another player getting out, a trunk, a hood) they are back and the
+//     joined shell is hidden, before that frame draws; once everything has swung shut the joined shell returns. Nothing about panels is lost.
+//   - wheels: the plain (untextured) metals of a wheel become one mesh whose colour / roughness / metalness / clearcoat are per vertex. The tyre and the
+//     brake disc (maps, heat glow) stay as they are, and the wheel still spins and steers.
+// A replay swaps every LOD's best level for the full build (ShotDetail) and puts these back after; dents go to the real panels and are copied over.
+import * as THREE from 'three';
+import type { CarRig } from './car';
+
+export interface WheelNodes { spin: THREE.Object3D; steer: THREE.Object3D; discMat: THREE.Material }
+type Surf = THREE.MeshPhysicalMaterial;
+
+const NO_PATCH = THREE.Material.prototype.onBeforeCompile;
+const FLOAT_ATTR = new Set(['position', 'normal', 'tangent']);
+
+export interface Joined { geo: THREE.BufferGeometry; used: number[][] }
+/** the geometries as one indexed geometry holding only the vertices their triangles use; all must have the same attributes. Matrices place each one. */
+export function joinGeometries(list: { geo: THREE.BufferGeometry; m: THREE.Matrix4 }[]): Joined | null {
+  const names = Object.keys(list[0].geo.attributes);
+  const maps: { used: number[]; tri: number[]; flip: boolean }[] = [];
+  let verts = 0, tris = 0;
+  for (const { geo, m } of list) {
+    const count = geo.getAttribute('position').count, idx = geo.index, at = new Int32Array(count).fill(-1), used: number[] = [], tri: number[] = [];
+    const start = Math.max(0, geo.drawRange.start), end = Math.min(idx ? idx.count : count, start + geo.drawRange.count);
+    for (let i = start; i < end; i++) { const v = idx ? idx.getX(i) : i; if (at[v] < 0) { at[v] = used.length; used.push(v); } tri.push(at[v] + verts); }
+    maps.push({ used, tri, flip: m.determinant() < 0 }); verts += used.length; tris += tri.length;
+  }
+  if (!tris) return null;
+  const out = new THREE.BufferGeometry(), nm = new THREE.Matrix3(), v = new THREE.Vector3();
+  for (const name of names) {
+    const a0 = list[0].geo.getAttribute(name) as THREE.BufferAttribute, size = a0.itemSize, float = FLOAT_ATTR.has(name);
+    const Arr = (float ? Float32Array : a0.array.constructor) as new (n: number) => Float32Array;
+    const dst = new THREE.BufferAttribute(new Arr(verts * size), size, float ? false : a0.normalized);
+    let o = 0;
+    list.forEach(({ geo, m }, k) => {
+      const src = geo.getAttribute(name) as THREE.BufferAttribute; nm.getNormalMatrix(m);
+      for (const i of maps[k].used) {
+        if (float) {
+          v.fromBufferAttribute(src, i);
+          if (name === 'position') v.applyMatrix4(m); else if (name === 'normal') v.applyMatrix3(nm).normalize(); else v.transformDirection(m);
+          dst.setXYZ(o, v.x, v.y, v.z);
+          if (size > 3) dst.setComponent(o, 3, src.getComponent(i, 3));
+        } else for (let c = 0; c < size; c++) dst.setComponent(o, c, src.getComponent(i, c));
+        o++;
+      }
+    });
+    out.setAttribute(name, dst);
+  }
+  const index = new (verts > 65535 ? Uint32Array : Uint16Array)(tris);
+  let o = 0;
+  for (const { tri, flip } of maps) for (let i = 0; i < tri.length; i += 3) { index[o++] = tri[i]; index[o++] = tri[i + (flip ? 2 : 1)]; index[o++] = tri[i + (flip ? 1 : 2)]; }
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  out.computeBoundingBox(); out.computeBoundingSphere();
+  return { geo: out, used: maps.map((x) => x.used) };
+}
+
+const attrsOf = (g: THREE.BufferGeometry): string => Object.entries(g.attributes).map(([n, a]) => `${n}${a.itemSize}${FLOAT_ATTR.has(n) ? '' : `${a.normalized}${a.array.constructor.name}`}`).sort().join();
+const plainMesh = (o: THREE.Object3D): o is THREE.Mesh => {
+  const m = o as THREE.Mesh;
+  return m.isMesh && !(m as THREE.InstancedMesh).isInstancedMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && !Array.isArray(m.material) && !m.children.length && !!m.geometry.getAttribute('position');
+};
+/** panel reveals and door cards make a fresh, identical material per panel; every other shell material is one object per car */
+const lookKey = (mat: THREE.Material): string => {
+  const s = mat as THREE.MeshStandardMaterial & { isNodeMaterial?: boolean };
+  if (s.name || s.isNodeMaterial || s.type !== 'MeshStandardMaterial' || s.map || s.normalMap || s.transparent || s.onBeforeCompile !== NO_PATCH) return mat.uuid;
+  return ['std', s.color.getHex(), s.roughness, s.metalness, s.emissive.getHex(), s.emissiveIntensity, s.vertexColors, s.side, s.envMapIntensity].join();
+};
+
+interface Shell { mesh: THREE.Mesh; src: THREE.Mesh[]; m: THREE.Matrix4[]; used: number[][] }
+
+/** `meshes` as one mesh per material (and flags), in `frame`'s space */
+function joinMeshes(meshes: THREE.Mesh[], frame: THREE.Object3D): Shell[] {
+  const inv = new THREE.Matrix4().copy(frame.matrixWorld).invert(), groups = new Map<string, THREE.Mesh[]>(), out: Shell[] = [];
+  for (const m of meshes) {
+    const k = [lookKey(m.material as THREE.Material), m.castShadow, m.receiveShadow, m.renderOrder, m.frustumCulled, !!m.userData.lining, !!m.userData.cabinLiner, attrsOf(m.geometry)].join('|');
+    const g = groups.get(k); if (g) g.push(m); else groups.set(k, [m]);
+  }
+  for (const src of groups.values()) {
+    const m = src.map((x) => new THREE.Matrix4().multiplyMatrices(inv, x.matrixWorld));
+    const j = joinGeometries(src.map((x, i) => ({ geo: x.geometry, m: m[i] })));
+    if (!j) continue;
+    const a = src[0], mesh = new THREE.Mesh(j.geo, a.material);
+    mesh.name = 'shut-shell'; mesh.castShadow = a.castShadow; mesh.receiveShadow = a.receiveShadow; mesh.renderOrder = a.renderOrder; mesh.frustumCulled = a.frustumCulled;
+    for (const f of ['lining', 'cabinLiner', 'zone']) if (a.userData[f] !== undefined) mesh.userData[f] = a.userData[f];
+    out.push({ mesh, src, m, used: j.used });
+  }
+  return out;
+}
+
+/** a rig's shell, joined while every panel is shut */
+export class PanelFold {
+  joined = false;
+  private seen = -1;
+  private inside = false;
+  private held = false;
+  private wanted = new Set<string>();
+  private constructor(private shells: Shell[], private pivots: THREE.Object3D[]) {}
+
+  /** null when the car has no panels to join, or its LODs do not line up. Every panel must be shut. */
+  static create(car: THREE.Group): PanelFold | null {
+    const body = car.children.find((o) => (o as THREE.LOD).isLOD && /-body$/.test(o.name)) as THREE.LOD | undefined;
+    const pivots = car.children.filter((o) => o.name.startsWith('pivot-'));
+    if (!body) return null;
+    const lods = pivots.flatMap((p) => p.children.filter((c) => (c as THREE.LOD).isLOD)) as THREE.LOD[];
+    if (lods.some((l) => l.levels.length !== body.levels.length)) return null;
+    car.updateMatrixWorld(true);
+    const shells: Shell[] = [];
+    body.levels.forEach((lv, i) => {
+      const src: THREE.Mesh[] = [];
+      for (const root of [lv.object, ...lods.map((l) => l.levels[i].object)]) root.traverse((o) => { if (plainMesh(o) && o.visible) src.push(o); });
+      const made = joinMeshes(src, lv.object);
+      lv.object.add(...made.map((s) => s.mesh)); shells.push(...made);
+    });
+    const cards = joinMeshes(pivots.flatMap((p) => p.children.filter((c) => plainMesh(c) && c.visible)) as THREE.Mesh[], car);
+    if (cards.length) { car.add(...cards.map((s) => s.mesh)); shells.push(...cards); }
+    const f = new PanelFold(shells, pivots);
+    f.show(true);
+    return f;
+  }
+
+  private show(joined: boolean): void {
+    this.joined = joined;
+    if (joined) this.follow();
+    for (const s of this.shells) {
+      const on = !(this.inside && s.mesh.userData.cabinLiner);
+      s.mesh.visible = joined && on; for (const m of s.src) m.visible = !joined && on;
+    }
+  }
+
+  /** a panel was told where to go: the real panels are back at once when it is to open */
+  want(name: string, open: boolean): void {
+    if (open) this.wanted.add(name); else this.wanted.delete(name);
+    if (open && this.joined) this.show(false);
+  }
+
+  /** after the rig moved its panels: joined again once they are all shut */
+  settle(): void {
+    if (this.joined) { this.follow(); return; }
+    if (this.wanted.size || this.held) return;
+    for (const p of this.pivots) if (Math.abs(p.quaternion.w) < 1 - 1e-7) return;      // (under 0.05 degrees counts as shut)
+    this.show(true);
+  }
+
+  /** the player's in-car views hide the panel linings */
+  setInside(on: boolean): void { this.inside = on; this.show(this.joined); }
+  /** a view that works on the real panels (the x-ray) keeps them out while it is on */
+  hold(on: boolean): void { this.held = on; if (on && this.joined) this.show(false); }
+
+  /** dents (carKit), the simulation's crush (crashFx) and a repair all write the real panels' vertices: when any has, the joined shell takes them over */
+  private follow(): void {
+    let v = 0;
+    for (const s of this.shells) for (const m of s.src) v += (m.geometry.getAttribute('position') as THREE.BufferAttribute).version;
+    if (v === this.seen) return;
+    const first = this.seen < 0; this.seen = v;
+    if (!first) this.refresh();
+  }
+
+  private refresh(): void {
+    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    for (const s of this.shells) {
+      const P = s.mesh.geometry.getAttribute('position') as THREE.BufferAttribute, N = s.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      let o = 0;
+      s.src.forEach((m, k) => {
+        const p = m.geometry.getAttribute('position'), n = N && m.geometry.getAttribute('normal'); nm.getNormalMatrix(s.m[k]);
+        for (const i of s.used[k]) {
+          v.fromBufferAttribute(p, i).applyMatrix4(s.m[k]); P.setXYZ(o, v.x, v.y, v.z);
+          if (N && n) { v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize(); N.setXYZ(o, v.x, v.y, v.z); }
+          o++;
+        }
+      });
+      P.needsUpdate = true; if (N) N.needsUpdate = true;
+      s.mesh.geometry.computeBoundingSphere();
+    }
+  }
+}
+
+const plainMetal = (o: THREE.Object3D, disc: THREE.Material): o is THREE.Mesh => {
+  if (!plainMesh(o) || !o.visible || o.userData.keep) return false;
+  const m = o.material as Surf;
+  return m !== disc && !!m.isMeshPhysicalMaterial && !m.transparent && !m.vertexColors && !m.map && !m.normalMap && !m.bumpMap && !m.roughnessMap && !m.emissiveMap
+    && m.onBeforeCompile === NO_PATCH && !!o.geometry.getAttribute('normal');
+};
+
+/** a wheel's plain metals as one mesh on the group they move with. `mat` reads `color` (vec3) and `surf` (roughness, metalness, clearcoat, its roughness) */
+export function foldWheels(wheels: WheelNodes[], mat: THREE.Material): void {
+  for (const w of wheels) for (const node of [w.spin, w.steer]) {
+    const src: THREE.Mesh[] = [];
+    const walk = (o: THREE.Object3D): void => { for (const c of o.children) { if (c === w.spin) continue; if (plainMetal(c, w.discMat)) src.push(c); else walk(c); } };
+    walk(node);
+    if (src.length < 2) continue;
+    node.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+    const joined = joinGeometries(src.map((me) => {
+      const s = me.material as Surf, g = new THREE.BufferGeometry(), n = me.geometry.getAttribute('position').count, col = new Float32Array(n * 3), surf = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { s.color.toArray(col, i * 3); surf.set([s.roughness, s.metalness, s.clearcoat, s.clearcoatRoughness], i * 4); }
+      g.setAttribute('position', me.geometry.getAttribute('position')); g.setAttribute('normal', me.geometry.getAttribute('normal'));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('surf', new THREE.BufferAttribute(surf, 4));
+      g.setIndex(me.geometry.index);
+      return { geo: g, m: new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld) };
+    }));
+    if (!joined) continue;
+    const mesh = new THREE.Mesh(joined.geo, mat);
+    mesh.name = 'wheel-metal'; mesh.castShadow = src.some((m) => m.castShadow); mesh.receiveShadow = src.some((m) => m.receiveShadow);
+    for (const m of src) m.removeFromParent();
+    node.add(mesh);
+  }
+}
+
+const FOLD = typeof location === 'undefined' || !location.search.includes('carfold=0');
+/** an opponent's rig, once, with its panels shut. Its panels keep working (rig.panels). `wheelMat`: null leaves the wheels as they are (WebGL) */
+export function foldOpponent(rig: CarRig, wheelMat: (() => THREE.Material) | null): PanelFold | null {
+  if (!FOLD || rig.group.userData.wheelsJoined) return null;
+  rig.group.userData.wheelsJoined = true;
+  if (rig.wheelNodes && wheelMat) foldWheels(rig.wheelNodes, wheelMat());
+  return foldRigPanels(rig);
+}
+
+/** the joined panels of a car, or of the rig inside a holder group */
+export const panelFoldOf = (car: THREE.Object3D): PanelFold | undefined =>
+  (car.userData.panelFold ?? car.children.find((c) => c.userData.panelFold)?.userData.panelFold) as PanelFold | undefined;
+
+/** any rig's panels, once (the player's too, off the high tier): group.userData.panelFold */
+export function foldRigPanels(rig: CarRig): PanelFold | null {
+  const car = rig.group;
+  if (!FOLD || car.userData.panelFold) return null;
+  const fold = PanelFold.create(car), panels = rig.panels, update = rig.update;
+  if (!fold) return null;
+  Object.defineProperty(car.userData, 'panelFold', { value: fold, enumerable: false });       // (userData is copied as JSON by clone())
+  if (panels) {
+    const { set, toggle } = panels, open = new Map<string, boolean>();
+    const tell = (k: string, on: boolean): void => { if (!panels.names.includes(k)) return; open.set(k, on); fold.want(k, on); };
+    panels.set = (k, t) => { set(k, t); tell(k, t > 0); };
+    panels.toggle = (k) => { toggle(k); tell(k, !open.get(k)); };
+  }
+  rig.update = (...a: Parameters<CarRig['update']>) => { update(...a); fold.settle(); };
+  return fold;
+}

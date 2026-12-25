@@ -1,0 +1,1 @@
+{ "extends": "./tsconfig.json", "compilerOptions": { "noEmit": true, "skipLibCheck": true }, "include": ["games/apex/src/railRide/*.ts", "games/apex/src/musicVenues/booth*.ts", "games/apex/src/seatTable.ts", "tools/club/export.ts"] }

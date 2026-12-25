@@ -24,6 +24,7 @@ import {
 import {
   createApexCirrusTslMaterial,
   createApexIronportTerrainTslMaterial,
+  createApexStretchShoulderTslMaterial,
   createApexTreeCardLodTslMaterial,
   type ApexIronportTerrainTslHandle,
 } from './tsl/worldTsl';
@@ -31,10 +32,14 @@ import { createApexPostStage, type ApexPostStageHandle } from './tsl/apexPostTsl
 import { upgradeCarRigToWebGPU } from './tsl/apexWebGpuAdapter';
 import { initRegionTslContext, isRegionWebGpuRequested } from './tsl/webgpuRuntime';
 import { setHeadBeamDarkness } from './tsl/headBeamTsl';
+import { LampField } from './nightLamps';
 import { ApexSocialHud } from './apexSocialHud';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { scheduleMipUploads, mipStats, GpuTextureLoader, getKtx2Diagnostics, initKTX2, ktxReadyPromise } from './ktx2';
 import { cliffSurfaces, cliffSurfacesReady } from './cliffSurfaces';
+import { makeDirtRoadMaterial } from './shoulderMaterial';
+import { dirtStones } from './dirtRoad';
+import { STRETCH_FADE, STRETCH_ON, STRETCH_ROAD, loadStretchSky, sampleRoadDistance, setupStretch, stretch, stretchSky, vergePlant } from './showcaseStretch';
 import { findPackage, installResolver, makeResolver, type ActivePackage } from '../../../services/gamePackages/assetResolver';
 import { openStream, installStream, type StreamPack, type BootPrefetch } from '../../../playkit/stream/streamPack';
 import { startBootTrace } from '../../../playkit/stream/bootTrace';
@@ -64,8 +69,28 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { CarProbe, type CarProbeGpuKit } from './carProbe';
 import { installDeferredBuilds, type DeferredBuilds } from './deferredBuilds';
+import { asGroundPaint } from '../../../playkit/render/groundPaint';
+import { installSharedInstancing, type SharedInstancing } from '../../../playkit/render/sharedInstancing';
+import { installUniformArena, type UniformArena } from '../../../playkit/render/uniformArena';
+import { installSteadyShadowKeys, steadyShadowKeys } from '../../../playkit/render/steadyShadowKeys';
+import { markStill, markStillChildren, staleUnderStill, stillSubtrees } from '../../../playkit/render/stillSubtrees';
+import { PagedGroup } from '../../../playkit/render/pagedGroup';
+import { subwayBuild } from './structures/subwayStation';
+import { textureSweeper, freeTextureStats } from '../../../playkit/render/freeUploaded';
+import { installFastBindings, fastBindingsState, bindingChanges } from '../../../playkit/render/fastBindings';
+import { installNightRadiance } from '../../../playkit/render/nightRadiance';
+import { apexNight, createNightLight, stepNightLight, type NightCar } from './nightLight';
+import { installSettledDraws, settledDraws } from '../../../playkit/render/settledDraws';
+import { installTextureCompression, texCompressStats } from '../../../playkit/render/gpuTexCompress';
+import { chunkPagesStats } from '../../../playkit/render/chunkPages';
+import { hostTowerWave, type HostedTowerWave } from './pjWorldArch';
+import { createPJCity, tagCityFacade, tagCityGlass, tagCityGround, type PJCity } from './pjCity';
+import type { TowerWaveResult } from './ironportTowerMeshBuilder';
+import { installAsyncPipelines, type AsyncPipelines } from '../../../playkit/render/asyncPipelines';
 import { installRenderBundles, type RenderBundles } from '../../../playkit/render/renderBundles';
 import { CityBundles } from './cityBundles';
+import { FarCars } from './carFar';
+import { panelFoldOf } from './carFold';
 import { installBitmapTextures, bitmapTextureStats, setPreviewUploads } from './bitmapTextures';
 import { BootPreviews, bootPreviews, setBootPreviews } from '../../../playkit/stream/bootPreviews';
 import { TreeOcclusion, grassBlocks } from './treeOcclusion';
@@ -77,7 +102,8 @@ import { terrainGrid, type GridInput, type TerrainGrid } from './terrainGrid';
 import { FrameUploads } from '../../../playkit/stream/frameUploads';
 import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
-import { buildTrench, type TrenchLine } from './trench';
+import { buildTrench, surfaceTrenchEnds, type TrenchLine } from './trench';
+import { belowHill, buildJeffersonTunnel, planJeffersonTunnel, setJeffersonTunnel, tunnelRoadY } from './civil/jeffersonTunnel';
 import { StreetBounce } from '../../../playkit/lighting/streetBounce';
 import { AdaptedExposure } from '../../../playkit/render/adaptedExposure';
 import { createDirectionalBounce } from '../../../playkit/render/liveLighting';
@@ -118,6 +144,11 @@ import { createMenuAvatar } from './menuAvatar';
 import { statValue } from './garage/objectives';
 import { MusicVenues } from './musicVenues';
 import { ClubInteriors } from './musicVenues/clubInterior';
+import { BoothSeat } from './musicVenues/booth';
+import { PLACE, PLACE_GAME, placeCover, tellPlace } from './placeHost';
+import { jazzClubAt } from './musicVenues/venues';
+import type { ClubVenueId } from '../../../services/jazz/club/clubVenues';
+import { RailRide } from './railRide/ride';
 import { Career, emptyCareer, ME as CAREER_ME, type GridPlan } from './career/career';
 import { createCareerPanel } from './career/careerUi';
 import { FestTour, emptyTour, type TourEvent } from './garage/festTour';
@@ -145,7 +176,7 @@ import {
 } from './broadcastReplay';
 import { makeBarrierQuery, type BarrierQuery } from './barrierLine';
 import { createApexRegionBridge } from './tsl/regionWebGpuBridge';
-import { createCarState, stepCarPhysics, setWorldBounds, type CarState, type CarInput } from './physics';
+import { createCarState, heldFilter, stepCarPhysics, setWorldBounds, type CarState, type CarInput } from './physics';
 import { DRIVE_PRESETS, NO_ASSISTS, stepCarDynamics, type DynAssists } from './vehicleDynamics';
 import { CARS, type CarSpec } from './manufacturers';
 import { GameAudio, type NearbyVehicleAudioSample } from './audio';
@@ -178,6 +209,7 @@ import {
   gradeRoadsAsync,
   corridor,
   sanitizeRoadPolyline,
+  raiseBeside,
   softenTrackBermApron,
   type GradeRoad,
   type GradeClass,
@@ -185,18 +217,18 @@ import {
   type SanitizeStats,
 } from './roadGrade';
 import { auditRoadEdges, type EdgeRoad } from './civil/edgeAudit';
-import { planVerges, vergeSection } from './civil/roadVerge';
+import { joinVergeRoads, sameRoad, planVerges, vergeSection } from './civil/roadVerge';
 import { planCurveSigns, auditCurves, type SharpCurve } from './civil/curveSigns';
 import { joinRoadEnds, type JoinRoad } from './civil/roadJoin';
 import { curveSignMeshes, type PlacedSign } from './curveSignMeshes';
 import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
-import { carveScenicRoadsAsync, buildScenicRoads, scenicCorridors, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
+import { carveScenicRoadsAsync, buildScenicRoads, scenicCorridors, scenicSurfaceY, scenicTie, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
 import { CompetitionEngine, AI_LEVELS, currentAiLevel, type AiLevel } from './racingAI';
 import { raceFieldIds, rivalSpec } from './raceField';
 import { respaceCathedrals, type PlanTower } from './cathedralParishes';
 import { growTowerBases, type TowerLot } from './towerPodiums';
-import { planUtilityGrid, type UGBuilding, type UtilityGrid } from './utilityGrid';
+import { planUtilityGridInSteps, type UGBuilding, type UtilityGrid } from './utilityGrid';
 import { buildUtilityGridMeshes } from './utilityGridMeshes';
 import { lastRuralNetwork } from './ruralTownPlan';
 import { carPi } from './garage/build';
@@ -209,7 +241,7 @@ import { BroadcastIntro, type IntroGridCar } from './broadcast/introDirector';  
 import { buildPitRoad, pitSection, pitFootprint, planPitRoad, type PitPlan, type PitRoad } from './pitRoad';   // circuit pit road (the intro's garage shot)
 import { RACE_DAY_ANCHOR, radioHost, type IntroFormat } from './broadcast/introScript';   // broadcast intro
 import { RaceDayAnchor } from './broadcast/anchor';
-import { playCountdownTone } from './countdownSfx';                       // the countdown's 3-2-1 and GO tones
+import { playCountdownTone } from './countdownSfx';                       // the countdown's 3-2-1 and GO tones                        // broadcast intro: the anchor built during the briefing
 import { cleanDriverName, requestPlajahName, resolveDriverName } from './broadcast/driverName';   // broadcast intro
 import { onAirNow } from '../../../services/onair/station';
 import { CopsAndRobbersMode, type PursuitRoleChoice } from './copsAndRobbers';
@@ -227,6 +259,7 @@ import { LaserFx } from './venues/laserFx';
 import { Fishing } from './fishing/fishingFx';
 import { loadLife, dayIndex, type LifeSim } from './life';
 import { LifeUi } from './life/lifeUi';
+import { StreetTraffic, type TrafficStreet } from './streetTraffic';
 import { Interiors } from './interiors/interiorFx';
 import { Hoops, type Roster } from './sports/basketballFx';
 import { COURT as HOOP_COURT } from './sports/basketball';
@@ -243,7 +276,7 @@ import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
 import { loadVehicleModel, type VehicleModel } from './vehicleModels';
-import { speedFeel, speedView, VIEW_NAMES, VIEW_COUNT, SPEED_FEEL_CLASSIC } from './speedFeel';
+import { speedFeel, speedView, widestLens, VIEW_NAMES, VIEW_COUNT, SPEED_FEEL_CLASSIC } from './speedFeel';
 import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
 import { GridDirector } from './gridDirector';
@@ -270,24 +303,42 @@ const STEEL_ON = typeof location === 'undefined' || new URLSearchParams(location
 const IW_POLISH = typeof location === 'undefined' || new URLSearchParams(location.search).get('iwpolish') !== '0';
 import { preloadModelledPieces } from './library/modelled';
 import { sharedPbrTex } from './library/kit';
-import { buildCivicRiverfront, type CivicPlan } from './civicDistrict';
+import { buildCivicRiverfront, limestonePaveMat, timberBoardwalkMat, type CivicPlan } from './civicDistrict';
+import { buildRiverfrontPark } from './civicRiverfrontPark';
+import { buildRiverWalk } from './riverWalk';
+import { buildHarborYards, type Yard } from './harborYards';
+import { buildStreetDistricts, type DistrictEdges } from './streetDistricts';
+import { buildBelleIsle, type IsleData } from './belleIsle';
+import { dressTrack } from './lumina/trackDressing';
 import { buildLuminaBridge, type LuminaBridge } from './lumina/bridge';
 import { buildLuminaCity, type LuminaCity } from './lumina/skyline';
 import { PLACES as LUMINA_PLACES } from './lumina/plan';
+import { leafTex } from './civicVenues';
+import { buildLandscape, type LandscapeData } from './landscape';
+import { LUMINA_STREET, LUMINA_BRIDGE, LUMINA_COURSES, luminaCourseLines, buildLuminaCourse, type LuminaCourse, type LuminaCourseBuild, type RawCourse } from './lumina/courses';
+import { NEW_COURSES } from './lumina/courseCards';
 import { HERO_SCENES } from './heroScenes';
 import { glassSelects } from './glassSelect';
 import { buildParkingLots } from './parkingLots';
+import { settleDrives } from './civil/driveGrade';
 import { buildUtilities, type UtilitiesData } from './utilities';
 import { mergeByMaterial, mergeStaticScenery } from './carBatch';
-import { SimLayer, carveSim, planSim, type SimPlan } from './simLayer';
+import { SimLayer, carveSim, clearRail, planSim, type SimPlan } from './simLayer';
+import { railShelter } from './structures/trackBend';
 import { setCarriedRailBridges } from './railScenes';
+import { SUBWAY_EXPOSURE } from './structures/subwayStation';
 import { REF_SCENES, autumnLeaf, buildReferenceDressing, type RefDressing } from './referenceScenes';
 import { buildTownSidewalks } from './townStreets';
+import { gradeHillPark, inHillPark, planBanks, planHillWall } from './civil/hillWall';
+import { buildHillPark } from './civil/hillPark';
+import { buildCurbBuffers, curbMeshes, type CurbLine } from './cityCurbs';
+import { groundMeshMaterial, groundWet } from './tsl/groundSurf';
 import { buildParkedCars } from './parkedCars';
+import { settleStartTier } from './startTier';
 import { loadCarLibraryModels } from './carLibraryInstancer';
 import { denseArea } from './sim/signals';
 import { featuresToSim, type UserMapData } from './sim/data';
-import { levelCrossingPatches, overpassPatches, railCorridors } from './sim/rail';
+import { levelCrossingPatches, overpassPatches, railCorridors, openTrackNear } from './sim/rail';
 import { clockText } from './sim/timetable';
 import { layoutAirport, layoutHalcyon } from './sim/airport';
 import { SUBSTATION as KIPT_SUBSTATION, CAMERA as KIPT_CAM, DRIVE_SPAWN as KIPT_SPAWN, KIPT, LABEL_AT as KIPT_AT, RUNWAYS as KIPT_RUNWAYS, landsideRoads as kiptRoads, landsideSites as kiptSites } from './sim/halcyon';
@@ -501,6 +552,9 @@ const groveLighting = new URLSearchParams(location.search).get('groveLight') !==
 function activeStreetGrid() {
   return groveLighting && probeGridOn && !mapMode ? streetBounce : undefined;
 }
+/** the lamps that light the road after dark (nightLamps.ts), and the light towers' faces, dim by day */
+let lampFill = 0, nightDark = 0, nightSet: ReturnType<LampField['near']> = [];
+const nightLamps = new LampField(), lampFaces: THREE.MeshBasicMaterial[] = [];
 function daylightWeight() { return (1 - curTod.nightK) * wx.cur.sun; }
 const frameBudget = new FrameBudget();
 const adaptiveDetail = new URLSearchParams(location.search).get("adaptiveDetail") !== "0";
@@ -565,6 +619,41 @@ queueMicrotask(() => { (window as unknown as { setTod: (k: string) => void }).se
 if (!USE_WEBGPU) initKTX2(renderer);
 
 const scene = new THREE.Scene();
+// the fixed world is not walked for its matrices every frame (playkit/render/stillSubtrees.ts): each district is skipped whole while nothing in it changes.
+// ?still=0 leaves it out; window.stillSubtrees.enabled switches it live, window.staleUnderStill() lists anything a skipped group left behind
+const STILL_ON = !location.search.includes('still=0');
+if (STILL_ON) Object.assign(window, { stillSubtrees, staleUnderStill: () => staleUnderStill(scene) });
+// Fixed scenery drawn through shared pages (playkit/render/pagedGroup.ts). The kerbs, wires, platform furniture and site clutter were one render object
+// each, several hundred in view; now each material in a district is one. The meshes stay in the scene as stand-ins, so the distance and shadow
+// switching that already drives them still does, and one that turns out to move is handed back to three.js. WebGPU only.
+// Off unless ?paged=1: measured in one running game (2026-12-23) it removed ~270 to ~650 render objects at the city block spot, but the time saved on
+// the game's thread was 24% in one session and 9% in the next, inside the noise, for about 650 MB of page data. Not worth that by default yet.
+const PAGED_ON = USE_WEBGPU && /[?&]paged=1/.test(location.search);
+// decoded pictures are given back once the graphics card has them (playkit/render/freeUploaded.ts): about 2 GB of page memory. ?texfree=0 keeps them.
+if (USE_WEBGPU && !/[?&]texfree=0/.test(location.search)) {
+  let step: ReturnType<typeof textureSweeper> | null = null;
+  setInterval(() => { if (typeof renderer !== 'undefined' && typeof scene !== 'undefined') (step ??= textureSweeper(renderer, scene))(1); }, 80);
+  (window as unknown as { freeTextureStats?: unknown }).freeTextureStats = freeTextureStats;
+}
+const PAGED_ROOTS = ['streets', 'furniture', 'rail-scenes', 'suburban-landscape', 'ironport-plajah-architecture'];
+const pagedScenery = new Map<string, PagedGroup>();
+async function pageFixedScenery(): Promise<void> {
+  if (!PAGED_ON) return;
+  for (const name of PAGED_ROOTS) {
+    let g = pagedScenery.get(name);
+    if (!g) {
+      const root = scene.children.find((c) => c.name === name) ?? scene.children.find((c) => c.name === 'sim-layer')?.children.find((c) => c.name === name);
+      if (!root) continue;
+      pagedScenery.set(name, g = new PagedGroup(root, { skip: (o) => o.name === 'trains' }));
+    }
+    await g.adopt(4);
+  }
+}
+if (PAGED_ON) {
+  setInterval(() => { void pageFixedScenery(); }, 10000);              // builders finish at their own pace; a pass that finds nothing new costs a few ms
+  Object.assign(window, { pagedSet: (on: boolean) => { for (const g of pagedScenery.values()) g.setEnabled(on); },
+    pagedScenery: () => Object.fromEntries([...pagedScenery].map(([k, g]) => [k, { ...g.stats, mb: g.megabytes }])), chunkPagesStats });
+}
 // north-star gate: three's render() walks the whole scene graph (25k objects) for its world matrices on every scene render, and a frame has several:
 // the main pass, the shadow map (rendered inside the main pass) and a car-probe face. Within one main render the matrices are already fresh, so the
 // nested shadow render reuses them; a probe face reuses last frame's (a reflection a frame old). ?matdedupe=0 / regionViewer.matDedupe(on): the A/B.
@@ -646,11 +735,17 @@ if (webgpuLighting && localRadGi) webgpuLighting.uniforms.localRadiance = localR
 /** samples the map off the main thread (`?radianceWorker=0` keeps it on the main thread) */
 const radFeed = localRadMap && new URLSearchParams(location.search).get('radianceWorker') !== '0' ? RadianceFeed.create() : null;
 if (localRadMap) (window as unknown as { apexLocalRad?: RadianceMap }).apexLocalRad = localRadMap;   // dev/capture hook
+// Night light (nightLight.ts): real lamps and headlamps with bounced light on every material; ?nightlight=old keeps the terms painted into a few materials
+apexNight.on = USE_WEBGPU && !mobileProfile.isMobile && !/[?&]nightlight=old/.test(location.search);
 const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuLighting.uniforms, 246, mobileProfile.gpu.leanShaders) : null;
+tunnelRenderCfg.shared = tslRegionCtx?.shared;
 let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
 let webgpuPost: PlaykitPostHandle | null = null;
 let deferredBuilds: DeferredBuilds | null = null;
+let sharedInstancing: SharedInstancing | null = null;
 let renderBundles: RenderBundles | null = null;
+let uniformArena: UniformArena | null = null;
+let asyncPipelines: AsyncPipelines | null = null;
 // While a drive runs, ordinary world meshes build their shaders off the frame too (deferredBuilds.deferMesh): the countdown's first frames spent
 // 4.1 s in synchronous builds (2026-12-21 profile). The player's own car never sits out, and nothing outside the world scene is deferred, so post
 // passes and the menu showcase are untouched. Countdown long tasks 20.4 s -> 15.9 s, and 54.9 -> 43.9 s on a loaded machine (2026-12-21).
@@ -659,12 +754,13 @@ let renderBundles: RenderBundles | null = null;
 const DEFER_DRIVE = !/[?&]syncdrive=1/.test(location.search);
 function driveDeferMesh(object: THREE.Object3D, sc: unknown): boolean {
   if (sc !== scene || !driving) return false;
-  for (let o: THREE.Object3D | null = object; o; o = o.parent) if (o === driving.car) return false;
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) if (o === driving.car || o.userData.neverSitsOut) return false;     // nor the subway: a stairwell that sits out shows the lawn above it
   return true;
 }
 function setDriveDefer(on: boolean): void {
   if (!deferredBuilds || !DEFER_DRIVE) return;
   deferredBuilds.deferMesh = on ? driveDeferMesh : null;
+  if (!on && asyncPipelines?.compile) asyncPipelines.compile.budgetMs = asyncPipelines.compile.urgentMs = Infinity;
   if (!on) { deferredBuilds.startsPerFrame = 3; deferredBuilds.startBudgetMs = Infinity; deferredBuilds.sliceMs = 6; }
 }
 /** build starts per frame: generous while the countdown holds the car (the grid has hundreds of first-time shaders), gentle once racing */
@@ -672,15 +768,19 @@ function driveBuildBudget(countdown: boolean): void {
   if (!deferredBuilds?.deferMesh) return;
   deferredBuilds.startsPerFrame = countdown ? 64 : 8;
   deferredBuilds.startBudgetMs = countdown ? 10 : 3;
-  deferredBuilds.sliceMs = countdown ? 12 : 4;                 // between-frames starts: longer slices while the car is held on the grid
+  if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = countdown ? 60 : 4; asyncPipelines.compile.urgentMs = countdown ? Infinity : 12; }   // warm-ups; what the picture is missing
+  deferredBuilds.sliceMs = countdown ? 60 : 4;                 // between-frames starts: longer slices while the car is held on the grid
 }
 /** the countdown waits (up to 10 s from the grid) for deferred shaders, running or still queued, so GO never lands on a half-built street */
-const deferredPending = (): number => { if (!deferredBuilds?.deferMesh) return 0; const b = deferredBuilds.stats(); return b.pending + b.queued; };
+const deferredPending = (): number => { if (!deferredBuilds?.deferMesh) return 0; const b = deferredBuilds.stats(); return b.pending + b.queued + (asyncPipelines?.stats().pending ?? 0); };
 let webgpuReady = !USE_WEBGPU;
 let webgpuTerrainHandle: ApexIronportTerrainTslHandle | null = null;
 /** the Cliff Raceway's ground variant of the terrain material (cliffSurfaces.ts), on the tiles near the raceway only (applyCliffTerrainTiles) */
 let cliffTerrainHandle: ApexIronportTerrainTslHandle | null = null;
 const cliffZone = new THREE.Vector4(), CLIFF_ZONE_FADE = 280;
+/** ?stretch=1: Mill Road's own copy of the ground material, and its shoulders (showcaseStretch.ts) */
+let stretchTerrainHandle: ApexIronportTerrainTslHandle | null = null;
+let stretchShoulderMat: THREE.Material | null = null, stretchRoadMat: THREE.Material | null = null;
 let webgpuActiveLens: GameLens = 'none';
 // the default look (Kenne's pick, 2026-12-02): ARRI LogC to Rec709 at 55%, a filmic realism lift. A player's own choice, "none" included, wins.
 const DEFAULT_LUT = 'arri_logc_rec709', DEFAULT_LUT_AMT = 0.55;
@@ -788,6 +888,8 @@ sun.position.set(-9000, 12000, -6000);
 scene.add(sun);
 scene.add(sun.target);
 const sunDir = new THREE.Vector3(-0.5, 0.7, -0.4).normalize();
+/** the contact shadows' sun: the real one, turned toward the camera inside a tunnel, where their rays then meet nothing (no sun comes through the rock) */
+const contactDir = sunDir.clone(), _toEye = new THREE.Vector3();
 // The sun's shadows are cascaded: three shadow maps over 0 to 900 m (sharp around the car, softer across the street, soft over the district). `sun` stays as the
 // holder of the sun's colour and strength (the weather writes to it); the cascade lights copy it every frame and do the lighting and shadowing.
 // Settings > Graphics > Shadows: "cascaded" (default) or "basic" (the earlier single shadow map, lighter on weak GPUs); changing it reloads the page.
@@ -1040,14 +1142,23 @@ function yieldToBrowser(): Promise<void> { return new Promise((r) => setTimeout(
 // Background builds after the splash run in slices: each does ~SLICE_MS of work, then yields so the menu draws its frame.
 // `if (sliceSpent()) await yieldSlice();` inside a loop keeps its result identical, only spread over frames.
 // The budget follows the frame: work gets about as much time as the render takes (6-50 ms), so a frame is at most ~2x its render cost and the queue
-// still moves when the menu itself is slow (a fixed 6 ms slice of a 100 ms frame made the forest take a minute). In a race: a fixed 3 ms.
+// still moves when the menu itself is slow (a fixed 6 ms slice of a 100 ms frame made the forest take a minute). In a race: a quarter of it, 3-25 ms
+// (at a tenth, a machine already on slow frames took minutes to finish the city, and drove through missing curbs and trees meanwhile);
+// the car held on the grid counts as the menu.
 const SLICE_MS = 6;
 let sliceAt = performance.now();
 let rafMs = 16, rafLast = 0;
 const rafTrack = (t: number): void => { if (rafLast) rafMs = rafMs * 0.85 + Math.min(250, t - rafLast) * 0.15; rafLast = t; requestAnimationFrame(rafTrack); };
 requestAnimationFrame(rafTrack);
-function sliceSpent(): boolean { return performance.now() - sliceAt > (driving ? SLICE_MS / 2 : Math.min(50, Math.max(SLICE_MS, rafMs * 0.5))); }
-async function yieldSlice(): Promise<void> { await yieldToBrowser(); sliceAt = performance.now(); }
+/** a replay is playing: background building keeps to a sliver of each frame */
+let replayOn = false;
+function sliceSpent(): boolean { return performance.now() - sliceAt > (placeCover.up ? 50 : replayOn ? 3 : driving && driving.lock <= 0 ? Math.min(25, Math.max(SLICE_MS / 2, rafMs * 0.25)) : Math.min(50, Math.max(SLICE_MS, rafMs * 0.5))); }
+/** the grid is up and waiting for its shaders: background scenery stands aside, so the main thread finishes what the player is looking at */
+const gridHolding = (): boolean => !!gridWait && !gridWait.done && gridWait.s === driving;
+/** the same behind a club's curtain, once you are on foot */
+const clubHolding = (): boolean => clubCurtainUp() && !!driving && driving.lock <= 0 && walker.active;
+async function gridClear(): Promise<void> { while (gridHolding() || clubHolding()) await new Promise<void>((r) => setTimeout(r, 200)); }
+async function yieldSlice(): Promise<void> { await yieldToBrowser(); if (driving && (gridHolding() || clubHolding())) await gridClear(); sliceAt = performance.now(); }
 async function filterSliced<T>(list: readonly T[], keep: (it: T) => boolean): Promise<T[]> {
   const out: T[] = [];
   sliceAt = performance.now();
@@ -1263,6 +1374,9 @@ function setTimeOfDay(key: string): void {
   curTod.nightK = key === 'night' ? 1 : key === 'dusk' ? 0.55 : key === 'sunrise' ? 0.15 : key === 'sunset' ? 0.10 : 0;
   discLight.dark = curTod.nightK;
   curTod.mistBoost = key === 'sunrise' ? 0.54 : key === 'sunset' ? 0.42 : key === 'dusk' ? 0.42 : key === 'golden' ? 0.24 : 0.10;
+  const skyPhoto = key === 'clear' ? stretchSky() : null;                                 // ?stretch=1: the photographed sky sets the haze and the fill
+  if (skyPhoto) { curTod.fogCol.copy(skyPhoto.light.fog); curTod.hemiSky.copy(skyPhoto.light.hemiSky); curTod.hemiGround.copy(skyPhoto.light.hemiGround); }
+  sky.setPhysicalMix(skyPhoto ? 0 : 1);
   tintClouds(t.sun, t.hemiSky);
   sun.color.setHex(t.sun); sun.intensity = t.sunInt; sun.position.set(...t.sunPos); sunDir.set(...t.sunPos).normalize();
   hemi.color.setHex(t.hemiSky); hemi.groundColor.setHex(t.hemiGround); hemi.intensity = t.hemiInt;
@@ -1272,6 +1386,7 @@ function setTimeOfDay(key: string): void {
     if (scene.background instanceof THREE.Color) scene.background.setHex(t.fog);
     else scene.background = new THREE.Color(t.fog);
   }
+  if (skyPhoto) { hemi.color.copy(curTod.hemiSky); hemi.groundColor.copy(curTod.hemiGround); if (!mapMode) { scene.fog?.color.copy(curTod.fogCol); if (scene.background instanceof THREE.Color) scene.background.copy(curTod.fogCol); } }
   renderer.toneMappingExposure = t.exposure;
   scene.environmentIntensity = t.env;
   const skyName = resolveSkyTexName(t.sky.replace('sky_', 'sky2_'));
@@ -2023,8 +2138,12 @@ function meshH(xw: number, zw: number): number {
 
 /** the terrain tiles round the Cliff Raceway draw with its ground variant (cliffTerrainHandle); every other tile keeps the plain terrain material */
 function applyCliffTerrainTiles(): void {
-  if (!cliffTerrainHandle || !terrain) return;
-  const z = cliffZone, pad = CLIFF_ZONE_FADE + 60, box = new THREE.Box3();
+  applyGroundVariant(cliffTerrainHandle, cliffZone, CLIFF_ZONE_FADE, 'cliffsurf');
+  if (stretchTerrainHandle) applyGroundVariant(stretchTerrainHandle, stretch()!.zone, STRETCH_FADE, 'stretch');
+}
+function applyGroundVariant(handle: ApexIronportTerrainTslHandle | null, z: THREE.Vector4, fade: number, tag: string): void {
+  if (!handle || !terrain) return;
+  const pad = fade + 60, box = new THREE.Box3();
   let tiles = 0;
   terrain.updateMatrixWorld(true);
   terrain.traverse((o) => {
@@ -2032,9 +2151,9 @@ function applyCliffTerrainTiles(): void {
     if (!m.isMesh) return;
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
     box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld);
-    if (box.max.x > z.x - pad && box.min.x < z.z + pad && box.max.z > z.y - pad && box.min.z < z.w + pad) { m.material = cliffTerrainHandle!.material as unknown as THREE.Material; tiles++; }
+    if (box.max.x > z.x - pad && box.min.x < z.z + pad && box.max.z > z.y - pad && box.min.z < z.w + pad) { m.material = handle.material as unknown as THREE.Material; tiles++; }
   });
-  console.log('[cliffsurf] terrain meshes on the cliff ground variant', tiles);
+  console.log(`[${tag}] terrain meshes on the ${tag === 'cliffsurf' ? 'cliff' : tag} ground variant`, tiles);
 }
 const TERRAIN_LOD = !location.search.includes('terrainlod=0');               // distance LOD for the terrain tiles (enginePerf.populateTerrainLOD)
 function gridInput(): GridInput {
@@ -2122,10 +2241,7 @@ async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<voi
       gi: tslRegionCtx.gi,
       leanMode: perfTier !== 'high',
       // hero tex: streets and sidewalks at real-world scale with their own normal + roughness maps (the high tier's full shader only)
-      heroGround: perfTier === 'high' && HERO.tex ? {
-        asphaltNormal: loadPbr1K('ground_asphalt_dry_normal.png', false, 0x8080ff, 1024), asphaltRough: loadPbr1K('ground_asphalt_dry_roughness.png', false, 0xb8b8b8, 512),
-        paveNormal: loadPbr1K('ground_concrete_sidewalk_normal.png', false, 0x8080ff, 1024), paveRough: loadPbr1K('ground_concrete_sidewalk_roughness.png', false, 0xc8c8c8, 512),
-      } : undefined,
+      heroGround: perfTier === 'high' && HERO.tex,
     };
     webgpuTerrainHandle = createApexIronportTerrainTslMaterial(terrOpts);
     terrainMat = webgpuTerrainHandle.material as unknown as THREE.MeshStandardMaterial;
@@ -2144,6 +2260,16 @@ async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<voi
         reuseUniforms: webgpuTerrainHandle.uniforms,
       });
     }
+    const mill = STRETCH_ON && cs ? scenicData.find((r) => r.name === STRETCH_ROAD) : undefined;
+    if (cs && mill) {
+      // Mill Road is outside the city mask too, so the street maps are spare; the far rock scan is the cliff set's, which keeps the variant (with its
+      // road-distance map) inside WebGPU's 16 textures a stage
+      const st = setupStretch(mill);
+      const surf = { grass: cs.grass.diff, meadow: terrOpts.grassMap, grassMeanLum: cs.grass.meanLum, dirt: cs.dirt.diff, rock: cs.rock.diff, groundNrm: cs.groundNrm, rockNrma: cs.rockNrma, rockMeanLum: cs.rock.meanLum, zone: st.zone, fade: STRETCH_FADE, verge: st.verge };
+      stretchTerrainHandle = createApexIronportTerrainTslMaterial({ ...terrOpts, asphaltMap: cs.dirt.diff, paveMap: cs.dirt.diff, rockMap: cs.rock.diff, heroGround: undefined, cliffSurf: surf, reuseUniforms: webgpuTerrainHandle.uniforms });
+      stretchShoulderMat = createApexStretchShoulderTslMaterial({ cliffSurf: surf, gi: tslRegionCtx.gi, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }) as unknown as THREE.Material;
+      stretchRoadMat = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.82, leanMobile: perfTier !== 'high' || mobileProfile.isMobile, tileM: 8, surf: { asphalt: cs.asphalt, dirt: cs.dirt, width: mill.half * 2, tile: 3.2 } }) as unknown as THREE.Material;
+    }
   } else {
     terrainMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0, transparent: false });
     applyTerrainDetail(terrainMat);
@@ -2151,6 +2277,7 @@ async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<voi
   }
   terrain = new THREE.Group();
   terrain.name = 'terrain-tiles';
+  if (STILL_ON) markStill(terrain);
   if (TERRAIN_LOD) {
     // At 12 m per vertex the 120-cell tile radius is 1019 m. Keep full detail under the car.
     const tv = (USE_WEBGPU && perfTier !== 'high') ? Math.max(8, Math.min(120, 8 * Math.floor(90 / meta.mpp))) : 144;
@@ -2169,6 +2296,16 @@ async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<voi
   (window as unknown as { apexWater?: unknown }).apexWater = apexWater;                // review hook (scripts/apex-water-capture.mjs)
   waterSurface = new WaterSurface(scene, rw, rh, ext, edgeU.value, GRID.ox - rw / 2, GRID.oz - rh / 2, atmosphere, (x, z) => hAt(x, z), apexWater.swell);
   waterMesh = waterSurface.mesh;
+  // The lake bed carries on past the map's edge. Without it the haze, which reads depth, took the water there for sky and a ruled line ran across the lake.
+  {
+    const x0 = GRID.ox - rw / 2, z0 = GRID.oz - rh / 2, z1 = GRID.oz + rh / 2, F = 40000, lap = 24, bedY = -20, p: number[] = [], ix: number[] = [];
+    for (const [ax, az, bx, bz] of [[x0 - F, z0 - F, x0 + lap, z1 + F], [x0 + lap, z1 - lap, -830, z1 + F], [x0 + lap, z0 - F, x0 + rw * 0.68, z0 + lap]]) {
+      const k = p.length / 3; p.push(ax, bedY, az, bx, bedY, az, ax, bedY, bz, bx, bedY, bz); ix.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix);
+    const bed = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x0a1418 })); bed.name = 'lake-bed-apron'; bed.frustumCulled = false; bed.matrixAutoUpdate = false;
+    scene.add(bed);
+  }
 }
 
 function ribbon(pts: number[][], ys: number[] | null, width: number, color: number, lift: number): THREE.Mesh {
@@ -2375,13 +2512,8 @@ function buildHarbor(): void {
     put(cargoShip(seed++, b.len, b.beam, b.type === 'bulk' ? 'bulk' : 'container'), b.c[0], 0, b.c[1], phi + Q);
     put(tugboat(seed++), b.c[0] + ex[0] * (b.len * 0.42), 0, b.c[1] + ex[1] * (b.len * 0.42) + 28, phi + 0.25 + Q);
   }
-  // more ships moored along the deepwater approach
-  const extraBerths: [number, number, 'container' | 'bulk', number, number, number][] = [
-    [5840, -1620, 'container', 210, 32, phi],
-    [5480, -1040, 'bulk', 185, 28, phi + 0.12],
-    [6020, -1480, 'container', 195, 30, phi],
-  ];
-  for (const [sx, sz, stype, slen, sbeam, srot] of extraBerths) if (hAt(sx, sz) < -0.5) put(cargoShip(seed++, slen, sbeam, stype), sx, 0, sz, srot + Q);
+  // (no ships along the civic riverfront: its two old basins are marinas now, and Riverwalk Drive's low bridges close them to anything taller; the freight
+  // is up at the working port)
   harborGroup.add(harborDetail(h, (x, z) => Math.max(hAt(x, z), 1.6) * exag));
   // rail spurs: library ballasted track in 40 m lengths following the ground, a rake of wagons on every other spur
   h.rail.forEach((r, ri) => {
@@ -2639,116 +2771,113 @@ async function buildStreetMarks(): Promise<void> {
     const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), list.length);
     list.forEach((m, i) => im.setMatrixAt(i, m));
     im.receiveShadow = true; im.frustumCulled = false;
-    streetGroup.add(im);
+    streetGroup.add(asGroundPaint(im));
   }
   console.log('street marks', white.length, yellow.length);
 }
-// Curb stones and a raised sidewalk along every street edge that has one (lines traced from the mask by tools/build_curbs.py): a 17 cm vertical stone face, a rounded
-// top, and the sidewalk slab 17 cm above the carriageway, so the street no longer melts into the pavement. Not along the race circuit, whose barriers and racing
+// The city's curbs and sidewalks (cityCurbs.ts) along the exact street edges baked by tools/bake_city_edges.py. Not along the race circuit, whose barriers and racing
 // surface own those edges.
-async function buildCurbs(): Promise<void> {
-  const res = await fetch(BASE + 'city_curbs.json');
-  if (!res.ok) return;
-  const lines = (await res.json()) as number[][];
-  const H = 0.17, TOP = 0.24, SLAB = 3.7;
-  const pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
-  const tint = (c: number): number[] => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
-  const cFace = tint(0xb4b2ab), cTop = tint(0xc6c4bd), cSlab = tint(0xd2d0c9);
-  const quad = (a: number[], b: number[], c: number[], d: number[], color: number[]): void => {
-    const base = pos.length / 3;
-    for (const p of [a, b, c, d]) { pos.push(p[0], p[1], p[2]); uv.push(p[0] / 1.7, p[2] / 1.7); col.push(color[0], color[1], color[2]); }
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  };
-  const tri = (a: number[], b: number[], c: number[], color: number[]): void => {
-    const base = pos.length / 3;
-    for (const p of [a, b, c]) { pos.push(p[0], p[1], p[2]); uv.push(p[0] / 1.7, p[2] / 1.7); col.push(color[0], color[1], color[2]); }
-    idx.push(base, base + 1, base + 2);
-  };
-  let cornerAprons = 0;
-  for (const ln of lines) {
-    let prevSeg: { ex: number; ez: number; nx: number; nz: number; tx: number; tz: number; y0: number; B1: number[]; D1: number[]; F1: number[] } | null = null;
-    for (let i = 0; i + 7 < ln.length; i += 4) {
-      const px = ln[i], pz = ln[i + 1], qx = ln[i + 4], qz = ln[i + 5], nx = ln[i + 6], nz = ln[i + 7];
-      if (Math.hypot(qx - px, qz - pz) > 40) { prevSeg = null; continue; }
-      const mx = (px + qx) / 2, mz = (pz + qz) / 2;
-      // The curb file predates runtime street repairs. Match the same edited
-      // pixels used by the road shader and the physics surface lookup.
-      if (roadMask && retiredPavement.size) {
-        const col = Math.floor((mx-maskVec.x)*roadMask.w/maskVec.z);
-        const row = Math.floor((mz-maskVec.y)*roadMask.h/maskVec.w);
-        if (col>=0 && col<roadMask.w && retiredPavement.has(4*(row*roadMask.w+col))) { prevSeg = null; continue; }
-      }
-      let shift = 0;
-      const dRoad = roadDist(mx, mz);
-      if (dRoad < 7.8) {
-        // along the race circuit the racing surface and the barriers cover the street's own edge: start the curb behind the barriers instead, and skip the cross streets
-        let best = 1e18, bi = -1;
-        for (let k = 0; k < cityPath.length; k++) { const d2 = (cityPath[k].x - mx) ** 2 + (cityPath[k].z - mz) ** 2; if (d2 < best) { best = d2; bi = k; } }
-        if (bi < 0) { prevSeg = null; continue; }
-        const a = cityPath[bi], b = cityPath[(bi + 1) % cityPath.length];
-        const tl = Math.hypot(b.x - a.x, b.z - a.z) || 1, sl = Math.hypot(qx - px, qz - pz) || 1;
-        const par = Math.abs(((b.x - a.x) * (qx - px) + (b.z - a.z) * (qz - pz)) / (tl * sl));
-        if (par < 0.85) { prevSeg = null; continue; }
-        shift = Math.max(0, 7.8 - Math.sqrt(best));
-      }
-      const sx = nx * shift, sz = nz * shift;
-      const segLen = Math.hypot(qx - px, qz - pz);
-      if (segLen < 0.2 || hAt(px + sx, pz + sz) < 1.2 || hAt(qx + sx, qz + sz) < 1.2 || trenchHole(mx + sx, mz + sz)) { prevSeg = null; continue; }
-      const y0p = meshH(px + sx, pz + sz) + 0.01, y0q = meshH(qx + sx, qz + sz) + 0.01;
-      // Civil-engineering guard: skip impossible vertical/cliff curb shards and drape outer sidewalk slab cleanly to terrain
-      if (Math.abs(y0q - y0p) / segLen > 0.24) { prevSeg = null; continue; }
-      const exP = px + sx + nx * SLAB, ezP = pz + sz + nz * SLAB;
-      const exQ = qx + sx + nx * SLAB, ezQ = qz + sz + nz * SLAB;
-      const ySlabP = Math.max(y0p + H - 0.22, Math.min(y0p + H + 0.22, meshH(exP, ezP) + 0.06));
-      const ySlabQ = Math.max(y0q + H - 0.22, Math.min(y0q + H + 0.22, meshH(exQ, ezQ) + 0.06));
-      const A0 = [px + sx, y0p, pz + sz], B0 = [qx + sx, y0q, qz + sz], A1 = [px + sx, y0p + H, pz + sz], B1 = [qx + sx, y0q + H, qz + sz];
-      const C1 = [px + sx + nx * TOP, y0p + H, pz + sz + nz * TOP], D1 = [qx + sx + nx * TOP, y0q + H, qz + sz + nz * TOP];
-      const E1 = [exP, ySlabP, ezP], F1 = [exQ, ySlabQ, ezQ];
-      quad(A0, B0, B1, A1, cFace);
-      quad(A1, B1, D1, C1, cTop);
-      quad(C1, D1, F1, E1, cSlab);
-      // Close outward-opening sidewalk/curb corner wedges along continuous curb polylines (zero road encroachment).
-      if (prevSeg && Math.hypot(px + sx - prevSeg.ex, pz + sz - prevSeg.ez) < 0.6) {
-        const dDot = prevSeg.tx * nx + prevSeg.tz * nz;
-        const nDot = Math.max(-1, Math.min(1, prevSeg.nx * nx + prevSeg.nz * nz));
-        if (dDot > 0.05 && nDot < 0.996) {
-          const da = Math.atan2(prevSeg.nx * nz - prevSeg.nz * nx, nDot);
-          const a0 = Math.atan2(prevSeg.nz, prevSeg.nx);
-          const steps = Math.max(1, Math.min(4, Math.ceil(Math.abs(da) / 0.35)));
-          const cx = (prevSeg.ex + px + sx) * 0.5, cz = (prevSeg.ez + pz + sz) * 0.5;
-          const yc = (prevSeg.y0 + y0p) * 0.5;
-          const lip = [cx, yc + H, cz];
-          let pTop = prevSeg.D1, pOut = prevSeg.F1;
-          for (let k = 1; k <= steps; k++) {
-            const ang = a0 + (da * k) / steps;
-            const cnx = Math.cos(ang), cnz = Math.sin(ang);
-            const cTopPt = k === steps ? C1 : [cx + cnx * TOP, yc + H, cz + cnz * TOP];
-            const ox = cx + cnx * SLAB, oz = cz + cnz * SLAB;
-            const cOutPt = k === steps ? E1 : [ox, Math.max(yc + H - 0.22, Math.min(yc + H + 0.22, meshH(ox, oz) + 0.06)), oz];
-            tri(lip, pTop, cTopPt, cTop);
-            quad(pTop, cTopPt, cOutPt, pOut, cSlab);
-            pTop = cTopPt; pOut = cOutPt;
-          }
-          cornerAprons++;
-        }
-      }
-      prevSeg = { ex: qx + sx, ez: qz + sz, nx, nz, tx: (qx - px) / segLen, tz: (qz - pz) / segLen, y0: y0q, B1, D1, F1 };
-    }
+// ---------- the street districts, Belle Isle and the permanent tracks (2026-12-25) ----------
+let districtStreetsDone = false, streetNight: ((n: number) => void)[] = [];
+const curbSurface = (): THREE.Material => (USE_WEBGPU ? groundMeshMaterial('city', THREE.DoubleSide)
+  : new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512), vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+const districtStreets = (): ScenicRoad[] => scenicData.filter((r) => r.civic === 'street');
+/** kerbs, footways, corners, lamps and street trees of the riverfront's, the port's and Lumina's streets (streetDistricts.ts) */
+async function buildDistrictStreets(): Promise<void> {
+  if (districtStreetsDone) return; districtStreetsDone = true;
+  const edges = await regionJson<DistrictEdges>(BASE + 'district_edges.json'); if (!edges) return;
+  const d = await buildStreetDistricts({ edges, roads: districtStreets(), ground: (x, z) => meshH(x, z), dry: (x, z) => hAt(x, z) > 1.2, curbMat: curbSurface(), asphalt: cityRoadMat ?? new THREE.MeshStandardMaterial({ color: 0x3a3a3c, roughness: 0.95 }), yieldFn: yieldBoot });
+  furnitureGroup.add(d.group); driveSurfaces.push(...d.decks); surfGrid.invalidate();
+  nightLamps.set('districts', d.lamps); streetNight.push(d.setNight); d.setNight(curTod.nightK);
+  for (const [x, y, z] of d.poles) worldPhys.addBreakable(x, y, z, 'pole', 0.5);
+  const planted = d.trees.filter((t) => !insideBuilding(t[0], t[1], 2.5));
+  if (planted.length) { const tf = await mkTrees(planted, hAt, () => exag, false, true); if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.58 : 0.76); scapeGroup.add(tf.group); treeFields.push(tf); for (const t of planted) worldPhys.addSolidCylinder(t[0], t[1], 0.3, 'tree'); }
+  scheduleCullerReindex(); console.log('district streets', JSON.stringify(d.stats));
+}
+function landscapeJson(): Promise<LandscapeData | null> { return regionJson<LandscapeData>(BASE + 'landscape.json'); }
+/** the park paths, the vineyard, the headland (landscape.ts); its trees are planted with the forest */
+async function buildLandscapes(): Promise<void> {
+  const data = await landscapeJson(); if (!data) return;
+  const pave = new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512), color: 0xd9cdb6, roughness: 0.94, side: THREE.DoubleSide });
+  const L = buildLandscape(data, { ground: (x, z) => meshH(x, z), leaf: leafTex(), pave, board: timberBoardwalkMat(), lean: IS_PHONE || (USE_WEBGPU && perfTier === 'low') });
+  for (const f of L.fields) for (const c of f.group.children) { const m = c as THREE.InstancedMesh, b = m.boundingSphere!; m.userData.chunked = true; m.frustumCulled = true; chunkList.push({ m, cx: b.center.x, cz: b.center.z, r: b.radius, baseCastShadow: false, maxDist: f.far, maxShadowDist: f.shadow }); }
+  await yieldBoot(); furnitureGroup.add(L.group); driveSurfaces.push(...L.decks); surfGrid.invalidate(); nightLamps.set('landscape', L.lamps);
+  for (const q of L.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
+  scheduleCullerReindex(); console.log('district landscape', JSON.stringify(L.stats));
+}
+let harborYardPlan: Yard[] = [];
+/** the port's container and bulk yards behind the street fronts (harborYards.ts) */
+async function buildHarborYardsStep(): Promise<void> {
+  if (!harborYardPlan.length) return;
+  const y = buildHarborYards(harborYardPlan, { ground: (x, z) => meshH(x, z), apron: new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512), color: 0xb9b6ae, roughness: 0.95 }) });
+  await yieldBoot(); mergeByMaterial(y.group, 400); furnitureGroup.add(y.group); driveSurfaces.push(...y.decks); surfGrid.invalidate();
+  for (const q of y.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
+  scheduleCullerReindex(); console.log('harbor yards', JSON.stringify(y.counts));
+}
+async function buildIsle(): Promise<void> {
+  const data = await regionJson<IsleData>(BASE + 'belle_isle.json'); if (!data) return;
+  const isle = buildBelleIsle(data, { ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 0.6, bridge: scenicData.find((r) => r.name === 'MacArthur Bridge'), road: (x, z, pad) => onRoadFoot(x, z, pad),
+    mats: { sand: new THREE.MeshStandardMaterial({ color: 0xdcc99a, roughness: 1 }), court: new THREE.MeshStandardMaterial({ color: 0x55705c, roughness: 0.9 }) } });
+  await yieldBoot(); mergeByMaterial(isle.group, 500); furnitureGroup.add(isle.group);
+  for (const b of isle.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'building');
+  if (isle.trees.length) { const tf = await mkTrees(isle.trees, hAt, () => exag); if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.58 : 0.76); scapeGroup.add(tf.group); treeFields.push(tf); for (const t of isle.trees) worldPhys.addSolidCylinder(t[0], t[1], 0.42, 'tree'); }
+  scheduleCullerReindex(); console.log('belle isle', JSON.stringify(isle.counts), isle.trees.length, 'trees');
+}
+/** kerbs, run-off, tyre walls, boards, posts and stands of the permanent tracks (lumina/trackDressing.ts) */
+async function buildTrackDressings(): Promise<void> {
+  const gravel = new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_gravel_rally.png', true, 0xb5a88e, 512), color: 0xada593, roughness: 1, metalness: 0 });
+  for (const c of luminaLines.values()) if (c.kind === 'track') {
+    const d = dressTrack(c, { ground: (x, z) => meshH(x, z), gravel, asphalt: cityRoadMat ?? new THREE.MeshStandardMaterial({ color: 0x3a3a3c, roughness: 0.95 }), free: (x, z, r) => !onRoadFoot(x, z, r) && !insideBuilding(x, z, r) && !onSiteLot(x, z, r), pit: (x, z) => pitNear(x, z, 3) });
+    furnitureGroup.add(d.group); driveSurfaces.push(...d.decks); for (const q of d.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
+    console.log('track', c.id, JSON.stringify(d.counts)); await yieldBoot();
   }
-  if (!pos.length) return;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  const curbMap = loadPbr1K('ground_curb_granite.png', true, 0x8e8d88, 512);
-  const curbNorm = loadPbr1K('ground_curb_granite_normal.png', false, 0x8080ff, 512);
-  const curbRough = loadPbr1K('ground_curb_granite_roughness.png', false, 0xd0d0d0, 512);
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: curbMap, normalMap: curbNorm, normalScale: new THREE.Vector2(1.1, 1.1), roughnessMap: curbRough, vertexColors: true, roughness: 0.88, metalness: 0.02, side: THREE.DoubleSide }));
-  m.receiveShadow = true; m.castShadow = false; m.frustumCulled = false;
-  streetGroup.add(m);
-  console.log('curbs', lines.length, 'lines', pos.length / 12, 'quads', cornerAprons, 'corner aprons');
+  surfGrid.invalidate(); scheduleCullerReindex();
+}
+async function buildCurbs(): Promise<void> {
+  const res = await fetch(BASE + 'city_edges.json');
+  if (!res.ok) return;
+  const { curbs } = (await res.json()) as { curbs: CurbLine[] };
+  await yieldBoot();
+  const chunks: ReturnType<typeof buildCurbBuffers>['chunks'] = new Map(); let metres = 0, ramps = 0;
+  const curbOpts: Parameters<typeof buildCurbBuffers>[1] = {
+    ground: meshH,
+    shift: (x, z, nx, nz, tx, tz) => {
+      if (roadMask && retiredPavement.size) {                                            // a street the runtime repairs took away
+        const c = Math.floor((x - nx - maskVec.x) * roadMask.w / maskVec.z), r = Math.floor((z - nz - maskVec.y) * roadMask.h / maskVec.w);
+        if (c >= 0 && c < roadMask.w && retiredPavement.has(4 * (r * roadMask.w + c))) return null;
+      }
+      let sh = 0;
+      if (roadDist(x, z) < 7.8) {
+        // the racing surface and the barriers cover the street's own edge: the curb starts behind the barriers, and there is none on the cross streets
+        let best = 1e18, bi = -1;
+        for (let k = 0; k < cityPath.length; k++) { const d2 = (cityPath[k].x - x) ** 2 + (cityPath[k].z - z) ** 2; if (d2 < best) { best = d2; bi = k; } }
+        if (bi < 0) return null;
+        const a = cityPath[bi], b = cityPath[(bi + 1) % cityPath.length], tl = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        if (Math.abs(((b.x - a.x) * tx + (b.z - a.z) * tz) / tl) < 0.85) return null;
+        sh = Math.max(0, 7.8 - Math.sqrt(best));
+      }
+      const X = x + nx * sh, Z = z + nz * sh;
+      return hAt(X, Z) < 1.2 || trenchHole(X, Z) || trenchHole(X + nx * 1.5, Z + nz * 1.5) ? null : sh;
+    },
+  };
+  sliceAt = performance.now();
+  for (let i = 0; i < curbs.length; i += 8) { const part = buildCurbBuffers(curbs.slice(i, i + 8), curbOpts, chunks); metres += part.metres; ramps += part.ramps; if (sliceSpent()) await yieldSlice(); }
+  await yieldBoot();
+  const mat = USE_WEBGPU ? groundMeshMaterial('city', THREE.DoubleSide)
+    : new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512), vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+  const pjc = ensurePjCity();
+  if (pjc) { tagCityGround(mat); streetGroup.add(pjc.streets.host.object as unknown as THREE.Object3D); }
+  sliceAt = performance.now();
+  for (const one of chunks) {
+    if (sliceSpent()) await yieldSlice();
+    const m = curbMeshes(new Map([one]), mat)[0];
+    // ?pjcity: the Plajah renderer draws the chunk and no three mesh is made (in the measuring mode both exist, and one is shown)
+    const taken = pjc?.takeCurb(m);
+    if (taken && !PJCITY_BOTH) { m.geometry.dispose(); continue; }
+    if (taken) { m.visible = !pjCityOn; pjCurbTwins.push(m); }
+    streetGroup.add(m);
+  }
+  console.log('curbs', Math.round(metres / 1000), 'km,', ramps, 'corner ramps,', chunks.size, 'chunks');
 }
 
 // ---------- tree sprites (cross cards) ----------
@@ -2826,12 +2955,15 @@ function patchTreeCard(mat: THREE.MeshStandardMaterial, lod: boolean): void {
   };
   mat.customProgramCacheKey = () => (lod ? 'treecard-lod-v4' : 'treecard-v4');
 }
-function addTreeCards(parent: THREE.Object3D, list: { x: number; z: number; def: SpriteDef; h: number }[], lod = false): void {
+/** a layer of tree cards, a cell at a time: the whole forest at once was 0.5 s of a race */
+async function addTreeCards(parent: THREE.Object3D, list: { x: number; z: number; def: SpriteDef; h: number }[], lod = false): Promise<void> {
   const by = new Map<SpriteDef, typeof list>();
   for (const t of list) { if (!by.has(t.def)) by.set(t.def, []); by.get(t.def)!.push(t); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
   const CELL_SZ = (USE_WEBGPU && perfTier !== 'high') ? 2600 : 1800;
-  by.forEach((arr, def) => {
+  const axis = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3();
+  sliceAt = performance.now();
+  for (const [def, arr] of by) {
     const mkey = def.file + (lod ? ':lod' : '');
     let mat = spriteMats.get(mkey);
     if (!mat) {
@@ -2855,13 +2987,14 @@ function addTreeCards(parent: THREE.Object3D, list: { x: number; z: number; def:
     }
     for (const sub of buckets.values()) {
       const im = new THREE.InstancedMesh(crossGeo, mat, sub.length);
-      sub.forEach((t, i) => {
-        const hh = t.h, ww = hh * def.w / def.h;
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((t.x * 7.3 + t.z * 3.1) % 6.283));
-        m4.compose(new THREE.Vector3(t.x, hAt(t.x, t.z) * exag - hh * 0.04, t.z), q, new THREE.Vector3(ww, hh, ww));
+      for (let i = 0; i < sub.length; i++) {
+        if ((i & 511) === 511 && sliceSpent()) await yieldSlice();
+        const t = sub[i], hh = t.h, ww = hh * def.w / def.h;
+        q.setFromAxisAngle(axis, ((t.x * 7.3 + t.z * 3.1) % 6.283));
+        m4.compose(at.set(t.x, hAt(t.x, t.z) * exag - hh * 0.04, t.z), q, size.set(ww, hh, ww));
         im.setMatrixAt(i, m4);
         im.setColorAt(i, col.setScalar(0.8 + ((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1 * 0.3));
-      });
+      }
       im.instanceMatrix.needsUpdate = true;
       im.computeBoundingSphere();
       const bs = im.boundingSphere!;
@@ -2870,7 +3003,7 @@ function addTreeCards(parent: THREE.Object3D, list: { x: number; z: number; def:
       parent.add(im);
       chunkList.push({ m: im, cx: bs.center.x, cz: bs.center.z, r: bs.radius, baseCastShadow: false, maxDist: (USE_WEBGPU && perfTier !== 'high') ? 900 : 1750, maxShadowDist: 0 });
     }
-  });
+  }
 }
 interface TreeLayer { group: THREE.Group; setWind(w: number): void; setQuality(scale: number): void; update(dt: number, cam: THREE.Vector3, view?: THREE.Vector3, focalPx?: number): void }
 const treeView = new THREE.Vector3();
@@ -2896,6 +3029,11 @@ let industrialRaw: { xz: number[][]; sectors: Record<string, number[]> } | null 
 /** where a road crosses the Ironworks course (graded flush with it): the course's barriers open there in free roam and close for the race */
 let indCrossings: { x: number; z: number; ax: number; az: number; along: number }[] = [];
 const streetCourses = new Map<string, ReturnType<typeof buildIndustrialCircuit>>();
+/** Lumina's street courses (src/lumina/courses.ts): their lines (with the streets' and the bridge deck's heights, a barrier face per point), the line as
+ *  {x, z} for the corridor physics, and their race-day dressing once built */
+const luminaLines = new Map<string, LuminaCourse>();
+const luminaPaths = new Map<string, { x: number; z: number }[]>();
+const luminaBuilt = new Map<string, LuminaCourseBuild>();
 /** the industrial districts' lots (each building with its yard, on its pad): nothing grows on them. 32 m cells */
 const districtLots = new Map<number, { x: number; z: number; hw: number; hd: number; c: number; s: number }[]>();
 function addDistrictLots(lots: { x: number; z: number; hw: number; hd: number; c: number; s: number }[]): void {
@@ -2911,8 +3049,66 @@ let industrialRailSpans: ({ pts: [number, number, number][]; half: number } | un
 let industrialCarried: { line: number; from: number; to: number }[] = [];
 let industrialEarthwork: ((x: number, z: number) => boolean) | null = null;   // the civil pass: inside the Ironworks' cuttings and on its embankments (no trees)           // what each grade feature crosses: the rail's / the highway's own height there (the civil pass sets the rail bridge on it)
 let indNear: ((x: number, z: number, r: number) => boolean) | null = null;
+let railCover: ((x: number, y: number, z: number) => boolean) | null = null, railCoverNet: unknown = null;
+/** the camera is inside a railway tunnel or an underground station (not on the street over it) */
+const cameraUnderground = (): boolean => {
+  const net = simPlan?.net; if (!net) return false;
+  if (railCoverNet !== net) { railCoverNet = net; railCover = railShelter(net); }
+  return railCover!(camera.position.x, camera.position.y, camera.position.z);
+};
+/** the metro's tunnels and stations: lit by their own lamps. Going down, the sun and the sky are left behind and the eye settles on the lamps' light */
+const METRO_HIDES = new Set(['streets', 'world-physics-debris', 'forest', 'scape', 'roof-group', 'city', 'harbor-group', 'furniture', 'remote-cars', 'ai-cars', 'traffic-cars', 'terrain-tiles', 'air', 'CountrysideWildlifeAndLivestock', 'river-bridges', 'hidden-roads',
+  'lumina-bay-bridge', 'lumina-city', 'vegetation', 'ironport-signature-towers', 'ironport-plajah-architecture', 'player-car', 'salt-mine-head', 'dirt-stones']);
+/** metres to the nearest place the metro comes up into the day: far from one, nothing on the surface can be seen */
+function metroDay(net: { lines: { city?: boolean; profile: { pts: number[][]; mode: string[] } }[] }): number {
+  let d = 1e9; for (const l of net.lines) if (l.city) l.profile.pts.forEach((p, i) => { if (l.profile.mode[i] !== 'tunnel') d = Math.min(d, Math.hypot(p[0] - camera.position.x, p[1] - camera.position.z)); }); return d;
+}
+let metroCover: ((x: number, y: number, z: number) => boolean) | null = null, metroCoverNet: unknown = null, metroK = 0, metroAt = 0;
+const metroSky = new THREE.Color(0xfff1da), metroFloor = new THREE.Color(0x4a443b);
+function metroLight(): (() => void) | null {
+  const net = simPlan?.net; if (!net) return null;
+  if (metroCoverNet !== net) { metroCoverNet = net; metroCover = railShelter({ ...net, lines: net.lines.filter((l) => l.city) }); }
+  const below = !mapMode && metroCover!(camera.position.x, camera.position.y, camera.position.z), t = performance.now(), dt = Math.min(0.1, (t - metroAt) / 1000); metroAt = t;
+  metroK = replay.active && replay.cameraCut ? +below : Math.max(0, Math.min(1, metroK + (below ? dt : -dt) / 0.7));
+  if (metroK <= 0) return null;
+  const k = metroK * metroK * (3 - 2 * metroK), s = sun.intensity, h = hemi.intensity, e = scene.environmentIntensity, x = renderer.toneMappingExposure, fog = scene.fog, sky = hemi.color.clone(), gnd = hemi.groundColor.clone();
+  // trains and people have no baked light of their own: a warm fill from overhead at the platforms' level stands in for the lamps
+  sun.intensity = s * (1 - k); hemi.intensity = h + (0.42 - h) * k; hemi.color.lerp(metroSky, k); hemi.groundColor.lerp(metroFloor, k); scene.environmentIntensity = e * (1 - 0.94 * k); renderer.toneMappingExposure = x + (SUBWAY_EXPOSURE - x) * k; if (k > 0.5) scene.fog = null;
+  const off = metroK >= 1 && metroDay(net) > 260 ? scene.children.filter((c) => c.visible && METRO_HIDES.has(c.name)) : []; for (const c of off) c.visible = false;
+  return () => { for (const c of off) c.visible = true; sun.intensity = s; hemi.intensity = h; hemi.color.copy(sky); hemi.groundColor.copy(gnd); scene.environmentIntensity = e; renderer.toneMappingExposure = x; scene.fog = fog; };
+}
 let simPlan: SimPlan | null = null;                 // road graph, rails and airfield from the map editor (src/simLayer.ts)
 let simLayer: SimLayer | null = null;
+let warmClub: ((root: THREE.Object3D) => Promise<unknown>) | undefined;
+tunnelRenderCfg.node = USE_WEBGPU;                    // before any builder asks (the towns' sidewalks, the metro)
+if (USE_WEBGPU) {
+  // like warmWeather: through the post pass the game draws with (its target is part of every pipeline's key), on a camera layer of its own, one at a time
+  let queue: Promise<unknown> = Promise.resolve();
+  // a Blue Lantern room does not stand in line behind the city, and is built as it will be drawn: with the city out of the picture
+  tunnelRenderCfg.warm = (root) => (queue = queue.then(() => warmNow(root)).catch(() => undefined));
+  warmClub = async (root) => {
+    if (!clubIn?.active) return; const undo = clubIn.dimWorld(sun, hemi, scene, renderer, [walker.mesh]); let job: Promise<unknown> | undefined;
+    const c = asyncPipelines?.compile; if (c) c.front = true;
+    try { job = warmNow(root, root.parent === scene); } finally { undo(); if (c) c.front = false; }                // the room whole; a musician as they stand (their hidden parts were most of the work)
+    await job;
+  };
+  /** `all`: hidden parts too (what will be switched on later); otherwise only what shows once the root does */
+  const warmNow = (root: THREE.Object3D, all = true): Promise<unknown> | undefined => {
+    const was: [THREE.Object3D, number, boolean, boolean][] = [], lane = 30;
+    const mark = (o: THREE.Object3D): void => { was.push([o, o.layers.mask, o.frustumCulled, o.visible]); o.layers.enable(lane); };
+    const take = (o: THREE.Object3D): void => { mark(o); o.frustumCulled = false; if (all) o.visible = true; };
+    // people as they stand, wherever they are: their hidden parts were most of the work
+    const walk = (o: THREE.Object3D): void => { if (o.name === 'club-band' || o.name === 'club-guests') { mark(o); o.traverseVisible(take); return; } take(o); for (const c of o.children) walk(c); };
+    if (all) walk(root); else { mark(root); root.visible = true; root.traverseVisible(take); }
+    for (let p = root.parent; p && p !== scene; p = p.parent) { mark(p); p.visible = true; }
+    scene.traverse((o) => { if ((o as THREE.Light).isLight) mark(o); });
+    const lc = camera.clone(); lc.layers.set(lane); lc.updateMatrixWorld();
+    let job: Promise<unknown> | undefined;
+    try { job = webgpuPost && fxOn ? webgpuPost.warm(scene, lc) : (renderer as unknown as { compileAsync(s: THREE.Object3D, c: THREE.Camera, t?: THREE.Scene): Promise<void> }).compileAsync(scene, lc, scene); } catch { /* built in the frame instead */ }
+    for (const [o, mask, culled, vis] of was.reverse()) { o.layers.mask = mask; o.frustumCulled = culled; o.visible = vis; }   // the render list is gathered by now
+    return job;
+  };
+}
 /** the airfields' fenced airside (sim/airfieldClear.ts): roads go round it, nothing is built in it or up into the approach; set at boot */
 let airfieldKeeps: KeepOut[] = [];
 /** the terminals: landside, outside the fence, but no other building on their site */
@@ -2957,6 +3153,8 @@ let refDress: RefDressing | null = null;                                        
 let parked: ReturnType<typeof buildParkedCars> | null = null;                         // parked cars at the curbs and in driveways
 let festProg: FestProgress | null = null;                                             // Chora Fest progression
 let festMap: ReturnType<typeof createFestMap> | null = null;                         // the designed navigation map (src/festMap.ts)
+/** ?drive=mill: a playtest link, in the car at the foot of Mill Road at midday as soon as the splash lifts (with or without ?stretch=1, so the two compare) */
+const MILL_DRIVE = new URLSearchParams(location.search).get('drive') === 'mill';
 let freeSpawn: { p: number[]; q: number[] } | null = null;                             // where the next free roam starts (fast travel)
 let parkingLots: ReturnType<typeof buildParkingLots> | null = null;
 let parkingData: number[][] | null = null;
@@ -3014,7 +3212,7 @@ async function startLandscape(): Promise<void> {
       const dx = px - x, dz = pz - z, L = Math.hypot(dx, dz) || 1; return [dx / L, dz / L];
     },
     ground: (x, z) => meshH(x, z),
-    ok: (x, z) => grassOk(x, z),
+    ok: (x, z) => grassOk(x, z) && !inHillPark(x, z),
     populated: (x, z) => cells.has(k(Math.floor(x / C), Math.floor(z / C))),
     roadNear: (x, z, pad) => paintedRoad(x, z, pad) || (FOOT_KEEP && onRoadFoot(x, z, pad, true)),
     buildingNear: (x, z, m) => insideBuilding(x, z, m),
@@ -3038,6 +3236,26 @@ async function mkTrees(pts: number[][], h: (x: number, z: number) => number, ex:
     const { EzTreeField } = await ezForestMod;
     return new EzTreeField(pts, h, ex, syncCardLod, activeStreetGrid, daylightWeight, await heroes, streetPlanting);
   } catch (e) { console.warn('high-quality trees unavailable, using simple trees', e); return new TreeField(pts, h, ex); }
+}
+/** the trees in the tower plazas' planters: the same trees as the streets', cards beyond their reach */
+let plazaTrees: { field: TreeLayer; group: THREE.Group } | null = null;
+let plazaTreeSpots: { x: number; y: number; z: number; h: number }[] = [], parkTreeSpots: typeof plazaTreeSpots = [], plazaPlanting: Promise<void> = Promise.resolve();
+/** the plazas' planters and the freeway park's lawns share one field: whichever is ready later plants both */
+function plantPlazaTrees(spots: typeof plazaTreeSpots): Promise<void> {
+  plazaTreeSpots = spots;
+  const job = plazaPlanting.then(() => { const all = [...plazaTreeSpots, ...parkTreeSpots]; return all.length ? plantPlazaField(all) : undefined; });
+  plazaPlanting = job.catch(() => undefined);
+  return job;
+}
+async function plantPlazaField(list: typeof plazaTreeSpots): Promise<void> {
+  const at = new Map(list.map((t) => [`${t.x},${t.z}`, t.y])), key = (t: { x: number; z: number }): number => ((t.x * 0.37 + t.z * 0.73) % 1 + 1) % 1;
+  const field = await mkTrees(list.map((t) => [t.x, t.z, 0, key(t), t.h / (12 + key(t) * 7)]), (x, z) => at.get(`${x},${z}`) ?? hAt(x, z) * exag, () => 1, false, true);
+  if (USE_WEBGPU && perfTier !== 'high') field.setQuality(0.58);
+  const group = new THREE.Group(), sp = await loadSprites(); group.name = 'plaza-trees';
+  await addTreeCards(group, list.map((t) => ({ x: t.x, z: t.z, def: sp.urban[Math.floor(key(t) * sp.urban.length) % sp.urban.length], h: t.h })), true);
+  if (plazaTrees) { plazaTrees.group.removeFromParent(); const i = treeFields.indexOf(plazaTrees.field); if (i >= 0) treeFields.splice(i, 1); }
+  group.add(field.group); scene.add(group); treeFields.push(field); plazaTrees = { field, group };
+  scheduleCullerReindex();
 }
 // ---------- keep trees and grass off the roads ----------
 // Every circuit's centreline, the coastal highway and the painted road mask are checked: nothing grows on tarmac, pavement or the course.
@@ -3101,7 +3319,7 @@ function ensureRoadFoot(): NonNullable<typeof roadFoot> {
   }
   for (const [id, c] of Object.entries(meta.circuits)) {
     if (c?.xz?.length > 1) {
-      const hw = id === 'pinewood_rally_stage' ? 4 : (id === IND || id === HARB || id === CIV || id === CIV_SHORT) ? 7.5 : id === 'great_lakes_cliff_raceway' ? 7 : 6;
+      const hw = id === 'pinewood_rally_stage' ? 4 : (id === IND || id === HARB || id === CIV || id === CIV_SHORT || luminaLines.has(id)) ? 7.5 : id === 'great_lakes_cliff_raceway' ? 7 : 6;
       line(c.xz, hw + 1.6, CLOSED_CIRCUITS.has(id));
     }
   }
@@ -3215,7 +3433,7 @@ function paintedRoad(x: number, z: number, pad: number, walk = false): boolean {
     const u = (x + ox - maskVec.x) / maskVec.z, v = (z + oz - maskVec.y) / maskVec.w;
     if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
     const i = ((Math.floor(v * roadMask.h) * roadMask.w) + Math.floor(u * roadMask.w)) * 4;
-    if (roadMask.data[i] > 90 || (walk && roadMask.data[i + 1] > 90)) return true;
+    if (roadMask.data[i] > 90 || roadMask.data[i + 3] < 128 || (walk && roadMask.data[i + 1] > 90)) return true;      // the freeway's cut counts: nothing stands over it
   }
   return false;
 }
@@ -3239,7 +3457,7 @@ function inBuiltZone(x: number, z: number): boolean {
 const inSubstation = (x: number, z: number, m: number): boolean => !!utilData?.substations.some((s) => Math.abs(x - s.x) < 22 + m && Math.abs(z - s.z) < 17 + m);
 function vegOk(x: number, z: number, extra = 0): boolean {
   if (extra === 0 && !growable(x, z, 6.5, 2.5, true)) return false;
-  if (inTunnelCut(x, z)) return false;                                                  // nor in a tunnel's cutting under its rock lid
+  if (inTunnelCut(x, z) || onSitePaving(x, z)) return false;                             // nor in a tunnel's cutting under its rock lid, nor on a site's paving
   if (FOOT_KEEP && onRoadFoot(x, z, 1 + extra)) return false;                                     // a tree's trunk and crown clear of every road as built
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.6 + extra) || countryScenes.dirtNear(x, z, 0.9 + extra))) return false;
   if (bridgeNear && bridgeNear(x, z, 13 + extra)) return false;
@@ -3293,14 +3511,16 @@ const worldPhys = new WorldCollisionAndBreakables();
 scene.add(worldPhys.group);
 const forestGroup = new THREE.Group();
 forestGroup.name = 'forest';
+if (STILL_ON) markStill(forestGroup);
 scene.add(forestGroup);
 async function buildForest(): Promise<void> {
   // Mobile browsers skip extra distant tree packs (north_trees 2.45 MB / south_trees / yard_trees) and thin dense forest
   // by 2x to stay well below mobile Edge/Chrome per-tab RAM limits without stripping roadside foliage.
-  const [rawForest, north, south, zt, yt, sp] = await Promise.all([
+  const [rawForest, north, south, strait, zt, yt, sp] = await Promise.all([
     regionJson<number[][]>(BASE + 'forest.json'),
     IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'north_trees.json'),
     IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'south_trees.json'),
+    IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'strait_trees.json'),          // Belle Isle's flatwoods and Strait Point
     regionJson<number[][]>(BASE + 'zone_trees.json'),
     IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'yard_trees.json'),
     loadSprites(),
@@ -3308,7 +3528,7 @@ async function buildForest(): Promise<void> {
   if (!rawForest) return;
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));    // the road mask decides where trees may stand
   const baseForest = IS_PHONE ? rawForest.filter((_, idx) => (idx & 1) === 0) : rawForest;
-  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
+  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? [], strait ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
   await yieldToBrowser();
   forestGroup.clear();
   const list: { x: number; z: number; def: SpriteDef; h: number }[] = [];
@@ -3333,7 +3553,7 @@ async function buildForest(): Promise<void> {
   let seed = 91;
   const rr = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (const [id, c] of Object.entries(meta.circuits)) {
-    if (id === 'ironport_grand_circuit') continue;
+    if (id === 'ironport_grand_circuit' || luminaLines.has(id)) continue;          // Lumina's courses run on its own streets and the bay bridge: no verge trees
     const rally = id.includes('rally');
     const D = densify(c, 11);
     for (let i = 0; i < D.length; i++) {
@@ -3353,6 +3573,8 @@ async function buildForest(): Promise<void> {
   // street trees, park and trail cover for the zones drawn in the editor (tools/detail_zones.py): the same layout as the verge trees, kept off roads and the port
   {
     if (zt) for (const t of await filterSliced(zt, (t) => vegOk(t[0], t[1], 1))) verge.push(t);
+    const land = await landscapeJson();                                              // the riverfront park's, Belle Isle's, Vintner's Vale's and Strait Point's (tools/plan_landscape.py)
+    if (land) for (const t of await filterSliced(IS_PHONE ? land.trees.filter((_, i) => i % 3 === 0) : land.trees, (t) => vegOk(t[0], t[1], 1.2) && !insideBuilding(t[0], t[1], 2))) verge.push(t);
     // back-yard trees behind the houses (tools/relay_houses.py) — strictly filtered off roads & intersections
     if (yt) for (const t of await filterSliced(yt, (t) => vegOk(t[0], t[1], 1.5))) verge.push(t);
   }
@@ -3362,7 +3584,7 @@ async function buildForest(): Promise<void> {
   });
   await yieldToBrowser();
   // Combine forest + verge into ONE single card set & ONE single EzTreeField (cuts forest draw calls in half with zero visual change!)
-  addTreeCards(forestGroup, list.concat(vlist), true);
+  await addTreeCards(forestGroup, list.concat(vlist), true);
   const combinedTreePts = pts.concat(verge);
   allTreePts = combinedTreePts;
   const tf = await mkTrees(combinedTreePts, hAt, () => exag, true);
@@ -3379,7 +3601,7 @@ async function buildForest(): Promise<void> {
   // real grass around the camera, hugging both highway/rural verges cleanly while staying strictly off asphalt and buildings
   if (!location.search.includes('veg=old')) {
     if (!vegetation) {
-      vegetation = new Vegetation({ rw: meta.width * meta.mpp, rh: meta.height * meta.mpp, classUrl: BASE + 'landclass.png', albedoUrl: BASE + 'albedo.jpg', ground: meshH, ok: (x, z) => grassOk(x, z) });
+      vegetation = new Vegetation({ rw: meta.width * meta.mpp, rh: meta.height * meta.mpp, classUrl: BASE + 'landclass.png', albedoUrl: BASE + 'albedo.jpg', ground: meshH, ok: (x, z) => grassOk(x, z), paved: cityPaved, verge: STRETCH_ON ? vergePlant : undefined });
       scene.add(vegetation.group);
     }
   } else {
@@ -3393,6 +3615,23 @@ async function buildForest(): Promise<void> {
 const scapeGroup = new THREE.Group();
 scapeGroup.name = 'scape';
 scene.add(scapeGroup);
+/** on a striped parking lot (the planned rectangles: known before the lots are built), with a margin */
+let lotCells: { of: number[][]; cells: Map<string, number[][]> } | null = null;
+function onParkingLot(x: number, z: number, m: number): boolean {
+  if (!parkingData) return false;
+  if (lotCells?.of !== parkingData) {
+    const cells = new Map<string, number[][]>();
+    for (const l of parkingData) { const r = Math.hypot(l[2], l[3]) / 2 + 4; for (let i = Math.floor((l[0] - r) / 64); i <= Math.floor((l[0] + r) / 64); i++) for (let j = Math.floor((l[1] - r) / 64); j <= Math.floor((l[1] + r) / 64); j++) { const k = i + ',' + j, a = cells.get(k); if (a) a.push(l); else cells.set(k, [l]); } }
+    lotCells = { of: parkingData, cells };
+  }
+  return !!lotCells.cells.get(Math.floor(x / 64) + ',' + Math.floor(z / 64))?.some(([px, pz, w, d, rot]) => { const dx = x - px, dz = z - pz; const c = Math.cos(rot), s = Math.sin(rot); return Math.abs(dx * c - dz * s) < w / 2 + m && Math.abs(dx * s + dz * c) < d / 2 + m; });
+}
+/** inside the city the terrain draws a lot as lawn or as paving by the photo's colour (worldTsl.ts hardLot): the same test, so no blade grows out of concrete */
+function cityPaved(x: number, z: number, r: number, g: number, b: number): boolean {
+  if (x < maskVec.x || z < maskVec.y || x > maskVec.x + maskVec.z || z > maskVec.y + maskVec.w) return false;
+  const R = r ** 2.2, G = g ** 2.2, B = b ** 2.2, t = Math.max(0, Math.min(1, (0.11 - (Math.max(R, G, B) - Math.min(R, G, B))) / 0.07));
+  return t * t * (3 - 2 * t) * (1 - Math.max(0, Math.min(1, (G - Math.max(R, B)) * 6.5))) > 0.55;
+}
 function insideBuilding(x: number, z: number, margin: number): boolean {
   const m = Math.max(0, margin);
   const x0 = Math.floor((x - m) / CELL), x1 = Math.floor((x + m) / CELL);
@@ -3418,7 +3657,9 @@ async function buildStreetscape(): Promise<void> {
   // spatial hash of every street sample so trees keep off other streets and intersections
   const HC = 24;
   const hash = new Map<string, number[]>();
-  streetRuns.forEach((r, ri) => {
+  sliceAt = performance.now();
+  for (const [ri, r] of streetRuns.entries()) {
+    if (sliceSpent()) await yieldSlice();
     for (let i = 0; i < r.p.length - 1; i++) {
       const a = r.p[i], b = r.p[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 5));
       for (let k = 0; k <= n; k++) {
@@ -3428,7 +3669,7 @@ async function buildStreetscape(): Promise<void> {
         hash.get(key)!.push(ri, x, z);
       }
     }
-  });
+  }
   const nearOther = (ri: number, x: number, z: number, d: number): boolean => {
     const gx = Math.floor(x / HC), gz = Math.floor(z / HC);
     for (let ax = gx - 1; ax <= gx + 1; ax++) for (let az = gz - 1; az <= gz + 1; az++) {
@@ -3442,9 +3683,10 @@ async function buildStreetscape(): Promise<void> {
   const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   const trees: number[][] = [], lights: number[][] = [];
   const W: Record<string, number> = { arterial: 16, street: 10 };
-  streetRuns.forEach((r, ri) => {
+  for (const [ri, r] of streetRuns.entries()) {
     const w = W[r.c];
-    if (!w) return;
+    if (!w) continue;
+    if (sliceSpent()) await yieldSlice();
     const spacing = r.c === 'arterial' ? 21 : 15;
     let carry = rnd() * spacing, lightCarry = rnd() * 44;
     for (let i = 0; i < r.p.length - 1; i++) {
@@ -3479,7 +3721,7 @@ async function buildStreetscape(): Promise<void> {
         }
       }
     }
-  });
+  }
   // street trees: photographic cross-card sprites cut from the asset sheets
   const sp = await loadSprites();
   const pickStreet = (r: number): SpriteDef => {
@@ -3487,11 +3729,12 @@ async function buildStreetscape(): Promise<void> {
     return list[Math.floor((r * 977) % 1 * list.length)];
   };
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));
-  const okTrees = trees.filter((t) => roadDist(t[0], t[1]) > 8.5 && !paintedRoad(t[0], t[1], 1.6, false));      // sidewalk trees, never in the carriageway or the course
-  addTreeCards(scapeGroup, okTrees.map((t) => ({ x: t[0], z: t[1], def: autumnLeaf(t[0], t[1], t[3]) !== undefined ? sp.autumn[Math.floor(t[3] * sp.autumn.length) % sp.autumn.length] ?? pickStreet(t[3]) : pickStreet(t[3]), h: (8 + t[3] * 5) * t[2] / 1.2 })), true);
+  const okTrees = await filterSliced(trees, (t) => roadDist(t[0], t[1]) > 8.5 && !paintedRoad(t[0], t[1], 1.6, false));      // sidewalk trees, never in the carriageway or the course
+  await addTreeCards(scapeGroup, okTrees.map((t) => ({ x: t[0], z: t[1], def: autumnLeaf(t[0], t[1], t[3]) !== undefined ? sp.autumn[Math.floor(t[3] * sp.autumn.length) % sp.autumn.length] ?? pickStreet(t[3]) : pickStreet(t[3]), h: (8 + t[3] * 5) * t[2] / 1.2 })), true);
   // up close the street trees are real 3D trees (the cards take over beyond ~150 m)
   { const tf = await mkTrees(okTrees.map((t) => { const leaf = autumnLeaf(t[0], t[1], t[3]); return leaf === undefined ? [t[0], t[1], 0, t[3], 0.62 * t[2] + 0.2] : [t[0], t[1], 0, t[3], 0.62 * t[2] + 0.2, leaf]; }), hAt, () => exag, false, true); if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.25 : 0.58); scapeGroup.add(tf.group); treeFields.push(tf); }
   for (const t of okTrees) {
+    if (sliceSpent()) await yieldSlice();
     if (t[2] < 0.85) worldPhys.addBreakable(t[0], hAt(t[0], t[1]) * exag, t[1], 'sapling', 0.55);
     else worldPhys.addSolidCylinder(t[0], t[1], 0.44 * t[2], 'tree');
   }
@@ -3504,7 +3747,7 @@ async function buildStreetscape(): Promise<void> {
   const armGeo = new THREE.BoxGeometry(0.1, 0.1, 2.4);
   const headGeo = new THREE.BoxGeometry(0.5, 0.14, 0.9);
   const poleMat = stdMat(0x3c4047, 0.6, 0.5);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xffe7ae });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xffe7ae }); lampFaces.push(headMat);
   const e = new THREE.Euler();
   const lightCell = 450;
   const lightBuckets = new Map<string, number[][]>();
@@ -3516,6 +3759,7 @@ async function buildStreetscape(): Promise<void> {
   }
   const lightReach = (USE_WEBGPU && perfTier !== 'high') ? 320 : 620;
   for (const sub of lightBuckets.values()) {
+    if (sliceSpent()) await yieldSlice();
     const pole = new THREE.InstancedMesh(poleGeo, poleMat, sub.length);
     const arm = new THREE.InstancedMesh(armGeo, poleMat, sub.length);
     const head = new THREE.InstancedMesh(headGeo, headMat, sub.length);
@@ -3547,6 +3791,8 @@ async function buildStreetscape(): Promise<void> {
     }
   }
   chunkInstanced(scapeGroup);
+  nightLamps.set('streets', lights.map((l: number[]) => { const x = l[0] + Math.sin(l[2]) * 2.1, z = l[1] + Math.cos(l[2]) * 2.1, town = Math.hypot(x - 5513, z - 934) < 750;
+    return { x, y: hAt(l[0], l[1]) * exag + 8.2, z, r: town ? 1.2 : 1.25, g: town ? 1.02 : 0.88, b: town ? 0.76 : 0.46, range: 30 }; }));
   const regLamps = apexLighting.registerStreetLights(lights, hAt, exag);
   console.log('streetscape', trees.length, 'trees', ln, 'lights (playkit clustered:', regLamps + ')');
   (window as any).scapeCount = [trees.length, ln];
@@ -3556,12 +3802,14 @@ async function buildStreetscape(): Promise<void> {
 const roofGroup = new THREE.Group();
 roofGroup.name = 'roof-group';
 scene.add(roofGroup);
-function addRoofDetails(items: CityItem[]): void {
+async function addRoofDetails(items: CityItem[]): Promise<void> {
   roofGroup.clear();
   const hash = (a: number, b: number): number => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
   type Inst = { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; c: number };
   const cornice: Inst[] = [], plant: Inst[] = [], tanks: Inst[] = [], legs: Inst[] = [], pent: Inst[] = [], masts: Inst[] = [], lamps: Inst[] = [];
+  sliceAt = performance.now();
   for (const it of items) {
+    if (sliceSpent()) await yieldSlice();
     if (it.h < 13 || (it.kind === 'generic' && /house|bungalow|duplex|townhouse|diner|pharmacy|grocery|barber|coffee|gas|auto|strip/.test(it.slug))) continue;
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, phi = it.rotY, c = Math.cos(phi), sn = Math.sin(phi);
     const gy = groundMin(it) - 0.35, top = gy + it.h;
@@ -3702,6 +3950,63 @@ let cityCellBatches: CityCellBatches | null = null;
 let cityBroadcastLights: CityBroadcastLights | null = null;
 let signatureTowers: IronportSignatureTowers | null = null;
 let ironportArch: IronportArchitectureRuntime | null = null;
+// ?pjworld=1: the Grand Circuit's front-row towers (wave 1) are drawn by the Plajah world renderer inside this frame instead of as three meshes;
+// ?pjworld=all: the outer skyline too. A trial (docs/PLAJAH_RENDERER.md): off by default. regionViewer.pjWorld() reports what it holds and draws.
+const PJWORLD = USE_WEBGPU ? new URLSearchParams(location.search).get('pjworld') : null;
+const pjWaves: HostedTowerWave[] = [];
+// ?pjcity=1: the city's buildings too (pjCity.ts): each merged square goes to the Plajah renderer instead of becoming three meshes. A trial, off by default.
+const PJCITY = USE_WEBGPU && /[?&]pjcity=(1|both)/.test(location.search);
+// ?pjcity=both (measuring): three keeps its meshes too, and window.pjCityShow(on) picks which of the two draws
+const PJCITY_BOTH = PJCITY && /[?&]pjcity=both/.test(location.search);
+let pjCity: PJCity | null = null, pjCityOn = true, pjCityShadowRefresh = 0;
+const pjCurbTwins: THREE.Mesh[] = [];
+/** three's own copies of street furniture the Plajah renderer took, kept only in the measuring mode: shown when it is switched off */
+const pjPropTwins: THREE.Group[] = [];
+/**
+ * Metres from (x, z) to the edge of a race circuit that grades its own ground (Ironworks, harbour, civic): the railway's last earthwork pass
+ * (sim/carve.ts clearTrack) treats that as pavement. It knew only the road network, so where a circuit's cutting runs under a rail bridge it
+ * "put the bank back" across the course: a 7 m wall of earth on the Ironworks circuit at both rail crossings (2026-12-24).
+ */
+function courseGap(): (x: number, z: number) => number {
+  const CELL = 32, HALF = 14, grid = new Map<number, number[]>();
+  for (const id of [IND, HARB, CIV, CIV_SHORT]) for (const q of (meta.circuits?.[id]?.xz ?? []) as number[][]) {
+    const k = Math.floor(q[0] / CELL) * 73856093 + Math.floor(q[1] / CELL); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(q[0], q[1]);
+  }
+  return (x, z) => {
+    let best = 1e9; const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = grid.get((cx + i) * 73856093 + cz + j); if (l) for (let k = 0; k < l.length; k += 2) { const d = Math.hypot(l[k] - x, l[k + 1] - z); if (d < best) best = d; } }
+    return best - HALF;
+  };
+}
+/** hand a group's plain furniture to the Plajah renderer (pjCity.takeProps); what it takes leaves the scene, or in the measuring mode moves to a group shown when Plajah is off */
+function pjTakeProps(root: THREE.Object3D): void {
+  const pjc = ensurePjCity(); if (!pjc) return;
+  if (!pjc.props.host.object.parent) furnitureGroup.add(pjc.props.host.object as unknown as THREE.Object3D, pjc.paint.host.object as unknown as THREE.Object3D);
+  const taken = pjc.takeProps(root as unknown as THREE_GPU.Object3D) as unknown as THREE.Object3D[];
+  if (!PJCITY_BOTH) { for (const o of taken) o.removeFromParent(); return; }
+  const twins = new THREE.Group(); twins.name = 'pj-twins:' + root.name; twins.visible = !pjCityOn;
+  furnitureGroup.add(twins); for (const o of taken) twins.attach(o);
+  pjPropTwins.push(twins);
+}
+/** the Plajah renderer for the city's buildings and street edges, made on first use (null unless ?pjcity) */
+function ensurePjCity(): PJCity | null {
+  if (!PJCITY || !tslRegionCtx) return null;
+  if (!pjCity) {
+    pjCity = createPJCity(renderer as unknown as THREE_GPU.WebGPURenderer, { sun: sun as unknown as THREE_GPU.DirectionalLight, hemi: hemi as unknown as THREE_GPU.HemisphereLight }, tslRegionCtx, { anisotropy: 4, workers: !/[?&]pjworkers=0/.test(location.search), keepArrays: PJCITY_BOTH });
+    scene.add(pjCity.host.object as unknown as THREE.Object3D);
+    const w = window as unknown as { pjCity?: PJCity; pjCityShow?: (on: boolean) => void };
+    w.pjCity = pjCity;
+    w.pjCityShow = (on) => { if (cityCellBatches) cityCellBatches.sinkShown = on; pjCityOn = on; pjCityShadowRefresh = 12; for (const m of pjCurbTwins) m.visible = !on; for (const g of pjPropTwins) g.visible = !on; };
+  }
+  return pjCity;
+}
+function takeTowerWave(res: TowerWaveResult, allowShadow: boolean, suffix: string): boolean {
+  if (suffix !== 'w1' && PJWORLD !== 'all') return false;
+  void hostTowerWave(renderer as unknown as THREE_GPU.WebGPURenderer, `ironport-${suffix}`, res, allowShadow, { sun: sun as unknown as THREE_GPU.DirectionalLight, hemi: hemi as unknown as THREE_GPU.HemisphereLight }, { textureSize: 1024, anisotropy: 4 })
+    .then((w) => { pjWaves.push(w); scene.add(w.host.object as unknown as THREE.Object3D); })
+    .catch((e) => console.error('pjworld: wave ' + suffix + ' failed', e));
+  return true;
+}
 let industrialArch: IndustrialArchitectureRuntime | null = null;
 let culturalArch: CulturalArchitectureRuntime | null = null;
 let ironportSubXrayOn = false;
@@ -3729,6 +4034,7 @@ const firstGrid = new Promise<void>(resolve => { resolveFirstGrid = resolve; });
 let cityFocusChanged: (() => void) | null = null;          // set by buildCity while it is loading
 const cityGroup = new THREE.Group();
 cityGroup.name = 'city';
+if (STILL_ON) markStillChildren(cityGroup);
 scene.add(cityGroup);
 /** warm city batches drawn from WebGPU render bundles (cityBundles.ts): opt-in ?bundles=1 (slower in its first measurement); regionViewer.bundles(false) turns it off */
 const cityBundles = new CityBundles(cityGroup);
@@ -3941,9 +4247,11 @@ async function buildCivic(): Promise<void> {
   try {
     const plan = await fetch(BASE + 'civic_riverfront.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as CivicPlan | null;
     if (!plan) return;
-    const d = buildCivicRiverfront({ plan, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r), solid: (x, z, r) => insideBuilding(x, z, r), road: civicRoadNear });
+    const d = buildCivicRiverfront({ plan, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 1.2, blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r), solid: (x, z, r) => insideBuilding(x, z, r), road: civicRoadNear });
+    await yieldBoot();
     mergeByMaterial(d.group, 400);
     furnitureGroup.add(d.group);
+    await yieldBoot();
     // the opera hall's and the marina's lots (striped bays, parked cars) and their trees (civicVenues.ts)
     if (d.lots.length) {
       const pl = buildParkingLots(d.lots, (x, z) => meshH(x, z));
@@ -3957,8 +4265,34 @@ async function buildCivic(): Promise<void> {
       for (const t of d.trees) worldPhys.addSolidCylinder(t[0], t[1], 0.42, 'tree');
     }
     civicNight = d.setNight;
+    // the park between the promenade and Riverwalk Drive (civicRiverfrontPark.ts), from the marina down to where downtown's own frontage starts
+    {
+      await yieldBoot();
+      const drive = scenicData.find((r) => r.name === 'Riverwalk Drive'), streets = districtStreets().filter((r) => r.name !== 'Riverwalk Drive'), ends = streets.flatMap((r) => [r.xz[0], r.xz[r.xz.length - 1]]).filter((q) => drive?.xz.some((p) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 14));
+      const lawn = new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_grass_meadow.png', true, 0x5d7a3a, 512), color: 0xb9d08f, roughness: 1, metalness: 0 });
+      const pk = buildRiverfrontPark({ shore: d.frame, from: -2450, to: 800, streetEnds: ends, depth: 43, basins: [[6020, -1190, Math.PI / 2 - 0.55, 260, 42], [5760, -830, Math.PI / 2 - 0.55, 200]], ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 1.2, free: (x, z, r) => !buildingRoadBlocked(x, z, r) && !insideBuilding(x, z, r) && !onSiteLot(x, z, r) && !d.taken(x, z, r), stone: limestonePaveMat(), timber: timberBoardwalkMat(), lawn });
+      mergeByMaterial(pk.group, 300); furnitureGroup.add(pk.group); streetNight.push(pk.setNight);
+      for (const q of pk.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
+      nightLamps.set('riverfront', pk.lamps.map((l) => ({ ...l, r: 1, g: 0.8, b: 0.55, range: 15 })));
+      if (pk.trees.length) { const tf = await mkTrees(pk.trees, hAt, () => exag); if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.58 : 0.76); scapeGroup.add(tf.group); treeFields.push(tf); for (const t of pk.trees) worldPhys.addSolidCylinder(t[0], t[1], 0.35, 'tree'); }
+      console.log('riverfront park', JSON.stringify(pk.counts));
+      if (plan.quays) {
+        await yieldBoot();
+        const sandTex = loadPbr1K('ground_sand.png', true, 0xd9c9a0, 512), wall = limestonePaveMat(); wall.color.set(0xb9ad95); wall.side = THREE.DoubleSide; wall.polygonOffset = false;
+        const rw = buildRiverWalk({ lines: plan.quays, beach: [-510, -90], overlooks: pk.overlooks, gates: d.gates, ground: (x, z) => meshH(x, z), blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r), stone: limestonePaveMat(), wall, timber: timberBoardwalkMat(), sand: new THREE.MeshStandardMaterial({ map: sandTex, vertexColors: true, roughness: 1, metalness: 0 }) });
+        furnitureGroup.add(rw.group); driveSurfaces.push(...rw.decks); surfGrid.invalidate();
+        for (const q of rw.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'wall', q.y0, q.y1);
+        nightLamps.set('riverwalk', rw.lamps.map((l) => ({ ...l, r: 1, g: 0.8, b: 0.55, range: 16 })));
+        console.log('riverwalk', JSON.stringify(rw.counts));
+      }
+    }
     scheduleCullerReindex();
     civicSpots = d.spots; civicShore = plan.shore;
+    // the riverfront's streets took the first opera hall's plot: the Lyric Opera beside them is the opera now, for the venue in its forecourt, the menu film and the hero shot
+    if (!civicSpots['opera hall']) {
+      const L = await fetch(BASE + 'cultural_architecture_plan.json').then((r) => r.json()).then((j: unknown) => ((Array.isArray(j) ? j : Object.values(j as object).find(Array.isArray)) as { id: string; x: number; z: number; rotY: number; d: number }[]).find((q) => q.id === 'CUL-001')).catch(() => undefined);
+      if (L) { const dx = Math.sin(L.rotY), dz = Math.cos(L.rotY), f = L.d / 2 + 16, y = meshH(L.x, L.z); civicSpots['opera hall'] = [L.x, y, L.z]; civicSpots['opera dir'] = [dx, 0, dz]; civicSpots['opera forecourt'] = [L.x + dx * f, meshH(L.x + dx * f, L.z + dz * f), L.z + dz * f]; }
+    }
     (window as unknown as { civicSpots: unknown }).civicSpots = civicSpots;
     console.log('civic riverfront', JSON.stringify(d.counts));
   } finally {
@@ -3966,9 +4300,14 @@ async function buildCivic(): Promise<void> {
   }
 }
 // city.json (~2.4 MB) is read by the ground grading, the pads, buildCity and the town's life: one download and one parse, shared (regionJson.ts).
-const cityJson = (): Promise<{ items: CityItem[] } | null> => regionJson<{ items: CityItem[] }>(BASE + 'city.json');
+// The homes of the riverfront's hill streets (landscape.json) join it at the end, so every index into the city's own list still holds.
+let cityWithHomes: Promise<{ items: CityItem[] } | null> | null = null;
+const cityJson = (): Promise<{ items: CityItem[] } | null> => (cityWithHomes ??= Promise.all([regionJson<{ items: CityItem[] }>(BASE + 'city.json'), landscapeJson()]).then(([c, l]) => (c && l ? { ...c, items: [...c.items, ...(l.homes as unknown as CityItem[])] } : c)));
 async function buildCity(): Promise<void> {
   const cityData = await cityJson();
+  // What gets built follows the tier the city started on. The governor drops perfTier when loading makes frames slow, and every building
+  // that loaded after that lost its cornices and trim for good. Pacing below still follows the live perfTier.
+  const cityTier = perfTier;
   if (!cityData) return;
   // Fetch the persistent Ironport Plajah Architecture Plan (100 bespoke Plajah towers + 240 non-repeating
   // Council-persisted towers + 4 active Grand Circuit construction sites) so legacy repetitive boxes on those
@@ -4097,6 +4436,10 @@ async function buildCity(): Promise<void> {
       deferWave2Ms: IS_PHONE ? 3500 : 1200,
       onCollisionBox: (x, z, hw, hd, rotY) => worldPhys.addSolidBox(x, z, hw, hd, rotY, 'building'),
       onRoad: (x, z, r) => buildingRoadBlocked(x, z, r),
+      // (a striped lot has its own use, and nothing is laid out under the elevated line)
+      occupied: (x, z, r) => insideBuilding(x, z, r) || hAt(x, z) < 1.5 || onParkingLot(x, z, r) || railBlocked(x, z),
+      onPlazaTrees: IS_PHONE || perfTier === 'low' ? undefined : (t) => void plantPlazaTrees(t).catch((e) => console.warn('plaza trees failed', e)),
+      takeWave: PJWORLD ? takeTowerWave : undefined,
       onWave1Ready: () => {
         resolveIronportWave1?.();
         resolveIronportWave1 = null;
@@ -4388,6 +4731,7 @@ async function buildCity(): Promise<void> {
           // Always use the sky-mirror architectural TSL glass shader (only 3 shared materials across the whole city!)
           gm = createApexGlassTslMaterial({ cityHeight: true, tint, leanMobile: cityTier !== 'high' || mobileProfile.isMobile, shared: tslRegionCtx.shared, gi: tslRegionCtx.gi }) as unknown as THREE.Material;
           gm.name = 'glass_' + tint;
+          if (PJCITY) tagCityGlass(gm, tint, cityTier !== 'high' || mobileProfile.isMobile);
           webgpuGlassCache.set(tint, gm);
         }
         return gm;
@@ -4417,7 +4761,7 @@ async function buildCity(): Promise<void> {
         ].join('|');
         let fm = webgpuFacadeCache.get(mKey);
         if (!fm) {
-          fm = createApexFacadeTslMaterial({
+          const facadeOpts = {
             cityHeight: true,
             map: mat.map,
             normalMap: mat.normalMap,
@@ -4432,7 +4776,9 @@ async function buildCity(): Promise<void> {
             leanGi: cityTier !== 'high',
             shared: tslRegionCtx.shared,
             gi: tslRegionCtx.gi,
-          }) as unknown as THREE.Material;
+          };
+          fm = createApexFacadeTslMaterial(facadeOpts) as unknown as THREE.Material;
+          if (PJCITY) tagCityFacade(fm, facadeOpts);
           fm.name = mat.name;
           webgpuFacadeCache.set(mKey, fm);
           facadeSource.set(fm, mat);
@@ -4638,8 +4984,18 @@ async function buildCity(): Promise<void> {
     cityGroup.add(cityBatches.group);
   } else if (CITY_CELLS) {
     // the full high tier keeps the shadows of buildings outside the view; lean tiers drop those casters
-    cityCellBatches = new CityCellBatches(cityTier === 'high' && !fastHigh);
+    // ?citypages=1: the pieces that draw alike share pages (one render object per page, not per piece). Off by default: measured in one running game
+    // 2026-12-23 it cut city render objects from ~640 to ~170 in view but not the time on the game's thread. ?citypages=ab keeps both forms to switch between.
+    cityCellBatches = new CityCellBatches(cityTier === 'high' && !fastHigh, USE_WEBGPU && /[?&]citypages=(1|ab)/.test(location.search), location.search.includes('citypages=ab'));
+    cityCellBatches.freeArrays = USE_WEBGPU && !location.search.includes('cityfree=0');
+    // only the city within reach of the camera is built and kept (cityBatch.ts keepMargin); ?cityall=1 builds and keeps all of it, as before
+    cityCellBatches.keepMargin = location.search.includes('cityall=1') ? Infinity : 900;
+    (window as unknown as { cityCells?: CityCellBatches }).cityCells = cityCellBatches;
     cityCellBatches.focus = () => cityFocus && { x: cityFocus.x, z: cityFocus.z, r: CITY_NEAR_R };
+    const pjc = ensurePjCity();
+    if (pjc) {
+      cityCellBatches.sink = pjc.take; cityCellBatches.sinkRaw = pjc.takeRaw; cityCellBatches.sinkTwins = PJCITY_BOTH;
+    }
     cityGroup.add(cityCellBatches.group);
   }
   // Priority-sort building groups so ALL Downtown + Ironport Grand Circuit corridor landmarks & blocks
@@ -4929,6 +5285,8 @@ async function buildCity(): Promise<void> {
   const isNear = (e: CityEntry): boolean => focusD(e) < CITY_NEAR_R;
   const nearLeft = (): boolean => queue.some(isNear) || [...inFlight].some(isNear);
   const coreLeft = (): boolean => queue.some((e) => e.pri === 0) || [...inFlight].some((e) => e.pri === 0);
+  // full high tier: real textures start once the blocks round the player are in. They waited for the whole core, which left flat stand-in walls for minutes.
+  const earlyTextures = USE_WEBGPU && cityTier === 'high';
   const checkNear = async (): Promise<void> => {
     if (cityNearReady || !cityFocus || nearLeft()) return;
     const v = cityFocusVersion;
@@ -4940,7 +5298,7 @@ async function buildCity(): Promise<void> {
     if (v === cityFocusVersion && !nearLeft() && !cityNearReady) {
       cityNearReady = true;
       resolveFirstGrid();
-      if (fastHigh) void streamCityTextures();
+      if (fastHigh || earlyTextures) void streamCityTextures();
       console.log('city: start line of', cityFocus.id, 'ready in', Math.round(performance.now() - wave0T0), 'ms');
     }
   };
@@ -4979,6 +5337,7 @@ async function buildCity(): Promise<void> {
       inFlight.delete(e);
       if (!coreDone && !bootDismissed) bootHeartbeat();                // each downtown block in counts as progress for the splash's stall watchdog
       await checkNear();
+      if (earlyTextures && cityNearReady) void streamCityTextures();   // textures this group added after the last pass drained (no-op while one runs)
       if (!coreDone && !coreLeft()) coreDone = onCore();
       // full high tier: the outer city joins in rounds, nearest first. (Lean tiers hold it for one flush after the race: fewer cells, no mid-race merging.)
       else if (coreDone && CITY_CELLS && !fastHigh && cityTier === 'high' && pending.entries.length >= OUTER_FLUSH) void flushParts();
@@ -5035,19 +5394,15 @@ async function buildCity(): Promise<void> {
   console.log('city buildings placed', done, 'of', cityItems.length);
   (window as any).cityCount = done;
   lastInput = performance.now();
-  // Defer heavy rooftop/streetscape/zone passes slightly if mid-race so Lap 1 never stutters
-  const finishExtras = (): void => {
-    addRoofDetails(cityItems);
-    buildStreetscape().then(() => scheduleCullerReindex()).catch((e) => console.error('streetscape failed', e));
-    buildZones().then(() => scheduleCullerReindex()).catch((e) => console.error('zones failed', e));
-  };
-  if (driving) {
-    const waitIdle = setInterval(() => {
-      if (!driving) { clearInterval(waitIdle); finishExtras(); }
-    }, 1500);
-  } else {
-    finishExtras();
-  }
+  // Street trees and lights, rooftops, zones: in slices, during a drive too. They used to wait until the player stopped driving, so anyone on the road
+  // before the city was finished drove a whole session past streets with no trees or lamps (2026-12-24). Only the grid holds them back.
+  void (async () => {
+    if (driving) await gridClear();
+    for (const [name, build] of [['streetscape', buildStreetscape], ['rooftops', () => addRoofDetails(cityItems)], ['zones', buildZones]] as const) {
+      try { await build(); scheduleCullerReindex(); } catch (e) { console.error(name + ' failed', e); }
+      await yieldSlice();
+    }
+  })();
 }
 
 // ---------- industrial yards and waterfront rows (region/zones.json, made by tools/infill_waterfront.py) ----------
@@ -5227,7 +5582,7 @@ function applyFilmDetail(): void {
 }
 /** a film shot's focus (regionViewer.focus): distance to the sharp plane in metres, the depth either side, far/near blur strength */
 let focusPull: { at: number; depth?: number; far?: number; near?: number; maxPx?: number } | null = null;
-function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number; dofNear: number; dofNearStrength: number; dofMaxPx: number; camera: THREE.Camera; carMatrix: THREE.Matrix4 | null; motion: number; cut: boolean } {
+function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number; dofNear: number; dofNearStrength: number; dofMaxPx: number; camera: THREE.Camera; carMatrix: THREE.Matrix4 | null; carBox: THREE.Vector3 | null; motion: number; cut: boolean } {
   const view = driving?.camView ?? 0;
   if (view !== lastPostView) { postCut = true; lastPostView = view; }
   const car = driving?.car;
@@ -5256,7 +5611,8 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
     o = { dofStrength: focusPull.far ?? 0.22, dofFarStart: d + depth, dofNear: Math.max(0, d - depth * 0.6), dofNearStrength: focusPull.near ?? 0.4, dofMaxPx: focusPull.maxPx ?? 4 };
   }
   const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused || IS_INTEL_IGPU || perfTier !== 'high' ? 0 : 0.4) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
-  return { ...o, camera, carMatrix: carVisible ? car!.matrixWorld : null, motion, cut: postCut };
+  const coach = railRide?.matrix ?? null;                                                // in a seat on the train: the coach round you moves with the eye
+  return { ...o, camera, carMatrix: coach ?? (carVisible ? car!.matrixWorld : null), carBox: coach ? railRide!.box : null, motion, cut: postCut };
 }
 /** in a replay the physics is not running: the replayed car's tyres throw spray from its recorded motion */
 const replayPrev = new THREE.Vector3(); let replayPrevOk = false;
@@ -5274,6 +5630,8 @@ function replaySpray(dt: number): void {
   }
   replayPrev.copy(p); replayPrevOk = true;
 }
+/** a dirt road the rain has got into: its tyres sling mud instead of raising dust */
+const muddyDirt = (x: number, z: number, sf: SurfaceType): boolean => wx.cur.wet > 0.45 && sf === 'gravel' && (!!countryScenes?.dirtNear(x, z, 0.8) || (() => { const e = scenicEdge?.(x, z); return !!e && !e.paved && e.d <= e.half; })() || !!rallyNear?.(x, z, 5.2));
 const wetTyreV = new THREE.Vector3();
 function wetTyre(dt: number, x: number, z: number, vx: number, vz: number, spd: number, wetBase: number, pd: number, bigK: number, own: boolean, id: string): void {
   if (wetBase < 0.04 && pd < 0.04) return;
@@ -5333,10 +5691,13 @@ const WEATHER_PLAN: Record<string, { t: number; w: string }[]> = {
   ind: [{ t: 0, w: 'partly' }, { t: 110, w: 'overcast' }, { t: 240, w: 'rain' }],
   civ: [{ t: 0, w: 'clear' }, { t: 180, w: 'partly' }, { t: 330, w: 'clear' }],        // a fine evening on the riverfront
   civ_short: [{ t: 0, w: 'clear' }, { t: 120, w: 'clear' }, { t: 240, w: 'partly' }],
+  lumina: [{ t: 0, w: 'clear' }, { t: 200, w: 'partly' }, { t: 360, w: 'clear' }],          // a clear night over the bay, so the lights read
+  lumina_bridge: [{ t: 0, w: 'clear' }, { t: 180, w: 'partly' }, { t: 320, w: 'clear' }],
   harb: [{ t: 0, w: 'partly' }, { t: 120, w: 'overcast' }, { t: 260, w: 'rain' }],       // sea weather rolling in over the harbour
   superior: [{ t: 0, w: 'clear' }, { t: 420, w: 'fog' }, { t: 720, w: 'partly' }],         // clear on the coast, cloud on the pass, sun again in the forest
   escarpment: [{ t: 0, w: 'partly' }, { t: 150, w: 'clear' }, { t: 330, w: 'overcast' }],    // broken cloud by the lake, clear on the crest, cloud coming in for the descent
   free: [{ t: 0, w: 'partly' }, { t: 240, w: 'clear' }, { t: 540, w: 'overcast' }, { t: 840, w: 'rain' }],
+  ...Object.fromEntries(NEW_COURSES.map((c) => [c.key, c.wx])),
 };
 let wxOverride = 'auto';
 try { const o = localStorage.getItem('apex.wx'); if (o && (o === 'auto' || WEATHERS[o])) wxOverride = o; } catch { /* storage blocked */ }
@@ -5352,6 +5713,7 @@ function stepWeather(dt: number): void {
   wx.sheltered = below;                                                                // 366 m down: no rain, no lightning, a dry floor
   if (below) { mineWxSaved ??= { wet: roadWater.wetness, pool: poolLevel }; roadWater.wetness = 0; roadWater.pooling = 0; poolLevel = 0; }
   else if (mineWxSaved) { roadWater.wetness = mineWxSaved.wet; roadWater.pooling = poolLevel = mineWxSaved.pool; mineWxSaved = null; }
+  wx.covered = !mapMode && cameraUnderground();
   wx.step(envFrozen && replay.paused ? 0 : dt, camera.position, mapMode, envFrozen ? Math.abs(replay.currentSample?.speed ?? 0) : driving ? driving.ps.speedMps : 0, below, envFrozen);
   if (envFrozen) { wx.windVec.set(envWind.x, envWind.z); wx.gust = envWind.gust; }     // the recorded wind, not the live gusts
   const w = wx.cur;
@@ -5434,7 +5796,9 @@ function stepWeather(dt: number): void {
   // water collects while it rains and drains away slowly after
   poolLevel = roadWater.pooling;
   poolU.value = poolLevel;
-  { const nk = curTod.nightK; nightU.value = Math.min(1, nk + w.cloudDark * 0.45 * (1 - nk)); civicNight?.(nk); }
+  if (!dirtStones.mesh.parent) scene.add(dirtStones.mesh);
+  dirtStones.mesh.visible = !mapMode; if (!mapMode) dirtStones.update(camera.position.x, camera.position.y, camera.position.z, w.wet);
+  { const nk = curTod.nightK; nightU.value = Math.min(1, nk + w.cloudDark * 0.45 * (1 - nk)); civicNight?.(nk); for (const f of streetNight) f(nk); }
   if (tslRegionCtx) {
     tslRegionCtx.shared.uWet.value = w.wet;
     tslRegionCtx.shared.uOvercast.value = THREE.MathUtils.clamp(w.cloudDark, 0, 1);
@@ -5445,7 +5809,7 @@ function stepWeather(dt: number): void {
     (tslRegionCtx.foliage.uSunCol.value as THREE.Color).copy(sun.color);
   }
   if (webgpuTerrainHandle) {
-    webgpuTerrainHandle.uniforms.uWet.value = w.wet;
+    webgpuTerrainHandle.uniforms.uWet.value = groundWet.value = w.wet;
     webgpuTerrainHandle.uniforms.uPool.value = poolLevel;
     webgpuTerrainHandle.uniforms.uMapFade.value = mapFadeU.value;
   }
@@ -5826,6 +6190,7 @@ function syncBootAudioPill(state: 'playing' | 'tap'): void {
   }
 }
 
+let musicInFlightKind = '';
 function playMusic(kind: 'menu' | 'drive', allowAutoplayProbe = false, newRace = false): void {
   musicWanted = kind;
   if (!musicUnlocked && !allowAutoplayProbe) return;
@@ -5833,7 +6198,7 @@ function playMusic(kind: 'menu' | 'drive', allowAutoplayProbe = false, newRace =
     syncBootAudioPill('playing');
     return;
   }
-  if (musicInFlight && !musicUnlocked) return;
+  if (musicInFlight && (!musicUnlocked || (!newRace && musicInFlightKind === kind))) return;      // one is starting already: a second would play over it
   const file = kind === 'menu' ? 'menu0.mp3' : nextRaceTrack(musicLists.drive);
   if (!file) return;
   const next = new Audio(MUSIC_BASE + file);
@@ -5842,7 +6207,7 @@ function playMusic(kind: 'menu' | 'drive', allowAutoplayProbe = false, newRace =
   next.volume = 0;
   next.loop = false;
   next.onended = () => { if (curAudio === next && musicWanted === kind) playMusic(kind); };
-  musicInFlight = true;
+  musicInFlight = true; musicInFlightKind = kind;
   next.play().then(() => {
     musicInFlight = false;
     if (musicWanted !== kind) { next.pause(); return; }
@@ -5951,9 +6316,12 @@ const MAP_EVENTS: { id: string; tag: string; name: string; sub: string; color: s
   { id: 'superior', tag: 'MOUNTAIN CIRCUIT', name: 'Superior Range Circuit', sub: '23 km · cliff highway + Glacier Pass', color: '#7FD1FF', act: () => openBrief('superior') },
   { id: 'escarpment', tag: 'MOUNTAIN CIRCUIT', name: 'Escarpment Circuit', sub: '10.4 km · the Stair · crest viaduct', color: '#FFB86B', act: () => openBrief('escarpment') },
   { id: 'ind', tag: 'STREET COURSE', name: 'Ironworks Industrial Circuit', sub: '5.3 km · rail-yard bridge · harbour hairpin', color: '#9bb0c8', act: () => openBrief('ind') },
-  { id: 'harb', tag: 'STREET COURSE', name: 'Harbor District Street Circuit', sub: '5.4 km · piers · container yards', color: '#6fb7d8', act: () => openBrief('harb') },
-  { id: 'civ', tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', sub: '5.4 km · riverwalk · opera to the beach', color: '#e8b04a', act: () => openBrief('civ') },
-  { id: 'civ_short', tag: 'STREET COURSE', name: 'Riverwalk Arts Short Course', sub: '1.5 km · boardwalk · parklands arts sprint', color: '#f5cb70', act: () => openBrief('civ_short') },
+  { id: 'harb', tag: 'STREET COURSE', name: 'Harbor District Street Circuit', sub: '4.9 km · container port · Wharf Road', color: '#6fb7d8', act: () => openBrief('harb') },
+  { id: 'civ', tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', sub: '5.6 km · Riverwalk Drive · opera to the beach', color: '#e8b04a', act: () => openBrief('civ') },
+  { id: 'civ_short', tag: 'STREET COURSE', name: 'Riverwalk Arts Short Course', sub: '2.1 km · the riverfront end of the long course', color: '#f5cb70', act: () => openBrief('civ_short') },
+  { id: 'lumina', tag: 'NIGHT STREET COURSE', name: 'Lumina Night Street Circuit', sub: '4.8 km · seawall · CBD towers', color: '#ff5aa8', act: () => openBrief('lumina') },
+  { id: 'lumina_bridge', tag: 'STREET COURSE', name: 'Lumina Bay Bridge Loop', sub: '8.4 km · bay bridge upper deck · Corniche', color: '#50c8ff', act: () => openBrief('lumina_bridge') },
+  ...NEW_COURSES.map((c) => ({ id: c.key, tag: c.tag, name: c.name, sub: c.sub, color: c.color, act: () => openBrief(c.key) })),
   { id: 'free', tag: 'FREE ROAM', name: 'Explore the region', sub: 'Port Halcyon · dunes · harbor · freeway', color: '#D0BCFF', act: () => openBrief('free') },
 ];
 /** where a circuit card points the map: the circuit's middle (free roam: the coastal highway start) */
@@ -6797,11 +7165,14 @@ const BRIEFS: Record<string, { view: string; drive: string; tag: string; name: s
   cliff: { view: 'cliff', drive: 'great_lakes_cliff_raceway', tag: 'ROAD COURSE', name: 'Great Lakes Cliff Raceway', color: '#00DAF3', lines: ['9.8 km  ·  switchback climb  ·  tunnel', 'Starts on the beach, finishes 135 m above the lake', 'Coastal run out of the tunnel with open lake views'], blurb: 'A traditional race course on the western bluff. Hold the line through the climb.' },
   rally: { view: 'rally', drive: 'pinewood_rally_stage', tag: 'RALLY STAGE', name: 'Pinewood Rally Stage', color: '#D40055', lines: ['11 km  ·  gravel and forest trail', 'Service park at Otter Creek', 'Creek ford, lighthouse point and a cut forest trail'], blurb: 'Loose surface through the pines. Short on grip, long on speed.' },
   ind: { view: 'industrial', drive: IND, tag: 'STREET COURSE', name: 'Ironworks Industrial Circuit', color: '#9bb0c8', lines: ['5.3 km  ·  20 turns  ·  clockwise', 'Warehouse district, container port and the harbour hairpin on the river', 'Through the refinery, over the freight yard, under the railway'], blurb: 'Concrete either side the whole way. The bridge over the rail yard and the dive under the railway decide the lap.' },
-  civ: { view: 'civic', drive: CIV, tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', color: '#e8b04a', lines: ['5.4 km  ·  clockwise', 'South along the riverwalk past the marina, the museums, the amphitheatre and the beach', 'Back up the boulevard, a chicane by the museum and one by the amphitheatre'], blurb: 'The promenade on one side, the river beyond the palms. Two hairpins and two chicanes: brake late and keep it off the walls.' },
-  civ_short: { view: 'civic_short', drive: CIV_SHORT, tag: 'STREET COURSE', name: 'Riverwalk Arts Short Course', color: '#f5cb70', lines: ['1.5 km  ·  fast street sprint', 'Boardwalk waterside straight past the Civic Parklands pergolas & sculptures', 'Tight sweeping hairpin into the inland Mediterranean arts boulevard'], blurb: 'High-tempo short loop through the heart of the Arts & Culture waterfront. Clip the stone bollards cleanly and keep momentum out of the parklands hairpin.' },
-  harb: { view: 'harbor', drive: HARB, tag: 'STREET COURSE', name: 'Harbor District Street Circuit', color: '#6fb7d8', lines: ['5.4 km  ·  20 turns  ·  clockwise', 'Out along the east pier and back, round the wharf on the quay', 'Container yards, cranes and ships the whole lap'], blurb: 'Two piers and a wharf: the long DRS runs are out over the water. Brake for the pier hairpin before the cranes.' },
+  civ: { view: 'civic', drive: CIV, tag: 'STREET COURSE', name: 'Civic Riverfront Street Circuit', color: '#e8b04a', lines: ['5.6 km  ·  anticlockwise', 'South down Riverwalk Drive past the marina, the opera, the museums and the beach', 'Back up Civic Boulevard, with a detour over the hill on Crown Avenue'], blurb: 'The riverfront\'s own streets, walled off for the weekend. The palms and the promenade on one side, the boulevard on the other: brake late at Monument Street.' },
+  civ_short: { view: 'civic_short', drive: CIV_SHORT, tag: 'STREET COURSE', name: 'Riverwalk Arts Short Course', color: '#f5cb70', lines: ['2.1 km  ·  4 corners  ·  anticlockwise', 'The south end of the long course: Riverwalk Drive, Monument Street and Civic Boulevard', 'Cuts back to the river on Amphitheatre Way'], blurb: 'Four right-angle corners and two long straights, all of it shared with the long course. A short lap, and a fight into every braking zone.' },
+  lumina: { view: 'lumina', drive: LUMINA_STREET, tag: 'NIGHT STREET COURSE', name: 'Lumina Night Street Circuit', color: '#ff5aa8', lines: ['4.8 km  ·  8 corners  ·  anticlockwise', 'Down the seawall on the Esplanade, the Southgate hook, a jog through the CBD towers', 'Back west on Harbour Street and down Lantern and Pearl to the bay'], blurb: 'Concrete walls and glass towers the whole lap, under the lights of Lumina. Brake early for the Southgate hook: it is the tightest corner in the city.' },
+  lumina_bridge: { view: 'lumina_bridge', drive: LUMINA_BRIDGE, tag: 'STREET COURSE', name: 'Lumina Bay Bridge Loop', color: '#50c8ff', lines: ['8.4 km  ·  bay bridge  ·  anticlockwise', 'West along Bayfront Drive past the beach, then south over the Lumina Bay Bridge on its lit upper deck', 'Down the Corniche round Port Lumen and back up the Esplanade seawall'], blurb: 'Flat out across the bay, 46 m over the water, with the parapets close either side. The climb off the Corniche and the Esplanade decide the lap.' },
+  harb: { view: 'harbor', drive: HARB, tag: 'STREET COURSE', name: 'Harbor District Street Circuit', color: '#6fb7d8', lines: ['4.9 km  ·  anticlockwise', 'Up Harbor Boulevard to the breakwater, then the length of Wharf Road beside the ships', 'Home through the terminal gates on Cooper Street'], blurb: 'The port\'s own truck roads, closed for the race while Depot Road and the flyover keep the freight moving. Wide, fast and very heavy on the brakes.' },
   superior: { view: 'superior', drive: 'superior_range_circuit', tag: 'MOUNTAIN CIRCUIT', name: 'Superior Range Circuit', color: '#7FD1FF', lines: ['23 km  ·  one lap  ·  clockwise', 'North along the cliff highway and over the three fjord bridges', 'Back over Glacier Pass: hairpins to 430 m between the glaciers, down through the giant forest'], blurb: 'Fast and open on the coast, tight and steep on the pass. Save the brakes for the descent.' },
   escarpment: { view: 'escarpment', drive: 'escarpment_circuit', tag: 'MOUNTAIN CIRCUIT', name: 'Escarpment Circuit', color: '#FFB86B', lines: ['10.4 km  ·  one lap', 'Over the finger lake head bridge, then up the Stair: six legs and five hairpins on the cliff face', 'East along the crest, a 120 m viaduct over the notch, down the eastern gap to the lake'], blurb: 'Climb hard, then hold your nerve on the skyline. The descent is long, fast and downhill all the way to the lake.' },
+  ...Object.fromEntries(NEW_COURSES.map((c) => [c.key, { view: c.key, drive: c.id, tag: c.tag, name: c.name, color: c.color, lines: c.lines, blurb: c.blurb }])),
   free: { view: 'downtown', drive: 'free', tag: 'FREE ROAM', name: 'Explore the region', color: '#D0BCFF', lines: ['150 km² open region', 'Port Halcyon, the dune coast, the harbor and the freeway', 'Drive anywhere'], blurb: 'Start on the coastal highway and go wherever the roads lead.' },
 };
 const briefEl = document.createElement('div');
@@ -6955,7 +7326,7 @@ function openBrief(id: string): void {
   focusCircuitLoad(b.drive);  // start loading this circuit's start line now, not at START
   const circ = id === 'free' ? null : meta.circuits[b.drive];
   const cc = id === 'free' ? new THREE.Vector3(-4600, 0, 1800) : (circ ? centroid(circ) : new THREE.Vector3(3800, 0, 300));
-  const hh = id === 'city' ? 1500 : id === 'civ_short' ? 860 : id === 'ind' || id === 'harb' || id === 'civ' ? 1300 : id === 'cliff' ? 5200 : id === 'rally' ? 6200 : id === 'superior' ? 9000 : id === 'escarpment' ? 5200 : 6800;
+  const hh = id === 'city' ? 1500 : id === 'civ_short' ? 860 : id === 'lumina' ? 1500 : id === 'lumina_bridge' ? 2600 : id === 'ind' || id === 'harb' || id === 'civ' ? 1300 : id === 'cliff' ? 5200 : id === 'rally' ? 6200 : NEW_COURSES.some((c) => c.key === id) ? NEW_COURSES.find((c) => c.key === id)!.mapH : id === 'superior' ? 9000 : id === 'escarpment' ? 5200 : 6800;
   look(new THREE.Vector3(cc.x - hh * 0.3, hh, cc.z + hh * 0.62), cc);   // steep, so no horizon shows
   briefEl.style.borderColor = b.color + '88';
   briefEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${b.color};box-shadow:0 0 10px ${b.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${b.color}">${b.tag}</span></div>
@@ -7034,6 +7405,9 @@ function preset(name: string, keepMap = false): void {
   if (name === 'street' && city.y) { const k = 20, p = city.xz[k], q = city.xz[k + 4]; look(new THREE.Vector3(p[0], city.y[k] + 9, p[1]), new THREE.Vector3(q[0], city.y[k] + 25, q[1])); }
   if (name === 'harbor' && harbor && harbor.terminals.length) { const t = harbor.terminals[0]; look(new THREE.Vector3(t.c[0] - 700, 260, t.c[1] - 500), new THREE.Vector3(t.c[0], 8, t.c[1] + 120)); }
   if (name === 'civic' && meta.circuits[CIV]) { const c = centroid(meta.circuits[CIV]); look(new THREE.Vector3(c.x - 900, 900, c.z + 700), new THREE.Vector3(c.x, 10, c.z)); }
+  if (name === 'lumina' && meta.circuits[LUMINA_STREET]) { const c = centroid(meta.circuits[LUMINA_STREET]); look(new THREE.Vector3(c.x - 900, 800, c.z + 900), new THREE.Vector3(c.x, 30, c.z)); }
+  for (const n of NEW_COURSES) if (name === n.key && meta.circuits[n.id]) { const c = centroid(meta.circuits[n.id]); look(new THREE.Vector3(c.x + n.cam[0], n.cam[1], c.z + n.cam[2]), new THREE.Vector3(c.x, n.lookY, c.z)); }
+  if (name === 'lumina_bridge' && meta.circuits[LUMINA_BRIDGE]) { const c = centroid(meta.circuits[LUMINA_BRIDGE]); look(new THREE.Vector3(c.x - 1600, 1500, c.z + 1800), new THREE.Vector3(c.x, 30, c.z)); }
   if (name === 'civic_short' && meta.circuits[CIV_SHORT]) { const c = centroid(meta.circuits[CIV_SHORT]); look(new THREE.Vector3(c.x - 520, 480, c.z + 420), new THREE.Vector3(c.x, 8, c.z)); }
   if (name === 'harbor' && meta.circuits[HARB]) { const c = centroid(meta.circuits[HARB]); look(new THREE.Vector3(c.x - 700, 1000, c.z + 900), new THREE.Vector3(c.x, 10, c.z)); }
   if (name === 'industrial' && meta.circuits[IND]) { const c = centroid(meta.circuits[IND]); look(new THREE.Vector3(c.x - 600, 900, c.z + 900), new THREE.Vector3(c.x, 10, c.z)); }
@@ -7078,6 +7452,7 @@ let countClock: { s: DriveState; at: number } | null = null;
 let wxWarmAtGo = false;                                                  // the weather warm-up waits for GO when no intro covered it
 const furnitureGroup = new THREE.Group();
 furnitureGroup.name = 'furniture';
+if (STILL_ON) markStillChildren(furnitureGroup);
 scene.add(furnitureGroup);
 // the street furniture barely moves: still objects stop recomposing their matrices every frame (matrixFreeze.ts; a mover is unfrozen by the sweep).
 // The scene root never moves either: left auto-updating, it forced every object in the world to re-multiply its world matrix each frame.
@@ -7502,6 +7877,7 @@ async function buildFurniture(): Promise<void> {
       exag,
     });
     furnitureGroup.add(builtRally.group);
+    builtRally.group.traverse((o) => { if (o.userData.lamps) nightLamps.set('rally', o.userData.lamps); });
     if (builtRally.road) { driveSurfaces.push(builtRally.road); surfGrid.invalidate(); }
     // Register breakable wooden fence posts & corner rally signs along the off-road rally verges so you can smash right through them!
     for (let i = 4; i < rallyDense.length - 4; i += 6) {
@@ -7534,6 +7910,7 @@ async function buildFurniture(): Promise<void> {
       design: cliffDesign!,
     });
     furnitureGroup.add(builtCliff.group);
+    nightLamps.set('cliff', builtCliff.group.userData.lamps ?? []); lampFaces.push(...(builtCliff.group.userData.lampFaces ?? []));
     driveSurfaces.push(builtCliff.road, ...(builtCliff.shoulders ?? []));
     surfGrid.invalidate();
     cliffNear = makeCorridor(builtCliff.path);
@@ -7573,6 +7950,8 @@ async function buildFurniture(): Promise<void> {
   {
     if (countryScenes) { furnitureGroup.remove(countryScenes.group); for (const r of countryScenes.roads) { const i = driveSurfaces.indexOf(r); if (i >= 0) driveSurfaces.splice(i, 1); } }
     // no country road runs onto a tarmac circuit: each is cut where it would enter one (the circuit's barriers end it); the rally stage and the scenic circuits keep their junctions
+    // each road's id in the final network (finalNetwork.ts), carried through the split below, so a rail knows its own road among those it must open for
+    countryNet?.roads.forEach((r, i) => { (r as { netId?: string }).netId = 'k' + i; });
     const netOff = countryNet ? { ...countryNet, roads: countryNet.roads.flatMap((r) => {
       const pieces: number[][][] = []; let cur: number[][] = [];
       if (!r.xz.some((p) => onCourse(p[0], p[1], 40, TARMAC_CIRCUITS))) return [r];                // far from every tarmac circuit: as it is
@@ -7680,7 +8059,14 @@ async function buildFurniture(): Promise<void> {
       console.log('ironworks district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), ironworks: d.at };
     }
   }
-  if (meta.circuits[HARB]) {
+  if (luminaLines.has(HARB) && harborRaw) {
+    // the harbour's course runs on the port's own streets (region/district_roads.json): only the working yards beside them are built here
+    await yieldBoot();
+    const d = buildIronworksDistrict({ route: harborRaw.xz, sectors: harborRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || (r >= 5 && railBlocked(x, z)) || insideBuilding(x, z, r) || onSiteLot(x, z, r) });
+    d.group.name = 'harbor-district'; addDistrictLots(d.lots); for (const sol of d.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind); mergeByMaterial(d.group, 400); furnitureGroup.add(d.group);
+    console.log('harbor district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), harbor: d.at };
+  }
+  if (meta.circuits[HARB] && !luminaLines.has(HARB)) {
     await yieldBoot();
     const hc = buildIndustrialCircuit({ pitOpening: (x,z) => pitOpening(HARB,x,z), path: meta.circuits[HARB].xz.map((q) => ({ x: q[0], z: q[1] })), ground: (x, z) => meshH(x, z), roadMaterial: cityRoadMat ?? undefined, ys: harborYs });
     streetCourses.set(HARB, hc); hc.group.name = 'harbor-circuit';
@@ -7695,7 +8081,7 @@ async function buildFurniture(): Promise<void> {
       console.log('harbor district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), harbor: d.at };
     }
   }
-  if (meta.circuits[CIV]) {
+  if (meta.circuits[CIV] && !luminaLines.has(CIV)) {
     const cc = buildIndustrialCircuit({ pitOpening: (x,z) => pitOpening(CIV,x,z), path: meta.circuits[CIV].xz.map((q) => ({ x: q[0], z: q[1] })), ground: (x, z) => meshH(x, z), roadMaterial: cityRoadMat ?? undefined, ys: civicYs });
     streetCourses.set(CIV, cc); cc.group.name = 'civic-circuit';
     furnitureGroup.add(cc.group);
@@ -7704,7 +8090,7 @@ async function buildFurniture(): Promise<void> {
     civicPath = cc.path;
     civicNear = makeCorridor(cc.path);
   }
-  if (meta.circuits[CIV_SHORT]) {
+  if (meta.circuits[CIV_SHORT] && !luminaLines.has(CIV_SHORT)) {
     const cs = buildIndustrialCircuit({ pitOpening: (x,z) => pitOpening(CIV_SHORT,x,z), path: meta.circuits[CIV_SHORT].xz.map((q) => ({ x: q[0], z: q[1] })), ground: (x, z) => meshH(x, z), roadMaterial: cityRoadMat ?? undefined, ys: civicShortYs });
     streetCourses.set(CIV_SHORT, cs); cs.group.name = 'civic-short-circuit';
     furnitureGroup.add(cs.group);
@@ -7740,9 +8126,9 @@ async function buildFurniture(): Promise<void> {
     });
     const trafficPlan = {...simPlan,data:{...simPlan.data,roads:roads.concat(publicRoads)}};
     setCarriedRailBridges(IW_POLISH ? industrialCarried : []);                     // the Ironworks girder span carries the Port Branch over its underpass
-    simLayer = new SimLayer(trafficPlan, { streetHeight: (id,x,z) => streetCourses.has(id) ? circuitTrackY(id,x,z) : null, ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6) || onCourse(x, z, 1), buildingKeepOut: FOOT_KEEP ? (x, z) => onRoadFoot(x, z, 1.5, true) || paintedRoad(x, z, 1) || onCourse(x, z, 2) : undefined , roadDist,
+    simLayer = new SimLayer(trafficPlan, { streetHeight: (id,x,z) => id.startsWith('jefferson-') ? tunnelRoadY(x,z,3) : streetCourses.has(id) ? circuitTrackY(id,x,z) : null, ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6) || onCourse(x, z, 1), buildingKeepOut: FOOT_KEEP ? (x, z) => onRoadFoot(x, z, 1.5, true) || paintedRoad(x, z, 1) || onCourse(x, z, 2) : undefined , roadDist,
       // crosswalks only where people walk: the city's painted streets (with their footways) and the rural towns, never on or beside a race course
-      crosswalkOk: (x, z) => (paintedRoad(x, z, 1.5, true) || nearRuralTown(x, z, 0)) && !onCourse(x, z, 1) });
+      crosswalkOk: (x, z) => (paintedRoad(x, z, 1.5, true) || nearRuralTown(x, z, 0) || onDistrictStreet(x, z)) && !onCourse(x, z, 1) });
     for (const b of simLayer.rail?.buildings ?? []) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'building');   // the station and the freight shed are solid
     simLayer.group.userData.dynamicInstanced = true;
     // Add directly to scene (not furnitureGroup) so operating Rail & Halcyon Airport stay live & visible even on 60 FPS Map Overview!
@@ -7750,6 +8136,7 @@ async function buildFurniture(): Promise<void> {
     simLayer.setMapOverview(mapMode);
     driveSurfaces.push(...simLayer.surfaces);
     surfGrid.invalidate();
+    railReady();
   }
   await yieldBoot();
   if (utilData) {
@@ -7942,7 +8329,8 @@ async function buildFurniture(): Promise<void> {
       // guardrails stay clear of every other road's mouth (country roads, driveways, city streets); they are solid (scenicRailHit)
       const keep = [...(countryNet?.roads ?? []).map((r) => r.xz), ...streetRuns.map((r) => r.p)];
       const inside = railRoadIndex();    // every road at the rails' level: a scenic road's rail opens where a hidden road meets it, and back
-      const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 's' }); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
+      const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 's',
+        shoulderFor: (r) => (r.name === STRETCH_ROAD ? stretchShoulderMat ?? undefined : undefined), deckFor: (r) => (r.name === STRETCH_ROAD ? stretchRoadMat ?? undefined : r.civic ? usRoadMatPlain ?? undefined : undefined) }); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
       scenicRailRuns = sr.railRuns;
       if (hiddenData.length) {
         const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 'h' }); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
@@ -8072,6 +8460,10 @@ async function buildFurniture(): Promise<void> {
       buildCollision();
       if (import.meta.env.DEV) Object.assign(window, { __lumina: { bridge: luminaBridge, city: luminaCity, tod: () => ({ todKey, todMode, cycleHour, sunY: sunDir.y }), go: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, gh: (x: number, z: number, hint: number | null) => { const o = groundYHint; groundYHint = hint; const y = groundH(x, z); const sf = surfaceAtXZ(x, z); groundYHint = o; return [y, sf]; }, railsAt: (x: number, z: number) => scenicRails?.get((Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096)) ?? [] } });
       console.log('lumina', luminaBridge.decks.length, 'decks', luminaBridge.rails.length, 'rail segs', luminaCity.footprints.length, 'buildings');
+      // the two Lumina courses' race-day dressing: barriers, start line, grid (shown only in their own race)
+      for (const b of luminaBuilt.values()) scene.remove(b.group);
+      luminaBuilt.clear();
+      for (const c of luminaLines.values()) { const b = buildLuminaCourse(c, { ground: (x, z) => meshH(x, z), pitOpening: (x, z) => pitOpening(c.id, x, z) }); scene.add(b.group); luminaBuilt.set(c.id, b); }
     } catch (e) { console.error('lumina failed', e); }
   }
   await yieldBoot();
@@ -8125,7 +8517,7 @@ async function buildUtilityGridLayer(U: UtilitiesData): Promise<void> {
     Object.values(civicSpots).some((s) => Math.hypot(x - s[0], z - s[2]) < r + 115);
   const blockedFest = (x: number, z: number, r: number): boolean =>
     (festivalData?.sites ?? []).some((s) => Math.hypot(x - s.x, z - s.z) < r + (s.kind === 'main' ? 50 : 35));
-  const plan = planUtilityGrid({
+  const steps = planUtilityGridInSteps({
     graph, buildings: lots, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.2,
     siteFree: (x, z, r) => !buildingRoadBlocked(x, z, r) && !railBlocked(x, z) && !insideBuilding(x, z, r) && !blockedArch(x, z, r) && !blockedCivic(x, z, r) && !blockedFest(x, z, r) && !onCourse(x, z, r + 14) && !airfieldBlocked(x, z, r, 0) && !nearRuralTown(x, z, r) && !(simLayer?.near(x, z, r * 0.8)),
     standFree: (x, z) => !onRoadFoot(x, z, 0.35, true) && !paintedRoad(x, z, 0.3) && !onCourse(x, z, 2.5) && !railBlocked(x, z) && !insideBuilding(x, z, 0.4) && !blockedArch(x, z, 0.8) && hAt(x, z) > 2.2,
@@ -8140,16 +8532,25 @@ async function buildUtilityGridLayer(U: UtilitiesData): Promise<void> {
     log: (stage, ms) => console.log('[apex] utility grid stage', stage, ms, 'ms'),
     bounds: { x0, z0, x1, z1 },
   });
+  let at = steps.next(); while (!at.done) { if (sliceSpent()) await yieldSlice(); at = steps.next(); }
+  const plan = at.value;
   utilityGrid = plan;
+  await yieldSlice();
   const t1 = performance.now();
   // the transmission side goes to the existing renderer: the plant, the substations, the towers and their spans
   U.substations = plan.power.substations.map((s) => ({ name: s.id, x: s.x, z: s.z, rot: s.rot }));
   U.pylons = plan.power.towers.map((t) => ({ x: t.x, z: t.z, rot: t.rot, h: t.h }));
   U.spans = plan.power.spans.map(([a, b]) => [a, b]);
   const ug = buildUtilities(U, (x, z) => meshH(x, z)).group; mergeByMaterial(ug, 600); furnitureGroup.add(ug);
-  const m = buildUtilityGridMeshes(plan, { ground: (x, z) => meshH(x, z), surface: (x, z) => groundH(x, z) });
+  await yieldSlice();
+  const pieces = buildUtilityGridMeshes(plan, { ground: (x, z) => meshH(x, z), surface: (x, z) => groundH(x, z) });
+  let piece = pieces.next(); while (!piece.done) { if (sliceSpent()) await yieldSlice(); piece = pieces.next(); }
+  const m = piece.value;
+  await yieldSlice();
   mergeByMaterial(m.works, 600);
+  await yieldSlice();
   furnitureGroup.add(m.street, m.works, m.turbines);
+  pjTakeProps(m.street);   // lids, inlets, hydrants, poles and their wires (?pjcity)
   utilGridUpdate = m.update;
   scheduleCullerReindex();
   console.log('[apex] utility grid', JSON.stringify(plan.stats), 'plan', Math.round(t1 - t0), 'ms, meshes', Math.round(performance.now() - t1), 'ms');
@@ -8158,19 +8559,38 @@ async function buildUtilityGridLayer(U: UtilitiesData): Promise<void> {
 
 /** the depressed downtown freeways (trench.ts): bed, walls, medians and overpasses, once the street mask (which holds the cut) has loaded */
 async function buildTrenchLayer(): Promise<void> {
-  const td = await regionJson<{ lines: TrenchLine[] }>(BASE + 'trench.json');
+  const [td, edges] = await Promise.all([regionJson<{ lines: TrenchLine[] }>(BASE + 'trench.json'), regionJson<{ walls: number[][] }>(BASE + 'city_edges.json')]);
   if (!td || !td.lines.length) return;
   for (let i = 0; i < 200 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));
   // the streets as the planning commission left them (trenchCut.ts ended the ones that only met the freeway at its wall): only those carried over get a deck
   for (let i = 0; i < 300 && !repairedCity; i++) await new Promise((r) => setTimeout(r, 100));
-  const streets = repairedCity ?? await regionJson<{ c: string; p: number[][] }[]>(BASE + 'city_streets.json');
+  const streets = repairedCity ?? await regionJson<{ c: string; p: number[][]; n?: string }[]>(BASE + 'city_streets.json');
   const W: Record<string, number> = { street: 8.5, arterial: 14 };
+  td.lines = surfaceTrenchEnds(td.lines, (x, z) => meshH(x, z));                       // the last climb reaches the street where the cut ends
+  const hill = planHillWall((x, z) => meshH(x, z)), jeff = planJeffersonTunnel(td.lines);
   const t = buildTrench({
     lines: td.lines, ground: (x, z) => meshH(x, z), hole: trenchHole, roadMaterial: cityRoadMat ?? undefined,
-    crossings: (streets ?? []).filter((r) => W[r.c]).map((r) => ({ half: W[r.c] / 2, p: r.p })),
+    hill, portals: jeff?.portals,
+    banks: planBanks((meta.circuits.ironport_grand_circuit?.xz ?? []) as [number, number][], (x, z) => meshH(x, z), (x, z) => !inHillPark(x, z) && !paintedRoad(x, z, 1, true) && roadDist(x, z) > 9 && !insideBuilding(x, z, 1) && !trenchHole(x, z) && !(FOOT_KEEP && onRoadFoot(x, z, 1, true))),
+    walls: edges?.walls ?? [], laneMaterial: USE_WEBGPU ? groundMeshMaterial('freeway', THREE.DoubleSide) : undefined,
+    crossings: (streets ?? []).filter((r) => W[r.c]).map((r) => ({ half: W[r.c] / 2, p: r.p, n: (r as { n?: string }).n })),
   });
   furnitureGroup.add(t.group);
   driveSurfaces.push(...t.surfaces);
+  {
+    const stone = new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512), color: 0xd8cfbd, roughness: 0.8 });
+    const park = buildHillPark({ wall: hill, ground: (x, z) => meshH(x, z), night: () => curTod.nightK, stone, walk: USE_WEBGPU ? groundMeshMaterial('city', THREE.DoubleSide) : stone,
+      free: (x, z) => !paintedRoad(x, z, 4.4, true) && !insideBuilding(x, z, 1.5) && !trenchHole(x, z) });
+    furnitureGroup.add(park.group); for (const b of park.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1);
+    if (!IS_PHONE && perfTier !== 'low') { parkTreeSpots = park.trees; void plantPlazaTrees(plazaTreeSpots).catch((e) => console.warn('park trees failed', e)); }
+    console.log('hill park:', hill.murals.length, 'murals,', park.trees.length, 'trees,', park.solids.length, 'solids');
+  }
+  if (jeff) {
+    const stone = new THREE.MeshStandardMaterial({ map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512), color: 0xd8cfbd, roughness: 0.8, side: THREE.DoubleSide });
+    const j = buildJeffersonTunnel(jeff, { ground: (x, z) => meshH(x, z), stone, laneMaterial: USE_WEBGPU ? groundMeshMaterial('freeway', THREE.DoubleSide) : undefined });
+    furnitureGroup.add(j.group); driveSurfaces.push(...j.surfaces); for (const b of j.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1);
+    console.log('jefferson tunnel:', jeff.bores.map((b) => b.rings.length).join(' + '), 'rings,', j.solids.length, 'solids');
+  }
   for (const b of t.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1);   // the barriers at the freeway's edges and median, the overpasses' piers
   surfGrid.invalidate();
   scheduleCullerReindex();
@@ -8244,6 +8664,13 @@ assist.deadzone = Math.max(0.04, Math.min(0.20, Number.isFinite(assist.deadzone)
 let racingLine: RacingLine | null = null, chevrons: ChevronLine | null = null, lineMesh: THREE.Mesh | null = null, assistBrakeShown = 0;
 /** height-aware ground lookup on a circuit (so cars & racing line underneath an overpass/bridge stay on the circuit deck, never snapping up to the bridge above) */
 function circuitTrackY(id: string, x: number, z: number): number | null {
+  const lum = luminaLines.get(id);
+  if (lum) {
+    // the street's ribbon stands 0.18 m over its design height; the bridge deck is its design height
+    let best = 1e18, bi = 0;
+    for (let i = 0; i < lum.xz.length; i++) { const d = (lum.xz[i][0] - x) ** 2 + (lum.xz[i][1] - z) ** 2; if (d < best) { best = d; bi = i; } }
+    return best < 45 * 45 ? lum.ys[bi] + (lum.deck[bi] ? 0 : 0.18) : null;
+  }
   const ys = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : id === CIV_SHORT ? civicShortYs : null;
   const xz = (meta?.circuits?.[id] as { xz?: number[][] } | undefined)?.xz;
   if (!ys || !xz || xz.length !== ys.length || !xz.length) return null;
@@ -8298,6 +8725,8 @@ function circuitCoursePath(id: string): { pts: { x: number; y: number; z: number
       closed: true,
     };
   }
+  const lum = luminaLines.get(id);
+  if (lum) return { pts: lum.xz.map((q, i) => ({ x: q[0], y: lum.ys[i], z: q[1] })), halfWidth: lum.half, barrierFace: Math.min(...lum.face), closed: true };
   if (id === CIV_SHORT && civicShortPath.length >= 8) {
     return {
       pts: civicShortPath.map((p, i) => ({ x: p.x, y: civicShortYs?.[i] ?? hAt(p.x, p.z), z: p.z })),
@@ -8460,6 +8889,8 @@ function groundH(x: number, z: number): number {
     if (groundYHint !== null) { const t = surfaceTop(x, z, groundYHint + 2.2); if (t > -1e8) return t; }
     return lowestSurface(x, z, meshH(x, z) - 7.5);
   }
+  // down in the bores under the circuit's hill: their road, not the hill (jeffersonTunnel.ts)
+  if (groundYHint !== null && belowHill(x, groundYHint, z)) { const t = surfaceTop(x, z, groundYHint + 1.2); return t > -1e8 ? t : tunnelRoadY(x, z)! + 0.05; }
   // with the car's own height known, the surface it is on is the highest one no more than a kerb-and-a-bit above it (an overpass deck the car is
   // on, or the road under it when it drives beneath): the highest surface anywhere lifted a car under a bridge up onto the deck
   const top = groundYHint !== null ? surfaceTop(x, z, groundYHint + 1.2) : surfaceTop(x, z);
@@ -8501,7 +8932,7 @@ function makeCorridor(pts: { x: number; z: number }[]): (x: number, z: number, r
 }
 /** on a race course or inside its barriers: every circuit's line (densified to 2 m) with its own clearance (half width + barriers + a margin). Built on first use, after
  *  the circuits are loaded; site plans, yards, hedges and utilities ask it before they stand anything on the ground */
-const COURSE_R: Record<string, number> = { ironport_grand_circuit: 8.0, ironworks_industrial_circuit: 8.0, harbor_district_circuit: 8.0, civic_riverfront_circuit: 8.0, riverwalk_arts_short_course: 8.0, great_lakes_cliff_raceway: 8.5, pinewood_rally_stage: 6.5 };
+const COURSE_R: Record<string, number> = { ironport_grand_circuit: 8.0, ironworks_industrial_circuit: 8.0, harbor_district_circuit: 8.0, civic_riverfront_circuit: 8.0, riverwalk_arts_short_course: 8.0, great_lakes_cliff_raceway: 8.5, pinewood_rally_stage: 6.5, lumina_night_street_circuit: 8.0, lumina_bay_bridge_loop: 8.0, belle_isle_street_circuit: 8.0, belle_isle_heritage_course: 8.0, vintners_vale_circuit: 17, strait_point_circuit: 17, fjordgate_ring: 11.5 };
 let courseTests: { id: string; near: (x: number, z: number, r: number) => boolean; r: number }[] | null = null;
 const TARMAC_CIRCUITS = ['ironport_grand_circuit', 'ironworks_industrial_circuit', 'harbor_district_circuit', 'civic_riverfront_circuit', 'riverwalk_arts_short_course', 'great_lakes_cliff_raceway'];
 function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
@@ -8567,6 +8998,24 @@ let finalRoads: NetRoad[] | null = null;                                        
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
+/** the car parks of the riverfront, the port and Belle Isle [x, z, w, d, rot]: nothing else is built on them */
+/** on a street of the riverfront, the port or Lumina (they have footways, so people cross them) */
+let districtNear: ((x: number, z: number, r: number) => boolean) | null = null;
+function onDistrictStreet(x: number, z: number): boolean { return (districtNear ??= makeCorridor(districtStreets().flatMap((r) => r.xz.map((q) => ({ x: q[0], z: q[1] })))))(x, z, 9); }
+let siteLots: number[][] = [];
+/** the same lots on a 6 m grid, for the planting's millions of asks: nothing grows on a car park or a yard */
+let siteCells: Set<number> | null = null;
+function onSitePaving(x: number, z: number): boolean {
+  if (!siteCells) {
+    if (!siteLots.length) return false; siteCells = new Set();
+    for (const l of siteLots) { const c = Math.cos(l[4] ?? 0), s = Math.sin(l[4] ?? 0); for (let u = -l[2] / 2; u <= l[2] / 2 + 2; u += 3) for (let v = -l[3] / 2; v <= l[3] / 2 + 2; v += 3) siteCells.add(Math.round((l[0] + u * c + v * s) / 6) * 100003 + Math.round((l[1] - u * s + v * c) / 6)); }
+  }
+  return siteCells.has(Math.round(x / 6) * 100003 + Math.round(z / 6));
+}
+function onSiteLot(x: number, z: number, r: number): boolean {
+  for (const l of siteLots) { const dx = x - l[0], dz = z - l[1]; const R = Math.max(90, l[2]); if (Math.abs(dx) > R || Math.abs(dz) > R) continue; const c = Math.cos(l[4] ?? 0), s = Math.sin(l[4] ?? 0); if (Math.abs(dx * c - dz * s) < l[2] / 2 + r && Math.abs(dx * s + dz * c) < l[3] / 2 + r) return true; }
+  return false;
+}
 let luminaRoads: ScenicRoad[] = [];                                                    // Lumina's streets (also in scenicData)
 let luminaBridge: LuminaBridge | null = null;
 let luminaCity: LuminaCity | null = null;
@@ -8597,6 +9046,7 @@ function railRoadIndex(forAudit = false): InsideRoad {
   if (meta?.circuits) {
     for (const [id, c] of Object.entries(meta.circuits) as [string, { xz?: number[][]; y?: number[] }][]) {
       if (!c?.xz || c.xz.length < 2) continue;
+      if (luminaLines.get(id)?.kind === 'track') continue;                               // a permanent track is a road of its own in the lists below: as a course too it cut away every rail it has
       if (id === 'ironport_grand_circuit' && cityPath.length >= 2) {
         const pts = [...cityPath.map((p) => [p.x, p.z]), [cityPath[0].x, cityPath[0].z]];
         const ys = [...cityPath.map((p) => p.y * exag), cityPath[0].y * exag];
@@ -8609,7 +9059,8 @@ function railRoadIndex(forAudit = false): InsideRoad {
         circuitLines.push({ id: 'circuit:' + id, pts, ys, half: 8.2 });
         continue;
       }
-      const rawYs = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : id === CIV_SHORT ? civicShortYs : undefined;
+      const lumYs = luminaLines.get(id)?.ys.map((v) => v - 0.24);                       // the streets' surface (0.18 m over the design line); +0.42 below
+      const rawYs = id === IND ? industrialYs : id === HARB ? harborYs : id === CIV ? civicYs : id === CIV_SHORT ? civicShortYs : lumYs;
       const closed = CLOSED_CIRCUITS.has(id);
       const pts = closed ? [...c.xz, c.xz[0]] : c.xz;
       const ys = rawYs && rawYs.length === c.xz.length
@@ -8661,6 +9112,7 @@ let venues: Venues | null = null;                                               
 let air: Air | null = null;                                                            // Meadowbrook Airfield: prop planes, a helicopter, skydiving (region/airfield.json)
 let wild: Wild | null = null;                                                          // off-road trails (4x4, enduro, walking), marsh boardwalks and marshes (region/trails.json)
 function surfaceAtXZ(x: number, z: number): SurfaceType {
+  if (groundYHint !== null && belowHill(x, groundYHint, z)) return 'asphalt';
   if (luminaBridge?.onDeck(x, z) && (groundYHint ?? -1e9) > hAt(x, z) + 4) return 'asphalt';   // up on the Lumina Bay Bridge decks: not the marsh, shore or bay below
   if (saltMineRt?.underground && saltMineRt.covers(x, z)) return saltMineRt.surface(x, z);
   { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
@@ -8714,17 +9166,30 @@ let driveClock = 0;
 // rivals do too (racingAI.ts), so the clock takes the whole frame. It used to add at most 0.05 s: every slow frame then went into the recording
 // at double speed, and the replayed cars surged and jumped wherever the race had dipped under 20 fps. (SPEED_FEEL_CLASSIC still steps once, capped.)
 import { RaceEvents } from './raceEvents';
+import { ReplayPacer } from './replayPacer';
 const raceDamage = new RaceEvents();
-function recordDent(kit: CarKit, x: number, z: number, dv: number) {
+/** every shell a car is drawn with: its own, and a rival's full build that a replay swaps in */
+function shellsOf(car: THREE.Object3D, kit: CarKit): { car: THREE.Object3D; kit: CarKit }[] {
+  const hero = car.userData.hero as THREE.Object3D | undefined, hk = hero?.userData.kit as CarKit | undefined;
+  return hero && hk && hk !== kit ? [{ car, kit }, { car: hero, kit: hk }] : [{ car, kit }];
+}
+const mendCar = (car: THREE.Object3D, kit: CarKit) => (): void => { for (const s of shellsOf(car, kit)) repairCar(s.kit); };
+function recordDent(car: THREE.Object3D, kit: CarKit, x: number, z: number, dv: number) {
   const h = kit.damage.hit(x,z,dv);
-  if (h) raceDamage.add(replayClock, kit, () => repairCar(kit), () => kit.damage.hit(x,z,dv));
+  if (h) raceDamage.add(replayClock, kit, mendCar(car, kit), () => { for (const s of shellsOf(car, kit)) s.kit.damage.hit(x,z,dv); });
   return h;
 }
 function recordCrush(car: THREE.Object3D, kit: CarKit, x: number, z: number, energy: number, dv: number, now: number) {
-  const model = simCrashFor(car, kit);
-  const h = model.hit(x,z,energy,dv,now);
-  if (h) raceDamage.add(replayClock, kit, () => repairCar(kit), () => model.hit(x,z,energy,dv,now));
+  const h = simCrashFor(car, kit).hit(x,z,energy,dv,now);
+  // (its own time, not the race's: the folded shell's normals are rebuilt at most every 0.2 s of it, and the race's is long past)
+  if (h) raceDamage.add(replayClock, kit, mendCar(car, kit), () => { for (const s of shellsOf(car, kit)) simCrashFor(s.car, s.kit).hit(x,z,energy,dv,performance.now() / 1000); });
   return h;
+}
+/** the damage at the replay's playhead, or all of it in the live race; laid on again when a car's shell was swapped */
+function stepRaceDamage(): void {
+  if (replay.active) raceDamage.seek(replay.startTime + replay.pt); else if (raceDamage.stale) raceDamage.seek(Infinity);
+  const now = performance.now() / 1000, k = replay.active ? driving?.car.userData.kit as CarKit | undefined : undefined;
+  if (k) simCrashPeek(k)?.flush(now);
 }
 let replayClock = 0;
 // the race's soundtrack on the replay clock: which track was playing, and where in it, when each recorded frame was taken, so the replay plays back
@@ -8738,33 +9203,40 @@ function logRaceMusic(rt: number): void {
 let replayMusic: HTMLAudioElement | null = null, replayMusicFile = '', raceMusicHeld = false;
 function syncReplayMusic(): void {
   if (!raceMusicHeld) { raceMusicHeld = true; if (curAudio && !curAudio.paused) { curAudio.dataset.fade = String(++fadeSequence); curAudio.pause(); } }
-  const absT = replay.startTime + replay.pt;
-  let e = raceMusicLog[0];
-  for (const m of raceMusicLog) { if (m.rt <= absT + 1e-3) e = m; else break; }
-  if (!e || !e.file) { replayMusic?.pause(); return; }               // nothing was playing then: silence, as in the race
-  const want = e.off + Math.max(0, absT - e.rt);
-  if (!replayMusic || replayMusicFile !== e.file) {
-    replayMusic?.pause();
-    replayMusic = new Audio(MUSIC_BASE + e.file); replayMusicFile = e.file;
-    replayMusic.volume = Math.min(1, musicVol * musicDuck);
-    replayMusic.currentTime = want;
-  }
-  // The music runs on its own clock, like a broadcast's soundtrack: crash slow-mo doesn't bend it (re-setting playbackRate every frame as the
-  // slow-mo eased made it warble and catch), and frame hitches don't make it seek (the replay clock is capped at 0.1 s a frame, so every hitch
-  // left it > 0.35 s behind the audio and the old drift check jumped the song back: the skips). It seeks only when the replay itself jumps
-  // (arrow-key seek, loop, cut to the next moment) or drifts very far.
-  const a = replayMusic, rate = Math.min(4, Math.max(0.0625, replay.rate));
+  const absT = replay.startTime + replay.pt, log = raceMusicLog;
   const jumped = replayMusicLastT < 0 || absT < replayMusicLastT - 0.05 || absT > replayMusicLastT + 1.0;
   replayMusicLastT = absT;
-  if (replay.paused || (a.duration && want >= a.duration)) { if (!a.paused) a.pause(); return; }
+  // The music runs on its own clock, like a broadcast's soundtrack: crash slow-mo and slow frames don't bend it or pull it back (a check that did
+  // jumped the song back a few seconds whenever the picture had fallen behind). It is placed only when the replay itself jumps (arrow-key seek,
+  // loop, cut to the next moment); between jumps a song plays to its end and the race's next one follows it.
+  let due = 0; for (let i = 1; i < log.length; i++) { if (log[i].rt <= absT + 1e-3) due = i; else break; }
+  if (jumped || replayMusicAt < 0) replayMusicAt = due;
+  else {
+    const m = replayMusic, left = m && !m.ended && m.duration ? m.duration - m.currentTime : 0;
+    if (due > replayMusicAt && (left <= 0.05 || left > 15)) replayMusicAt = due;                  // (long before its end: the player changed the song)
+    else if (m?.ended && log[replayMusicAt + 1]?.file) replayMusicAt++;
+  }
+  const e = log[replayMusicAt];
+  if (!e || !e.file) { replayMusic?.pause(); return; }               // nothing was playing then: silence, as in the race
+  const want = replayMusicAt === due ? e.off + Math.max(0, absT - e.rt) : e.off;
+  let fresh = jumped;
+  if (!replayMusic || replayMusicFile !== e.file) {
+    replayMusic?.pause();
+    replayMusic = new Audio(MUSIC_BASE + e.file); replayMusicFile = e.file; replayMusic.preload = 'auto';
+    replayMusic.volume = Math.min(1, musicVol * musicDuck);
+    fresh = true;
+  }
+  const a = replayMusic, rate = Math.min(4, Math.max(0.0625, replay.rate));
+  if (fresh) a.currentTime = want;
+  if (replay.paused) { if (!a.paused) a.pause(); return; }
   if (Math.abs(a.playbackRate - rate) > 0.01) a.playbackRate = rate;                     // only the speed keys change it
-  if (a.readyState >= 1 && (jumped || Math.abs(a.currentTime - want) > 6)) a.currentTime = want;
-  if (a.paused) void a.play().catch(() => {});
+  if (a.paused && !a.ended) void a.play().catch(() => {});                               // (play() on a finished song starts it over)
 }
+let replayMusicAt = -1;
 let replayMusicLastT = -1;
 function endReplayMusic(): void {
   if (replayMusic) { replayMusic.pause(); replayMusic = null; replayMusicFile = ''; }
-  replayMusicLastT = -1;
+  replayMusicLastT = replayMusicAt = -1;
   if (raceMusicHeld) { raceMusicHeld = false; if (curAudio && musicWanted === curAudio.dataset.kind) { curAudio.volume = 0; void curAudio.play().then(() => fadeTo(curAudio!, musicVol * musicDuck, 900)).catch(() => {}); } }
 }
 let driveViewShown = 0;
@@ -8979,12 +9451,12 @@ function replayBarrier(): BarrierQuery | null {
   const cid = driving?.circuitId;
   if (!cid) return null;
   const cliff = cid === 'great_lakes_cliff_raceway';
-  const P = cliff ? cliffPathPts : cid === IND ? industrialPath : cid === HARB ? harborPath : cid === CIV ? civicPath : cid === CIV_SHORT ? civicShortPath : cid === 'ironport_grand_circuit' ? cityPath : null;
+  const P = cliff ? cliffPathPts : luminaPaths.get(cid) ?? (cid === IND ? industrialPath : cid === HARB ? harborPath : cid === CIV ? civicPath : cid === CIV_SHORT ? civicShortPath : cid === 'ironport_grand_circuit' ? cityPath : null);
   if (!P || P.length < 8) return null;
   const key = `${cid}:${P.length}`;
   let q = barrierQueries.get(key);
   if (!q) {
-    q = makeBarrierQuery(P, { offset: cliff ? 8.3 : 6.9, topAbove: 0.92, fence: cid === 'ironport_grand_circuit' ? { off: 3.2, topAbove: 4.4 } : undefined, surfaceY: (x, z) => groundH(x, z) });
+    q = makeBarrierQuery(P, { offset: cliff ? 8.3 : cid === LUMINA_BRIDGE ? 5.65 : (luminaLines.get(cid)?.face[0] ?? 6.45) + 0.45, topAbove: 0.92, fence: cid === 'ironport_grand_circuit' ? { off: 3.2, topAbove: 4.4 } : undefined, surfaceY: (x, z) => groundH(x, z) });
     barrierQueries.set(key, q);
   }
   return q;
@@ -9012,7 +9484,7 @@ const replayEnv: ReplayEnvHooks = {
     const preset = envPresets[Math.round(v[1 + 2 * ENV_N + 9])];
     if (todMode === 'preset' && preset && preset !== todKey) setTimeOfDay(preset);
     worldSec = v[1 + 2 * ENV_N + 10];
-    if (todMode !== 'preset' && (snap || !(Math.abs(h - envHourApplied) < 0.01))) {
+    if (todMode !== 'preset' && (snap || !(Math.abs(h - envHourApplied) < 0.0015))) {
       if (todMode === 'dynamic') cycleHour = h;
       applySolarHour(h, false);
       envHourApplied = h;
@@ -9028,7 +9500,7 @@ const replayEnv: ReplayEnvHooks = {
   freeze: (on) => {
     envFrozen = on; envHourApplied = Number.NaN;
     if (on) { previousDuck = musicDuck; setMusicDuck(1); }
-    else { raceDamage.seek(Infinity); setMusicDuck(previousDuck); }
+    else { raceDamage.seek(Infinity); setMusicDuck(previousDuck); }                  // (a shell swapped back after this is laid on again by stepRaceDamage)
   },
   discrete: [1 + 2 * ENV_N, 1 + 2 * ENV_N + 8, 1 + 2 * ENV_N + 9],
   wrap: [[0, 24]],
@@ -9063,6 +9535,8 @@ function setReplayHeroCars(on: boolean): void {
           if (!replay.active || !m.parent) { ud.heroLoading = false; return; }
           void loadScanOpponentCar(oppRef.id, oppRef.paint, 'hero').then((h) => {
             ud.hero = h;
+            h.userData.onShellSwap = () => raceDamage.rewind();
+            raceDamage.rewind();                                                    // its shell is untouched: the dents so far go on it too
             if (replay.active && m.parent) {
               swapIn();
               h.userData.setHero?.(true);
@@ -9227,6 +9701,7 @@ function makeCar(carId?: string): THREE.Group {
     const liners: THREE.Object3D[] = [];
     r.group.traverse(o => { if (o.userData.cabinLiner) liners.push(o); });
     holder.userData.cabinLiners = liners;
+    r.group.userData.onShellSwap = () => raceDamage.rewind();
     holder.userData.setPlayerDetail = r.group.userData.setHero;
     if (shotCar === holder) holder.userData.setPlayerDetail?.(true);
     r.group.visible = true; holder.userData.update = r.update; holder.userData.panels = r.panels;
@@ -9277,6 +9752,24 @@ function buildCollision(): void {
       }
   }
 }
+/** inside a building's walls (the night light stops there) */
+function insideWalls(x: number, z: number): boolean {
+  for (const it of colGrid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) ?? []) {
+    const c = Math.cos(it.rotY), s = Math.sin(it.rotY), dx = x - (it.bx ?? it.x), dz = z - (it.bz ?? it.z);
+    if (Math.abs(dx * c - dz * s) < it.w / 2 && Math.abs(dx * s + dz * c) < it.d / 2) return true;
+  }
+  return false;
+}
+/** the player's car and the nearest others, for the night light: where they are and how hard they brake */
+function nightCars(focus: THREE.Vector3, yaw: number, brake: number): NightCar[] {
+  const out: NightCar[] = [];
+  if (driving) out.push({ x: driving.car.position.x, y: driving.car.position.y, z: driving.car.position.z, yaw, brake });
+  if (driving && competition && !replay.active) {
+    const near = competition.racers.filter((r) => !r.isPlayer).map((r) => ({ r, d: (r.state.pos.x - focus.x) ** 2 + (r.state.pos.z - focus.z) ** 2 })).filter((q) => q.d < 90 * 90).sort((a, b) => a.d - b.d).slice(0, 5);
+    for (const { r } of near) out.push({ x: r.state.pos.x, y: r.state.pos.y, z: r.state.pos.z, yaw: r.state.yaw, brake: 0.15 });
+  }
+  return out;
+}
 function collide(s: DriveState): boolean {
   let hit = false;
   const gx = Math.floor(s.pos.x / CELL), gz = Math.floor(s.pos.z / CELL);
@@ -9322,7 +9815,8 @@ function corridorAt(P: { x: number; z: number }[], n: number, bi: number, x: num
 }
 function barrierCollide(s: DriveState): boolean {
   const cliff = s.circuitId === 'great_lakes_cliff_raceway';
-  const P = cliff ? cliffPathPts : s.circuitId === IND ? industrialPath : s.circuitId === HARB ? harborPath : s.circuitId === CIV ? civicPath : s.circuitId === CIV_SHORT ? civicShortPath : cityPath, n = P.length;
+  const lum = luminaLines.get(s.circuitId);
+  const P = cliff ? cliffPathPts : lum ? luminaPaths.get(s.circuitId)! : s.circuitId === IND ? industrialPath : s.circuitId === HARB ? harborPath : s.circuitId === CIV ? civicPath : s.circuitId === CIV_SHORT ? civicShortPath : cityPath, n = P.length;
   if (!n) return false;
   // nearest path point near the last one (the path is a closed loop; search a window, fall back to a full scan)
   let best = 1e18, bi = barrierIdx;
@@ -9357,7 +9851,7 @@ function barrierCollide(s: DriveState): boolean {
       }
       continue;
     }
-    const over = c.d - (cliff ? (inTun ? 8.05 : 8.05) : BARRIER_FACE);       // cliff raceway: the Armco / Jersey face (in the tunnel: the walkway's kerb, 7.95 m out, the bumper just over it)
+    const over = c.d - (cliff ? (inTun ? 8.05 : 8.05) : lum ? lum.face[bi] : BARRIER_FACE);       // cliff raceway: the Armco / Jersey face (in the tunnel: the walkway's kerb, 7.95 m out, the bumper just over it)
     if (over > worst && c.d < 60) { worst = over; ux = c.nx / c.d; uz = c.nz / c.d; }
   }
   if (worst > 0) { wallPush(s, ux, uz, worst); return true; }
@@ -9367,16 +9861,20 @@ function barrierCollide(s: DriveState): boolean {
  *  as much as one inside it (it used to drive straight through them). Ironworks and Ironport: blocks centred 6.9 m from the line, 0.55 m thick; where Ironworks
  *  left a block out (beside another leg of its own course) there is nothing to hit */
 const freeBarrierIdx: Record<string, number> = {};
+let trackPathList: [string, { x: number; z: number }[]][] | null = null;
+function trackPaths(): [string, { x: number; z: number }[]][] { if (!trackPathList && luminaLines.size) trackPathList = [...luminaLines.values()].filter((c) => c.kind === 'track').map((c) => [c.id, luminaPaths.get(c.id)!]); return trackPathList ?? []; }
 function freeRoamBarrierHit(s: DriveState): boolean {
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
-  for (const [id, P] of [[IND, industrialPath], [HARB, harborPath], [CIV, civicPath], [CIV_SHORT, civicShortPath], ['ironport_grand_circuit', cityPath]] as [string, { x: number; z: number }[]][]) {
+  for (const [id, P] of [[IND, industrialPath], [HARB, harborPath], [CIV, civicPath], [CIV_SHORT, civicShortPath], ['ironport_grand_circuit', cityPath], ...trackPaths()] as [string, { x: number; z: number }[]][]) {
     const n = P.length; if (n < 8) continue;
     let best = 1e18, bi = freeBarrierIdx[id] ?? 0;
     for (let k = -20; k <= 20; k++) { const i = ((bi + k) % n + n) % n, d = (P[i].x - s.pos.x) ** 2 + (P[i].z - s.pos.z) ** 2; if (d < best) { best = d; bi = i; } }
     if (best > 40 * 40) { best = 1e18; for (let i = 0; i < n; i += 2) { const d = (P[i].x - s.pos.x) ** 2 + (P[i].z - s.pos.z) ** 2; if (d < best) { best = d; bi = i; } } }
     freeBarrierIdx[id] = bi;
-    if (best > 14 * 14) continue;                                                     // nowhere near this course's barriers
-    const B = 6.9, T = 0.3 + 0.05;
+    const lum = luminaLines.get(id);
+    if (best > (lum ? 24 * 24 : 14 * 14)) continue;                                                     // nowhere near this course's barriers
+    const B = lum ? lum.face[bi] + 0.45 : 6.9, T = 0.3 + 0.05;
+    if (lum && (lum.gates.some((g) => Math.hypot(g[0] - s.pos.x, g[1] - s.pos.z) < g[2] + 3) || Math.abs(s.ps.pos.y - lum.ys[bi]) > 4)) continue;   // its paddock gate stands open; a car on the bridge over it passes
     const centre = corridorAt(P, n, bi, s.pos.x, s.pos.z), inside = centre.d < B;
     let worst = 0, ux = 0, uz = 0;
     for (const [lx, lz] of [[CAR_HW, CAR_HL], [-CAR_HW, CAR_HL], [CAR_HW, -CAR_HL], [-CAR_HW, -CAR_HL]]) {
@@ -9409,6 +9907,8 @@ function freeRoamBarrierHit(s: DriveState): boolean {
 }
 /** the scenic roads' guardrails are solid on every drive (a car that runs wide on a viaduct or a mountain bend scrapes the rail instead of dropping off) */
 let scenicRails: Map<number, RailSeg[]> | null = null;
+/** the ground under a camera that follows a car at height y: in the tunnel under the hill it is the tunnel's road */
+const camGround = (x: number, z: number, y: number): number => (belowHill(x, y, z, 1) ? groundAtHint(x, z, y) : groundH(x, z));
 /** what a car stands on at x,z given the height it is at (groundH with that hint) */
 function groundAtHint(x: number, z: number, h: number): number { const g = groundYHint; groundYHint = h; const y = groundH(x, z); groundYHint = g; return y; }
 /** a guardrail of the scenic or hidden roads, or of the verges, within 0.7 m of x,z */
@@ -9423,7 +9923,7 @@ function edgeRoads(cls?: string[]): EdgeRoad[] {
   const roads: EdgeRoad[] = (finalRoads ?? []).filter((r) => !r.city && r.cls !== 'drive' && (!cls || cls.includes(r.cls))).map((r) => ({ id: r.id, pts: r.pts, half: r.half ?? ROAD_HALF[r.cls] ?? 3.6, cls: r.id[0] === 's' || r.id[0] === 'h' ? 'scenic' : r.cls, bridges: r.bridges }));
   for (const [id, c] of Object.entries(meta?.circuits ?? {}) as [string, { xz?: number[][] }][]) {
     // not the venues' own tracks: the speedway's banking and the motocross and supercross jumps are built to be what they are (venues carve them)
-    if (!c?.xz || c.xz.length < 2 || /superior|escarpment|ironport_grand|speedway|^moto_|_sx$/.test(id) || (cls && !cls.includes('circuit'))) continue;
+    if (!c?.xz || c.xz.length < 2 || /superior|escarpment|ironport_grand|speedway|^moto_|_sx$|^lumina_/.test(id) || (cls && !cls.includes('circuit'))) continue;
     // the cliff raceway is laid along its engineered line (the survey points stray up to 14 m off it), 14 m of asphalt; the rally stage is 8 m of gravel
     if (id === 'great_lakes_cliff_raceway' && cliffDesign) { roads.push({ id: 'circuit:' + id, cls: 'circuit', half: TRACK_HALF, pts: cliffDesign.pts.map((q) => [q.x, q.z] as [number, number]) }); continue; }
     roads.push({ id: 'circuit:' + id, cls: 'circuit', half: id === 'pinewood_rally_stage' ? 4 : 6, pts: c.xz.map((q) => [q[0], q[1]] as [number, number]) });
@@ -9461,11 +9961,12 @@ async function buildVerges(): Promise<void> {
       for (let cx = Math.floor((Math.min(g.ax, g.bx) - half) / C); cx <= Math.floor((Math.max(g.ax, g.bx) + half) / C); cx++) for (let cz = Math.floor((Math.min(g.az, g.bz) - half) / C); cz <= Math.floor((Math.max(g.az, g.bz) + half) / C); cz++) { const k = cx * 65536 + cz; let a = segs.get(k); if (!a) { a = []; segs.set(k, a); } a.push(gi); }
     }
   };
+  const vergeRoads = joinVergeRoads(roads);
   for (const r of roads) addLine(r.id, r.pts, r.half);
   for (const r of finalRoads) if (r.city) addLine(r.id, r.pts, r.half ?? ROAD_HALF[r.cls] ?? 4.25);
   const otherRoad = otherRoadAt = (x: number, z: number, id: string): boolean => {
     for (const gi of segs.get(Math.floor(x / C) * 65536 + Math.floor(z / C)) ?? []) {
-      const g = segList[gi]; if (g.id === id) continue;
+      const g = segList[gi]; if (sameRoad(g.id, id)) continue;
       const ex = g.bx - g.ax, ez = g.bz - g.az, L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - g.ax) * ex + (z - g.az) * ez) / L2));
       if (Math.hypot(g.ax + ex * t - x, g.az + ez * t - z) < g.half + 0.3) return true;
     }
@@ -9477,8 +9978,8 @@ async function buildVerges(): Promise<void> {
   let busy = 0, runM = 0;
   await prebuildSurfGrid();                                                          // its ground probe reads the drive-surface grid: build that in slices first
   sliceAt = performance.now();
-  for (let i = 0; i < roads.length; i++) {
-    const t = performance.now(), part = planVerges(roads.slice(i, i + 1), probe);   // one road at a time (each is planned on its own), yielding when the slice is spent
+  for (let i = 0; i < vergeRoads.length; i++) {
+    const t = performance.now(), part = planVerges(vergeRoads.slice(i, i + 1), probe);   // one road at a time (each is planned on its own), yielding when the slice is spent
     plan.runs.push(...part.runs); plan.rails.push(...part.rails);
     for (const k of ['stations', 'verged', 'flush', 'railed', 'held'] as const) plan.stats[k] += part.stats[k];
     for (const [k, n] of Object.entries(part.stats.why ?? {})) (plan.stats.why ??= {})[k] = (plan.stats.why[k] ?? 0) + n;
@@ -9497,7 +9998,9 @@ async function buildVerges(): Promise<void> {
       const a = run.secs[i], b = run.secs[i + 1];
       if (Math.hypot(b.e[0] - a.e[0], b.e[2] - a.e[2]) > 6) continue;        // a gap in the run (a junction mouth between): no quad across it
       if (inTunnelTube(a.e[0], a.e[2]) || inTunnelTube(b.e[0], b.e[2])) continue;   // inside a tunnel the kit's walkway is the verge
-      const key = Math.floor(a.e[0] / T) * 65536 + Math.floor(a.e[2] / T);
+      // beside the showcase stretch the verge wears the stretch's own ground (key -1: one tile, its own material)
+      const st = stretchShoulderMat ? stretch() : null, own = !!st && sampleRoadDistance(st.map, a.e[0], a.e[2]) < st.verge.half + 3;
+      const key = own ? -1 : Math.floor(a.e[0] / T) * 65536 + Math.floor(a.e[2] / T);
       let tl = tiles.get(key); if (!tl) { tl = { g: [], s: [] }; tiles.set(key, tl); }
       // wound so the faces point up on either side of the road
       const quad = (out: number[], p: number[], q: number[], r2: number[], t2: number[]): void => {
@@ -9515,7 +10018,8 @@ async function buildVerges(): Promise<void> {
   const vergeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   const tint = { 'verge-gravel': new THREE.Color(0x8b8274), 'verge-slope': new THREE.Color(0x5b6438) };
   const surfaces: THREE.Mesh[] = [];
-  for (const tl of tiles.values()) for (const [arr, nm] of [[tl.g, 'verge-gravel'], [tl.s, 'verge-slope']] as const) {
+  let vergeGravel: THREE.Material | null = null;
+  for (const [tileKey, tl] of tiles) for (const [arr, nm] of [[tl.g, 'verge-gravel'], [tl.s, 'verge-slope']] as const) {
     if (!arr.length) continue;
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); geo.computeVertexNormals(); geo.computeBoundingSphere();
     const col = new Float32Array(arr.length), c = tint[nm];
@@ -9524,7 +10028,9 @@ async function buildVerges(): Promise<void> {
     // the earth slope wears the terrain itself (its albedo, grass, rock and masks, mapped by the terrain's own uv from world x,z): a flat olive slab read
     // as a green plank laid along every country road. (WebGPU: the terrain node material ignores the drive surfaces' wet-colour writes.)
     let mat: THREE.Material = vergeMat;
-    if (nm === 'verge-slope' && USE_WEBGPU && webgpuTerrainHandle && meta) {
+    if (tileKey === -1 && stretchShoulderMat) mat = stretchShoulderMat;
+    else if (nm === 'verge-gravel') mat = vergeGravel ??= makeDirtRoadMaterial('verge', -1, -2) ?? vergeMat;
+    else if (nm === 'verge-slope' && USE_WEBGPU && webgpuTerrainHandle && meta) {
       const uv = new Float32Array(arr.length / 3 * 2), W = meta.width, H = meta.height;
       for (let i = 0, j = 0; i < arr.length; i += 3, j += 2) {
         const px = (arr[i] - GRID.ox) / meta.mpp + W / 2, py = (arr[i + 2] - GRID.oz) / meta.mpp + H / 2;
@@ -9704,16 +10210,28 @@ function curveAudit(examples = 12): Record<string, unknown> {
   }
   return out;
 }
+/** where the car was at the last rail check: a slow frame moves a car metres, clean over a rail that only looks 1.5 m past itself, so the way between is walked */
+const railFrom = { x: 0, y: 0, z: 0, on: false };
 function scenicRailHit(s: DriveState): boolean {
   if (!scenicRails) return false;
-  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
-  let worst = 0, ux = 0, uz = 0;
-  for (const [lx, lz] of [[CAR_HW, CAR_HL], [-CAR_HW, CAR_HL], [CAR_HW, -CAR_HL], [-CAR_HW, -CAR_HL]]) {
-    const r = railPenetration(scenicRails, s.pos.x + cy * lx + sy * lz, s.ps.pos.y, s.pos.z - sy * lx + cy * lz);
-    if (r.d > worst) { worst = r.d; ux = r.ox; uz = r.oz; }
+  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw), x1 = s.pos.x, y1 = s.ps.pos.y, z1 = s.pos.z;
+  const way = railFrom.on ? Math.hypot(x1 - railFrom.x, z1 - railFrom.z) : 0, steps = way > 0.6 && way < 12 ? Math.ceil(way / 0.6) : 1;   // (further than that is a reset, not a drive)
+  let hit = false;
+  for (let k = 1; k <= steps && !hit; k++) {
+    const t = k / steps, x = steps > 1 ? railFrom.x + (x1 - railFrom.x) * t : x1, y = steps > 1 ? railFrom.y + (y1 - railFrom.y) * t : y1, z = steps > 1 ? railFrom.z + (z1 - railFrom.z) * t : z1;
+    let worst = 0, ux = 0, uz = 0;
+    for (const [lx, lz] of [[CAR_HW, CAR_HL], [-CAR_HW, CAR_HL], [CAR_HW, -CAR_HL], [-CAR_HW, -CAR_HL]]) {
+      const r = railPenetration(scenicRails, x + cy * lx + sy * lz, y, z - sy * lx + cy * lz);
+      if (r.d > worst) { worst = r.d; ux = r.ox; uz = r.oz; }
+    }
+    if (worst <= 0) continue;
+    // met on the way: keep what the car travelled along the rail, give back what it travelled past it
+    const past = Math.max(0, (x1 - x) * ux + (z1 - z) * uz);
+    if (k < steps && s.ps.pos.y < y) s.ps.pos.y = y;
+    wallPush(s, ux, uz, worst + past); hit = true;
   }
-  if (worst > 0) { wallPush(s, ux, uz, worst); return true; }
-  return false;
+  railFrom.x = s.pos.x; railFrom.y = s.ps.pos.y; railFrom.z = s.pos.z; railFrom.on = true;
+  return hit;
 }
 /** push the car back from a wall it is `worst` metres into ((ux, uz) points into the wall), play wall crash/scrape SFX, and take away the speed going into it */
 function wallPush(s: DriveState, ux: number, uz: number, worst: number): void {
@@ -9761,6 +10279,7 @@ const CLOSED_CIRCUITS = new Set([
   'great_lakes_cliff_raceway',
   'superior_range_circuit',
   'escarpment_circuit',
+  ...NEW_COURSES.map((c) => c.id),
 ]);
 const RUN_NAMES: Record<string, string> = {
   ironport_grand_circuit: 'Ironport Grand Circuit',
@@ -9772,6 +10291,7 @@ const RUN_NAMES: Record<string, string> = {
   riverwalk_arts_short_course: 'Riverwalk Arts Short Course',
   superior_range_circuit: 'Superior Range Circuit',
   escarpment_circuit: 'Escarpment Circuit',
+  ...Object.fromEntries(NEW_COURSES.map((c) => [c.id, c.name])),
 };
 // ---------- Apex Career and the festival's long arc (src/career, src/garage/festTour.ts): both saved with the garage ----------
 let careerObj: Career | null = null, tourObj: FestTour | null = null;
@@ -9831,6 +10351,17 @@ function deliverySpots(): ReturnType<typeof makeSpots> {
 }
 let competition: CompetitionEngine | null = null;
 let trafficMgr: TrafficManager | null = null;
+let streetTraffic: StreetTraffic | null = null, trafficStreetList: TrafficStreet[] | null = null;
+let trafficRoads: ScenicRoad[] = [];                    // the paved roads of the built places, once loaded (boot)
+/** every public street cars use in free roam (no freeways or ramps, no permanent tracks) */
+function trafficStreets(): TrafficStreet[] {
+  if (trafficStreetList) return trafficStreetList;
+  const l: TrafficStreet[] = [];
+  for (const r of streetRuns) if (r.c === 'street' || r.c === 'arterial') l.push({ xz: r.p, half: r.c === 'arterial' ? 7 : 4.25, speed: r.c === 'arterial' ? 16 : 11 });
+  for (const r of trafficRoads) if (r.surface === 'paved' && r.civic !== 'track') l.push({ xz: r.xz, half: r.half, speed: r.civic === 'park' ? 9.5 : r.half > 6 ? 15 : 12 });
+  if (streetRuns.length && trafficRoads.length) trafficStreetList = l;
+  return l;
+}
 let challengeMgr: OpenWorldChallengeManager | null = null;
 let pursuitMode: CopsAndRobbersMode | null = null;
 const onlineSession = new OnlineSessionManager((text) => { msg.textContent = text; });
@@ -9852,6 +10383,17 @@ trafficGroup.name = 'traffic-cars';
 scene.add(aiGroup, trafficGroup);
 let aiMeshes: THREE.Group[] = [];
 let trafficMeshes: THREE.Group[] = [];
+/** rivals and traffic that are small on screen draw as one mesh (carFar.ts); ?farcars=0 = every car in full */
+const farCars = new FarCars();
+farCars.enabled = !location.search.includes('farcars=0');
+function stepFarCars(): void {
+  if (!aiMeshes.length && !trafficMeshes.length) return;
+  farCars.begin();
+  const lit = (NIGHT_K[todKey] ?? 0) > 0.25 || curTod.nightK > 0.3;
+  let i = 0;
+  if (competition) for (const r of competition.racers) { if (r.isPlayer) continue; const m = aiMeshes[i++]; if (m) farCars.step(m, camera, r.paintHex, wheelLayoutOf, lit, replay.active); }
+  if (trafficMgr) for (let k = 0; k < trafficMeshes.length && k < trafficMgr.vehicles.length; k++) farCars.step(trafficMeshes[k], camera, trafficMgr.vehicles[k].paintHex, wheelLayoutOf, lit, replay.active);
+}
 
 function makePlayerNameTag(name: string): THREE.Sprite {
   const c = document.createElement('canvas'); c.width = 384; c.height = 72;
@@ -9887,11 +10429,11 @@ function teardownRun(): void {
   if (pursuitMode) { scene.remove(pursuitMode.group); pursuitMode = null; }
   pursuitHudEl.style.display = 'none';
   runTracker = null; stagePath = null; stageFinished = false; lastCompLap = 1; raceClockStart = 0;
-  competition = null; trafficMgr = null; challengeMgr = null;
+  competition = null; trafficMgr = null; streetTraffic = null; challengeMgr = null;
   aiGroup.clear(); trafficGroup.clear();
   aiMeshes = []; trafficMeshes = [];
   endVenueRun();
-  fishing.stop(); interiors?.exit(); clubIn?.exit(); hoops?.stop(); mountainsInst?.stop(); skateInst?.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); walker.blend.cancel(); pendingWalk = false;   // no camera blend from the last drive's pose: it waited out the next race's intro and swept the countdown's first shot in from across the map
+  if (railRide?.active) { railRide.leave(true); walker.mesh.visible = true; play.coach.setHidden(false); gameAudio.setPaused(false); } if (booth?.active) { booth.leave(true); boothSeated(false); } booth?.hush(); fishing.stop(); interiors?.exit(); clubIn?.exit(); hoops?.stop(); mountainsInst?.stop(); skateInst?.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); walker.blend.cancel(); pendingWalk = false;   // no camera blend from the last drive's pose: it waited out the next race's intro and swept the countdown's first shot in from across the map
   air?.abort(groundH);
   msg.style.display = 'none'; msg.textContent = ''; flightHud.update(null, false);
   satnavUi?.clear(); racingHud.setGpsRoute([], null);
@@ -10340,7 +10882,7 @@ function mountains(): Mountains {
 }
 // ---------- the music venues (src/musicVenues): the real rooms behind Opus 8.4 and Blue Lantern 8.9; the live one lights up, E takes a seat ----------
 let musicVenues: MusicVenues | null = null, musicVenueLine: string | null = null;
-function buildMusicVenues(): void {
+async function buildMusicVenues(): Promise<void> {
   if (musicVenues || location.search.includes('venues=0')) return;
   try {
     musicVenues = new MusicVenues({
@@ -10360,7 +10902,8 @@ function buildMusicVenues(): void {
         if (on) keys.clear();
       },
     });
-    musicVenues.build();
+    await musicVenues.build(() => (sliceSpent() ? yieldSlice() : undefined));
+    boothsReady();
     buildCollision();
     scheduleCullerReindex();
     if (import.meta.env.DEV) Object.assign(window, { __venues: musicVenues, __club: { enter: () => enterClub(), leave: () => leaveClub(), rooms: () => clubIn, walker: () => walker, go: (id: string) => { const p = musicVenues?.placed.find((q) => q.v.id === id); if (!p || !walker.active) return false; walker.pos.set(p.door[0], groundH(p.door[0], p.door[1]), p.door[1]); walker.vy = 0; return true; } } });
@@ -10368,21 +10911,110 @@ function buildMusicVenues(): void {
 }
 // ---------- inside the Blue Lantern rooms (src/musicVenues/clubInterior.ts): the room the channel plays from, walked into through its street doors ----------
 let clubIn: ClubInteriors | null = null;
-const clubRooms = (): ClubInteriors => (clubIn ??= new ClubInteriors(scene, (o) => tunnelRenderCfg.warm?.(o)));
+const clubRooms = (): ClubInteriors => (clubIn ??= new ClubInteriors(scene, (o) => warmClub?.(o) ?? Promise.resolve()));
 const clubVenue = () => (clubIn?.active ? musicVenues?.placed.find((q) => q.v.clubId === clubIn!.active!.clubId) ?? null : null);
+/** A curtain with the room's name while it is made ready: from the door (or the menu) until the room can be drawn whole and the band is up, a few seconds at most for the band. */
+let clubCurtain: { el: HTMLDivElement; from: number; timer: number } | null = null;
+const clubCurtainUp = (): boolean => !!clubCurtain;
+/** nothing behind it can be seen any more */
+const clubCurtainShut = (): boolean => !!clubCurtain && performance.now() - clubCurtain.from > 600;
+/** the street behind a shut curtain: not drawn, so it asks for nothing while the room is made ready. Returns the undo. */
+function blankWorld(): () => void { const out = scene.children.filter((c) => c.visible && !(c as THREE.Light).isLight); for (const c of out) c.visible = false; return () => { for (const c of out) c.visible = true; }; }
+function clubCurtainDown(): void { const c = clubCurtain; if (!c) return; clubCurtain = null; window.clearInterval(c.timer); c.el.style.opacity = '0'; c.el.style.pointerEvents = 'none'; setTimeout(() => c.el.remove(), 700); }
+function raiseClubCurtain(id: ClubVenueId, name: string, line: string): void {
+  clubCurtainDown();
+  const el = document.createElement('div'); el.setAttribute('role', 'status'); el.dataset.testid = 'club-curtain';
+  el.style.cssText = "position:fixed;inset:0;z-index:8980;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:radial-gradient(120% 90% at 50% 40%,#101a3a 0%,#070a18 55%,#030409 100%);color:#eef3ff;opacity:0;transition:opacity .45s ease;font-family:Outfit,Inter,system-ui,sans-serif;text-align:center;padding:24px";
+  const t = document.createElement('div'); t.textContent = name; t.style.cssText = 'font-size:clamp(26px,4.4vw,46px);font-weight:700;letter-spacing:.01em';
+  const l = document.createElement('div'); l.textContent = line; l.style.cssText = 'font-size:15px;color:#a9b8e6';
+  el.append(t, l); document.body.append(el); requestAnimationFrame(() => { el.style.opacity = '1'; });
+  const from = performance.now();
+  clubCurtain = { el, from, timer: window.setInterval(() => {
+    const waited = performance.now() - from, r = clubIn?.active?.clubId === id ? clubIn.readyMs : 0;                        // the room you are going to, not the one you are leaving
+    if (r > 250 && (clubIn!.bandUp || r > 10_000) || waited > 60_000 || (waited > 15_000 && !driving)) clubCurtainDown();
+  }, 120) };
+}
 /** E at a Blue Lantern room's doors: go in */
 function enterClub(): boolean {
   const p = musicVenues?.at(walker.pos); if (!p?.v.clubId || clubIn?.active) return false;
-  showBanner(p.v.name.toUpperCase(), 'gold', 1600);
+  raiseClubCurtain(p.v.clubId, p.v.name, 'Going in');
   void clubRooms().enter({ clubId: p.v.clubId, name: p.v.name, x: p.x, z: p.z, yaw: p.yaw, door: p.door }, p.status.live).then((sp) => {
-    if (sp && walker.active) { walker.pos.set(sp.x, sp.y, sp.z); walker.yaw = sp.yaw; walker.vy = 0; }
-    else { clubIn?.exit(); if (!sp) musicVenues?.interact(walker.pos); }                 // the room would not load: the seat still works
+    if (sp && walker.active) { walker.pos.set(sp.x, sp.y, sp.z); walker.yaw = sp.yaw; walker.vy = 0; clubBooth().warm(); }
+    else { clubCurtainDown(); clubIn?.exit(); if (!sp) musicVenues?.interact(walker.pos); }                 // the room would not load: the seat still works
   });
   return true;
 }
-function leaveClub(): void { const o = clubIn?.exit(); if (!o) return; walker.pos.set(o.x, groundH(o.x, o.z), o.z); walker.yaw = o.yaw; walker.vy = 0; }
+/** into a room by name, wherever you are: from the menu, and when you follow the band */
+async function intoClub(id: ClubVenueId): Promise<boolean> { const ok = await moveToClub(id).catch(() => false); if (!ok) clubCurtainDown(); return ok; }
+async function moveToClub(id: ClubVenueId): Promise<boolean> {
+  const p = musicVenues?.placed.find((q) => q.v.clubId === id); if (!p || !walker.active) return false;
+  if (!clubCurtain) raiseClubCurtain(id, p.v.name, 'Following the band');
+  await clubRooms().prepare(id); if (!walker.active) return false;                      // the room you are in stays round you until the next one is ready
+  clubIn!.exit(); const sp = await clubIn!.enter({ clubId: id, name: p.v.name, x: p.x, z: p.z, yaw: p.yaw, door: p.door }, p.status.live); if (!sp) return false;
+  if (!walker.active) { clubIn!.exit(); return false; }
+  walker.pos.set(sp.x, sp.y, sp.z); walker.yaw = sp.yaw; walker.vy = 0; return true;
+}
+// a booth in the room (src/musicVenues/booth.ts): the Parlor and board games on its table, the band playing low, on the channel's own clock
+let booth: BoothSeat | null = null, pendingBooth: ClubVenueId | null = null;
+const boothSeated = (on: boolean): void => { walker.mesh.visible = !on; play.coach.setHidden(on); gameAudio.setPaused(on); driveHud.style.display = on ? 'none' : 'block'; keys.clear(); if (on) walker.blend.cancel(); };
+const clubBooth = (): BoothSeat => (booth ??= new BoothSeat({
+  rooms: clubRooms(), canvas: renderer.domElement, appOrigin: seatOrigin, banner: (t, sub, ms) => showBanner(sub ? `${t} · ${sub.toUpperCase()}` : t, 'gold', ms), go: intoClub,
+  left: (at) => { boothSeated(false); walker.pos.set(at.x, at.y, at.z); walker.yaw = at.yaw; walker.vy = 0; },
+}));
+function takeBooth(k = 0): void { if (clubIn?.active && walker.active && clubBooth().sit(k)) boothSeated(true); }
+/** straight to a booth, from the menu: at the room the band is in now */
+function boothFromMenu(id: ClubVenueId = jazzClubAt(Date.now())): void {
+  const p = musicVenues?.placed.find((q) => q.v.clubId === id); if (!p) { showBanner('THE CLUBS ARE NOT OPEN YET', 'bad', 1800); return; }
+  raiseClubCurtain(id, p.v.name, 'Your booth is being set');
+  void clubRooms().prepare(id).catch(() => null);
+  const dx = p.door[0] - p.x, dz = p.door[1] - p.z, L = Math.hypot(dx, dz) || 1, x = p.door[0] + dx / L * 10, z = p.door[1] + dz / L * 10;
+  hideBrief(); freeSpawn = { p: [x, z], q: [x + dz / L * 5, z - dx / L * 5] }; nextVehicle = 'car'; startDrive('free'); pendingWalk = true; pendingBooth = id; clubBooth().warm();   // after startDrive: its teardown clears the flag
+}
+function boothsReady(): void {
+  if (!musicVenues?.placed.some((p) => p.v.clubId)) return;
+  addMenuCard('BLUE LANTERN', 'A Booth at the Club', 'The band plays live while you play · chess, spades, dominoes and every Parlor game on the table', '#7fb0ff', () => boothFromMenu());
+  const want = new URLSearchParams(location.search).get('booth'); if (want === null) return;
+  const go = (): void => { if (bootDismissed) boothFromMenu(musicVenues!.placed.some((p) => p.v.clubId === want) ? want as ClubVenueId : undefined); else setTimeout(go, 500); }; setTimeout(go, 1500);
+}
+if (import.meta.env.DEV) Object.assign(window, { __shaders: () => ({ ...asyncPipelines?.compile?.stats(), budget: asyncPipelines?.compile?.budgetMs, late: deferredPending() }), __booth: { seat: () => booth, take: (k?: number) => takeBooth(k), menu: (id?: ClubVenueId) => boothFromMenu(id) } });
+function leaveClub(): void { booth?.hush(); const o = clubIn?.exit(); if (!o) return; walker.pos.set(o.x, groundH(o.x, o.z), o.z); walker.yaw = o.yaw; walker.vy = 0; }
 // the seat's player (the app's ?venueTv= page) asks to leave with Esc
 addEventListener('message', (e) => { if ((e.data as { type?: string } | null)?.type === 'plajah-venue-leave') musicVenues?.closeSeat(); });
+// ---------- a seat on the train (src/railRide): the observation car of a real timetabled train, with the Parlor and board games on its table ----------
+/** where the app's own pages come from, for what is laid on a table or played in a room */
+function seatOrigin(): string { const q = new URLSearchParams(location.search).get('tvorigin'); return q !== null ? q.replace(/\/$/, '') : /(^|\.)plajah\.com$/i.test(location.hostname) ? '' : 'https://plajah.com'; }
+let railRide: RailRide | null = null, pendingRide = false;
+function trainRide(): RailRide | null {
+  const sim = simLayer?.world.trains, rail = simLayer?.rail; if (!sim || !rail) return null;
+  if (railRide?.on(sim)) return railRide;                                              // (the railway is laid again when the map is edited)
+  return (railRide = new RailRide({
+    scene, sim, rail, canvas: renderer.domElement,
+    appOrigin: seatOrigin,
+    banner: (t, sub, ms) => showBanner(sub ? `${t} · ${sub.toUpperCase()}` : t, 'gold', ms),
+    warm: (o) => tunnelRenderCfg.warm?.(o),
+    targets: () => (renderer as unknown as { getMRT?(): unknown }).getMRT?.() ?? null,
+    left: (at) => {
+      if (PLACE === 'train') { tellPlace('leave'); return; }                             // opened from one of the Parlor's games: back to it
+      walker.mesh.visible = true; play.coach.setHidden(false); gameAudio.setPaused(false); driveHud.style.display = 'block'; keys.clear();
+      if (at) { freeSpawn = { p: [at.x + Math.cos(at.yaw) * 14, at.z - Math.sin(at.yaw) * 14], q: [at.x + Math.cos(at.yaw) * 14 + Math.sin(at.yaw) * 5, at.z - Math.sin(at.yaw) * 14 + Math.cos(at.yaw) * 5] }; startDrive('free'); pendingWalk = true; }   // off at a station: your vehicle is brought round to it
+      else if (driving) { const c = driving.ps; walker.pos.set(c.pos.x + Math.cos(c.yaw) * 2, groundH(c.pos.x + Math.cos(c.yaw) * 2, c.pos.z - Math.sin(c.yaw) * 2), c.pos.z - Math.sin(c.yaw) * 2); walker.vy = 0; }
+    },
+  }));
+}
+async function boardTrain(t?: ReturnType<RailRide['near']>): Promise<void> {
+  const r = trainRide(); if (!r || !walker.active || r.active) return;
+  if (!(await r.board(t ?? undefined))) { if (!r.active) tellPlace('failed'); if (!r.active) showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
+  walker.mesh.visible = false; walker.blend.cancel(); keys.clear(); play.coach.setHidden(true); gameAudio.setPaused(true); driveHud.style.display = 'none';
+}
+/** straight to a window seat, from the menu */
+function rideFromMenu(): void {
+  const r = trainRide(), t = r?.best(); if (!r || !t) { showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
+  void r.prepare().catch(() => null);
+  const st = simLayer!.world.trains!.net.lines[t.line], q = { x: 0, z: 0, yaw: 0, y: 0 }; simLayer!.world.trains!.place(t, 60, q); void st;
+  let bx = q.x, bz = q.z, bd = 1e9; for (const s of simLayer!.world.trains!.stations()) { const d = Math.hypot(s.x - q.x, s.z - q.z); if (d < bd && s.kind !== 'freight') { bd = d; bx = s.x; bz = s.z; } }
+  hideBrief(); freeSpawn = { p: [bx + 14, bz], q: [bx + 14, bz + 5] }; nextVehicle = 'car'; startDrive('free'); pendingWalk = pendingRide = true;   // after startDrive: its teardown clears the flag
+}
+if (import.meta.env.DEV) Object.assign(window, { __ride: { ride: () => trainRide(), board: () => boardTrain(), menu: () => rideFromMenu() } });
 // ---------- the life layer: the population (src/life) ----------
 // every address has its households, every resident a day; the register is built in a worker from the same data files the server uses. The clock is
 // today's real date with the game's time of day. On foot you see who is out and about, and E at a door shows who lives or works there.
@@ -10527,9 +11159,13 @@ function walkerWater(x: number, z: number): number | null {
 }
 function stepWalker(dt: number): void {
   if (!driving) return;
-  if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); }
+  if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); if (pendingRide) { pendingRide = false; if (walker.active) void boardTrain(); } if (pendingBooth) { const id = pendingBooth; pendingBooth = null; if (walker.active) void intoClub(id).then((ok) => { if (ok) takeBooth(0); else showBanner('THAT ROOM IS NOT OPEN YET', 'bad', 1800); }).catch(() => null); } }
   if (!walker.active) { lifeUi?.step(dt, walker.pos, false); return; }
   const pad = driveInput.axes, jump = keys.has('Space');
+  if (railRide?.active) {                                                               // in a seat on the train: the player goes where the coach goes
+    const c = railRide.pose; walker.pos.set(c.x, c.y + 1.2, c.z); walker.speed = 0; walker.vy = 0; walker.mesh.visible = false; walker.mesh.position.copy(walker.pos); walkerJumpHeld = jump; return;
+  }
+  if (booth?.active && clubIn?.active) { booth.update(dt); walker.speed = 0; walker.vy = 0; walker.mesh.visible = false; walkerJumpHeld = jump; return; }   // in a booth: the band and the game
   if (clubIn?.active) {                                                                 // inside a Blue Lantern room: its floor, walls, bar and tables
     walker.step(dt, {
       fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
@@ -10537,8 +11173,8 @@ function stepWalker(dt: number): void {
       run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: false,
     }, { ground: clubIn.ground, water: () => null, wall: clubIn.wall });
     const cv = clubVenue(), st = cv?.status;
-    clubIn.setLive(!!st?.live); clubIn.update(dt);
-    msg.textContent = clubIn.line(walker.pos, !!st?.live, st?.what ?? '', st?.nextMs ? new Date(st.nextMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'not tonight');
+    const on = clubBooth().walk(dt);
+    msg.textContent = clubIn.line(walker.pos, on, st?.what ?? '', st?.nextMs ? new Date(st.nextMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'not tonight');
     walkerJumpHeld = jump;
     return;
   }
@@ -10633,11 +11269,32 @@ function stepWalker(dt: number): void {
   apexWater?.footStep(dt, walker);                                                     // a splash going in, a wake swimming
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
+  const atTrain = railRide?.near(walker.pos) ?? (simLayer?.world.trains ? trainRide()?.near(walker.pos) : null);
+  if (atTrain) { void railRide!.prepare().catch(() => null); msg.textContent = `${atTrain.serviceNo} TO ${atTrain.trip!.dest.toUpperCase()} · E take a window seat`; return; }
   if (musicVenueLine) { msg.textContent = musicVenueLine; return; }
   const who = lifeUi?.nearestName(walker.pos);
   const craft = air?.nearest(walker.pos);
   if (!who && craft && craft.dist < 160) { msg.textContent = craft.dist < 7 ? `${craft.name.toUpperCase()} · F (D-pad ←) get in` : `AIRFIELD · ${craft.name} ${Math.round(craft.dist)} m · walk to it, F (D-pad ←) to get in · W walk · Shift run`; return; }
   msg.textContent = who ? who : `ON FOOT · WASD move · mouse look (click to lock) · Shift sprint · Space jump, again to double jump${walker.gliding ? ' · GLIDING' : ''} · V ${walker.firstPerson ? 'third' : 'first'} person · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.swimming ? ' · swimming' : walker.wade > 0.2 ? ' · wading' : ''}`;
+}
+let railCarded = false;
+function railReady(): void {
+  if (railCarded || !simLayer?.rail || !simLayer.world.trains) return; railCarded = true;
+  addMenuCard('RAILWAY', 'Observation Car', 'A window seat on a real train · chess, spades, dominoes and every Parlor game on the table', '#e7b65a', () => rideFromMenu());
+  if (PLACE === 'train') { straightToTheTrain(); return; }
+  if (new URLSearchParams(location.search).get('ride') === '1') { const go = (): void => { if (bootDismissed) rideFromMenu(); else setTimeout(go, 500); }; setTimeout(go, 1500); }
+}
+/** opened from one of the Parlor's own games: a window seat with that game on the table, behind the cover the Parlor holds up until it is ready */
+function straightToTheTrain(): void {
+  const css = document.createElement('style'); css.textContent = '#topActionBar, #apexSocialHud, #mapEditBtn { display: none !important }'; document.head.append(css);   // only the seat's own buttons
+  const from = performance.now(); let asked = 0;
+  const go = (): void => {
+    const r = trainRide();
+    if (r?.active) { r.seat.open(PLACE_GAME); const f0 = frameNo; const wait = setInterval(() => { const n = performance.now(), grown = placeCover.woods && (deferredPending() < 8 && n - placeCover.woods > 4000 || n - placeCover.woods > 25_000); if (r.seat.laid && frameNo - f0 > 40 && (grown || n - from > 200_000)) { clearInterval(wait); placeCover.up = false; if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = 4; asyncPipelines.compile.urgentMs = 12; } tellPlace('ready'); } }, 200); return; }
+    if (bootDismissed && r?.best() && performance.now() - asked > 25_000) { asked = performance.now(); rideFromMenu(); }
+    if (bootDismissed && performance.now() - from > 240_000) { tellPlace('failed'); return; }
+    setTimeout(go, 300);
+  }; go();
 }
 function airReady(): void {
   if (!air) return;
@@ -10782,7 +11439,10 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   if (id === 'free') {
     const hwPts = meta.coastal_highway.xz.map((p) => new THREE.Vector3(p[0], hAt(p[0], p[1]) * exag, p[1]));
     const subPts = streetRuns.slice(0, 12).flatMap((r) => r.p.map((p) => new THREE.Vector3(p[0], hAt(p[0], p[1]) * exag, p[1])));
-    trafficMgr = new TrafficManager({ i196Samples: hwPts, suburbSamples: subPts, terrainHeight: groundH }, 18);
+    trafficMgr = new TrafficManager({ i196Samples: hwPts, suburbSamples: subPts, terrainHeight: groundH }, 9);
+    // the rest of the traffic lives on the streets round the player: downtown's, Lumina's, the riverfront's, the port's and Belle Isle's
+    streetTraffic = new StreetTraffic(trafficStreets(), groundH, IS_PHONE || perfTier === 'low' ? 6 : 13);
+    trafficMgr.vehicles.push(...streetTraffic.vehicles);                             // roadIndex -1: the manager leaves them to their own update
     let tvIdx = 0;
     for (const tv of trafficMgr.vehicles) {
       const idx = tvIdx++;
@@ -11078,7 +11738,7 @@ function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near:
 function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
 let pitRoad: PitRoad | null = null;
 /** circuits that get a pit road, and where their start/finish line is along their route (m) */
-const PIT_CIRCUITS: Record<string, number> = { ironport_grand_circuit: 90, ironworks_industrial_circuit: 0, harbor_district_circuit: 0, civic_riverfront_circuit: 0, riverwalk_arts_short_course: 0, great_lakes_cliff_raceway: 0, superior_range_circuit: 0, escarpment_circuit: 0 };
+const PIT_CIRCUITS: Record<string, number> = { ironport_grand_circuit: 90, ironworks_industrial_circuit: 0, harbor_district_circuit: 0, civic_riverfront_circuit: 0, riverwalk_arts_short_course: 0, great_lakes_cliff_raceway: 0, superior_range_circuit: 0, escarpment_circuit: 0, lumina_night_street_circuit: 0, lumina_bay_bridge_loop: 0, ...Object.fromEntries(NEW_COURSES.map((c) => [c.id, 0])) };
 let pitSites: Map<string, { plan: PitPlan; near: (x: number, z: number, pad: number) => boolean }> | null = null;
 let pitPlanning = false, pitRetryAt = 0;
 /** each circuit's pit road site, planned once from the circuit data (the start/finish straight, the inside first, clear of the track, water, buildings and
@@ -11093,7 +11753,7 @@ function pitSiteMap(): typeof pitSites {
       const c = (meta.circuits as Record<string, { xz: number[][] } | undefined>)[id];
       if (!c?.xz?.length) continue;
       const base = {
-        route: c.xz.map((q) => ({ x: q[0], z: q[1] })), startM, bays: 10, minBays: 6, trackHalf: (COURSE_R[id] ?? 6.5) - 1.5,
+        route: c.xz.map((q) => ({ x: q[0], z: q[1] })), startM, bays: 10, minBays: 6, trackHalf: luminaLines.get(id)?.kind === 'track' ? luminaLines.get(id)!.half + 0.6 : (COURSE_R[id] ?? 6.5) - 1.5,
         groundH: (x: number, z: number) => meshH(x, z), wet: (x: number, z: number) => hAt(x, z) < 1.5,
       };
       let street = false;
@@ -11547,7 +12207,8 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (!car.parent) scene.add(car);
   // never spawn under the drawn road: the cliff raceway's road was raised above its survey heights, and the start countdown holds the car still, so a car started under the
   // asphalt stayed stuck in it, nose down
-  const y = Math.max((free ? hAt(p[0], p[1]) : city && cn > 8 ? cp[cn - 8].y : c!.y ? c!.y[0] : hAt(p[0], p[1])) * exag, groundH(p[0], p[1]) + 0.05);
+  // (down in the freeway's cut the survey is the street above it: a car started there fell 4 m to the road, its wheels hanging and no drive until it landed)
+  const y = free && trenchHole(p[0], p[1]) ? groundH(p[0], p[1]) + 0.05 : Math.max((free ? hAt(p[0], p[1]) : city && cn > 8 ? cp[cn - 8].y : c!.y ? c!.y[0] : hAt(p[0], p[1])) * exag, groundH(p[0], p[1]) + 0.05);
   const scanReadyNow = !!car.userData.scanReady;
   const needCityAtGrid = id === 'ironport_grand_circuit' || id === CIV || id === CIV_SHORT || id === HARB || id === IND;
   focusCircuitLoad(id);                                                // a race started without its briefing (restart, quick-race buttons): its start line jumps the city queue
@@ -11592,8 +12253,12 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     vegetation.setQuality(id === 'ironport_grand_circuit' ? 0.16 : (perfTier === 'low' ? 0.38 : 0.50), false);
   }
   {
-    const key = id === 'ironport_grand_circuit' ? 'city' : id === 'great_lakes_cliff_raceway' ? 'cliff' : id === 'pinewood_rally_stage' ? 'rally' : id === IND ? 'ind' : id === HARB ? 'harb' : id === CIV ? 'civ' : id === CIV_SHORT ? 'civ_short' : id === 'superior_range_circuit' ? 'superior' : id === 'escarpment_circuit' ? 'escarpment' : 'free';
+    const key = id === 'ironport_grand_circuit' ? 'city' : id === 'great_lakes_cliff_raceway' ? 'cliff' : id === 'pinewood_rally_stage' ? 'rally' : id === IND ? 'ind' : id === HARB ? 'harb' : id === CIV ? 'civ' : id === CIV_SHORT ? 'civ_short' : id === LUMINA_STREET ? 'lumina' : id === LUMINA_BRIDGE ? 'lumina_bridge' : id === 'superior_range_circuit' ? 'superior' : id === 'escarpment_circuit' ? 'escarpment' : NEW_COURSES.find((c) => c.id === id)?.key ?? 'free';
     wxPlan = WEATHER_PLAN[key]; wxPlanT = 0; wxPlanI = 0;
+    // Lumina's races are run at night, under the city's and the bridge's lights (the player's own time of day comes back when the drive ends);
+    // a player on the real-time or dynamic clock keeps it
+    if (LUMINA_COURSES.includes(id) && todMode === 'preset' && todKey !== 'night') { luminaSavedTod ??= todKey; setTimeOfDay('night'); }
+    else if (!LUMINA_COURSES.includes(id) && luminaSavedTod) { setTimeOfDay(luminaSavedTod); luminaSavedTod = null; }
     const startWx = wxOverride === 'auto' ? wxPlan[0].w : wxOverride;
     wx.setWeather(startWx, true, true);
     // Match road wetness & puddle level to the race's starting weather (never carry over soaked puddles from card previews or a prior storm race)
@@ -11688,7 +12353,8 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (!driveIntro) {
     vegetation?.prewarmAt(new THREE.Vector3(p[0], y, p[1]), new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
   }
-  replay.clear(); raceDamage.clear(); raceMusicLog.length = 0; driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1; camAcc = 0; camAccPrev = null;
+  replay.clear(); raceDamage.rewind(); raceDamage.clear(); raceMusicLog.length = 0; driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1; camAcc = 0; camAccPrev = null;
+  headlightsManual = null;                                                         // the headlights look after themselves again (off by hand in a day race, they stayed off in a night one)
   lensRain.clear(); sfxRig?.lens.clean();                                          // a new run starts with clean glass
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
@@ -11735,9 +12401,12 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   document.body.classList.add('apex-driving');
   document.body.classList.toggle('apex-touch', driveInput.touchMode);
 }
+/** the player's time of day while a Lumina race runs at night */
+let luminaSavedTod: string | null = null;
 function stopDrive(): void {
   if (replay.active) replay.stop();
-  raceDamage.clear();
+  if (luminaSavedTod) { setTimeOfDay(luminaSavedTod); luminaSavedTod = null; }
+  raceDamage.rewind(); raceDamage.clear();
   clearGridCamera();
   document.body.classList.remove('apex-driving');
   quickMenu.close();
@@ -11799,7 +12468,7 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
   const dv = fresh ? Math.max(dvLen, v0 * 0.5) : dvLen;
   // the struck side faces the obstacle: opposite the push (the velocity change); a glancing stop falls back to the direction of travel
   const [hx, hz] = dvLen > 0.8 ? [-dl, -df] : [l0, f0];
-  const hit = recordDent(kit, hx, hz, dv);
+  const hit = recordDent(s.car, kit, hx, hz, dv);
   if (!hit || dv < 6) return;
   if (!kitDebris) { kitDebris = createDebris(); scene.add(kitDebris.group); }
   const at = s.car.localToWorld(hit.point.clone());
@@ -11837,7 +12506,7 @@ function crashStep(dt: number, s: DriveState, mode: CrashMode, bumped: boolean, 
     hx /= n; hz /= n;
     let local: THREE.Vector3 | null = null;
     if (kit && !sim) {
-      const h = recordDent(kit, hx, hz, dv * 1.5);                              // arcade: half again as deep as Classic
+      const h = recordDent(s.car, kit, hx, hz, dv * 1.5);                              // arcade: half again as deep as Classic
       if (h) local = h.point;
     } else if (kit && sim && dv > 1.5) {
       const E = hitEnergy(SOV_SPEC.massKg, dv, otherMass);
@@ -11895,7 +12564,7 @@ function crashStep(dt: number, s: DriveState, mode: CrashMode, bumped: boolean, 
     if (o && ok && fresh) {
       const pl = o.worldToLocal(CRASH_AT.copy(s.car.position));                // toward the player, in the other car's frame
       if (sim) recordCrush(o, ok, pl.x, pl.z, hitEnergy(SOV_SPEC.massKg, carContact.rel, carContact.otherMass), carContact.rel, now);
-      else recordDent(ok, pl.x, pl.z, carContact.rel * 1.5);
+      else recordDent(o, ok, pl.x, pl.z, carContact.rel * 1.5);
     }
   }
   carContact.rel = 0; carContact.other = null;
@@ -11909,6 +12578,22 @@ function countTone(s: object, mark: string): void {
   const ctx = gameAudio.context, dest = gameAudio.sfxOut;
   if (ctx && dest) playCountdownTone(ctx, dest, mark === 'GO' ? 'go' : 'count');
 }
+/** The count waits for what the grid camera sees: its shaders and pipelines build in the background and their meshes sit out until then, so a count
+ *  started early goes green on a missing skyline and unpainted rivals (2026-12-22). The limit runs from the camera landing behind the car, not from the
+ *  start of loading (33-97 s on a first visit, which used the old limit up before the wait began). Quiet for 0.4 s and 4 frames = ready: a finished shader starts its
+ *  pipeline on the next draw. Once the count runs it is never taken back. Online, the
+ *  server's GO decides. */
+const GRID_SHADER_WAIT_MS = 25_000;
+let gridWait: { s: object; from: number; busyAt: number; quiet: number; end: number; left: number; done: boolean } | null = null;
+function gridShadersPending(s: object): boolean {
+  const now = performance.now();
+  if (gridWait?.s !== s) gridWait = { s, from: now, busyAt: now, quiet: 0, end: now, left: 0, done: !deferredBuilds?.deferMesh || !!onlineSession.raceHold() };
+  if (gridWait.done) return false;
+  gridWait.end = now; gridWait.left = deferredPending();
+  if (gridWait.left > 0) { gridWait.busyAt = now; gridWait.quiet = 0; } else gridWait.quiet++;
+  if ((gridWait.quiet >= 4 && now - gridWait.busyAt > 400) || now - gridWait.from > GRID_SHADER_WAIT_MS) gridWait.done = true;
+  return !gridWait.done;
+}
 function stepDrive(dt: number, presentationDt: number): void {
   gridDirector.restore(camera);
   if (gridCabin) { gridCabin.visible = false; gridCabin = undefined; }
@@ -11918,7 +12603,9 @@ function stepDrive(dt: number, presentationDt: number): void {
   if (inVictory && victoryCine) victoryCine.elapsed += dt;
   const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === HARB || s.circuitId === IND;
   const readyElapsed = (performance.now() - s.readyStartedAt) * 0.001;
-  driveBuildBudget(s.lock > 0);
+  driveBuildBudget(s.lock > 0 || clubCurtainUp() || placeCover.up);
+  if (placeCover.up && asyncPipelines?.compile) asyncPipelines.compile.budgetMs = asyncPipelines.compile.urgentMs = Infinity;                              // the Parlor's cover is over the picture
+  else if (clubIn?.active && asyncPipelines?.compile) asyncPipelines.compile.budgetMs = asyncPipelines.compile.urgentMs = clubCurtainUp() ? Infinity : clubIn.bandUp ? 10 : 40;      // nobody is racing in here: the band and the guests may walk on sooner
   const introFlying = !!(bIntro?.active || driveIntro?.active);
   if (gridCuts && s.lock > 0 && s.car.userData.scanReady && (introFlying || s.readyHold > 0)) {
     const seat = s.car.getObjectByName('driver');
@@ -11928,7 +12615,7 @@ function stepDrive(dt: number, presentationDt: number): void {
   // only hold briefly if the player car's own mesh is still finalizing (capped at 2.0 s).
   const preparing = !inVictory && s.readyHold > 0 && readyElapsed < (introFlying ? s.readyHold : Math.min(s.readyHold, 2.0))
     && (!s.car.userData.scanReady || (introFlying && needCity && !cityGridReady(s.circuitId)))
-    || (!inVictory && s.lock > 0 && deferredPending() > 0 && readyElapsed < 10);
+    || (!inVictory && s.lock > 0 && (introFlying ? deferredPending() > 0 && readyElapsed < 10 : gridShadersPending(s)));
   if (preparing) {
     // Keep boxy fallback hidden while real scan car & Downtown Lap-1 buildings finish loading/compiling (capped by wall-clock readyHold!)
     s.car.visible = !!s.car.userData.scanReady;
@@ -11988,7 +12675,7 @@ function stepDrive(dt: number, presentationDt: number): void {
   s.wasLocked = locked;
   // Never compile weather pipelines on the GO frame — if weather somehow wasn't warmed yet, wait until well into the lap or idle.
   if (wxWarmAtGo && !preparing && s.lock <= 0 && goClock > 8) { wxWarmAtGo = false; void warmWeather(); }
-  const pad = driveInput.axes;                                  // controller + touch, analog
+  const pad = driveInput.resample();                            // controller + touch, analog: read again here, as late as possible before the car moves
   const now0 = performance.now();
   const rawGas = inVictory ? 0 : Math.max((keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0, pad.throttle);
   if (justUnlocked) {
@@ -12005,7 +12692,10 @@ function stepDrive(dt: number, presentationDt: number): void {
   // keyboard pedals and steering by how long each key was actually held since the last frame (1 when held throughout): a tap or a lift inside a stutter
   // counts as the short tap or lift it was, instead of being lost or read as a full frame of input
   const kf = (a: string, b: string): number => Math.max(keys.frac(a, now0), keys.frac(b, now0));
-  const kSteer = inVictory ? 0 : kf('KeyA', 'ArrowLeft') - kf('KeyD', 'ArrowRight');
+  // The key gives the side, at full value from its first frame; how long it was down goes to the steering filter as time. Sending the fraction as the
+  // steering amount (as before) made the first frame of every key press a light touch of the wheel, and the turn-in only began a frame later.
+  const kSide = inVictory ? 0 : kf('KeyA', 'ArrowLeft') - kf('KeyD', 'ArrowRight');
+  const kSteer = Math.abs(kSide) < 0.02 ? 0 : Math.sign(kSide), kSteerHeld = Math.abs(kSide);
   if (!inVictory && pad.recenterCam) { camYawOff = 0; camPitchOff = 0; }
   if (!inVictory && Math.abs(pad.lookX) + Math.abs(pad.lookY) > 0) {            // right stick: free-look
     camYawOff -= pad.lookX * dt * 2.4; camPitchOff = Math.max(-0.12, Math.min(1.1, camPitchOff + pad.lookY * dt * 1.6)); camIdle = 0;
@@ -12040,13 +12730,15 @@ function stepDrive(dt: number, presentationDt: number): void {
   // Analog gamepad triggers track the player's finger tightly with minimal lag; binary keyboard/touch pedals ramp progressively for smooth modulation
   const analogThr = pad.analogPedals && pad.throttle >= kThr && pad.throttle > 0;
   const analogBrk = pad.analogPedals && pad.brake >= kBrk && pad.brake >= assistBrake && pad.brake > 0;
-  const thrRate = thrWant > pedalT ? (ps.speedMps < 7 ? 6 : analogThr ? 18 : 5.2) : (analogThr ? 24 : 10);
+  const thrRate = thrWant > pedalT ? (ps.speedMps < 7 ? (analogThr ? 14 : 6) : analogThr ? 45 : 9) : (analogThr || pad.analogSteer ? 60 : 22);
   const brkRate = brkWant > pedalB
-    ? (assistBrake > 0 && brkWant === assistBrake ? 4.5 : analogBrk ? 42 : 28)
-    : (analogBrk || pad.analogSteer ? 55 : 26);
+    ? (assistBrake > 0 && brkWant === assistBrake ? 4.5 : analogBrk ? 90 : 34)
+    : (analogBrk || pad.analogSteer ? 90 : 34);
   pedalT += (thrWant - pedalT) * (1 - Math.exp(-dt * thrRate));
   if (!brkWant && pad.analogSteer) pedalB = 0;
-  pedalB += (brkWant - pedalB) * (1 - Math.exp(-dt * brkRate));
+  // (a key is on or off: the time it was down goes to the filter, as for the steering)
+  if (!locked && !inVictory && kBrk > 0 && brkWant === kBrk) pedalB = heldFilter(pedalB, 1, brkRate, 34, dt, kBrk);
+  else pedalB += (brkWant - pedalB) * (1 - Math.exp(-dt * brkRate));
   const usePadSteer = (pad.analogSteer && Math.abs(kSteer) < 0.01) || (Math.abs(pad.steer) >= Math.abs(kSteer) && Math.abs(pad.steer) > 0);
   const rawSteer = usePadSteer ? pad.steer : kSteer;
   // Fade racing-line steering assist out swiftly once the player actively steers so stick/touch/keys always stay in command
@@ -12061,6 +12753,7 @@ function stepDrive(dt: number, presentationDt: number): void {
     analogSteer: usePadSteer && pad.analogSteer,
     analogPedals: analogBrk || analogThr,
     steerSens: assist.steerSens,
+    steerHeld: usePadSteer || !kSteer ? 1 : kSteerHeld,
   };
   if (walker.active || air?.flying || air?.diving) { input.throttle = 0; input.brake = 1; input.steer = 0; input.handbrake = true; }   // parked while the player walks or flies
   if (!locked && !inVictory) {
@@ -12104,7 +12797,9 @@ function stepDrive(dt: number, presentationDt: number): void {
     // both physics models take at most 0.05 s a step: a longer frame (under 20 fps) is stepped in pieces, or the world runs in slow motion
     // while the speedo reads true (at 14 fps the scenery passed at ~70% of the shown speed: "70 mph feels like 30")
     const nSub = SPEED_FEEL_CLASSIC ? 1 : Math.min(3, Math.max(1, Math.ceil(dt / 0.05 - 1e-6))), hSub = dt / nSub;
+    const held = input.steerHeld ?? 1;
     for (let i = 0; i < nSub; i++) {
+      input.steerHeld = Math.max(0, Math.min(1, held * nSub - (nSub - 1 - i)));   // the key's time sits at the end of the frame
       if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, hSub, groundH, surfaceAtXZ, [], drive.assists);
       else stepCarPhysics(ps, wxGripSpec, input, hSub, groundH, surfaceAtXZ, []);
     }
@@ -12261,7 +12956,7 @@ function stepDrive(dt: number, presentationDt: number): void {
     }
   }
   if (trafficMgr) {
-    trafficMgr.update(dt, ps);
+    trafficMgr.update(dt, ps); streetTraffic?.update(dt, ps);
     for (let i = 0; i < trafficMgr.vehicles.length && i < trafficMeshes.length; i++) {
       const tv = trafficMgr.vehicles[i];
       const tm = trafficMeshes[i];
@@ -12455,8 +13150,8 @@ function stepDrive(dt: number, presentationDt: number): void {
     bumped = true;
   }
   for (const f of cityJerseyFill) f.visible = s.circuitId === 'ironport_grand_circuit';      // the barrier's openings at the cross streets close for the race
-  if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
-  else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== CIV_SHORT && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
+  if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === CIV_SHORT || s.circuitId === 'great_lakes_cliff_raceway' || luminaLines.has(s.circuitId)) && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
+  else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== CIV_SHORT && s.circuitId !== 'great_lakes_cliff_raceway' && !luminaLines.has(s.circuitId) && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
   else if (venueWallHit(s)) { s.hit = 0.4; bumped = true; }
   if (bumped) {
@@ -12538,8 +13233,8 @@ function stepDrive(dt: number, presentationDt: number): void {
       wetTyre(dt, x, z, ps.vel.x, ps.vel.z, spdH, wetBase, pd, bigK, true, `p${ox}${oz}`);
       // dust and clods off anything loose: a rally road throws the most, sand and grass less, and wet ground turns to mud that stays down
       const sf = surfaceAtXZ(x, z), loose = sf === 'gravel' ? 1 : sf === 'sand' ? 0.6 : sf === 'grass' ? 0.35 : 0;
-      const inMud = loose > 0 && !!venues?.mudAt(x, z);                                   // the derby bowls: wet mud, slung rather than dusty
-      if (loose > 0) dust.wheel(dt, x, groundH(x, z), z, ps.vel.x, ps.vel.z, spdH, loose * (1 - 0.65 * wx.cur.wet) * (inMud ? 0.12 : 1), Math.abs(ps.lateralSpeed) / Math.max(spdH, 4) + (ps.isDrifting ? 0.5 : 0), bigK + 0.4);
+      const inMud = loose > 0 && (!!venues?.mudAt(x, z) || muddyDirt(x, z, sf));                                   // the derby bowls: wet mud, slung rather than dusty
+      if (loose > 0) dust.wheel(dt, x, groundH(x, z), z, ps.vel.x, ps.vel.z, spdH, loose * (sf === 'gravel' ? 1.5 : 1) * Math.max(0, 1 - 1.6 * wx.cur.wet) * (inMud ? 0.12 : 1), Math.abs(ps.lateralSpeed) / Math.max(spdH, 4) + (ps.isDrifting ? 0.5 : 0), bigK + 0.4);
       // real debris, tread dirt and tyre marks (surfaceFx.ts): scrub from the tyre's slide, a locked or handbraked wheel, and wheelspin on a hard launch
       {
         const wi = sfxWheel++, rear = wi >= 2;
@@ -12568,7 +13263,7 @@ function stepDrive(dt: number, presentationDt: number): void {
     if (ps.surface !== 'asphalt') rFlags |= UNPAVED;
     if (ps.isDrifting) rFlags |= REPLAY_FLAG_DRIFT;
     if (ps.isAirborne) rFlags |= REPLAY_FLAG_AIRBORNE;
-    if ((cliffTunnelNear && cliffTunnelNear(s.pos.x, s.pos.z, 14)) || inTunnelTube(s.pos.x, s.pos.z)) rFlags |= REPLAY_FLAG_TUNNEL;
+    if ((cliffTunnelNear && cliffTunnelNear(s.pos.x, s.pos.z, 14)) || inTunnelTube(s.pos.x, s.pos.z, s.pos.y)) rFlags |= REPLAY_FLAG_TUNNEL;
     if (headlightsOn) rFlags |= REPLAY_FLAG_HEADLIGHTS;
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     logRaceMusic(replayClock);
@@ -12606,7 +13301,7 @@ function stepDrive(dt: number, presentationDt: number): void {
     const r = 6.2 + Math.sin(tV * 0.45) * 0.65;
     const camX = s.pos.x + Math.sin(ang) * r;
     const camZ = s.pos.z + Math.cos(ang) * r;
-    const camYWant = Math.max(groundH(camX, camZ) + 0.85, s.car.position.y + 1.55 + Math.sin(tV * 0.52) * 0.35);
+    const camYWant = Math.max(camGround(camX, camZ, s.pos.y) + 0.85, s.car.position.y + 1.55 + Math.sin(tV * 0.52) * 0.35);
     s.camPos.lerp(new THREE.Vector3(camX, camYWant, camZ), 1 - Math.exp(-dt * 4.5));
     camera.position.copy(s.camPos);
     // Offset look slightly to the right of the car so the hero car frames cleanly left-of-center beside the post-race results panel!
@@ -12725,6 +13420,7 @@ function stepDrive(dt: number, presentationDt: number): void {
   // drawn in the Dash and Driver views and covered the windows (the "blacked-out" in-car views)
   if (insideCar || s.car.userData.linersHidden) {
     s.car.traverse(o => { if (o.userData.cabinLiner) o.visible = !insideCar; });
+    panelFoldOf(s.car)?.setInside(insideCar);
     s.car.userData.linersHidden = insideCar;
   }
   if (driverObj) {
@@ -12733,7 +13429,7 @@ function stepDrive(dt: number, presentationDt: number): void {
       gridCabin = driverObj.parent;
       gridCabin.visible = true;
     }
-    driverObj.visible = updatePlayerDriver(driverObj, view === 4 && shot === 'race', cockpit?.steeringWheel, dt);
+    driverObj.visible = updatePlayerDriver(driverObj, view === 4 && shot === 'race', cockpit?.steeringWheel, dt, view < 2 && shot === 'race' ? 1 / 15 : 0);
     gridDriverFace(driverObj, seconds > 1 && seconds < 2.12, gridFace);
   }
   const infPillOk = !mapMode && !walker.active && !replay.active && !photo.active && !victoryCine?.active && !inVictory;
@@ -12768,7 +13464,7 @@ function stepDrive(dt: number, presentationDt: number): void {
     s.camPos.y += (want.y - s.camPos.y) * Math.min(1, dt * 10);
     const fovWant = computeAdaptiveFov(sf.fov + fovKick, camera.aspect, 80);
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
-    const ch = groundH(s.camPos.x, s.camPos.z) + 0.9;
+    const ch = camGround(s.camPos.x, s.camPos.z, s.pos.y) + 0.9;
     if (s.camPos.y < ch) s.camPos.y = ch;
     camera.position.copy(s.camPos);
     // aim well down the road, not at the bumper: the look point sits 15 m ahead above the roof line, so the camera tilts up just enough that the
@@ -12806,7 +13502,9 @@ function stepDrive(dt: number, presentationDt: number): void {
   const footOrAir = walker.active ? 'foot' : air && (air.flying || air.diving) ? 'air' : null;
   if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
   if (footOrAir === 'foot' && hunt.active && hunt.aiming) { hunt.aimCamera(camera, new THREE.Vector3(walker.pos.x, walker.pos.y + (hunt.crouch ? 1.1 : 1.55), walker.pos.z), walker.yaw, huntFovBase || 60); }   // through the scope
-  else if (footOrAir === 'foot' && clubIn?.active) { const at = walker.camera(dt, otherCam, clubIn.ground, camYawOff, camPitchOff, { solid: clubIn.solid }); clubIn.keepIn(otherCam); camera.position.copy(otherCam); camera.lookAt(at); }   // over the shoulder, in the room
+  else if (footOrAir === 'foot' && railRide?.active) { walker.blend.cancel(); railRide.camera(camera, dt, driveInput.axes); otherCam.copy(camera.position); }   // the window seat
+  else if (footOrAir === 'foot' && booth?.active && booth.camera(camera, dt, driveInput.axes)) { walker.blend.cancel(); otherCam.copy(camera.position); }   // the booth
+  else if (footOrAir === 'foot' && clubIn?.active) { const at = walker.camera(dt, otherCam, clubIn.ground, camYawOff, camPitchOff, { solid: clubIn.solid }); clubIn.keepIn(otherCam); camera.position.copy(otherCam); camera.lookAt(at); if (camera.near !== 0.1) { camera.near = 0.1; camera.updateProjectionMatrix(); } }   // over the shoulder, in the room
   else if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
   else if (footOrAir === 'foot') {                                                     // over the walker's shoulder
     const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff, { solid: footSolid }); camera.position.copy(otherCam); camera.lookAt(at);
@@ -12860,6 +13558,9 @@ addEventListener('keydown', (e) => {
     if ((e.code === 'Escape' || e.code === 'Tab') && settingsEl.style.display !== 'block') { e.preventDefault(); quickMenu.close(); }
     return;
   }
+  if (railRide?.active) { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && railRide.key(e.code)) e.preventDefault(); return; }   // in a seat on the train
+  if (booth?.active) { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && booth.key(e.code)) e.preventDefault(); return; }   // in a booth at a club
+  if (walker.active && clubIn?.active && e.code === 'KeyG' && !e.repeat && !musicVenues?.isSeated()) { e.preventDefault(); takeBooth(Math.max(0, clubIn.boothNear(walker.pos, 99))); return; }   // anywhere in the room: to its nearest booth
   if (musicVenues?.isSeated()) {                                                      // in a seat at a venue: E or Esc leaves it
     if (e.code === 'Escape' || e.code === 'KeyE') { e.preventDefault(); musicVenues.closeSeat(); }
     return;
@@ -12887,7 +13588,8 @@ addEventListener('keydown', (e) => {
       e.preventDefault();
       if (interiors?.active) { if (interiors.atFrontDoor(walker.pos)) leaveInterior(); else showBanner('THE WAY OUT IS THE FRONT DOOR', '', 1200); return; }
       if (hoops?.active) { hoops.stop(); showBanner('YOU WALKED OFF', '', 1000); return; }
-      if (clubIn?.active) { const cv = clubVenue(); if (clubIn.atDoors(walker.pos)) leaveClub(); else if (cv) musicVenues!.interact(walker.pos, cv); return; }   // in a Blue Lantern room: out by the doors, or take a seat
+      if (clubIn?.active) { const cv = clubVenue(); const bk = clubIn.boothNear(walker.pos); if (clubIn.atDoors(walker.pos)) leaveClub(); else if (bk >= 0) takeBooth(bk); else if (cv && (booth?.hush(), true)) musicVenues!.interact(walker.pos, cv); return; }   // in a Blue Lantern room: out by the doors, or take a seat
+      { const t = !fishing.active && railRide?.near(walker.pos); if (t) { void boardTrain(t); return; } }   // beside a train at its platform: a seat
       if (!fishing.active && enterClub()) return;                                     // at a Blue Lantern room's doors: go in
       if (!fishing.active && musicVenues?.interact(walker.pos)) return;               // at a music venue's doors: take a seat, or where it's on now
       const cp = lifeUi?.cardPlace;
@@ -12927,7 +13629,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
   if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (infotainment.isOpen()) { infotainment.setOpen(false); return; } if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { const kit = driving.car.userData.kit as CarKit | undefined; repairCar(kit);
-    if (kit) raceDamage.add(replayClock, kit, () => repairCar(kit), () => repairCar(kit)); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
+    if (kit) raceDamage.add(replayClock, kit, mendCar(driving.car, kit), mendCar(driving.car, kit)); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-6]$/.test(e.code)) {
     const V = CHASE_VIEWS;
     driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % VIEW_COUNT : Number(e.code.slice(5)) - 1;
@@ -12957,6 +13659,7 @@ function setBootProgress(pct: number, stage: string): void {
   if (fill) fill.style.width = `${clamped}%`;
   if (pctEl) pctEl.textContent = `${clamped}%`;
   if (stageEl) stageEl.textContent = stage;
+  tellPlace('progress', clamped * 0.65);
 }
 // The world renders UNDER the curtain first (bootRevealing lets frame() draw), so the first frames' shader compiles and
 // texture uploads happen behind the splash; the curtain lifts only after several real frames have been presented.
@@ -13109,6 +13812,10 @@ async function boot(): Promise<void> {
   const preCityStreetsP = regionJson<{ c: string; n?: string; p: number[][] }[]>(BASE + 'city_streets.json');
   const preScenicP = regionJson<{ roads: ScenicRoad[] }>(BASE + 'scenic_roads.json');
   const preLuminaRoadsP = regionJson<{ roads: ScenicRoad[] }>(BASE + 'lumina_roads.json');
+  const preDistrictRoadsP = regionJson<{ roads: ScenicRoad[]; courses: RawCourse[] }>(BASE + 'district_roads.json');   // the streets of the riverfront and the port, Belle Isle's park roads
+  const preTrackRoadsP = regionJson<{ roads: ScenicRoad[]; courses: RawCourse[] }>(BASE + 'track_roads.json');         // the three permanent tracks and their access roads
+  const preDistrictSitesP = Promise.all([regionJson<{ lots: number[][]; drives: RoadNetwork['roads']; yards?: Yard[] }>(BASE + 'district_sites.json'), landscapeJson()])
+    .then(([s, l]) => (s && l ? { yards: s.yards, lots: [...s.lots, ...l.lots], drives: [...s.drives, ...(l.drives as RoadNetwork['roads'])] } : s));          // with the homes', the estate's and the light's own
   const preTrailsP = regionJson<WildData>(BASE + 'trails.json');
   const preAirfieldP = regionJson<AirfieldSpec>(BASE + 'airfield.json');
   const prePortDataP = regionJson<PortData>(BASE + 'port_district.json');
@@ -13128,6 +13835,13 @@ async function boot(): Promise<void> {
     try {
       // 15 s: on a busy machine (other GPU tabs, a build running) getting the adapter can take well over 7 s, and a timeout drops the game to WebGL
       await withBootTimeout((renderer as unknown as THREE_GPU.WebGPURenderer).init(), 15000, 'WebGPURenderer.init');
+      // a lighter per-draw bindings check than three's own (playkit/render/fastBindings.ts); ?fastbind=0 leaves three's in place
+      // pictures packed to a quarter of their size on the card (playkit/render/gpuTexCompress.ts); ?texbc=0 keeps them plain
+      if (!/[?&]texbc=0/.test(location.search) && installTextureCompression(renderer)) (window as unknown as { texCompress?: unknown }).texCompress = texCompressStats;
+      if (apexNight.on && installNightRadiance(renderer)) scene.add(createNightLight({ solid: insideWalls, ground: (x, z) => groundH(x, z) }));
+      if (!/[?&]fastbind=0/.test(location.search) && installFastBindings(renderer)) (window as unknown as { fastBindings?: unknown }).fastBindings = fastBindingsState;
+      // scenery that stands still skips the per-draw checks (settledDraws.ts); ?settled=0 leaves it out, window.settledDraws.enabled switches it live
+      if (!/[?&]settled=0/.test(location.search) && installSettledDraws(renderer)) { settledDraws.verify = /[?&]settled=verify/.test(location.search); (window as unknown as { settledDraws?: unknown }).settledDraws = Object.assign(settledDraws, { changes: bindingChanges }); }
       webgpuReady = true;
       apexBackend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend ? 'webgpu' : 'webgl2-fallback';
       // Instanced meshes with few instances get their matrices from a per-mesh uniform buffer whose id three writes into the shader text, so every
@@ -13137,6 +13851,8 @@ async function boot(): Promise<void> {
       if (apexBackend === 'webgpu' && !location.search.includes('instubo=1')) {
         const caps = (renderer as unknown as { backend?: { capabilities?: { getUniformBufferLimit?: () => number } } }).backend?.capabilities;
         if (caps?.getUniformBufferLimit) caps.getUniformBufferLimit = () => 0;
+        // identical instanced chunks share one shader build (playkit/render/sharedInstancing.ts); ?sharedinst=0 gives every chunk its own again
+        if (!location.search.includes('sharedinst=0')) sharedInstancing = installSharedInstancing(renderer);
       }
       // three r184's NodeMaterialObserver remembers which texture each material slot held and reads `.isTexture` on the slot again each frame: setting a
       // slot back to null (the live car probe's release when the tier drops off high, any map that is cleared) threw mid-render. A cleared slot is a change.
@@ -13148,9 +13864,24 @@ async function boot(): Promise<void> {
           obs.__apexSafe = true;
         }
       }
+      // every object's uniforms in shared pages, uploaded in a few writes per submit instead of ~3 per draw (playkit/render/uniformArena.ts);
+      // ?arena=0 leaves it out, regionViewer.arena(false) switches back live for an A/B
+      if (apexBackend === 'webgpu' && !location.search.includes('arena=0')) uniformArena = installUniformArena(renderer);
+      // the shadow pass no longer re-hashes every caster's material each frame (playkit/render/steadyShadowKeys.ts); ?shadowkeys=0 leaves it out,
+      // window.steadyShadowKeys.enabled switches it live for an A/B
+      if (apexBackend === 'webgpu' && !location.search.includes('shadowkeys=0')) { installSteadyShadowKeys(); (window as unknown as { steadyShadowKeys: typeof steadyShadowKeys }).steadyShadowKeys = steadyShadowKeys; }
       // Streamed instanced chunks build their shaders in the background and sit out until ready, instead of freezing the frame that first draws them
       // (deferredBuilds.ts). ?syncbuild=1 or regionViewer.asyncBuilds(false) puts three's in-frame builds back (the teaser capture steps a fake clock).
       if (apexBackend === 'webgpu' && !location.search.includes('syncbuild=1')) deferredBuilds = installDeferredBuilds(renderer);
+      // first-time GPU pipelines compile on the browser's worker threads, not one by one in the frame (playkit/render/asyncPipelines.ts). The player's
+      // own car never sits out. ?asyncpipe=0 leaves it out.
+      if (apexBackend === 'webgpu' && !/[?&](syncbuild=1|asyncpipe=0)/.test(location.search)) asyncPipelines = installAsyncPipelines(renderer, scene, (o) => {
+        if (driving) for (let q = o as THREE.Object3D | null; q; q = q.parent) if (q === driving.car) return false;
+        // the subway: a floor or a wall that sits out shows the sky underground, and a missing stairwell the lawn above it
+        for (let q = o as THREE.Object3D | null; q; q = q.parent) if (q.userData.neverSitsOut) return false;
+        return true;
+      });
+      if (deferredBuilds && asyncPipelines?.compile) { const c = asyncPipelines.compile; deferredBuilds.build = (b, size) => c.build(b, true, size); }
       // static city parts replayed from recorded render bundles (playkit/render/renderBundles.ts, cityBundles.ts): OPT-IN (?bundles=1). Measured
       // 2026-12-22 (RTX 4070 laptop, Ironport race, same session A/B): draw CPU 229/249 ms on vs 125 ms off. three's replay still refreshes every
       // bundled object's uniforms each frame the camera moves, and bundled batches with no instances on screen still draw (empty), +1,200 draws.
@@ -13184,6 +13915,7 @@ async function boot(): Promise<void> {
       // three's WebGL2 fallback costs far more CPU per draw than WebGPU: an unpinned tier does not start on high there
       applyPerfTier(!TIER_PINNED && apexBackend !== 'webgpu' && resolvedTier === 'high' ? 'mid' : resolvedTier);
       fastHigh = perfTier === 'high' && raceBudget.lean && !mobileProfile.isMobile;
+      settleStartTier(perfTier === 'high' && !fastHigh);
       if (fastHigh && !explicitScale) renderScale = raceBudget.startScale;
       if (perfTier !== 'high' && !explicitScale) {
         renderScale = mobileProfile.gpu.internalScaleStart;
@@ -13213,6 +13945,7 @@ async function boot(): Promise<void> {
           tightHalfExtent: { high: 96, mid: 78, low: 54 },
           forwardBias: 0.42,
           singleMapSize: perfTier === 'high' && !fastHigh ? 2048 : wantShadowSz,
+          crisp: perfTier === 'high' && !mobileProfile.isMobile && !TV_MODE && mobileProfile.siliconClass !== 'desktop-igpu',
         },
       );
       // Throttle directional shadow map redraws via spatialCuller (every shadowStride frames) — set BOTH renderer.shadowMap AND sun.shadow.autoUpdate
@@ -13242,7 +13975,7 @@ async function boot(): Promise<void> {
       const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && ((perfTier === 'high' && !fastHigh) || location.search.includes('ssr=1'));
       // stable edges: desktop discrete GPUs on the mid tier get the post pipeline too, for its TRAA (without it the mid tier drew with no AA at all:
       // shimmering windows, crawling fences and lane lines). ?midaa=0 is the old direct draw.
-      const midTraa = perfTier === 'mid' && !IS_PHONE && !mobileProfile.isMobile && !IS_INTEL_IGPU && !TV_MODE && HERO.aa && !location.search.includes('midaa=0');
+      const midTraa = perfTier !== 'high' && !IS_PHONE && !mobileProfile.isMobile && !IS_INTEL_IGPU && !TV_MODE && HERO.aa && !location.search.includes('midaa=0');
       const wantPostPipeline = !location.search.includes('post=0') && (forcePost || (!IS_PHONE && (perfTier === 'high' || useTbdrPost || midTraa)));
       if (perfTier === 'high' && HERO.tone !== 'aces') {
         renderer.toneMapping = HERO.tone === 'agx' ? THREE.AgXToneMapping : THREE.NeutralToneMapping;
@@ -13259,13 +13992,15 @@ async function boot(): Promise<void> {
               // near-identical with bilateral blur); full-res on Plajah Desktop or explicit ?heroao=1.
               aoResolution: perfTier === 'high' && HERO.ao && (IN_DESKTOP_APP || location.search.includes('heroao=1')) ? 1 : 0.5,
               aoSunAware: perfTier === 'high' && HERO.ao,
-              contactShadow: perfTier === 'high' && !fastHigh && !mobileProfile.isMobile && HERO.ao ? { dir: sunDir, length: 0.9, strength: 0.55 } : undefined,
+              contactShadow: perfTier === 'high' && !fastHigh && !mobileProfile.isMobile && HERO.ao ? { dir: contactDir, length: 0.9, strength: 0.55 } : undefined,
               aerial: perfTier === 'high' && HERO.fog,
               ssr: useSsr,
               ssrScale: 0.45,
               // hero aa: TRAA on the high tier (stable edges on cables, rails and foliage); ?heroaa=0 is the old FXAA
               traa: ((perfTier === 'high' && !fastHigh) || midTraa) && !mobileProfile.isMobile && HERO.aa,
               fxaa: perfTier === 'high' && !mobileProfile.isMobile && (fastHigh || !HERO.aa),
+              // resolved at the screen's own size whatever size the scene is drawn at: smoothed small and then stretched, edges came out as steps
+              temporalUpscale: true,
               fsr1: false,
               internalScale: renderScale,
               bloom: perfTier === 'high' && !mobileProfile.isMobile ? (fastHigh ? 'lean' : 'full') : false,
@@ -13409,6 +14144,25 @@ async function boot(): Promise<void> {
     // the Civic Riverfront Street Circuit along the east bank (tools/plan_civic_circuit.py)
     if (cvc && cvc.xz.length > 6) { const sm = smoothClosedPath(cvc.xz, undefined, 18, 6); meta.circuits[CIV] = { name: cvc.name, kind: 'road_course', xz: sm.xz } as typeof meta.circuits[string]; }
     if (cvcShort && cvcShort.xz.length > 6) { const sm = smoothClosedPath(cvcShort.xz, undefined, 14, 6); meta.circuits[CIV_SHORT] = { name: cvcShort.name, kind: 'road_course', xz: sm.xz } as typeof meta.circuits[string]; }
+    // Lumina's two street courses, on its own streets and the bay bridge's upper deck (src/lumina/courses.ts): already rounded and evenly spaced, with heights
+    try {
+      const lr = await preLuminaRoadsP;
+      const [dr, tr] = await Promise.all([preDistrictRoadsP, preTrackRoadsP]);
+      trafficRoads = [...(lr?.roads ?? []), ...(dr?.roads ?? [])];
+      for (const c of luminaCourseLines(lr?.roads ?? [], [...(dr?.courses ?? []), ...(tr?.courses ?? [])])) {
+        luminaLines.set(c.id, c); luminaPaths.set(c.id, c.xz.map((q) => ({ x: q[0], z: q[1] })));
+        meta.circuits[c.id] = { name: c.name, kind: 'road_course', xz: c.xz, y: c.ys } as typeof meta.circuits[string];
+      }
+      // the harbour's yards are laid out along its new course: every ~60 m of it, by what stands on that stretch of street
+      const hl = luminaLines.get(HARB);
+      if (hl) {
+        const xz = hl.xz.filter((_, i) => i % 10 === 0), port: number[] = [], ware: number[] = [];
+        let from = 0; const isPort = (q: number[]): boolean => q[1] < -2900;
+        for (let i = 1; i <= xz.length; i++) if (i === xz.length || isPort(xz[i]) !== isPort(xz[from])) { (isPort(xz[from]) ? port : ware).push(from, i - 1); from = i; }
+        harborRaw = { xz, sectors: { warehouse: ware, container_port: port, harbour: port } };
+      }
+      console.log('lumina courses', [...luminaLines.values()].map((c) => `${c.id} ${Math.round(c.length)} m`).join(', '));
+    } catch (e) { console.warn('lumina courses failed', e); }
     pitSites = null; // The district routes have now joined the base region.
     courseTests = null;                                                   // ensure onCourse() includes IND, HARB, and CIV even if queried earlier
   }
@@ -13457,13 +14211,15 @@ async function boot(): Promise<void> {
       airfieldKeeps.push(keepOut([{ cx: c.x, cz: c.z, ax: Math.cos(s.heading), az: -Math.sin(s.heading), hw: 95, hd: hl + 80 }]));
     }
   }
-  const [pData, dw, pLots, uData, us2, ps, shHw, trenchPrefetched, festPrefetched, luminaPrefetched] = await Promise.all([
+  const [pData, dw, pLots, uData, us2, ps, shHw, trenchPrefetched, festPrefetched, luminaPrefetched, districtPrefetched, trackPrefetched, districtSites] = await Promise.all([
     prePortDataP, preDrivewaysP, preParkingP, preUtilDataP, preUtilStreetsP, prePortStreetsP,
-    preShoreHwP, preTrenchP, preFestivalP, preLuminaRoadsP,
+    preShoreHwP, preTrenchP, preFestivalP, preLuminaRoadsP, preDistrictRoadsP, preTrackRoadsP, preDistrictSitesP,
   ]);
   portData = pData;
   if (dw) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...dw.roads); }
+  if (districtSites?.drives) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...districtSites.drives); }   // the riverfront's, the port's and the island's service drives and car parks
   parkingData = pLots;
+  if (districtSites?.lots) { parkingData = [...((pLots ?? []) as number[][]), ...districtSites.lots]; siteLots = [...districtSites.lots, ...(districtSites.yards ?? []).map((y) => [y.x, y.z, y.w + 6, y.d + 6, y.rot])]; harborYardPlan = districtSites.yards ?? []; }
   // no parking lot on a race course (its surface stood up to 2.3 m over the new Ironworks): dense-sample the full rectangle so wide lots never straddle a course
   if (parkingData) parkingData = (parkingData as number[][]).filter((l) => {
     if (airfieldBlocked(l[0], l[1], Math.hypot(l[2], l[3]) / 2, 0)) return false;
@@ -13597,6 +14353,8 @@ async function boot(): Promise<void> {
     const clean = (r: RepairRoad): RepairRoad[] => { if (r.kind === 'drive' || r.xz === meta.coastal_highway.xz) return [r]; const p = sanitizeRoadPolyline(r.xz, (x, z) => hAt(x, z)); return p.length >= 2 ? [{ ...r, xz: p }] : []; };
     const fixed = [
       ...((scenR as { roads?: { xz: number[][] }[] } | null)?.roads ?? []).map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true }) as RepairRoad),
+      // the riverfront's, the port's, Belle Isle's and Lumina's streets and the tracks' access roads: without them every drive that joins one was an island and dropped
+      ...[luminaPrefetched, districtPrefetched, trackPrefetched].flatMap((q) => q?.roads ?? []).filter((r) => r.civic !== 'track').map((r) => ({ kind: 'paved', xz: r.xz, half: r.half ?? 4, fixed: true }) as RepairRoad),
       ...freewayLinks.map((xz) => ({ kind: 'paved', xz, half: 10, fixed: true, structure: true }) as RepairRoad),
     ];
     // the streets over the depressed freeway: carried over it where it is deep enough, or ended at its wall (civil/trenchCut.ts)
@@ -13627,8 +14385,11 @@ async function boot(): Promise<void> {
     const tall = await preCityJsonP.then((d) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
     // the scenic roads are designed (their own profile): the railway is planned to bridge them, so it is laid out with them known
     scenicJson = preScenic;
+    // the freeway's tunnel under the circuit's hill joins the traffic's roads, at its own height
+    const jeff = planJeffersonTunnel((trenchPrefetched?.lines ?? []) as unknown as TrenchLine[]); setJeffersonTunnel(jeff);
+    const jeffRoads = jeff?.bores.map((b) => ({ id: b.id, half: 6.25, pts: b.rows.filter((_, i, a) => i % 4 === 0 || i === a.length - 1).map((r) => [r[0], r[2]]) })) ?? [];
     const fixedRoads = (scenicJson?.roads ?? []).map((r, i): RoadInput => ({ id: 'scenic' + i, cls: r.speed >= 80 ? 'highway' : 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), half: r.half }));
-    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: repairedCity ?? cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall, fixedRoads);
+    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: repairedCity ?? cityRuns ?? [], shoreline: shoreHw, under: jeffRoads }, (x, z) => hAt(x, z), tall, fixedRoads, (x, z) => scenicSurfaceY(scenicJson?.roads ?? [], x, z));
     await yieldBoot();
     carveSim(simPlan, heights, meta.width, meta.height, meta.mpp);
   }
@@ -13644,7 +14405,7 @@ async function boot(): Promise<void> {
   const trenchReach = (l: { half: number; es?: number[][] }): number => (l.es ? Math.max(...l.es.flat()) - 1.2 : l.half) + 8;
   const preTrenchLock = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: trenchReach(l) })));
   const gcRaw = meta.circuits.ironport_grand_circuit as { xz?: number[][] } | undefined;
-  const apronStats = gcRaw?.xz ? softenTrackBermApron(heights, meta.width, meta.height, meta.mpp, gcRaw.xz, preTrenchLock) : { cellsRaised: 0, maxRaise: 0 };
+  const apronStats = gcRaw?.xz ? softenTrackBermApron(heights, meta.width, meta.height, meta.mpp, gcRaw.xz, preTrenchLock, raiseBeside(preTrench?.lines ?? [])) : { cellsRaised: 0, maxRaise: 0 };
   console.log('downtown berm apron', apronStats);
   await yieldBoot();
   {
@@ -13652,7 +14413,9 @@ async function boot(): Promise<void> {
     // and the trench keep their own ground (src/civil/cityRegrade.ts)
     const runs = repairedCity ?? preCityRuns ?? [];
     const circ = corridor(Object.values(meta.circuits as Record<string, { xz?: number[][] }>).filter((c) => c?.xz && c.xz.length > 1).map((c) => ({ xz: c.xz!, r: 22 })));
-    console.log('city street regrade', await regradeCityStreetsAsync(heights, meta.width, meta.height, meta.mpp, runs, { ox: GRID.ox, oz: GRID.oz, keep: (x, z) => preTrenchLock(x, z) || circ(x, z) }, yieldBoot));
+    const beside = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: l.half + 28 })));       // the service streets along the freeway's walls lie level with them
+    console.log('city street regrade', await regradeCityStreetsAsync(heights, meta.width, meta.height, meta.mpp, runs, { ox: GRID.ox, oz: GRID.oz, keep: (x, z) => preTrenchLock(x, z) || beside(x, z) || circ(x, z) }, yieldBoot));
+    gradeHillPark(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz);                       // the park and Griswold Street at the freeway's end
   }
   setBootProgress(34, 'CARVING BUILDING PADS & SCENIC PASSES');
   await yieldBoot();
@@ -13686,23 +14449,27 @@ async function boot(): Promise<void> {
   scenicData = scenicJson?.roads ?? [];
   // Lumina's streets (tools/plan_lumina_roads.py): designed and graded the same way as the scenic roads
   luminaRoads = luminaPrefetched?.roads ?? [];
-  scenicData = scenicData.concat(luminaRoads);
+  for (const r of luminaRoads) if (r.name !== 'Lumina Parkway') r.civic = 'street';      // kerbs and footways (streetDistricts.ts), not a country road's shoulders
+  scenicData = scenicData.concat(luminaRoads, districtPrefetched?.roads ?? [], trackPrefetched?.roads ?? []);
   roadHash = null; roadFoot = null;                                                    // rebuilt with the scenic roads in it (tree and grass clearance)
   {
     // two designed roads ending on the same spot at a sharp angle (the Superior Coast Highway and Glacier Pass at the circuit's north turn: 118 degrees at
     // a point, two road ends in a V, nothing to drive round) are joined by a switchback of a real radius before anything is graded (civil/roadJoin.ts)
-    const joins = DEV_Q?.get('roadjoin') === '0' ? [] : joinRoadEnds(scenicData as JoinRoad[], { gap: 8, minTurn: 60, radius: 16 });
-    if (joins.length) console.log('scenic road joins', JSON.stringify(joins.map((j) => ({ a: scenicData[j.a].name, b: scenicData[j.b].name, turn: j.turnDeg, r: j.radius, at: [j.x, j.z] }))));
+    const open = scenicData.filter((r) => !r.civic);                                  // streets meet at a corner, not round a switchback
+    const joins = DEV_Q?.get('roadjoin') === '0' ? [] : joinRoadEnds(open as JoinRoad[], { gap: 8, minTurn: 60, radius: 16 });
+    if (joins.length) console.log('scenic road joins', JSON.stringify(joins.map((j) => ({ a: open[j.a].name, b: open[j.b].name, turn: j.turnDeg, r: j.radius, at: [j.x, j.z] }))));
   }
   const scenicFlat = await carveScenicRoadsAsync(heights, meta.width, meta.height, meta.mpp, scenicData, yieldBoot);     // the scenic roads are graded to their own banked design
   setBootProgress(38, 'SURVEYING HIDDEN & SCENIC ROUTES');
   await yieldBoot();
   {
     // the hidden roads: surveyed on the land as graded so far, their ends on the road they join; graded like the scenic roads (their bench is locked too)
-    const joins = [...scenicData.map((r) => r.xz), ...(countryNet?.roads ?? []).filter((r) => r.kind !== 'drive').map((r) => r.xz)];
+    const trackCells = new Set<number>(), tk = (x: number, z: number) => (Math.floor(x / 20) + 4096) * 8192 + Math.floor(z / 20) + 4096;
+    for (const r of scenicData) if (r.civic === 'track') for (const q of r.xz) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) trackCells.add(tk(q[0] + i * 20, q[1] + j * 20));   // a permanent track and 40 m round it: no back road runs on it or ends on it
+    const joins = [...scenicData.filter((r) => r.civic !== 'track').map((r) => r.xz), ...(countryNet?.roads ?? []).filter((r) => r.kind !== 'drive').map((r) => r.xz)];
     const snap = (x: number, z: number): [number, number] | null => { let b: number[] | null = null, bd = 300; for (const xz of joins) for (const q of xz) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < bd) { bd = d; b = q; } } return b ? [b[0], b[1]] : null; };
     try {
-      hiddenData = planHiddenRoads((x, z) => hAt(x, z), snap);
+      hiddenData = planHiddenRoads((x, z) => hAt(x, z), snap, undefined, (x, z) => trackCells.has(tk(x, z)));
       const hf = carveHiddenRoads(heights, meta.width, meta.height, meta.mpp, hiddenData);
       for (let i = 0; i < hf.length; i++) if (hf[i]) scenicFlat[i] = 1;
       // each secret tunnel's cutting under its rock lid: nothing grows there (vegOk / grassOk / growable ask inTunnelCut)
@@ -13758,11 +14525,12 @@ async function boot(): Promise<void> {
     if (gc?.xz && gc.xz.length > 3) { const sm = smoothClosedPath(gc.xz, gc.y, 12, 6).xz; roads.push({ xz: [...sm, sm[0]], half: 6, cls: 'highway' }); }
     const gi = meta.circuits[IND] as { xz?: number[][] } | undefined;
     if (gi?.xz && gi.xz.length > 3) roads.push({ xz: [...gi.xz, gi.xz[0]], half: 7.5, cls: 'highway' });
-    const gh = meta.circuits[HARB] as { xz?: number[][] } | undefined;
+    // (the harbour and riverfront courses run on scenic-graded streets of their own: graded there, not again here)
+    const gh = luminaLines.has(HARB) ? undefined : meta.circuits[HARB] as { xz?: number[][] } | undefined;
     if (gh?.xz && gh.xz.length > 3) roads.push({ xz: [...gh.xz, gh.xz[0]], half: 7.5, cls: 'highway' });
-    const gcv = meta.circuits[CIV] as { xz?: number[][] } | undefined;
+    const gcv = luminaLines.has(CIV) ? undefined : meta.circuits[CIV] as { xz?: number[][] } | undefined;
     if (gcv?.xz && gcv.xz.length > 3) roads.push({ xz: [...gcv.xz, gcv.xz[0]], half: 7.5, cls: 'highway' });
-    const gcvs = meta.circuits[CIV_SHORT] as { xz?: number[][] } | undefined;
+    const gcvs = luminaLines.has(CIV_SHORT) ? undefined : meta.circuits[CIV_SHORT] as { xz?: number[][] } | undefined;
     if (gcvs?.xz && gcvs.xz.length > 3) roads.push({ xz: [...gcvs.xz, gcvs.xz[0]], half: 7.5, cls: 'highway' });
     // the Pinewood Rally Stage as a gravel lane (12 % at most): graded after the paved roads, it eases into their beds where it crosses them instead of dropping
     // into the cutting (a 0.76 m dip at 33 % where it crossed the paved road at -1117, -3571) and takes the steepest pitches off the hillsides it runs over
@@ -13782,10 +14550,19 @@ async function boot(): Promise<void> {
       // the country roads, lanes, town streets, and the freeway and coastal highway where they cross the country, are designed roads: vertical curves, a crowned and banked pavement on its own bed, daylighted slopes;
       // the road mesh lays the pavement on the designed profile (countryScenes) instead of on the 12 m terrain mesh
       const design = cls !== 'drive';                                                  // the freeway and coastal highway through the country too (their own K)
-      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, over: rp.over, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
+      // an end on a scenic road takes that road's level: carrying on from its end (Mill Road's top), the line starts exactly there and leaves at its slope;
+      // joining it part way, the height only
+      const ties: GradeRoad['ties'] = [];
+      if (design && (cls === 'rural' || cls === 'lane' || cls === 'street') && rr.xz.length > 1) for (const end of [0, 1] as const) {
+        const m = rr.xz.length - 1, e = rr.xz[end ? m : 0], q = rr.xz[end ? m - 1 : 1], tie = scenicTie(scenicData, e, q);
+        if (!tie) continue;
+        ties.push({ end, y: tie.y, slope: tie.slope });
+        if (tie.at) rr.xz = end ? [...rr.xz.slice(0, m), tie.at] : [tie.at, ...rr.xz.slice(1)];
+      }
+      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, ties, over: rp.over, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
     }
     // level crossings: the road meets the rails flush (it used to run on at its own grade, so the ballast bed stood up to 0.9 m proud across the road)
-    const xings = simPlan?.net ? levelCrossingPatches(simPlan.net, (x, z) => hAt(x, z)) : [];
+    const xings = simPlan?.net ? levelCrossingPatches(simPlan.net) : [];
     crossingPatches = xings;
     // and where they cross on different levels: road bridges over the railway (the cutting under them left open), streets over cut-and-cover boxes, roads dipping under rail bridges
     const overs = simPlan?.net ? overpassPatches(simPlan.net) : [];
@@ -13909,7 +14686,7 @@ async function boot(): Promise<void> {
     }
     setBootProgress(42, 'GRADING HIGHWAY & CIRCUIT PROFILES');
     await yieldBoot();
-    const st = await gradeRoadsAsync(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, [...xings, ...overs, ...indFix], yieldBoot);
+    const st = await gradeRoadsAsync(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, [...overs, ...xings, ...indFix], yieldBoot);
     await yieldBoot();
     console.log('ironworks road crossings graded flush', indFix.length);   // no later road reshapes the ground under a scenic road
     console.log('level crossings graded flush', xings.length, 'of', simPlan?.net?.crossings.filter((c) => c.level).length ?? 0);
@@ -13936,6 +14713,16 @@ async function boot(): Promise<void> {
     setBootProgress(47, 'CARVING CLIFF RACEWAY & VENUES');
     await yieldBoot();
     console.log('road grade pass', st);
+    if (countryNet) {
+      // driveways a car can climb: evened out, or taken away with the lot they were stranded with (civil/driveGrade.ts)
+      const all = countryNet.roads as { kind: string; xz: number[][]; half?: number }[], isDrive = (r: { kind: string }): boolean => r.kind === 'drive';
+      const others = [...all.filter((r) => !isDrive(r)).map((r) => ({ xz: r.xz, half: r.half ?? 3.6 })), ...(repairedCity ?? runs ?? []).map((r) => ({ xz: r.p, half: (W8[r.c] ?? 8.5) / 2 })), ...scenicData.map((r) => ({ xz: r.xz, half: r.half }))];
+      if (simPlan) clearRail(simPlan, heights, meta.width, meta.height, meta.mpp, courseGap());   // the track's own cuts first: a drive beside one is judged on the ground it ends up with
+      const fit = settleDrives({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, all.filter(isDrive), others, parkingData ?? [], (x, z, r) => !!simPlan?.net && openTrackNear(simPlan.net, x, z, r));
+      countryNet.roads = countryNet.roads.filter((r) => !fit.drop.has(r as never));
+      if (parkingData) parkingData = parkingData.filter((l) => !fit.dropLots.has(l));
+      console.log('driveways evened', fit.smoothed, 'too steep, removed with their lots', fit.drop.size);
+    }
     // the network as built (graded profiles and all): the minimap draws it and the planning commission's audit checks it (civil/networkAudit.ts)
     finalRoads = finalNetwork({ country: (countryNet?.roads ?? []) as RepairRoad[], city: repairedCity ?? runs ?? [], scenic: scenicData, hidden: hiddenData, coastalXZ: meta.coastal_highway.xz, structures: freewayLinks });
     resetRoadFoot();                                                                    // nothing grows on the network as built
@@ -13947,6 +14734,7 @@ async function boot(): Promise<void> {
       (window as unknown as { apexEdgeAudit: unknown }).apexEdgeAudit = (o: { spacing?: number; examples?: number; cls?: string[] } = {}) => edgeAudit(o);
       (window as unknown as { apexVerges: unknown }).apexVerges = () => vergeStats;
       (window as unknown as { apexEdgeRoads: unknown }).apexEdgeRoads = () => edgeRoads();
+      (window as unknown as { apexRailNet: unknown }).apexRailNet = () => simPlan?.net;   // review hook: the railway as planned (scripts measure it against the finished ground)
       (window as unknown as { apexRailAudit: unknown }).apexRailAudit = (n?: number) => railAudit(n);
       Object.assign(window, { apexCurveAudit: (n?: number) => ({ ...curveSignStats, ...curveAudit(n ?? 12) }), apexSharpCurves: () => sharpCurves, apexFootprintAudit: (n?: number) => footprintAudit(n ?? 12), apexStations: () => simLayer?.rail?.buildings ?? [] });   // review hooks: sharp curves signed and barriered, nothing growing or built on a road   // review hook: rails inside another road, rail ends with no terminal   // review hook: road edges a car can't climb back onto
       (window as unknown as { apexGroundAt: unknown }).apexGroundAt = (x: number, z: number, hint?: number) => { const g = groundYHint; groundYHint = hint ?? null; const y = groundH(x, z); groundYHint = g; return { y, terrain: meshH(x, z), surface: surfaceAtXZ(x, z) }; };
@@ -13967,6 +14755,37 @@ async function boot(): Promise<void> {
   // the venues are designed on the graded ground and grade their own sites last (the speedway's infield and banking, the motocross formations)
   await yieldBoot();
   if (venues) console.log('venues carve', JSON.stringify(venues.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
+  // every earthwork is in: whatever spread over the railway comes back off it
+  if (simPlan) console.log('track cleared, cells', clearRail(simPlan, heights, meta.width, meta.height, meta.mpp, courseGap()));
+  {
+    // the rally stage over the finished ground: a dip steeper than 16 % (3 m deep beside the scenic line's tunnel portal, 36 %) is filled up to that grade;
+    // where it crosses a paved road or open track it keeps their level
+    const st = (meta.circuits.pinewood_rally_stage as { xz?: number[][] } | undefined)?.xz ?? [], S: { x: number; z: number; y: number; keep: boolean }[] = [];
+    const paved = makeCorridor((finalRoads ?? []).filter((r) => r.cls !== 'drive' && r.cls !== 'lane').flatMap((r) => r.pts.flatMap((q, i) => { const p = r.pts[i + 1] ?? q, n = Math.max(1, Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1]) / 8)); return Array.from({ length: n }, (_, k) => ({ x: q[0] + (p[0] - q[0]) * k / n, z: q[1] + (p[1] - q[1]) * k / n })); })));
+    for (let i = 0; i + 1 < st.length; i++) {
+      const a = st[i], b = st[i + 1], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+      for (let k = 0; k < n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n; S.push({ x, z, y: hAt(x, z), keep: paved(x, z, 14) || (!!simPlan?.net && openTrackNear(simPlan.net, x, z, 12)) }); }
+    }
+    const want = S.map((q) => q.y), up = 0.16 * 4;
+    for (let i = 1; i < S.length; i++) if (!S[i].keep) want[i] = Math.max(want[i], want[i - 1] - up);
+    for (let i = S.length - 2; i >= 0; i--) if (!S[i].keep) want[i] = Math.max(want[i], want[i + 1] - up);
+    // and into a crossing it comes down at 12 %, over 40 m, not off the edge of the road's cutting
+    S.forEach((q, i) => { if (q.keep) for (const d of [-1, 1]) for (let k = 1; k <= 10; k++) { const j = i + d * k; if (!S[j] || S[j].keep) break; want[j] = Math.min(want[j], q.y + 0.12 * 4 * k + 0.1); } });
+    const lift = new Map<number, number>(), drop = new Map<number, number>();
+    S.forEach((q, i) => {
+      if (Math.abs(want[i] - q.y) < 0.12) return;
+      const ci = (q.x - GRID.ox) / meta.mpp + meta.width / 2, cj = (q.z - GRID.oz) / meta.mpp + meta.height / 2;
+      for (let j = Math.floor(cj - 3); j <= Math.ceil(cj + 3); j++) for (let c = Math.floor(ci - 3); c <= Math.ceil(ci + 3); c++) {
+        const d = Math.hypot(c - ci, j - cj) * meta.mpp, k = j * meta.width + c; if (d > 16 || k < 0 || k >= heights.length) continue;
+        const x = (c - meta.width / 2) * meta.mpp + GRID.ox, z = (j - meta.height / 2) * meta.mpp + GRID.oz; if ((simPlan?.net && openTrackNear(simPlan.net, x, z, 7)) || paved(x, z, 10)) continue;
+        if (want[i] < q.y) { const y = want[i] + Math.max(0, d - 6) * 0.5; if (y < heights[k]) drop.set(k, Math.min(drop.get(k) ?? 1e9, y)); continue; }
+        const y = want[i] - Math.max(0, d - 8) * 0.5; if (y > heights[k]) lift.set(k, Math.max(lift.get(k) ?? -1e9, y));
+      }
+    });
+    for (const [k, y] of lift) heights[k] = y;
+    for (const [k, y] of drop) heights[k] = y;
+    console.log('scenic: rally stage dips filled, cells', lift.size, 'eased into crossings', drop.size);
+  }
   if (wild) console.log('marsh carve', JSON.stringify(wild.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
   if (air) air.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz }, hAt(air.spec.x, air.spec.z));
   // last: no ground inside any tunnel's tube (or a terrain triangle either side of it); the rock lids draw the mountain over them
@@ -13974,6 +14793,11 @@ async function boot(): Promise<void> {
   const prepared = STREAM_ON && !IS_PHONE && typeof Worker !== 'undefined' ? prepareGrid() : undefined;
   setBootProgress(52, 'SCULPTING TERRAIN, WATER & ATMOSPHERE');
   await yieldBoot();
+  if (STRETCH_ON && USE_WEBGPU) {
+    // before the world's shaders are built: a new environment texture later would rebuild every one of them
+    const s = await loadStretchSky(TOD.clear.sunPos as [number, number, number]);
+    if (s) { sky.override('sky2_clear', s.texture); pmremCache.delete('sky2_clear'); lastIblSkyName = ''; setTimeOfDay('clear'); }
+  }
   await cliffSurfacesReady();                                                  // the Cliff Raceway's scanned surfaces (loading since the KTX2 setup)
   await buildTerrain(prepared);
   if (IS_PHONE) THREE.Cache.clear();
@@ -13992,7 +14816,7 @@ async function boot(): Promise<void> {
   cineFade.style.opacity = '0';
   tweenOn = true;
   const savedTod = (() => { try { return localStorage.getItem('apex.tod'); } catch { return null; } })();
-  const initTod = savedTod && (savedTod === 'realtime' || savedTod === 'dynamic' || TOD[savedTod]) ? savedTod : 'golden';
+  const initTod = MILL_DRIVE ? 'clear' : savedTod && (savedTod === 'realtime' || savedTod === 'dynamic' || TOD[savedTod]) ? savedTod : 'golden';
   setTimeOfDay(initTod);
   const todElInit = document.getElementById('tod') as HTMLSelectElement | null;
   if (todElInit) todElInit.value = initTod;
@@ -14105,6 +14929,7 @@ async function boot(): Promise<void> {
       albedoUrl: BASE + 'albedo.jpg',
       ground: meshH,
       ok: (x, z) => grassOk(x, z),
+      paved: cityPaved,
       maxDim: IS_PHONE ? 512 : 0,
     });
     scene.add(vegetation.group);
@@ -14155,6 +14980,7 @@ async function boot(): Promise<void> {
     const waitQuiet = async (ms: number): Promise<void> => {
       performance.mark(`apex-postboot:${quietN++}`);                                    // step boundaries for profiling (?trace=1 reads them)
       await new Promise<void>((r) => setTimeout(r, ms));
+      await gridClear();
       while (driving && (driveIntro?.active || (IS_PHONE && driving.circuitId !== 'free'))) {
         await new Promise<void>((r) => setTimeout(r, 450));
       }
@@ -14167,48 +14993,62 @@ async function boot(): Promise<void> {
       void warmShaders().catch(() => undefined);
       try { preloadHeroCar(); } catch { /* ignore */ }
       await prebuildSurfGrid();                                                        // the ground-height grid, in slices, before anything (verges, the attract film's cars) asks for it in one long task
-      await waitQuiet(gapMs);
-      await buildCurbs().catch((e) => console.warn('curbs failed', e));
-      await waitQuiet(gapMs);
-      await buildTownExtrasAsync().catch((e) => console.warn('town extras failed', e));
-      await waitQuiet(gapMs);
-      await loadHarbor().catch((e) => console.error('harbor failed', e));
-      if (IS_PHONE) THREE.Cache.clear();
-      await waitQuiet(gapMs);
-      await buildForest().catch((e) => console.error('forest failed', e));
-      if (USE_WEBGPU && perfTier !== 'high') {
-        for (const tf of treeFields) tf.setQuality(mobileProfile.isMobile ? mobileProfile.memory.treeQuality : (perfTier === 'low' ? 0.58 : 0.76));
-      }
-      if (IS_PHONE) THREE.Cache.clear();
-      await waitQuiet(gapMs);
-      await buildCivic().catch((e) => console.error('civic riverfront failed', e));
-      if (IS_PHONE) THREE.Cache.clear();
-      await waitQuiet(gapMs);
-      if (startIndustrialArchFn) await startIndustrialArchFn();
-      prefetchedIndPlan = null;
-      if (IS_PHONE) THREE.Cache.clear();
-      await waitQuiet(gapMs);
-      if (startCulturalArchFn) await startCulturalArchFn();
-      prefetchedCulPlan = null;
-      await waitQuiet(gapMs);
-      buildMusicVenues();
-      if (IS_PHONE) THREE.Cache.clear();
-      if (!(IS_PHONE && perfTier === 'low')) {
-        await waitQuiet(gapMs);
-        await Promise.race([loadGroundArrays(STREAM_ON ? (texture) => uploads.enqueue(() => renderer.initTexture?.(texture)) : undefined).catch((e) => console.error('ground materials failed', e)), new Promise<void>((r) => setTimeout(r, 6000))]);
+      // What the course in play can see comes first; districts kilometres from it wait for the race to end (measured from the plans, 2026-12-22: the
+      // industrial district starts 925 m from the Ironport Grand Circuit, the harbour, industrial and cultural districts 2.5-5 km from the rally and the
+      // cliff raceway; the street circuits have no country verges). A course that isn't listed waits for nothing.
+      const TOWN_LATER = ['industrial', 'verges', 'yards', 'venues'], COUNTRY_LATER = ['harbor', 'industrial', 'cultural', 'venues'];
+      const laterFor: Record<string, string[]> = { ironport_grand_circuit: TOWN_LATER, [CIV]: TOWN_LATER, [CIV_SHORT]: TOWN_LATER, pinewood_rally_stage: COUNTRY_LATER, great_lakes_cliff_raceway: COUNTRY_LATER };
+      const held = (id: string): boolean => !!driving && driving.circuitId !== 'free' && !!laterFor[driving.circuitId]?.includes(id);
+      const steps: { id: string; run: () => unknown }[] = [
+        { id: 'curbs', run: () => buildCurbs() },
+        { id: 'districts', run: () => buildDistrictStreets() },
+        { id: 'tracks', run: () => buildTrackDressings() },
+        { id: 'town', run: () => buildTownExtrasAsync() },
+        { id: 'isle', run: () => buildIsle() },
+        { id: 'port yards', run: () => buildHarborYardsStep() },
+        { id: 'landscape', run: () => buildLandscapes() },
+        { id: 'harbor', run: () => loadHarbor() },
+        { id: 'civic', run: () => buildCivic() },
+        { id: 'forest', run: async () => {
+          await buildForest();
+          if (USE_WEBGPU && perfTier !== 'high') for (const tf of treeFields) tf.setQuality(mobileProfile.isMobile ? mobileProfile.memory.treeQuality : (perfTier === 'low' ? 0.58 : 0.76));
+        } },
+        { id: 'industrial', run: async () => { if (startIndustrialArchFn) await startIndustrialArchFn(); prefetchedIndPlan = null; } },
+        { id: 'cultural', run: async () => { if (startCulturalArchFn) await startCulturalArchFn(); prefetchedCulPlan = null; } },
+        { id: 'venues', run: () => buildMusicVenues() },
+        ...(IS_PHONE && perfTier === 'low' ? [] : [{ id: 'ground', run: async () => {
+          await Promise.race([loadGroundArrays(STREAM_ON ? (texture) => uploads.enqueue(() => renderer.initTexture?.(texture)) : undefined).catch((e) => console.error('ground materials failed', e)), new Promise<void>((r) => setTimeout(r, 6000))]);
+        } }]),
+        { id: 'verges', run: () => buildVerges() },
+        ...(IS_PHONE ? [] : [{ id: 'yards', run: () => {
+          void fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then(async (y) => { if (y) { const yg = buildYards(await keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
+        } }]),
+      ];
+      // from the train the country is the view: its ground and woods before the rest of the city
+      if (PLACE === 'train') { const first = ['landscape', 'ground', 'forest'], rank = (id: string): number => { const i = first.indexOf(id); return i < 0 ? 9 : i; }; steps.sort((a, b) => rank(a.id) - rank(b.id)); }
+      while (steps.length) {
+        await waitQuiet(placeCover.up ? 0 : gapMs);
+        const i = steps.findIndex((q) => !held(q.id));
+        if (i < 0) { await new Promise<void>((r) => setTimeout(r, 1000)); continue; }
+        const [step] = steps.splice(i, 1);
+        performance.mark(`apex-step:${step.id}`);
+        try { await step.run(); } catch (e) { console.error(step.id + ' failed', e); }
+        if (placeCover.up) { if (step.id === 'forest') placeCover.woods = performance.now(); tellPlace('progress', step.id === 'landscape' ? 72 : step.id === 'ground' ? 80 : 92); }
+        void pageFixedScenery();
         if (IS_PHONE) THREE.Cache.clear();
       }
-      await waitQuiet(gapMs);
-      await buildVerges().catch((e) => console.error('road verges failed', e));
-      if (!IS_PHONE) {
-        await waitQuiet(gapMs);
-        fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then(async (y) => { if (y) { const yg = buildYards(await keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
-      }
+      performance.mark('apex-step:end');
       if (!mobileProfile.memory.lazySkyPanoramas) {
         setTimeout(() => sky.preloadCycleSkies(), 3000);
       }
     };
     void runPostBootStreaming().finally(() => { postBootQueueDone = true; });
+    const mill = MILL_DRIVE ? scenicData.find((r) => r.name === STRETCH_ROAD) : undefined;
+    const start = mill ? { p: mill.xz[6], q: mill.xz[8] } : new URLSearchParams(location.search).get('drive') === 'tunnel' ? { p: [5589.7, 696.4], q: [5578.5, 723.5] } : null;   // ?drive=tunnel: on the Lodge, heading for the tunnel to I-375
+    if (start) void (async () => {
+      while (!bootDismissed) await new Promise<void>((r) => setTimeout(r, 150));
+      if (!driving) { if (!mill) for (let i = 0; i < 600 && !scene.getObjectByName('jefferson-tunnel'); i++) await new Promise<void>((r) => setTimeout(r, 100)); freeSpawn = start; startDrive('free'); }
+    })();
   });
   mapEditor = createMapEditor({
     scene, camera, dom: renderer.domElement, terrain: () => terrain, ground: (x, z) => meshH(x, z),
@@ -14296,14 +15136,14 @@ async function boot(): Promise<void> {
     const cx = L[0] + ux * sp.back - uz * side, cz = L[2] + uz * sp.back + ux * side;
     return { id: h.id, files: h.files, what: h.what, cam: [cx, Math.max(groundH(cx, cz), 1.5) + sp.h, cz], at: [L[0], L[1] + 8, L[2]] };
   });
-  (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath, riverwalk_arts_short_course: civicShortPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
+  (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath, riverwalk_arts_short_course: civicShortPath, ...Object.fromEntries(luminaPaths) });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); if (cineOn) cineCutTo(i % cineShots.length, performance.now()); };
   (window as any).apexCine = () => ({ on: cineOn, idx: cineIdx, title: cineShots[cineIdx]?.title ?? '', phase: cinePhase, still: cineFreeze, t: +cineT.toFixed(2), warmed: [...cineWarmed], warming: !!cineWarmJob });   // capture scripts / console
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
   if (import.meta.env.DEV) (window as any).apexAuditHooks = { paintedRoad, onRoadFoot, insideBuilding, onCourse, grassOk, railBlocked };   // map-wide geometry audit (review scripts)
-  (window as any).regionViewer = { frameStats: () => ({ ...frameBudget.report(), streamUploads: uploads.stats, mips: { ...mipStats }, stream: activeStream?.residency, strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, calls: (renderer.info.render as unknown as { drawCalls?: number }).drawCalls ?? renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, bitmapTextures: () => bitmapTextureStats(), previews: () => bootPreviews()?.stats ?? null, surfGridCheck: () => ({ ...surfGrid.stats, ...surfGrid.compareWithRebuild(driveSurfaces) }), bundles: (on?: boolean) => { if (on !== undefined && renderBundles) { renderBundles.enabled = on; cityBundles.enabled = on; if (!on) cityBundles.release(); } return { installed: !!renderBundles, on: renderBundles?.enabled ?? false, ...cityBundles.stats() }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { night: () => ({ nightK: +curTod.nightK.toFixed(2), beams: tslRegionCtx ? +Number(tslRegionCtx.shared.uHlPower.value).toFixed(2) : -1, lampsLit: headlightsManual, depth: driving ? +tunnelDepth(driving.pos.x, driving.pos.y, driving.pos.z).toFixed(2) : 0, tunnel: cliffDesign && cliffDesign.tunnelFrom > 0 ? [cliffDesign.pts[cliffDesign.tunnelFrom].x, cliffDesign.pts[cliffDesign.tunnelFrom].z] : null, lamps: tslRegionCtx?.shared.uLampN.value, lean: tslRegionCtx?.leanMobile, silicon: mobileProfile.siliconClass, tier: perfTier, builds: deferredBuilds?.stats(), compile: asyncPipelines?.compile?.stats(), wet: +gameAudio.tunnelWet().toFixed(2), all: nightLamps.count }), post: () => webgpuPost, pjWorld: () => pjWaves.map((w) => ({ name: w.world.name, triangles: w.world.triangleCount, clusters: w.world.clusterCount, materials: w.world.materials.length, buildMs: w.buildMs, gpuMB: Math.round((w.renderer.gpuBytes.geometry + w.renderer.gpuBytes.textures) / 1e6), draws: w.host.stats.draws, views: w.host.stats.views })), builds: () => deferredBuilds?.stats(), gridWait: () => gridWait && { ms: Math.round(gridWait.end - gridWait.from), pending: gridWait.left, done: gridWait.done }, asyncPipelines: () => asyncPipelines?.stats(), frameStats: () => ({ ...frameBudget.report(), streamUploads: uploads.stats, mips: { ...mipStats }, stream: activeStream?.residency, strata: ironportArch?.stats.strata(), strataNet: ironportArch?.stats.strataNet?.(), radiance: localRadMap ? { pending: localRadMap.pending, cellsPerMs: +localRadMap.cellsPerMs.toFixed(1), worker: radFeed?.alive ?? false, workerCellsPerMs: +(radFeed?.cellsPerMs ?? 0).toFixed(1), workerLanded: radFeed?.landed ?? 0 } : null, atlasTrees: treeFields.map(f => f.group.userData.atlasTrees), heroTrees: treeFields.map(f => f.group.userData.heroCounts), adaptiveDetail, tier: perfTier, backend: apexBackend, scale: renderScale, sharedInstances: sharedInstancing?.stats().meshes ?? 0, calls: (renderer.info.render as unknown as { drawCalls?: number }).drawCalls ?? renderer.info.render.calls, triangles: renderer.info.render.triangles }), debug: () => ({ cityItems, cityPath }), ironportArch: () => ironportArch, industrialArch: () => industrialArch, culturalArch: () => culturalArch, wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { if (x !== undefined && cineOn) endCine(); if (x !== undefined) setMapMode(false); /* the world as a driver sees it: map mode hides the far trees, fences and barriers */ dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, asyncBuilds: (on?: boolean, startsPerFrame?: number) => { if (deferredBuilds && on !== undefined) deferredBuilds.enabled = on; if (deferredBuilds && startsPerFrame) deferredBuilds.startsPerFrame = startsPerFrame; return deferredBuilds ? { on: deferredBuilds.enabled, ...deferredBuilds.stats() } : null; }, filmDetail: (on?: boolean) => { if (on !== undefined) { filmDetail = on; if (on) applyFilmDetail(); } return { on: filmDetail, tier: perfTier, scale: renderScale }; }, focus: (f?: typeof focusPull) => { if (f !== undefined) focusPull = f; return focusPull; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, bitmapTextures: () => bitmapTextureStats(), previews: () => bootPreviews()?.stats ?? null, surfGridCheck: () => ({ ...surfGrid.stats, ...surfGrid.compareWithRebuild(driveSurfaces) }), farCars, arena: (on?: boolean) => { if (on !== undefined && uniformArena) { uniformArena.flush(); uniformArena.enabled = on; } return uniformArena && { on: uniformArena.enabled, ...uniformArena.stats() }; }, bundles: (on?: boolean) => { if (on !== undefined && renderBundles) { renderBundles.enabled = on; cityBundles.enabled = on; if (!on) cityBundles.release(); } return { installed: !!renderBundles, on: renderBundles?.enabled ?? false, ...cityBundles.stats() }; }, shadowEvery: (n?: number) => { if (n) shadowEvery = n; return shadowEvery; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -14733,8 +15573,12 @@ if (import.meta.env.DEV && location.hostname === '127.0.0.1' && DEV_Q?.get('capt
   };
 }
 let hudStart = 0, hudFrames = 0;
+/** the tier the game started on: what the governor may climb back to, and how many good windows in a row it waits for first */
+const govTopTier: PerfTier = perfTier;
+let govEasy = 0, govClimbWait = 10, govClimbed = -1e9;
+let govBusyMs = 0, govRaised = false, govRaiseCap = 1, govBound = 0;       // the game thread's own share of a frame, smoothed
 function governFrames(nowMs: number): void {
-  if (filmDetail) return;                                                          // a film shoot holds the look (regionViewer.filmDetail): its stepped clock is not a slow GPU
+  if (filmDetail || placeCover.up) return;                                                          // a film shoot holds the look (regionViewer.filmDetail): its stepped clock is not a slow GPU
   if (frameHud) {
     const elapsed = nowMs - hudStart;
     hudFrames++;
@@ -14759,6 +15603,15 @@ function governFrames(nowMs: number): void {
     }
   }
   govLast = nowMs;
+  // a replay is shown with the race's own quality or better: it never drops a level (fewer trees, coarser cars, softer shadows), and keeps its frames even
+  // by pace (replayPacer.ts) and, a little, by resolution
+  if (replayOn) {
+    if (govN < 60) return;
+    const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
+    if (replayProbeOk && avg > 21) replayProbeOk = false;
+    if (webgpuPost && replayPacer.every * replayPacer.refresh > 30 && avg > 38 && renderScale > 0.86) { renderScale = Math.max(0.85, renderScale - 0.05); applyRenderScale(); }
+    return;
+  }
   if (cineOn) { govAcc = 0; govN = 0; govMax = 0; return; }                      // the showcase keeps its richer settings: slow shots switch to stills
   if ((govN < frameWindow(govAvgMs) && !(driving && govN >= 5 && govAcc >= 650)) || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 24) { govAcc = 0; govN = 0; govMax = 0; } return; }
   const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
@@ -14782,16 +15635,32 @@ function governFrames(nowMs: number): void {
     return;
   }
   let ns = renderScale;
+  // The game thread fills most of the frame: fewer pixels cannot make it shorter. The picture gets its resolution back, and the level (what there is to
+  // draw) is what gives. If the card turns out to need the time after all, that resolution is not tried again.
+  const threadBound = !mobileProfile.isMobile && !!webgpuPost && !!driving && govBusyMs > avg * 0.7;
+  if (govRaised && !threadBound && avg > TARGET_MS * 1.12) govRaiseCap = Math.max(0.5, renderScale - 0.1);
+  govRaised = false; if (!threadBound) govBound = 0;                              // (three slow readings in a row before the level gives: a loading burst is one)
   const effTarget = mobileProfile.isMobile ? Math.max(1000 / mobileProfile.thermal.targetFps, mobileProfile.thermal.sustainedGpuBudgetMs) : TARGET_MS;
   const minS = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMin : webgpuPost ? raceBudget.minScale : 0.5;
   const maxS = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMax : 1.0;
   // A drop that bought less than 6% means the frame is CPU / vertex bound, not fill bound: put the resolution back and stop lowering it for a while (it only costs sharpness).
-  if (govPrev > 0 && govDropped) { govDropped = false; if (avg > govPrev * 0.94) { ns = govFrom; govNoDrop = 8; } }
+  if (threadBound && avg > effTarget * 1.12) { govDropped = false; govNoDrop = ++govBound >= 3 ? 8 : 5; if (renderScale < Math.min(maxS, govRaiseCap) - 0.01) { ns = Math.min(maxS, govRaiseCap, renderScale + 0.12); govRaised = true; } }
+  else if (govPrev > 0 && govDropped) { govDropped = false; if (avg > govPrev * 0.94) { ns = govFrom; govNoDrop = 8; } }
   else if (avg > effTarget * 1.12 && govNoDrop <= 0) { ns = Math.max(minS, renderScale - (avg > effTarget * 1.5 ? 0.12 : 0.06)); govFrom = renderScale; govPrev = avg; govDropped = ns !== renderScale; }
   else if (govNoDrop > 0) govNoDrop--;
   else if (avg < effTarget * 0.85 && renderScale < maxS && !govDropped && thermalGovernor.thermalStatus === 'none') ns = Math.min(maxS, renderScale + 0.06);
+  // Back up after a slow patch (a loading burst, another program on the card): the rate held for a while means there may be room. At the screen's own
+  // refresh a frame never reads faster than that, so waiting for one under 85% of the target never gave anything back. Each step up that has to be
+  // taken back doubles the wait before the next try.
+  govEasy = avg <= effTarget * 1.04 ? govEasy + 1 : 0;
+  if (!mobileProfile.isMobile && ns === renderScale && govEasy >= govClimbWait && thermalGovernor.thermalStatus === 'none') {
+    govEasy = 0;
+    if (renderScale < maxS) ns = Math.min(maxS, renderScale + 0.06);
+    else if (perfTier !== govTopTier) { applyPerfTier(perfTier === 'low' && govTopTier === 'high' ? 'mid' : govTopTier); applyRenderScale(); govHold = 2; govClimbed = nowMs; }
+  }
   // Step down tier cleanly if GPU remains over budget near minimum renderScale or CPU-bound
   if (avg > effTarget * 1.28 && (renderScale <= minS + 0.04 || govNoDrop >= 6) && perfTier !== 'low') {
+    if (nowMs - govClimbed < 30000) govClimbWait = Math.min(160, govClimbWait * 2);
     applyPerfTier(perfTier === 'high' ? 'mid' : 'low');
     applyRenderScale();
     govHold = 2;
@@ -14799,7 +15668,9 @@ function governFrames(nowMs: number): void {
   (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier, thermal: thermalGovernor.thermalStatus, silicon: mobileProfile.siliconClass, npuPredictedMs: +thermalGovernor.lastPredictedMs.toFixed(1) };
 }
 let tvNext = 0;
+let shadowEvery = 1;        // while driving on a discrete card: frames per shadow refresh (regionViewer.shadowEvery)
 applyPerfTier(perfTier);
+if (!USE_WEBGPU) settleStartTier(perfTier === 'high');     // WebGPU settles it once the adapter is known
 if (TV_MODE || IS_INTEL_IGPU || renderScale < 0.99) applyRenderScale();
 
 // Car-to-car contact: each car is three circles along its length; overlap pushes the player out and swaps momentum along the contact normal (the other car is heavier or lighter by `otherMass`).
@@ -15012,6 +15883,9 @@ window.addEventListener('keydown',async e=>{
   }
 },true);
 let uploadAt = 0;
+const replayPacer = new ReplayPacer(), REPLAY_PACE = !location.search.includes('replaypace=0');
+/** room for the reflections' extra picture of the world: decided as a replay starts, given up once if it proves too much (switching it rebuilds the cars' paint) */
+let replayProbeOk = false, liveProbeOk = false, liveProbeAt = 0;
 function frame(now: number): void {
   // Drain uploads while the world builds, even before the first visible menu frame.
   if ((STREAM_ON || bootPreviews()) && !filmPaused && (!USE_WEBGPU || webgpuReady)) {
@@ -15024,6 +15898,8 @@ function frame(now: number): void {
   if ((!bootDismissed && !bootRevealing) || (USE_WEBGPU && !webgpuReady)) { requestAnimationFrame(frame); return; }
   if (TV_MODE && now < tvNext) { requestAnimationFrame(frame); return; }
   if (TV_MODE) tvNext = now + 1000 / 30 - 4;
+  if (replay.active !== replayOn) { replayOn = replay.active; replayPacer.reset(); replayProbeOk = govAvgMs <= 15; }
+  if (replayOn && REPLAY_PACE && !TV_MODE && !replayPacer.frame(now)) { requestAnimationFrame(frame); return; }
   // When the opaque 2D interactive World Map is open, pause all 3D world updates & WebGL rendering so the map runs at locked 60+ FPS
   if (glContextLost || festMap?.isOpen() || musicVenues?.isSeated()) {
     countClock = null;                                                  // a paused game does not run the countdown down
@@ -15044,6 +15920,7 @@ function frame(now: number): void {
   }
   governFrames(now);
   if (!cineOn && (!mapMode || (frameNo & 3) === 0)) cullPlaces(now);
+  for (const [id, b] of luminaBuilt) b.event.visible = driving?.circuitId === id;
   for (const [id,course] of streetCourses) {
     const closed = driving?.circuitId === id;
     course.event.visible = closed;
@@ -15070,6 +15947,7 @@ function frame(now: number): void {
       lat.prevSteer = ax.steer; lat.prevThr = ax.throttle; lat.prevBrk = ax.brake;
     }
   }
+  subwayBuild.hold = !!driving && CLOSED_CIRCUITS.has(driving.circuitId);
   if (simLayer) {
     if (mapMode) {
       simLayer.updateTransitOnly(dt);
@@ -15081,6 +15959,7 @@ function frame(now: number): void {
     if (todMode !== 'dynamic') simLayer.world.trains?.sync(worldSec);
     simLayer.world.hour = worldHour();
   }
+  if (railRide?.active) railRide.update(dt, { night: curTod.nightK, exposure: renderer.toneMappingExposure, sun: sun.color, sky: hemi.color, clear: wx.cur.sun, rain: wx.cur.rain });
   if (transitOpen && now - lastTransitRenderMs > 900) {
     lastTransitRenderMs = now;
     renderTransitBoard();
@@ -15108,6 +15987,7 @@ function frame(now: number): void {
     grassField.update(dt, camera.position);
   }
   frameBudget.tick(performance.now());
+  if (dbgCam) { camera.position.copy(dbgCam.pos); camera.lookAt(dbgCam.at); camera.updateMatrixWorld(); }   // a held review camera: near trees are 3D round it, not round the car
   if (treeFields.length && !mapMode && !droneHigh) {
     camera.getWorldDirection(treeView);
     const treeFocalPx = renderer.domElement.height * camera.projectionMatrix.elements[5] * 0.5;
@@ -15124,7 +16004,17 @@ function frame(now: number): void {
     sunShadows?.requestUpdate(true);
     sun.shadow.needsUpdate = renderer.shadowMap.needsUpdate = true;
   }
-  if (replay.active) { replay.step(dt); raceDamage.seek(replay.startTime + replay.pt); syncReplayMusic(); } else if (raceMusicHeld || replayMusic) endReplayMusic();
+  if (replay.active) { replay.step(dt); syncReplayMusic(); } else if (raceMusicHeld || replayMusic) endReplayMusic();
+  stepRaceDamage();
+  // a replay cut is a new place: what is in view, what casts and every shadow map are brought up to date in the frame that shows it
+  const replayCut = replay.active && replay.cameraCut;
+  if (replayCut) {
+    camera.updateMatrixWorld();
+    placeNext = 0; cullPlaces(now);
+    sunShadows?.csmNode?.resetExtents();
+    sunShadows?.requestUpdate(true);
+    sun.shadow.needsUpdate = renderer.shadowMap.needsUpdate = true;
+  }
   if (xrayWanted || xray) { syncXray(); stepXrayReplay(dt); }
   stepWeather(dt);
   refDress?.update(now * 0.001);
@@ -15136,7 +16026,7 @@ function frame(now: number): void {
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
   if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
   if (replay.active) {
-    driving?.car.traverse(o => { if (o.userData.cabinLiner) o.visible = true; }); if (driving) driving.car.userData.linersHidden = false;
+    driving?.car.traverse(o => { if (o.userData.cabinLiner) o.visible = true; }); if (driving) { driving.car.userData.linersHidden = false; panelFoldOf(driving.car)?.setInside(false); }
     if (replay.cameraCut) { postCut = true; replayPrevOk = false; }
     if (!replay.paused) { updateReplayAudio(dt); replaySpray(dt); }
   } else {
@@ -15192,13 +16082,17 @@ function frame(now: number): void {
   // Keep main camera world position synced into foliage TSL uniforms every frame so shadow passes
   // never misread the sun shadow camera as the LOD viewer position!
   if (tslRegionCtx) {
-    (tslRegionCtx.foliage.uCam.value as THREE.Vector3).copy(camera.position);
+    (tslRegionCtx.foliage.uCam.value as THREE.Vector3).copy(dbgCam ? dbgCam.pos : camera.position);   // a held review camera is only put back further down
   }
   let shadowStride = mapMode ? (LIVE_MAP_MENU ? 12 : 6) : sun.intensity < 0.08 ? 90 : tierCfg.shadowStride;
   {
-    const ft = driving ? driving.pos : (dbgCam ? dbgCam.pos : controls.target);
+    const ft = driving ? (replay.active ? driving.car.position : driving.pos) : (dbgCam ? dbgCam.pos : controls.target);
     const groundCam = !mapMode && (!!driving || !!dbgCam || camera.position.distanceToSquared(ft) < 320 * 320);
     if (camera.position.distanceToSquared(ft) >= 900 * 900) shadowStride = 4;
+    // a moving car's shadow is drawn with every frame: at every second one it lags the car and catches up, 60 cm at 80 mph, a visible shiver
+    else if (driving && sun.intensity >= 0.08 && (perfTier !== 'low' || !!sunShadows?.csmNode) && !IS_INTEL_IGPU && !mobileProfile.isMobile) shadowStride = shadowEvery;
+    // on the lower tiers the saving comes from the far cascade instead (large texels, 47 m and more away)
+    if (sunShadows?.csmNode) sunShadows.csmNode.farStride = perfTier === 'high' ? 2 : 4;
     if (csm) {
       sun.target.position.copy(ft);
       sun.position.set(ft.x + sunDir.x * 3000, ft.y + sunDir.y * 3000, ft.z + sunDir.z * 3000);
@@ -15224,6 +16118,8 @@ function frame(now: number): void {
         sunDir,
         tightMode: groundCam,
         overviewHalfExtent: 380,
+        subject: replay.active && driving ? camera.position.distanceTo(driving.car.position) : 0,
+        widestFov: driving && !replay.active && !mapMode ? widestLens(view) : 0,      // the view widens 54 to 94 degrees with speed: one box size for all of it
       });
       sun.castShadow = true;
     } else {
@@ -15297,10 +16193,12 @@ function frame(now: number): void {
     {
       const tunK = mapMode ? 0 : tunnelDepth(camera.position.x, camera.position.y, camera.position.z);
       tunnelDaylight.value = Math.max(0.03, (1 - nk) * (0.4 + 0.6 * Math.min(1, wx.cur.sun)));
+      contactDir.copy(sunDir); if (tunK > 0) contactDir.lerp(camera.getWorldDirection(_toEye).negate(), tunK).normalize();
       if (tunK > 0) { scene.environmentIntensity *= 1 - 0.85 * tunK; hemi.intensity *= 1 - 0.8 * tunK; }
       const tunGain = tunnelEye.step(dt, tunK, replay.active && replay.cameraCut);
       renderer.toneMappingExposure *= tunGain; exposureGain *= tunGain;
       updateTunnels(dt, camera.position);
+      gameAudio.setTunnel(driving && !metroK ? tunK : 0);
     }
     const duskK = Math.max(0, Math.min(1, (0.24 - sunDir.y) * 2.6));
     const hlStrength = recorded ? Math.max(0.2, recorded.wetNight, interior)
@@ -15308,6 +16206,20 @@ function frame(now: number): void {
     const hlOn = !!driving && !mapMode && (recorded
       ? !!(recorded.flags & REPLAY_FLAG_HEADLIGHTS) || recorded.wetNight > 0.25
       : hlStrength > 0.12);
+    if (tslRegionCtx) {
+      // lamps come on at dusk (and under a storm), full by night
+      const U = tslRegionCtx.shared, dark = mapMode ? 0 : Math.min(1, Math.max(nk * 1.3, duskK * 0.7, (wx.cur.cloudDark - 0.55) * 0.9));
+      nightDark = dark;
+      const set = nightSet = dark > 0.03 && !mobileProfile.isMobile ? nightLamps.near(focus.x + Math.sin(yaw) * 26, focus.z + Math.cos(yaw) * 26) : [];      // round a point just ahead of the car
+      set.forEach(({ l, k }, i) => { (U.uLamp.array[i] as THREE.Vector4).set(l.x, l.y, l.z, l.range); (U.uLampCol.array[i] as THREE.Vector3).set(l.r, l.g, l.b).multiplyScalar(k * dark); });
+      U.uLampN.value = set.length;
+      // the cars, fences and people under them have no lamp light of their own: the fill they stand in rises with it
+      let near = 0; for (const { l, k } of set) near += k * Math.max(0, 1 - ((l.x - focus.x) ** 2 + (l.z - focus.z) ** 2) / (l.range * l.range)) * l.g * 0.4;
+      lampFill += (Math.min(1.4, near * dark) - lampFill) * Math.min(1, dt * 4);
+      if (apexNight.on) U.uLampN.value = 0;                             // the night light has them
+      else if (lampFill > 0.004) { hemi.intensity *= 1 + 0.9 * lampFill; scene.environmentIntensity *= 1 + 0.8 * lampFill; }
+      for (const m of lampFaces) m.color.setRGB(1, 0.93, 0.8).multiplyScalar(0.35 + 2.4 * dark);
+    }
     setHeadBeamDarkness(Math.max(nk * 1.2, duskK * 0.6, interior * 0.7, wx.cur.cloudDark * 0.3));   // every car's beam scatter: lost against daylight
     const brkAmt = recorded?.brake ?? (driving && (keys.has('Space') || keys.has('KeyS') || keys.has('ArrowDown')) ? 0.9 : 0);
     apexLighting.updateVehicleLights(!!driving && !mapMode, focus, yaw, hlOn, brkAmt);
@@ -15336,6 +16248,8 @@ function frame(now: number): void {
       if (playerHeadlightSpot) playerHeadlightSpot.intensity = 0;
       if (playerHeadlightNear) playerHeadlightNear.intensity = 0;
     }
+    if (apexNight.light) stepNightLight({ amount: nightDark, beams: hlOn && tslRegionCtx ? Number(tslRegionCtx.shared.uHlPower.value) : 0, x: focus.x + Math.sin(yaw) * 24, z: focus.z + Math.cos(yaw) * 24,
+      lamps: nightSet, cars: nightDark > 0.03 || hlOn ? nightCars(focus, yaw, brkAmt) : [], wet: wx.cur.wet, windows: nk, tunnel: driving ? tunnelDepth(driving.car.position.x, driving.car.position.y + 0.5, driving.car.position.z) : 0 });
   }
   if (aoPass) {
     // 60 FPS map overview mode: disable full-screen AO/atmosphere pass completely while on the high map!
@@ -15347,7 +16261,7 @@ function frame(now: number): void {
       const fm = apexLighting.controller.fogMod;
       aoPass.aoOn = tierCfg.aoEnabled;
       f.on = true;
-      f.density = 0.000165 * (1 + w.fogGrey * 4.5 + w.rain * 1.4) * fm.densityMul * (cineOn ? 0.48 : 1.0);
+      f.density = 0.000165 * (1 + w.fogGrey * 4.5 + w.rain * 1.4) * fm.densityMul * (cineOn ? 0.48 : 1.0) * (1 - metroK);   // no weather down in the metro
       f.falloff = 1 / 410;
       if (scene.fog instanceof THREE.Fog) {
         f.color.copy(scene.fog.color);
@@ -15355,7 +16269,7 @@ function frame(now: number): void {
       }
       f.sunColor.copy(sun.color).multiplyScalar(Math.min(1.75, 0.38 + sun.intensity * 0.50));
       f.sunDir.copy(sunDir);
-      aoPass.mistBoost = Math.min(1, curTod.mistBoost + w.rain * 0.45 + w.fogGrey * 0.70);
+      aoPass.mistBoost = Math.min(1, curTod.mistBoost + w.rain * 0.45 + w.fogGrey * 0.70) * (1 - metroK);
       aoPass.contactShadow = Math.max(0, (1 - w.cloudDark * 1.15) * (1 - nk)) * 0.88;
       aoPass.blur = !photo.active && driving ? (replay.active ? 0.4 : 0.36 + 0.3 * speedFeel(Math.abs(driving.ps.speedMps)).fx) : 0;   // camera motion blur (ao.ts), opening up with speed
       if (replay.active && replay.cameraCut) aoPass.cut = true;                                // a replay cut: no blur from the last shot's camera
@@ -15382,7 +16296,7 @@ function frame(now: number): void {
     const me = camera.matrixWorld.elements;
     const rx = me[0], rz = me[2], fx = -me[8], fz = -me[10];
     const rl = Math.hypot(rx, rz) || 1, fl = Math.hypot(fx, fz) || 1;
-    const underCover = !!driving && ((!!cliffTunnelNear && cliffTunnelNear(camera.position.x, camera.position.z, 14)) || inTunnelTube(camera.position.x, camera.position.z));
+    const underCover = !!driving && ((!!cliffTunnelNear && cliffTunnelNear(camera.position.x, camera.position.z, 14)) || inTunnelTube(camera.position.x, camera.position.z, camera.position.y));
     const view = driving?.camView ?? 0;
     lensRain.update({
       dt: replay.active && replay.paused ? 0 : dt, rain: wx.cur.rain,
@@ -15390,7 +16304,8 @@ function frame(now: number): void {
       crossWind: (wx.windVec.x * rx + wx.windVec.y * rz) / rl,
       headWind: -(wx.windVec.x * fx + wx.windVec.y * fz) / fl,
       gust: wx.gust,
-      exposed: !mapMode && !!driving && !walker.active && !photo.active && !underCover,
+      exposed: !mapMode && !!driving && !walker.active && !photo.active && !underCover && !wx.covered,
+      covered: !!driving && (underCover || wx.covered),
       mode: !replay.active && (view === 3 || view === 4) ? 'windscreen' : 'lens',
       aspect: innerWidth / Math.max(1, innerHeight),
     });
@@ -15426,7 +16341,7 @@ function frame(now: number): void {
       lensDirt: !mapMode && sfxRig ? sfxRig.lens : null,
       barrel: replay.active ? replay.lensBarrel : 0,                                       // the replay's action cam fisheye (0 = off)
       hazeOn: !mapMode,
-      hazeDensity: 0.000135 * (1 + w.fogGrey * 2.0 + w.rain * 0.65) * fm.densityMul * (cineOn ? 0.48 : 1.0) * (hazeLook === 'cine' ? 7 : 1),
+      hazeDensity: 0.000135 * (1 + w.fogGrey * 2.0 + w.rain * 0.65) * fm.densityMul * (cineOn ? 0.48 : 1.0) * (hazeLook === 'cine' ? 7 : 1) * (1 - metroK), coolShadows: 1 - metroK,
       // cine: haze from 140 m (the racing corridor stays crisp), about 38% at 2 km and 65% at 5 km on a clear day, warmed toward the sun colour
       hazeStart: hazeLook === 'cine' ? 140 : 380,
       hazeCap: hazeLook === 'cine' ? 0.80 * (1 - curTod.nightK * 0.35) : 0.38,
@@ -15437,12 +16352,14 @@ function frame(now: number): void {
       ...postFocus(wantDof),
       camNear: camera.near,
       camFar: camera.far,
-      invWidth: 1 / Math.max(1, Math.round(renderer.domElement.width * (perfTier === 'high' && !fastHigh ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
-      invHeight: 1 / Math.max(1, Math.round(renderer.domElement.height * (perfTier === 'high' && !fastHigh ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
+      // (with the temporal upscaler the sharpen works on the resolved, full-size picture: a step wider than its pixels raised a ridge along every edge)
+      invWidth: 1 / Math.max(1, Math.round(renderer.domElement.width * ((perfTier === 'high' && !fastHigh) || webgpuPost?.activePasses.includes('temporal-upscale') ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
+      invHeight: 1 / Math.max(1, Math.round(renderer.domElement.height * ((perfTier === 'high' && !fastHigh) || webgpuPost?.activePasses.includes('temporal-upscale') ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
       sharpness: mapMode ? 0.20 : 0.32 + 0.14 * THREE.MathUtils.smoothstep(1 - renderScale, 0, 0.35),
       vibrance: perfTier === 'high' && HERO.grade ? 0 : 0.065,     // hero grade: no vibrance push (the reference is low-saturation)
     });
   }
+  if (postCut) webgpuPost?.cut();
   postCut = false;
   const gradeActive = !!gradePass?.active;
   if (gradePass) gradePass.enabled = gradeActive;
@@ -15469,11 +16386,13 @@ function frame(now: number): void {
   const gpuProbeTier = !USE_WEBGPU || (perfTier !== 'low' && !IS_INTEL_IGPU && (!fastHigh || liveProbeForce));
   // live driving on the high tier (a discrete GPU with proven 60 FPS headroom, not an iGPU or TV):
   // the car reflects where it is, not a fixed sky — gated on govAvgMs in browsers so an extra scene render never drags FPS down!
-  const hasSecondaryPassHeadroom = liveProbeForce || govAvgMs <= 16.5;
+  // (with a margin and a rest between changes: at one threshold it flickered on and off around it, and each change rebuilds the cars' paint)
+  if (!replayOn && now - liveProbeAt > 8000 && (liveProbeOk ? govAvgMs > 20 : govAvgMs <= 14.5)) { liveProbeOk = !liveProbeOk; liveProbeAt = now; }
+  const hasSecondaryPassHeadroom = liveProbeForce || liveProbeOk;
   const liveProbeTier = USE_WEBGPU && liveProbeOn && perfTier === 'high' && !IS_INTEL_IGPU && (!fastHigh || liveProbeForce) && !TV_MODE && hasSecondaryPassHeadroom;
   // warm-up: on the high tier as soon as a drive starts (the live probe waits for it), else every ~20 s for the replay
   if (carProbe && USE_WEBGPU && gpuProbeTier && PROBE_WARM && driving && !mapMode && (frameNo % 1200 === 300 || (replay.active && !carProbe.ready) || (liveProbeTier && !carProbe.ready))) carProbe.warm(renderer, scene, probePos.set(driving.car.position.x, driving.car.position.y + 1.1, driving.car.position.z), !replay.active);
-  const replayProbe = replay.active && !!driving && !mapMode && gpuProbeTier && (!USE_WEBGPU || !PROBE_WARM || !!carProbe?.ready);
+  const replayProbe = replay.active && (replayProbeOk || liveProbeForce) && !!driving && !mapMode && gpuProbeTier && (!USE_WEBGPU || !PROBE_WARM || !!carProbe?.ready);
   const liveProbe = liveProbeTier && !replay.active && !!driving && !mapMode && (!PROBE_WARM || !!carProbe?.ready);
   const probeOn = replayProbe || liveProbe;
   if (carProbe && USE_WEBGPU && carProbe.active !== probeOn) {
@@ -15483,7 +16402,7 @@ function frame(now: number): void {
   // the replay probe's rate by tier: every frame on high (the RTX desktops), every other on mid, every 4th on low (an iGPU: a face is a scene render)
   // live (high tier): a face every 3rd frame, so a new environment every 18 frames (3.3 Hz at 60 fps): the frame is CPU-bound on render submission,
   // and a face is one more scene submission
-  const probeEvery = replayProbe ? (perfTier === 'high' ? 1 : perfTier === 'mid' ? 2 : 4) : liveProbe ? (adaptiveDetail ? frameBudget.probeStride : 3) : probeStride;
+  const probeEvery = replayProbe ? 3 : liveProbe ? (adaptiveDetail ? frameBudget.probeStride : 3) : probeStride;
   if (carProbe && (probeOn || !USE_WEBGPU) && driving && !mapMode && (frameNo % probeEvery) === 0) {
     // the trees stay in a replay capture (instanced, a few draws): under a canopy the paint should show leaves, not open sky
     const hideList: THREE.Object3D[] = probeOn && perfTier !== 'low' ? [driving.car, spray.points, dust.points, aiGroup, trafficGroup, roofGroup] : [driving.car, spray.points, dust.points, forestGroup, scapeGroup, aiGroup, trafficGroup, roofGroup];
@@ -15499,22 +16418,25 @@ function frame(now: number): void {
     }
   }
   if (!mapMode) {
-    const firstDriveFrame = showcaseCut || !(window as unknown as { __didDriveCull?: boolean }).__didDriveCull;
+    stepFarCars();
+    const firstDriveFrame = showcaseCut || replayCut || !(window as unknown as { __didDriveCull?: boolean }).__didDriveCull;
     (window as unknown as { __didDriveCull?: boolean }).__didDriveCull = true;
     const baseCityView = tierCfg.cityViewDist;
     const baseCullView = tierCfg.cullViewDist;
     cityVisibility.viewDist = cineOn ? Math.max(baseCityView, 1850) : baseCityView;
-    cityVisibility.shadowDist = tierCfg.cityShadowDist;
+    // with cascades the shadows show to 260 m: on the lower tiers fences and stands switched theirs on 50 m ahead of the car
+    const castMin = sunShadows?.csmNode ? 110 : 0;
+    cityVisibility.shadowDist = Math.max(castMin, tierCfg.cityShadowDist);
     const activeShadowLights = csm
       ? csm.lights
       : sunShadows
         ? (sunShadows.shadowLights as unknown as THREE.DirectionalLight[])
         : [sun];
     cityVisibility.update(camera, activeShadowLights, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3);
-    if (renderBundles) { const ds = deferredBuilds?.stats(); cityBundles.step(performance.now(), !ds || (ds.pending === 0 && ds.queued === 0)); }
-    if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, frameNo % 3, 3); }
-    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); }
-    spatialCuller.update(camera, renderer, false, baseCullView, tierCfg.cullShadowDist, shadowStride, sun);
+    if (renderBundles) { const ds = deferredBuilds?.stats(); cityBundles.step(performance.now(), (!ds || (ds.pending === 0 && ds.queued === 0)) && !asyncPipelines?.stats().pending); }
+    if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3); }
+    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
+    spatialCuller.update(camera, renderer, false, baseCullView, Math.max(castMin, tierCfg.cullShadowDist), shadowStride, sun);
     if (sunShadows?.csmNode && sun.shadow.needsUpdate) {
       sunShadows.requestUpdate(firstDriveFrame);
     }
@@ -15527,6 +16449,7 @@ function frame(now: number): void {
   if (signatureTowers && !mapMode && signatureTowers.group.visible) {
     signatureTowers.update(curTod.nightK);
   }
+  for (const w of pjWaves) { const a = w.host.atmosphere; a.night = curTod.nightK; a.wet = wx.cur.wet; a.overcast = THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1); a.sunTint = [sun.color.r, sun.color.g, sun.color.b]; w.host.object.visible = !mapMode && !!ironportArch?.group.visible; }
   if (ironportArch && !mapMode && ironportArch.group.visible) {
     ironportArch.update(now * 0.001, curTod.nightK, sun, camera.position, {
       wet: wx.cur.wet,
@@ -15613,7 +16536,7 @@ function frame(now: number): void {
       }
     }
   }
-  const mineUndo = clubIn?.active ? clubIn.dimWorld(sun, hemi, scene, renderer) : saltMineRt?.underground ? saltMineRt.dimWorld(sun, hemi, scene) : null;   // under ground the sun and the sky stay up top
+  const mineUndo = clubCurtainShut() && !clubIn?.active ? blankWorld() : clubIn?.active ? clubIn.dimWorld(sun, hemi, scene, renderer, [walker.mesh]) : saltMineRt?.underground ? saltMineRt.dimWorld(sun, hemi, scene) : metroLight();   // under ground the sun and the sky stay up top
   const __r0 = performance.now();
   frameProfiler.beginRender();
   atmosphere?.update(scene, camera, sunDir, sun.color, wx.cur.fogGrey, wx.cur.sun, curTod.nightK, mapMode, now);
@@ -15664,6 +16587,7 @@ function frame(now: number): void {
   desktopUltraSync?.pushFrame(dt);
   blackGuard.check();
   mineUndo?.();
+  { const b = performance.now() - __t0; if (replayOn) replayPacer.busy(b); govBusyMs += (Math.min(b, 250) - govBusyMs) * 0.08; }
   frameProfiler.end();
   {
     const __e = performance.now();
@@ -15710,7 +16634,7 @@ function frame(now: number): void {
     cityVisibility.viewDist = tierCfg.cityViewDist; cityVisibility.shadowDist = tierCfg.cityShadowDist;
     cityVisibility.update(camera, csm ? csm.lights : [sun], i % 3, 3);
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, i % 3, 3); }
-    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); }
+    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
     spatialCuller.update(camera, renderer, false, tierCfg.cullViewDist, tierCfg.cullShadowDist, tierCfg.shadowStride);
     if (csm) csm.update();
     const t2 = performance.now();

@@ -206,21 +206,36 @@ export function stoneEmbankment(len = 40, h = 4): THREE.Group {
 /** a promenade lamp: a black cast post with a lantern */
 export function promenadeLamp(): THREE.Group { const k = new Kit('lib:promenade-lamp'), iron = mat(0x24272a, 0.5, 0.6); k.cyl(0, 0, 0, 0.12, 4.6, iron, 8, 0.08); k.cyl(0, 4.6, 0, 0.32, 0.6, mat(0xf3e6c4, 0.3, 0, 0xffe2a8), 8, 0.22); k.cyl(0, 5.2, 0, 0.34, 0.2, iron, 8, 0.05); return k.g; }
 
+let FROND: THREE.MeshStandardMaterial | null = null;
+/** a pinnate palm leaf: a pale midrib and two combs of narrow leaflets swept toward the tip, the gaps cut out */
+function frondMat(): THREE.MeshStandardMaterial {
+  if (FROND) return FROND;
+  if (typeof document === 'undefined') return (FROND = mat(0x3f6b2e, 0.78));
+  const W = 128, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!; g.fillStyle = 'rgba(74,110,48,0)'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 46; i++) for (const e of [-1, 1]) {
+    const t = (i + 0.5) / 46, y0 = H * (1 - t), l = W * 0.49 * Math.min(1, 0.3 + 2.6 * t) * Math.pow(1 - t, 0.42), y1 = y0 - 26 - 20 * t;
+    g.fillStyle = `hsl(${82 + (i * 7) % 16},${38 + (i * 5) % 14}%,${25 + (i * 11) % 15}%)`; g.beginPath(); g.moveTo(W / 2, y0 + 4.5); g.quadraticCurveTo(W / 2 + e * l * 0.6, y0 - 6, W / 2 + e * l, y1); g.quadraticCurveTo(W / 2 + e * l * 0.5, y0 - 13, W / 2, y0 - 5); g.fill();
+  }
+  g.strokeStyle = '#8d9a55'; g.lineWidth = 4; g.beginPath(); g.moveTo(W / 2, H); g.lineTo(W / 2, 8); g.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return (FROND = new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.4, roughness: 0.7, side: THREE.DoubleSide }));
+}
+
 /** a palm tree: a curved ringed trunk and a lush crown of arched drooping multi-segment tapered fronds */
 export function palmTree(seed = 1, h = 11): THREE.Group {
-  const r = seeded(seed), k = new Kit('lib:palm-tree'), trunk = mat(0x8a7356, 0.95), frond = mat(0x3f6b2e, 0.78);
+  const r = seeded(seed), k = new Kit('lib:palm-tree'), trunk = mat(0x8a7356, 0.95), frond = frondMat();
   const lean = (r() - 0.5) * 1.5;
   for (let i = 0; i < 6; i++) { const y0 = (i / 6) * h, y1 = ((i + 1) / 6) * h; k.beam([lean * (i / 6) ** 2, y0, 0], [lean * ((i + 1) / 6) ** 2, y1, 0], 0.34 - i * 0.028, trunk); }
-  // Build one arched tapered palm frond geometry (4 curved segments with V-folded leaflets)
+  // Build one arched palm frond (5 curved segments, V-folded); its leaflets are cut out by the texture
   const buildFrond = (len: number, w: number, droop: number): THREE.BufferGeometry => {
-    const segs = 4, pos: number[] = [], idx: number[] = [];
+    const segs = 5, pos: number[] = [], idx: number[] = [], uv: number[] = [];
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
       const z = t * len;
       const y = Math.sin(t * Math.PI * 0.65) * 0.95 - t * t * droop;
-      const hw = w * Math.sin(Math.pow(t, 0.65) * Math.PI) * 0.52;
+      const hw = w * 0.5;
       const dip = hw * 0.38;
-      pos.push(-hw, y - dip, z, 0, y, z, hw, y - dip, z);
+      pos.push(-hw, y - dip, z, 0, y, z, hw, y - dip, z); uv.push(0, t, 0.5, t, 1, t);
     }
     for (let s = 0; s < segs; s++) {
       const a = s * 3, b = a + 3;
@@ -228,15 +243,15 @@ export function palmTree(seed = 1, h = 11): THREE.Group {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
     return g;
   };
-  frond.side = THREE.DoubleSide;
-  const gLower = buildFrond(4.9, 1.45, 2.35), gUpper = buildFrond(3.8, 1.25, 1.15);
-  for (let i = 0; i < 11; i++) {
-    const upper = i >= 6;
-    const a = ((upper ? i - 6 : i) / (upper ? 5 : 6)) * Math.PI * 2 + (upper ? 0.55 : 0) + (r() - 0.5) * 0.28;
+  const gLower = buildFrond(4.3, 1.5, 2.9), gUpper = buildFrond(3.6, 1.35, 0.9);
+  for (let i = 0; i < 22; i++) {
+    const upper = i >= 11;
+    const a = ((upper ? i - 11 : i) / 11) * Math.PI * 2 + (upper ? 0.55 : 0) + (r() - 0.5) * 0.28;
     const m = new THREE.Mesh(upper ? gUpper : gLower, frond);
     m.position.set(lean, h + (upper ? 0.25 : -0.05), 0);
     m.rotation.set(upper ? -0.25 : 0.08, a, 0);

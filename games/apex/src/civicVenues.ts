@@ -55,7 +55,7 @@ function washTex(): THREE.Texture {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 /** a clipped-leaf texture for hedges and shrubs: thousands of small leaves in a dozen greens over a dark core */
-function leafTex(): THREE.Texture {
+export function leafTex(): THREE.Texture {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
   g.fillStyle = '#22361a'; g.fillRect(0, 0, 256, 256);
   let s = 77; const r = (): number => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -266,7 +266,7 @@ export class VenueDresser {
 
   // ---------- roads and lots ----------
   /** a road from `from` (a lot's gate), heading `dir` first, to the nearest public road; false if no clean way exists */
-  accessRoad(from: XZ, dir: XZ, startY: number | null, half = 3.6): boolean {
+  accessRoad(from: XZ, dir: XZ, startY: number | null, half = 3.6, dry = false): boolean {
     const R = this.o.road?.(from[0] + dir[0] * 30, from[1] + dir[1] * 30);
     if (!R) return false;
     const solid = this.o.solid ?? ((): boolean => false);
@@ -295,6 +295,7 @@ export class VenueDresser {
       cands.push([from, c, c2, [R.x, R.z]]);
     }
     const route = cands.find((p) => Math.hypot(p[p.length - 1][0] - from[0], p[p.length - 1][1] - from[1]) < 700 && clean(p));
+    if (dry) return !!route;                                                  // only asking whether a road could reach it
     if (!route) { this.count('access road: no clean route'); return false; }
     const pts = trim(route), total = pts.reduce((a, p, i) => a + (i ? Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
     const yAt = (x: number, z: number, s: number): number => { const g = this.o.ground(x, z) + 0.11; return startY !== null && s < 12 ? startY + (g - startY) * (s / 12) : g; };
@@ -345,8 +346,13 @@ export class VenueDresser {
   parking(cands: { x: number; z: number; rot: number }[], w: number, d: number, name: string): Lot | null {
     const aisle = 8;
     // the flattest free spot, earlier candidates (nearer the door) preferred; the pad is graded level and held by a kerbed retaining edge, so up to 5 m of rise
+    // its gate: on the drive aisle at -b; else from the aisle's side along +a; else at the aisle's other end
+    const gateOf = (c: { x: number; z: number; rot: number }, dry: boolean, y: number | null = null): boolean => {
+      const G = (a: number, b: number): XZ => this.local(c.x, c.z, c.rot, a, b), s = Math.sin(c.rot), k = Math.cos(c.rot);
+      return this.accessRoad(G(w / 2 + aisle / 2, -d / 2), [-s, -k], y, 3.6, dry) || this.accessRoad(G(w / 2 + aisle, 0), [k, -s], y, 3.6, dry) || this.accessRoad(G(w / 2 + aisle / 2, d / 2), [s, k], y, 3.6, dry);
+    };
     let at: (typeof cands)[number] | null = null, best = Infinity;
-    for (let i = 0; i < cands.length; i++) { const c = cands[i], rise = this.lotFits(c.x, c.z, c.rot, w, d, aisle); if (rise >= 0 && rise < 5 && rise + i * 0.12 < best) { best = rise + i * 0.12; at = c; } }
+    for (let i = 0; i < cands.length; i++) { const c = cands[i], rise = this.lotFits(c.x, c.z, c.rot, w, d, aisle), cost = rise + i * 0.12; if (rise < 0 || rise >= 5 || cost >= best) continue; const all = cost + (gateOf(c, true) ? 0 : 50); if (all < best) { best = all; at = c; } }   // a lot no car can drive into is the last resort
     if (!at) { this.count(name + ': no room'); return null; }
     const { x, z, rot } = at, L = (a: number, b: number): XZ => this.local(x, z, rot, a, b);
     // the same pad height parkingLots.ts uses
@@ -375,7 +381,7 @@ export class VenueDresser {
     this.spots[name] = [x, y, z];
     void g0;
     // the gate: on the drive aisle at -b, the road leaving along -b; else from the aisle's side along +a
-    if (!this.accessRoad(L(w / 2 + aisle / 2, -d / 2), [-Math.sin(rot), -Math.cos(rot)], y) && !this.accessRoad(L(w / 2 + aisle, 0), [Math.cos(rot), -Math.sin(rot)], y)) this.count(name + ': not connected');
+    if (!gateOf(at, false, y)) this.count(name + ': not connected');
     return { x, z, w, d, rot };
   }
   /** a footpath (paved, kerb-less, lamps every ~22 m) along a polyline; segments over water or a road are left out */
@@ -557,9 +563,9 @@ export class VenueDresser {
         for (let u = -12; u <= 12; u += 6) { k.cyl(u, deckY, p.len / 2 + 2.8, 0.09, 0.85, steel, 8); k.cyl(u, deckY + 0.85, p.len / 2 + 2.8, 0.1, 0.1, litCap, 8); }
       }
       // the gangway from the embankment down to the pontoon, railed both sides
-      const [sx, sz] = L(0, -p.len / 2 - 9), sy = this.o.ground(sx, sz);
-      if (!this.o.water(sx, sz) || sy > 1.5) {
-        const top = Math.max(sy, 2.4) + 0.05, run = 9, rise = top - (deckY + 0.5), ang = Math.atan2(rise, run);
+      const sy = this.o.ground(...L(0, -p.len / 2 - 22));                      // the riverwalk's level: its edge stands 6.4 m out from the bank line (riverWalk.ts)
+      if (sy > 1.5) {
+        const top = Math.max(sy, 2.7) + 0.12, run = 9, rise = top - (deckY + 0.5), ang = Math.atan2(rise, run);
         const gw = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, Math.hypot(run, rise)), mat(0x8b9298, 0.6, 0.4)); gw.position.set(0, (top + deckY + 0.5) / 2, -p.len / 2 - run / 2); gw.rotation.x = ang; gw.castShadow = gw.receiveShadow = true; k.g.add(gw);
         for (const s of [-1, 1]) { k.beam([s * 1.1, top + 1.05, -p.len / 2 - run], [s * 1.1, deckY + 1.55, -p.len / 2], 0.035, white); for (let q = 0; q <= 3; q++) { const t = q / 3; k.beam([s * 1.1, top + (deckY + 0.5 - top) * t, -p.len / 2 - run + run * t], [s * 1.1, top + 1.05 + (deckY + 1.55 - top - 1.05) * t, -p.len / 2 - run + run * t], 0.03, white); } }
         this.count('gangway');

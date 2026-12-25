@@ -12,6 +12,6 @@ for (const spec of Object.values(CLUB_VENUES)) {
     mats.push({ name, verts: m.pos.length / 3, tris: m.idx.length / 3, emit: CLUB_EMITTERS.includes(name), tint: tints[name] });
   }
   const lights = kit.layout.stageLights.map((l) => ({ ...l, color: [(l.color >> 16) & 255, (l.color >> 8) & 255, l.color & 255].map((v) => (v / 255) ** 2.2) }));
-  writeFileSync(`${out}/meta.json`, JSON.stringify({ id: spec.id, hash: kit.hash, rows: kit.rows, k: kit.k, bounds: b, mats, lights, eye: [0, Math.min(b.height * 0.5, 1.7), Math.min(b.zFront * 0.42, 6)], deckH: spec.deckH, bandD: spec.bandD, entrance: kit.layout.entrance }));
+  writeFileSync(`${out}/meta.json`, JSON.stringify({ id: spec.id, hash: kit.hash, rows: kit.rows, k: kit.k, bounds: b, mats, lights, eye: [0, Math.min(b.height * 0.5, 1.7), Math.min(b.zFront * 0.42, 6)], deckH: spec.deckH, bandD: spec.bandD, entrance: kit.layout.entrance, booths: kit.layout.booths }));
   console.log(spec.id, 'rows', kit.rows, 'k', kit.k, 'hash', kit.hash, mats.reduce((a, m) => a + m.tris, 0), 'tris');
 }

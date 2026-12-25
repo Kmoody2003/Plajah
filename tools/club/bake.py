@@ -75,6 +75,7 @@ else:
     x, zf, zb, H, dk = B['xHalf'], B['zFront'], B['zBack'], B['height'], meta['deckH']; e = meta['entrance']
     VIEWS = {'a': ((e['x'] * .6, 1.6, zf - 1.2), (0, dk + 1.2, -1)), 'b': ((x * .55, 1.25, min(5.5, zf * .35)), (-x * .3, dk + 1.3, -meta['bandD'] * .5)), 'c': ((-x * .2, 1.5, 1.2), (x * .9, 1.3, zf * .6)),
              'd': ((x * .5, 1.5, 2.0), (-x, 1.3, zf - (zf - zb) * .42)), 'e': ((0, dk + 1.6, -1.0), (e['x'], 1.4, zf))}
+    for k, q in enumerate(meta.get('booths', [])[:1]): VIEWS['f'] = (q['eye'], (0, dk + .8, -1.5)); VIEWS['g'] = ((q['x'] + 3 * math.cos(q['face']), q['y'] + 1.9, q['z'] + 3 * math.sin(q['face'])), (q['x'], q['y'] + .6, q['z']))
     for v in (sys.argv[4] if len(sys.argv) > 4 else 'abcde'):
         camera(*VIEWS[v]); a = render(960, 540, f'{out}/view-{v}.exr', 128); x_ = a * float(os.environ.get('EXPOSE', '1')); x_ = np.clip((x_ * (2.51 * x_ + .03)) / (x_ * (2.43 * x_ + .59) + .14), 0, 1) ** (1 / 2.2)
         from PIL import Image; Image.fromarray((x_[::-1] * 255).astype('u1')).save(f'{out}/view-{v}.png'); print(v, 'mean', a.mean(), flush=True)

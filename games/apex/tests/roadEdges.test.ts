@@ -1,3 +1,4 @@
+import { finalNetwork } from '../src/civil/finalNetwork';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { auditRoadEdges, type EdgeProbe } from '../src/civil/edgeAudit';
@@ -109,4 +110,20 @@ test('guardrail: a road passing under a viaduct does not open the viaduct\'s rai
   const inside = roadLineIndex([{ id: 'under', pts: [[100, -60], [100, 60]], half: 3.6 }], () => 0);
   const line = Array.from({ length: 51 }, (_, i) => ({ x: i * 4, y: 14, z: -5.2, ox: 0, oz: -1 }));
   assert.equal(layRailRuns(line, line.map(() => true), { inside, self: 'viaduct' }).length, 1);
+});
+
+test('a rail opens where it crosses a long two-point road lying on uneven ground', () => {
+  const hill = (x: number, z: number): number => 40 * Math.sin(z / 400);                 // up to 40 m off the straight line between the road's ends
+  const inside = roadLineIndex([{ id: 'k0', pts: [[0, -4600], [0, 4600]], half: 3.6 }], hill);
+  const pts = Array.from({ length: 41 }, (_, i) => ({ x: -80 + i * 4, y: hill(0, 620), z: 620, ox: 0, oz: 1 }));
+  const runs = layRailRuns(pts, pts.map(() => true), { inside, self: 'h0' });
+  assert.equal(runs.length, 2);
+  assert.ok(runs.flat().every((p) => Math.abs(p.x) >= 3.6 + 3.4), 'the mouth stays clear');
+});
+
+test('the final network gives a two-point section road its real heights all along, not a slope between its ends', () => {
+  const prof = new Float32Array(3 * 201); for (let i = 0; i <= 200; i++) { prof[i * 3 + 1] = i * 6; prof[i * 3 + 2] = 50 + 30 * Math.sin(i / 20); }
+  const [k] = finalNetwork({ country: [{ kind: 'paved', xz: [[0, 0], [0, 1200]], prof }], city: [] });
+  assert.equal(k.ys?.length, k.pts.length);
+  k.pts.forEach((p, i) => assert.ok(Math.abs(k.ys![i] - (50 + 30 * Math.sin(p[1] / 120))) < 0.8));
 });

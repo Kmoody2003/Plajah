@@ -96,14 +96,17 @@ function buildCulturalLandscape(
     const lx = Math.cos(e.rotY), lz = -Math.sin(e.rotY);
 
     // Wide stone promenade plaza apron extending forward toward waterfront (+Z)
-    pos.set(e.x + fx * 2.4, gy - 1.25, e.z + fz * 2.4);
-    sc.set(e.w + 11, 2.75, e.d + 13);
+    const [aF, aS, aB] = e.apron ?? [8.9, 5.5, 4.1];
+    pos.set(e.x + fx * (aF - aB) / 2, gy - 1.25, e.z + fz * (aF - aB) / 2);
+    sc.set(e.w + aS * 2, 2.75, e.d + aF + aB);
     plazaIM.setMatrixAt(i, m4.compose(pos, q, sc));
 
+    if (aF < 3) continue;                                                              // straight onto the footway: no room for planters and benches
     // Flanking stone planters with clipped Mediterranean hedges, cypress trees & stone/timber benches
+    const pF = Math.min(3.8, aF - 1.3), wide = aF >= 6.2;                              // on a street front the planters stand by the wall and the bench beside them, not in front
     for (const side of [-1, 1]) {
-      const px = e.x + fx * (e.d * 0.5 + 3.8) + lx * side * (e.w * 0.34);
-      const pz = e.z + fz * (e.d * 0.5 + 3.8) + lz * side * (e.w * 0.34);
+      const px = e.x + fx * (e.d * 0.5 + pF) + lx * side * (e.w * 0.34);
+      const pz = e.z + fz * (e.d * 0.5 + pF) + lz * side * (e.w * 0.34);
       pos.set(px, gy + 0.34, pz); sc.set(3.8, 0.68, 2.0);
       planterIM.setMatrixAt(pi, m4.compose(pos, q, sc));
       pos.set(px, gy + 0.90, pz); sc.set(3.3, 0.55, 1.55);
@@ -116,14 +119,14 @@ function buildCulturalLandscape(
       cypressIM.setMatrixAt(ci++, m4.compose(pos, q, sc));
 
       // Timber bench facing waterfront walk
-      pos.set(px - fx * -1.8, gy + 0.34, pz - fz * -1.8);
+      if (wide) pos.set(px + fx * 1.8, gy + 0.34, pz + fz * 1.8); else pos.set(px - lx * side * 3.4, gy + 0.34, pz - lz * side * 3.4);
       sc.set(2.2, 0.45, 0.58);
       benchIM.setMatrixAt(bi++, m4.compose(pos, q, sc));
     }
 
     // Glowing architectural limestone step bollards along front plaza edge
     for (const sx of [-e.w * 0.46, -e.w * 0.16, e.w * 0.16, e.w * 0.46]) {
-      pos.set(e.x + fx * (e.d * 0.5 + 5.8) + lx * sx, gy + 0.52, e.z + fz * (e.d * 0.5 + 5.8) + lz * sx);
+      pos.set(e.x + fx * (e.d * 0.5 + Math.min(5.8, aF - 0.3)) + lx * sx, gy + 0.52, e.z + fz * (e.d * 0.5 + Math.min(5.8, aF - 0.3)) + lz * sx);
       sc.set(1, 1, 1);
       bollardIM.setMatrixAt(li++, m4.compose(pos, q, sc));
     }

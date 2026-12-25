@@ -70,7 +70,7 @@ class Builder {
 }
 
 /** a leaf cluster with a cut-out edge (canvas): small pointed leaves in several greens on a transparent ground, denser at the middle */
-function leafClusterTex(seed: number, palette: string[], leafLen: number): THREE.CanvasTexture {
+export function leafClusterTex(seed: number, palette: string[], leafLen: number): THREE.CanvasTexture {
   const S = 256, c = document.createElement('canvas'); c.width = S; c.height = S;
   const g = c.getContext('2d')!; g.clearRect(0, 0, S, S);
   let k = 0; const r = (): number => hash(seed, k++, 9);

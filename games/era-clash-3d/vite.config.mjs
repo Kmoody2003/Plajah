@@ -38,8 +38,35 @@ const capturePlugin = {
   },
 };
 
+// Dev-only: serves the PJPK stream pack (?stream=1; docs/era-clash-3d-playkit-adoption.md) from D: with HTTP Range, the way
+// Bunny serves it in production. Kept out of public/ so the pack never lands in a deploy. Built by scripts/eraclash3d/streamPack.mjs.
+const PJPK_DIR = process.env.PJPK_ERA_DIR || 'D:/plajah-tmp/pjpk/era-clash-3d';
+const streamPackDev = {
+  name: 'eraclash3d-pjpk-dev',
+  configureServer(server) {
+    server.middlewares.use('/games/era-clash/3d/stream', (req, res, next) => {
+      const rel = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '');
+      const full = path.resolve(PJPK_DIR, rel);
+      if (!full.startsWith(path.resolve(PJPK_DIR)) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { next(); return; }
+      const size = fs.statSync(full).size, isPack = full.endsWith('.pjpk');
+      const headers = { 'Content-Type': isPack ? 'application/octet-stream' : 'application/json', 'Accept-Ranges': 'bytes',
+        'Cache-Control': isPack ? 'public, max-age=31536000, immutable' : 'no-cache' };
+      const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (m) {
+        const start = Number(m[1]), end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+        if (start >= size || end < start) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end(); return; }
+        res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+        fs.createReadStream(full, { start, end }).pipe(res);
+        return;
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': size });
+      fs.createReadStream(full).pipe(res);
+    });
+  },
+};
+
 export default defineConfig(({ command }) => ({
-  plugins: [capturePlugin],
+  plugins: [capturePlugin, streamPackDev],
   root: here,
   base: command === 'build' ? '/games/era-clash/3d/play/' : '/',
   publicDir: command === 'build' ? false : path.resolve(here, '../../public'),

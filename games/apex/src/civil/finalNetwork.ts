@@ -64,12 +64,24 @@ function ysFromProfile(xz: number[][], prof?: Float32Array): number[] | undefine
   return out;
 }
 
+/** the line with a point at least every `step` metres. The section roads are two points kilometres apart: with a height at each end only, everything that
+ *  reads the list (the rails' gaps at crossings first) took the road for a straight slope through hill and valley. */
+function densify(xz: number[][], step = 12): number[][] {
+  const out: number[][] = [xz[0]];
+  for (let i = 0; i + 1 < xz.length; i++) {
+    const a = xz[i], b = xz[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = 1; k <= n; k++) out.push(k === n ? b : [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+  }
+  return out;
+}
+
 export function finalNetwork(inp: FinalNetworkInput): NetRoad[] {
   const out: NetRoad[] = [];
   const P = (xz: number[][]): [number, number][] => xz.map((q) => [q[0], q[1]]);
   inp.country.forEach((r, i) => {
     if (r.xz.length < 2) return;
-    out.push({ id: 'k' + i, cls: countryClass(r, inp.coastalXZ, inp.freewayXZ), pts: P(r.xz), half: r.half, ys: ysFromProfile(r.xz, r.prof), endPurpose: r.ends, bridges: (r as { over?: { x: number; z: number }[] }).over });
+    const xz = r.prof ? densify(r.xz) : r.xz;
+    out.push({ id: 'k' + i, cls: countryClass(r, inp.coastalXZ, inp.freewayXZ), pts: P(xz), half: r.half, ys: ysFromProfile(xz, r.prof), endPurpose: r.ends, bridges: (r as { over?: { x: number; z: number }[] }).over });
   });
   inp.city.forEach((r, i) => { if (r.p.length >= 2) out.push({ id: 'c' + i, cls: cityClass(r.c), pts: P(r.p), city: true }); });
   (inp.scenic ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 's' + i, cls: r.surface === 'paved' || !r.surface ? 'rural' : 'lane', pts: P(r.xz), half: r.half, ys: r.y && r.y.length === r.xz.length ? r.y : undefined }); });

@@ -16,7 +16,10 @@ import { findPackage, makeResolver, installResolver } from '../../../services/ga
 import { pickTier } from '../../../services/gamePackages/tiers';
 import { installShaderMissLog, installAsyncPipelines, installBuildBudget, background as backgroundCompile } from './core/fastCompile';
 import { startPerfLog } from './core/perfLog';
+import { bundleWorld, type WorldBundles } from './core/bundles';
 import { town } from './core/townBatch';
+import { openStream, installStream, type StreamPack } from '../../../playkit/stream/streamPack';
+import { startBootTrace } from '../../../playkit/stream/bootTrace';
 import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
 import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import {
@@ -121,6 +124,21 @@ setLoad(8, 'Looking for the installed game');
 // Start fetching Haru's .web.glb + base locomotion rig immediately in parallel with GPU detection
 // Haru: the rig build (fitted armour on springs, living hands); ?haru=v3 the earlier model, ?haru=v2 the base figure
 const HARU_URL = { v2: undefined, v3: '/games/era-clash/3d/assets/characters/samurai_v3.glb' }[params.get('haru') ?? ''] ?? (params.has('haru') ? undefined : '/games/era-clash/3d/assets/characters/haru-rig.glb');
+// PJPK stream pack (docs/PLAYKIT_STREAMING.md, docs/era-clash-3d-playkit-adoption.md): ?stream=1 serves the game's files from one
+// pack by byte range (same bytes as the loose files; anything not packed, or any failure, loads loose). Hooked before the first
+// load. ?trace=1 records what boot needs (window.__eraTrace.export()) for the pack builder (scripts/eraclash3d/streamPack.mjs).
+const bootTracer = params.get('trace') === '1' ? startBootTrace('era-clash-3d', 128, '/games/era-clash/') : null;
+if (bootTracer) (window as unknown as { __eraTrace?: unknown }).__eraTrace = bootTracer;
+let activeStream: StreamPack | null = null;
+if (params.get('stream') === '1') {
+  const mobileMem = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  const ready = openStream('/games/era-clash/3d/stream/stream.json', {
+    residentBytes: (mobileMem ? 32 : 96) * 1024 ** 2, eagerBytes: 8 * 1024 ** 2, frameBudgetMs: 36,
+    backgroundBytes: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? 0 : 64 * 1024 ** 2,
+  }).then((p) => (activeStream = p), () => null);
+  installStream(ready, { manager: THREE.DefaultLoadingManager, scope: '/games/era-clash/' });
+  void ready.then((p) => p?.boot().catch(() => { /* entries fall back to loose files */ }));
+}
 prefetchHero('haru', HARU_URL);
 const pkg = await findPackage('era-clash');
 const resolver = pkg ? makeResolver(pkg) : null;
@@ -579,7 +597,7 @@ const say = (id: string, prio?: 0 | 1 | 2) => { void voice.say(id, { once: prio 
 type Mode = 'story' | 'play' | 'won' | 'lost';
 let mode: Mode = 'story';
 // in play, a frame builds at most ~6 ms of missed shaders; the rest wait a frame (core/fastCompile.ts). ?nobudget
-if (!params.has('nobudget')) installBuildBudget(renderer, () => (mode === 'play' ? 6 : Infinity));
+if (!params.has('nobudget')) installBuildBudget(renderer, () => (mode === 'play' ? 6 : Infinity), params.has('realbudget'));
 let sunFocus: THREE.Vector3 | null = null;
 let mistBefore = 0;
 const opening = new Opening({
@@ -952,16 +970,21 @@ function showBuildMark() {
   m.style.cssText = 'position:fixed;left:12px;bottom:10px;z-index:50;pointer-events:none;font:500 12px/1.2 system-ui,sans-serif;color:#f6ecd8;opacity:.6;background:#0008;padding:4px 8px;border-radius:4px;letter-spacing:.03em';
   document.body.appendChild(m);
 }
+let worldBundles: WorldBundles | null = null;
 function beginChapter() {
   showBuildMark();
   void music.go('explore').then(() => music.warm());
   mode = 'play';
   performance.mark('era:play');
+  bootTracer?.markInteractive();
   card(chapter.title, `${chapter.place} · ${dayLabel()}`);
   if (CH === 0 && !continuing && !params.has('nosea')) naval.begin();
   else { window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400); startSection(0); }
   play.emit('level_start', { level: `ch${CH}` });
   window.setTimeout(() => play.coach.start(), 2600);   // first-timers, after the chapter card
+  // ?pkbundles: the still world (buildings, walls, castle) drawn from WebGPU render bundles (core/bundles.ts), once the first
+  // shaders of play are built
+  if (params.has('pkbundles') && !worldBundles) window.setTimeout(() => { worldBundles = bundleWorld(renderer, world.group); console.info('[pkbundles]', worldBundles); }, 4000);
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
 }
 // The GPU can drop the device (driver reset, an integrated chip out of shared memory: seen 12-10 in Chrome); the canvas
@@ -2179,6 +2202,7 @@ const desktopUltraSync = PlaykitDesktopUltraBridge.isWinUiDesktop()
   : null;
 let filming = false;   // dev film(): the live loop stands still while frames are stepped and captured
 let flowFilmUp = false;   // ?intro=film: the Flow film covers the screen, so the valley isn't drawn under it
+let streamTick = 0;
 renderer.setAnimationLoop(() => {
   // Pause 3D rendering while the opaque 2D Prologue Cutscene covers the screen so 100% of GPU & CPU
   // goes to smooth 60 FPS prologue animation + fast background shader/asset preparation.
@@ -2187,6 +2211,11 @@ renderer.setAnimationLoop(() => {
     return;
   }
   const loopStart = performance.now();
+  if (activeStream || bootTracer) {
+    streamTick = (streamTick + 1) & 31;
+    activeStream?.frame(frameEma);
+    if (streamTick === 0) { const p = player.object.position; activeStream?.focus(p.x, p.z); bootTracer?.focus(p.x, p.z); }
+  }
   if (!pacer.due(loopStart)) return;   // locked to 30: this vsync is skipped (the clock runs on to the next drawn one)
   const raw = clock.getDelta();
   frameEma += (raw * 1000 - frameEma) * 0.1;
@@ -2503,6 +2532,7 @@ let camHold: (() => void) | null = null;
   },
   get climate() { return climate; }, dayLabel, kick, THREE, renderer, perf: () => ({ fpsText: document.getElementById('fps')?.textContent, frameEma, internalH, quality, msaa: MSAA, tier: tierChoice.tier, packageHits: resolver?.hits() ?? 0, lock30, frameTarget, gpuMs: dynres?.gpuMs ?? null, workMs: pacer.workMs, vsync: pacer.vsync }),
   pause(p: boolean) { setPaused(p); },
+  get bundles() { return worldBundles; },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
   opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },

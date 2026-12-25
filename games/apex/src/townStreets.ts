@@ -1,3 +1,5 @@
+import { groundMeshMaterial } from './tsl/groundSurf';
+import { tunnelRenderCfg } from './tunnelKit';
 import * as THREE from 'three';
 import type { CountryScenes, Pt } from './countryScenes';
 import { loadPbr1K } from './roadpbr';
@@ -294,11 +296,12 @@ export function buildTownSidewalks(
       color: 0xd6d3cc, roughness: 0.9,
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
     });
-    emitSpatialCells(wPos, wUv, wIdx, wMat, 'town-walks', 700);
+    const own = tunnelRenderCfg.node ? groundMeshMaterial('walk') : null; if (own) { own.polygonOffset = true; own.polygonOffsetFactor = -3; own.polygonOffsetUnits = -6; }
+    emitSpatialCells(wPos, wUv, wIdx, own ?? wMat, 'town-walks', 700);
   }
   if (cPos.length) {
     const cMat = new THREE.MeshStandardMaterial({ color: 0xbdbab2, roughness: 0.85, side: THREE.DoubleSide });
-    emitSpatialCells(cPos, null, cIdx, cMat, 'town-curbs', 700);
+    emitSpatialCells(cPos, null, cIdx, tunnelRenderCfg.node ? groundMeshMaterial('kerb', THREE.DoubleSide) : cMat, 'town-curbs', 700);
   }
   console.log('town sidewalks', Math.round(walkM / 1000), 'km of walk,', Math.round(curbM / 1000), 'km of curb,', corners, 'corner arcs');
   // keep street trees and props off the walks

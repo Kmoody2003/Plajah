@@ -1,7 +1,10 @@
 // Derive movable body parts without touching the original race paint or zone files.
-// Run with node games/apex/car/buildRaceFleet.mjs [car ids...]
+// Run with node games/apex/car/buildRaceFleet.mjs [--out=<folder>] [car ids...]
+// --out writes <folder>/<id>_hy/panels/*.glb and <folder>/<id>.spec.json instead of the live files.
+// ironhide, sidewinder, corsair and aurelia then need games/apex/tools/refitCoachwork.mjs <id>.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
 import * as T from 'three';
 import {MeshoptSimplifier} from 'meshoptimizer';
 import {writeRaceGlb} from './writeRaceGlb.mjs';
@@ -28,6 +31,35 @@ const fit={
  terracorsa:[.85,1.24,.85,1.72,-1.19,-1.62,.73],
  continental:[.97,1.21,1.04,2.07,-1.50,-2.02,.88]
 };
+// Rear lids measured on the shells themselves: the deck behind the rear glass, or the engine cover on a
+// mid-engined car. half = half width, z = hinge line and rear end, floor = lowest point of the lid.
+//  lip   the lid runs over the rear edge and ends on the tail face at floor
+//  ceil  nothing above this height belongs to the lid (a wing or spoiler carried by the body)
+//  tub   front and rear of the trunk tub the game fits to the spec's box, where the tail face slopes in under the lip
+//  wing  [half span, lowest point, front] of a wing whose posts stand on the lid: it moves with it
+const lids={
+ kuronuma:{half:.60,z:[-1.755,-2.34],floor:.965,lip:true,wing:[1,1.10,-1.80],tub:[-1.50,-2.07]},
+ solstice_r:{half:.60,z:[-1.80,-2.30],floor:.968,lip:true,wing:[1,1.09,-1.85],tub:[-1.52,-2.02]},
+ apex_tcr:{half:.50,z:[-1.90,-2.14],floor:.68,lip:true,ceil:.96,tub:[-1.40,-1.96]},
+ terracorsa:{half:.56,z:[-1.56,-2.02],floor:.85,lip:true,ceil:1.16,tub:[-1.32,-1.79]},
+ stratos_wrc:{half:.56,z:[-1.43,-1.97],floor:.90,ceil:1.23},
+ aurelia:{half:.52,z:[-1.11,-1.62],floor:.80,ceil:1.08},
+ voltstrike:{half:.50,z:[-1.23,-1.84],floor:.70,ceil:1.1},
+ continental:{half:.62,z:[-1.79,-2.50],floor:.78},
+ corsair:{half:.60,z:[-1.92,-2.36],floor:.99,lip:true,tub:[-1.62,-2.21]},
+ ironhide:{half:.56,z:[-1.88,-2.24],floor:.89,tub:[-1.48,-2.02]},
+ sidewinder:{half:.54,z:[-1.69,-2.08],floor:.80,lip:true,tub:[-1.50,-2.01]},
+ solstice:{half:.60,z:[-1.69,-2.43],floor:.90},
+ zephyr_emotion:{half:.55,z:[-1.83,-2.34],floor:.97}
+};
+// The deck and the wing as sets of half-spaces: each is linear, so a lid keeps the same outline on the
+// coarse levels, whose triangles are larger than the corners of the lid.
+function lidPlanes({half,z:[front,rear],floor,ceil,lip,wing}){
+ const deck=[v=>half-v[0],v=>half+v[0],v=>v[1]-floor,v=>front-v[2]];
+ if(ceil)deck.push(v=>ceil-v[1]);
+ if(!lip)deck.push(v=>v[2]-rear);
+ return wing?[deck,[v=>wing[0]-v[0],v=>wing[0]+v[0],v=>v[1]-wing[1],v=>wing[2]-v[2]]]:[deck];
+}
 function source(bytes){
  const len=bytes.readUInt32LE(12),doc=JSON.parse(bytes.subarray(20,20+len));
  const read=i=>{
@@ -59,6 +91,17 @@ function cut(poly,field,cache){
    yes.push(v);no.push(v);edge.push(v);
  }
  return [yes,no,edge];
+}
+// Split a polygon by one solid: the piece inside, and the pieces left outside.
+function carve(poly,planes){
+ const outside=[];
+ for(const f of planes){
+   const [inner,rest]=cut(poly,v=>f(v.a));
+   if(rest.length)outside.push(rest);
+   poly=inner;
+   if(!poly.length)break;
+ }
+ return [poly,outside];
 }
 function prepare(raw,level){
  const g=new T.BufferGeometry();
@@ -97,6 +140,22 @@ function build(spec,raws,level,plain){
    const y=top(start,belt),min=Math.min(y,top(end,y))-.066;
    panels[name]={hinge:[0,y,start],axis:[1,0,0],open:start>0?-.91:.86,box:[[-.535,min,Math.min(start,end)],[.535,y+.24,Math.max(start,end)]]};
  }
+ const lid=lids[id],solids=lid&&lidPlanes(lid);
+ const inLid=v=>Math.max(...solids.map(planes=>Math.min(...planes.map(f=>f(v)))));
+ if(lid){
+   // The hinge sits on the skin at the front edge of the lid, clear of any wing above it.
+   let y=0,top=0;
+   const below=lid.ceil??lid.wing?.[1]??9;
+   for(const {pos,idx} of raws)for(let i=0;i<idx.length;i++){
+     const a=idx[i]*3,b=idx[i%3===2?i-2:i+1]*3,u=(lid.z[0]-pos[a+2])/(pos[b+2]-pos[a+2]);
+     if(inLid(pos.subarray(a,a+3))>0)top=Math.max(top,pos[a+1]);
+     if(!(u>=0&&u<=1))continue;
+     const h=pos[a+1]+u*(pos[b+1]-pos[a+1]);
+     if(Math.abs(pos[a])<.35&&h>lid.floor&&h<below)y=Math.max(y,h);
+   }
+   assert.ok(y,id+' lid hinge');
+   panels.trunk={hinge:[0,y,lid.z[0]],axis:[1,0,0],open:lid.open??.86,box:[[-lid.half,lid.floor,(lid.tub??lid.z)[1]],[lid.half,top,(lid.tub??lid.z)[0]]]};
+ }
  const fields=Object.entries(panels).map(([name,p])=>[name,v=>{
    const [x,y,z]=v.a;
    if(p.side)return Math.min(p.side*x-(id==='helios'?.44:.515),y-sill,roof-y,z-back,nose-z-Math.max(0,y-belt)*.94);
@@ -130,7 +189,23 @@ function build(spec,raws,level,plain){
        poly=cut(poly,v=>Math.min(Math.abs(v.a[0])-.485,w.tyreR+.041-Math.hypot(v.a[1]-w.centreY,v.a[2]-z)))[1];
      }
      for(let j=0;j<fields.length&&poly.length;j++){
-       const [name,fn]=fields[j],[part,rest,edge]=cut(poly,fn,caches[j]);
+       const [name,fn]=fields[j];
+       if(name==='trunk'&&lid){
+         let left=[poly];
+         for(const planes of solids)left=left.flatMap(piece=>{
+           const [part,outside]=carve(piece,planes);
+           if(part.length)write('trunk_',part);
+           for(let k=0;k<part.length;k++){
+             const a=part[k],b=part[(k+1)%part.length];
+             if(planes.some(f=>Math.abs(f(a.a))+Math.abs(f(b.a))<1e-9)&&inLid(a.a.map((x,t)=>(x+b.a[t])/2))<1e-9)reveal(name,a,b);
+           }
+           return outside;
+         });
+         for(const piece of left)write('',piece);
+         poly=[];
+         break;
+       }
+       const [part,rest,edge]=cut(poly,fn,caches[j]);
        if(part.length)write(name+'_',part);
        if(edge.length===2)reveal(name,...edge);
        poly=rest;
@@ -142,19 +217,22 @@ function build(spec,raws,level,plain){
  assert.ok(bins.has('paint')&&bins.has('trim'));
  return {panels,glb:writeRaceGlb(id,[...bins.values()])};
 }
+const args=process.argv.slice(2),ids=args.filter(a=>!a.startsWith('--'));
+const out=args.find(a=>a.startsWith('--out='))?.slice(6);
 for(const id of Object.keys(fit)){
- if(process.argv.length>2&&!process.argv.slice(2).includes(id))continue;
+ if(ids.length&&!ids.includes(id))continue;
  const specFile=new URL(id+'/spec.json',import.meta.url),spec=JSON.parse(fs.readFileSync(specFile));
  const plain=['helios','stratos_wrc'].includes(id);
  const t=spec.textured??={dir:'/games/apex/car/'+id+'_hy/',lods:[[0,'lod0'],[14,'lod1'],[45,'lod2']],solidMaterials:true};
  const root=new URL('../../../public'+t.dir,import.meta.url);
- fs.mkdirSync(new URL('panels/',root),{recursive:true});
+ const dest=out?new URL(id+'_hy/',pathToFileURL(out+'/')):root;
+ fs.mkdirSync(new URL('panels/',dest),{recursive:true});
  for(const [level,[,file]] of t.lods.entries()){
    const src=plain?new URL('../../../public'+spec.glb,import.meta.url):new URL((t.zones||t.racePaint)+file+'.glb',root);
    const {panels,glb}=build(spec,source(fs.readFileSync(src)),level,plain);
    if(level===0)t.panels=panels;
-   fs.writeFileSync(new URL('panels/'+file+'.glb',root),glb);
+   fs.writeFileSync(new URL('panels/'+file+'.glb',dest),glb);
  }
- t.panelDir='panels/';
- fs.writeFileSync(specFile,JSON.stringify(spec,null,2)+'\n');
+ t.panelDir??='panels/';
+ fs.writeFileSync(out?new URL(id+'.spec.json',pathToFileURL(out+'/')):specFile,JSON.stringify(spec,null,2)+'\n');
 }

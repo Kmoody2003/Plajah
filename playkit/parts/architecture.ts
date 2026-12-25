@@ -6,7 +6,8 @@
 // box with a standard PBR material. Unlike a camera-facing card it stays correct from every side, keeps its depth
 // cues in the normal map, and is relit by the scene's own sun (no lighting baked in).
 import * as THREE from 'three/webgpu';
-import { abs, cameraPosition, color, uniform, dot, float, floor, fract, mix, normalMap, normalView, normalWorld, positionWorld, pow, sin, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { abs, cameraPosition, color, dot, float, floor, fract, mix, normalMap, normalView, normalWorld, positionWorld, pow, sin, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { frameUniform as uniform } from '../render/frameUniform';
 import type { BuiltPart } from './build';
 import type { PartMaterial } from './materials';
 import { partObject } from './three';

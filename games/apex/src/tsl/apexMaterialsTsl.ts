@@ -22,8 +22,11 @@ import {
   attribute, abs, cameraPosition, clamp, color, cos, dot, float, floor, fract, Fn, fwidth, If, length, luminance,
   cameraViewMatrix, max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalWorldGeometry, normalize, positionLocal, positionView,
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
-  uniform, uv, vec2, vec3, vec4,
+  uv, vec2, vec3, vec4, int, inverseSqrt, Loop,
 } from 'three/tsl';
+import { frameUniform as uniform, frameUniformArray as uniformArray } from '../../../../playkit/render/frameUniform';
+import { LAMP_SLOTS } from '../nightLamps';
+import { apexNight } from '../nightLight';
 import { sampleWall, streetBounceTsl, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -85,6 +88,13 @@ export interface ApexTslSharedUniforms {
   uHlDir: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   uHlPower: any;
+  /** the lamps nearest the car (nightLamps.ts): xyz and reach in w; their light, already scaled by how dark it is; how many are in use */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  uLamp: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  uLampCol: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  uLampN: any;
 }
 
 export function createApexTslSharedUniforms(): ApexTslSharedUniforms {
@@ -97,7 +107,33 @@ export function createApexTslSharedUniforms(): ApexTslSharedUniforms {
     uHlPos: uniform(new THREE.Vector3(0, -200, 0)),
     uHlDir: uniform(new THREE.Vector3(0, 0, 1)),
     uHlPower: uniform(0),
+    uLamp: uniformArray(Array.from({ length: LAMP_SLOTS }, () => new THREE.Vector4(0, -500, 0, 1)), 'vec4'),
+    uLampCol: uniformArray(Array.from({ length: LAMP_SLOTS }, () => new THREE.Vector3()), 'vec3'),
+    uLampN: uniform(0, 'int' as never),
   };
+}
+
+/**
+ * The light the lamps nearest the car throw on this surface: a pool under each street lamp and light tower, and on a wet road its long bright streak
+ * toward the eye. Skipped whole by day (uLampN is 0).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function trackLampsTsl(shared: ApexTslSharedUniforms, baseCol: any): any {
+  return Fn(() => {
+    const lit = vec3(0).toVar(), glint = vec3(0).toVar();
+    If(shared.uLampN.greaterThan(int(0)), () => {
+      const N = normalize(normalWorld).toVar(), R = reflect(normalize(positionWorld.sub(cameraPosition)), N).toVar();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      Loop({ start: int(0), end: shared.uLampN, type: 'int', condition: '<' }, ({ i }: any) => {
+        const l = shared.uLamp.element(i), to = l.xyz.sub(positionWorld).toVar(), d2 = dot(to, to).toVar();
+        const fall = clamp(float(1.0).sub(d2.div(l.w.mul(l.w))), 0.0, 1.0).toVar(), L = to.mul(inverseSqrt(max(d2, float(0.01)))).toVar();
+        const c = shared.uLampCol.element(i).mul(fall.mul(fall)).toVar();
+        lit.addAssign(c.mul(clamp(dot(N, L), 0.0, 1.0).mul(0.88).add(0.12)));
+        glint.addAssign(c.mul(pow(clamp(dot(R, L), 0.0, 1.0), float(42.0))));
+      });
+    });
+    return vec3(baseCol).add(0.032).mul(lit).add(glint.mul(shared.uWet.mul(0.34).add(0.02)));
+  })();
 }
 
 /**
@@ -107,6 +143,7 @@ export function createApexTslSharedUniforms(): ApexTslSharedUniforms {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function apexHeadlightSpotTsl(shared: ApexTslSharedUniforms, baseCol: any): any {
+  if (apexNight.on) return vec3(0.0);                                              // the night light reaches every material by itself (nightLight.ts)
   const toFrag = positionWorld.sub(shared.uHlPos);
   const dist = length(toFrag);
   const L = toFrag.div(max(dist, float(0.25)));
@@ -119,7 +156,7 @@ export function apexHeadlightSpotTsl(shared: ApexTslSharedUniforms, baseCol: any
   const ndl = float(0.48).add(clamp(dot(normalize(normalWorld), L.negate()), 0.0, 1.0).mul(0.52));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const beamEnergy: any = wideBeam.mul(1.35).add(coreBeam.mul(1.90)).mul(vCutoff).add(nearFill).mul(atten).mul(ndl).mul(shared.uHlPower);
-  return baseCol.add(vec3(0.085, 0.085, 0.09)).mul(vec3(1.00, 0.94, 0.84)).mul(beamEnergy).mul(1.60);
+  return baseCol.add(vec3(0.085, 0.085, 0.09)).mul(vec3(1.00, 0.94, 0.84)).mul(beamEnergy).mul(1.60).add(trackLampsTsl(shared, baseCol));
 }
 
 /**
@@ -983,7 +1020,9 @@ export function createApexUsRoadTslMaterial(opts: {
     const rWet = mix(dampR, filmR, cover);
     // the micro-normal: softened under the film (it fills the pores), flat in standing water, half on the paint
     const nK = nNear.mul(mix(float(1.0), float(0.55), cover)).mul(float(1.0).sub(mirror)).mul(mix(float(1.0), float(0.5), paint)).mul(0.9).mul(apexAsphaltDbg.x);
-    const nW = normalize(normalWorldGeometry.add(vec3(nTex.x, float(0.0), nTex.y).mul(nK)));
+    // a road is lit from above whichever way its ribbon was wound (the Cliff Raceway's faces down, and took neither sun nor lamps)
+    const nUp = normalWorldGeometry.mul(normalWorldGeometry.y.lessThan(0.0).select(float(-1.0), float(1.0)));
+    const nW = normalize(nUp.add(vec3(nTex.x, float(0.0), nTex.y).mul(nK)));
     mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nW, 0.0)).xyz);   // world -> view (transformDirection(cameraViewMatrix) goes view -> world: the normal turned with the camera)
     // Toksvig: the mip-averaged normal is shorter where its texels disagree; that spread, the detail faded out with distance and the normal's change
     // across the pixel (fwidth) all widen the lobe, so a wet road far off is a soft sheen, never a sharp mirror sparkling or crawling

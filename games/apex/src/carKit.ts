@@ -226,6 +226,12 @@ export function zoneBoxes(halfW: number, halfL: number, height: number): Record<
   };
 }
 
+/** false for a shell that is off the car just now (a replay swaps the best body in and out): it has no place to be struck */
+export function onCar(m: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = m; o; o = o.parent) if (o === root) return true;
+  return false;
+}
+
 interface DentTrack { mesh: THREE.Mesh; orig: Float32Array; origN: Float32Array | null; disp: Float32Array }
 
 export interface DamageModel {
@@ -286,6 +292,7 @@ export function createDamage(root: THREE.Object3D, meshes: THREE.Mesh[], dims: {
   const pLocal = new THREE.Vector3(), dLocal = new THREE.Vector3(), q = new THREE.Vector3(), dv3 = new THREE.Vector3(), nn = new THREE.Vector3(), grad = new THREE.Vector3();
   const dent = (point: THREE.Vector3, dir: THREE.Vector3, R: number, depth: number): void => {
     for (const m of meshes) {
+      if (!onCar(m, root)) continue;
       toMesh.multiplyMatrices(rootInv, m.matrixWorld).invert();     // root frame -> mesh frame
       pLocal.copy(point).applyMatrix4(toMesh);
       dLocal.copy(dir).transformDirection(toMesh);

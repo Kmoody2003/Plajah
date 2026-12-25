@@ -1,4 +1,8 @@
+import { dirtStones, layDirt, type DirtStation } from './dirtRoad';
+import { MOUTH_CLEAR } from './civil/guardrail';
+import { makeDirtRoadMaterial } from './shoulderMaterial';
 import * as THREE from 'three';
+import { asGroundPaint } from '../../../playkit/render/groundPaint';
 import { buildCoveredBridge, coveredBridgeStone, metreUV } from './library/coveredBridge';
 import { GRID } from './grid';
 import { crossSlopes, roadBed, SURFACE_LIFT } from '../../../services/civil/grade';
@@ -222,7 +226,7 @@ function noiseTex(base: [number, number, number], speck: number, tracks: boolean
   const g = c.getContext('2d')!, r = rng(17);
   g.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`; g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 5000; i++) { const v = (r() - 0.5) * speck; g.fillStyle = `rgba(${v > 0 ? 255 : 0},${v > 0 ? 240 : 0},${v > 0 ? 220 : 0},${Math.abs(v) / 255})`; g.fillRect(r() * 256, r() * 256, 1 + r() * 3, 1 + r() * 3); }
-  if (tracks) { g.fillStyle = 'rgba(40,30,20,0.28)'; g.fillRect(70, 0, 22, 256); g.fillRect(164, 0, 22, 256); g.fillStyle = 'rgba(210,190,150,0.18)'; g.fillRect(118, 0, 20, 256); }
+  if (tracks) { for (const [x, w, c] of [[81, 26, '40,30,20,0.24'], [175, 26, '40,30,20,0.24'], [128, 22, '210,190,150,0.16']] as const) { const rgb = c.slice(0, c.lastIndexOf(',')), gr = g.createLinearGradient(x - w, 0, x + w, 0); gr.addColorStop(0, `rgba(${rgb},0)`); gr.addColorStop(0.5, `rgba(${c})`); gr.addColorStop(1, `rgba(${rgb},0)`); g.fillStyle = gr; g.fillRect(x - w, 0, w * 2, 256); } }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repX, repY); t.anisotropy = 4; return t;
 }
 
@@ -401,7 +405,7 @@ export function buildCountryScenes(o: {
   network?: RoadNetwork;
   /** another road's carriageway at a rail's level (civil/guardrail.ts roadLineIndex): a country road's guardrail and retaining wall stop there (a road's
    *  line ends on the centreline of the road it joins, so its rail used to run on into that road) */
-  railClear?: (x: number, z: number, y: number, margin?: number) => string | null;
+  railClear?: (x: number, z: number, y: number, margin?: number, skip?: string) => string | null;
   shoreline?: Shoreline;
   /** 0..1 at a point: a level railway crossing, where the pavement's crown and banking run out so the road lies flat in the rail plane */
   flatAt?: (x: number, z: number) => number;
@@ -417,7 +421,7 @@ export function buildCountryScenes(o: {
   // the passing-zone centrelines (no material given: the double solid everywhere, as before)
   const passAsphalt = o.roadMaterialPass ?? asphalt, pass1Asphalt = o.roadMaterialPass1 ?? asphalt;
   const plainAsphalt = o.plainRoadMaterial ?? new THREE.MeshStandardMaterial({ color: 0x35373c, roughness: 0.86, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
-  const dirtMat = new THREE.MeshStandardMaterial({ map: noiseTex([128, 104, 78], 90, true, 1, 1), roughness: 1 });
+  const dirtMat = makeDirtRoadMaterial('road') ?? new THREE.MeshStandardMaterial({ map: noiseTex([128, 104, 78], 90, true, 1, 1), roughness: 1 });
   // driveways: brushed concrete, no markings, a touch below the street surface so the street wins where they meet at the curb
   const driveMat = (() => {
     const tl = new THREE.TextureLoader(), T = '/games/apex/tex/';
@@ -466,7 +470,13 @@ export function buildCountryScenes(o: {
   const millShoulder = ribbon(millLine, 5.8, 0.08, edgeMat, 6, { at: BRIDGE.at, r: BRIDGE.causeway });
   millShoulder.mesh.renderOrder = -1;
   group.add(millShoulder.mesh, mill.mesh); roads.push(mill.mesh, millShoulder.mesh);
-  const hollow = ribbon(hollowLine, 3.0, 0.16, dirtMat, 6);
+  const hollow = ribbon(hollowLine, 3.0, 0.16, dirtMat, 8);
+  {
+    const P = hollow.mesh.geometry.attributes.position, V = hollow.mesh.geometry.attributes.uv, n = P.count / 2, q = (i: number): [number, number, number] => [P.getX(i), P.getY(i), P.getZ(i)];
+    const st: DirtStation[] = Array.from({ length: n }, (_, i) => { const l = q(i * 2), r = q(i * 2 + 1); return { l, r, m: [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2], s: V.getY(i * 2) * 8, k: Math.min(1, i / 3, (n - 1 - i) / 3) }; });
+    const d = layDirt(st), g = hollow.mesh.geometry; g.setAttribute('position', new THREE.Float32BufferAttribute(d.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2)); g.setIndex(d.idx); g.computeVertexNormals();
+    dirtStones.add(st);
+  }
   const hollowEdge = ribbon(hollowLine, 4.4, 0.05, edgeMat, 6);
   group.add(hollowEdge.mesh, hollow.mesh); roads.push(hollow.mesh, hollowEdge.mesh);
 
@@ -505,14 +515,14 @@ export function buildCountryScenes(o: {
         if (span[i]) return false;
         if (!o.railClear) return true;
         const qr = at(i, railOff), qw = at(i, wallOff);
-        return !o.railClear(qr.x, qr.z, edge[i], 0.9) && !o.railClear(qw.x, qw.z, edge[i], 0.6);
+        return !o.railClear(qr.x, qr.z, edge[i], MOUTH_CLEAR, roadId) && !o.railClear(qw.x, qw.z, edge[i], 1.5, roadId);
       });
       // Break runs where a segment between two adjacent stations crosses another road/circuit at the same level
       if (o.railClear) {
         for (let i = 0; i + 1 < n; i++) {
           if (!clear[i] || !clear[i + 1]) continue;
           const a = at(i, railOff), b = at(i + 1, railOff), ym = (edge[i] + edge[i + 1]) * 0.5;
-          if (o.railClear((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, ym, 0.5)) clear[i + 1] = false;
+          if (o.railClear((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, ym, 1.5, roadId)) clear[i + 1] = false;
         }
       }
       for (let i = 0; i < n; i++) {
@@ -747,7 +757,7 @@ export function buildCountryScenes(o: {
       }
       if (r.kind === 'paved') pavedRuns.push({ line, ys, half, town: !!r.town, design: !!design });
       else if (r.kind === 'drive') driveMouths.push(line[0], line[line.length - 1]);
-      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half, span, 'k' + o.network.roads.indexOf(r));
+      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half, span, (r as { netId?: string }).netId ?? 'k' + o.network.roads.indexOf(r));
       const along: number[] = [0];
       for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
       for (const p of line) (r.kind === 'dirt' ? netDirt : netPaved).push({ x: p.x, z: p.z, h: half });
@@ -768,7 +778,18 @@ export function buildCountryScenes(o: {
         for (let i = 0; i < i1 - i0; i++) { const q = base + i * 3; t.idx.push(q, q + 3, q + 1, q + 1, q + 3, q + 4, q + 1, q + 4, q + 2, q + 2, q + 4, q + 5); }
         t.v += (i1 - i0 + 1) * 3;
       };
-      if (!zone) lay(a, 0, line.length - 1, r.kind === 'drive' ? half * 2 : 8, false);
+      if (r.kind === 'dirt') {
+        // the shaped surface (dirtRoad.ts), easing to the plain section at its ends and wherever another road is close, so a rut's lip never stands out of its pavement
+        const id = (r as { netId?: string }).netId, end = along[along.length - 1];
+        const st: DirtStation[] = line.map((p, i) => {
+          const pa = line[Math.max(0, i - 1)], pb = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(pb.x - pa.x, pb.z - pa.z) || 1, dx = (pb.x - pa.x) / l, dz = (pb.z - pa.z) / l;
+          let k = Math.min(1, along[i] / 12, (end - along[i]) / 12);
+          if (span[i]) k = 0; else if (o.railClear) for (const [m, f] of [[3, 0], [7, 0.4], [11, 0.8]]) if (o.railClear(p.x, p.z, ys[i], m, id)) { k = Math.min(k, f); break; }
+          return { l: [p.x - dz * half, yLeft[i], p.z + dx * half], m: [p.x, yMid[i], p.z], r: [p.x + dz * half, yRight[i], p.z - dx * half], s: along[i], k };
+        });
+        const d = layDirt(st), b = a.v; for (const v of d.pos) a.pos.push(v); for (const v of d.uv) a.uv.push(v); for (const v of d.idx) a.idx.push(b + v); a.v += d.pos.length / 3;
+        dirtStones.add(st);
+      } else if (!zone) lay(a, 0, line.length - 1, r.kind === 'drive' ? half * 2 : 8, false);
       else {
         let i = 0;
         while (i < zone.length) {
@@ -1138,8 +1159,8 @@ export function buildCountryScenes(o: {
     const road = strip(4.4, 0, 0, asphalt, 8); road.name = 'shoreline-road'; group.add(road); roads.push(road);
     const verge = strip(7.2, 0, -0.07, edgeMat, 6); group.add(verge); roads.push(verge);
     const lineMat = (c: number): THREE.Material => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-    for (const off of [-0.18, 0.18]) group.add(strip(0.07, off, 0.03, lineMat(0xe8b830), 8));
-    for (const off of [-3.9, 3.9]) group.add(strip(0.08, off, 0.03, lineMat(0xeeeeea), 8));
+    for (const off of [-0.18, 0.18]) group.add(asGroundPaint(strip(0.07, off, 0.03, lineMat(0xe8b830), 8)));
+    for (const off of [-3.9, 3.9]) group.add(asGroundPaint(strip(0.08, off, 0.03, lineMat(0xeeeeea), 8)));
     // guardrail on the lake side: posts every 5 m and a rail
     {
       const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.9, 0.16), new THREE.MeshStandardMaterial({ color: 0x9aa0a5, metalness: 0.6, roughness: 0.5 }), line.length);
@@ -1240,7 +1261,7 @@ export function buildCountryScenes(o: {
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
-    group.add(m);
+    group.add(asGroundPaint(m));
   };
   paint(0.16, 0.07, 0xe8b830, false); paint(-0.16, 0.07, 0xe8b830, false); paint(3.75, 0.07, 0xeeeeea, false); paint(-3.75, 0.07, 0xeeeeea, false);
 

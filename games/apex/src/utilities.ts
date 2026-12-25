@@ -27,7 +27,7 @@ function latticePylon(h: number): THREE.BufferGeometry {
     const g = new THREE.BoxGeometry(0.35, len, 0.35);
     const tx = (base - top) / (h * 0.78);
     // lean toward the axis: rotate about z for x legs, x for z legs
-    g.rotateZ(-sx * Math.atan(tx)); g.rotateX(sz * Math.atan(tx));
+    g.rotateZ(sx * Math.atan(tx)); g.rotateX(-sz * Math.atan(tx));
     g.translate(sx * (base + top) / 2, h * 0.39, sz * (base + top) / 2);
     parts.push(g);
   }

@@ -1,0 +1,1 @@
+{ "extends": "./tsconfig.json", "compilerOptions": { "noEmit": true }, "include": ["games/apex/src/railRide/*.ts", "components/games/table/VenueTable.tsx", "tools/coach/export.ts"] }

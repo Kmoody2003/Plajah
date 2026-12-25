@@ -1,5 +1,6 @@
 import {industrialMaps} from '../../../playkit/materials/platformTextures';
 import * as THREE from 'three';
+import { asGroundPaint } from '../../../playkit/render/groundPaint';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { createApexBarrierTslMaterial } from './tsl/apexMaterialsTsl';
 import { polishedProfile } from './courseProfile';
@@ -525,7 +526,9 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       const t = s / m, t2 = t * t, t3 = t2 * t;
       let tx = t0.tx + (t1.tx - t0.tx) * t, tz = t0.tz + (t1.tz - t0.tz) * t; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
       const y = (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * m1;
-      stations.push({ x: P[i].x + (P[j].x - P[i].x) * t, z: P[i].z + (P[j].z - P[i].z) * t, nx: -tz, nz: tx, y, i });
+      // in plan too: the bend itself, not its 6 m chords (a 16 m hairpin turned 22 degrees at every point)
+      const h0 = 2 * t3 - 3 * t2 + 1, h1 = (t3 - 2 * t2 + t) * L, h2 = -2 * t3 + 3 * t2, h3 = (t3 - t2) * L;
+      stations.push(o.polish ? { x: h0 * P[i].x + h1 * t0.tx + h2 * P[j].x + h3 * t1.tx, z: h0 * P[i].z + h1 * t0.tz + h2 * P[j].z + h3 * t1.tz, nx: -tz, nz: tx, y, i } : { x: P[i].x + (P[j].x - P[i].x) * t, z: P[i].z + (P[j].z - P[i].z) * t, nx: -tz, nz: tx, y, i });
     }
   }
   const ns = stations.length;
@@ -580,7 +583,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     }
   }
   const paint = (c: number): THREE.Material => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-  group.add(strip(0.09, -5.7, 0.03, paint(0xeeeeea), 8), strip(0.09, 5.7, 0.03, paint(0xeeeeea), 8));
+  group.add(asGroundPaint(strip(0.09, -5.7, 0.03, paint(0xeeeeea), 8)), asGroundPaint(strip(0.09, 5.7, 0.03, paint(0xeeeeea), 8)));
 
   const railMask = new Uint8Array(n);
   // start line: a chequered band across the road at the first point

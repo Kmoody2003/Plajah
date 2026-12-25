@@ -60,6 +60,7 @@ export class RacingHud {
   private envBounds: { ox: number; oz: number; w: number; h: number } | null = null;
   private landmarks: MapLandmark[] = [];
   private time = 0;
+  private turn = false;
   private sampleFrames = 0;
   private sampleStart = performance.now();
   constructor(readonly root: HTMLElement) {
@@ -124,7 +125,9 @@ export class RacingHud {
     if (this.time < 1 / 30) return;
     this.time %= 1 / 30;
     this.root.classList.toggle('race-touch', data.touch);
-    this.drawMap(data); this.drawDial(data);
+    // the map is the dear one (the whole road network, twice over): on a slow machine it takes turns with the dial, so neither lands on every frame
+    if (dt < 1 / 45 || (this.turn = !this.turn)) this.drawMap(data);
+    if (dt < 1 / 45 || !this.turn) this.drawDial(data);
     const alert = data.collision ? 'CONTACT' : data.hydro > 0.3 ? 'AQUAPLANING · EASE THROTTLE' : data.drift ? 'TRACTION LIMIT' : data.assist ? 'BRAKE ASSIST' : data.wetness > 0.2 ? 'WET SURFACE' : '';
     this.status.textContent = alert;
     this.status.dataset.severity = data.hydro > 0.3 || data.collision ? 'warning' : 'info';
@@ -144,7 +147,8 @@ export class RacingHud {
     const line = (route: Route, color: string, width: number): void => {
       if (!route.length) return;
       c.beginPath(); let pen = false;
-      for (const p of route) { const [x, y] = project(p); if (Math.abs(x - cx) > 450 || Math.abs(y - cy) > 450) { pen = false; continue; } if (pen) c.lineTo(x, y); else c.moveTo(x, y); pen = true; }
+      // the maths of project(), written out: a pair per point was 7 MB of garbage a second at 30 Hz
+      for (let i = 0; i < route.length; i++) { const dx = route[i].x - data.x, dz = route[i].z - data.z, x = cx + (-dx * cs + dz * sn) * scale, y = cy - (dx * sn + dz * cs) * scale; if (Math.abs(x - cx) > 450 || Math.abs(y - cy) > 450) { pen = false; continue; } if (pen) c.lineTo(x, y); else c.moveTo(x, y); pen = true; }
       c.strokeStyle = color; c.lineWidth = width; c.lineJoin = 'round'; c.lineCap = 'round'; c.stroke();
     };
     c.save(); c.beginPath(); c.rect(5, 5, 200, 200); c.clip();

@@ -23,15 +23,18 @@ await page.evaluate(() => {
   const R = window.regionViewer, c = R.meta.circuits[R.drive().circuitId] || Object.values(R.meta.circuits).find(() => false);
   // the line the circuit is built on, where the game has one (a smoothed or designed road departs from the raw points by up to 18 m at a corner)
   const built = window.coursePaths?.()[R.drive().circuitId];
-  const xz = built?.length > 10 ? built.map((p) => [p.x, p.z]) : c.xz, y = built?.length > 10 ? null : c.y, n = xz.length, K = R.keys;
+  let xz = built?.length > 10 ? built.map((p) => [p.x, p.z]) : c.xz, y = built?.length > 10 ? null : c.y;
+  // a closed lap is counted from the grid: it stands behind the line, so the car started on the last points and the lap was over at once
+  if (Math.hypot(xz[0][0] - xz[xz.length - 1][0], xz[0][1] - xz[xz.length - 1][1]) < 40) { const p0 = R.drive().ps.pos; let b = 0, bd = 1e18; xz.forEach((q, k) => { const d = (q[0] - p0.x) ** 2 + (q[1] - p0.z) ** 2; if (d < bd) { bd = d; b = k; } }); xz = [...xz.slice(b), ...xz.slice(0, b)]; if (y) y = [...y.slice(b), ...y.slice(0, b)]; }
+  const n = xz.length, K = R.keys;
   const st = window.__lap = {i: 0, t0: performance.now(), maxOff: 0, maxDy: 0, sumDy: 0, cnt: 0, stalls: 0, offRuns: 0, wasOff: false, slow: 0, done: false, log: []};
   let last = performance.now();
   const near = (p, all) => { let best = st.i, bd = 1e18; for (let k = all ? 0 : Math.max(0, st.i - 20); k < (all ? n : Math.min(n, st.i + 120)); k++) { const d = (xz[k][0] - p.x) ** 2 + (xz[k][1] - p.z) ** 2; if (d < bd) { bd = d; best = k; } } return [best, Math.sqrt(bd)]; };
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-  setInterval(() => {
+  clearInterval(window.__lapTimer); window.__lapTimer = setInterval(() => {   // one driver at a time: a finished lap's timer went on releasing the pedals of the next one
     const d = R.drive(); if (!d || st.done) { K.clear(); return; }
     const ps = d.ps, p = ps.pos, now = performance.now(), dt = (now - last) / 1000; last = now;
-    let [i, off] = near(p, false); if (off > 25) [i, off] = near(p, true); st.i = i;
+    let [i, off] = near(p, false); if (off > 25 && st.i > 30) [i, off] = near(p, true); st.i = i;
     if (st.sgn === undefined) {                                           // calibrate: which way does holding D turn the car?
       if (ps.forwardSpeed < 8) { K.add('KeyW'); return; }
       if (st.cal === undefined) { st.cal = ps.yaw; st.calT = now; K.add('KeyD'); return; }
@@ -43,8 +46,8 @@ await page.evaluate(() => {
     st.maxOff = Math.max(st.maxOff, off); if (off > 6 && !st.wasOff) st.offRuns++; st.wasOff = off > 6;
     const look = Math.min(n - 1, i + 6 + Math.round(Math.abs(ps.forwardSpeed) * 0.35));
     const want = Math.atan2(xz[look][0] - p.x, xz[look][1] - p.z), err = wrap(want - ps.yaw);
-    let turn = 0; for (let k = i; k < Math.min(n - 2, i + 40); k += 4) { const a = Math.atan2(xz[k + 2][0] - xz[k][0], xz[k + 2][1] - xz[k][1]), b = Math.atan2(xz[Math.min(n - 1, k + 6)][0] - xz[k + 2][0], xz[Math.min(n - 1, k + 6)][1] - xz[k + 2][1]); turn = Math.max(turn, Math.abs(wrap(b - a))); }
-    const vWant = turn > 0.35 ? 9 : turn > 0.2 ? 13 : turn > 0.1 ? 19 : 27, v = ps.forwardSpeed;
+    let turn = 0; for (let k = i; k < Math.min(n - 2, i + 50); k += 4) { const a = Math.atan2(xz[k + 2][0] - xz[k][0], xz[k + 2][1] - xz[k][1]), b = Math.atan2(xz[Math.min(n - 1, k + 6)][0] - xz[k + 2][0], xz[Math.min(n - 1, k + 6)][1] - xz[k + 2][1]); turn = Math.max(turn, Math.abs(wrap(b - a))); }
+    const vWant = turn > 0.35 ? 9 : turn > 0.2 ? 13 : turn > 0.1 ? 19 : 34, v = ps.forwardSpeed;
     K.delete('KeyA'); K.delete('KeyD'); K.delete('KeyW'); K.delete('KeyS');
     if (err * st.sgn > 0.03) K.add('KeyD'); else if (err * st.sgn < -0.03) K.add('KeyA');
     if (v < vWant) K.add('KeyW'); else if (v > vWant + 3) K.add('KeyS');

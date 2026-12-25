@@ -136,7 +136,7 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
       // 1024² for live data-URL head projections (4× faster compositing during <6s extraction); 2048² for baked production heads
       const N = headUrl.startsWith('data:') && im.width <= 512 ? 1024 : 2048;
       const c = document.createElement('canvas'); c.width = c.height = N;
-      const g = c.getContext('2d')!;
+      const g = c.getContext('2d', { willReadFrequently: true })!;   // it is read back whole below: from the graphics card that waits for the frame, 1-2 s a head in a busy game
       g.imageSmoothingEnabled = true;
       g.imageSmoothingQuality = 'high';
       g.drawImage(base.tex.image as CanvasImageSource, 0, 0, N, N);

@@ -63,6 +63,7 @@ const FRAG = `
   uniform vec2 uEdge, uWindDir;
   varying vec3 vW;
   float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y); }
   vec3 nrm(sampler2D t, vec2 uv) { return texture2D(t, uv).xyz * 2.0 - 1.0; }
   void main() {
     vec2 wp = vW.xz;
@@ -89,24 +90,24 @@ const FRAG = `
     float ph0 = fract(uTime / T), ph1 = fract(uTime / T + 0.5);
     float wgt = abs(ph0 * 2.0 - 1.0);
     // Elongate ripples slightly along current direction so downstream river flow reads unmistakably
-    vec2 flowSpace = vec2(dot(wp, curPerp) * 1.25, dot(wp, curDir) * 0.78);
-    vec2 a0 = flowSpace / 9.5 - vec2(0.0, curSpd * ph0 * T / 9.5);
-    vec2 a1 = flowSpace / 9.5 - vec2(0.0, curSpd * ph1 * T / 9.5);
+    vec2 a0 = wp / 9.5 - cur * ph0 * T / 9.5;   // see worldTsl.ts: nothing periodic is turned by the current, nor drifts by current x time
+    vec2 a1 = wp / 9.5 - cur * ph1 * T / 9.5;
     vec2 b0 = wp / 3.1 - cur * 1.45 * ph0 * T / 3.1 + vec2(0.37, 0.11);
     vec2 b1 = wp / 3.1 - cur * 1.45 * ph1 * T / 3.1 + vec2(0.37, 0.11);
     vec2 wpR = mat2(0.8, -0.6, 0.6, 0.8) * wp;
     vec2 wpR2 = mat2(-0.53, 0.85, -0.85, -0.53) * wp;
-    vec2 c0 = wpR / 26.0 - (cur * 0.85 + uWindDir * 1.35) * uTime / 26.0 + vec2(0.19, 0.63);
-    vec2 c1 = wpR2 / 64.0 - (cur * 0.65 + uWindDir * 1.85) * uTime / 64.0 + vec2(0.47, 0.29);
+    vec2 c0 = wpR / 26.0 - uWindDir * 1.9 * uTime / 26.0 + vec2(0.19, 0.63);
+    vec2 c1 = wpR2 / 64.0 - uWindDir * 2.3 * uTime / 64.0 + vec2(0.47, 0.29);
     vec4 ta0 = texture2D(tNormal, a0);
     vec4 ta1 = texture2D(tNormal, a1);
     vec3 nA = mix(ta0.xyz, ta1.xyz, wgt) * 2.0 - 1.0;
     vec3 nB = mix(nrm(tNormal, b0), nrm(tNormal, b1), wgt);
     vec3 nC = nrm(tNormal, c0) * 0.58 + nrm(tNormal, c1) * 0.42;
     // Travelling directional swell wave crests so wide bridge/aerial/Hero Showcase shots show continuous flowing motion
-    float swellPhase1 = dot(wp, curDir) * 0.19 - uTime * (1.55 + curSpd * 0.55);
+    vec2 swellDir = vec2(uWindDir.x * 0.82 - uWindDir.y * 0.57, uWindDir.x * 0.57 + uWindDir.y * 0.82);
+    float swellPhase1 = dot(wp, swellDir) * 0.19 - uTime * 1.75;
     float swellPhase2 = dot(wp, uWindDir) * 0.11 - uTime * (1.25 + uWind * 1.15);
-    vec2 dirWave = curDir * cos(swellPhase1) * 0.11 + uWindDir * cos(swellPhase2) * 0.085;
+    vec2 dirWave = swellDir * cos(swellPhase1) * 0.11 + uWindDir * cos(swellPhase2) * 0.085;
 
     float d3 = length(cameraPosition - vW);
     float nearFade = 1.0 - smoothstep(140.0, 580.0, d3);
@@ -115,13 +116,17 @@ const FRAG = `
     // 12-17 (Era Clash look, as the WebGPU path): the noise map is fine texture only; coherent wind ripple trains give the shape
     vec2 slope = (nA.xy * 0.4 * nearFade + nB.xy * 0.32 * nearFade + nC.xy * 0.5 * midFade) * choppy + dirWave * midFade * 0.7;
     {
-      vec2 rd = cur * 0.45 + uWindDir; float ra = atan(rd.x, rd.y);
+      vec2 rd = uWindDir; float ra = atan(rd.x, rd.y);
       float rStr = 0.55 + uWind * 0.9 + uStorm * 0.4 + min(curSpd, 2.0) * 0.15;
+      // bent and gusty, and faded by the pixel's footprint: see worldTsl.ts
+      vec2 rwp = wp + (vec2(vn(wp / 13.0), vn(wp / 13.0 + 41.7)) - 0.5) * 5.0 + (vec2(vn(wp / 4.1 + 9.3), vn(wp / 4.1 + 71.1)) - 0.5) * 1.1;
+      rStr *= smoothstep(0.22, 0.78, vn(wp / 27.0 - uWindDir * uTime * 0.06) * 0.65 + vn(wp / 7.0 + 17.0) * 0.35) * 0.85 + 0.12;
+      float footD = d3 * clamp(d3 * 0.22 / max(abs(cameraPosition.y - vW.y), 0.5), 1.0, 6.0);
       vec4 trains[3]; trains[0] = vec4(0.0, 2.9, 0.12, 0.0); trains[1] = vec4(0.55, 1.55, 0.1, 2.1); trains[2] = vec4(-0.7, 0.85, 0.08, 4.4);
       for (int i = 0; i < 3; i++) {
         vec4 tr = trains[i]; float a = ra + tr.x; vec2 dd = vec2(sin(a), cos(a));
         float k = 6.2831853 / tr.y;
-        float s = cos(dot(wp, dd) * k - uTime * sqrt(9.81 * k) + tr.w) * rStr * tr.z * smoothstep(tr.y * 140.0, tr.y * 30.0, d3);
+        float s = cos(dot(rwp, dd) * k - uTime * sqrt(9.81 * k) + tr.w) * rStr * tr.z * smoothstep(tr.y * 140.0, tr.y * 30.0, footD);
         slope -= dd * s;
       }
     }
@@ -164,7 +169,7 @@ const FRAG = `
     float sp = pow(rs, mix(105.0, mix(650.0, 230.0, uGlint), detail)) * mix(0.68, mix(4.5, 2.6, uGlint), detail) + pow(rs, 70.0) * 0.28 * (1.0 + uGlint * 0.4);
     // glitter: only sample when glint > 0 and sun highlight is active
     if (uGlint > 0.005 && rs > 0.45) {
-      float tw = texture2D(tNormal, wp / 1.3 + cur * uTime * 0.12).a * texture2D(tNormal, wp / 0.7 - cur * uTime * 0.2 + 0.31).a;
+      float tw = texture2D(tNormal, wp / 1.3 + uWindDir * uTime * 0.12).a * texture2D(tNormal, wp / 0.7 - uWindDir * uTime * 0.2 + 0.31).a;
       sp += detail * uGlint * pow(rs, 28.0) * smoothstep(0.3, 0.9, tw * 2.2) * 1.6;
     }
     sp = min(sp, 2.4);
@@ -174,7 +179,7 @@ const FRAG = `
     float hh = mix(ta0.a, ta1.a, wgt) * (0.35 + 0.85 * hSw);
     float lapWave = 0.5 + 0.5 * sin(uTime * 2.35 - shore * 14.0 + hSw * 6.0);
     float bank = smoothstep(0.56, 1.0, shore) * smoothstep(0.28, 0.76, hh + lapWave * 0.26 + (1.0 - dep) * 0.1);
-    float streakTex = texture2D(tNormal, vec2(dot(wp, curPerp) / 7.5, dot(wp, curDir) / 42.0 - uTime * curSpd / 42.0)).a;
+    float streakTex = texture2D(tNormal, vec2(dot(wp, curPerp) / 7.5, dot(wp, curDir) / 42.0 - uTime * 1.2 / 42.0)).a;
     float currentStreak = smoothstep(0.75, 1.9, curSpd) * smoothstep(0.66, 0.90, streakTex * (0.65 + 0.55 * hSw)) * 0.26 * midFade;
     float fast = smoothstep(0.95, 1.55, curSpd) * smoothstep(0.48, 0.82, hh) * 0.55;
     float caps = smoothstep(0.48, 1.0, uWind + uStorm * 0.4) * smoothstep(0.66, 0.90, hh) * 0.78 * midFade;

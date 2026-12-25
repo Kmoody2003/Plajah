@@ -1,0 +1,35 @@
+/* A table inside another place: the page is see-through, the top of the screen is its window, and the game keeps to the table below. */
+html.venue-page, html.venue-page body, html.venue-page #root { background: transparent !important; background-image: none !important; color-scheme: normal; overflow: hidden; height: 100%; }
+.venue-live { --view: clamp(120px, 31dvh, 400px); position: fixed; inset: 0; color: #fff; font-family: Outfit, system-ui, sans-serif; }
+.vl-window { position: absolute; inset: 0; touch-action: none; cursor: grab; } .vl-window:active { cursor: grabbing; }
+.vl-game { position: absolute; inset: 0; overflow: hidden auto; pointer-events: none; transition: transform .45s cubic-bezier(.4,0,.2,1), opacity .3s; scrollbar-width: none; } .vl-game::-webkit-scrollbar { display: none; }
+.vl-game .parlor-touch { background: none !important; min-height: 100%; --extra: var(--view); }
+/* the coach speaks from the window, so a tip never pushes the cards down */
+.vl-game .pt-coach { position: fixed !important; left: 14px; top: calc(4.5rem + env(safe-area-inset-top)); margin: 0 !important; max-width: min(44%, 460px); z-index: 3; }
+.vl-game .parlor-touch { position: relative; }
+.vl-game .parlor-touch:has([data-testid='result']) { --extra: calc(var(--view) + 64px); }
+.vl-game .parlor-touch > *, .vl-menu { pointer-events: auto; } .vl-game .parlor-touch > canvas, .vl-game .parlor-touch > [aria-hidden='true'] { pointer-events: none; }
+.vl-game .vb { display: none; }
+.vl-game .parlor-head { margin-bottom: var(--gap, var(--view)); padding-right: .8rem !important; background: linear-gradient(180deg, rgba(8,4,10,.72), rgba(8,4,10,.42)); border-color: rgba(231,182,90,.22); }
+.vl-game .bj-felt { min-height: clamp(290px, calc(100dvh - 330px - var(--view)), 620px); }
+.vl-game .pk-felt { height: auto; min-height: clamp(392px, calc(100dvh - 252px - var(--extra)), 680px); gap: 8px; } .vl-game .tk-felt { min-height: clamp(240px, calc(100dvh - 270px - var(--extra) - clamp(4.2rem, 11.4dvh, 6.4rem) * 1.5), 560px); }
+.vl-game [data-testid='solitaire'] { max-width: min(100%, max(22rem, 70dvh)) !important; }
+/* less height to play in: the felts may come down further than on a page of their own */
+.vl-game .tt-felt { height: clamp(250px, calc(100dvh - 196px - var(--extra) - clamp(4.2rem, 11.4dvh, 6.4rem) * 1.6), 660px); } .vl-game .dm-felt { height: clamp(200px, calc(100dvh - 330px - var(--extra)), 620px); }
+.vl-bar { position: absolute; right: 14px; top: calc(4.4rem + env(safe-area-inset-top)); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 28px); }
+.vl-bar button { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 8px 15px; border-radius: 999px; font: 700 13px Outfit, system-ui, sans-serif; color: #fff; background: rgba(18,6,28,.62); border: 1px solid rgba(255,255,255,.2); backdrop-filter: blur(10px); white-space: nowrap; } .vl-bar button:hover { background: rgba(60,24,84,.8); }
+.vl-info { display: flex; flex-direction: column; margin: 0; padding: 6px 15px; border-radius: 16px; background: rgba(18,6,28,.62); border: 1px solid rgba(255,255,255,.14); font-size: 12.5px; line-height: 1.3; min-width: 0; font-variant-numeric: tabular-nums; } .vl-info span { opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vl-menu { position: absolute; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(94vw, 900px); padding: 18px 20px 20px; border-radius: 28px; background: rgba(16,8,14,.74); border: 1px solid rgba(231,182,90,.32); backdrop-filter: blur(14px); box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+.vl-menu h1 { margin: 0 0 12px; font-size: 20px; font-weight: 800; color: #fdeccb; }
+.vl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 9px; }
+.vl-grid button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 84px; border-radius: 20px; font-weight: 700; font-size: 14px; color: #fff; background: linear-gradient(170deg, rgba(20,72,62,.85), rgba(8,34,30,.9)); border: 1px solid rgba(231,182,90,.28); transition: transform .16s, border-color .16s; } .vl-grid button:hover, .vl-grid button:focus-visible { transform: translateY(-3px); border-color: #f3cd80; }
+.vl-grid i { font-style: normal; font-size: 27px; line-height: 1; color: #f3cd80; }
+.venue-aside .vl-game { transform: translateY(70%); opacity: 0; pointer-events: none; } .venue-aside .vl-game * { pointer-events: none !important; }
+.venue-pick .vl-bar { top: 16px; }
+/* poker's stack of rows is the tallest thing here: its cards come down a size so the buttons stay on the screen */
+@media (min-width: 640px) { .vl-game .pk-hole .pc { --pc-w: clamp(3.3rem, 9.2dvh, 5.8rem); } .vl-game .pk-board { --bw: clamp(2.9rem, 8.4dvh, 5rem); } .vl-game .pk-felt { gap: 5px; padding: 10px 10px 12px; } }
+/* the coach has the left of the window and the place's label the right: a long tune title shortens before it reaches the tip */
+@media (min-width: 640px) { .venue-live:not(.venue-aside):has(.pt-coach) .vl-bar { max-width: calc(100% - 42px - min(44%, 460px)); } }
+.vl-bar button { flex: none; }
+@media (max-width: 639px) { .venue-live { --view: clamp(110px, 25dvh, 240px); } .vl-info b { display: none; } .vl-game .pt-coach { top: calc(6.8rem + env(safe-area-inset-top)); max-width: calc(100% - 28px); } .vl-bar { top: calc(3.6rem + env(safe-area-inset-top)); } .vl-grid { grid-template-columns: repeat(3, 1fr); } .vl-grid button { min-height: 68px; font-size: 12.5px; border-radius: 16px; } .vl-menu { padding: 14px; } .vl-game .tt-asking .tt-felt { height: clamp(226px, 28dvh, 300px); } .vl-info:has(~ [data-testid='venue-act']) { display: none; } .vl-bar button { padding: 8px 12px; } }
+@media (prefers-reduced-motion: reduce) { .vl-game { transition: none; } }

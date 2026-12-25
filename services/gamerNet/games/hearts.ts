@@ -196,19 +196,19 @@ export function coachTip(viewJson: string, seat: number): string {
   const hand = t.hands[seat] ?? []; if (!hand.length) return '';
   if (t.phase === 'pass') {
     const pick = botPass(hand).map(label).join(', ');
-    return `Pass ${t.pass === 'across' ? 'across' : `to the ${t.pass}`}: get rid of danger cards — the Q♠, A♠, K♠ and high hearts. Try ${pick}.`;
+    return `Pass ${t.pass === 'across' ? 'across' : `to the ${t.pass}`}: get rid of danger cards (the Q♠, A♠, K♠ and high hearts). Try ${pick}.`;
   }
   const first = t.trickNo === 0;
   const legal = legalCards(hand, t.trick, first, t.broken);
   const pick = botCard(hand, t.trick, first, t.broken);
-  if (first && !t.trick.length) return 'You hold the 2♣ — it must lead the first trick.';
+  if (first && !t.trick.length) return 'You hold the 2♣. It must lead the first trick.';
   const led = ledSuit(t.trick, R);
   if (!led) return !t.broken && legal.length < hand.length ? `Hearts aren't broken yet, so lead another suit. A low card like the ${label(pick)} is safe.` : `Lead low so someone else takes the trick: try the ${label(pick)}.`;
   const pts = trickPoints(t.trick.map(x => x.c));
-  if (first && legal.every(c => suitOf(c) === led)) return `No points can be played on the first trick — shed your highest club, the ${label(pick)}.`;
-  if (legal.every(c => suitOf(c) === led)) return pts ? `This trick has ${pts} point${pts > 1 ? 's' : ''} in it — play under the winning card if you can (${label(pick)}).` : `Follow ${({ S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' } as Record<string, string>)[led]}. The ${label(pick)} keeps you safe.`;
+  if (first && legal.every(c => suitOf(c) === led)) return `No points can be played on the first trick. Shed your highest club, the ${label(pick)}.`;
+  if (legal.every(c => suitOf(c) === led)) return pts ? `This trick has ${pts} point${pts > 1 ? 's' : ''} in it. Play under the winning card if you can (${label(pick)}).` : `Follow ${({ S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' } as Record<string, string>)[led]}. The ${label(pick)} keeps you safe.`;
   if (first) return `You're out of clubs, but no points may be played on the first trick. Throw the ${label(pick)}.`;
-  return pick === QS ? 'You\'re out of the suit led — dump the Q♠ on someone else!' : `You can't follow suit — a perfect chance to dump the ${label(pick)}.`;
+  return pick === QS ? 'You\'re out of the suit led. Dump the Q♠ on someone else!' : `You can't follow suit. A perfect chance to dump the ${label(pick)}.`;
 }
 
 function step(t: HeartsState, p: number, move: any): HeartsState | null {

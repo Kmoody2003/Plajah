@@ -64,6 +64,13 @@ export const CIRCUIT_NAMES: Record<string, string> = {
   superior_range_circuit: 'Superior Range Circuit',
   escarpment_circuit: 'Escarpment Circuit',
   pinewood_rally_stage: 'Pinewood Rally Stage',
+  lumina_night_street_circuit: 'Lumina Night Street Circuit',
+  lumina_bay_bridge_loop: 'Lumina Bay Bridge Loop',
+  belle_isle_street_circuit: 'Belle Isle Street Circuit',
+  belle_isle_heritage_course: 'Belle Isle Heritage Course',
+  vintners_vale_circuit: 'Vintner\'s Vale Circuit',
+  strait_point_circuit: 'Strait Point Circuit',
+  fjordgate_ring: 'Fjordgate Ring',
 };
 
 const prize = (p1: number): number[] => [1, 0.7, 0.55, 0.42, 0.34, 0.28, 0.23, 0.19, 0.16, 0.13, 0.1, 0.08].map((k) => Math.round((p1 * k) / 50) * 50);
@@ -77,27 +84,32 @@ export const SERIES: Series[] = [
   },
   {
     id: 'touring', name: 'Forth Touring Championship', tier: 2, color: '#4cc9f0', minPi: 500, maxPi: 699, entry: 4000, prize: prize(7000), champBonus: 15000,
-    blurb: 'Class B touring cars, door to door. Five rounds, all in the city.',
+    blurb: 'Class B touring cars, door to door. Six rounds: five in the city and a finale among the lagoons of Belle Isle.',
     licence: { name: 'National Licence', circuit: 'harbor_district_circuit', medal: 'silver', maxHits: 3 },
-    rounds: [{ circuit: 'ironport_grand_circuit', laps: 4 }, { circuit: 'harbor_district_circuit', laps: 3 }, { circuit: 'civic_riverfront_circuit', laps: 3 }, { circuit: 'ironworks_industrial_circuit', laps: 3 }, { circuit: 'riverwalk_arts_short_course', laps: 8 }],
+    rounds: [{ circuit: 'ironport_grand_circuit', laps: 4 }, { circuit: 'harbor_district_circuit', laps: 3 }, { circuit: 'civic_riverfront_circuit', laps: 3 }, { circuit: 'ironworks_industrial_circuit', laps: 3 }, { circuit: 'riverwalk_arts_short_course', laps: 8 },
+      { circuit: 'belle_isle_heritage_course', laps: 5 }],   // (new rounds go last: seasons under way keep their round numbers)
   },
   {
     id: 'gt', name: 'GT National', tier: 3, color: '#ffd166', minPi: 600, maxPi: 799, entry: 9000, prize: prize(12000), champBonus: 30000,
-    blurb: 'Class A GT cars. The championship leaves the city for the cliff and the Escarpment.',
+    blurb: 'Class A GT cars. The championship leaves the city for the cliff and the Escarpment, goes under the lights of Lumina Bay, and finishes on Belle Isle.',
     licence: { name: 'GT Licence', circuit: 'great_lakes_cliff_raceway', medal: 'silver', maxHits: 2 },
-    rounds: [{ circuit: 'great_lakes_cliff_raceway', laps: 2 }, { circuit: 'ironport_grand_circuit', laps: 4 }, { circuit: 'ironworks_industrial_circuit', laps: 3 }, { circuit: 'escarpment_circuit', laps: 1 }, { circuit: 'harbor_district_circuit', laps: 3 }, { circuit: 'civic_riverfront_circuit', laps: 3 }],
+    rounds: [{ circuit: 'great_lakes_cliff_raceway', laps: 2 }, { circuit: 'ironport_grand_circuit', laps: 4 }, { circuit: 'ironworks_industrial_circuit', laps: 3 }, { circuit: 'escarpment_circuit', laps: 1 }, { circuit: 'harbor_district_circuit', laps: 3 }, { circuit: 'civic_riverfront_circuit', laps: 3 },
+      { circuit: 'lumina_bay_bridge_loop', laps: 2 }, { circuit: 'lumina_night_street_circuit', laps: 4 },
+      { circuit: 'vintners_vale_circuit', laps: 4 }, { circuit: 'strait_point_circuit', laps: 4 }, { circuit: 'belle_isle_street_circuit', laps: 5 }],   // Lumina last (12-22): seasons under way keep their round numbers
   },
   {
     id: 'endurance', name: 'Mountain Endurance Series', tier: 4, color: '#ff9f1c', minPi: 700, maxPi: 899, entry: 16000, prize: prize(20000), champBonus: 50000,
     blurb: 'Class S1, long races in the mountains. Brakes, tyres and patience.',
     licence: { name: 'Endurance Licence', circuit: 'escarpment_circuit', medal: 'silver', maxHits: 2 },
-    rounds: [{ circuit: 'great_lakes_cliff_raceway', laps: 4 }, { circuit: 'escarpment_circuit', laps: 2 }, { circuit: 'superior_range_circuit', laps: 1 }, { circuit: 'ironport_grand_circuit', laps: 8 }],
+    rounds: [{ circuit: 'great_lakes_cliff_raceway', laps: 4 }, { circuit: 'escarpment_circuit', laps: 2 }, { circuit: 'superior_range_circuit', laps: 1 }, { circuit: 'ironport_grand_circuit', laps: 8 }, { circuit: 'fjordgate_ring', laps: 3 }, { circuit: 'strait_point_circuit', laps: 8 }],
   },
   {
     id: 'apex', name: 'Apex Championship', tier: 5, color: '#ff5d73', minPi: 800, maxPi: 989, entry: 30000, prize: prize(40000), champBonus: 120000,
-    blurb: 'Class S2. Eight rounds, every great circuit in Forth America. The title the game is named for.',
+    blurb: 'Class S2. Fourteen rounds, every great circuit in Forth America. The title the game is named for.',
     licence: { name: 'Apex Super Licence', circuit: 'superior_range_circuit', medal: 'gold', maxHits: 1 },
-    rounds: [{ circuit: 'ironport_grand_circuit', laps: 5 }, { circuit: 'great_lakes_cliff_raceway', laps: 3 }, { circuit: 'ironworks_industrial_circuit', laps: 4 }, { circuit: 'harbor_district_circuit', laps: 4 }, { circuit: 'escarpment_circuit', laps: 2 }, { circuit: 'civic_riverfront_circuit', laps: 4 }, { circuit: 'riverwalk_arts_short_course', laps: 10 }, { circuit: 'superior_range_circuit', laps: 1 }],
+    rounds: [{ circuit: 'ironport_grand_circuit', laps: 5 }, { circuit: 'great_lakes_cliff_raceway', laps: 3 }, { circuit: 'ironworks_industrial_circuit', laps: 4 }, { circuit: 'harbor_district_circuit', laps: 4 }, { circuit: 'escarpment_circuit', laps: 2 }, { circuit: 'civic_riverfront_circuit', laps: 4 }, { circuit: 'riverwalk_arts_short_course', laps: 10 }, { circuit: 'superior_range_circuit', laps: 1 },
+      { circuit: 'lumina_bay_bridge_loop', laps: 3 }, { circuit: 'lumina_night_street_circuit', laps: 5 },
+      { circuit: 'vintners_vale_circuit', laps: 5 }, { circuit: 'strait_point_circuit', laps: 5 }, { circuit: 'belle_isle_street_circuit', laps: 6 }, { circuit: 'fjordgate_ring', laps: 2 }],
   },
 ];
 export const SERIES_BY_ID: Record<string, Series> = Object.fromEntries(SERIES.map((s) => [s.id, s]));

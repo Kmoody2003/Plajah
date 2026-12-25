@@ -11,6 +11,7 @@
 //  - brake lines light with pedal pressure; the kit's springs are tinted by load (blue droop .. steel .. orange bump)
 // Nothing is built or updated until the view is first switched on; while it is off it costs nothing.
 // Shaft speeds are drawn at 1/25 of the real rate: real crank and propshaft speeds (up to ~900 rad/s) strobe at 60 fps and read as random.
+import { panelFoldOf } from './carFold';
 import * as THREE from 'three';
 import * as TG from 'three/webgpu';
 import { abs, dot, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl';
@@ -453,6 +454,7 @@ export function createXray(root: THREE.Object3D, kit: CarKit, spec: CarSpec, nod
     setOn(v: boolean): void {
       if (v === on) return;
       on = v;
+      panelFoldOf(root)?.hold(v);                                   // it ghosts the real panels, not the shell they are joined into
       if (on) { if (!built) build(); group.visible = true; ghostOn(); }
       else { group.visible = false; ghostOff(); tintSprings(undefined, true); }
     },

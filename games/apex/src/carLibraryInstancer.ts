@@ -11,6 +11,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
+import { farCarMaterial } from './tsl/libraryCarTsl';
+import { DETAIL_CARS, streetCars } from './streetCars';
 
 export type LibraryVehicleRole =
   | 'sedan'
@@ -63,7 +65,7 @@ const LIBRARY_DEFS: LibraryVehicleDef[] = [
   { role: 'van', glb: '/games/apex/car/swiftpack_van_base.glb', targetLen: 5.35, cellSize: 0.145, glassMinY: 1.22, glassMaxY: 1.92, glassZ0: 0.35, glassZ1: 2.15 },
   { role: 'taxi', glb: '/games/apex/car/apex_taxi_base.glb', targetLen: 4.65, cellSize: 0.12, glassMinY: 0.90, glassMaxY: 1.38, glassZ0: -1.38, glassZ1: 1.15 },
   { role: 'police', glb: '/games/apex/car/vernon_police_base.glb', targetLen: 4.75, cellSize: 0.12, glassMinY: 0.88, glassMaxY: 1.36, glassZ0: -1.40, glassZ1: 1.15 },
-  { role: 'truck', glb: '/games/apex/car/metropost_truck_base.glb', targetLen: 6.40, cellSize: 0.165, glassMinY: 1.35, glassMaxY: 2.15, glassZ0: 0.95, glassZ1: 2.65 },
+  { role: 'truck', glb: '/games/apex/car/metropost_truck_base.glb', targetLen: 4.95, cellSize: 0.128, glassMinY: 1.05, glassMaxY: 1.67, glassZ0: 0.74, glassZ1: 2.05 },
   { role: 'semi', glb: '/games/apex/car/valkyrie_semi_base.glb', targetLen: 7.40, cellSize: 0.185, glassMinY: 1.75, glassMaxY: 2.65, glassZ0: 0.60, glassZ1: 2.50 },
   { role: 'bus', glb: '/games/apex/car/vectis_urban12_base.glb', targetLen: 10.6, cellSize: 0.22, glassMinY: 1.35, glassMaxY: 2.55, glassZ0: -4.40, glassZ1: 4.70 },
   { role: 'shuttle', glb: '/games/apex/car/vectra_shuttle_base.glb', targetLen: 6.10, cellSize: 0.155, glassMinY: 1.25, glassMaxY: 2.15, glassZ0: -2.10, glassZ1: 2.35 },
@@ -197,6 +199,8 @@ function decimateAndNormalizeGlb(root: THREE.Object3D, def: LibraryVehicleDef): 
  * & lower trim, recessed dark grille, warm-white headlights, and crimson taillights!
  */
 function createInstancedCarMaterial(def: LibraryVehicleDef, size: THREE.Vector3, emissiveLights: boolean): THREE.MeshStandardMaterial {
+  // WebGPURenderer ignores onBeforeCompile: the zones below as a node material (without it every car was one flat colour)
+  if (isRegionWebGpuActive()) return farCarMaterial({ ...def, halfWid: size.x * 0.5, halfLen: size.z * 0.5, wheelY: def.role === 'truck' ? 0.44 : 0.36, wheelR: def.role === 'truck' ? 0.48 : 0.40 }, emissiveLights) as unknown as THREE.MeshStandardMaterial;
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.28,
@@ -424,8 +428,10 @@ export function populateChunkedLibraryCars(
   entries: Array<{ x: number; y: number; z: number; yaw: number; color: number; scaleZ?: number }>,
   models: Map<LibraryVehicleRole, DecimatedLibraryVehicle>,
   castShadow: boolean,
+  /** the full high tier the game started on (startTier.ts), not the live window.perfTier */
+  full: boolean,
 ): void {
-  const isMidGpu = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
+  const isMidGpu = !full;
   const baseRoles: LibraryVehicleRole[] = isMidGpu
     ? ['sedan', 'suv', 'coupe', 'pickup']
     : ['sedan', 'suv', 'coupe', 'pickup', 'estate', 'luxsuv', 'crew', 'van', 'taxi', 'police'];
@@ -456,13 +462,15 @@ export function populateChunkedLibraryCars(
     const mod = models.get(role);
     if (!mod) return;
     const im = new THREE.InstancedMesh(mod.geometry, mod.material, list.length);
+    parent.add(im);
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       q.setFromAxisAngle(up, c.yaw);
       sc.set(1, 1, c.scaleZ ?? 1);
       m4.compose(pos.set(c.x, c.y, c.z), q, sc);
       im.setMatrixAt(i, m4);
-      im.setColorAt(i, col.setHex(c.color));
+      im.setColorAt(i, col.setHex(DETAIL_CARS[role]?.own ?? c.color));
+      streetCars()?.addParked({ x: c.x, z: c.z, role, far: im, index: i, matrix: m4.clone(), color: c.color });
     }
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -472,6 +480,5 @@ export function populateChunkedLibraryCars(
     im.frustumCulled = true;
     im.userData.maxDist = isMidGpu ? 200 : 300;
     im.userData.maxShadowDist = effShadow ? 130 : 0;
-    parent.add(im);
   });
 }

@@ -50,6 +50,9 @@ export interface ClubVenueSpec {
   ceilingPiece: 'none' | 'mirrorBall' | 'fans' | 'chandelier';
   /** Column count per side wall. */
   columns: number;
+  /** Horseshoe booths, open towards the bandstand: centre, outer radius, the way each opens (radians: -PI/2 is straight at the band; 0 is +x) and, for a
+   *  box hung on the side wall, the height of its floor. The first is the one the game seats you in from its menu. */
+  booths: { x: number; z: number; r: number; face: number; up?: number }[];
 }
 
 export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
@@ -61,6 +64,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
     seating: 'tables', tables: 9, shell: 'arches', bar: true,
     palette: { lacquer: 0x07070a, wall: 0x0d1630, ceiling: 0x05070d, floor: 0x3a2618, brass: 0xd9ad5a, shell: 0x1a2440, velvet: 0x14183a },
     blue: 0x2f5cff, cove: 0x3a7bff, haze: 0.05, ceilingPiece: 'none', columns: 3,
+    booths: [{ x: 2.28, z: 6.42, r: 1.05, face: -1.87 }],
   },
   // New Orleans and the tent-show blues: a pine-floored dance hall on the river.
   'crescent-dance-hall': {
@@ -70,6 +74,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
     seating: 'dance', tables: 12, shell: 'arches', bar: true,
     palette: { lacquer: 0x0a0807, wall: 0x152038, ceiling: 0x0a0c14, floor: 0x7a5432, brass: 0xe0b462, shell: 0x2a2a3a, velvet: 0x3a1418 },
     blue: 0x3a64ff, cove: 0x4a86ff, haze: 0.036, ceilingPiece: 'fans', columns: 4,
+    booths: [{ x: 1.75, z: 11.1, r: 1.25, face: -1.7 }, { x: -1.9, z: 12.3, r: 1.25, face: -1.44 }],
   },
   // The big band: a tall ballroom, the band on tiers, the floor full of dancers.
   'starlight-ballroom': {
@@ -79,6 +84,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
     seating: 'dance', tables: 18, shell: 'ballroom', bar: true,
     palette: { lacquer: 0x060609, wall: 0x101a36, ceiling: 0x070a16, floor: 0x5a3a22, brass: 0xe8c66a, shell: 0x1c2442, velvet: 0x161a44 },
     blue: 0x3360ff, cove: 0x4f8dff, haze: 0.022, ceilingPiece: 'mirrorBall', columns: 5,
+    booths: [{ x: 0, z: 12.0, r: 1.3, face: -Math.PI / 2 }, { x: -3.5, z: 12.3, r: 1.3, face: -1.35 }, { x: 3.5, z: 12.3, r: 1.3, face: -1.79 }],
   },
   // Broadway: the show band on the stage of a theatre, proscenium and curtain behind them.
   'marquee-theatre': {
@@ -88,6 +94,7 @@ export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {
     seating: 'rows', tables: 0, shell: 'proscenium', bar: false,
     palette: { lacquer: 0x08060a, wall: 0x111a34, ceiling: 0x080a14, floor: 0x2a1a14, brass: 0xe6bf62, shell: 0x221a2a, velvet: 0x5a0f1e },
     blue: 0x3a62ff, cove: 0x4a80ff, haze: 0.02, ceilingPiece: 'chandelier', columns: 4,
+    booths: [{ x: 11.45, z: 9.2, r: 1.2, face: -2.42, up: 2.9 }],
   },
 };
 

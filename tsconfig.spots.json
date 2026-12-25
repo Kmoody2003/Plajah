@@ -1,0 +1,1 @@
+{ "extends": "./tsconfig.json", "compilerOptions": { "noEmit": true, "skipLibCheck": true }, "include": ["components/games/table/PlaySpots.tsx","components/games/table/VenueTable.tsx","games/apex/src/placeHost.ts","games/apex/src/musicVenues/booth*.ts"] }

@@ -8,6 +8,8 @@ import { wheelMaps } from './wheelMaterials';
 
 export interface CarRig {
   group: THREE.Group;
+  /** the moving groups of each wheel (carFold.ts merges an opponent's) */
+  wheelNodes?: { spin: THREE.Object3D; steer: THREE.Object3D; discMat: THREE.Material }[];
   /** rigs also take (..., wheelComp: each wheel's travel, m, + up into the arch, FL FR RL RR; wheelSpeed: each tyre's tread speed, m/s, 0 = locked;
    *  brakeHeat: rotor heat 0..1) as optional trailing arguments */
   update: (speed: number, steer: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly [number,number,number,number]) => void;

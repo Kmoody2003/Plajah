@@ -488,6 +488,33 @@ export class DriveInput {
     return fire;
   }
 
+  /** The wheel and pedals once more, right before the car is stepped. tick() runs at the start of the frame, and the world's own work comes between
+   *  the two: without this the car steered on a stick position that was already several milliseconds old. Buttons stay with tick(). */
+  resample(): DriveAxes {
+    const ax = this.axes;
+    if (!this.liveDriving || this.touchMode || !this.pad) return ax;
+    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+    const pad = pads[this.pad.index];
+    if (!pad || !pad.connected || pad.id !== this.pad.id) return ax;
+    this.pad = pad;
+    const { t, b } = this.pedalsOf(pad);
+    ax.throttle = t; ax.brake = b; ax.steer = -shapeSteerPad(pad.axes[0] ?? 0, this.stickDeadzone);
+    ax.analogPedals = t > 0 || b > 0;
+    return ax;
+  }
+
+  /** RT/LT triggers + the DirectInput axis[4]/axis[5] fallback, calibrated with a dead zone and a progressive curve */
+  private pedalsOf(pad: Gamepad): { t: number; b: number } {
+    let rawT = pad.buttons[7]?.value ?? 0, rawB = pad.buttons[6]?.value ?? 0;
+    if (pad.mapping !== 'standard' && !/xbox|xinput/i.test(pad.id) && pad.axes.length >= 6) {
+      if (rawT < 0.02 && pad.axes[5] !== undefined) rawT = Math.max(0, (pad.axes[5] + 1) * 0.5);
+      if (rawB < 0.02 && pad.axes[4] !== undefined) rawB = Math.max(0, (pad.axes[4] + 1) * 0.5);
+    }
+    return { t: shapeTrigger(rawT, 0.15), b: shapeTrigger(rawB, 0.35) };
+  }
+
+  private liveDriving = false;
+
   private pickActiveGamepad(): Gamepad | null {
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
     let firstStd: Gamepad | null = null;
@@ -515,6 +542,7 @@ export class DriveInput {
     let t = 0, b = 0, s = 0, hand = false, analogSteer = false, analogPedals = false, lx = 0, ly = 0, sy = 0, mvx = 0, mvy = 0, sprint = false;
     let mapOrbitX = 0, mapOrbitY = 0, mapZoom = 0, recenterCam = false, active = false;
 
+    this.liveDriving = false;
     const pad = this.pickActiveGamepad();
     this.pad = pad;
     ax.connected = !!pad;
@@ -536,15 +564,7 @@ export class DriveInput {
       };
       const tapped = (i: number): boolean => this.latched.has(i) && !down(i);
 
-      // Standard RT/LT triggers + DirectInput axis[4]/axis[5] fallback, calibrated with deadzone & progressive modulation
-      let rawT = bt(7);
-      let rawB = bt(6);
-      if (pad.mapping !== 'standard' && !/xbox|xinput/i.test(pad.id) && pad.axes.length >= 6) {
-        if (rawT < 0.02 && pad.axes[5] !== undefined) rawT = Math.max(0, (pad.axes[5] + 1) * 0.5);
-        if (rawB < 0.02 && pad.axes[4] !== undefined) rawB = Math.max(0, (pad.axes[4] + 1) * 0.5);
-      }
-      t = shapeTrigger(rawT, 0.15);
-      b = shapeTrigger(rawB, 0.35);
+      ({ t, b } = this.pedalsOf(pad));
       const lsX = shape(pad.axes[0] ?? 0);
       const lsSteer = shapeSteerPad(pad.axes[0] ?? 0, this.stickDeadzone);
       const lsY = shape(pad.axes[1] ?? 0);
@@ -665,6 +685,7 @@ export class DriveInput {
         this.clearFocus();
         s = -lsSteer;
         analogSteer = true;
+        this.liveDriving = true;
         if (t > 0 || b > 0) analogPedals = true;
         sy = -lsY;
         hand = down(0);

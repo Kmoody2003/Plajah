@@ -56,3 +56,13 @@ test('grading: a bench at the road surface under the open road; only a narrow cu
   assert.ok(Math.abs(heights[mj * W + mi] - r.y[(r.tunnels[0].from + r.tunnels[0].to) >> 1]) < 1);
   assert.ok(Math.abs(heights[sj * W + si] - hill(0, (sj - H / 2) * mpp)) < 0.01, 'the hill beside the tunnel is left alone');
 });
+
+test('a hidden road goes round ground it must keep off (a race track)', () => {
+  const flat = () => 20, keepOff = (x: number, z: number) => Math.abs(x) < 60 && z > -400 && z < 5000;   // a track across the straight way, open past z = -400
+  const way = routeWay([-1200, 0], [1200, 0], flat, 0.1, keepOff);
+  assert.ok(way.some((p) => p[1] < -380), 'it goes round the end');
+  for (let i = 0; i + 1 < way.length; i++) for (let t = 0; t <= 1; t += 0.02) {
+    const x = way[i][0] + (way[i + 1][0] - way[i][0]) * t, z = way[i][1] + (way[i + 1][1] - way[i][1]) * t;
+    assert.ok(!(Math.abs(x) < 45 && z > -385), `on the track at ${Math.round(x)}, ${Math.round(z)}`);
+  }
+});
