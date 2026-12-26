@@ -3,6 +3,7 @@
 import type { MatchDoc } from '../../../services/gamerNet/match';
 import type { PoolGame, PoolMove, Seat } from '../../../services/gamerNet/games/pool';
 import { GRACE_MS, POOL_IDS, TURN_MS, type OnlinePool, type PoolOptions } from '../../../services/gamerNet/games/poolOnline';
+import type { SyncedStyle } from '../../../services/gamerNet/cosmetics/sync';
 import { RealtimeClient, type RtEvent } from '../../../services/realtime/client';
 
 const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname), AS = new URLSearchParams(location.search).get('as');
@@ -29,7 +30,8 @@ export interface Cup { id: string; name: string; status: string; startsAt: numbe
 export interface MyCup { status: string; registered: boolean; matchId: string; result: string; bye: boolean; place: number; opponent: { name: string } | null }
 const id = encodeURIComponent;
 export const server = {
-  me: () => call<{ profile: { name: string; games: Record<string, Stats> } }>('GET', '/me'),
+  me: () => call<{ profile: { uid: string; name: string; games: Record<string, Stats> } }>('GET', '/me'),
+  style: () => call<{ style: SyncedStyle }>('GET', '/parlor'), keepStyle: (style: SyncedStyle) => call<{ style: SyncedStyle }>('PUT', '/parlor', { style }),
   queue: (g: PoolGame) => call<{ status: string; matchId?: string }>('POST', '/queue', { game: POOL_IDS[g] }), poll: (g: PoolGame) => call<{ status: string; matchId?: string }>('GET', `/queue?game=${POOL_IDS[g]}`), unqueue: (g: PoolGame) => call<{ status: string; matchId?: string }>('DELETE', `/queue?game=${POOL_IDS[g]}`),
   invite: (g: PoolGame, options: PoolOptions) => call<{ matchId: string; code: string }>('POST', '/private', { game: POOL_IDS[g], options }), join: (code: string, auto = false) => call<{ matchId: string; game: string; code?: string; fresh?: boolean; host?: boolean; hostName?: string }>('POST', '/join', { code, auto }),
   match: (m: string) => call<View>('GET', `/match/${id(m)}`), move: (m: string, move: PoolMove, v: number) => call<View>('POST', `/match/${id(m)}/move`, { move, v }), resign: (m: string) => call<View>('POST', `/match/${id(m)}/resign`, {}), rematch: (m: string) => call<View>('POST', `/match/${id(m)}/rematch`, {}),

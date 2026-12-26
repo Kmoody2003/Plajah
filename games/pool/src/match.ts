@@ -54,17 +54,17 @@ export class MatchUi {
   show(html: string, act: (k: string) => void, cls = ''): void { this.card.innerHTML = `<div class="card ${cls}" role="dialog" aria-modal="true" aria-labelledby="cardT">${html}</div>`; this.act = act; this.card.hidden = false; this.host.classList.add('asking'); this.card.querySelector<HTMLElement>('.main')?.focus({ preventScroll: true }); }
 
   /** Choose a match. */
-  setup(done: (s: Setup) => void, practice: () => void, resume: Match | null, carry: () => void, cancel?: () => void, online?: () => void): void {
+  setup(done: (s: Setup) => void, practice: () => void, resume: Match | null, carry: () => void, cancel?: () => void, online?: () => void, more?: { learn: string; locker: string; go: (k: 'learn' | 'locker') => void }): void {
     const p = this.pick, rec = record(), on = (v: boolean): string => `aria-pressed="${v}"`, seg = (k: string, list: Array<[string | number, string]>, now: string | number): string => `<div class="row">${list.map(([v, n]) => `<button class="pill" data-k="${k}:${v}" ${on(v === now)}>${n}</button>`).join('')}</div>`;
     const draw = (focus?: string): void => {
       const top = this.card.querySelector('.card')?.scrollTop ?? 0;
       this.show(`<header><h2 id="cardT">Play pool</h2>${cancel ? btn('Close', 'cancel') : ''}</header>${resume ? `<button class="resume" data-k="resume"><b>Carry on</b><span>${resume.s.game === 'eight' ? '8-ball' : '9-ball'} against ${resume.foe?.name ?? 'a friend'}, ${resume.s.score[0]}–${resume.s.score[1]}</span></button>` : ''}
-      ${online ? `<button class="resume online" data-k="online"><b>Play online</b><span>Ranked, or invite a friend</span></button>` : ''}<h3>Game</h3>${seg('game', [['eight', '8-ball'], ['nine', '9-ball']], p.game)}
+      ${online ? `<button class="resume online" data-k="online"><b>Play online</b><span>Ranked, or invite a friend</span></button>` : ''}${more ? `<div class="pair"><button class="resume" data-k="learn"><b>Lessons</b><span>${more.learn}</span></button><button class="resume" data-k="locker"><b>Locker</b><span>${more.locker}</span></button></div>` : ''}<h3>Game</h3>${seg('game', [['eight', '8-ball'], ['nine', '9-ball']], p.game)}
       <h3>Opponent</h3><div class="foes">${POOL_PLAYERS.map((f) => `<button data-k="foe:${f.id}" ${on(p.foe === f.id)}><img src="/games/pool/faces/${f.id}.webp" alt="" width="64" height="64"><span><b>${f.name}</b><i>${f.level}${rec[f.id] ? ` · you ${rec[f.id][0]}, ${f.name.split(' ')[0]} ${rec[f.id][1]}` : ''}</i><small>${f.about}</small></span></button>`).join('')}<button class="friend" data-k="foe:friend" ${on(p.foe === 'friend')}><span><b>Two players</b><small>Take turns on this screen.</small></span></button></div>
       <h3>First to</h3>${seg('race', RACES.map((n) => [n, n === 1 ? '1 rack' : `${n} racks`]), p.race)}
       ${p.game === 'eight' ? `<h3>Calling</h3>${seg('calls', [['house', 'Call only the 8'], ['every', 'Call every shot']], p.calls)}` : ''}
       <footer>${btn('Free practice', 'practice')}${btn('Start', 'start', true)}</footer>`, (k) => {
-        const [what, v] = k.split(':'); if (k === 'start') { write(SETUP, p); this.close(); done({ ...p }); return; } if (k === 'practice') { this.close(); practice(); return; } if (k === 'resume') { this.close(); carry(); return; } if (k === 'cancel') { this.close(); cancel?.(); return; } if (k === 'online') { online?.(); return; }
+        const [what, v] = k.split(':'); if (k === 'start') { write(SETUP, p); this.close(); done({ ...p }); return; } if (k === 'practice') { this.close(); practice(); return; } if (k === 'resume') { this.close(); carry(); return; } if (k === 'cancel') { this.close(); cancel?.(); return; } if (k === 'online') { online?.(); return; } if (k === 'learn' || k === 'locker') { more?.go(k); return; }
         if (what === 'game') p.game = v as PoolGame; else if (what === 'foe') p.foe = v as Setup['foe']; else if (what === 'race') p.race = Number(v); else if (what === 'calls') p.calls = v as Setup['calls']; draw(k);
       }, 'big'); const c = this.card.querySelector<HTMLElement>('.card')!; c.scrollTop = top; if (focus) c.querySelector<HTMLElement>(`[data-k="${focus}"]`)?.focus({ preventScroll: true });
     }; draw();
@@ -76,19 +76,19 @@ export class MatchUi {
     this.show(`<h2 id="cardT">${m.foe || m.net ? 'Your choice' : `${nameOf(m, m.s.turn)}, your choice`}</h2><p>${text}</p><footer>${picks(m.s).map((p, i) => btn(words[p], p, !i)).join('')}</footer>`, (k) => { this.close(); done(k as Pick); });
   }
   /** The rack, or the match, is over. */
-  over(m: Match, next: () => void, again: () => void, change: () => void): void {
+  over(m: Match, next: () => void, again: () => void, change: () => void, extra = ''): void {
     const s = m.s, w = s.last!.won!, done = s.phase === 'over', n = nameOf(m, w), line = (a: string, f: (l: Line) => string | number): string => `<tr><td>${f(m.lines[0])}</td><th>${a}</th><td>${f(m.lines[1])}</td></tr>`;
     this.show(`<h2 id="cardT">${done ? (n === 'You' ? 'You win the match' : `${n} wins the match`) : n === 'You' ? 'Your rack' : `${n}’s rack`}</h2><p>${ending(m)}</p><div class="big2"><span>${nameOf(m, 0)}</span><b>${s.score[0]}</b><i>–</i><b>${s.score[1]}</b><span>${nameOf(m, 1)}</span></div>
-      ${done ? `<table>${line('Shots', (l) => l.shots)}${line('Scoring shots', (l) => (l.shots ? `${Math.round((100 * l.made) / l.shots)}%` : '0%'))}${line('Best run', (l) => l.best)}${line('Fouls', (l) => l.fouls)}</table>` : `<p class="small">First to ${s.race}. ${nameOf(m, s.breaker ? 0 : 1)} break${nameOf(m, s.breaker ? 0 : 1) === 'You' ? '' : 's'} next.</p>`}
+      ${done ? `<table>${line('Shots', (l) => l.shots)}${line('Scoring shots', (l) => (l.shots ? `${Math.round((100 * l.made) / l.shots)}%` : '0%'))}${line('Best run', (l) => l.best)}${line('Fouls', (l) => l.fouls)}</table>` : `<p class="small">First to ${s.race}. ${nameOf(m, s.breaker ? 0 : 1)} break${nameOf(m, s.breaker ? 0 : 1) === 'You' ? '' : 's'} next.</p>`}${extra}
       <footer>${done ? btn('Change match', 'change') + btn('Play again', 'again', true) : btn('Next rack', 'next', true)}</footer>`, (k) => { this.close(); (k === 'next' ? next : k === 'again' ? again : change)(); });
   }
 
   /** A rack of an online match is over: the next one is racked for both, so there is nothing to press. */
   between(m: Match): void { const s = m.s, w = s.last!.won!, n = nameOf(m, w), first = m.net!.me, next = nameOf(m, s.breaker ? 0 : 1); this.show(`<h2 id="cardT">${n === 'You' ? 'Your rack' : `${n}’s rack`}</h2><p>${ending(m)}</p><div class="big2"><span>${nameOf(m, first)}</span><b>${s.score[first]}</b><i>–</i><b>${s.score[first ? 0 : 1]}</b><span>${nameOf(m, first ? 0 : 1)}</span></div><p class="small">First to ${s.race}. ${next} break${next === 'You' ? '' : 's'} next.</p>`, () => 0); }
   /** An online match is over. */
-  done(m: Match, o: { rating: string; vote: string; again: boolean }, act: (k: string) => void): void {
+  done(m: Match, o: { rating: string; vote: string; again: boolean; extra?: string }, act: (k: string) => void): void {
     const N = m.net!, d = N.view.match, me = N.me, foe = me ? 0 : 1, s = m.s, won = d.winnerSeat === me, other = nameOf(m, foe), why = d.endReason === 'resign' ? (won ? `${other} left the match.` : 'You left the match.') : d.endReason === 'timeout' ? (won ? `${other} ran out of time.` : 'You ran out of time twice.') : d.endReason === 'line' && s.last?.how ? ending(m) : '', row = (a: string, f: (l: Line) => string | number): string => `<tr><td>${f(m.lines[me])}</td><th>${a}</th><td>${f(m.lines[foe])}</td></tr>`;
-    this.show(`<h2 id="cardT">${won ? 'You win the match' : `${other} wins the match`}</h2>${why ? `<p>${why}</p>` : ''}<div class="big2"><span>You</span><b>${s.score[me]}</b><i>–</i><b>${s.score[foe]}</b><span>${other}</span></div>${o.rating ? `<p class="rate">${o.rating}</p>` : ''}
+    this.show(`<h2 id="cardT">${won ? 'You win the match' : `${other} wins the match`}</h2>${why ? `<p>${why}</p>` : ''}<div class="big2"><span>You</span><b>${s.score[me]}</b><i>–</i><b>${s.score[foe]}</b><span>${other}</span></div>${o.rating ? `<p class="rate">${o.rating}</p>` : ''}${o.extra ?? ''}
       ${N.whole ? '<table>' : '<table hidden>'}${row('Shots', (l) => l.shots)}${row('Scoring shots', (l) => (l.shots ? `${Math.round((100 * l.made) / l.shots)}%` : '0%'))}${row('Best run', (l) => l.best)}${row('Fouls', (l) => l.fouls)}</table>${o.vote ? `<p class="small" role="status">${o.vote}</p>` : ''}<footer>${btn(N.tourney ? 'Back to the tournament' : 'Play someone else', 'online', !o.again)}${o.again ? btn('Play again', 'again', true) : ''}</footer>`, act);
   }
   /** Leaving an online match costs it. */

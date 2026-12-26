@@ -49,7 +49,7 @@ const GLASS_TINT: Record<string, number[]> = {
 const PAINT = [[1, 0.98, 0.94], [1, 0.93, 0.8], [0.96, 0.78, 0.5], [0.95, 0.74, 0.68], [0.96, 0.68, 0.52], [0.8, 0.9, 0.74], [0.74, 0.84, 0.94], [1, 0.95, 0.88]];
 const lin = (v: number): number => (v / 255) ** 2.2;
 
-export function buildLuminaCity(o: { plan: LuminaPlan; tier: 'low' | 'mid' | 'high'; maxTexSize: number; anisotropy: number; reach?: number; /** drawn by WebGL: the short version of the lighting */ simple?: boolean; /** three's WebGLRenderer, which cannot draw node materials */ webgl?: boolean }): LuminaCity {
+export function buildLuminaCity(o: { plan: LuminaPlan; tier: 'low' | 'mid' | 'high'; maxTexSize: number; anisotropy: number; reach?: number; /** drawn by WebGL: the short version of the lighting */ simple?: boolean; /** three's WebGLRenderer, which cannot draw node materials */ webgl?: boolean; /** builds an object's shaders off the frame */ warm?: (root: THREE.Object3D) => void | Promise<unknown> }): LuminaCity {
   const group = new THREE.Group(); group.name = 'lumina-city';
   const T = o.plan.towers, reach = o.reach ?? (o.tier === 'high' ? 420 : o.tier === 'mid' ? 330 : 230);
   const number = new Map(T.map((t, i) => [t, i]));
@@ -174,6 +174,8 @@ export function buildLuminaCity(o: { plan: LuminaPlan; tier: 'low' | 'mid' | 'hi
   })();
   ready.then(() => console.log('lumina city', T.length, 'buildings', cells.size, 'blocks', group.children.length, 'meshes', built.reduce((n, q) => n + q.tris, 0), 'triangles far'), (e) => console.error('lumina city failed', e));
 
+  // a material's first street-detail mesh: its shader is built while the block still shows from the far view, or the block would be missing until it is done
+  const warmed = new Set<string>();
   let busy = false, checked = -1;
   const step = (cam: { x: number; z: number }): void => {
     let want: { c: Cell; d: number } | null = null;
@@ -184,8 +186,13 @@ export function buildLuminaCity(o: { plan: LuminaPlan; tier: 'low' | 'mid' | 'hi
     }
     if (!want || busy) return;
     const c = want.c; busy = true; c.state = 'pending';
-    build(c.list, 1).then((r) => {
-      c.near = nearMeshes(r); for (const m of c.near) group.add(m); showFar(c, false); c.state = 'near';
+    build(c.list, 1).then(async (r) => {
+      const near = nearMeshes(r), fresh = o.warm ? near.filter((m) => !warmed.has(m.name)) : [];
+      if (fresh.length) {
+        const wait = new THREE.Group(); wait.name = 'lumina-warm'; wait.visible = false; wait.add(...fresh); group.add(wait);
+        try { await o.warm!(wait); } finally { group.remove(wait); } for (const m of fresh) { m.visible = true; warmed.add(m.name); }
+      }
+      c.near = near; group.add(...near); showFar(c, false); c.state = 'near';
     }).catch((e) => { c.state = 'far'; console.error('lumina block', e); }).finally(() => { busy = false; });
   };
   return {
@@ -193,7 +200,7 @@ export function buildLuminaCity(o: { plan: LuminaPlan; tier: 'low' | 'mid' | 'hi
     footprints: T.map((t) => ({ x: t.x, z: t.z, w: t.w, d: t.d, rotY: t.rotY, h: t.heightM })),
     lean(on) {
       leanOn = on;
-      for (const r of built) { if (!on && !r.split) split(r, r.meshes[0].geometry, { ranges: [...cells.values()].filter((c) => c.region === r).flatMap((c) => c.ranges) }); if (on) { group.remove(...r.split ?? []); group.add(...r.meshes); } else { group.remove(...r.meshes); group.add(...r.split!); } }   // taken out, not hidden: the background shader builder shows again what it finds hidden
+      for (const r of built) { if (!on && !r.split) split(r, r.meshes[0].geometry, { ranges: [...cells.values()].filter((c) => c.region === r).flatMap((c) => c.ranges) }); if (on) { group.remove(...r.split ?? []); group.add(...r.meshes); } else { group.remove(...r.meshes); group.add(...r.split!); } }
       for (const c of cells.values()) c.near?.forEach((m, i) => { m.castShadow = castsShadow(m.name) && (i === 0 || !on); });
     },
     update(t, night, cam, wet = 0, overcast = 0) {

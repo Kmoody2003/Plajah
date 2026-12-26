@@ -2,6 +2,7 @@
 // players, synced to their account (./cloud.ts). Their XP also never drops below what their Gamer Ledger proves.
 import { useEffect, useState } from 'react';
 import { GROOVE_TEMPOS } from '../rhythm/checkersGroove';
+import { blankPool, cleanPool, poolItem, poolOwned, type PoolKind, type PoolProgress } from './pool';
 import { DECK_SKINS, VENUES, XP, isUnlocked, skinById, venueById, tierOf, type DeckSkin, type ParlorProgress, type SkinTier, type Venue } from './catalog';
 
 const KEY = 'plajah.parlor.style.v1';
@@ -18,6 +19,8 @@ export interface StyleState extends ParlorProgress {
   owner: string;
   /** Best Rhythm Checkers score per tempo; synced, higher score wins. */
   groove: Record<string, number>;
+  /** Pool lessons, stars, wins and looks. The game writes the same record (./poolStore.ts). */
+  pool?: PoolProgress;
 }
 
 export const blankStyle = (): StyleState => ({ skin: 'parlor', venue: 'grand-parlor', xp: 0, skinWins: {}, ledgerXp: 0, chosenAt: 0, owner: '', groove: {} });
@@ -45,6 +48,13 @@ export function equipVenue(id: string): boolean {
   write({ ...s, venue: id, chosenAt: Date.now() }); return true;
 }
 
+/** Put on a cue, cloth, ball set or table finish that has been earned. */
+export function equipPool(kind: PoolKind, id: string): boolean {
+  const s = readStyle(), pool = cleanPool(s.pool ?? blankPool()), item = poolItem(id, kind);
+  if (item.id !== id || !poolOwned(item, pool)) return false;
+  write({ ...s, pool: { ...pool, worn: { ...pool.worn, [kind]: id }, at: Date.now() } }); return true;
+}
+
 /** Record a finished game or lesson. A win also counts toward the equipped skin's upgrade. */
 export function recordParlor(kind: 'play' | 'win' | 'lesson') {
   const s = readStyle();
@@ -65,7 +75,7 @@ export const grooveBest = (tempo: string, s = readStyle()) => s.groove?.[tempo] 
 
 /** Ledger floor: verified parlor plays and wins (from GET /api/gamer/me). */
 export function applyLedger(games: Record<string, { wins: number; losses: number; draws: number }>, localPlays = 0) {
-  const PARLOR = ['chess', 'checkers', 'dominoes', 'spades', 'euchre', 'bidwhist', 'hearts', 'tunk', 'holdem', 'ttt', 'solitaire', 'blackjack'];
+  const PARLOR = ['chess', 'checkers', 'dominoes', 'spades', 'euchre', 'bidwhist', 'hearts', 'tunk', 'holdem', 'ttt', 'solitaire', 'blackjack', 'pool8', 'pool9'];
   let xp = 0;
   for (const id of PARLOR) { const g = games[id]; if (g) xp += (g.wins + g.losses + g.draws) * XP.play + g.wins * XP.win; }
   xp += Math.min(localPlays, 500) * 2;

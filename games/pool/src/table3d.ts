@@ -1,14 +1,17 @@
 // The table, drawn from the same numbers the physics uses, so a ball always meets the rubber you see.
 // World: x along the table, y up (0 = the cloth), z = −(the physics' y).
 import * as THREE from 'three';
-import { Fn, abs, float, max, mix, normalWorld, positionWorld, smoothstep, step, texture as tex, vec2, vec3 } from 'three/tsl';
+import { Fn, abs, dot, float, max, mix, normalWorld, positionWorld, smoothstep, step, texture as tex, uniform, vec2, vec3 } from 'three/tsl';
 import * as GPU from 'three/webgpu';
 import type { TableShape } from '../../../playkit/physics/billiards';
 import { POOL_ROOM } from '../../../services/jazz/club/poolRoomKit';
 import type { TableLight } from './light3d';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export const CLOTH_COLOURS = { green: 0x25634c, blue: 0x24598a, wine: 0x74202f } as const;
+/** The wood: how it is stained, how much of the walnut's own brown it keeps, and the line let in round the edge. */
+const stain = uniform(new THREE.Vector3(0.62, 0.5, 0.44)), brown = uniform(1), inlay = uniform(new THREE.Vector3(0.62, 0.42, 0.21));
+const WOODS: Record<string, { stain: [number, number, number]; brown: number; inlay: [number, number, number] }> = { walnut: { stain: [0.62, 0.5, 0.44], brown: 1, inlay: [0.62, 0.42, 0.21] }, cherry: { stain: [1.05, 0.42, 0.26], brown: 1, inlay: [0.72, 0.54, 0.3] }, ebony: { stain: [0.15, 0.13, 0.13], brown: 0.5, inlay: [0.78, 0.5, 0.16] }, ash: { stain: [2.0, 1.94, 1.86], brown: 0.08, inlay: [0.03, 0.025, 0.02] } };
+export function dressTable(id: string): void { const w = WOODS[id] ?? WOODS.walnut; stain.value.set(...w.stain); brown.value = w.brown; inlay.value.set(...w.inlay); }
 
 /** Walnut: long wavering grain with darker bands, drawn once. */
 export function walnut(): THREE.Texture {
@@ -57,7 +60,7 @@ export function buildTable(t: TableShape, light: TableLight): TableView {
     const p: any = light.here(positionWorld), side: any = step(abs(p.z).sub(HY), abs(p.x).sub(HX)), top: any = smoothstep(0.7, 0.95, normalWorld.y), q: any = mix(vec2(p.x, p.z.add(p.y)), vec2(p.z, p.x.add(p.y)), side), a: any = tex(grain, q.mul(vec2(0.42, 1.7)).add(vec2(side.mul(0.37), 0))).rgb;
     const out: any = max(abs(p.x).sub(HX), abs(p.z).sub(HY)), line: any = smoothstep(0.0021, 0.0013, abs(out.sub(0.158))).mul(top), mitre: any = smoothstep(0.0011, 0.0003, abs(abs(p.x).sub(HX).sub(abs(p.z).sub(HY)))).mul(top);
     const throat: any = smoothstep(0.5, 0.2, normalWorld.y).mul(step(out, 0.172)); // where the frame is cut for a pocket it is lined with leather
-    return mix(mix(a.mul(vec3(0.62, 0.5, 0.44)), vec3(0.62, 0.42, 0.21), line).mul(mitre.mul(-0.6).add(1)), vec3(0.012, 0.007, 0.005), throat);
+    return mix(mix(mix(vec3(dot(a, vec3(0.3, 0.6, 0.1))), a, brown).mul(stain), inlay, line).mul(mitre.mul(-0.6).add(1)), vec3(0.012, 0.007, 0.005), throat);
   })() });
   const leather = light.finish({ colour: vec3(0.03, 0.017, 0.011), rough: 0.5, shine: 0.7 }), brass = light.finish({ colour: vec3(0.78, 0.53, 0.22), rough: 0.24, metal: 1 }), pearl = light.finish({ colour: vec3(0.78, 0.74, 0.66), rough: 0.12 }), dark = new THREE.MeshBasicMaterial({ color: 0x020101 }); leather.side = THREE.DoubleSide;
   const bed = flat(new THREE.Shape(outline(t, 0.052, 'cut', 0)), 0, light.cloth(wear())); group.add(bed);

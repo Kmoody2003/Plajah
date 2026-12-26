@@ -357,6 +357,59 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
     directUrl: '/games/apex/play/region.html',
   },
 
+  // ── POOL (Playkit table physics in the Blue Lantern pool room; docs/POOL_PLAN.md) ─────────────────
+  {
+    id: 'pool',
+    coverGlyph: '⑧',
+    title: 'Pool',
+    subtitle: '8-Ball and 9-Ball in the Blue Lantern Pool Room',
+    category: 'PARLOR_BOARD_WORD',
+    categoryLabel: 'Table Sports',
+    badge: 'New',
+    engine: 'Plajah Playkit (3D)',
+    playersLabel: '1 or 2 Players · vs Computer · Online Ranked · Invite a Friend',
+    duration: '5–20 Min Matches',
+    accentGradient: 'from-emerald-600/30 via-emerald-950/30 to-black',
+    accentColor: '#f2c94c',
+    thumbnailUrl: '/games/pool/screenshots/break.jpg',
+    screenshots: [
+      { url: '/games/pool/screenshots/break.jpg', caption: 'Lining up the break, with the club stage through the arch' },
+      { url: '/games/pool/screenshots/match.jpg', caption: 'Deacon Price, the house pro, takes his shot' },
+      { url: '/games/pool/screenshots/lesson.jpg', caption: 'A challenge: pot the ball and stop in the ring' },
+      { url: '/games/pool/screenshots/locker.jpg', caption: 'The locker: cues, cloths, ball sets and table woods you earn by playing' },
+    ],
+    description: 'Real 8-ball and 9-ball in a jazz club back room. Draw the cue back, let go, and the balls roll, spin and bank as they should.',
+    longDescription: 'Pool in the back room of the Blue Lantern, with the band playing through the arch. The physics covers follow, draw, side spin, banks and jump shots, and 8-ball and 9-ball are played by the full rules with every foul called for you. Play four club regulars from friendly to house pro, a friend on the same screen, or people online. Ten lessons teach the game on the real table, and a coach suggests shots and tells you why you missed.',
+    features: [
+      '8-ball and 9-ball with fouls, called pockets, safeties and push-outs',
+      'Four computer players: Junie, Otis, Carmen and Deacon',
+      'Online ranked matches, or invite a friend with a link or code',
+      'Ten lessons on the real table and twelve three-star challenges',
+      'A coach that suggests a shot and explains a miss',
+      'Cues, cloths, ball sets and table woods earned by playing, never bought',
+    ],
+    controls: [
+      'Mouse or touch: click where to aim, draw the cue back and let go to shoot',
+      'Strike point: drag the dot on the white ball for spin · Raise the cue with the slider beside it',
+      'Controller: left stick aims and tips the cue, right stick sets power, A shoots',
+      'Keyboard: arrows aim, hold Space for power, W A S D spin, G asks the coach',
+    ],
+    commercial: {
+      tagline: 'THE BAND IS ON. THE TABLE IS OPEN.',
+      durationSec: 12,
+      musicVibe: 'Blue Lantern jazz',
+      scenes: [
+        { headline: 'RACK THEM UP', subline: '8-ball and 9-ball by the full rules', callout: 'BLUE LANTERN POOL ROOM', imageUrl: '/games/pool/screenshots/break.jpg', accentColor: '#f2c94c' },
+        { headline: 'BEAT THE HOUSE PRO', subline: 'Four regulars, or someone online', callout: 'RANKED OR WITH A FRIEND', imageUrl: '/games/pool/screenshots/match.jpg', accentColor: '#4fb58a' },
+        { headline: 'LEARN EVERY /games/pool/screenshots/', subline: 'Lessons, challenges and a coach', callout: 'PLAY POOL', imageUrl: '/games/pool/screenshots/lesson.jpg', accentColor: '#f2c94c' },
+      ],
+    },
+    achievementTriggers: ['pool8.first-win', 'pool8.streak-3', 'pool8.wins-10', 'pool8.rating-1400', 'pool9.first-win', 'pool9.streak-3', 'pool9.wins-10', 'pool9.rating-1400'],
+    synergy: { inviteFriend: true, liveStream: true, postToFeed: true },
+    launch: { type: 'iframe', url: '/games/pool/play/index.html', title: 'Pool' },
+    directUrl: '/games/pool/play/index.html',
+  },
+
   // ── RIFT REALM (rhythm shooter, Plajah first-party; bridge config 'rift-realm' in first-party-games) ─────────────────
   {
     id: 'rift-realm',

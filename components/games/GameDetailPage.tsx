@@ -36,7 +36,14 @@ interface GameDetailPageProps {
 }
 
 /** Gamer Network game ids that have ranked boards (registry GAMES). */
-const BOARD_ID: Record<string, string> = { 'cyber-ttt': 'ttt', chess: 'chess', checkers: 'checkers', dominoes: 'dominoes', spades: 'spades', euchre: 'euchre', bidwhist: 'bidwhist' };
+const BOARD_ID: Record<string, string> = { 'cyber-ttt': 'ttt', chess: 'chess', checkers: 'checkers', dominoes: 'dominoes', spades: 'spades', euchre: 'euchre', bidwhist: 'bidwhist', pool: 'pool8' };
+
+/** How a ranked table achievement is earned, from its id (services/gamerNet/score.ts tableAchievements). */
+const howEarned = (id: string): string | null => {
+  const [game, what] = id.split('.');
+  const how: Record<string, string> = { 'first-win': 'Win your first online match', 'streak-3': 'Win 3 online matches in a row', 'wins-10': 'Win 10 online matches', 'rating-1400': 'Reach a rating of 1400' };
+  return how[what] ? `${game === 'pool8' ? '8-ball: ' : game === 'pool9' ? '9-ball: ' : ''}${how[what]}` : null;
+};
 
 export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, onPlayNow, onGoLive }) => {
   useConcourseFont();
@@ -100,7 +107,7 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
         void gamer.history(r.profile.uid, 40).then(h => {
           if (!alive || failed(h)) return;
           const hit = (h.entries ?? [])
-            .filter(e => e.game === game.id || (game.id === 'cyber-ttt' && e.game === 'ttt'))
+            .filter(e => e.game === game.id || (game.id === 'cyber-ttt' && e.game === 'ttt') || (game.id === 'pool' && /^pool[89]$/.test(e.game ?? '')))
             .sort((a, b) => b.at - a.at)[0];
           setLedgerLastPlayedAt(hit?.at ?? null);
         });
@@ -121,7 +128,7 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
     const base = BASE_ACHIEVEMENTS.find(a => a.triggerType === trig);
     const net = ACHIEVEMENTS.find(a => a.id === trig || a.id === trig.toLowerCase());
     const unlocked = !!me?.achievements?.some(a => a === trig || a === trig.toLowerCase());
-    return { id: trig, title: base?.title ?? net?.title ?? trig, description: base?.description ?? 'Verified on your Plajah gamer ledger', points: base?.pointsValue ?? net?.points ?? 25, unlocked };
+    return { id: trig, title: base?.title ?? net?.title ?? trig, description: base?.description ?? howEarned(trig) ?? 'Verified on your Plajah gamer ledger', points: base?.pointsValue ?? net?.points ?? 25, unlocked };
   });
 
   const lastPlayedAt = recentTick >= 0 ? getLastPlayedAt(game.id, ledgerLastPlayedAt) : null;

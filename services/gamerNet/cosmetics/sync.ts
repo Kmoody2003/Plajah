@@ -3,6 +3,7 @@
 // and table follow whichever device chose last. Anything unknown or out of range is dropped, so a bad client can't write junk to a profile.
 import { DECK_SKINS, VENUES } from './catalog';
 import { GROOVE_TEMPOS } from '../rhythm/checkersGroove';
+import { cleanPool, mergePool, type PoolProgress } from './pool';
 
 export interface SyncedStyle {
   skin: string;
@@ -13,6 +14,8 @@ export interface SyncedStyle {
   chosenAt: number;
   /** Best Rhythm Checkers score per tempo (chill / groove / hype). */
   groove: Record<string, number>;
+  /** Pool lessons, stars, wins and looks (./pool.ts). Missing until pool has been played. */
+  pool?: PoolProgress;
 }
 
 /** Sanity ceilings: far beyond real play, low enough that a tampered client can't write absurd numbers. */
@@ -41,6 +44,7 @@ export function cleanStyle(raw: unknown): SyncedStyle {
     skinWins: wins,
     chosenAt: int(o.chosenAt, Number.MAX_SAFE_INTEGER),
     groove,
+    ...(o.pool ? { pool: cleanPool(o.pool) } : {}),
   };
 }
 
@@ -51,14 +55,14 @@ export function mergeStyle(a: unknown, b: unknown): SyncedStyle {
   const groove: Record<string, number> = { ...x.groove };
   for (const [id, n] of Object.entries(y.groove)) groove[id] = Math.max(groove[id] ?? 0, n);
   const pick = y.chosenAt > x.chosenAt ? y : x;
-  return { skin: pick.skin, venue: pick.venue, chosenAt: pick.chosenAt, xp: Math.max(x.xp, y.xp), skinWins, groove };
+  return { skin: pick.skin, venue: pick.venue, chosenAt: pick.chosenAt, xp: Math.max(x.xp, y.xp), skinWins, groove, ...(x.pool || y.pool ? { pool: mergePool(x.pool, y.pool) } : {}) };
 }
 
 export const sameStyle = (a: SyncedStyle, b: SyncedStyle) => JSON.stringify(cleanStyle(a)) === JSON.stringify(cleanStyle(b));
 
 /** What a device keeps: the synced fields plus device-only ones (ledger floor, owner). */
 export interface DeviceStyle extends SyncedStyle { owner: string }
-export const toSynced = (s: SyncedStyle): SyncedStyle => ({ skin: s.skin, venue: s.venue, xp: s.xp, skinWins: s.skinWins, chosenAt: s.chosenAt, groove: s.groove ?? {} });
+export const toSynced = (s: SyncedStyle): SyncedStyle => ({ skin: s.skin, venue: s.venue, xp: s.xp, skinWins: s.skinWins, chosenAt: s.chosenAt, groove: s.groove ?? {}, ...(s.pool ? { pool: s.pool } : {}) });
 
 /** Device state for this account: another account's progress is dropped, unclaimed (signed-out) progress is kept. */
 export function localFor<T extends DeviceStyle>(uid: string, s: T, blank: T): T {

@@ -163,6 +163,8 @@ export const ACHIEVEMENTS: ReadonlyArray<AchievementDef> = [
   ...tableAchievements('spades', 'First Book', 'Three-Hand Streak', 'Spade Shark', 'Nil Legend'),
   ...tableAchievements('euchre', 'First Bower', 'Three-Match March', 'Euchre Ace', 'Right Bower Royalty'),
   ...tableAchievements('bidwhist', 'Detroit Opener', 'Three-Table Run', 'Boston Regular', 'Uptown Sovereign'),
+  ...tableAchievements('pool8', 'First Rack', 'Three on the Trot', 'Table Boss', 'House Pro'),
+  ...tableAchievements('pool9', 'First Nine', 'Nine Lives', 'Rack Runner', 'Nine-Ball Ace'),
   ...tableAchievements('apex-race', 'Checkered Flag', 'Podium Hat Trick', 'Ironport Champion', 'Apex Legend'),
 ];
 export const newlyEarned = (f: GamerFold, game: string): AchievementDef[] => {

@@ -8519,7 +8519,7 @@ async function buildFurniture(): Promise<void> {
       for (const q of luminaApproach.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
       railList.push(...luminaBridge.rails, ...luminaApproach.rails); scenicRails = railIndex(railList);
       if (luminaPlan) {
-        luminaCity = buildLuminaCity({ plan: luminaPlan, simple: !(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, webgl: !USE_WEBGPU, tier: IS_PHONE ? 'low' : perfTier, maxTexSize: IS_PHONE || perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048, anisotropy: IS_PHONE || perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4 });
+        luminaCity = buildLuminaCity({ plan: luminaPlan, simple: !(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, webgl: !USE_WEBGPU, warm: tunnelRenderCfg.warm, tier: IS_PHONE ? 'low' : perfTier, maxTexSize: IS_PHONE || perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048, anisotropy: IS_PHONE || perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4 });
         facadeLamps.set('lumina', luminaCity.lamps);
         scene.add(luminaCity.group);
       }                       // a skyline: seen from across the bay and from the air, like the river bridges

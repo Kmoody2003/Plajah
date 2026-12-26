@@ -9,7 +9,8 @@ import { LOOK_BY_ID, type OutfitSelection } from '../../../playkit/avatar/wardro
 import type { PoolPlayer } from '../../../services/gamerNet/games/poolBot';
 import type { TableShape } from '../../../playkit/physics/billiards';
 import type { PoolLight } from './light3d';
-import { buildCue } from './balls3d';
+import { FOE_CUE } from '../../../services/gamerNet/cosmetics/pool';
+import { buildCue, type CueView } from './balls3d';
 
 export const WHO: Record<PoolPlayer['id'], { look: string; outfit: Partial<OutfitSelection> }> = {
   // one layer of dark cloth each: a jacket over a shirt tears at its edges when they bend this close to you
@@ -24,7 +25,7 @@ let kit: { mats: ReturnType<typeof createClubMats>; geos: ReturnType<typeof crea
 
 type Mode = 'wait' | 'walk' | 'aim';
 export class Rival {
-  readonly group = new THREE.Group(); private body = new THREE.Group(); private mode: Mode = 'wait'; private own: THREE.Group; private at = V(); private yaw = 0; private want = 0; private path = 0; private goal = 0; private onGoal: 'wait' | 'aim' = 'wait';
+  readonly group = new THREE.Group(); private body = new THREE.Group(); private mode: Mode = 'wait'; private own: CueView; private at = V(); private yaw = 0; private want = 0; private path = 0; private goal = 0; private onGoal: 'wait' | 'aim' = 'wait';
   private root = V(); private t = Math.random() * 50; private stride = 0; private pace = 0; private stance: { c: THREE.Vector3; d: THREE.Vector3 } | null = null; private X: number; private Z: number; private per: number; private blob: THREE.Mesh; private eyes = V();
   private constructor(private av: PlaykitMusicianInstance, table: TableShape, light: PoolLight) {
     this.X = table.hx + 0.185 + 0.44; this.Z = table.hy + 0.185 + 0.42; this.per = 4 * (this.X + this.Z); this.body.add(av.container); this.own = buildCue(light); this.body.add(this.own); this.group.add(this.body); this.group.name = 'rival';
@@ -34,7 +35,7 @@ export class Rival {
   static async make(who: string, table: TableShape, light: PoolLight): Promise<Rival | null> {
     kit ??= { mats: createClubMats(undefined), geos: createSharedInstrumentGeos() }; const w = WHO[who as PoolPlayer['id']] ?? WHO.otis, look = LOOK_BY_ID.get(w.look)!;
     const av = await createPlaykitMusicianAvatar({ rigId: 'jzPiano', role: 'piano', seated: false, slotIndex: 0, isHero: false, mats: kit.mats, instrGeos: kit.geos, look, outfit: { ...look.outfit, ...w.outfit } }).catch((e) => { console.warn('[pool] the other player did not come', e); return null; });
-    if (!av) return null; for (const o of [av.rightHandProp, av.leftHandProp, av.instrument, av.bow]) if (o) o.visible = false; av.poser.setBodyPosture(look.body, look.sculpt); av.poser.recalibrateGround(); return new Rival(av, table, light);
+    if (!av) return null; for (const o of [av.rightHandProp, av.leftHandProp, av.instrument, av.bow]) if (o) o.visible = false; av.poser.setBodyPosture(look.body, look.sculpt); av.poser.recalibrateGround(); const r = new Rival(av, table, light); r.own.dress(FOE_CUE[who] ?? 'house'); return r;
   }
   dispose(): void { this.group.removeFromParent(); this.av.dispose(); }
 

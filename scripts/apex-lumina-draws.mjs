@@ -1,6 +1,6 @@
 // What Lumina costs to draw: draws and triangles by group and pass at fixed spots on its night circuit, with a picture of each.
 //   node scripts/apex-lumina-draws.mjs <outdir> [renderer=webgpu|webgl] [--spots=0,.25,.5,.75] [--tier=high] [--q=extra&query] [--ab="fn body of (on)"] [--rows=22]
-// --ab switches something off and on again in the same page (A B B A blocks): the only timing comparison to trust on this laptop.
+// --ab switches something off and on again in the same page (A B B A A B B A blocks): the only timing comparison to trust on this laptop.
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
@@ -21,8 +21,8 @@ const page = await b.newPage({ viewport: { width: 1280, height: 720 } }), errs =
 const err = (s) => errs.set(s.slice(0, 400), (errs.get(s.slice(0, 400)) ?? 0) + 1);
 page.on('pageerror', (e) => err('PAGE ' + e.message)); page.on('crash', () => { console.log('PAGE CRASHED'); process.exit(1); });
 page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || /THREE\.|shader|lumina/i.test(t)) { if (/^lumina/.test(t)) say(t); else err(m.type() + ' ' + t); } });
-// --blind: the browser has no WebGPU at all (what a player without it has), whatever the page asks for
-if ('blind' in F) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true }));
+// --blind: the browser has no WebGPU at all; --blind=broken: it has the name but no working GPU behind it
+if ('blind' in F) await page.addInitScript((broken) => { if (broken) Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true }); else delete Navigator.prototype.gpu; }, F.blind === 'broken');
 await page.goto(`http://127.0.0.1:4339/region.html?intro=off&telemetry=off&tier=${F.tier ?? 'high'}${'blind' in F ? '' : '&renderer=' + rend}${F.q ? '&' + F.q : ''}`, { timeout: 120000 });
 await page.waitForFunction(() => window.regionViewer && window.__lumina?.city && window.__apexDbg, null, { timeout: 200000, polling: 1000 });
 await page.evaluate(() => window.__lumina.city.ready); await page.waitForTimeout(3000);
@@ -43,14 +43,20 @@ for (const s of spots) {
   await page.evaluate((s) => { const c = window.regionViewer.meta?.circuits?.lumina_night_street_circuit ?? Object.entries(window.regionViewer.meta?.circuits ?? {}).find(([k]) => /lumina.*(night|street)/.test(k))?.[1]; const P = c.xz, n = P.length, i = Math.floor(s * n) % n, a = P[i], t = P[(i + 10) % n], g = window.regionViewer.groundH; window.regionViewer.cam(a[0], g(a[0], a[1]) + 2.6, a[1], t[0], g(t[0], t[1]) + 4, t[1]); }, s);
   // near blocks and shaders arrive behind the frame: wait until nothing is pending and the count holds
   let last = -1, c; const end = Date.now() + 45000;
-  do { await page.waitForTimeout(2500); c = await count(6); const n = c.rows.reduce((a, r) => a + r[1], 0), p = await page.evaluate(() => { const b = window.regionViewer.asyncBuilds?.(); return window.__lumina.city.stats().pending + (b ? b.pending + b.queued : 0); }); if (!p && Math.abs(n - last) < Math.max(3, n * 0.01)) break; last = n; } while (Date.now() < end);
+  do { await page.waitForTimeout(2500); c = await count(6); const n = c.rows.reduce((a, r) => a + r[1], 0), p = await page.evaluate(() => { const b = window.regionViewer.asyncBuilds?.(); return window.__lumina.city.stats().pending + (b ? b.pending + b.queued : 0); }); if (!p && n > 0 && Math.abs(n - last) < Math.max(3, n * 0.01)) break; last = n; } while (Date.now() < end);
   const sum = (re) => c.rows.filter((r) => re.test(r[0])).reduce((a, r) => [a[0] + r[1], a[1] + r[2]], [0, 0]).map(Math.round), all = sum(/./), lum = sum(/lumina/i);
   const st = await page.evaluate(() => window.__lumina.city.stats());
   await page.screenshot({ path: `${out}/${rend}-${s}.png` });
   say(`spot ${s}: ${all[0]} draws ${(all[1] / 1e6).toFixed(2)}M tris | lumina ${lum[0]} draws (${sum(/^S .*lumina/i)[0]} shadow) ${(lum[1] / 1e6).toFixed(2)}M | near ${st.near} | frame ${c.ms.toFixed(0)} ms`);
   for (const r of c.rows.slice(0, +(F.rows ?? 22))) console.log('   ' + r[1].toFixed(0).padStart(5) + ' ' + (r[2] / 1e3).toFixed(0).padStart(6) + 'k  ' + r[0]);
   res[s] = c;
-  if (F.ab) { const T = { on: [], off: [] }; for (const k of ['on', 'off', 'off', 'on', 'on', 'off']) { await page.evaluate(`(${F.ab})(${k === 'on'})`); await page.waitForTimeout(1800); T[k].push(await time(3500)); } if (F.abshot) { await page.evaluate(`(${F.ab})(false)`); await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/${rend}-${s}-off.png` }); await page.evaluate(`(${F.ab})(true)`); } const f = (a) => a.map((x) => `${x[0].toFixed(1)}/${x[1].toFixed(1)}`).join(' '); say(`   on  frame/render ms ${f(T.on)} | off ${f(T.off)}`); }
+  if (F.ab) {
+    const set = async (on, ms) => { await page.evaluate(`(${F.ab})(${on})`); await page.waitForTimeout(ms); };
+    await set(false, 2500); const o = await count(6), q = (re) => Math.round(o.rows.filter((r) => re.test(r[0])).reduce((a, r) => a + r[1], 0)); await page.screenshot({ path: `${out}/${rend}-${s}-off.png` });
+    say(`   off: ${q(/./)} draws | lumina ${q(/lumina/i)} (${q(/^S .*lumina/i)} shadow)`);
+    const T = { true: [], false: [] }; for (const on of [true, false, false, true, true, false, false, true]) { await set(on, 1200); T[on].push(await time(2500)); }
+    const f = (a) => a.map((x) => `${x[0].toFixed(1)}/${x[1].toFixed(1)}`).join(' '); say(`   frame/render ms: on ${f(T.true)} | off ${f(T.false)}`);      // it ends switched on
+  }
 }
 console.log('errors', errs.size); for (const [k, v] of [...errs].slice(0, 14)) console.log('  ', v, 'x', k);
 fs.writeFileSync(`${out}/${rend}.json`, JSON.stringify(res)); await b.close(); process.exit(0);

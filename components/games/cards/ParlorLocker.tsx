@@ -3,11 +3,13 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Lock, Sparkles, X } from 'lucide-react';
 import { DECK_SKINS, VENUES, TIER_NAME, TIER_WINS, XP, isUnlocked, levelProgress, tierOf, type DeckSkin, type SkinTier, type Venue } from '../../../services/gamerNet/cosmetics/catalog';
-import { equipSkin, equipVenue, totalXp, useParlorLook } from '../../../services/gamerNet/cosmetics/store';
+import { POOL_ITEMS, POOL_KINDS, blankPool, cleanPool, poolAsk, poolOwned, poolToward, poolWorn } from '../../../services/gamerNet/cosmetics/pool';
+import { swatch } from '../../../services/gamerNet/cosmetics/poolSwatch';
+import { equipPool, equipSkin, equipVenue, totalXp, useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 import PlayingCard from './PlayingCard';
 import { FeltTable, VenueBackdrop } from './VenueBackdrop';
 
-type Tab = 'decks' | 'tables';
+type Tab = 'decks' | 'tables' | 'pool';
 const FAN = ['AS', 'KH', 'QD', '7C'];
 
 function DeckFan({ skin, tier }: { skin: DeckSkin; tier: SkinTier }) {
@@ -18,6 +20,33 @@ function DeckFan({ skin, tier }: { skin: DeckSkin; tier: SkinTier }) {
         <div key={c} className="relative -ml-7 first:ml-8" style={{ transform: `rotate(${(i - 1.5) * 9}deg) translateY(${Math.abs(i - 1.5) * 5}px)` }}>
           <PlayingCard c={c} size="md" skin={skin} tier={tier} />
         </div>
+      ))}
+    </div>
+  );
+}
+
+/** Pool cues, cloths, ball sets and table woods: the same record the pool game reads. */
+function PoolShelf({ raw }: { raw: unknown }) {
+  const p = cleanPool(raw ?? blankPool()), worn = poolWorn(p);
+  return (
+    <div className="flex-1 space-y-5 overflow-y-auto p-4" data-testid="locker-pool">
+      {POOL_KINDS.map(([kind, name]) => (
+        <section key={kind}>
+          <h3 className="mb-2 font-bold text-amber-100">{name}</h3>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {POOL_ITEMS.filter(i => i.kind === kind).map(i => {
+              const open = poolOwned(i, p); const on = worn[kind].id === i.id; const [have, need] = poolToward(i.need, p);
+              return (
+                <button key={i.id} type="button" aria-current={on || undefined} disabled={!open} onClick={() => equipPool(kind, i.id)} data-testid={`pool-${i.id}`}
+                  className={`rounded-2xl border p-3 text-left ${on ? 'border-amber-300/60 bg-amber-400/10' : 'border-white/10 bg-white/[0.03] enabled:hover:bg-white/[0.07]'}`}>
+                  <span className={`block max-w-[9rem] ${open ? '' : 'opacity-40'}`} dangerouslySetInnerHTML={{ __html: swatch(i) }} />
+                  <span className="mt-1 block font-bold">{i.name}</span>
+                  <span className="block text-xs text-white/65">{open ? i.about : `${poolAsk(i.need)}${need > 1 ? ` (${Math.min(have, need)} of ${need})` : ''}`}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       ))}
     </div>
   );
@@ -58,15 +87,15 @@ export default function ParlorLocker({ onClose }: { onClose(): void }) {
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 hover:bg-white/10" aria-label="Close" data-testid="locker-close"><X size={20} /></button>
         </header>
         <div className="flex gap-1 border-b border-white/10 px-3 pt-2">
-          {(['decks', 'tables'] as const).map(k => (
+          {(['decks', 'tables', 'pool'] as const).map(k => (
             <button key={k} type="button" onClick={() => setTab(k)} data-testid={`locker-tab-${k}`} className={`rounded-t-xl px-4 py-2 text-sm font-bold ${tab === k ? 'bg-amber-400/15 text-amber-100 shadow-[inset_0_-2px_0_#fbbf24]' : 'text-white/60 hover:text-white'}`}>
-              {k === 'decks' ? 'Card decks' : 'Tables'}
+              {k === 'decks' ? 'Card decks' : k === 'tables' ? 'Tables' : 'Pool'}
             </button>
           ))}
           <span className="ml-auto self-center pb-1 text-[11px] text-white/45">Earn XP: play +{XP.play} · win +{XP.win} · lesson +{XP.lesson}</span>
         </div>
 
-        <div className="grid flex-1 overflow-hidden md:grid-cols-[1.25fr_1fr]">
+        {tab === 'pool' ? <PoolShelf raw={look.state.pool} /> : <div className="grid flex-1 overflow-hidden md:grid-cols-[1.25fr_1fr]">
           {/* stage */}
           <div className="relative min-h-[300px] overflow-hidden border-b border-white/10 md:border-b-0 md:border-r">
             <VenueBackdrop venue={tab === 'tables' ? venue : look.venue} />
@@ -144,7 +173,7 @@ export default function ParlorLocker({ onClose }: { onClose(): void }) {
               ) : <p className="text-center text-sm text-white/65"><Lock size={14} className="mr-1 inline" />Reach Parlor level {venue.level} to unlock — you're level {lp.level}.</p>}
             </div>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );
