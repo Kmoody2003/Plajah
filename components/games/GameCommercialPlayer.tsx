@@ -344,7 +344,7 @@ export const GameCommercialPlayer: React.FC<GameCommercialPlayerProps> = ({
             <button
               type="button"
               onClick={() => onPlayNow(game)}
-              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-white text-black font-black text-xs uppercase tracking-widest hover:scale-105 active:scale-95 transition-transform shadow-xl"
+              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-white !text-black font-black text-xs uppercase tracking-widest hover:scale-105 active:scale-95 transition-transform shadow-xl"
             >
               <Play size={16} fill="currentColor" /> Play Now
             </button>

@@ -1,6 +1,6 @@
 # Pool: the plan
 
-Status, 2026-12-26: stages 1 (feel), 2 (look), 3 (rules, matches, four opponents) and 4 (online) are built. Stage 4 is tested with two browsers on one computer, not yet on the live service with two signed-in people; the live cue needs the realtime server deployed (without it matches still work). Stages 5 and 6 (learning and rewards, Apex) are not started. "Pool" is a working title.
+Status, 2026-12-26: stages 1 (feel), 2 (look), 3 (rules, matches, four opponents), 4 (online) and 5 (lessons, coach, challenges, locker, game page) are built. Stage 4 is tested with two browsers on one computer, not yet on the live service with two signed-in people; the live cue needs the realtime server deployed (without it matches still work). Stage 6 (Apex) is not started. The built game is in `public/games/pool/play`; rebuild and commit it whenever pool's source changes. "Pool" is a working title.
 
 ## The goal
 
