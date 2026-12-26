@@ -49,7 +49,16 @@ export class CoachInterior {
 
   /** `targets`: what the renderer is drawing into besides the colour (motion, normals), null in a plain draw */
   static async load(targets: () => unknown): Promise<CoachInterior> { const c = new CoachInterior(targets); await c.build(); return c; }
-  constructor(private readonly targets: () => unknown) {}
+  constructor(private readonly live: () => unknown) {}
+  /** While its shaders are built ahead, the coach answers with what the picture draws into, as it was when they were asked for: by the time each one is built the
+   *  renderer is between frames and says "nothing", and a shader built for nothing is not the one the picture wants, so all of them were built a second time.
+   *  (`onBeforeRender` runs as the parts are gathered, the one moment the renderer still knows.) */
+  private held: { is: unknown } | null = null;
+  hold(on: boolean): void {
+    const held = this.held = on ? { is: null as unknown } : null, note = (): void => { if (held) held.is ??= this.live(); };
+    for (const g of [this.group, this.tunnel]) g.traverse((o) => { if ((o as THREE.Mesh).isMesh) { if (on) o.onBeforeRender = note; else delete (o as Partial<THREE.Mesh>).onBeforeRender; } });
+  }
+  private targets(): unknown { const t = this.live(); return this.held ? this.held.is ?? t : t; }
   /** once a frame, when the camera is where it will be drawn from */
   settle(cam: THREE.PerspectiveCamera): void {
     const mv = (this.near.value as THREE.Matrix4).copy(cam.matrixWorld).invert().multiply(this.group.matrixWorld), clip = this.nearClip.value as THREE.Matrix4, was = this.wasClip.value as THREE.Matrix4;
@@ -71,9 +80,13 @@ export class CoachInterior {
   setYaw(yaw: number): void { this.turn.value.set(Math.cos(yaw), Math.sin(yaw)); }
 
   private async build(): Promise<void> {
-    const kit = buildCoachKit(), tints = coachTints(), info = await (await fetch(`${COACH_ASSETS}/coach.json`)).json() as Baked;
+    // everything is asked for at once: in three rounds, each stood in line behind the city's own pictures (20 s, 2026-12-26)
+    const file = fetch(`${COACH_ASSETS}/coach.json`).then((r) => r.json() as Promise<Baked>), baked = Promise.all([picture(`${COACH_ASSETS}/lamps.webp`), picture(`${COACH_ASSETS}/day.webp`), picture(`${COACH_ASSETS}/env-lamps.webp`, true), picture(`${COACH_ASSETS}/env-day.webp`, true)]);
+    baked.catch(() => undefined);
+    const kit = buildCoachKit(), tints = coachTints(); for (const k of Object.keys(kit.mats) as ClubMat[]) if (!COACH_EMITTERS.includes(k)) void loadClubSurface(k).catch(() => null);
+    const info = await file;
     if (info.hash !== kit.hash) throw new Error(`the coach's light is of an older model (${info.hash} against ${kit.hash}); rebake with tools/coach`);
-    const [L, D, EL, ED] = await Promise.all([picture(`${COACH_ASSETS}/lamps.webp`), picture(`${COACH_ASSETS}/day.webp`), picture(`${COACH_ASSETS}/env-lamps.webp`, true), picture(`${COACH_ASSETS}/env-day.webp`, true)]);
+    const [L, D, EL, ED] = await baked;
     const geos = clubGeometries(kit as unknown as ClubKit, info.rows), names = Object.keys(geos) as ClubMat[], turn = this.turn as any;
     const pics = await Promise.all(names.map((k) => (COACH_EMITTERS.includes(k) ? null : loadClubSurface(k).catch(() => null))));
     const flat = (v: any): any => vec3(v.x.mul(turn.x).sub(v.z.mul(turn.y)), v.y, v.x.mul(turn.y).add(v.z.mul(turn.x)));                  // a world direction in the coach's own frame

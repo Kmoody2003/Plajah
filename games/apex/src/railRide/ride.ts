@@ -17,7 +17,8 @@ export interface RideWorld {
   /** where the app's pages are served from ('' = this site) */
   appOrigin(): string;
   banner(text: string, sub?: string, ms?: number): void;
-  warm?(o: THREE.Object3D): void;
+  /** builds an object's shaders ahead of its first draw, before anything else in line */
+  warm?(o: THREE.Object3D): Promise<unknown> | undefined;
   /** what the renderer draws into besides the colour (renderer.getMRT) */
   targets?(): unknown;
   /** getting off: at a station (the coach's middle), or null when you left between stations */
@@ -25,6 +26,8 @@ export interface RideWorld {
 }
 export interface RideLight { /** 0 day to 1 night */ night: number; exposure: number; sun: THREE.Color; sky: THREE.Color; /** how much of the sun the weather lets through */ clear: number; rain: number }
 
+/** the longest a seat waits for the coach round it: past this it is shown as it is */
+const WAIT = 25_000;
 const calm = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class RailRide {
@@ -43,7 +46,20 @@ export class RailRide {
   readonly box = new THREE.Vector3(1.75, 3, COACH.end + 0.6);
   get matrix(): THREE.Matrix4 | null { return this.active && this.interior ? this.interior.group.matrixWorld : null; }
   on(sim: TrainSim): boolean { return this.w.sim === sim; }
-  prepare(): Promise<CoachInterior> { return (this.loading ??= CoachInterior.load(() => this.w.targets?.() ?? null).then((c) => (this.interior = c)).catch((e) => { this.loading = null; throw e; })); }
+  prepare(): Promise<CoachInterior> { return (this.loading ??= CoachInterior.load(() => this.w.targets?.() ?? null).then((c) => { this.interior = c; void this.build(); return c; }).catch((e) => { this.loading = null; throw e; })); }
+  /** the coach's own shaders, asked for as soon as it is loaded: until they are there none of it is drawn, and the seat stood in the open country (12 s, 2026-12-26) */
+  ready(): Promise<unknown> { return Promise.race([this.prepare().then(() => this.build()), new Promise((r) => setTimeout(r, WAIT))]); }
+  private building: Promise<unknown> | null = null;
+  private build(): Promise<unknown> {
+    return (this.building ??= (async () => {
+      const c = this.interior!, t0 = performance.now(), hide = !this.active;
+      if (hide) { c.group.visible = c.tunnel.visible = false; this.w.scene.add(c.group, c.tunnel); }                       // in the scene, unseen: that is where it will be drawn
+      c.hold(true);
+      try { await Promise.all([this.w.warm?.(c.group), this.w.warm?.(c.tunnel)]); } catch (e) { console.warn('[apex] the coach was not made ready ahead', e); } finally { c.hold(false); }
+      if (hide && !this.active) this.w.scene.remove(c.group, c.tunnel);
+      console.log(`[apex] the coach is ready, ${Math.round(performance.now() - t0)} ms`);
+    })());
+  }
   /** a passenger train standing at a platform within reach of someone on foot */
   near(p: { x: number; z: number }): Train | null {
     const q = { x: 0, z: 0, yaw: 0, y: 0 };
@@ -55,10 +71,10 @@ export class RailRide {
   async board(t: Train | null = this.best()): Promise<boolean> {
     if (!t || this.busy || this.active) return false;
     this.busy = true;
-    try { await this.prepare(); } catch (e) { console.warn('[apex] the coach did not load', e); this.w.banner('THE COACH IS NOT READY', 'Try again in a moment', 2200); return false; } finally { this.busy = false; }
+    try { await this.prepare(); await this.ready(); } catch (e) { console.warn('[apex] the coach did not load', e); this.w.banner('THE COACH IS NOT READY', 'Try again in a moment', 2200); return false; } finally { this.busy = false; }
     if (!this.w.sim.trains.includes(t)) { t = this.best(); if (!t) return false; }
     this.active = true; this.look.yaw = this.look.pitch = 0; this.tilt = 0;
-    this.w.scene.add(this.interior!.group, this.interior!.tunnel); this.w.warm?.(this.interior!.group);
+    this.interior!.group.visible = true; this.w.scene.add(this.interior!.group, this.interior!.tunnel);
     this.take(t); this.openHud(); this.sound.start();
     this.w.banner(this.w.sim.net.lines[t.line].name.toUpperCase(), `${t.serviceNo} to ${t.trip!.dest}`, 3200);
     return true;

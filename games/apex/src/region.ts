@@ -150,6 +150,7 @@ import { PLACE, PLACE_GAME, placeCover, tellPlace } from './placeHost';
 import { jazzClubAt } from './musicVenues/venues';
 import type { ClubVenueId } from '../../../services/jazz/club/clubVenues';
 import { RailRide } from './railRide/ride';
+import { whenDrawn } from '../../../playkit/render/drawnWatch';
 import { Career, emptyCareer, ME as CAREER_ME, type GridPlan } from './career/career';
 import { createCareerPanel } from './career/careerUi';
 import { FestTour, emptyTour, type TourEvent } from './garage/festTour';
@@ -1159,8 +1160,8 @@ let replayOn = false;
 function sliceSpent(): boolean { return performance.now() - sliceAt > (placeCover.up ? 50 : replayOn ? 3 : driving && driving.lock <= 0 ? Math.min(25, Math.max(SLICE_MS / 2, rafMs * 0.25)) : Math.min(50, Math.max(SLICE_MS, rafMs * 0.5))); }
 /** the grid is up and waiting for its shaders: background scenery stands aside, so the main thread finishes what the player is looking at */
 const gridHolding = (): boolean => !!gridWait && !gridWait.done && gridWait.s === driving;
-/** the same behind a club's curtain, once you are on foot */
-const clubHolding = (): boolean => clubCurtainUp() && !!driving && driving.lock <= 0 && walker.active;
+/** the same behind a club's curtain or the train's, once you are on foot */
+const clubHolding = (): boolean => (clubCurtainUp() || !!rideCurtain) && !!driving && driving.lock <= 0 && walker.active;
 async function gridClear(): Promise<void> { while (gridHolding() || clubHolding()) await new Promise<void>((r) => setTimeout(r, 200)); }
 async function yieldSlice(): Promise<void> { await yieldToBrowser(); if (driving && (gridHolding() || clubHolding())) await gridClear(); sliceAt = performance.now(); }
 async function filterSliced<T>(list: readonly T[], keep: (it: T) => boolean): Promise<T[]> {
@@ -3084,12 +3085,15 @@ function metroLight(): (() => void) | null {
 let simPlan: SimPlan | null = null;                 // road graph, rails and airfield from the map editor (src/simLayer.ts)
 let simLayer: SimLayer | null = null;
 let warmClub: ((root: THREE.Object3D) => Promise<unknown>) | undefined;
+let warmCoach: ((root: THREE.Object3D) => Promise<unknown> | undefined) | undefined;
 tunnelRenderCfg.node = USE_WEBGPU;                    // before any builder asks (the towns' sidewalks, the metro)
 if (USE_WEBGPU) {
   // like warmWeather: through the post pass the game draws with (its target is part of every pipeline's key), on a camera layer of its own, one at a time
   let queue: Promise<unknown> = Promise.resolve();
   // a Blue Lantern room does not stand in line behind the city, and is built as it will be drawn: with the city out of the picture
   tunnelRenderCfg.warm = (root) => (queue = queue.then(() => warmNow(root)).catch(() => undefined));
+  /** the train's coach: before everything else in line, in the light it will be drawn in */
+  warmCoach = (root) => { const c = asyncPipelines?.compile; if (c) c.front = true; try { return warmNow(root); } finally { if (c) c.front = false; } };
   warmClub = async (root) => {
     if (!clubIn?.active) return; const undo = clubIn.dimWorld(sun, hemi, scene, renderer, [walker.mesh]); let job: Promise<unknown> | undefined;
     const c = asyncPipelines?.compile; if (c) c.front = true;
@@ -11001,13 +11005,18 @@ const clubCurtainShut = (): boolean => !!clubCurtain && performance.now() - club
 /** the street behind a shut curtain: not drawn, so it asks for nothing while the room is made ready. Returns the undo. */
 function blankWorld(): () => void { const out = scene.children.filter((c) => c.visible && !(c as THREE.Light).isLight); for (const c of out) c.visible = false; return () => { for (const c of out) c.visible = true; }; }
 function clubCurtainDown(): void { const c = clubCurtain; if (!c) return; clubCurtain = null; window.clearInterval(c.timer); c.el.style.opacity = '0'; c.el.style.pointerEvents = 'none'; setTimeout(() => c.el.remove(), 700); }
-function raiseClubCurtain(id: ClubVenueId, name: string, line: string): void {
-  clubCurtainDown();
-  const el = document.createElement('div'); el.setAttribute('role', 'status'); el.dataset.testid = 'club-curtain';
+/** the curtain itself: a name and a line over the whole picture */
+function curtainEl(testid: string, name: string, line: string): HTMLDivElement {
+  const el = document.createElement('div'); el.setAttribute('role', 'status'); el.dataset.testid = testid;
   el.style.cssText = "position:fixed;inset:0;z-index:8980;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:radial-gradient(120% 90% at 50% 40%,#101a3a 0%,#070a18 55%,#030409 100%);color:#eef3ff;opacity:0;transition:opacity .45s ease;font-family:Outfit,Inter,system-ui,sans-serif;text-align:center;padding:24px";
   const t = document.createElement('div'); t.textContent = name; t.style.cssText = 'font-size:clamp(26px,4.4vw,46px);font-weight:700;letter-spacing:.01em';
   const l = document.createElement('div'); l.textContent = line; l.style.cssText = 'font-size:15px;color:#a9b8e6';
   el.append(t, l); document.body.append(el); requestAnimationFrame(() => { el.style.opacity = '1'; });
+  return el;
+}
+function raiseClubCurtain(id: ClubVenueId, name: string, line: string): void {
+  clubCurtainDown();
+  const el = curtainEl('club-curtain', name, line);
   const from = performance.now();
   clubCurtain = { el, from, timer: window.setInterval(() => {
     const waited = performance.now() - from, r = clubIn?.active?.clubId === id ? clubIn.readyMs : 0;                        // the room you are going to, not the one you are leaving
@@ -11064,6 +11073,10 @@ addEventListener('message', (e) => { if ((e.data as { type?: string } | null)?.t
 /** where the app's own pages come from, for what is laid on a table or played in a room */
 function seatOrigin(): string { const q = new URLSearchParams(location.search).get('tvorigin'); return q !== null ? q.replace(/\/$/, '') : /(^|\.)plajah\.com$/i.test(location.hostname) ? '' : 'https://plajah.com'; }
 let railRide: RailRide | null = null, pendingRide = false;
+/** over the picture while the coach is made ready; it is there at once when it already is */
+let rideCurtain: HTMLDivElement | null = null, boarding = false;
+function rideCurtainUp(name?: string): void { if (PLACE !== 'train') rideCurtain ??= curtainEl('ride-curtain', name ?? 'Observation Car', 'Taking your seat'); }
+function rideCurtainDown(): void { const el = rideCurtain; if (!el) return; rideCurtain = null; el.style.opacity = '0'; el.style.pointerEvents = 'none'; setTimeout(() => el.remove(), 700); }
 function trainRide(): RailRide | null {
   const sim = simLayer?.world.trains, rail = simLayer?.rail; if (!sim || !rail) return null;
   if (railRide?.on(sim)) return railRide;                                              // (the railway is laid again when the map is edited)
@@ -11071,7 +11084,7 @@ function trainRide(): RailRide | null {
     scene, sim, rail, canvas: renderer.domElement,
     appOrigin: seatOrigin,
     banner: (t, sub, ms) => showBanner(sub ? `${t} · ${sub.toUpperCase()}` : t, 'gold', ms),
-    warm: (o) => tunnelRenderCfg.warm?.(o),
+    warm: (o) => warmCoach?.(o),
     targets: () => (renderer as unknown as { getMRT?(): unknown }).getMRT?.() ?? null,
     left: (at) => {
       if (PLACE === 'train') { tellPlace('leave'); return; }                             // opened from one of the Parlor's games: back to it
@@ -11081,20 +11094,30 @@ function trainRide(): RailRide | null {
     },
   }));
 }
+/** the coach round you is really on the screen */
+function coachSeen(r: RailRide, maxMs?: number): Promise<boolean> { const parts: THREE.Object3D[] = []; r.interior?.group.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh) parts.push(o); }); return whenDrawn(renderer, parts, maxMs); }
 async function boardTrain(t?: ReturnType<RailRide['near']>): Promise<void> {
-  const r = trainRide(); if (!r || !walker.active || r.active) return;
-  if (!(await r.board(t ?? undefined))) { if (!r.active && PLACE !== 'train') showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
+  const r = trainRide(); if (!r || !walker.active || r.active || boarding) return; boarding = true;
+  const to = t ?? r.best(), wait = setTimeout(() => { if (!r.active) rideCurtainUp(to ? simLayer!.world.trains!.net.lines[to.line].name : undefined); }, 60);
+  const on = await r.board(t ?? undefined).finally(() => { boarding = false; clearTimeout(wait); });
+  if (!on) rideCurtainDown(); else if (rideCurtain) void coachSeen(r).then(rideCurtainDown);
+  if (on && !walker.active) { rideCurtainDown(); r.leave(true); return; }                                 // the drive ended while the coach was made ready
+  if (!on) { if (!r.active && PLACE !== 'train') showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
   walker.mesh.visible = false; walker.blend.cancel(); keys.clear(); play.coach.setHidden(true); gameAudio.setPaused(true); driveHud.style.display = 'none';
 }
-/** straight to a window seat, from the menu */
-function rideFromMenu(): void {
-  const r = trainRide(), t = r?.best(); if (!r || !t) { showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
-  void r.prepare().catch(() => null);
+/** straight to a window seat, from the menu. The coach is made ready first, while the title is still up: once the drive starts, its files and shaders stand in line behind the city's */
+let rideAsked = false;
+async function rideFromMenu(): Promise<void> {
+  const r = trainRide(); if (rideAsked) return; if (!r?.best()) { showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
+  rideAsked = true; rideCurtainUp(simLayer!.world.trains!.net.lines[r.best()!.line].name);
+  const up = rideCurtain; setTimeout(() => { if (rideCurtain === up) rideCurtainDown(); }, 90_000);                // never left hanging
+  await r.ready().catch(() => null); rideAsked = false;
+  const t = r.best(); if (!t) { rideCurtainDown(); showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
   const st = simLayer!.world.trains!.net.lines[t.line], q = { x: 0, z: 0, yaw: 0, y: 0 }; simLayer!.world.trains!.place(t, 60, q); void st;
   let bx = q.x, bz = q.z, bd = 1e9; for (const s of simLayer!.world.trains!.stations()) { const d = Math.hypot(s.x - q.x, s.z - q.z); if (d < bd && s.kind !== 'freight') { bd = d; bx = s.x; bz = s.z; } }
   hideBrief(); freeSpawn = { p: [bx + 14, bz], q: [bx + 14, bz + 5] }; nextVehicle = 'car'; startDrive('free'); pendingWalk = pendingRide = true;   // after startDrive: its teardown clears the flag
 }
-if (import.meta.env.DEV) Object.assign(window, { __ride: { ride: () => trainRide(), board: () => boardTrain(), menu: () => rideFromMenu() } });
+if (import.meta.env.DEV) Object.assign(window, { __ride: { ride: () => trainRide(), board: () => boardTrain(), menu: () => void rideFromMenu() } });
 // ---------- the life layer: the population (src/life) ----------
 // every address has its households, every resident a day; the register is built in a worker from the same data files the server uses. The clock is
 // today's real date with the game's time of day. On foot you see who is out and about, and E at a door shows who lives or works there.
@@ -11239,7 +11262,7 @@ function walkerWater(x: number, z: number): number | null {
 }
 function stepWalker(dt: number): void {
   if (!driving) return;
-  if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); if (pendingRide) { pendingRide = false; if (walker.active) void boardTrain(); } if (pendingBooth) { const id = pendingBooth; pendingBooth = null; if (walker.active) void intoClub(id).then((ok) => { if (ok) takeBooth(0); else showBanner('THAT ROOM IS NOT OPEN YET', 'bad', 1800); }).catch(() => null); } }
+  if (pendingWalk) { if (driving.lock > 0) return; pendingWalk = false; toggleWalker(); if (pendingRide) { pendingRide = false; if (walker.active) void boardTrain(); else rideCurtainDown(); } if (pendingBooth) { const id = pendingBooth; pendingBooth = null; if (walker.active) void intoClub(id).then((ok) => { if (ok) takeBooth(0); else showBanner('THAT ROOM IS NOT OPEN YET', 'bad', 1800); }).catch(() => null); } }
   if (!walker.active) { lifeUi?.step(dt, walker.pos, false); return; }
   const pad = driveInput.axes, jump = keys.has('Space');
   if (railRide?.active) {                                                               // in a seat on the train: the player goes where the coach goes
@@ -11360,9 +11383,9 @@ function stepWalker(dt: number): void {
 let railCarded = false;
 function railReady(): void {
   if (railCarded || !simLayer?.rail || !simLayer.world.trains) return; railCarded = true;
-  addMenuCard('RAILWAY', 'Observation Car', 'A window seat on a real train · chess, spades, dominoes and every Parlor game on the table', '#e7b65a', () => rideFromMenu());
+  addMenuCard('RAILWAY', 'Observation Car', 'A window seat on a real train · chess, spades, dominoes and every Parlor game on the table', '#e7b65a', () => void rideFromMenu());
   if (PLACE === 'train') { straightToTheTrain(); return; }
-  if (new URLSearchParams(location.search).get('ride') === '1') { const go = (): void => { if (bootDismissed) rideFromMenu(); else setTimeout(go, 500); }; setTimeout(go, 1500); }
+  if (new URLSearchParams(location.search).get('ride') === '1') { const go = (): void => { if (bootDismissed) void rideFromMenu(); else setTimeout(go, 500); }; setTimeout(go, 1500); }
 }
 /** opened from one of the Parlor's own games: a window seat with that game on the table, behind the cover the Parlor holds up until it is ready */
 function straightToTheTrain(): void {
@@ -11370,8 +11393,8 @@ function straightToTheTrain(): void {
   const from = performance.now(); let asked = 0;
   const go = (): void => {
     const r = trainRide();
-    if (r?.active) { r.seat.open(PLACE_GAME); const f0 = frameNo; const wait = setInterval(() => { const n = performance.now(), grown = placeCover.woods && (deferredPending() < 8 && n - placeCover.woods > 4000 || n - placeCover.woods > 25_000); if (r.seat.laid && frameNo - f0 > 40 && (grown || n - from > 90_000)) { clearInterval(wait); placeCover.up = false; if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = 4; asyncPipelines.compile.urgentMs = 12; } tellPlace('ready'); } }, 200); return; }
-    if (bootDismissed && r?.best() && (!asked || performance.now() - asked > 25_000)) { asked = performance.now(); rideFromMenu(); }
+    if (r?.active) { r.seat.open(PLACE_GAME); const f0 = frameNo; let seen = false; void coachSeen(r, 60_000).then(() => { seen = true; }); const wait = setInterval(() => { const n = performance.now(), grown = placeCover.woods && (deferredPending() < 8 && n - placeCover.woods > 4000 || n - placeCover.woods > 25_000); if (r.seat.laid && frameNo - f0 > 40 && (grown && seen || n - from > 90_000)) { clearInterval(wait); placeCover.up = false; if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = 4; asyncPipelines.compile.urgentMs = 12; } tellPlace('ready'); } }, 200); return; }
+    if (bootDismissed && r?.best() && (!asked || performance.now() - asked > 25_000)) { asked = performance.now(); void rideFromMenu(); }
     if (bootDismissed && performance.now() - from > 240_000) { tellPlace('failed'); return; }
     setTimeout(go, 300);
   }; go();
@@ -12685,6 +12708,7 @@ function stepDrive(dt: number, presentationDt: number): void {
   const readyElapsed = (performance.now() - s.readyStartedAt) * 0.001;
   driveBuildBudget(s.lock > 0 || clubCurtainUp() || placeCover.up);
   if (placeCover.up && asyncPipelines?.compile) asyncPipelines.compile.budgetMs = asyncPipelines.compile.urgentMs = Infinity;                              // the Parlor's cover is over the picture
+  else if (rideCurtain && asyncPipelines?.compile) asyncPipelines.compile.budgetMs = asyncPipelines.compile.urgentMs = Infinity;                          // the same behind the train's curtain
   else if (clubIn?.active && asyncPipelines?.compile) asyncPipelines.compile.budgetMs = asyncPipelines.compile.urgentMs = clubCurtainUp() ? Infinity : clubIn.bandUp ? 10 : 40;      // nobody is racing in here: the band and the guests may walk on sooner
   const introFlying = !!(bIntro?.active || driveIntro?.active);
   if (gridCuts && s.lock > 0 && s.car.userData.scanReady && (introFlying || s.readyHold > 0)) {
