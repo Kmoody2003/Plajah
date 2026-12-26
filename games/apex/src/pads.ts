@@ -35,3 +35,25 @@ export function carvePads(heights: Float32Array, W: number, H: number, mpp: numb
   }
   return n;
 }
+
+/**
+ * Terraces: lots cut into a hillside at the level of the street each one fronts (tools/plan_lumina_city.py). Every point takes the level of the lot it is
+ * nearest to, so lots side by side at different heights each stay flat. The streets are graded afterwards and win.
+ */
+export function levelLots(heights: Float32Array, W: number, H: number, mpp: number, lots: number[][], blend = 11): number {
+  const near = new Map<number, [number, number]>();                              // grid point -> [distance outside the lot, its level]
+  for (const [px, pz, w, d, rot, level] of lots) {
+    const c = Math.cos(rot), s = Math.sin(rot), hw = w / 2 + 2, hd = d / 2 + 2, R = Math.hypot(hw, hd) + blend;
+    const i0 = Math.max(0, Math.floor((px - R - GRID.ox) / mpp + W / 2)), i1 = Math.min(W - 1, Math.ceil((px + R - GRID.ox) / mpp + W / 2));
+    const j0 = Math.max(0, Math.floor((pz - R - GRID.oz) / mpp + H / 2)), j1 = Math.min(H - 1, Math.ceil((pz + R - GRID.oz) / mpp + H / 2));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = (i - W / 2) * mpp + GRID.ox - px, z = (j - H / 2) * mpp + GRID.oz - pz;
+      const out = Math.hypot(Math.max(Math.abs(x * c - z * s) - hw, 0), Math.max(Math.abs(x * s + z * c) - hd, 0));
+      if (out >= blend) continue;
+      const k = j * W + i, q = near.get(k);
+      if (!q || out < q[0]) near.set(k, [out, level]);
+    }
+  }
+  for (const [k, [out, level]] of near) { const t = out / blend, w = 1 - t * t * (3 - 2 * t); heights[k] += (level - heights[k]) * w; }
+  return near.size;
+}

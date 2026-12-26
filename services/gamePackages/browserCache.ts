@@ -49,6 +49,8 @@ const APEX_CORE_URLS: string[] = [
   '/games/apex/region/country_roads.json',
   '/games/apex/region/scenic_roads.json',
   '/games/apex/region/lumina_roads.json',
+  '/games/apex/region/lumina_city.json',
+  '/games/apex/region/course_aprons.json',
   '/games/apex/region/trench.json',
   '/games/apex/region/festival.json',
   '/games/apex/region/venues.json',

@@ -1,7 +1,7 @@
 // The Lumina Bay Bridge: a curving double-deck suspension bridge across the mouth of Lumina Bay (after Kenne's reference photo of a lit
 // double-deck sea bridge: white portal towers, lit hanger curtains in pink, purple and blue, lime light bands along both decks, amber lamps).
 //
-// Upper deck southbound, lower deck northbound (both drivable both ways; three lanes each). On the suspended spans and approaches the decks are
+// Upper deck southbound, lower deck northbound (three one-way lanes each). On the suspended spans and approaches the decks are
 // stacked 9 m apart inside a lit truss; at each end they move apart sideways (splay) and then the upper deck runs down to the landing bench, so both
 // decks reach the land side by side at 30 m, where Bayfront Drive / Corniche Lumen (22 m wide) carry on.
 import * as THREE from 'three';
@@ -24,14 +24,19 @@ export interface LuminaBridge {
 }
 
 const STEP = 4;
+/** which side of the centre line (the left normal of someone driving south) the southbound deck lands on: the right (-1), as traffic keeps right on both
+ *  shores. On the left, every car would have to cross the oncoming side twice */
+const SOUTHBOUND = -1;
 const plaques: THREE.MeshBasicMaterial[] = [];
 
-function deckTexture(): THREE.CanvasTexture {
+function deckTexture(yellowAt: 0 | 1): THREE.CanvasTexture {
   const c = document.createElement('canvas'); c.width = 256; c.height = 512;
   const g = c.getContext('2d')!;
   g.fillStyle = '#2a2b2e'; g.fillRect(0, 0, 256, 512);
   for (let i = 0; i < 2600; i++) { const v = 30 + Math.random() * 30; g.fillStyle = `rgb(${v},${v},${v + 2})`; g.fillRect(Math.random() * 256, Math.random() * 512, 2, 2); }
-  g.fillStyle = 'rgba(236,238,240,0.92)'; g.fillRect(10, 0, 5, 512); g.fillRect(241, 0, 5, 512);       // solid edge lines
+  // solid edge lines: yellow on the driver's left, white on the right (one-way decks)
+  for (const e of [0, 1]) { g.fillStyle = e === yellowAt ? 'rgba(232,181,28,0.95)' : 'rgba(236,238,240,0.92)'; g.fillRect(e ? 241 : 10, 0, 5, 512); }
+  g.fillStyle = 'rgba(236,238,240,0.92)';
   for (const x of [87, 166]) for (let y = 0; y < 512; y += 128) g.fillRect(x, y, 4, 64);               // two dashed lane lines (three lanes)
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
@@ -81,7 +86,7 @@ function deckFrames(xz: [number, number][]) {
 /** each deck's driving centre line with its design height (upper = southbound, lower = northbound), north landing to south landing; no meshes */
 export function bridgeDeckLanes(): { upper: V3[]; lower: V3[]; half: number } {
   const xz = catmullXZ(BRIDGE.cp, STEP), { P, at, half } = deckFrames(xz);
-  return { upper: xz.map((_, i) => at(i, P[i].lat, P[i].yU)), lower: xz.map((_, i) => at(i, -P[i].lat, P[i].yL)), half };
+  return { upper: xz.map((_, i) => at(i, SOUTHBOUND * P[i].lat, P[i].yU)), lower: xz.map((_, i) => at(i, -SOUTHBOUND * P[i].lat, P[i].yL)), half };
 }
 
 export function buildLuminaBridge(o: { ground: (x: number, z: number) => number }): LuminaBridge {
@@ -96,9 +101,10 @@ export function buildLuminaBridge(o: { ground: (x: number, z: number) => number 
 
   // ---- decks: the drive surfaces (their own meshes), girder fascias and soffits, parapets, LED bands ----
   const decks: THREE.Mesh[] = [];
-  const asphalt = new THREE.MeshStandardMaterial({ map: deckTexture(), roughness: 0.82, metalness: 0.0 });
+  // u = 0 is the edge on the left of someone driving south: the southbound deck's left, the northbound deck's right
+  const asphaltOf = { upper: new THREE.MeshStandardMaterial({ map: deckTexture(0), roughness: 0.82 }), lower: new THREE.MeshStandardMaterial({ map: deckTexture(1), roughness: 0.82 }) };
   const rails: RailSeg[] = [];
-  const deckDefs = [{ id: 'upper', side: 1, y: (i: number) => P[i].yU }, { id: 'lower', side: -1, y: (i: number) => P[i].yL }];
+  const deckDefs = [{ id: 'upper' as const, side: SOUTHBOUND, y: (i: number) => P[i].yU }, { id: 'lower' as const, side: -SOUTHBOUND, y: (i: number) => P[i].yL }];
   for (const D of deckDefs) {
     const off = (i: number): number => D.side * P[i].lat;
     const L0: V3[] = [], R0: V3[] = [];
@@ -109,7 +115,7 @@ export function buildLuminaBridge(o: { ground: (x: number, z: number) => number 
       for (let i = 0; i < n; i++) { pos.push(...L0[i], ...R0[i]); uv.push(0, i * STEP / 22, 1, i * STEP / 22); }
       for (let i = 0; i < n - 1; i++) { const q = i * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); }     // wound so the surface faces up
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, asphalt); m.name = B.name + ' ' + D.id + ' deck'; m.receiveShadow = true; group.add(m); decks.push(m);
+      const m = new THREE.Mesh(g, asphaltOf[D.id]); m.name = B.name + ' ' + D.id + ' deck'; m.receiveShadow = true; group.add(m); decks.push(m);
     }
     // girder: outer fascias (1.4 m deep) and the soffit
     const drop = (A: V3[], d: number): V3[] => A.map((p) => [p[0], p[1] - d, p[2]] as V3);
@@ -165,7 +171,7 @@ export function buildLuminaBridge(o: { ground: (x: number, z: number) => number 
       bk.box('concrete', at(i, 0, p.yL - 2.6), W + 1.6, 2.4, 2.6, yaw);
       const c = at(i, 0, 0); if (o.ground(c[0], c[2]) < 0.5) bk.box('concrete', [c[0], 0.2, c[2]], 12, 2.4, 6, yaw);      // pile cap at the water line
     } else {
-      for (const D of [{ side: 1, y: p.yU }, { side: -1, y: p.yL }]) {
+      for (const D of [{ side: SOUTHBOUND, y: p.yU }, { side: -SOUTHBOUND, y: p.yL }]) {
         const lat = D.side * p.lat, top = D.y - 1.4, c = at(i, lat, 0), b = base(lat);
         if (top - b < 1.5) continue;
         bk.box('concrete', [c[0], (b + top) / 2, c[2]], 2.6, top - b, 2.6, yaw);
@@ -243,7 +249,7 @@ export function buildLuminaBridge(o: { ground: (x: number, z: number) => number 
   // ---- lamps: upper deck, both edges every 40 m: pole, arm, amber head ----
   for (let i = 0; i < n; i += 10) {
     for (const s of [1, -1]) {
-      const lat = P[i].lat + s * (half - 0.3), y = P[i].yU, base = at(i, lat, y), topP = at(i, lat, y + 11), arm = at(i, lat - s * 2.2, y + 11.2);
+      const lat = SOUTHBOUND * P[i].lat + s * (half - 0.3), y = P[i].yU, base = at(i, lat, y), topP = at(i, lat, y + 11), arm = at(i, lat - s * 2.2, y + 11.2);
       bk.beam('steel', base, topP, 0.22); bk.beam('steel', topP, arm, 0.16);
       bk.box('ledAmber', [arm[0], arm[1] - 0.25, arm[2]], 0.9, 0.3, 0.5, Math.atan2(tx[i], tz[i]), 0xffa040);
     }
@@ -260,7 +266,7 @@ export function buildLuminaBridge(o: { ground: (x: number, z: number) => number 
 
   const path = xz.map((q) => ({ x: q[0], z: q[1] }));
   // each deck's centre line with its design height (drive checks, AI routes)
-  const lanes = { upper: xz.map((_, i) => at(i, P[i].lat, P[i].yU)), lower: xz.map((_, i) => at(i, -P[i].lat, P[i].yL)) };
+  const lanes = { upper: xz.map((_, i) => at(i, SOUTHBOUND * P[i].lat, P[i].yU)), lower: xz.map((_, i) => at(i, -SOUTHBOUND * P[i].lat, P[i].yL)) };
   // a 16 m hash of the centreline samples for onDeck
   const CELL = 16, hash = new Map<number, number[]>(), hk = (cx: number, cz: number): number => (cx + 4096) * 8192 + (cz + 4096);
   xz.forEach((q, i) => { const k = hk(Math.floor(q[0] / CELL), Math.floor(q[1] / CELL)); (hash.get(k) ?? hash.set(k, []).get(k)!).push(i); });

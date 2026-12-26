@@ -48,6 +48,7 @@ import {
 } from 'three/tsl';
 import { frameUniform as uniform } from '../render/frameUniform';
 import type { PartMaterial } from './materials';
+import type { DesignedLight } from './designedLight';
 
 // Materials with the same shader key share one compiled shader, and with it these nodes. So the value must come from the
 // material being drawn: a node tied to the material that built the shader gives its tint to every other one.
@@ -1053,7 +1054,7 @@ export function updatePhotorealWebGPUAtmosphere(nightK: number, sun?: THREE.Dire
 export function createPhotorealWebGPUArchMaterial(
   matId: string,
   pm?: PartMaterial,
-  opts: { texBase?: string; envScale?: number; maxTexSize?: number; anisotropy?: number; disableCrownLed?: boolean } = {},
+  opts: { texBase?: string; envScale?: number; maxTexSize?: number; anisotropy?: number; disableCrownLed?: boolean; /** each building lit by its own design (designedLight.ts); its geometry carries `pjBld` */ designed?: DesignedLight } = {},
 ): THREE_GPU.MeshStandardNodeMaterial {
   const texBase = opts.texBase ?? '/games/apex/tex/bld/';
   const envScale = opts.envScale ?? 1.0;
@@ -1109,15 +1110,19 @@ export function createPhotorealWebGPUArchMaterial(
   const uIsHeritage: N = uFlags.y;
   const uIsModernMetal: N = uFlags.z;
   const uBaseEmCol: N = ref('pjBaseEm', 'color');
-  const uReflTint: N = ref('pjReflTint', 'color');
+  const uReflTintM: N = ref('pjReflTint', 'color');
 
-  const p: N = positionWorld;
+  // a designed building's own storeys count from its own ground floor, not from the sea
+  const lum = opts.designed && !spec.isStainedGlass ? opts.designed.rows() : null, lit = lum ? opts.designed!.light() : null;
+  const pw: N = positionWorld;
+  const p: N = lum ? vec3(pw.x, pw.y.sub(lum.base), pw.z) : pw;
   const Nrm: N = normalWorldGeometry.normalize();   // the wall's own normal: normalWorld is the bumped one once normalNode is set, which speckled the rooms and panes
   const wallMask: N = float(1.0).sub(Nrm.y.abs()).clamp(0, 1);
   const topMask: N = smoothstep(float(0.68), float(0.90), Nrm.y);
   const bCell: N = floor(p.xz.div(44.0));
-  const bHash: N = fract(sin(dot(bCell, vec2(127.1, 311.7))).mul(43758.5453));
-  const bHash2: N = fract(sin(dot(bCell.add(vec2(17.3, 41.9)), vec2(127.1, 311.7))).mul(43758.5453));
+  const bHash: N = lum ? lum.hash : fract(sin(dot(bCell, vec2(127.1, 311.7))).mul(43758.5453));
+  const bHash2: N = lum ? lum.hash2 : fract(sin(dot(bCell.add(vec2(17.3, 41.9)), vec2(127.1, 311.7))).mul(43758.5453));
+  const uReflTint: N = lum && spec.isGlass ? mix(uReflTintM, lum.glass, 0.75) : uReflTintM;
   const nightSmooth: N = smoothstep(float(0.12), float(0.92), WEBGPU_GLASS_NIGHT);
   const horizC: N = Nrm.x.abs().greaterThan(float(0.5)).select(p.z, p.x);
 
@@ -1166,8 +1171,8 @@ export function createPhotorealWebGPUArchMaterial(
 
     const gN: N = normalize(vec3(Nrm.x, float(0.0), Nrm.z).add(vec3(1e-5, 0.0, 0.0)));
     const gT: N = normalize(vec3(gN.z.negate(), float(0.0), gN.x));
-    const V: N = p.sub(cameraPosition).normalize();
-    const camDistG: N = p.sub(cameraPosition).length();
+    const V: N = pw.sub(cameraPosition).normalize();
+    const camDistG: N = pw.sub(cameraPosition).length();
     const verticalWallG: N = smoothstep(float(0.45), float(0.85), wallMask);
     const isLobby = matId === 'street_lobby';
     const isGroundG: N = isLobby ? float(1.0) : float(1.0).sub(step(float(4.6), p.y));
@@ -1224,7 +1229,7 @@ export function createPhotorealWebGPUArchMaterial(
     const occCut: N = bHash.greaterThan(float(0.68)).select(float(0.52), bHash.greaterThan(float(0.30)).select(float(0.66), float(0.78)));
     const roomLit: N = mix(smoothstep(occCut, occCut.add(0.10), mix(h, floorClust, float(0.48))), float(1.0).sub(occCut), farG);
     const lobbyLit: N = isLobby ? float(1.0) : isGroundG.mul(smoothstep(float(0.22), float(0.55), h3));
-    const activeLit: N = max(roomLit, lobbyLit).clamp(0, 1);
+    const activeLit: N = max(lit ? roomLit.mul(mix(float(1.0), lit.rooms, nightSmooth)) : roomLit, lobbyLit).clamp(0, 1);
     const officeCol: N = mix(color(0xffd694), color(0xd6ecff), smoothstep(float(0.58), float(0.92), h3));
     const lampCol: N = mix(officeCol, color(0xffd18f), isGroundG.mul(0.65));
     const dayIn: N = float(0.44).add(isGroundG.mul(0.22)).mul(float(1.0).sub(WEBGPU_GLASS_NIGHT.mul(0.84))).mul(float(1.0).sub(WEBGPU_ARCH_OVERCAST.mul(0.25)));
@@ -1260,7 +1265,8 @@ export function createPhotorealWebGPUArchMaterial(
     const canyonVis: N = mix(float(0.28), float(0.88), smoothstep(float(3.0), float(38.0), p.y));
     const refl: N = mix(canyonRefl, skyWx, smoothstep(mix(float(0.14), float(-0.02), canyonVis), mix(float(0.36), float(0.12), canyonVis), Rv.y));
 
-    const rawGlassBase: N = baseTex.rgb.mul(uTint);
+    const rawGlass0: N = baseTex.rgb.mul(uTint);
+    const rawGlassBase: N = lum ? lum.glass.mul(dot(rawGlass0, vec3(0.299, 0.587, 0.114)).mul(1.5)) : rawGlass0;
     const glassLuma: N = dot(rawGlassBase, vec3(0.299, 0.587, 0.114));
     const glassBase: N = mix(rawGlassBase, vec3(glassLuma, glassLuma, glassLuma).mul(0.82), WEBGPU_ARCH_OVERCAST.mul(0.70));
     const edge: N = bayF.x.sub(0.5).abs();
@@ -1291,10 +1297,10 @@ export function createPhotorealWebGPUArchMaterial(
     const dayGlow: N = mix(boxShade.mul(isLobby ? float(1.0) : mix(float(2.4), float(2.2), isGroundG)).mul(dayRoom).add(lampCol.mul(troffer).mul(activeLit).mul(0.42)), color(0xf2e8db).mul(slat).mul(0.10), inBlind)
       .mul(mix(color(0xffffff), uReflTint, float(0.35))).mul(float(1.0).sub(fres)).mul(float(1.0).sub(WEBGPU_GLASS_NIGHT)).mul(slabBand).mul(verticalWallG).mul(jamb);
 
-    mat.emissiveNode = interiorGlow.add(dayGlow).add(sigGlow).add(skyAmbRim);
+    mat.emissiveNode = interiorGlow.add(dayGlow).add(lit ? lit.line.mul(1.1).add(lit.wash.mul(0.07)).mul(nightSmooth) : sigGlow).add(skyAmbRim);
     mat.roughnessNode = mix(rghTex.g.mul(uRough.mul(1.25)).clamp(0.06, 0.30), float(0.045), WEBGPU_ARCH_WET.mul(0.65));
     mat.metalnessNode = uMetal.mul(0.35);
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v14-glass-${isLobby ? 'lobby-' : ''}${spec.file}`;
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v14-glass-${lum ? 'designed-' : ''}${isLobby ? 'lobby-' : ''}${spec.file}`;
   } else {
     // Opaque Photoreal Masonry, Stone, Patina & Architectural Metals — keyed per texture triplet so every material samples its real maps!
     // Dominant-plane world-space metric sampling (zero UV stretch on domes/spires/buttresses, 3× fewer texture taps than 3-axis blend!)
@@ -1317,7 +1323,7 @@ export function createPhotorealWebGPUArchMaterial(
     const blkId: N = floor(vec2(horizC.div(2.4), p.y.div(1.2)));
     const blkH: N = fract(sin(dot(blkId, vec2(127.1, 311.7))).mul(43758.5453));
     // Distance anti-aliasing: smoothly fade sub-pixel masonry courses, ledges & streaks on distant skyscrapers (zero moire/shimmer!)
-    const camDist: N = p.sub(cameraPosition).length();
+    const camDist: N = pw.sub(cameraPosition).length();
     const aaNear: N = float(1.0).sub(smoothstep(float(140.0), float(480.0), camDist));
     const blkVar: N = wallOf ? float(1.0) : float(1.0).add(blkH.sub(0.5).mul(0.09).mul(uWs).mul(wallMask).mul(aaNear));
 
@@ -1336,7 +1342,7 @@ export function createPhotorealWebGPUArchMaterial(
     const soot: N = grimeT ? smoothstep(float(0.44), float(0.80), grimeT.r) : float(0.0);
     const dark: N = float(1.0).sub(soot.mul(uMetal.oneMinus().mul(0.10).add(0.04))).mul(float(1.0).sub(streak1.mul(0.18).add(baseGrime).add(macro1.mul(0.12)).mul(uWs))).clamp(0.54, 1.08);
 
-    const rawCol: N = baseRgb.mul(uTint).mul(blkVar).mul(underLedgeAO).mul(dark);
+    const rawCol: N = (lum && (matId === 'b_stucco' || matId === 'b_concrete') ? baseRgb.mul(uTint).mul(lum.wall) : baseRgb.mul(uTint)).mul(blkVar).mul(underLedgeAO).mul(dark);
     const patS: N = smoothstep(float(0.32), float(0.78), macro1.mul(0.65).add(streak1.mul(0.7)));
     const patCol: N = mix(rawCol.mul(0.85).add(color(0x569480).mul(0.22)), color(0x30281e), patS.mul(0.48));
     const patBlended: N = mix(rawCol, patCol, uIsPatina);
@@ -1375,8 +1381,8 @@ export function createPhotorealWebGPUArchMaterial(
     const metalEm: N = sigEm.add(consEm).mul(nightSmooth).mul(uIsModernMetal);
 
     const beaconEm: N = uBaseEmCol.mul(mix(float(0.25), float(1.35), nightSmooth));
-    mat.emissiveNode = heritageEm.add(metalEm).add(beaconEm).add(colNode.mul(streetBounceTsl()).mul(float(1.0).sub(uMetal.mul(0.45))));
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v10-opaque-${wallOf ? wallOf.key : spec.file}`;
+    mat.emissiveNode = (lit ? mix(colNode, vec3(0.32), 0.22).mul(lit.wash).mul(1.7).add(lit.line).mul(nightSmooth) : heritageEm.add(metalEm)).add(beaconEm).add(colNode.mul(streetBounceTsl()).mul(float(1.0).sub(uMetal.mul(0.45))));
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v10-opaque-${lum ? 'designed-' + (matId === 'b_stucco' || matId === 'b_concrete' ? 'painted-' : '') : ''}${wallOf ? wallOf.key : spec.file}`;
   }
 
   return mat;

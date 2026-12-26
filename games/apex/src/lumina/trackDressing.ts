@@ -83,14 +83,16 @@ export function dressTrack(c: LuminaCourse, o: { ground: (x: number, z: number) 
   };
   // ---- ribbons on the ground (gravel beds, paved run-off)
   const lay = (i0: number, i1: number, side: number, d0: number, d1: number, lift: number, m: THREE.Material, name: string): void => {
-    const ps: number[] = [], uv: number[] = [], ix: number[] = []; let s = 0; const K = 3;
+    const ps: number[] = [], uv: number[] = [], ix: number[] = []; let s = 0, bare = true; const K = 3;
     for (let i = i0; i <= i1; i++) {
       const F = fr(i); if (i > i0) s += Math.hypot(F.x - P[W(i - 1)][0], F.z - P[W(i - 1)][1]);
       const e = Math.min(1, Math.min(i - i0, i1 - i) / 4); let far = d0 + (d1 - d0) * (0.25 + 0.75 * e);
       for (let d = d0; d < far; d += 1) if (Math.abs(o.ground(F.x + F.nx * side * d, F.z + F.nz * side * d) - F.y) > 1.5) { far = Math.max(d0 + 0.02, d); break; }        // a bed is level ground: it stops at a hillside, and there is none under a viaduct
       for (let j = 0; j <= K; j++) { const d = d0 + (far - d0) * j / K, x = F.x + F.nx * side * d, z = F.z + F.nz * side * d; ps.push(x, Math.max(o.ground(x, z) + lift, j === 0 ? F.y - 0.1 : -1e9), z); uv.push(d / 3, s / 3); }
-      if (i > i0) for (let j = 0; j < K; j++) { const b = (i - i0) * (K + 1) + j, a = b - K - 1; if (side > 0) ix.push(a, a + 1, b, a + 1, b + 1, b); else ix.push(a, b, a + 1, a + 1, b, b + 1); }
+      const was = bare; bare = far < d0 + 0.5;                                                                                                          // no bed at this place: nothing joins it (the two edges hung a sliver from the deck to the ground)
+      if (i > i0 && !bare && !was) for (let j = 0; j < K; j++) { const b = (i - i0) * (K + 1) + j, a = b - K - 1; if (side > 0) ix.push(a, a + 1, b, a + 1, b + 1, b); else ix.push(a, b, a + 1, a + 1, b, b + 1); }
     }
+    if (!ix.length) return;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ps, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
     const nn = g.getAttribute('normal'); let up = 0; for (let i = 0; i < nn.count; i++) up += nn.getY(i);
     if (up < 0) { for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } g.setIndex(ix); g.computeVertexNormals(); }

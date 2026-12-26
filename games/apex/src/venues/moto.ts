@@ -150,12 +150,12 @@ export function buildMoto(D: MotoDesign, ground: (x: number, z: number) => numbe
     const i = 0, yaw = Math.atan2(P[i].tx, P[i].tz), y = yOn(i, 0);
     frameAt(kit, P[i].x, y, P[i].z, yaw);
     const w = D.half * 2 + 3;
-    for (const sx of [-1, 1]) kit.beam([sx * w / 2, 0, 0], [sx * w / 2, 5.2, 0], 0.35, 0x2c3138);
-    kit.beam([-w / 2, 5.2, 0], [w / 2, 5.2, 0], 0.4, 0x2c3138);
-    for (let k = -Math.floor(D.half); k <= Math.floor(D.half); k += 1) kit.box(k, 0.35, 1.2, 0.85, 0.7, 0.08, 0x9aa1a7, 1);   // the gates
+    for (const sx of [-1, 1]) kit.beam([sx * w / 2, 0, 0], [sx * w / 2, 7.2, 0], 0.35, 0x2c3138);
+    kit.beam([-w / 2, 7.2, 0], [w / 2, 7.2, 0], 0.4, 0x2c3138);
+    for (let k = -Math.floor(D.half); k <= Math.floor(D.half); k += 1) kit.box(k, 0.03, 1.2, 0.85, 0.06, 0.6, 0x9aa1a7, 1);   // the gates, dropped: the line is ridden over on every lap
     frameAt(kit, 0, 0, 0, 0);
     const sign = signBoard(D.spec.name.toUpperCase(), w, 1.8, '#1b0a06', '#ffffff', '#ff7a1a');
-    sign.position.set(P[i].x, y + 4.0, P[i].z); sign.rotation.y = yaw;
+    sign.position.set(P[i].x, y + 6.1, P[i].z); sign.rotation.y = yaw;
     group.add(sign);
   }
   // the paddock beside the start: team rigs, awnings and a few flags

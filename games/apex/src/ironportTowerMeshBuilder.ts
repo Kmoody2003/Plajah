@@ -21,6 +21,8 @@ export interface TowerChunkPayload {
   positions: Float32Array;
   normals: Float32Array;
   uvs: Float32Array;
+  /** which building each vertex belongs to (tagged waves: Lumina) */
+  ids?: Float32Array;
   indices: Uint32Array;
   cx: number;
   cz: number;
@@ -42,6 +44,7 @@ interface IndexedAccum {
   nrmParts: Float32Array[];
   uvParts: Float32Array[];
   idxParts: Uint32Array[];
+  idParts: number[];
   vertCount: number;
   idxCount: number;
   minX: number; minY: number; minZ: number;
@@ -71,6 +74,18 @@ export function selectTowerLod(
   return entry.circuitDist < 100 ? 1 : 2;
 }
 
+/** a stone block from just above the ground floor down, so a building on a slope stands on something */
+function plinthPrim(hw: number, hd: number, depth: number) {
+  const p: number[] = [], n: number[] = [], u: number[] = [], ix: number[] = [], y0 = -depth, y1 = 0.08;
+  const quad = (a: number[], b: number[], c: number[], d: number[], nx: number, ny: number, nz: number) => {
+    const o = p.length / 3; p.push(...a, ...b, ...c, ...d); for (let k = 0; k < 4; k++) n.push(nx, ny, nz); u.push(0, 0, 1, 0, 1, 1, 0, 1); ix.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  };
+  quad([-hw, y0, hd], [hw, y0, hd], [hw, y1, hd], [-hw, y1, hd], 0, 0, 1); quad([hw, y0, -hd], [-hw, y0, -hd], [-hw, y1, -hd], [hw, y1, -hd], 0, 0, -1);
+  quad([hw, y0, hd], [hw, y0, -hd], [hw, y1, -hd], [hw, y1, hd], 1, 0, 0); quad([-hw, y0, -hd], [-hw, y0, hd], [-hw, y1, hd], [-hw, y1, -hd], -1, 0, 0);
+  quad([-hw, y1, hd], [hw, y1, hd], [hw, y1, -hd], [-hw, y1, -hd], 0, 1, 0);
+  return { mat: 'b_cast_stone', positions: new Float32Array(p), normals: new Float32Array(n), uvs: new Float32Array(u), indices: new Uint32Array(ix) };
+}
+
 /**
  * Build an entire wave of persistent Ironport towers into pre-transformed, indexed, merged
  * per-`(cell, material)` typed-array chunks. Zero Three.js dependencies so it runs cleanly in a Worker.
@@ -83,6 +98,14 @@ export function buildIronportTowerWave(opts: {
   cellSize: number;
   suffix: string;
   isolate?: string[];
+  /** the same level of detail for every building in the wave, instead of by its distance to the circuit */
+  lod?: 0 | 1 | 2;
+  /** writes each vertex's building number: numbers[i] for entries[i] */
+  numbers?: number[];
+  /** a stone plinth this deep under each building (ground that falls away under it) */
+  plinth?: number;
+  /** material -> material, to fold trims together in the far view */
+  fold?: Record<string, string>;
 }): TowerWaveResult {
   const t0 = performance.now();
   const buckets = new Map<string, IndexedAccum>();
@@ -92,7 +115,7 @@ export function buildIronportTowerWave(opts: {
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const gy = groundYs[i] ?? 0;
-    const lodIdx = selectTowerLod(entry, lodProfile);
+    const lodIdx = opts.lod ?? selectTowerLod(entry, lodProfile);
     const fast = buildPartSingleLod(
       {
         ...entry.recipe,
@@ -116,13 +139,17 @@ export function buildIronportTowerWave(opts: {
     const cellZ = Math.floor(tz / cellSize);
     const cell = opts.isolate?.includes(entry.id) ? entry.id : `${cellX},${cellZ}`;
 
-    for (const prim of fast.prims) {
+    const prims: { mat: string; group?: string; positions: Float32Array; normals: Float32Array; uvs: Float32Array; indices: Uint32Array }[] = [...fast.prims];
+    if (opts.plinth) prims.push(plinthPrim(entry.w / 2 + 0.7, entry.d / 2 + 0.7, opts.plinth));
+    for (const prim of prims) {
       if (prim.group === 'subterranean') continue;
-      const key = `${cell}|${prim.mat}`;
+      const mat = opts.fold?.[prim.mat] ?? prim.mat;
+      const key = `${cell}|${mat}`;
       let b = buckets.get(key);
       if (!b) {
         b = {
-          matId: prim.mat,
+          matId: mat,
+          idParts: [],
           posParts: [],
           nrmParts: [],
           uvParts: [],
@@ -161,6 +188,7 @@ export function buildIronportTowerWave(opts: {
       b.nrmParts.push(tn);
       b.uvParts.push(prim.uvs);
       b.idxParts.push(prim.indices);
+      b.idParts.push(opts.numbers?.[i] ?? 0);
       b.vertCount += vc;
       b.idxCount += prim.indices.length;
     }
@@ -174,6 +202,7 @@ export function buildIronportTowerWave(opts: {
     const normals = new Float32Array(b.vertCount * 3);
     const uvs = new Float32Array(b.vertCount * 2);
     const indices = new Uint32Array(b.idxCount);
+    const ids = opts.numbers ? new Float32Array(b.vertCount) : undefined;
     let vo = 0, io = 0;
     for (let k = 0; k < b.posParts.length; k++) {
       const pp = b.posParts[k];
@@ -183,6 +212,7 @@ export function buildIronportTowerWave(opts: {
       positions.set(pp, vo * 3);
       normals.set(np, vo * 3);
       uvs.set(up, vo * 2);
+      ids?.fill(b.idParts[k], vo, vo + pp.length / 3);
       for (let j = 0; j < ip.length; j++) indices[io + j] = ip[j] + vo;
       vo += pp.length / 3;
       io += ip.length;
@@ -199,6 +229,7 @@ export function buildIronportTowerWave(opts: {
       positions,
       normals,
       uvs,
+      ids,
       indices,
       cx,
       cz,

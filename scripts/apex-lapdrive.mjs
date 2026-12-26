@@ -3,16 +3,19 @@
 // It idles on the map first (so the map cinematic is running) and presses a real W, which used to end the drive. Steering sign is calibrated at the start.
 // The game takes ~9 GB of RAM in one tab: check free memory first. Off-line runs (offRuns) are the autopilot running wide, not the road.
 // usage (from repo root): node scripts/apex-lapdrive.mjs circuit_id [maxSeconds] [--swiftshader]
+// env: SHOTS=dir saves a photo of the drive every SHOT_EVERY seconds (default 8); TOD=night|noon|... sets the hour; WEBGPU=1 drives it on the renderer players get
 import {chromium} from 'playwright';
+import fs from 'node:fs';
 const id = process.argv[2], maxS = +(process.argv[3] || 900);
 const gpu = process.argv.includes('--swiftshader') ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'];
-const browser = await chromium.launch({args: gpu});
+const browser = await chromium.launch(process.env.WEBGPU ? {channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--mute-audio', ...gpu]} : {args: gpu});
 const page = await browser.newPage({viewport: {width: 960, height: 540}});
 const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4332') + '/region.html', {timeout: 120000});
+await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4332') + '/region.html?intro=off&telemetry=off', {timeout: 120000});
 await page.waitForFunction(() => window.regionViewer, null, {timeout: 300000, polling: 1000});
 await page.waitForTimeout(12000);                                     // idle long enough for the map cinematic to start (the old bug)
 const cine = await page.evaluate(() => document.getElementById('mapCardsWrap')?.style.opacity === '0');
+if (process.env.TOD) await page.evaluate((t) => { window.setTod?.(t); window.regionViewer.wx.setWeather('clear', false, true); }, process.env.TOD);
 await page.evaluate((id) => window.regionViewer.startDrive(id), id);
 await page.waitForTimeout(1500);
 await page.keyboard.down('KeyW'); await page.waitForTimeout(800); await page.keyboard.up('KeyW');
@@ -56,6 +59,17 @@ await page.evaluate(() => {
 });
 let reloaded = false; page.on('framenavigated', (f) => { if (f === page.mainFrame()) reloaded = true; });   // the dev server reloads the page when a game source file changes
 const t0 = Date.now();
+if (process.env.SHOTS) {
+  const dir = process.env.SHOTS; fs.mkdirSync(dir, {recursive: true}); let n = 0, busy = false;
+  setInterval(async () => {                                              // the canvas itself, in the frame it was drawn
+    if (busy) return; busy = true;
+    try {
+      const jpg = await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => { const d = window.regionViewer.drive(); ok([window.regionViewer.renderer.domElement.toDataURL('image/jpeg', 0.85), d && [Math.round(d.ps.pos.x), Math.round(d.ps.pos.z), Math.round(d.ps.forwardSpeed)]]); }))));
+      const name = `${id}-${String(n++).padStart(2, '0')}`; fs.writeFileSync(`${dir}/${name}.jpg`, Buffer.from(jpg[0].split(',')[1], 'base64')); console.log(name, JSON.stringify(jpg[1]));
+    } catch { /* the page is going */ }
+    busy = false;
+  }, +(process.env.SHOT_EVERY || 8) * 1000);
+}
 while (true) {
   await page.waitForTimeout(15000);
   if (reloaded) { console.log('ABORTED: the page reloaded (a game source file changed during the run); run it again'); await browser.close(); process.exit(2); }
@@ -65,3 +79,4 @@ while (true) {
 }
 console.log('errors', errors.length, errors.slice(0, 5));
 await browser.close();
+process.exit(0);                                                       // the photo timer would keep it running

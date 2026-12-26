@@ -14,6 +14,8 @@ export const BRIDGE = {
   ramp: 300,            // at each end the decks run down (upper) / level (lower) onto the bench side by side ...
   splay: 220,           // ... after moving apart sideways from the stacked section
   towerTop: 132,
+  medianN: 300,         // the median on Bayfront Drive / the Corniche runs from the landing to just short of where the last exit's loop comes back
+  medianS: 214,
   cableX: 9.2,          // the cable planes (and tower legs) either side of the centre line
 };
 

@@ -16,6 +16,10 @@ export interface TowerWorkerRequest {
   lodProfile: TowerLodProfile;
   cellSize: number;
   suffix: string;
+  lod?: 0 | 1 | 2;
+  numbers?: number[];
+  plinth?: number;
+  fold?: Record<string, string>;
 }
 
 self.onmessage = (ev: MessageEvent<TowerWorkerRequest>) => {
@@ -25,6 +29,7 @@ self.onmessage = (ev: MessageEvent<TowerWorkerRequest>) => {
     const transfers: Transferable[] = [];
     for (const c of result.chunks) {
       transfers.push(c.positions.buffer, c.normals.buffer, c.uvs.buffer, c.indices.buffer);
+      if (c.ids) transfers.push(c.ids.buffer);
     }
     (self as unknown as Worker).postMessage({ id: req.id, ok: true, result }, transfers);
   } catch (err) {

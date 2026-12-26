@@ -226,6 +226,36 @@ function offsetAt(
   return { x, y: ground(x, z), z };
 }
 
+/** Is (x, z) on the stage itself? What dresses one leg can land on another where the stage doubles back or meets a hairpin. */
+function stageRoad(samples: PathSample[]): (x: number, z: number, pad?: number) => boolean {
+  const C = 16, grid = new Map<string, PathSample[]>();
+  for (const s of samples) { const k = `${Math.floor(s.x / C)},${Math.floor(s.z / C)}`; const l = grid.get(k); if (l) l.push(s); else grid.set(k, [s]); }
+  return (x, z, pad = 0) => {
+    const cx = Math.floor(x / C), cz = Math.floor(z / C);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const s of grid.get(`${cx + i},${cz + j}`) ?? []) {
+      const dx = x - s.x, dz = z - s.z;
+      if (Math.abs(dx * s.tx + dz * s.tz) < 2.6 && Math.abs(-dx * s.tz + dz * s.tx) < ROAD_HALF + pad) return true;
+    }
+    return false;
+  };
+}
+
+/** Takes every post, tyre, panel, booth and board that stands on the stage off it. */
+function clearStage(root: THREE.Object3D, onStage: (x: number, z: number, pad?: number) => boolean): number {
+  root.updateMatrixWorld(true);
+  const none = new THREE.Matrix4().makeScale(0, 0, 0), m = new THREE.Matrix4(), c = new THREE.Vector3(); let n = 0;
+  root.traverse((o) => {
+    const mesh = o as THREE.InstancedMesh; if (!mesh.isMesh) return;
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    const b = mesh.geometry.boundingSphere!; if (b.radius > 6) return;                 // a long merged run: its builder keeps it off
+    if (mesh.isInstancedMesh) {
+      for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); c.copy(b.center).applyMatrix4(m).applyMatrix4(mesh.matrixWorld); if (onStage(c.x, c.z, 0.1)) { mesh.setMatrixAt(i, none); n++; } }
+      mesh.instanceMatrix.needsUpdate = true;
+    } else { c.copy(b.center).applyMatrix4(mesh.matrixWorld); if (onStage(c.x, c.z, 0.1)) { mesh.visible = false; n++; } }
+  });
+  return n;
+}
+
 function buildGravelRibbon(
   samples: PathSample[],
   isLoop: boolean,
@@ -1159,6 +1189,7 @@ function buildFloodlightTowers(
   samples: PathSample[],
   ground: (x: number, z: number) => number,
 ): THREE.Group {
+  const onStage = stageRoad(samples);
   const g = new THREE.Group();
   const m = samples.length;
   const spots: { x: number; y: number; z: number; ry: number }[] = [];
@@ -1168,7 +1199,7 @@ function buildFloodlightTowers(
     const s = samples[idx];
     const p = offsetAt(s, off, side, ground);
     const ry = Math.atan2(s.tz * side, -s.tx * side);                          // facing the road
-    spots.push({ x: p.x, y: p.y, z: p.z, ry });
+    if (!onStage(p.x, p.z, 1.6)) spots.push({ x: p.x, y: p.y, z: p.z, ry });                  // not on another leg of the stage
   };
 
   // Pair flanking the start / service park area
@@ -1542,6 +1573,13 @@ export function buildPinewoodRallyCircuit(opts: PinewoodRallyOptions): PinewoodR
 
   // 10. Braking distance & stage km distance markers
   group.add(buildDistanceBoards(samples, corners, isLoop, ground));
+
+  // what one leg's dressing puts on another leg comes off (the arches span the road and stay)
+  {
+    const onStage = stageRoad(samples), skip = new Set<THREE.Object3D>([roadMesh, ...group.children.slice(1, !isLoop && samples.length > 12 ? 3 : 2)]); let n = 0;
+    for (const o of group.children) if (!skip.has(o)) n += clearStage(o, onStage);
+    if (n) console.log('rally: took', n, 'pieces off the stage');
+  }
 
   let lightState = -1;
   const setLights = (state: 'red' | 'green' | 'off'): void => {

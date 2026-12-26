@@ -8,13 +8,17 @@ import fs from 'node:fs';
 
 const out = process.argv[2] || 'apex-probe-circuits.json';
 const only = (process.argv[3] || '').split(',').filter(Boolean);
-const browser = await chromium.launch({args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist']});
+const browser = await chromium.launch({channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--mute-audio', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist']});
 const page = await browser.newPage({viewport: {width: 1280, height: 720}});
 const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.addInitScript((w) => { window.__probeW = w; }, +process.env.PROBE_WIDTH || 0.7);   // PROBE_WIDTH=0.95: check out to the road edges
+// the late builders (Belle Isle, the tracks' furniture, the yards, Lumina's buildings) come after the menu: probing before them missed the booths on Belle Isle's course
+const need = [/^belle isle /, /^track fjordgate_ring/, /^district streets /, /^lumina city /], seen = new Set(); let last = Date.now();
+page.on('console', (m) => { last = Date.now(); need.forEach((r, i) => { if (r.test(m.text())) seen.add(i); }); });
 await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4333') + '/region.html', {timeout: 120000});
 await page.waitForFunction(() => window.regionViewer && window.countryShots && window.simDebug?.().signals, null, {timeout: 300000, polling: 1000});
-await page.waitForTimeout(8000);
+for (let t = Date.now(); Date.now() - t < 240000 && !(seen.size === need.length && Date.now() - last > 6000);) await page.waitForTimeout(1000);
+if (seen.size < need.length) console.log('NOT ALL BUILT, missing:', need.filter((_, i) => !seen.has(i)).join(' '));
 const res = await page.evaluate(async (only) => {
   const R = window.regionViewer, meta = R.meta;
   const HALF = { ironport_grand_circuit: 5.5, ironworks_industrial_circuit: 7, harbor_district_circuit: 7, civic_riverfront_circuit: 7, great_lakes_cliff_raceway: 6, pinewood_rally_stage: 4.5, superior_range_circuit: 4.2, escarpment_circuit: 4.2, riverwalk_arts_short_course: 7, belle_isle_street_circuit: 5.5, belle_isle_heritage_course: 5.5, vintners_vale_circuit: 6.5, strait_point_circuit: 6.8, fjordgate_ring: 6 };
@@ -34,34 +38,59 @@ const res = await page.evaluate(async (only) => {
   const far = (x, z) => !coarse.has(Math.floor(x / 64) * 100003 + Math.floor(z / 64));
   const nearSamples = (x0, x1, z0, z1) => { const o = []; for (let i = Math.floor(x0 / C); i <= Math.floor(x1 / C); i++) for (let j = Math.floor(z0 / C); j <= Math.floor(z1 / C); j++) { const a = hash.get(i * 100003 + j); if (a) o.push(...a); } return o; };
   const hits = {};                                                                           // id -> object name -> {n, at: [x,z,h]}
+  // A triangle cut to the space a car drives through at one sample (along +-1 m, across +-h, 0.25-2.4 m up): what is left of it is really in the way.
+  // The boxes only say where to look: a box round a long slanted grandstand, a fence or a tree's crown covers the track beside it.
+  const cut = (P, i, m, sg) => { const o = []; for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length], da = m - sg * a[i], db = m - sg * b[i]; if (da >= 0) o.push(a); if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); o.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); } } return o; };
+  const piece = (name, V, id, k) => {
+    const p = lines[id][k], h = (HALF[id] ?? 4) * (window.__probeW || 0.7); let P = V.map((q) => [(q[0] - p.x) * p.tx + (q[2] - p.z) * p.tz, -(q[0] - p.x) * p.tz + (q[2] - p.z) * p.tx, q[1] - p.g]);
+    for (const [i, a, sg] of [[2, 2.4, 1], [2, -0.25, -1], [0, 1, 1], [0, 1, -1], [1, h, 1], [1, h, -1]]) { P = cut(P, i, a, sg); if (!P.length) return; }
+    const H = hits[id] ??= {}, e = H[name] ??= { n: 0, at: [] }, top = Math.max(...P.map((q) => q[2])), l = P.map((q) => q[1]), lat = Math.min(...l) < 0 && Math.max(...l) > 0 ? 0 : Math.min(...l.map(Math.abs));
+    e.n++; if (e.at.length < 6 && !e.at.some((q) => Math.hypot(q[0] - p.x, q[1] - p.z) < 25)) e.at.push([Math.round(p.x), Math.round(p.z), +top.toFixed(1)]);
+    if (e.lat === undefined || lat < e.lat) { e.lat = +lat.toFixed(1); e.worst = [Math.round(p.x), Math.round(p.z)]; }
+  };
+  /** one shape against one sample, triangle by triangle */
+  const exact = (name, geo, m, id, k) => {
+    const pos = geo.attributes.position, idx = geo.index, n = Math.min(idx ? idx.count : pos.count, 60000), p = lines[id][k];
+    for (let t = 0; t < n; t += 3) {
+      const V = []; let near = false; for (let v = 0; v < 3; v++) { const i = idx ? idx.getX(t + v) : t + v, q = E(m, pos.getX(i), pos.getY(i), pos.getZ(i)); V.push(q); if (q[1] < p.g + 2.4) near = true; }
+      if (near) piece(name, V, id, k);
+    }
+  };
+  let shape = null;
   const test = (name, minx, maxx, miny, maxy, minz, maxz) => {
     if (maxx - minx > 60 || maxz - minz > 60) return;                                      // a whole-mesh box this big says nothing; triangles are tested one by one
+    const mine = /\{(.+)\}$/.exec(name)?.[1];
     for (const [id, k] of nearSamples(minx - 8, maxx + 8, minz - 8, maxz + 8)) {
+      if (mine && mine !== id) continue;
       const p = lines[id][k], h = (HALF[id] ?? 4) * (window.__probeW || 0.7);
       // the box against the slab across the road at this sample: lateral within +-h, along within +-1 m
       const cx = (minx + maxx) / 2 - p.x, cz = (minz + maxz) / 2 - p.z, ex = (maxx - minx) / 2, ez = (maxz - minz) / 2;
       const along = Math.abs(cx * p.tx + cz * p.tz) - (ex * Math.abs(p.tx) + ez * Math.abs(p.tz)), lat = Math.abs(-cx * p.tz + cz * p.tx) - (ex * Math.abs(p.tz) + ez * Math.abs(p.tx));
       if (along > 1 || lat > h) continue;
       if (maxy < p.g + 0.25 || miny > p.g + 2.4) continue;
+      if (shape) { exact(name, shape[0], shape[1], id, k); continue; }
       const H = hits[id] ??= {}, e = H[name] ??= { n: 0, at: [] };
       e.n++; if (e.at.length < 6 && !e.at.some((q) => Math.hypot(q[0] - p.x, q[1] - p.z) < 25)) e.at.push([Math.round(p.x), Math.round(p.z), +(maxy - p.g).toFixed(1)]);
+      const inn = Math.max(0, lat); if (e.lat === undefined || inn < e.lat) { e.lat = +inn.toFixed(1); e.worst = [Math.round(p.x), Math.round(p.z)]; }   // how close to the racing line it comes
     }
   };
   const label = (o) => { const n = []; for (let q = o; q && n.length < 3; q = q.parent) if (q.name) n.push(q.name); const m = Array.isArray(o.material) ? o.material[0] : o.material; return n.join(' < ') || `${o.type} [${o.geometry?.type ?? '?'}, ${m?.name || m?.type || '?'} #${m?.color?.getHexString?.() ?? ''}${m?.map ? ' tex' : ''}]`; };
-  const skip = /terrain|water|sky|road|deck|kerb|asphalt|line|paint|zebra|grass|veg|shadow|ribbon|decal|sand-drift|leaf-litter|court-|lamp$|cloud/i;
+  // only what a car passes through is left out, by the object's OWN name: the old list also matched parents ('...road', '...line', 'deck') and hid whole groups of posts and booths
+  const skip = /^(terrain|water|sky|cloud|grass|shadow|decal|rain|snow|spray|dust|smoke)/i;
   const E = (m, x, y, z) => { const e = m.elements; return [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]]; };
   const mul = (a, b) => { const o = new Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return { elements: o }; };
   let meshes = 0, tris = 0;
   R.scene.updateMatrixWorld(true);
-  say('lines'); const list = []; R.scene.traverse((o) => { if (o.isMesh && o.visible) list.push(o); });
+  say('lines'); const list = []; R.scene.traverse((o) => { if (o.isMesh) list.push(o); });
   const look = (o) => {
-    let vis = true; for (let q = o; q; q = q.parent) if (!q.visible) { vis = false; break; } if (!vis) return;
-    const name = label(o); if (skip.test(name)) return;
+    // hidden things count: distance culling and race-day groups hide exactly what a driver meets. A course's own race-day kit is tested against that course only.
+    let own = null, vis = true, veh = false; for (let q = o; q; q = q.parent) { if (!q.visible) vis = false; const m = /^lumina-course-(.+)$/.exec(q.name || ''); if (m) own = m[1]; if (/avatar|player|traffic|rival|race-field|pedestrian/i.test(q.name || '')) veh = true; } if (veh) return;
+    if (skip.test(o.name || '')) return; { let map = false; for (let q = o; q; q = q.parent) if (/^map-|map-world-proxy|map-editor/.test(q.name || '')) map = true; if (map) return; } const name = label(o) + (vis ? '' : ' [hidden now]') + (own ? ' {' + own + '}' : '');
     const geo = o.geometry; if (!geo?.attributes?.position) return;
     meshes++;
     if (o.isInstancedMesh) {
       geo.boundingBox || geo.computeBoundingBox(); const bb = geo.boundingBox; if (!bb) return;
-      const im = o.instanceMatrix.array, cnt = o.count;
+      const full = o.userData.allInstances?.(), im = full ?? o.instanceMatrix.array, cnt = full ? full.length / 16 : o.count;   // a culled batch keeps only what is on screen in its buffer
       const cx = (bb.min.x + bb.max.x) / 2, cy = (bb.min.y + bb.max.y) / 2, cz = (bb.min.z + bb.max.z) / 2, rad = Math.hypot(bb.max.x - cx, bb.max.y - cy, bb.max.z - cz);
       for (let i = 0; i < cnt; i++) {
         const q = i * 16, lx = im[q] * cx + im[q + 4] * cy + im[q + 8] * cz + im[q + 12], ly = im[q + 1] * cx + im[q + 5] * cy + im[q + 9] * cz + im[q + 13], lz = im[q + 2] * cx + im[q + 6] * cy + im[q + 10] * cz + im[q + 14];
@@ -70,7 +99,7 @@ const res = await page.evaluate(async (only) => {
         let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
         for (const X of [bb.min.x, bb.max.x]) for (const Y of [bb.min.y, bb.max.y]) for (const Z of [bb.min.z, bb.max.z]) { const [x, y, z] = E(m, X, Y, Z); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
         if (!nearSamples(x0 - 8, x1 + 8, z0 - 8, z1 + 8).length) continue;
-        test(name, x0, x1, y0, y1, z0, z1);
+        shape = [geo, m]; test(name, x0, x1, y0, y1, z0, z1);
       }
       return;
     }
@@ -79,30 +108,19 @@ const res = await page.evaluate(async (only) => {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
     for (const X of [bb.min.x, bb.max.x]) for (const Y of [bb.min.y, bb.max.y]) for (const Z of [bb.min.z, bb.max.z]) { const [x, y, z] = E(mw, X, Y, Z); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
     if (x1 - x0 < 300 && z1 - z0 < 300 && !nearSamples(x0 - 8, x1 + 8, z0 - 8, z1 + 8).length) return;
-    if (x1 - x0 <= 60 && z1 - z0 <= 60) { test(name, x0, x1, y0, y1, z0, z1); return; }
+    if (x1 - x0 <= 60 && z1 - z0 <= 60) { shape = [geo, mw]; test(name, x0, x1, y0, y1, z0, z1); return; }
     const pos = geo.attributes.position, idx = geo.index, n = idx ? idx.count : pos.count;
     for (let t = 0; t < n; t += 3) {
       let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9, c0 = 1e9, c1 = -1e9; const V = [];
       for (let v = 0; v < 3; v++) { const vi = idx ? idx.getX(t + v) : t + v; const P = E(mw, pos.getX(vi), pos.getY(vi), pos.getZ(vi)); V.push(P); const [x, y, z] = P; a0 = Math.min(a0, x); a1 = Math.max(a1, x); b0 = Math.min(b0, y); b1 = Math.max(b1, y); c0 = Math.min(c0, z); c1 = Math.max(c1, z); }
       tris++; if (a1 - a0 < 60 && c1 - c0 < 60 && far((a0 + a1) / 2, (c0 + c1) / 2)) continue;
       if (a1 - a0 > 400 || c1 - c0 > 400) continue;                                       // a backdrop's
-      const near = nearSamples(a0 - 8, a1 + 8, c0 - 8, c1 + 8); if (!near.length) continue;
+      const near = nearSamples(a0 - 8, a1 + 8, c0 - 8, c1 + 8).filter(([id]) => !own || own === id); if (!near.length) continue;
       // a mostly level triangle (a road, a deck, a pad): its own height where the line crosses it, at the centre and +-h across; a steep one (a wall, a fence, a skirt) by its box
       const ux = V[1][0] - V[0][0], uy = V[1][1] - V[0][1], uz = V[1][2] - V[0][2], vx = V[2][0] - V[0][0], vy = V[2][1] - V[0][1], vz = V[2][2] - V[0][2];
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.hypot(nx, ny, nz) || 1;
       if (Math.abs(ny) / nl < 0.6) {
-        // a wall: its three edges in plan, clipped to the slab across the road (a box round a diagonal wall covers the street beside it)
-        for (const [id, k] of near) {
-          const p = lines[id][k], h = (HALF[id] ?? 4) * (window.__probeW || 0.7); if (b1 < p.g + 0.25 || b0 > p.g + 2.4) continue;
-          let on = false;
-          for (let e = 0; e < 3 && !on; e++) {
-            const A = V[e], B = V[(e + 1) % 3], loc = (q) => [(q[0] - p.x) * p.tx + (q[2] - p.z) * p.tz, -(q[0] - p.x) * p.tz + (q[2] - p.z) * p.tx], u = loc(A), w = loc(B); let t0 = 0, t1 = 1;
-            for (const [i, m] of [[0, 1], [1, h]]) { const d = w[i] - u[i]; if (Math.abs(d) < 1e-9) { if (Math.abs(u[i]) > m) t0 = 2; continue; } const q0 = (-m - u[i]) / d, q1 = (m - u[i]) / d; t0 = Math.max(t0, Math.min(q0, q1)); t1 = Math.min(t1, Math.max(q0, q1)); }
-            on = t0 <= t1;
-          }
-          if (!on) continue;
-          const H = hits[id] ??= {}, e = H[name] ??= { n: 0, at: [] }; e.n++; if (e.at.length < 6 && !e.at.some((q) => Math.hypot(q[0] - p.x, q[1] - p.z) < 25)) e.at.push([Math.round(p.x), Math.round(p.z), +(b1 - p.g).toFixed(1)]);
-        }
+        for (const [id, k] of near) if (b1 > lines[id][k].g + 0.25 && b0 < lines[id][k].g + 2.4) piece(name, V, id, k);      // a wall: cut to the driving space like any other piece
         continue;
       }
       const den = (V[1][2] - V[2][2]) * (V[0][0] - V[2][0]) + (V[2][0] - V[1][0]) * (V[0][2] - V[2][2]);
@@ -143,7 +161,7 @@ fs.writeFileSync(out, JSON.stringify(res, null, 1));
 for (const id of res.ids) {
   const g = res.ground[id], h = res.hits[id] ?? {};
   console.log(`\n${id}: ${g.samples * 2} m · ${g.steps.length} step places · ${g.steep.length} over-steep places · ${Object.keys(h).length} kinds of object on the course`);
-  for (const [n, e] of Object.entries(h).sort((a, b) => b[1].n - a[1].n).slice(0, 12)) console.log(`   ${e.n.toString().padStart(4)}  ${n.slice(0, 70)}  e.g. ${JSON.stringify(e.at.slice(0, 3))}`);
+  for (const [n, e] of Object.entries(h).sort((a, b) => b[1].n - a[1].n).slice(0, 12)) console.log(`   ${e.n.toString().padStart(4)}  ${n.slice(0, 90)}${e.lat !== undefined ? `  ${e.lat} m from the line at ${JSON.stringify(e.worst)}` : ''}  e.g. ${JSON.stringify(e.at.slice(0, 3))}`);
 }
 console.log('\nmeshes', res.meshes, 'big-mesh triangles', res.tris, 'errors', errors.length);
 await browser.close();

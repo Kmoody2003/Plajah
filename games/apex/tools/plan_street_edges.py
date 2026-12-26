@@ -18,11 +18,23 @@ GREEN = {"Civic Boulevard", "Crown Avenue", "Lantern Avenue", "Jade Avenue", "Sk
 PALMS = {"Riverwalk Drive", "Lumina Esplanade", "Corniche Lumen", "Opera Place", "Marina Street", "Beach Street", "Monument Street", "Amphitheatre Way"}
 BARE = {"Terminal Flyover", "MacArthur Bridge", "Strait Boulevard", "Lumina Parkway"}                                     # decks and open highways: no footway
 
+def split_runs(runs, gone):
+    """kerb runs with the points for which gone(x, z) cut out of them"""
+    for c in runs:
+        run = []
+        for k in range(0, len(c["p"]), 5):
+            q = c["p"][k:k + 5]
+            if not gone(q[0], q[1]): run += q; continue
+            if len(run) >= 10: yield {"z": c["z"], "p": run}
+            run = []
+        if len(run) >= 10: yield {"z": c["z"], "p": run}
+
 def main():
     d, lum, sites = load("district_roads.json"), load("lumina_roads.json"), load("district_sites.json")
-    if os.path.exists(os.path.join(R, "landscape.json")): sites = dict(sites, drives=sites["drives"] + load("landscape.json")["drives"])      # the homes' driveways drop the kerb too
+    if os.path.exists(os.path.join(R, "landscape.json")): sites = dict(sites, drives=sites["drives"] + load("landscape.json")["drives"] + (load("lumina_city.json")["drives"] if os.path.exists(os.path.join(R, "lumina_city.json")) else []))      # the homes' driveways drop the kerb too
     isle = lambda r: min(q[1] for q in r["xz"]) > 9300
     streets = [r for r in d["roads"] if not isle(r) and r["name"] not in BARE] + [r for r in lum["roads"] if r["name"] not in BARE]
+    if os.path.exists(os.path.join(R, "course_aprons.json")): streets += [r for r in load("course_aprons.json")["roads"] if r["civic"] == "street"]      # a race course's wider corners
     others = [(r["xz"], r["half"]) for r in d["roads"] + lum["roads"] if r["name"] in BARE and "Flyover" not in r["name"]]
     others += [(r["xz"], r["half"]) for r in load("scenic_roads.json")["roads"]] + [(r["p"], CITY_HALF.get(r["c"], 4.25)) for r in load("city_streets.json") if r["c"] != "freeway"]
     for f in ("user_streets", "port_streets", "utility_streets", "country_roads"): others += [(r["xz"], r.get("half", 3.6)) for r in load(f + ".json")["roads"] if r.get("kind") != "drive"]
@@ -110,8 +122,15 @@ def main():
                 if ok[a]: run.append(a)
                 else: flush(); run = []
             flush()
+    # the bay bridge's decks carry on from the ends of the two shore roads: no kerb, lamp or corner across them
+    for name in ("Bayfront Drive", "Corniche Lumen"):
+        r = next(q for q in streets if q["name"] == name); P = np.asarray(r["xz"], float)[:, :2]; e = 0 if name == "Bayfront Drive" else -1; end, back = P[e], P[6 if e == 0 else -7]; o = (end - back) / np.hypot(*(end - back))
+        open_ = lambda x, z: math.dist((x, z), end) < 26 and (x - end[0]) * o[0] + (z - end[1]) * o[1] > -3.5
+        curbs[:] = [c for c in split_runs(curbs, open_)]; lamps[:] = [l for l in lamps if not open_(l[0], l[1])]
     # a tree never within 5 m of a lamp
     LT = cKDTree(np.array(lamps)[:, :2]); trees = [t for t in trees if LT.query(t)[0] > 4.5]; palms = [t for t in palms if LT.query(t)[0] > 4.5]
+    if os.path.exists(os.path.join(R, "lumina_city.json")):                              # Lumina's square and gardens; palms among them on the warm south side
+        for i, t in enumerate(load("lumina_city.json")["trees"]): (palms if t[1] > 7050 and i % 3 == 0 else trees).append(t)
     with open(os.path.join(R, "tmp-edges.json"), "w") as f: json.dump({"curbs": curbs, "fills": fills, "lamps": lamps, "trees": trees, "palms": palms}, f, separators=(",", ":"))
     os.replace(os.path.join(R, "tmp-edges.json"), os.path.join(R, "district_edges.json"))
     print(f"{len(tiles)} tiles, {km:.1f} km of kerb in {len(curbs)} runs, {len(fills)} corner fills, {len(lamps)} lamps, {len(trees)} trees, {len(palms)} palms, {os.path.getsize(os.path.join(R, 'district_edges.json')) >> 10} KB")

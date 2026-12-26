@@ -50,6 +50,7 @@ export class InstanceVisibility {
     this.bounds = new Float32Array(n * 4);
     this.source = new Float32Array(n * 16);
     this.indices = new Int32Array(n);
+    this.mesh.userData.allInstances = (): Float32Array => this.source;   // every instance, on screen or not (scripts/apex-probe-circuits.mjs)
 
     const tmp = new THREE.Sphere();
     let minX = Infinity, minY = Infinity, minZ = Infinity;

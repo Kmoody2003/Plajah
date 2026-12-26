@@ -75,7 +75,19 @@ function lodge(w: number, d: number, h: number, seed: number): THREE.Group { con
 
 export function buildBelleIsle(d: IsleData, o: { ground: (x: number, z: number) => number; water: (x: number, z: number) => boolean; bridge?: ScenicRoad; road: (x: number, z: number, pad: number) => boolean; mats: { sand: THREE.Material; court: THREE.Material } }): IsleBuild {
   const group = new THREE.Group(); group.name = 'belle-isle'; const solids: IsleBuild['solids'] = [], counts: Record<string, number> = {}, trees: number[][] = [], n = (k: string): void => { counts[k] = (counts[k] ?? 0) + 1; };
+  // does any part of a building stand on a carriageway (or a race course between its barriers)?
+  const onRoad = (x: number, z: number, ry: number, w: number, dd: number): boolean => {
+    const c = Math.cos(ry), s = Math.sin(ry), nu = Math.max(2, Math.ceil(w / 2.5)), nv = Math.max(2, Math.ceil(dd / 2.5));
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const u = (i / nu - 0.5) * w, v = (j / nv - 0.5) * dd; if (o.road(x + c * u + s * v, z - s * u + c * v, 0.8)) return true; }
+    return false;
+  };
   const put = (g: THREE.Object3D, x: number, z: number, ry: number, w: number, dd: number, h: number, kind: string): void => {
+    // the map's small huts (two ticket booths by Sunset Drive) stood in the road as the game draws it: such a building steps back off it, or stays out
+    if (onRoad(x, z, ry, w, dd)) {
+      let to: [number, number] | null = null;
+      for (let r = 2; r <= 26 && !to; r += 2) for (let k = 0; k < 16 && !to; k++) { const a = k * Math.PI / 8, X = x + Math.cos(a) * r, Z = z + Math.sin(a) * r; if (!o.water(X, Z) && !onRoad(X, Z, ry, w, dd) && !solids.some((q) => Math.hypot(q.x - X, q.z - Z) < Math.hypot(q.hw, q.hd) + Math.hypot(w, dd) / 2)) to = [X, Z]; }
+      n(to ? 'moved off a road' : 'left out: on a road'); if (!to) return; x = to[0]; z = to[1];
+    }
     let lo = 1e9; const c = Math.cos(ry), s = Math.sin(ry); for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) lo = Math.min(lo, o.ground(x + c * u * w / 2 + s * v * dd / 2, z - s * u * w / 2 + c * v * dd / 2));
     g.position.set(x, Math.max(lo, o.ground(x, z) - 0.5) + 0.02, z); g.rotation.y = ry; group.add(g); solids.push({ x, z, hw: w / 2, hd: dd / 2, rot: ry, h }); n(kind);
   };

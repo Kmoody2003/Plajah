@@ -10,6 +10,7 @@ import type { ScenicRoad } from '../scenicRoads';
 import { smoothClosedPath } from '../circuitSmooth';
 import { buildJerseyBarrierRibbon, concreteBarrierMaterial } from '../industrialCircuit';
 import { bridgeDeckLanes } from './bridge';
+import { BRIDGE } from './plan';
 
 export const LUMINA_STREET = 'lumina_night_street_circuit';
 export const LUMINA_BRIDGE = 'lumina_bay_bridge_loop';
@@ -134,11 +135,22 @@ export function luminaCourseLines(roads: ScenicRoad[], extra: RawCourse[] = []):
   for (const D of defs) {
     const track = D.raw?.kind === 'track';
     let raw: [number, number, number][] = (D.raw?.xz ?? []).map((q) => [q[0], q[1], q[2]]);
-    let ok = true;
-    for (const leg of D.legs) {
+    let ok = true; const divided: [number, number][] = [];
+    for (const [li, leg] of D.legs.entries()) {
       let part: [number, number, number][];
       if ('bridge' in leg) part = lanes.upper.map((q) => [q[0], q[2], q[1]] as [number, number, number]);
-      else { const r = byName.get(leg.road); if (!r) { ok = false; break; } part = roadPart(r, leg.from, leg.to); }
+      else { const r = byName.get(leg.road); if (!r) { ok = false; break; } part = roadPart(r, leg.from, leg.to);
+        // beside the bridge the road is a dual carriageway (bridgeApproach.ts): the course keeps to its own side of the median, and eases back to the middle past it
+        const next = D.legs[li + 1], prev = D.legs[li - 1], toBridge = !!next && 'bridge' in next, fromBridge = !!prev && 'bridge' in prev;
+        if (toBridge || fromBridge) {
+          const M = toBridge ? BRIDGE.medianN : BRIDGE.medianS, src = toBridge ? part.slice().reverse() : part, moved: [number, number, number][] = []; let s = 0;
+          src.forEach((q, i) => {
+            if (i) s += Math.hypot(q[0] - src[i - 1][0], q[1] - src[i - 1][1]);
+            const a = src[Math.max(0, i - 1)], b = src[Math.min(src.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t = Math.max(0, Math.min(1, (s - M - 10) / 110)), k = lanes.half * (1 - t * t * (3 - 2 * t)) * (toBridge ? -1 : 1);
+            moved.push([q[0] - (b[1] - a[1]) / l * k, q[1] + (b[0] - a[0]) / l * k, q[2]]); if (s < M + 14) divided.push([moved[i][0], moved[i][1]]);
+          });
+          part = toBridge ? moved.reverse() : moved;
+        } }
       for (const q of part) { const l = raw[raw.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > 1.5) raw.push(q); }
     }
     if (!ok || raw.length < 10) continue;
@@ -183,7 +195,8 @@ export function luminaCourseLines(roads: ScenicRoad[], extra: RawCourse[] = []):
     const face: number[] = [];
     for (let i = 0; i < n; i++) {
       let dd = 1e9; for (let k = -8; k <= 8; k++) if (deck[(i + k + n) % n]) dd = Math.min(dd, Math.abs(k) * 6);
-      face.push(deck[i] ? DECK_FACE : D.raw?.face ? D.raw.face : dd > 40 ? FACE : DECK_FACE + (FACE - DECK_FACE) * (dd / 40));
+      if (dd > 0 && divided.some((q) => Math.abs(q[0] - xz[i][0]) < 5 && Math.abs(q[1] - xz[i][1]) < 5)) dd = 0;
+      face.push(deck[i] || dd === 0 ? DECK_FACE : D.raw?.face ? D.raw.face : dd > 40 ? FACE : DECK_FACE + (FACE - DECK_FACE) * (dd / 40));
     }
     let length = 0; for (let i = 0; i < n; i++) length += Math.hypot(xz[(i + 1) % n][0] - xz[i][0], xz[(i + 1) % n][1] - xz[i][1]);
     // the corners: where the heading turns by more than 25 degrees over 36 m, named in the order the lap meets them
@@ -224,6 +237,14 @@ export function buildLuminaCourse(c: LuminaCourse, o: { ground?: (x: number, z: 
     }
     return false;
   };
+  // on the inside of a corner tighter than the road is wide the offset line loops back into the corner: only what keeps its full distance from the line stands
+  const folds = (x: number, z: number, i: number, off: number): boolean => {
+    for (let k = -5; k < 5; k++) {
+      const a = P[(i + k + n) % n], b = P[(i + k + 1 + n) % n], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < off - 0.35) return true;
+    }
+    return false;
+  };
   const grey: [number, number, number][][] = [], red: [number, number, number][][] = [];
   for (const side of [-1, 1]) {
     let cur: [number, number, number][] = [], curRed = false;
@@ -234,7 +255,7 @@ export function buildLuminaCourse(c: LuminaCourse, o: { ground?: (x: number, z: 
       const y0 = track && o.ground ? Math.max(o.ground(x, z), c.ys[i] - 1.2) - 0.02 : c.ys[i] + 0.14;
       if (c.gates.some((g) => Math.hypot(g[0] - x, g[1] - z) < g[2])) { flush(); const g = gateRuns[gateRuns.length - 1], l = g?.[g.length - 1]; if (l && Math.hypot(l[0] - x, l[2] - z) < 12) g.push([x, y0, z]); else gateRuns.push([[x, y0, z]]); continue; }
       if (track && o.ground && o.ground(x, z) < c.ys[i] - 1.6) { flush(); continue; }                // beside a viaduct or a high bank: the guardrail at the road's edge is the wall (scenicRoads.ts)
-      if (c.deck[i] || o.pitOpening?.(x, z) || inRoad(x, z, i) || o.otherCourse?.(x, z)) { flush(); continue; }
+      if (c.deck[i] || o.pitOpening?.(x, z) || inRoad(x, z, i) || folds(x, z, i, off - Math.max(0, off - Math.min(c.face[(i + 5) % n], c.face[(i - 5 + n) % n]) - BLOCK)) || o.otherCourse?.(x, z)) { flush(); continue; }
       const a = tan((i - 2 + n) % n), b = tan((i + 2) % n), turn = Math.atan2(a.tx * b.tz - a.tz * b.tx, a.tx * b.tx + a.tz * b.tz);
       const isRed = Math.abs(turn) > 0.18 && (turn > 0 ? -1 : 1) === side;
       const p: [number, number, number] = [x, y0, z];

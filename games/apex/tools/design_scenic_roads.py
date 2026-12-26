@@ -224,9 +224,20 @@ def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic", known=None, pl
                     "xz": [[round(float(a), 2), round(float(b), 2)] for a, b in xz], "y": [round(float(a), 2) for a in y], "bank": [round(float(a), 4) for a in bank]})
         done[rd["name"]] = (xz, y)
         if plot: draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag)
-    json.dump({"roads": out}, open(os.path.join(R, out_name), "w"), separators=(",", ":"))
+    save(out_name, out)
     for r in report: print(json.dumps(r))
     return out
+
+
+def save(name, roads):                              # written beside and swapped in: the dev server may hold the old file mapped
+    import time
+    f = os.path.join(R, name)
+    with open(f + ".tmp", "w") as o: json.dump({"roads": roads}, o, separators=(",", ":"))
+    for k in range(40):
+        try: os.replace(f + ".tmp", f); return
+        except OSError:
+            if k == 39: raise
+            time.sleep(0.25)
 
 
 def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag="scenic"):
@@ -256,7 +267,8 @@ if __name__ == "__main__":
     import sys
     if "--lumina" in sys.argv:                      # the Lumina city roads (tools/plan_lumina_roads.py) -> region/lumina_roads.json
         sys.path.insert(0, HERE)
-        from plan_lumina_roads import ROADS as LUMINA_ROADS
-        main(LUMINA_ROADS, "lumina_roads.json", "lumina")
+        from plan_lumina_roads import ROADS as LUMINA_ROADS, after as lumina_after
+        rs = main(LUMINA_ROADS, "lumina_roads.json", "lumina", known=[r for r in json.load(open(os.path.join(R, "district_roads.json")))["roads"] if r["name"] == "Strait Boulevard"], plot="--plot" in sys.argv)
+        save("lumina_roads.json", rs + lumina_after(rs))
     else:
         main()

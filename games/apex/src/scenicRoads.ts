@@ -13,7 +13,9 @@ import { inTunnelTube } from './tunnelKit';
 export interface ScenicRoad { name: string; surface: 'paved' | 'gravel'; half: number; speed: number; xz: number[][]; y: number[]; bank: number[];
   /** a road in a built place, not a country pass: 'street' (kerbs and footways: src/streetDistricts.ts), 'park' (a park's drive: grass to its edge), 'track'
    *  (a permanent race track: src/lumina/trackDressing.ts builds its verges and walls). None of them gets a gravel shoulder or bend guardrails */
-  civic?: 'street' | 'park' | 'track' }
+  civic?: 'street' | 'park' | 'track';
+  /** pavement only (a corner's or a taper's fill under the roads that meet there): no lines, name, verge or traffic */
+  patch?: boolean }
 
 /** where a country road's end `e` (its next point `q`) meets a scenic road: that road's surface height there, and, when the country road carries on from the
  *  scenic road's own end, where this road should start (just past that end, so the pavements overlap) and the climb per metre going on away from it. null = it meets none. */
@@ -298,10 +300,11 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
   opts: { inside?: InsideRoad; idPrefix?: string; /** a road's own shoulder / carriageway material (showcaseStretch.ts); undefined = the shared ones */ shoulderFor?: (r: ScenicRoad) => THREE.Material | undefined; deckFor?: (r: ScenicRoad) => THREE.Material | undefined } = {}): { group: THREE.Group; decks: THREE.Mesh[]; rails: RailSeg[]; railRuns: { road: string; pts: RailPoint[] }[] } {
   // no guardrail across another road's mouth: rails stay 10 m clear of every other road's centreline (junctions, crossings)
   const clear = new Map<number, number[]>(), ck = (x: number, z: number) => (Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096);
+  const reach = roads.map((r) => (r.patch ? 0 : Math.max(10, r.half + 2.5)) ** 2);           // how near a road's middle still counts as on it (a boulevard's edge is 11 m out); a patch is no road
   const addClear = (pts: number[][], id: number) => { for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4)); for (let k = 0; k < n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, key = ck(x, z); const l = clear.get(key); if (l) l.push(x, z, id); else clear.set(key, [x, z, id]); } } };
   roads.forEach((r, k) => addClear(r.xz, k)); keepClear.forEach((p) => addClear(p, -1));
   const nearOther = (x: number, z: number, self: number): boolean => {
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = clear.get(ck(x + i * 10, z + j * 10)); if (!l) continue; for (let q = 0; q < l.length; q += 3) if (l[q + 2] !== self && (l[q] - x) ** 2 + (l[q + 1] - z) ** 2 < 100) return true; }
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const l = clear.get(ck(x + i * 10, z + j * 10)); if (!l) continue; for (let q = 0; q < l.length; q += 3) if (l[q + 2] !== self && (l[q] - x) ** 2 + (l[q + 1] - z) ** 2 < (reach[l[q + 2]] ?? 100)) return true; }
     return false;
   };
   const railSegs: RailSeg[] = [], railRuns: { road: string; pts: RailPoint[] }[] = [];
@@ -339,8 +342,8 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     }
     if (own) road.geometry.setAttribute('cliffBrake', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 1));   // the scanned-asphalt material reads it (0: no braking zone)
     const side = opts.shoulderFor?.(r) ?? gravel;
-    if (!r.civic || r.civic === 'park') decks.push(...(r.civic ? [strip(r.half, r.half + 0.5, 0.12, side), strip(-r.half - 0.5, -r.half, 0.12, side)] : [strip(r.half, r.half + SHOULDER, 0.06, side), strip(-r.half - SHOULDER, -r.half, 0.06, side)]));
-    if (r.surface === 'paved' && (!own || r.civic)) {
+    if (!r.patch && (!r.civic || r.civic === 'park')) decks.push(...(r.civic ? [strip(r.half, r.half + 0.5, 0.12, side), strip(-r.half - 0.5, -r.half, 0.12, side)] : [strip(r.half, r.half + SHOULDER, 0.06, side), strip(-r.half - SHOULDER, -r.half, 0.06, side)]));
+    if (r.surface === 'paved' && !r.patch && (!own || r.civic)) {
       // a street's lines stop at every junction; kerbs mark its edges, so it has no edge lines
       const gap = r.civic === 'street' ? r.xz.map((p) => nearOther(p[0], p[1], self)) : undefined;
       const edge = r.civic === 'street' || r.civic === 'park' ? [] : [strip(r.half - 0.35, r.half - 0.2, 0.20, white), strip(-r.half + 0.2, -r.half + 0.35, 0.20, white)];
@@ -350,7 +353,7 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     // Engineered concrete/rock retaining toe-walls along deep uphill mountain cuts (holds back the escarpment slope cleanly!)
     {
       const wPos: number[] = [], wIdx: number[] = [];
-      const wallOff = r.half + (r.civic === 'track' ? 17 : SHOULDER + 0.85);
+      const wallOff = r.half + (r.civic === 'track' ? 17 : r.civic === 'street' ? 4.7 : SHOULDER + 0.85);                    // a street's stands behind its footway
       // a permanent track's: a coursed stone wall a metre thick with a coping, running down into the bank at both ends
       if (r.civic === 'track') for (const side of [-1, 1]) {
         const at = (i: number, d: number): [number, number] => [r.xz[i][0] + nx[i] * side * d, r.xz[i][1] + nz[i] * side * d], need: number[] = [];
@@ -398,7 +401,7 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     }
     // guardrails: outside of bends tighter than 120 m, and wherever the road stands 2 m or more over the ground beside it
     // a permanent track's stands right at the asphalt: its shoulder is not solid on a viaduct, and a car was off the edge before it touched a rail further out
-    const railOff = r.half + (r.civic === 'track' ? 0.35 : SHOULDER - 0.4);
+    const railOff = r.half + (r.civic === 'track' ? 0.35 : r.civic === 'street' ? 4.35 : SHOULDER - 0.4);
     const rails: { i: number; side: number }[] = [];
     for (let i = 2; i < n - 2; i += 1) {
       const a = r.xz[i - 2], b = r.xz[i], c = r.xz[i + 2];
@@ -450,8 +453,20 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
       }
     }
     // piers where the road crosses a hollow on a viaduct (more than 4 m over the ground)
-    const piers: number[][] = [];
-    for (let i = 0; i < n; i += 5) { const g = ground(r.xz[i][0], r.xz[i][1]); if (r.y[i] - g > 4 && r.name !== 'MacArthur Bridge') piers.push([i, g]); }      // (that bridge stands on its own arches: belleIsle.ts)
+    // a bent never stands in a road that passes underneath: the pair moves along the deck to the first place where both columns clear it, and the deck spans the road
+    const piers: number[][] = [], bents = new Set<number>();
+    const overRoad = (i: number): boolean => [-1, 1].some((side) => {
+      const s = side * (r.half - 1), x = r.xz[i][0] + nx[i] * s, z = r.xz[i][1] + nz[i] * s;
+      if (nearOther(x, z, self)) return true;
+      for (let j = 0; j < n; j++) if (Math.abs(j - i) > 15 && Math.abs(r.xz[j][0] - x) < 12 && Math.abs(r.xz[j][1] - z) < 12 && Math.hypot(r.xz[j][0] - x, r.xz[j][1] - z) < r.half + 2.5) return true;
+      return false;
+    });
+    for (let i = 0; i < n; i += 5) {
+      if (r.name === 'MacArthur Bridge' || r.y[i] - ground(r.xz[i][0], r.xz[i][1]) <= 4) continue;      // (that bridge stands on its own arches: belleIsle.ts)
+      const at = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((d) => i + d).find((q) => q >= 0 && q < n && !overRoad(q));
+      if (at === undefined || bents.has(at)) continue;
+      bents.add(at); piers.push([at, ground(r.xz[at][0], r.xz[at][1])]);
+    }
     if (piers.length) {
       const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), conc, piers.length * 2);
       const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), sc = new THREE.Vector3(); let k = 0;

@@ -32,7 +32,7 @@ import { createApexPostStage, type ApexPostStageHandle } from './tsl/apexPostTsl
 import { upgradeCarRigToWebGPU } from './tsl/apexWebGpuAdapter';
 import { initRegionTslContext, isRegionWebGpuRequested } from './tsl/webgpuRuntime';
 import { setHeadBeamDarkness } from './tsl/headBeamTsl';
-import { LampField } from './nightLamps';
+import { LampField, LAMP_SLOTS } from './nightLamps';
 import { ApexSocialHud } from './apexSocialHud';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { scheduleMipUploads, mipStats, GpuTextureLoader, getKtx2Diagnostics, initKTX2, ktxReadyPromise } from './ktx2';
@@ -97,7 +97,7 @@ import { TreeOcclusion, grassBlocks } from './treeOcclusion';
 import { MatrixFreezer } from './matrixFreeze';
 import { SurfGrid } from './surfGrid';
 import { superiorRangeLap, escarpmentLap } from './superiorLap';
-import { carvePads, type Pad } from './pads';
+import { carvePads, levelLots, type Pad } from './pads';
 import { terrainGrid, type GridInput, type TerrainGrid } from './terrainGrid';
 import { FrameUploads } from '../../../playkit/stream/frameUploads';
 import { groundU, loadGroundArrays } from './groundArrays';
@@ -310,8 +310,9 @@ import { buildHarborYards, type Yard } from './harborYards';
 import { buildStreetDistricts, type DistrictEdges } from './streetDistricts';
 import { buildBelleIsle, type IsleData } from './belleIsle';
 import { dressTrack } from './lumina/trackDressing';
-import { buildLuminaBridge, type LuminaBridge } from './lumina/bridge';
-import { buildLuminaCity, type LuminaCity } from './lumina/skyline';
+import { bridgeDeckLanes, buildLuminaBridge, type LuminaBridge } from './lumina/bridge';
+import { buildLuminaCity, type LuminaCity, type LuminaPlan } from './lumina/city';
+import { buildBridgeApproaches, type BridgeApproach } from './lumina/bridgeApproach';
 import { PLACES as LUMINA_PLACES } from './lumina/plan';
 import { leafTex } from './civicVenues';
 import { buildLandscape, type LandscapeData } from './landscape';
@@ -554,6 +555,8 @@ function activeStreetGrid() {
 }
 /** the lamps that light the road after dark (nightLamps.ts), and the light towers' faces, dim by day */
 let lampFill = 0, nightDark = 0, nightSet: ReturnType<LampField['near']> = [];
+/** the light buildings throw on the street in front of them: their own field, so the street lamps never crowd them out of a frame's few */
+const facadeLamps = new LampField(), FACADE_SLOTS = 5;
 const nightLamps = new LampField(), lampFaces: THREE.MeshBasicMaterial[] = [];
 function daylightWeight() { return (1 - curTod.nightK) * wx.cur.sun; }
 const frameBudget = new FrameBudget();
@@ -2390,7 +2393,7 @@ function buildOverlays(): void {
   // the north lands (tools/grow_north.py), the Chora Fest sites (region/festival.json) and the scenic roads, so the map reads as the festival's world
   for (const [name, x, z] of NORTH_PLACES) labelGroup.add(label(name, x, hAt(x, z) * exag + 300, z, '#ffe9a0', 0.8));
   for (const st of festivalData?.sites ?? []) labelGroup.add(label('CHORA FEST · ' + st.name.toUpperCase(), st.x, hAt(st.x, st.z) * exag + 380, st.z, '#ff6fb1', st.kind === 'main' ? 0.85 : 0.65));
-  for (const r of scenicData) { const m = r.xz[r.xz.length >> 1]; labelGroup.add(label(r.name, m[0], r.y[r.xz.length >> 1] * exag + 180, m[1], '#d6e4ea', 0.5)); }
+  for (const r of scenicData) { if (r.patch) continue; const m = r.xz[r.xz.length >> 1]; labelGroup.add(label(r.name, m[0], r.y[r.xz.length >> 1] * exag + 180, m[1], '#d6e4ea', 0.5)); }
 }
 /** names for the north lands on the map (positions from region/north_lands.json) */
 const NORTH_PLACES: [string, number, number][] = [
@@ -2816,7 +2819,7 @@ async function buildHarborYardsStep(): Promise<void> {
 }
 async function buildIsle(): Promise<void> {
   const data = await regionJson<IsleData>(BASE + 'belle_isle.json'); if (!data) return;
-  const isle = buildBelleIsle(data, { ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 0.6, bridge: scenicData.find((r) => r.name === 'MacArthur Bridge'), road: (x, z, pad) => onRoadFoot(x, z, pad),
+  const isle = buildBelleIsle(data, { ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 0.6, bridge: scenicData.find((r) => r.name === 'MacArthur Bridge'), road: (x, z, pad) => onRoadFoot(x, z, pad) || onCourse(x, z, pad),
     mats: { sand: new THREE.MeshStandardMaterial({ color: 0xdcc99a, roughness: 1 }), court: new THREE.MeshStandardMaterial({ color: 0x55705c, roughness: 0.9 }) } });
   await yieldBoot(); mergeByMaterial(isle.group, 500); furnitureGroup.add(isle.group);
   for (const b of isle.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'building');
@@ -3527,8 +3530,9 @@ async function buildForest(): Promise<void> {
   ]);
   if (!rawForest) return;
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));    // the road mask decides where trees may stand
+  // the mountains' old giants (p[3] up to 6: 60 m tall) hold low boughs 18 m out, so they stand that much further from a road
   const baseForest = IS_PHONE ? rawForest.filter((_, idx) => (idx & 1) === 0) : rawForest;
-  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? [], strait ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
+  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? [], strait ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5 + Math.max(0, p[3] - 1) * 3.4) && !inBuiltZone(p[0], p[1]));
   await yieldToBrowser();
   forestGroup.clear();
   const list: { x: number; z: number; def: SpriteDef; h: number }[] = [];
@@ -3574,7 +3578,7 @@ async function buildForest(): Promise<void> {
   {
     if (zt) for (const t of await filterSliced(zt, (t) => vegOk(t[0], t[1], 1))) verge.push(t);
     const land = await landscapeJson();                                              // the riverfront park's, Belle Isle's, Vintner's Vale's and Strait Point's (tools/plan_landscape.py)
-    if (land) for (const t of await filterSliced(IS_PHONE ? land.trees.filter((_, i) => i % 3 === 0) : land.trees, (t) => vegOk(t[0], t[1], 1.2) && !insideBuilding(t[0], t[1], 2))) verge.push(t);
+    if (land) for (const t of await filterSliced(IS_PHONE ? land.trees.filter((_, i) => i % 3 === 0) : land.trees, (t) => vegOk(t[0], t[1], 3) && !insideBuilding(t[0], t[1], 2))) verge.push(t);
     // back-yard trees behind the houses (tools/relay_houses.py) — strictly filtered off roads & intersections
     if (yt) for (const t of await filterSliced(yt, (t) => vegOk(t[0], t[1], 1.5))) verge.push(t);
   }
@@ -8453,13 +8457,18 @@ async function buildFurniture(): Promise<void> {
       roadFoot = null;                                   // include Lumina bay bridge in road footprint before buildCity runs
       scene.add(luminaBridge.group);
       driveSurfaces.push(...luminaBridge.decks); surfGrid.invalidate();
-      railList.push(...luminaBridge.rails); scenicRails = railIndex(railList);
-      luminaCity = buildLuminaCity({ ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 1.0, roads: luminaRoads, bridge: luminaBridge.path });
-      scene.add(luminaCity.group);                       // a skyline: seen from across the bay and from the air, like the river bridges
-      for (const f of luminaCity.footprints) extraColliders.push({ kind: 'generic', slug: 'lumina', x: f.x, z: f.z, rotY: f.rotY, w: f.w, d: f.d, h: f.h });
+      luminaApproach = buildBridgeApproaches(luminaRoads); scene.add(luminaApproach.group); nightLamps.set('lumina-approach', luminaApproach.lamps);
+      for (const q of luminaApproach.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
+      railList.push(...luminaBridge.rails, ...luminaApproach.rails); scenicRails = railIndex(railList);
+      if (luminaPlan) {
+        luminaCity = buildLuminaCity({ plan: luminaPlan, simple: !(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, tier: IS_PHONE ? 'low' : perfTier, maxTexSize: IS_PHONE || perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048, anisotropy: IS_PHONE || perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4 });
+        facadeLamps.set('lumina', luminaCity.lamps);
+        scene.add(luminaCity.group);
+      }                       // a skyline: seen from across the bay and from the air, like the river bridges
+      for (const f of luminaCity?.footprints ?? []) extraColliders.push({ kind: 'generic', slug: 'lumina', x: f.x, z: f.z, rotY: f.rotY, w: f.w, d: f.d, h: f.h });
       buildCollision();
       if (import.meta.env.DEV) Object.assign(window, { __lumina: { bridge: luminaBridge, city: luminaCity, tod: () => ({ todKey, todMode, cycleHour, sunY: sunDir.y }), go: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, gh: (x: number, z: number, hint: number | null) => { const o = groundYHint; groundYHint = hint; const y = groundH(x, z); const sf = surfaceAtXZ(x, z); groundYHint = o; return [y, sf]; }, railsAt: (x: number, z: number) => scenicRails?.get((Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096)) ?? [] } });
-      console.log('lumina', luminaBridge.decks.length, 'decks', luminaBridge.rails.length, 'rail segs', luminaCity.footprints.length, 'buildings');
+      console.log('lumina', luminaBridge.decks.length, 'decks', luminaBridge.rails.length, 'rail segs', luminaCity?.footprints.length ?? 0, 'buildings');
       // the two Lumina courses' race-day dressing: barriers, start line, grid (shown only in their own race)
       for (const b of luminaBuilt.values()) scene.remove(b.group);
       luminaBuilt.clear();
@@ -9019,6 +9028,8 @@ function onSiteLot(x: number, z: number, r: number): boolean {
 let luminaRoads: ScenicRoad[] = [];                                                    // Lumina's streets (also in scenicData)
 let luminaBridge: LuminaBridge | null = null;
 let luminaCity: LuminaCity | null = null;
+let luminaPlan: LuminaPlan | null = null;                                               // Lumina's lots and buildings (tools/plan_lumina_city.py)
+let luminaApproach: BridgeApproach | null = null;
 /** building footprints outside cityItems (Lumina): solid like the city's */
 const extraColliders: CityItem[] = [];
 let scenicJson: { roads: ScenicRoad[] } | null = null;                             // scenic_roads.json, fetched before the railway is planned
@@ -9752,6 +9763,11 @@ function buildCollision(): void {
       }
   }
 }
+/** the lamps that light this spot: the nearest building fronts, then the nearest street lamps */
+function litAround(x: number, z: number): ReturnType<LampField['near']> {
+  const f = facadeLamps.count ? facadeLamps.near(x, z, FACADE_SLOTS) : [];
+  return f.length ? [...nightLamps.near(x, z, LAMP_SLOTS - f.length), ...f] : nightLamps.near(x, z);
+}
 /** inside a building's walls (the night light stops there) */
 function insideWalls(x: number, z: number): boolean {
   for (const it of colGrid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) ?? []) {
@@ -10353,12 +10369,15 @@ let competition: CompetitionEngine | null = null;
 let trafficMgr: TrafficManager | null = null;
 let streetTraffic: StreetTraffic | null = null, trafficStreetList: TrafficStreet[] | null = null;
 let trafficRoads: ScenicRoad[] = [];                    // the paved roads of the built places, once loaded (boot)
+const ONE_WAY = new Set(['Halcyon Point Road', 'Corniche Lookout']);                    // the bridge's last exits and ways round (lumina/bridgeApproach.ts)
 /** every public street cars use in free roam (no freeways or ramps, no permanent tracks) */
 function trafficStreets(): TrafficStreet[] {
   if (trafficStreetList) return trafficStreetList;
   const l: TrafficStreet[] = [];
   for (const r of streetRuns) if (r.c === 'street' || r.c === 'arterial') l.push({ xz: r.p, half: r.c === 'arterial' ? 7 : 4.25, speed: r.c === 'arterial' ? 16 : 11 });
-  for (const r of trafficRoads) if (r.surface === 'paved' && r.civic !== 'track') l.push({ xz: r.xz, half: r.half, speed: r.civic === 'park' ? 9.5 : r.half > 6 ? 15 : 12 });
+  for (const r of trafficRoads) if (r.surface === 'paved' && r.civic !== 'track') l.push({ xz: r.xz, half: r.half, speed: r.civic === 'park' ? 9.5 : r.half > 6 ? 15 : 12, oneway: ONE_WAY.has(r.name) });
+  // the bay bridge: the upper deck southbound, the lower deck northbound
+  if (trafficRoads.length) { const D = bridgeDeckLanes(); for (const L of [D.upper, D.lower.slice().reverse()]) l.push({ xz: L.map((q) => [q[0], q[2]]), y: L.map((q) => q[1]), half: D.half, speed: 19, oneway: true }); }
   if (streetRuns.length && trafficRoads.length) trafficStreetList = l;
   return l;
 }
@@ -11351,7 +11370,7 @@ function ensureSatnav(): Promise<SatnavUi | null> {
       const cls: RoadClass = r.c === 'freeway' ? 'highway' : r.c === 'ramp' ? 'ramp' : r.c === 'arterial' ? 'avenue' : 'street';
       roads.push({ id: 's' + i, cls, pts: r.p.map((q) => [q[0], q[1]] as [number, number]), name: r.n && !/^S I |^I /.test(r.n) ? r.n.replace(/ St$/, ' Street').replace(/ Ave$/, ' Avenue').replace(/ Blvd$/, ' Boulevard').replace(/ Rd$/, ' Road') : null });
     });
-    scenicData.forEach((r, i) => { if (r.xz.length > 1) roads.push({ id: 'sc' + i, cls: 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name }); });
+    scenicData.forEach((r, i) => { if (r.xz.length > 1 && !r.patch) roads.push({ id: 'sc' + i, cls: 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name }); });
     (hiddenInst?.found() ?? []).forEach((r) => roads.push({ id: 'hid-' + r.id, cls: r.surface === 'gravel' ? 'dirt' : 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), name: r.name }));   // a hidden road is on the satnav once found
     satnavRoadList = roads;
     const nav = new Satnav(roads);
@@ -13813,7 +13832,9 @@ async function boot(): Promise<void> {
   const preScenicP = regionJson<{ roads: ScenicRoad[] }>(BASE + 'scenic_roads.json');
   const preLuminaRoadsP = regionJson<{ roads: ScenicRoad[] }>(BASE + 'lumina_roads.json');
   const preDistrictRoadsP = regionJson<{ roads: ScenicRoad[]; courses: RawCourse[] }>(BASE + 'district_roads.json');   // the streets of the riverfront and the port, Belle Isle's park roads
+  const preApronsP = regionJson<{ roads: ScenicRoad[] }>(BASE + 'course_aprons.json');   // paved corners where a street course is wider than the street (tools/courseFit.ts)
   const preTrackRoadsP = regionJson<{ roads: ScenicRoad[]; courses: RawCourse[] }>(BASE + 'track_roads.json');         // the three permanent tracks and their access roads
+  const preLuminaCityP = regionJson<LuminaPlan>(BASE + 'lumina_city.json');
   const preDistrictSitesP = Promise.all([regionJson<{ lots: number[][]; drives: RoadNetwork['roads']; yards?: Yard[] }>(BASE + 'district_sites.json'), landscapeJson()])
     .then(([s, l]) => (s && l ? { yards: s.yards, lots: [...s.lots, ...l.lots], drives: [...s.drives, ...(l.drives as RoadNetwork['roads'])] } : s));          // with the homes', the estate's and the light's own
   const preTrailsP = regionJson<WildData>(BASE + 'trails.json');
@@ -14148,7 +14169,7 @@ async function boot(): Promise<void> {
     try {
       const lr = await preLuminaRoadsP;
       const [dr, tr] = await Promise.all([preDistrictRoadsP, preTrackRoadsP]);
-      trafficRoads = [...(lr?.roads ?? []), ...(dr?.roads ?? [])];
+      trafficRoads = [...(lr?.roads ?? []), ...(dr?.roads ?? [])].filter((r) => !r.patch);
       for (const c of luminaCourseLines(lr?.roads ?? [], [...(dr?.courses ?? []), ...(tr?.courses ?? [])])) {
         luminaLines.set(c.id, c); luminaPaths.set(c.id, c.xz.map((q) => ({ x: q[0], z: q[1] })));
         meta.circuits[c.id] = { name: c.name, kind: 'road_course', xz: c.xz, y: c.ys } as typeof meta.circuits[string];
@@ -14216,10 +14237,12 @@ async function boot(): Promise<void> {
     preShoreHwP, preTrenchP, preFestivalP, preLuminaRoadsP, preDistrictRoadsP, preTrackRoadsP, preDistrictSitesP,
   ]);
   portData = pData;
+  luminaPlan = await preLuminaCityP;
+  if (luminaPlan) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...(luminaPlan.drives as RoadNetwork['roads'])); }     // its alleys, drives and car courts
   if (dw) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...dw.roads); }
   if (districtSites?.drives) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...districtSites.drives); }   // the riverfront's, the port's and the island's service drives and car parks
   parkingData = pLots;
-  if (districtSites?.lots) { parkingData = [...((pLots ?? []) as number[][]), ...districtSites.lots]; siteLots = [...districtSites.lots, ...(districtSites.yards ?? []).map((y) => [y.x, y.z, y.w + 6, y.d + 6, y.rot])]; harborYardPlan = districtSites.yards ?? []; }
+  if (districtSites?.lots) { parkingData = [...(luminaPlan?.lots ?? []), ...((pLots ?? []) as number[][]), ...districtSites.lots]; siteLots = [...(luminaPlan?.lots ?? []), ...(luminaPlan?.paves ?? []), ...districtSites.lots, ...(districtSites.yards ?? []).map((y) => [y.x, y.z, y.w + 6, y.d + 6, y.rot])]; harborYardPlan = districtSites.yards ?? []; }
   // no parking lot on a race course (its surface stood up to 2.3 m over the new Ironworks): dense-sample the full rectangle so wide lots never straddle a course
   if (parkingData) parkingData = (parkingData as number[][]).filter((l) => {
     if (airfieldBlocked(l[0], l[1], Math.hypot(l[2], l[3]) / 2, 0)) return false;
@@ -14437,7 +14460,8 @@ async function boot(): Promise<void> {
     const cj = await preCityJsonP;
     const pads: Pad[] = [];
     for (const it of cj?.items ?? []) if (Math.max(it.w, it.d) >= 24) pads.push({ x: it.bx ?? it.x, z: it.bz ?? it.z, w: it.w, d: it.d, rot: it.rotY });   // w, d are the world footprint (as groundMin reads them)
-    for (const l of (parkingData ?? []) as number[][]) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });
+    const terraced = new Set(luminaPlan?.lots ?? []);                                 // Lumina's lots are graded with their buildings, below
+    for (const l of (parkingData ?? []) as number[][]) if (!terraced.has(l)) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });
     festivalData = festPrefetched;
     // every Chora Fest stage has a gravel access track from the nearest road (tools/plan_festival.py); they join the country-road network
     if (festivalData?.access?.length && !festivalAccessIn) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
@@ -14445,12 +14469,13 @@ async function boot(): Promise<void> {
     if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
     if (air) pads.push(air.pad());                                                      // the airfield, graded flat
     console.log('graded pads', carvePads(heights, meta.width, meta.height, meta.mpp, pads));
+    if (luminaPlan) console.log('lumina terraces', luminaPlan.pads.length, levelLots(heights, meta.width, meta.height, meta.mpp, luminaPlan.pads));
   }
   scenicData = scenicJson?.roads ?? [];
   // Lumina's streets (tools/plan_lumina_roads.py): designed and graded the same way as the scenic roads
   luminaRoads = luminaPrefetched?.roads ?? [];
   for (const r of luminaRoads) if (r.name !== 'Lumina Parkway') r.civic = 'street';      // kerbs and footways (streetDistricts.ts), not a country road's shoulders
-  scenicData = scenicData.concat(luminaRoads, districtPrefetched?.roads ?? [], trackPrefetched?.roads ?? []);
+  scenicData = scenicData.concat(luminaRoads, districtPrefetched?.roads ?? [], trackPrefetched?.roads ?? [], (await preApronsP)?.roads ?? []);
   roadHash = null; roadFoot = null;                                                    // rebuilt with the scenic roads in it (tree and grass clearance)
   {
     // two designed roads ending on the same spot at a sharp angle (the Superior Coast Highway and Glacier Pass at the circuit's north turn: 118 degrees at
@@ -14997,7 +15022,9 @@ async function boot(): Promise<void> {
       // industrial district starts 925 m from the Ironport Grand Circuit, the harbour, industrial and cultural districts 2.5-5 km from the rally and the
       // cliff raceway; the street circuits have no country verges). A course that isn't listed waits for nothing.
       const TOWN_LATER = ['industrial', 'verges', 'yards', 'venues'], COUNTRY_LATER = ['harbor', 'industrial', 'cultural', 'venues'];
+      const FAR_LATER = ['port yards', 'harbor', 'civic', 'industrial', 'cultural', 'venues'];                 // Lumina, Belle Isle and the three tracks: Ironport's districts are 8 to 15 km off, their own woods come first
       const laterFor: Record<string, string[]> = { ironport_grand_circuit: TOWN_LATER, [CIV]: TOWN_LATER, [CIV_SHORT]: TOWN_LATER, pinewood_rally_stage: COUNTRY_LATER, great_lakes_cliff_raceway: COUNTRY_LATER };
+      for (const id of luminaLines.keys()) if (!laterFor[id]) laterFor[id] = FAR_LATER;
       const held = (id: string): boolean => !!driving && driving.circuitId !== 'free' && !!laterFor[driving.circuitId]?.includes(id);
       const steps: { id: string; run: () => unknown }[] = [
         { id: 'curbs', run: () => buildCurbs() },
@@ -16022,7 +16049,7 @@ function frame(now: number): void {
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   utilGridUpdate?.(dt);
   if (landscape) { landscape.group.visible = !mapMode; if (!mapMode) landscape.update(camera.position); }
-  { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaCity?.update(now * 0.001, nf); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
+  { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaApproach?.update(nf); luminaCity?.update(now * 0.001, nf, camera.position); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
   if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
   if (replay.active) {
@@ -16210,7 +16237,7 @@ function frame(now: number): void {
       // lamps come on at dusk (and under a storm), full by night
       const U = tslRegionCtx.shared, dark = mapMode ? 0 : Math.min(1, Math.max(nk * 1.3, duskK * 0.7, (wx.cur.cloudDark - 0.55) * 0.9));
       nightDark = dark;
-      const set = nightSet = dark > 0.03 && !mobileProfile.isMobile ? nightLamps.near(focus.x + Math.sin(yaw) * 26, focus.z + Math.cos(yaw) * 26) : [];      // round a point just ahead of the car
+      const set = nightSet = dark > 0.03 && !mobileProfile.isMobile ? litAround(focus.x + Math.sin(yaw) * 26, focus.z + Math.cos(yaw) * 26) : [];      // round a point just ahead of the car
       set.forEach(({ l, k }, i) => { (U.uLamp.array[i] as THREE.Vector4).set(l.x, l.y, l.z, l.range); (U.uLampCol.array[i] as THREE.Vector3).set(l.r, l.g, l.b).multiplyScalar(k * dark); });
       U.uLampN.value = set.length;
       // the cars, fences and people under them have no lamp light of their own: the fill they stand in rises with it
