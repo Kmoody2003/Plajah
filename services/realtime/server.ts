@@ -11,7 +11,7 @@
 
 import { createServer, type Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { realtimeGame, type RealtimeGameDef, type RoomMeta } from './games';
+import { realtimeGame, liveTable, type RealtimeGameDef, type RoomMeta } from './games';
 import { RelayRoom, type Peer, type RoomResult } from './room';
 import { verifyTicket, resumeTicket } from './ticket';
 import { decodeBinaryFrame } from './binaryCodec';
@@ -67,7 +67,7 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
     const have = rooms.get(id);
     if (have && have.phase !== 'closed') return have;
     if (have) dropRoom(id);
-    const def = (o.games ?? realtimeGame)(gameId); if (!def) return null;
+    const def = (o.games ?? realtimeGame)(gameId) ?? liveTable(gameId); if (!def) return null;
     const room: RelayRoom = new RelayRoom({
       id, def, min: Math.max(def.minPlayers, Math.min(def.maxPlayers, min)), rated, meta, now,
       idleMs: o.idleMs, lingerMs: o.lingerMs,

@@ -30,8 +30,37 @@ export interface TowerChunkPayload {
   triangles: number;
 }
 
+/** a whole wave on one set of buffers: each range of the index is one material in one cell, everything that throws a shadow first */
+export interface TowerPack {
+  positions: Float32Array; normals: Float32Array; uvs: Float32Array; ids?: Float32Array; indices: Uint32Array;
+  ranges: { cell: string; matId: string; start: number; count: number; /** x, y, z, radius */ sphere: [number, number, number, number] }[];
+  /** the first this many indices are the shadow casters */
+  casters: number;
+}
+
+/** glass and signs throw no shadow */
+export const castsShadow = (matId: string): boolean => !/glass|sign/.test(matId);
+
+/** join a wave's chunks: casters first, then by material, then by cell */
+export function packTowerChunks(chunks: TowerChunkPayload[]): TowerPack {
+  const list = [...chunks].sort((a, b) => Number(castsShadow(b.matId)) - Number(castsShadow(a.matId)) || (a.matId < b.matId ? -1 : a.matId > b.matId ? 1 : a.key < b.key ? -1 : 1));
+  const nv = list.reduce((n, c) => n + c.positions.length / 3, 0), ni = list.reduce((n, c) => n + c.indices.length, 0);
+  const pack: TowerPack = { positions: new Float32Array(nv * 3), normals: new Float32Array(nv * 3), uvs: new Float32Array(nv * 2), ids: list[0]?.ids && new Float32Array(nv), indices: new Uint32Array(ni), ranges: [], casters: 0 };
+  let v = 0, i = 0;
+  for (const c of list) {
+    pack.positions.set(c.positions, v * 3); pack.normals.set(c.normals, v * 3); pack.uvs.set(c.uvs, v * 2); if (c.ids) pack.ids?.set(c.ids, v);
+    for (let k = 0; k < c.indices.length; k++) pack.indices[i + k] = c.indices[k] + v;
+    let y0 = Infinity, y1 = -Infinity; for (let k = 1; k < c.positions.length; k += 3) { const y = c.positions[k]; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    pack.ranges.push({ cell: c.key.split('|')[0], matId: c.matId, start: i, count: c.indices.length, sphere: [c.cx, (y0 + y1) / 2, c.cz, c.radius] });
+    v += c.positions.length / 3; i += c.indices.length; if (castsShadow(c.matId)) pack.casters = i;
+  }
+  return pack;
+}
+
 export interface TowerWaveResult {
   chunks: TowerChunkPayload[];
+  /** with `pack`: the chunks joined on one set of buffers (`chunks` is then empty) */
+  pack?: TowerPack;
   materials: PartMaterial[];
   triangles: number;
   builtCount: number;
@@ -106,6 +135,8 @@ export function buildIronportTowerWave(opts: {
   plinth?: number;
   /** material -> material, to fold trims together in the far view */
   fold?: Record<string, string>;
+  /** all of it on one set of buffers */
+  pack?: boolean;
 }): TowerWaveResult {
   const t0 = performance.now();
   const buckets = new Map<string, IndexedAccum>();
@@ -240,7 +271,8 @@ export function buildIronportTowerWave(opts: {
   }
 
   return {
-    chunks,
+    chunks: opts.pack ? [] : chunks,
+    pack: opts.pack ? packTowerChunks(chunks) : undefined,
     materials: [...matMap.values()],
     triangles: Math.round(totalTris),
     builtCount: entries.length,

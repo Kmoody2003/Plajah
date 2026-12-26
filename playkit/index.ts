@@ -47,3 +47,7 @@ export * from './mesh/meshWasm';
 
 // Card and board games: piece and card motion, table sound, moment effects
 export * from './tabletop';
+// Ball-and-cue games: exact ball physics, the stroke, the sound of the balls
+export * as billiards from './physics/billiards';
+export * from './input/cueStroke';
+export * from './tabletop/ballSound';

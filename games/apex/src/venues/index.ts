@@ -194,6 +194,9 @@ export class Venues {
   /** the derby bowls' floors are mud (surfaceFx: slung mud, spatter on the cars) */
   mudAt(x: number, z: number): boolean { for (const b of this.bowls) if (inBowl(b, x, z, 1.5)) return true; return false; }
 
+  /** on a motocross course or the arena's supercross floor: jump faces and berms, steep on purpose */
+  onMoto(x: number, z: number): boolean { return (!!this.arena && onArenaFloor(this.arena, x, z)) || this.moto.some((m) => this.inBox(m, x, z, 20) && motoNear(m, x, z, 0.6)); }
+
   /** the speedway's banking under a point (radians) */
   bankAt(x: number, z: number): number { return this.oval && this.inBox(this.oval, x, z, 20) ? ovalBankAt(this.oval, x, z) : 0; }
 

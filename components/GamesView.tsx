@@ -8,7 +8,8 @@ import ChipRail from './ui/ChipRail';
 import { ERA_CLASH_GAME } from '../packages/first-party-games/games/era-clash/registry';
 import { PLAJAH_GAMES_CATALOG, getPlajahGameById, type PlajahGameEntry } from '../data/plajahGamesCatalog';
 import { takePendingPlayGame, PLAY_GAME_EVENT } from './ads/GameRailCard';
-import { inviteCodeFromUrl, takePendingJoin, JOIN_GAME_EVENT } from '../services/gamerNet/gameInvite';
+import { inviteCodeFromUrl, takePendingJoin, gameTitle, JOIN_GAME_EVENT } from '../services/gamerNet/gameInvite';
+import { gameRules } from '../services/gamerNet/registry';
 import type { GameId as KithGameId } from './kithParty/catalog';
 import { gamer, failed, isSignedIn, type GamerProfile } from '../services/gamerNet/client';
 import { useBackLayer } from '../hooks/useBackLayer';
@@ -192,7 +193,10 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
       if (!id) { const r = await gamer.invitePeek(code); id = failed(r) ? '' : r.game; }
       if (!alive) return;
       if (!id) { window.alert('That game invite has expired. Ask your friend to send a new one.'); return; }
-      setSelectedDetailGame(null); setTableJoinCode(code); setTableGameId(id);
+      setSelectedDetailGame(null);
+      const page = gameRules(id)?.ownPage; // pool is its own page: it takes the seat itself
+      if (page) { setIframeGame({ url: `${page}?join=${encodeURIComponent(code)}`, title: gameTitle(id), id: 'pool' }); return; }
+      setTableJoinCode(code); setTableGameId(id);
     };
     try {
       const fromUrl = inviteCodeFromUrl();

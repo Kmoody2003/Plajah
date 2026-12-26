@@ -9,6 +9,7 @@
 //   POST   /rt/join     {code}            take the next seat → { matchId }
 //   GET    /rt/match/:id                  roster + status
 //   POST   /rt/ticket   {matchId}         short-lived signed join ticket → { ticket, url, seat, expiresAt }
+//   POST   /rt/table    {matchId}         the live room beside a refereed match (pool: the other player's cue) → same shape as /rt/ticket
 //   POST   /rt/result                     realtime server only (HMAC-signed): standings → ledger
 //
 // Matchmaking stays here; the realtime server never calls Firebase. It trusts a ticket because only this
@@ -23,7 +24,7 @@ import type { GamerEventBody } from '../services/gamerNet/ledger';
 import { emptyStats, newlyEarned } from '../services/gamerNet/score';
 import { START_RATING } from '../services/gamerNet/rating';
 import { pickOpponent, type Ticket } from '../services/gamerNet/matchmaking';
-import { REALTIME_GAMES, realtimeGame, cleanMeta, type RoomMeta } from '../services/realtime/games';
+import { LIVE_TABLES, REALTIME_GAMES, realtimeGame, cleanMeta, type RoomMeta } from '../services/realtime/games';
 import { signTicket, verifyBody, TICKET_TTL_MS, RESULT_SIG_HEADER, RESULT_TS_HEADER } from '../services/realtime/ticket';
 import { settlementPlan } from '../services/realtime/settle';
 import type { GamerAppend } from './gamerNet';
@@ -292,6 +293,21 @@ export function createRealtimeRoutes(d: RealtimeRouteDeps): Router {
       min, rated: m.rated, ...(m.meta ? { meta: m.meta } : {}), iat: t, exp,
     }, d.ticketSecret);
     res.json({ ticket, url: m.url || shardUrl(d.urls, m.id), seat, expiresAt: exp, ...(m.meta ? { meta: m.meta } : {}) });
+  });
+
+  // Seats and names come from the refereed match, so nobody can sit at a table they are not playing on.
+  r.post('/table', async (req, res) => {
+    const uid = await d.needUid(req, res); if (!uid) return;
+    const id = s(req.body?.matchId, 64);
+    const m = id ? await store.get('gamerMatches', id) : null;
+    const seat = Array.isArray(m?.players) ? m.players.indexOf(uid) : -1;
+    if (!m || seat < 0) { res.status(404).json({ error: 'Match not found' }); return; }
+    const game = Object.prototype.hasOwnProperty.call(LIVE_TABLES, m.game) ? LIVE_TABLES[m.game] : '';
+    if (!game) { res.status(400).json({ error: 'That game has no live table' }); return; }
+    if (m.status !== 'active') { res.status(409).json({ error: 'This match is not in play' }); return; }
+    const t = now(), exp = t + TICKET_TTL_MS, room = createHash('sha256').update(`table:${id}`).digest('hex').slice(0, 40);
+    const ticket = signTicket({ k: 'join', room, game, uid, seat, name: s(m.cards?.[seat]?.name, 40) || 'Player', min: 1, rated: false, iat: t, exp }, d.ticketSecret);
+    res.json({ ticket, url: shardUrl(d.urls, room), seat, expiresAt: exp });
   });
 
   // ───────────────────────────────────────────── results (realtime server → API)

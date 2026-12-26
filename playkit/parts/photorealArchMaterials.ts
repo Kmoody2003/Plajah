@@ -577,6 +577,12 @@ const GLSL_WEATHER_AND_NIGHT_OPAQUE = /* glsl */ `
     // Distance anti-aliasing: smoothly fade sub-pixel masonry courses, ledges & rain streaks to eliminate moire/jaggies!
     float camDist = length(cameraPosition - wp);
     float aaNear = 1.0 - smoothstep(140.0, 480.0, camDist);
+#ifdef PJ_DESIGNED
+    wp.y -= vPjL2.z;                                     // its own storeys count from its own ground floor
+#endif
+#ifdef PJ_PAINTED
+    diffuseColor.rgb *= vPjL4.rgb;
+#endif
 
     // 1. Per-ashlar-block mineral variance (2.4m x 1.2m courses) + micro-mortar contrast
     float horizCoord = abs(wn.x) > 0.5 ? wp.z : wp.x;
@@ -625,6 +631,13 @@ const GLSL_WEATHER_AND_NIGHT_OPAQUE = /* glsl */ `
 
     // 6. GORGEOUS CITY NIGHT ARCHITECTURAL LIGHTING (Zero extra lights, per-building identity via bHash!)
     float nK = smoothstep(0.12, 0.92, uPjNightK);
+#ifdef PJ_DESIGNED
+    if (nK > 0.001) {
+      if (uPjRole > 5.5) totalEmissiveRadiance *= mix(0.25, 1.35, nK);
+      vec3 pjWash = pjDesignedWash(wp.y, wn);
+      totalEmissiveRadiance += (mix(diffuseColor.rgb, vec3(0.32), 0.22) * pjWash * 1.7 + pjWash * 0.08) * nK;
+    }
+#else
     if (nK > 0.001) {
       vec2 bCell = floor(wp.xz / 44.0);
       float bHash = pjHash21(bCell);
@@ -672,6 +685,7 @@ const GLSL_WEATHER_AND_NIGHT_OPAQUE = /* glsl */ `
         totalEmissiveRadiance *= mix(0.25, 1.35, nK);
       }
     }
+#endif
   }
 `;
 
@@ -683,6 +697,9 @@ const GLSL_GLASS_FRAG = /* glsl */ `
     vec3 rdW = normalize(wp - cameraPosition);
     vec3 viewDirW = -rdW;
     float camDist = length(cameraPosition - wp);
+#ifdef PJ_DESIGNED
+    wp.y -= vPjL2.z;                                     // its own storeys count from its own ground floor
+#endif
     float wallMask = clamp(1.0 - abs(wn.y), 0.0, 1.0);
     // Only apply horizontal office-floor bands & window-room patchwork on near-vertical curtain walls (keeps curved vaults/domes silky!)
     float verticalWall = smoothstep(0.45, 0.85, wallMask);
@@ -750,6 +767,13 @@ const GLSL_GLASS_FRAG = /* glsl */ `
     float occThreshold = bHash > 0.68 ? 0.52 : bHash > 0.30 ? 0.66 : 0.78;
     float roomLit = mix(smoothstep(occThreshold, occThreshold + 0.10, mix(h, floorCluster, 0.48)), 1.0 - occThreshold, max(farFw, 0.0));
     float lobbyLit = isGround * smoothstep(0.22, 0.55, h3);
+#ifdef PJ_DESIGNED
+    roomLit *= mix(1.0, 0.7, smoothstep(0.12, 0.92, uPjNightK));
+    vec3 pjReflTint = mix(uPjGlassReflTint, vPjL5.rgb, 0.75);
+    diffuseColor.rgb = vPjL5.rgb * dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.5;
+#else
+    vec3 pjReflTint = uPjGlassReflTint;
+#endif
     float activeLit = clamp(max(roomLit, lobbyLit), 0.0, 1.0);
     vec3 officeCol = bHash < 0.30
       ? vec3(1.00, 0.78, 0.48)
@@ -778,7 +802,7 @@ const GLSL_GLASS_FRAG = /* glsl */ `
     vec3 canyonRefl = mix(vec3(0.04, 0.045, 0.055), vec3(0.12, 0.11, 0.10), smoothstep(-0.35, 0.08, ry));
     float canyonVis = mix(0.28, 0.88, smoothstep(3.0, 38.0, wp.y));
     vec3 reflEnv = mix(canyonRefl, skyCol, smoothstep(mix(0.14, -0.02, canyonVis), mix(0.36, 0.12, canyonVis), ry));
-    vec3 sheenTint = mix(uPjGlassReflTint, uPjGlassReflTint * vec3(1.12, 0.94, 0.76), clamp(uPjNightK * 1.1, 0.0, 0.6));
+    vec3 sheenTint = mix(pjReflTint, pjReflTint * vec3(1.12, 0.94, 0.76), clamp(uPjNightK * 1.1, 0.0, 0.6));
     sheenTint = mix(sheenTint, vec3(0.50, 0.54, 0.58), uPjOvercast * 0.62);
 
     // Subtle anti-aliased recessed mullion/jamb darkening aligned to facade tangent
@@ -788,7 +812,7 @@ const GLSL_GLASS_FRAG = /* glsl */ `
 
     // Blend clean tint + 3D interior room + canyon-weighted reflection (fade baked curtain-grid texture on ground storefronts!).
     float softVaultGrad = 0.90 + 0.10 * sin(wp.x * 0.45 + wp.z * 0.35);
-    vec3 glassDay = mix(roomCol * mix(vec3(1.0), uPjGlassReflTint, 0.22), reflEnv * sheenTint, clamp(fres * mix(0.58, 0.92, canyonVis), 0.06, 0.78));
+    vec3 glassDay = mix(roomCol * mix(vec3(1.0), pjReflTint, 0.22), reflEnv * sheenTint, clamp(fres * mix(0.58, 0.92, canyonVis), 0.06, 0.78));
     float sheetW = mix(0.28, 0.06, isGround);
     vec3 tintSheet = diffuseColor.rgb * sheetW + glassDay * (1.0 - sheetW * 0.45);
     diffuseColor.rgb = mix(diffuseColor.rgb * softVaultGrad, mix(diffuseColor.rgb * 0.30, tintSheet, slabBand), verticalWall) * jamb;
@@ -802,6 +826,9 @@ const GLSL_GLASS_FRAG = /* glsl */ `
     totalEmissiveRadiance += roomEmis + skyAmbRim;
 
     // Signature Modern Glass Towers (~28%) get subtle architectural crown-band glow at night
+#ifdef PJ_DESIGNED
+    totalEmissiveRadiance += pjDesignedWash(wp.y, wn) * 0.158 * smoothstep(0.12, 0.92, uPjNightK);
+#else
     if (bHash > 0.72 && uPjNightK > 0.15) {
       float crownGlow = smoothstep(65.0, 140.0, wp.y) * smoothstep(0.88, 0.98, fract(wp.y / 14.8)) * wallMask;
       vec3 accCol = bHash2 < 0.33 ? vec3(0.98, 0.88, 0.68)
@@ -809,6 +836,7 @@ const GLSL_GLASS_FRAG = /* glsl */ `
                   : vec3(0.32, 0.88, 0.70);
       totalEmissiveRadiance += accCol * crownGlow * 0.95 * smoothstep(0.15, 0.90, uPjNightK);
     }
+#endif
   }
 `;
 
@@ -884,6 +912,8 @@ export function createPhotorealWebGLArchMaterials(opts: {
   envScale?: number;
   maxTexSize?: number;
   anisotropy?: number;
+  /** each building lit by its own design (designedLight.ts, made with `simple`); its geometry carries `pjBld` */
+  designed?: DesignedLight;
 } = {}): PhotorealWebGLMaterialSet {
   const texBase = opts.texBase ?? '/games/apex/tex/bld/';
   const envScale = opts.envScale ?? 1.0;
@@ -927,7 +957,12 @@ export function createPhotorealWebGLArchMaterials(opts: {
     const tileVec = new THREE.Vector2(spec.tileM[0], spec.tileM[1]);
     const reflTintColor = new THREE.Color(spec.glassReflectTint ?? spec.tint);
 
+    // (stained glass and the ground carry no building number)
+    const own = opts.designed && !isStained && !matId.startsWith('street_') ? opts.designed.glsl : null;
+    if (own) { mat.defines = { ...mat.defines, PJ_DESIGNED: '' }; if (matId === 'b_stucco' || matId === 'b_concrete') mat.defines.PJ_PAINTED = ''; }
+
     mat.onBeforeCompile = (shader) => {
+      if (own) shader.uniforms.uPjLight = { value: own.table };
       shader.uniforms.uPjWeatherStr = { value: weatherStr };
       shader.uniforms.uPjNightK = nightUniform;
       shader.uniforms.uPjWet = wetUniform;
@@ -942,7 +977,8 @@ export function createPhotorealWebGLArchMaterials(opts: {
           '#include <common>',
           `#include <common>
 varying vec3 vPjWorldPos;
-varying vec3 vPjWorldNrm;`,
+varying vec3 vPjWorldNrm;
+${own ? own.vertexHead : ''}`,
         )
         .replace(
           '#include <worldpos_vertex>',
@@ -953,11 +989,12 @@ vec4 pjWp = vec4(transformed, 1.0);
 #endif
 pjWp = modelMatrix * pjWp;
 vPjWorldPos = pjWp.xyz;
-vPjWorldNrm = inverseTransformDirection(transformedNormal, viewMatrix);`,
+vPjWorldNrm = inverseTransformDirection(transformedNormal, viewMatrix);
+${own ? own.vertexMain : ''}`,
         );
 
       const fragHook = isStained ? GLSL_STAINED_GLASS_FRAG : isGlass ? GLSL_GLASS_FRAG : GLSL_WEATHER_AND_NIGHT_OPAQUE;
-      let fs = shader.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_ARCH_COMMON}`);
+      let fs = shader.fragmentShader.replace('#include <common>', `#include <common>\n${GLSL_ARCH_COMMON}\n${own ? own.fragmentHead : ''}`);
       if (isOpaqueArch) {
         fs = fs
           .replace('#include <map_fragment>', GLSL_TRIPLANAR_MAP_FRAG)

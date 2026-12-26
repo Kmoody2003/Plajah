@@ -218,6 +218,11 @@ export function goldenHour(o: {
     /** The sea mist's strength, 0…1 (SEA_MIST). */
     setMist(k: number) { mistU.value = THREE.MathUtils.clamp(k, 0, 1.5); },
     get mist() { return mistU.value as number; },
+    /** What the haze above reads, for its twin in the Plajah renderer (core/plajahHaze.ts). */
+    air(out: Float32Array) {
+      const s = sunU.value as THREE.Vector3;
+      out.set([s.x, s.y, s.z, dayU.value as number, nightU.value as number, cloudU.value as number, precipU.value as number, raidU.value as number, mistU.value as number]);
+    },
     /** 0 the sun up … 1 full night (for lights that only work at night). */
     get night() { return nightU.value as number; },
     /** 0 clear … 1 overcast. */

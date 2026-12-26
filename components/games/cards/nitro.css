@@ -7,7 +7,7 @@
 @keyframes nitro-deal { from { translate: 0 120%; scale: .6; opacity: 0; } 60% { opacity: 1; } to { translate: 0 0; scale: 1; } }
 
 /* Played: cards slam onto the felt with a gold shock ring. */
-.nitro .vt-felt .pc:not(.pc-down) { animation: nitro-slam .42s cubic-bezier(.2,1.4,.4,1) both, nitro-ring .7s ease-out .12s both; }
+.nitro .vt-felt .pc:not(.pc-down), .nitro .vt-lay .pc:not(.pc-down) { animation: nitro-slam .42s cubic-bezier(.2,1.4,.4,1) both, nitro-ring .7s ease-out .12s both; }
 @keyframes nitro-slam { from { scale: 1.75; rotate: -9deg; opacity: 0; } 55% { opacity: 1; } to { scale: 1; rotate: 0deg; } }
 @keyframes nitro-ring { from { box-shadow: 0 0 0 0 rgba(255,214,102,.85), 0 6px 18px rgba(0,0,0,.4); } to { box-shadow: 0 0 0 22px rgba(255,214,102,0), 0 6px 18px rgba(0,0,0,.4); } }
 
@@ -19,7 +19,7 @@
 @keyframes nitro-hover-float { 50% { translate: 0 -3px; } }
 
 /* The table breathes, and pulses gold when it's your move. */
-.nitro .vt { animation: nitro-breathe 7s ease-in-out infinite; transform-origin: 50% 70%; }
+.nitro .vt:not(.vt-lying .vt) { animation: nitro-breathe 7s ease-in-out infinite; transform-origin: 50% 70%; }
 @keyframes nitro-breathe { 50% { scale: 1.008; } }
 .nitro.nitro-myturn .vt-felt { animation: nitro-turn 1.8s ease-in-out infinite; }
 @keyframes nitro-turn { 0%, 100% { box-shadow: inset 0 0 0 0 rgba(255,214,102,0); } 50% { box-shadow: inset 0 0 42px 4px rgba(255,214,102,.28); } }

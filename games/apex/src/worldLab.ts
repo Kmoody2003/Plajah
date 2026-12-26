@@ -14,7 +14,7 @@ import { installRenderBundles } from '../../../playkit/render/renderBundles';
 import { buildPJWorld, encodePJWorld, pjWorldReady, type PJMaterial, type PJWorldPart } from '../../../playkit/world/pjworld/format';
 import { visibleClusters } from '../../../playkit/world/pjworld/cull';
 import { PJWorldRenderer, type PJTextureSet } from '../../../playkit/world/pjworld/renderer';
-import { gpuDevice, hostPJWorld } from '../../../playkit/world/pjworld/threeHost';
+import { gpuDevice, hostPJWorld, PJLeanShading } from '../../../playkit/world/pjworld/threeHost';
 import { archCastsShadow as casts, loadArchTextureSet, releaseArchImages, toPJMaterial } from './pjWorldArch';
 import { buildIronportTowerWave, type TowerChunkPayload } from './ironportTowerMeshBuilder';
 import type { PersistentTowerEntry } from './ironportTowerRuntime';
@@ -78,6 +78,7 @@ async function main(): Promise<void> {
   const used = [...new Set(parts.map((p) => p.material))], world = buildPJWorld('ironport-block', parts, used.map((id) => toPJMaterial(id, pm.get(id)))), buildMs = Math.round(performance.now() - t0);
   const sets = new Map(await Promise.all([...new Set(world.materials.map((m) => m.textureSet))].map(async (s) => [s, await loadArchTextureSet(s, TEX_SIZE)] as const)));
   const ours = new PJWorldRenderer(device, world, sets, { textureSize: TEX_SIZE, anisotropy: ANISO }), host = hostPJWorld(renderer, ours, { sun, hemi });
+  if (q.has('lean')) { const f = new PJLeanShading(device); f.join(host); (window as unknown as { pjLean?: PJLeanShading }).pjLean = f; }   // ?lean: as the game does it
   releaseArchImages();
   groups.set('plajah', host.object);
   for (const g of groups.values()) { g.visible = false; scene.add(g); }

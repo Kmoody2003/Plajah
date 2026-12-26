@@ -55,6 +55,7 @@ export const APEX_WORLD = 'apex-world';
 export const STUDIO_VIBE = 'studio-vibe';
 export const ERA_CLASH = 'era-clash';
 export const KITH_PARTY = 'kith-party';
+export const POOL_TABLE = 'pool-table';
 
 /** Per-circuit plausibility caps (laps/s) so longer Ironport tracks aren't checked against the 4.2 km street circuit. */
 const APEX_CIRCUIT_PACE: Readonly<Record<string, { laps: number; maxProgressPerSec: number }>> = {
@@ -154,6 +155,25 @@ const kithParty: RealtimeGameDef = {
   referee: () => new PlacingReferee(),
 };
 
+/** Pool: shows each player the other's cue while they line up. Nothing here counts; the match itself is refereed shot by shot on /api/gamer/match.
+ *  Seats come from that match (LIVE_TABLES, routes/gamerRealtime.ts), so it is never queued for on its own. */
+const poolTable: RealtimeGameDef = {
+  id: POOL_TABLE,
+  title: 'Pool · Live table',
+  tickHz: 15,
+  minPlayers: 1,
+  maxPlayers: 2,
+  countdownMs: 0,
+  reconnectGraceMs: 30_000,
+  interestRadius: 0,
+  maxStateBytes: 256,
+  dropIn: true,
+  relay: true,
+  referee: () => new OpenWorldReferee(),
+};
+/** Refereed games (services/gamerNet) that also have a live room for what happens between moves: game id → room. */
+export const LIVE_TABLES: Readonly<Record<string, string>> = { pool8: POOL_TABLE, pool9: POOL_TABLE };
+
 export const REALTIME_GAMES: Readonly<Record<string, RealtimeGameDef>> = {
   [kithParty.id]: kithParty,
   [eraClash.id]: eraClash,
@@ -163,6 +183,9 @@ export const REALTIME_GAMES: Readonly<Record<string, RealtimeGameDef>> = {
 };
 // Backwards-compatible alias while production plajah-api (master) still issues pre-rename 'fh-race' tickets.
 // Preserves id: 'fh-race' so posted RoomResult.game matches the stored match doc on older API revisions.
+/** Rooms reached only through a refereed match: known to the server, but not offered in any list or queue. */
+const TABLES: Readonly<Record<string, RealtimeGameDef>> = { [poolTable.id]: poolTable };
+export const liveTable = (id: unknown): RealtimeGameDef | null => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(TABLES, id) ? TABLES[id] : null);
 const LEGACY_ALIASES: Readonly<Record<string, RealtimeGameDef>> = {
   'fh-race': { ...apexRace, id: 'fh-race' },
 };

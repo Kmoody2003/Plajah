@@ -6,7 +6,7 @@
 // Titles kept here (not imported from the rules modules) so chat and the feed stay light.
 const TITLES: Record<string, string> = {
   chess: 'Chess', checkers: 'Checkers', dominoes: 'Dominoes', spades: 'Spades', euchre: 'Euchre', bidwhist: 'Bid Whist',
-  tunk: 'Tunk', hearts: 'Hearts', holdem: "Texas Hold'em",
+  tunk: 'Tunk', hearts: 'Hearts', holdem: "Texas Hold'em", pool8: '8-ball pool', pool9: '9-ball pool',
 };
 
 export interface GameInvite { code: string; game: string; title: string; host: string; hostUid?: string; at?: number }

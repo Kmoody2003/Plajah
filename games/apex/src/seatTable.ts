@@ -47,7 +47,7 @@ export class SeatTable {
     this.frame?.contentWindow?.postMessage({ type: 'plajah-ride-info', line, text, act }, '*');
   }
   /** a button's words; empty takes it off the screen */
-  label(id: string, text: string): void { const b = this.hud?.querySelector<HTMLElement>(`[data-id="${id}"]`); if (b) { b.textContent = text; b.style.display = text ? '' : 'none'; } }
+  label(id: string, text: string): void { const b = this.hud?.querySelector<HTMLElement>(`[data-id="${id}"]`); if (b && b.textContent !== text) { b.textContent = text; b.style.display = text ? '' : 'none'; } }
 
   private heard = (e: MessageEvent): void => {
     if (!this.frame || e.source !== this.frame.contentWindow) return;

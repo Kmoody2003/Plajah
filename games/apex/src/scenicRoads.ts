@@ -67,6 +67,84 @@ function frames(r: ScenicRoad): { nx: number[]; nz: number[] } {
 /** the road surface height at lateral offset s (along the left normal): the inside of a bend is low */
 const surf = (r: ScenicRoad, i: number, s: number): number => r.y[i] - s * Math.tan(r.bank[i]);
 
+/** which of two meeting roads keeps its shape: a permanent track, then the wider road; a course's paved corner patch follows every road */
+const roadRank = (r: ScenicRoad): number => (r.patch ? 100 : r.civic === 'track' ? -100 : -r.half);
+/** every paved carriageway's segments in 24 m cells: [road, segment, …] */
+function roadCells(roads: ScenicRoad[]): (x: number, z: number) => number[] | undefined {
+  const C = 24, h = new Map<number, number[]>(), key = (x: number, z: number): number => (Math.floor(x / C) + 4096) * 8192 + Math.floor(z / C) + 4096;
+  roads.forEach((r, k) => { if (r.surface !== 'paved') return; for (let i = 0; i + 1 < r.xz.length; i++) {
+    const a = r.xz[i], b = r.xz[i + 1], m = r.half, x0 = Math.floor((Math.min(a[0], b[0]) - m) / C), x1 = Math.floor((Math.max(a[0], b[0]) + m) / C), z0 = Math.floor((Math.min(a[1], b[1]) - m) / C), z1 = Math.floor((Math.max(a[1], b[1]) + m) / C);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const q = key(x * C, z * C), l = h.get(q); if (l) l.push(k, i); else h.set(q, [k, i]); }
+  } });
+  return (x, z) => h.get(key(x, z));
+}
+/**
+ * Junctions warped the way a civil engineer grades them: over its last 24 m a side street (or a corner patch) turns its flat cross-section into the slope of
+ * the road it meets, and takes that road's level. Changes y and bank of the lesser roads; call it once, before anything is graded or laid from them.
+ */
+export function warpJunctions(roads: ScenicRoad[], reach = 24): number {
+  const cells = roadCells(roads), order = roads.map((_, k) => k).sort((a, b) => roadRank(roads[a]) - roadRank(roads[b]) || a - b), place = new Array<number>(roads.length); order.forEach((k, i) => { place[k] = i; });
+  let warped = 0;
+  // vertical curves first: a street's grade changes over about 20 m, not from one point to the next (a hump or a dip at the mouth of a side street)
+  for (const r of roads) {
+    if (r.surface !== 'paved' || r.patch || !r.civic || r.civic === 'track') continue;
+    const y = r.y.slice(), n = y.length, S = [0]; for (let i = 1; i < n; i++) S.push(S[i - 1] + Math.hypot(r.xz[i][0] - r.xz[i - 1][0], r.xz[i][1] - r.xz[i - 1][1]));
+    for (let i = 0; i < n; i++) { const R = 10, m = Math.min(R, Math.max(4.5, Math.min(S[i], S[n - 1] - S[i]))); let w = 0, v = 0; for (let j = i; j >= 0 && S[i] - S[j] < m; j--) { const e = 1 - (S[i] - S[j]) / m; w += e; v += e * y[j]; } for (let j = i + 1; j < n && S[j] - S[i] < m; j++) { const e = 1 - (S[j] - S[i]) / m; w += e; v += e * y[j]; } r.y[i] = v / w; }
+  }
+  for (const k of order) {
+    const B = roads[k], n = B.xz.length; if (B.surface !== 'paved' || B.civic === 'track' || (!B.civic && !B.patch)) continue;
+    const { nx, nz } = frames(B), hit: ([number, number] | null)[] = new Array(n).fill(null), S = [0]; let any = false;
+    for (let i = 0; i < n; i++) {
+      if (i) S.push(S[i - 1] + Math.hypot(B.xz[i][0] - B.xz[i - 1][0], B.xz[i][1] - B.xz[i - 1][1]));
+      const [x, z] = B.xz[i], l = cells(x, z); if (!l) continue; let who = place[k];
+      for (let q = 0; q < l.length; q += 2) {
+        if (place[l[q]] >= who) continue;
+        const r = roads[l[q]], j = l[q + 1], a = r.xz[j], b = r.xz[j + 1], ex = b[0] - a[0], ez = b[1] - a[1], L = Math.hypot(ex, ez) || 1, t = ((x - a[0]) * ex + (z - a[1]) * ez) / (L * L); if (t < 0 || t > 1) continue;
+        const s = (-ez * (x - a[0]) + ex * (z - a[1])) / L; if (Math.abs(s) > r.half) continue;
+        const top = surf(r, j, s) * (1 - t) + surf(r, j + 1, s) * t; if (Math.abs(top - B.y[i]) > 1.3) continue;
+        const along = (r.y[j + 1] - r.y[j]) / L, side = -Math.tan(r.bank[j] * (1 - t) + r.bank[j + 1] * t);
+        const slope = along * (ex * nx[i] + ez * nz[i]) / L + side * (-ez * nx[i] + ex * nz[i]) / L;                      // that road's slope across this one
+        who = place[l[q]]; hit[i] = [top - B.y[i], Math.atan(-slope)]; any = true;
+      }
+    }
+    if (!any) continue; warped++;
+    const y0 = B.y.slice(), b0 = B.bank.slice();
+    for (let i = 0; i < n; i++) {
+      if (hit[i]) { B.y[i] = y0[i] + hit[i]![0]; B.bank[i] = hit[i]![1]; continue; }
+      let w = 0, dy = 0, bk = 0;
+      for (const d of [-1, 1]) for (let j = i + d; j >= 0 && j < n && Math.abs(S[j] - S[i]) < reach; j += d) if (hit[j]) { const t = Math.abs(S[j] - S[i]) / reach, e = 1 - t * t * (3 - 2 * t); w += e; dy += e * hit[j]![0]; bk += e * hit[j]![1]; break; }
+      const m = Math.max(1, w); B.y[i] = y0[i] + dy / m; B.bank[i] = b0[i] * (1 - w / m) + bk / m;
+    }
+  }
+  return warped;
+}
+
+/**
+ * Where two roads meet, one gives way: a permanent track first, then the wider road; a course's paved corner patch gives way to every road. A road is flat
+ * across its width, so a side street laid over a main road on a slope stood up to 0.6 m proud of it on one side. The lesser road's points that lie on the
+ * greater one's carriageway take its surface (2 cm under it), and the lesser road ramps to its own level in its next length.
+ */
+function giveWay(roads: ScenicRoad[], laid: THREE.Mesh[][]): void {
+  const cells = roadCells(roads), order = roads.map((_, k) => k).sort((a, b) => roadRank(roads[a]) - roadRank(roads[b]) || a - b), place = new Array<number>(roads.length); order.forEach((k, i) => { place[k] = i; });
+  for (const k of order) for (const [part, mesh] of laid[k].entries()) {
+    const p = mesh.geometry.getAttribute('position') as THREE.BufferAttribute, lift = roads[k].surface === 'paved' ? 0.18 : 0.12; let moved = false;
+    for (let v = 0; v < p.count; v++) {
+      const x = p.getX(v), z = p.getZ(v), l = cells(x, z); if (!l) continue;
+      let who = place[k], y = 0;
+      for (let q = 0; q < l.length; q += 2) {
+        if (place[l[q]] >= who) continue;
+        const r = roads[l[q]], i = l[q + 1], a = r.xz[i], b = r.xz[i + 1], ex = b[0] - a[0], ez = b[1] - a[1], L2 = ex * ex + ez * ez || 1, t = ((x - a[0]) * ex + (z - a[1]) * ez) / L2;
+        if (t < 0 || t > 1) continue;
+        const s = (-ez * (x - a[0]) + ex * (z - a[1])) / Math.sqrt(L2); if (Math.abs(s) > r.half) continue;
+        const top = surf(r, i, s) * (1 - t) + surf(r, i + 1, s) * t + 0.18; if (Math.abs(top - p.getY(v)) > 1.3) continue;      // over or under it, not at a junction
+        who = place[l[q]]; y = top;
+      }
+      if (who !== place[k]) { p.setY(v, y - (part ? 0.1 : 0.2 - lift)); moved = true; }
+    }
+    if (moved) { p.needsUpdate = true; mesh.geometry.computeVertexNormals(); }
+  }
+}
+
 /** carve the scenic roads into the height grid; returns the cells of their flat band (carriageway, shoulder, mesh-cell clearance): the passes after it
  *  (the road grade pass) must leave those alone */
 export function carveScenicRoads(heights: Float32Array, W: number, H: number, mpp: number, roads: ScenicRoad[]): Uint8Array {
@@ -309,7 +387,7 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
   };
   const railSegs: RailSeg[] = [], railRuns: { road: string; pts: RailPoint[] }[] = [];
   const group = new THREE.Group(); group.name = 'scenic-roads';
-  const decks: THREE.Mesh[] = [];
+  const decks: THREE.Mesh[] = [], laid: THREE.Mesh[][] = roads.map(() => []);
   const asphaltBase = roadMat ? (roadMat as THREE.MeshStandardMaterial).clone() : new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.88 });
   asphaltBase.polygonOffset = true; asphaltBase.polygonOffsetFactor = -4; asphaltBase.polygonOffsetUnits = -6;
   const dirtRoad = makeDirtRoadMaterial('road', -2, -4);
@@ -333,16 +411,30 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
       const m = new THREE.Mesh(g, mat); m.receiveShadow = true; group.add(m); return m;
     };
     const own = r.surface === 'paved' ? opts.deckFor?.(r) : undefined;                   // (its tile carries the painted lines)
-    const road = strip(-r.half, r.half, 0.18, r.surface === 'paved' ? own ?? asphaltBase : dirtRoad ?? gravel); road.name = r.name; decks.push(road);
+    // the carriageway: a street or a track in lanes about 2.4 m wide, so a banked bend is a smooth surface (one wide quad per sample folded along its diagonal
+    // at every joint). The country and hidden roads keep one quad per sample: their tunnels pick spans of it by index.
+    const wide = (cols: number, lift: number, mat: THREE.Material): THREE.Mesh => {
+      const pos: number[] = [], uv: number[] = [], idx: number[] = [], w = cols + 1; let dist = 0;
+      for (let i = 0; i < n; i++) {
+        if (i) dist += Math.hypot(r.xz[i][0] - r.xz[i - 1][0], r.xz[i][1] - r.xz[i - 1][1]);
+        for (let k = 0; k <= cols; k++) { const s = r.half * (2 * k / cols - 1); pos.push(r.xz[i][0] + nx[i] * s, surf(r, i, s) + lift, r.xz[i][1] + nz[i] * s); uv.push(k / cols, dist / 8); }
+      }
+      for (let i = 0; i < n - 1; i++) for (let k = 0; k < cols; k++) { const q = i * w + k; idx.push(q, q + 1, q + w, q + 1, q + w + 1, q + w); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat); m.receiveShadow = true; group.add(m); return m;
+    };
+    const at0 = decks.length;
+    const road = r.surface === 'paved' && (r.civic || r.patch) ? wide(Math.max(2, 2 * Math.round(r.half / 2.4)), 0.18, own ?? asphaltBase) : strip(-r.half, r.half, 0.18, r.surface === 'paved' ? own ?? asphaltBase : dirtRoad ?? gravel); road.name = r.name; decks.push(road);
     if (r.surface !== 'paved') {
       let s = 0; const at = (i: number, o: number): [number, number, number] => [r.xz[i][0] + nx[i] * o, surf(r, i, o) + 0.18, r.xz[i][1] + nz[i] * o];
       const st: DirtStation[] = r.xz.map((p, i) => { if (i) s += Math.hypot(p[0] - r.xz[i - 1][0], p[1] - r.xz[i - 1][1]); return { l: at(i, -r.half), m: at(i, 0), r: at(i, r.half), s, k: nearOther(p[0], p[1], self) ? 0 : Math.min(1, i / 3, (n - 1 - i) / 3) }; });
       const d = layDirt(st), g = road.geometry; g.setAttribute('position', new THREE.Float32BufferAttribute(d.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2)); g.setIndex(d.idx); g.computeVertexNormals();
       dirtStones.add(st);
     }
-    if (own) road.geometry.setAttribute('cliffBrake', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 1));   // the scanned-asphalt material reads it (0: no braking zone)
+    if (own) road.geometry.setAttribute('cliffBrake', new THREE.Float32BufferAttribute(new Float32Array(road.geometry.attributes.position.count), 1));   // the scanned-asphalt material reads it (0: no braking zone)
     const side = opts.shoulderFor?.(r) ?? gravel;
     if (!r.patch && (!r.civic || r.civic === 'park')) decks.push(...(r.civic ? [strip(r.half, r.half + 0.5, 0.12, side), strip(-r.half - 0.5, -r.half, 0.12, side)] : [strip(r.half, r.half + SHOULDER, 0.06, side), strip(-r.half - SHOULDER, -r.half, 0.06, side)]));
+    laid[self].push(...decks.slice(at0));
     if (r.surface === 'paved' && !r.patch && (!own || r.civic)) {
       // a street's lines stop at every junction; kerbs mark its edges, so it has no edge lines
       const gap = r.civic === 'street' ? r.xz.map((p) => nearOther(p[0], p[1], self)) : undefined;
@@ -480,6 +572,7 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     }
   });
   { const m = railMeshes(railRuns.map((q) => q.pts), steel); if (m) group.add(...m); }
+  giveWay(roads, laid);
   return { group, decks, rails: railSegs, railRuns };
 }
 

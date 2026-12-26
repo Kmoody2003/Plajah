@@ -261,8 +261,8 @@ export default function SolitaireGame({ coach = false, onResult }: SolitaireGame
       </div>
 
       {/* Felt */}
-      <FeltTable venue={look.venue} shape="rect">
-        <div className={`relative p-2 sm:p-4 ${FILL_COLUMN}`}>
+      <FeltTable venue={look.venue} shape="rect" fit>
+        <div className={`sol-felt relative p-2 sm:p-4 ${FILL_COLUMN}`}>
           {/* Stock, waste, foundations */}
           <div className="relative grid grid-cols-7 gap-1 sm:gap-2">
             <Slot testid="sol-stock" onClick={onStock} label={s.stock.length ? undefined : s.waste.length ? '↻' : ''} outline={hlDraw}>

@@ -222,7 +222,7 @@ function PartyPanel({ p, voiceOn, invite, clearInvite, apply, close, voice, room
   const leader = p?.leader === me;
   const meMember = p?.members.find(m => m.uid === me);
   const onlineGames = [
-    ...Object.values(GAMES).map(g => ({ id: g.id, title: g.title, rt: false })),
+    ...Object.values(GAMES).filter(g => !g.ownPage).map(g => ({ id: g.id, title: g.title, rt: false })),
     ...Object.values(REALTIME_GAMES).map(g => ({ id: g.id, title: `${g.title} (Realtime)`, rt: true })),
   ];
   const isRtGame = !!(p?.game && REALTIME_GAMES[p.game]);

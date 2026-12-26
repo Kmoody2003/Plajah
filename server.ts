@@ -12101,7 +12101,7 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
         if (pathParts[0] === 'play' && pathParts[1] && /^[A-Za-z0-9]{6}$/.test(pathParts[1])) {
           try {
             const code = pathParts[1].toUpperCase();
-            const titles: Record<string, string> = { chess: 'Chess', checkers: 'Checkers', dominoes: 'Dominoes', spades: 'Spades', euchre: 'Euchre', bidwhist: 'Bid Whist', tunk: 'Tunk', hearts: 'Hearts', holdem: "Texas Hold'em" };
+            const titles: Record<string, string> = { chess: 'Chess', checkers: 'Checkers', dominoes: 'Dominoes', spades: 'Spades', euchre: 'Euchre', bidwhist: 'Bid Whist', tunk: 'Tunk', hearts: 'Hearts', holdem: "Texas Hold'em", pool8: '8-ball pool', pool9: '9-ball pool' };
             const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 2500);
             const r = await fetch(`http://127.0.0.1:${process.env.PORT || '3000'}/api/gamer/invite/${code}`, { signal: ctl.signal }).catch(() => null);
             clearTimeout(timer);

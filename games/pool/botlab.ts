@@ -1,0 +1,9 @@
+// npx tsx games/pool/botlab.ts [game] [racks] a b : computer against computer, to see how strong each one really is.
+import { newPool, play, type PoolState } from '../../services/gamerNet/games/pool';
+import { poolMove, poolPlayer } from '../../services/gamerNet/games/poolBot';
+import { seeded } from '../../playkit/physics/billiards';
+const [game, n, a, b] = [process.argv[2] as 'eight' | 'nine', Number(process.argv[3]), process.argv[4], process.argv[5]], who = [poolPlayer(a), poolPlayer(b)], won = [0, 0], shots = [0, 0], made = [0, 0], run = [0, 0], fouls = [0, 0], how: Record<string, number> = {}, idea: Record<string, number> = {}; let slow = 0, time = 0, calls = 0, stale = 0; const rnd = seeded(99);
+for (let k = 0; k < n; k++) { let s: PoolState = newPool({ game, race: 1, breaker: (k % 2) as 0 | 1, seed: 1000 + k }), r = 0;
+  for (let i = 0; i < 400 && s.phase !== 'over'; i++) { const t0 = performance.now(), me = s.turn, p = poolMove(s, who[me], rnd), ms = performance.now() - t0; slow = Math.max(slow, ms); time += ms; calls++; idea[`${who[me].id} ${p.idea}`] = (idea[`${who[me].id} ${p.idea}`] ?? 0) + 1; const q = play(s, me, p.move, true)!; if (p.move.t === 'shot') { shots[me]++; const l = q.state.last!; if (l.foul) { fouls[me]++; how[`${who[me].id} foul ${l.foul}`] = (how[`${who[me].id} foul ${l.foul}`] ?? 0) + 1; } if (l.stale) stale++; if (l.again || l.won === me) { made[me]++; r++; run[me] = Math.max(run[me], r); } else r = 0; } s = q.state; }
+  if (s.phase === 'over') { won[s.winner!]++; how[s.last!.how!] = (how[s.last!.how!] ?? 0) + 1; } }
+console.log(game, a, won[0], '-', won[1], b, '| made', made.map((m, i) => `${Math.round((100 * m) / shots[i])}% of ${shots[i]}`).join(' / '), '| best run', run.join('/'), '| fouls', fouls.join('/'), '| think', Math.round(time / calls), 'ms, worst', Math.round(slow), '| stale', stale, JSON.stringify(how), JSON.stringify(idea));

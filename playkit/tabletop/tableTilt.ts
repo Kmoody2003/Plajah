@@ -19,3 +19,13 @@ export function fitTilt(s: TiltSpace, tilt = tiltFor(s.width)): TiltFit {
   for (let i = 0; i < 24; i++) { f.size = (lo + hi) / 2; const far = tiltPoint(f, s.height - f.size * s.edge, f.size * s.aspect); if (far.y - f.size * s.stand * far.scale >= 0) lo = f.size; else hi = f.size; }
   f.size = Math.floor(lo); return f;
 }
+
+/** card tables lie a little less flat than boards do: a card has to be read, not only recognised */
+export const tiltForCards = (width: number): number => (width < 520 ? 30 : width < 760 ? 40 : 50);
+/** A table top across the whole width of its space: how long it is, from the near edge (`edge` px above the bottom) to where what stands on the far edge (`stand` px tall) just fits. */
+export function fitPlane(s: { height: number; edge: number; stand: number }, tilt: number): { tilt: number; perspective: number; eye: number; length: number } {
+  const f: TiltFit = { tilt, perspective: Math.max(700, s.height * 2), eye: -s.height * 0.25, size: 0 };
+  let lo = 0, hi = s.height * 6;
+  for (let i = 0; i < 24; i++) { const l = (lo + hi) / 2, far = tiltPoint(f, s.height - s.edge, l); if (far.y - s.stand * far.scale >= 0) lo = l; else hi = l; }
+  return { tilt, perspective: f.perspective, eye: f.eye, length: Math.floor(lo) };
+}

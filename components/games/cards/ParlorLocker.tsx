@@ -73,7 +73,7 @@ export default function ParlorLocker({ onClose }: { onClose(): void }) {
             <div className="relative z-10 flex h-full flex-col items-center justify-center gap-4 p-5">
               {tab === 'decks' ? (
                 <>
-                  <FeltTable venue={look.venue} className="w-full max-w-sm"><div className="py-6"><DeckFan skin={skin} tier={shownTier} /></div></FeltTable>
+                  <FeltTable flat venue={look.venue} className="w-full max-w-sm"><div className="py-6"><DeckFan skin={skin} tier={shownTier} /></div></FeltTable>
                   <div className="max-w-sm rounded-2xl border border-white/10 bg-black/55 p-3 text-center backdrop-blur-md">
                     <div className="font-black text-amber-100">{skin.name} <span className="ml-1 rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">{TIER_NAME[shownTier]}{previewTier && previewTier !== earned ? ' · preview' : ''}</span></div>
                     <p className="mt-1 text-xs text-white/70">{skin.story}</p>
@@ -88,7 +88,7 @@ export default function ParlorLocker({ onClose }: { onClose(): void }) {
                 </>
               ) : (
                 <>
-                  <FeltTable venue={venue} className="w-full max-w-sm"><div className="flex h-36 items-center justify-center gap-2">{['KH', 'AS', 'QD'].map(c => <PlayingCard key={c} c={c} size="sm" />)}</div></FeltTable>
+                  <FeltTable flat venue={venue} className="w-full max-w-sm"><div className="flex h-36 items-center justify-center gap-2">{['KH', 'AS', 'QD'].map(c => <PlayingCard key={c} c={c} size="sm" />)}</div></FeltTable>
                   <div className="max-w-sm rounded-2xl border border-white/10 bg-black/55 p-3 text-center backdrop-blur-md">
                     <div className="font-black text-amber-100">{venue.name}</div>
                     <p className="mt-1 text-xs text-white/70">{venue.story}</p>

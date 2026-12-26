@@ -94,7 +94,7 @@ export default function TunkTable({ state, you, myTurn, names, onMove }: BoardPr
         </div>
       )}
 
-      <FeltTable venue={look.venue} shape="oval" className="w-full">
+      <FeltTable venue={look.venue} shape="oval" className="w-full" fit>
         <div className="tk-felt">
           <div className="flex items-center gap-3">
             {plate(them)}

@@ -6,8 +6,10 @@ import type { PJWorldPart } from './format';
 
 /** a model that is placed many times: sent to a worker once, then named by its key */
 export interface PJSourceGeo { key: string; positions: Float32Array; normals: Float32Array; uvs?: Float32Array; colors?: Float32Array; indices: Uint32Array }
-/** one placement: a column-major 4x4 matrix; aux of every vertex = its world height + auxY (left out: no aux) */
-export interface PJPlacement { key: string; matrix: ArrayLike<number>; auxY?: number }
+/** one placement: a column-major 4x4 matrix; aux of every vertex = its world height + auxY (left out: no aux). `color` multiplies the
+ *  model's vertex colours (linear, 0..1; needs PJMergeSpec.colors). `mirrored`: the matrix turns the model inside out and the game's own renderer
+ *  allows for it (three does so for a mesh, not for the copies of an instanced one), so the triangles are wound the other way. */
+export interface PJPlacement { key: string; matrix: ArrayLike<number>; auxY?: number; color?: ArrayLike<number>; mirrored?: boolean }
 /** one object made of placed models, merged here: what a game would otherwise merge on its own thread before clustering */
 export interface PJMergeSpec { object: string; level: number; material: string; castShadow: boolean; maxDist?: number; colors: boolean; placements: PJPlacement[] }
 
@@ -33,7 +35,9 @@ export function mergePlacements(spec: PJMergeSpec, geoOf: (key: string) => PJSou
     }
     if (g.uvs) uvs.set(g.uvs, v0 * 2);
     if (colors && g.colors) colors.set(g.colors, v0 * 3);
+    if (colors && p.color) for (let i = v0 * 3, e = (v0 + n) * 3; i < e; i++) colors[i] *= p.color[i % 3];
     for (let i = 0; i < g.indices.length; i++) indices[i0 + i] = g.indices[i] + v0;
+    if (p.mirrored) for (let i = i0, e = i0 + g.indices.length; i + 2 < e; i += 3) { const t = indices[i + 1]; indices[i + 1] = indices[i + 2]; indices[i + 2] = t; }
     v0 += n; i0 += g.indices.length;
   }
   return { object: spec.object, level: spec.level, material: spec.material, castShadow: spec.castShadow, maxDist: spec.maxDist, positions, normals, indices, uvs, aux, colors };

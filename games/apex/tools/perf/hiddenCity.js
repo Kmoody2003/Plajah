@@ -1,0 +1,58 @@
+// Runs in the game's page (fpsLab.mjs --still=<n> --hidden): how much of what the Plajah renderer draws in a held frame can be seen at all, and what the
+// frame costs without the rest. Two measures of "hidden": exact (the piece owns no pixel of the finished picture), and what a real culler could do
+// (the piece's bounding sphere is behind everything in the depth picture, checked on a pyramid of farthest depths). Also: how full the pieces are.
+window.__hiddenCity = async ({ r, dev, q, F, camera, rt, draw }) => {
+  const S = 0x80, worlds = F.members.map((m) => m.world), W = rt.width, H = rt.height, LINE = 8, PAINT = 7;
+  const read = async (src, bytes) => { const b = dev.createBuffer({ size: bytes, usage: 1 | 8 }), e = dev.createCommandEncoder(); e.copyBufferToBuffer(src, 0, b, 0, bytes); q.submit([e.finish()]); await b.mapAsync(1); const a = b.getMappedRange().slice(0); b.destroy(); return a; };
+  const readTex = async (tex) => { const row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: 1 | 8 }), e = dev.createCommandEncoder(); e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); q.submit([e.finish()]); await b.mapAsync(1); const a = b.getMappedRange().slice(0); b.destroy(); return { a, step: row / 4 }; };
+  dev.pushErrorScope('validation'); window.__cityMode = 'off'; draw(); await q.onSubmittedWorkDone();
+  // what this view draws now
+  const list = []; let base = 1;
+  for (const w of worlds) for (const a of w.arenas) { const s = a?.high && a.slots.get(camera); if (!s) continue;
+    const n = new Uint32Array(await read(s.args, 16))[1]; if (!n) continue;
+    const ids = new Uint32Array(await read(s.visible, n * 4)), cb = await read(a.clusters, a.high * 64); list.push({ w, a, s, n, ids, f: new Float32Array(cb), u: new Uint32Array(cb), base, seen: new Uint8Array(n), near: new Uint8Array(n), close: new Uint8Array(n), closeNear: new Uint8Array(n), curbs: new Uint8Array(n), curbsNear: new Uint8Array(n) }); base += n; }
+  // the finished depth, as a picture that can be read
+  const depth = r.backend.get(rt.depthTexture).texture, flat = dev.createTexture({ size: [W, H], format: 'r32float', usage: 0x10 | 1 }), idTex = dev.createTexture({ size: [W, H], format: 'r32uint', usage: 0x10 | 1 });
+  const mod = dev.createShaderModule({ code: '@group(0) @binding(0) var d: texture_depth_2d; @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); } @fragment fn f(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(textureLoad(d, vec2u(p.xy), 0), 0.0, 0.0, 1.0); }' });
+  const pipe = dev.createRenderPipeline({ layout: 'auto', vertex: { module: mod, entryPoint: 'v' }, fragment: { module: mod, entryPoint: 'f', targets: [{ format: 'r32float' }] } });
+  { const e = dev.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: flat.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }); p.setPipeline(pipe); p.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: depth.createView({ aspect: 'depth-only' }) }] })); p.draw(3); p.end(); q.submit([e.finish()]); }
+  const { a: da, step } = await readTex(flat), z = new Float32Array(da), P = camera.projectionMatrix.elements;
+  // exact: draw every piece's number against that depth; the numbers left in the picture are the pieces that own a pixel
+  const reversed = !!worlds[0].reversedDepth, stencil = /stencil/.test(depth.format), code = window.__pjVertex;
+  { const e = dev.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: idTex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], depthStencilAttachment: { view: depth.createView(), depthReadOnly: true, ...(stencil ? { stencilReadOnly: true } : {}) } });
+    const m = dev.createShaderModule({ code }), made = new Map();
+    for (const x of list) { if (x.a.cls === PAINT) continue; const line = x.a.cls === LINE, k = line + '|' + x.base; let pp = made.get(k);
+      if (!pp) made.set(k, pp = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [x.w.viewLayout] }), vertex: { module: m, entryPoint: 'idv', constants: { PER: line ? 2 : 3 } }, fragment: { module: m, entryPoint: 'idf', constants: { BASE: x.base }, targets: [{ format: 'r32uint' }] }, primitive: { topology: line ? 'line-list' : 'triangle-list', cullMode: 'none' }, depthStencil: { format: depth.format, depthWriteEnabled: false, depthCompare: reversed ? 'greater-equal' : 'less-equal' } }));
+      p.setPipeline(pp); p.setBindGroup(0, x.s.draw); p.drawIndirect(x.s.args, 0); }
+    p.end(); q.submit([e.finish()]); }
+  const { a: ia, step: istep } = await readTex(idTex), id = new Uint32Array(ia), owner = new Uint8Array(base); let cityPx = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = id[y * istep + x]; if (v) { owner[v] = 1; cityPx++; } }
+  { const err = await dev.popErrorScope(); if (err) throw new Error('hiddenCity: ' + err.message.slice(0, 600)); if (!cityPx) throw new Error('hiddenCity: the exact check drew nothing'); }
+  // the pyramid: distance ahead of the eye, farthest of each square
+  const mips = [{ w: W, h: H, d: new Float32Array(W * H) }]; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = P[14] / (z[y * step + x] + P[10]); mips[0].d[y * W + x] = v > 0 ? v : 1e9; }
+  while (mips.at(-1).w > 1 || mips.at(-1).h > 1) { const m = mips.at(-1), w = Math.ceil(m.w / 2), h = Math.ceil(m.h / 2), d = new Float32Array(w * h); for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) { const i = (y >> 1) * w + (x >> 1); if (m.d[y * m.w + x] > d[i]) d[i] = m.d[y * m.w + x]; } mips.push({ w, h, d }); }
+  const V = camera.matrixWorldInverse.elements;
+  const canSee = (f, o) => { const X = f[o], Y = f[o + 1], Z = f[o + 2], R = f[o + 3], x = V[0] * X + V[4] * Y + V[8] * Z + V[12], y = V[1] * X + V[5] * Y + V[9] * Z + V[13], d = -(V[2] * X + V[6] * Y + V[10] * Z + V[14]), n = d - R; if (n < 0.5) return true;
+    // the box round the sphere, taken at its near and far faces: always holds the sphere's outline
+    const e = [n, d + R], lo = (c) => Math.min((c - R) / e[0], (c - R) / e[1]), hi = (c) => Math.max((c + R) / e[0], (c + R) / e[1]);
+    const x0 = Math.max(0, Math.floor((lo(x) * P[0] - P[8] + 1) / 2 * W) - 1), x1 = Math.min(W - 1, Math.ceil((hi(x) * P[0] - P[8] + 1) / 2 * W) + 1), y0 = Math.max(0, Math.floor((1 - hi(y) * P[5] + P[9]) / 2 * H) - 1), y1 = Math.min(H - 1, Math.ceil((1 - lo(y) * P[5] + P[9]) / 2 * H) + 1); if (x0 > x1 || y0 > y1) return false;
+    let l = 0; while (((x1 >> l) - (x0 >> l) > 1 || (y1 >> l) - (y0 >> l) > 1) && l < mips.length - 1) l++;      // at most 2 x 2 squares, as a culler on the card would read
+    const m = mips[l]; for (let j = y0 >> l; j <= y1 >> l; j++) for (let i = x0 >> l; i <= x1 >> l; i++) if (m.d[j * m.w + i] >= n * 0.999) return true; return false; };
+  const names = ['opaque', 'glass', 'stained', 'facade', 'cityGlass', 'ground', 'plain', 'paint', 'line', 'mapped', 'mappedBoth', 'charted'], sum = {}, tot = { pieces: 0, tris: 0, seenPieces: 0, seenTris: 0, nearPieces: 0, nearTris: 0, wrong: 0 }, E = camera.matrixWorld.elements, FAR = 400, CURB = 600, rings = [[150, 'under 150 m'], [400, '150-400 m'], [1000, '400-1000 m'], [1e9, 'over 1000 m']].map(([to, name]) => ({ to, name, buildings: 0, buildingsNotHidden: 0, curbs: 0, curbsNotHidden: 0, rest: 0 }));
+  for (const x of list) { const c = sum[names[x.a.cls]] ??= { pieces: 0, tris: 0, exactTris: 0, cullerTris: 0 };
+    for (let i = 0; i < x.n; i++) { const o = x.ids[i] * 16, t = x.u[o + 10], own = x.a.cls === PAINT || owner[x.base + i], can = canSee(x.f, o); x.seen[i] = own ? 1 : 0; x.near[i] = can ? 1 : 0; if (own && !can && x.a.cls !== PAINT) tot.wrong++;
+      const away = Math.hypot(x.f[o] - E[12], x.f[o + 1] - E[13], x.f[o + 2] - E[14]), ring = rings.find((g) => away < g.to); kind = x.a.cls === 5 ? 'curbs' : [0, 1, 2, 3, 4].includes(x.a.cls) ? 'buildings' : 'rest'; ring[kind] += t; if (can && kind !== 'rest') ring[kind + 'NotHidden'] += t; x.curbs[i] = kind !== 'curbs' || away < CURB ? 1 : 0; x.curbsNear[i] = x.curbs[i] && can ? 1 : 0; x.close[i] = away < FAR ? 1 : 0; x.closeNear[i] = away < FAR && can ? 1 : 0;
+      c.pieces++; c.tris += t; tot.pieces++; tot.tris += t; if (own) { c.exactTris += t; tot.seenPieces++; tot.seenTris += t; } if (can) { c.cullerTris += t; tot.nearPieces++; tot.nearTris += t; } } }
+  // the ways to draw it, all with the renderer's own pipelines: whole = 372 corners a piece as today; packed = pieces sorted by size into 8 draws, so little is padding
+  const BINS = 8, plan = (x, keep, packed) => { const idx = []; for (let i = 0; i < x.n; i++) if (!keep || keep[i]) idx.push(x.ids[i]); const per = x.a.cls === LINE ? 2 : 3, draws = []; let out = idx;
+    if (packed) { const bins = Array.from({ length: BINS }, () => []); for (const c of idx) bins[Math.min(BINS - 1, Math.floor((x.u[c * 16 + 10] - 1) * BINS / 124))].push(c); out = []; bins.forEach((b, k) => { if (b.length) draws.push([Math.ceil((k + 1) * 124 / BINS) * per, b.length, out.length]); for (const c of b) out.push(c); }); } else if (idx.length) draws.push([372, idx.length, 0]);
+    const buf = dev.createBuffer({ size: Math.max(16, out.length * 4), usage: S | 8 }); if (out.length) q.writeBuffer(buf, 0, new Uint32Array(out)); return { buf, draws, group: dev.createBindGroup({ layout: x.w.viewLayout, entries: [x.s.uniform, x.a.clusters, x.a.vertices, x.a.triangles, buf].map((buffer, binding) => ({ binding, resource: { buffer } })) }) }; };
+  const ways = { packed: [null, true], culled: ['near', false], culledPacked: ['near', true], exact: ['seen', false], without400: ['close', false], curbs600: ['curbs', false], curbs600Culled: ['curbsNear', false] }, plans = {};
+  for (const [m, [keep, packed]] of Object.entries(ways)) plans[m] = new Map(list.map((x) => [x.a, plan(x, keep && x[keep], packed)]));
+  const real = worlds.map((w) => w.draw);
+  worlds.forEach((w, k) => { w.draw = function (pass, key, target, shadow) { const way = plans[window.__cityMode]; if (!way || shadow || key !== camera) return real[k].call(this, pass, key, target, shadow); let n = 0;
+    for (const a of this.arenas) { const p = a && way.get(a); if (!p) continue; pass.setBindGroup(1, this.sceneGroup.group); pass.setBindGroup(0, p.group); pass.setPipeline(this.pipeline(a.cls, target, false)); for (const d of p.draws) { pass.draw(d[0], d[1], 0, d[2]); n++; } } return n; }; });
+  const pct = (a, b) => +(100 * a / b).toFixed(1), info = { screenShare: pct(cityPx, W * H), pieces: tot.pieces, triangles: tot.tris, trianglesPerPiece: +(tot.tris / tot.pieces).toFixed(1), paddingShare: pct(tot.pieces * 124 - tot.tris, tot.pieces * 124),
+    hiddenExact: { pieces: pct(tot.pieces - tot.seenPieces, tot.pieces), triangles: pct(tot.tris - tot.seenTris, tot.tris) }, hiddenCuller: { pieces: pct(tot.pieces - tot.nearPieces, tot.pieces), triangles: pct(tot.tris - tot.nearTris, tot.tris) }, seenButCulled: tot.wrong, byDistance: Object.fromEntries(rings.map((g) => [g.name, Object.fromEntries(['buildings', 'buildingsNotHidden', 'curbs', 'curbsNotHidden', 'rest'].map((k) => [k, Math.round(g[k] / 1000) + 'k']))])), classes: sum };
+  return { info, modes: [...Object.keys(ways), 'grouped'], done() { worlds.forEach((w, k) => { delete w.draw; }); for (const p of Object.values(plans)) for (const x of p.values()) x.buf.destroy(); flat.destroy(); idTex.destroy(); window.__cityMode = 'off'; } };
+};

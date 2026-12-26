@@ -26,7 +26,7 @@ export function cue(name: MomentName | null, at: Target, o: CueOpts = {}) {
     if (sound && !instant) playSfx(sound, 0, { pitch: o.pitch, pan: ((p.x / innerWidth) * 2 - 1) * 0.6 });
     if (!name || !fx) return;
     const to = o.to ? find(o.to) : null;
-    fx.show(name, p.x, p.y, { text: o.text, amount: o.amount, to: to ? centre(to) : undefined, jolt: document.querySelector('.pb, .vt') });
+    fx.show(name, p.x, p.y, { text: o.text, amount: o.amount, to: to ? centre(to) : undefined, jolt: document.querySelector('.vt-stage, .pb, .vt') });
   };
   if (!o.delay) { requestAnimationFrame(run); return; }
   const id = setTimeout(() => { timers.delete(id); requestAnimationFrame(run); }, o.delay);

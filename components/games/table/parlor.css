@@ -244,8 +244,64 @@
 .pb-shade { position: absolute; inset: 6% 1.5% -5%; border-radius: 12px; background: rgba(4,2,2,.8); filter: blur(13px); transform: translateZ(calc(var(--s) * -.034)); }
 .pb-front { position: absolute; left: 2.6%; right: 2.6%; top: 100%; height: calc(var(--s) * .034); transform-origin: 50% 0; transform: rotateX(-90deg); border-radius: 0 0 5px 5px; background: linear-gradient(180deg, #7a3a22, #4a1d10 45%, #230c07); box-shadow: inset 0 1px 0 rgba(255,205,150,.45); }
 .pb-bill { position: absolute; inset: 0; transform: rotateX(calc(var(--tilt) * -1)) translateZ(calc(var(--cell) * .62)); }
-.pb-lying .pb-chess .pb-bill img, .pb-lying .pb-pieces.pb-chess img { bottom: 3%; } .pb-lying .pb-pieces.pb-checkers img { top: -16%; }
-.pb-body { position: absolute; left: 22%; right: 22%; top: -52%; bottom: 8%; pointer-events: auto; } .pb-checkers .pb-body { left: 6%; right: 6%; top: 14%; bottom: 12%; }
+.pb-lying .pb-chess .pb-bill img, .pb-lying .pb-pieces.pb-chess img { bottom: 3%; } .pb-lying .pb-pieces.pb-checkers img { top: -33%; }
+.pb-body { position: absolute; left: 22%; right: 22%; top: -52%; bottom: 8%; pointer-events: auto; } .pb-checkers .pb-body { left: 6%; right: 6%; top: 4%; bottom: 16%; }
 .pb-lying .pb-gone { opacity: 1; } .pb-lying .pb-gone .pb-bill { opacity: 0; transition: opacity .22s ease-in .16s; }
 /* the players sit beside the board where there is room, so the board gets the height */
 @media (min-width: 900px) { .pb-placed > .ps { position: absolute; z-index: 5; right: calc(50% + min(31vw, 330px)); width: min(250px, 19vw); } .pb-placed > .ps:first-child { top: 8px; } .pb-placed > .ps:last-child { bottom: 26px; } .pb-placed .pb-stage { height: clamp(270px, calc(100dvh - 112px - var(--extra, 0px)), 860px); } }
+
+/* ── a card table lying down (LyingTable): .vt-lying is the tilted plane, W wide and L long; the painted top is flat under it, and rows either lie on it or stand up from it. What stands takes no room on the cloth. Cards are sized by the table's length, so they keep their place on it whatever the screen ── */
+.venue-live:has(.vt-stage) { --view: clamp(80px, 22dvh, 300px); }
+.vt-stage { --hand: calc(clamp(4.2rem, 11.4dvh, 6.4rem) * 1.6); --stand: 40; --k: 1; position: relative; width: 100%; margin: 0 auto; height: clamp(230px, calc(100dvh - 112px - var(--view, 0px) - var(--hand)), 760px); }
+.vt-stage:has(.pk-felt) { height: clamp(290px, calc(100dvh - 232px - var(--view, 0px)), 760px); } .vt-stage:has(.tk-felt) { height: clamp(230px, calc(100dvh - 168px - var(--view, 0px) - var(--hand)), 760px); }
+.vt-stage:has(.bj-felt) { height: clamp(290px, calc(100dvh - 218px - var(--view, 0px)), 760px); } .vt-stage:has(.sol-felt) { --stand: 6; height: clamp(290px, calc(100dvh - 164px - var(--view, 0px)), 860px); } .vt-stage:has(.dm-felt) { --stand: 6; height: clamp(230px, calc(100dvh - 296px - var(--view, 0px)), 760px); }
+.vl-game [data-testid='solitaire']:has(.vt-stage) { max-width: min(100%, max(22rem, 104dvh)) !important; }
+.vt-lying { position: absolute; left: 0; bottom: 16px; width: var(--W); height: var(--L); transform-origin: 50% 100%; transform: rotateX(var(--tilt)); transform-style: preserve-3d; --up: rotateX(calc(var(--tilt) * -1)); }
+.vt-lying > .vt { position: absolute; inset: 0; box-shadow: 0 16px 0 color-mix(in srgb, var(--rail) 45%, #120805), 0 18px 0 #0c0504, 0 34px 34px 6px rgba(0,0,0,.6), inset 0 2px 1px rgba(255,240,210,.4), inset 0 -3px 5px rgba(0,0,0,.6); }
+.vt-lying > .vt-oval { --r: calc(var(--L) * .5); } .vt-lying > .vt > .vt-felt { height: 100%; }
+.vt-lay { position: absolute; inset: 20px; transform-style: preserve-3d; }
+.vt-lay > * { width: 100%; height: 100% !important; min-height: 0 !important; transform-style: preserve-3d; } .vt-lay > * > * { flex-shrink: 0; }
+/* four seats: the players stand round it, the trick lies in the middle, and your hand is held over the near rim */
+.vt-lay .tt-seat { transform-origin: 50% 100%; } .vt-lay .tt-r0, .vt-lay .tt-r2 { flex-direction: row; align-items: center; gap: .5rem; } .vt-lay .tt-r0 .tt-tags, .vt-lay .tt-r2 .tt-tags { flex-wrap: nowrap; } .vt-lay .tt-r0 { bottom: 2px; transform: translateX(-50%) var(--up); } .vt-lay .tt-r2 { top: -4%; transform: translateX(-50%) var(--up) scale(1.2); }
+.vt-lay .tt-r1, .vt-lay .tt-r3 { transform: translateY(-62%) var(--up) scale(1.15); }
+.vt-lay .tt-trick { top: 51%; --tw: min(calc(var(--L) * .22), calc(var(--W) * .19)); } .vt-lay .tt-centre { transform-origin: 50% 100%; transform: translate(-50%, -50%) var(--up); }
+/* hold'em: both players' cards stand, the board lies on the cloth, the pot beside it */
+.vt-lay > .pk-felt { display: block; padding: 0; } .vt-lay > .pk-felt > * { position: absolute; left: 0; right: 0; }
+.vt-lay .pk-seat, .vt-lay .pk-bet, .vt-lay .pk-pot { height: 0; min-height: 0; display: flex; align-items: flex-end; justify-content: center; transform-origin: 50% 100%; transform: var(--up); }
+.vt-lay > .pk-felt > .pk-seat:first-child { top: 21%; flex-direction: row; gap: 12px; transform: var(--up) scale(1.2); } .vt-lay > .pk-felt > .pk-bet:nth-child(2) { top: 21%; left: 390px; }
+.vt-lay > .pk-felt > .pk-mid { top: 27%; transform-style: preserve-3d; } .vt-lay .pk-board { --bw: min(calc(var(--L) * .27), calc(var(--W) * .16)); } .vt-lay .pk-pot { position: absolute; left: calc(50% + var(--L) * .84); top: 74%; }
+.vt-lay > .pk-felt > .pk-bet:nth-child(4) { top: 86%; right: 390px; } .vt-lay > .pk-felt > .pk-seat:last-child { top: 103%; flex-direction: row; }
+@media (min-width: 640px) { .vt-lay > .pk-felt > .pk-seat:last-child > :last-child { position: absolute; left: calc(50% + 7rem); bottom: 6px; width: max-content; flex-wrap: nowrap; } }
+/* tunk */
+.vt-lay > .tk-felt { padding: 0 10px; } .vt-lay > .tk-felt > :first-child, .vt-lay > .tk-felt > :last-child { height: 0; flex-wrap: nowrap; align-items: flex-end; transform-origin: 50% 100%; transform: var(--up); } .vt-lay > .tk-felt > :first-child { margin-top: 34px; transform: var(--up) scale(1.25); }
+.vt-lay .tk-piles { --bw: calc(var(--L) * .25 * var(--k)); } .vt-lay .tk-pile { font-size: 17px; } .vt-lay .tk-spread .pc { --pc-w: calc(var(--L) * .15 * var(--k)); } .vt-lay .tk-spread > span + span { margin-left: calc(var(--L) * -.075 * var(--k)); }
+/* blackjack */
+.vt-lay > .bj-felt { --cw: calc(var(--L) * .235 * var(--k)); padding: 0 12px; } .vt-lay > .bj-felt > div, .vt-lay .bj-hands > div { transform-style: preserve-3d; } .vt-lay .bj-hands { min-height: 0; } .vt-lay .bj-hands > div { padding: 0; }
+.vt-lay .bj-felt .tt-plate, .vt-lay .bj-hands > div > :last-child, .vt-lay [data-testid='bj-shuffling'] { transform-origin: 50% 100%; transform: var(--up); } .vt-lay .bj-felt .tt-plate { margin-top: -14px; transform: var(--up) scale(1.2); }
+/* solitaire: the whole layout narrows with --k */
+.vt-lay > .sol-felt { padding: 10px 14px; } .vt-lay > .sol-felt > .grid { width: calc(100% * var(--k)); margin-inline: auto; min-height: 0; }
+.vt-lay [data-testid='sol-win'] { inset: auto 6% 12%; height: 220px; transform-origin: 50% 100%; transform: var(--up); }
+/* dominoes */
+.vt-lay .dm-line { inset: 14px 20px; } .vt-lay .dm-info { top: auto; bottom: 6px; transform-origin: 50% 100%; transform: var(--up); } .vt-lay .pt-callout { transform-origin: 50% 100%; transform: translateX(-50%) var(--up); bottom: 6px; }
+.vt-lay .dm-line > span.grid { font-size: 24px; }
+@media (min-width: 900px) { .tt:has(.vt-stage) .pk-last { left: 0; top: 0; translate: 0 0; background: rgba(8,10,14,.62); } }
+@media (max-width: 639px) {
+  .vt-lay .tt-r2 { transform: translateX(-50%) var(--up); } .vt-lay .tt-r1, .vt-lay .tt-r3 { transform: translateY(-78%) var(--up); } .vt-lay .tt-r1 { left: -10px; } .vt-lay .tt-r3 { right: -10px; }
+  .vt-lay > .pk-felt > .pk-seat:first-child { top: 17%; transform: var(--up); } .vt-lay > .pk-felt > .pk-bet:nth-child(2) { top: 27%; left: 0; } .vt-lay > .pk-felt > .pk-mid { top: 30%; } .vt-lay .pk-pot { left: 0; right: 0; top: 150%; }
+  .vt-lay > .pk-felt > .pk-bet:nth-child(4) { top: 72%; right: 0; } .vt-lay > .pk-felt > .pk-seat:last-child { top: 104%; flex-direction: column; justify-content: flex-end; align-items: center; } .vt-lay > .pk-felt > .pk-seat:last-child > :last-child { flex-wrap: nowrap; white-space: nowrap; }
+  .vt-stage:has(.pk-felt) { height: clamp(290px, calc(100dvh - 350px - var(--view, 0px)), 440px); } .vt-stage:has(.sol-felt) { max-height: 132vw; } .vt-stage:has(.bj-felt) { height: clamp(290px, calc(100dvh - 330px - var(--view, 0px)), 460px); }
+  .vt-stage:has(.tt-felt) { height: clamp(230px, calc(100dvh - 330px - var(--view, 0px)), 400px); } .tt-asking .vt-stage:has(.tt-felt) { height: clamp(210px, calc(100dvh - 500px - var(--view, 0px)), 320px); }
+  .vt-stage:has(.tk-felt) { height: clamp(230px, calc(100dvh - 390px - var(--view, 0px)), 380px); } .vt-stage:has(.dm-felt) { height: clamp(230px, calc(100dvh - 390px - var(--view, 0px)), 440px); }
+  .venue-live:has(.vt-stage) { --view: clamp(96px, 16dvh, 160px); }
+}
+@media (max-width: 899px) { .vt-lay .pk-pot { left: 0; right: 0; top: 150%; } }
+/* a phone on its side: the table gets what little height there is */
+@media (max-height: 520px) and (min-width: 640px) {
+  .venue-live:has(.vt-stage) { --view: 34px; } .vt-stage.vt-stage { height: clamp(196px, calc(100dvh - 206px), 300px); } .vt-stage.vt-stage:has(.sol-felt) { height: clamp(230px, calc(100dvh - 130px), 420px); }
+  .venue-live:has(.vt-stage) :is(.pt-log, .pt-note) { display: none; } .venue-live:has(.vt-stage) .pt-bar { min-height: 0; margin-bottom: .2rem; padding-block: .1rem; } .venue-live:has(.tt .vt-stage) .hand-dock { margin-top: -26px; } .venue-live .tk-controls { margin-top: 0; min-height: 0; }
+  .vt-lay > .tk-felt { gap: 0; } .vt-lay > .tk-felt > :last-child { margin-left: -52%; } .vt-lay > .tk-felt > .tk-spreads { min-height: 0; } .vt-lay .tk-pile { gap: 0; } .vt-lay .tk-pile > span:last-child:not(.pk-deal, .tk-slot) { display: none; } .vt-lay .tk-piles { --bw: calc(var(--L) * .3 * max(var(--k), .7)); }
+  .venue-live:has(.vt-stage) .pt-coach { max-width: 34%; font-size: 12px; }
+}
+/* over the window or the bandstand the score is a few small labels, not a bar across the view */
+@media (min-width: 640px) { .venue-live:has(.vt-stage) .pt-bar { background: none; border-color: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; padding-inline: 0; }
+  .venue-live:has(.vt-stage) .pt-bar :is(.pt-score, .pt-note, .pt-trump.pt-none) { padding: .25rem .85rem; border-radius: 999px; color: rgba(255,255,255,.86); background: rgba(8,10,14,.68); } }

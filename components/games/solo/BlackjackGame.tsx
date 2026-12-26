@@ -128,7 +128,7 @@ export default function BlackjackGame({ coach = false, onResult }: BlackjackGame
       </div>
 
       {/* Table */}
-      <FeltTable venue={look.venue} shape="oval" className="w-full">
+      <FeltTable venue={look.venue} shape="oval" className="w-full" fit>
         <div className="bj-felt">
           {/* Dealer */}
           <div className="relative flex flex-col items-center gap-2" data-testid="bj-dealer">

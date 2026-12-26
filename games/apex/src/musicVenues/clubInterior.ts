@@ -17,11 +17,11 @@ import { clubChairGeometry, clubGeometries, clubPatronGeometry, loadClubBaked, l
 const POCKET_Y = -460;
 /** the camera's exposure in the rooms: the eye has come in from the street and settled (the channel's cameras sit lower, with their own stage lights) */
 export const CLUB_EXPOSURE = 1.9;
-const METAL: Partial<Record<ClubMat, number>> = { brass: 1, mirror: 1, sunburst: 0.7, chevron: 0.25 };
-const GLOW: Partial<Record<ClubMat, number>> = { neon: 2.2, amber: 1.7, bulb: 4, lantern: 2.6 };
+export const METAL: Partial<Record<ClubMat, number>> = { brass: 1, mirror: 1, sunburst: 0.7, chevron: 0.25 };
+export const GLOW: Partial<Record<ClubMat, number>> = { neon: 2.2, amber: 1.7, bulb: 4, lantern: 2.6 };
 /** a surface is never shinier than this up close, and how much of its drawn relief it keeps: grain finer than a pixel would only sparkle */
-const ROUGH: Partial<Record<ClubMat, number>> = { leather: 0.62, lacquer: 0.2, tableTop: 0.42, darkWood: 0.36, boards: 0.34, parquet: 0.3 };
-const RELIEF: Partial<Record<ClubMat, number>> = { leather: 0.25, lacquer: 0.3, tableTop: 0.15, darkWood: 0.4, boards: 0.5, parquet: 0.4 };
+export const ROUGH: Partial<Record<ClubMat, number>> = { leather: 0.62, lacquer: 0.2, tableTop: 0.42, darkWood: 0.36, boards: 0.34, parquet: 0.3 };
+export const RELIEF: Partial<Record<ClubMat, number>> = { leather: 0.25, lacquer: 0.3, tableTop: 0.15, darkWood: 0.4, boards: 0.5, parquet: 0.4 };
 const NIGHT = new THREE.Color(0x020308);
 /** how many of the house are full characters */
 const GUESTS = 24;

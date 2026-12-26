@@ -6,6 +6,7 @@
 
 import * as ttt from './games/ticTacToe';
 import { TABLE_GAMES } from './games/table';
+import { POOL_GAMES } from './games/poolOnline';
 
 export interface MatchOutcome { winnerSeat: 0 | 1 | null; draw: boolean; detail?: unknown }
 
@@ -14,7 +15,10 @@ export interface GameRules {
   title: string;
   /** Per-move clock for online matches; the player to move forfeits when it runs out. */
   moveTimeMs: number;
-  initial(): string;
+  /** `options`: what the host of a friendly match chose, already cleaned by `options()`. Games without options ignore it. */
+  initial(options?: unknown): string;
+  /** Clean a host's choices (race length, house rules). Ranked matches never carry any. */
+  options?(raw: unknown): object;
   seatToMove(state: string): 0 | 1;
   /** Apply a move for `seat`; null when illegal. */
   apply(state: string, seat: 0 | 1, move: unknown): string | null;
@@ -22,6 +26,12 @@ export interface GameRules {
   /** What `seat` may see (-1 = spectator). Hidden-information games strip other hands, the deck and the RNG
    *  seed here; the server never sends raw `state` for a game that defines this. Default: everything. */
   viewFor?(state: string, seat: number): string;
+  /** Extra time before the clock of the next move starts to count: balls still rolling, a new rack. */
+  settleMs?(state: string): number;
+  /** The clock ran out. Return the state play goes on from (a lost turn), or null when that forfeits the match. Default: forfeit. */
+  late?(state: string): string | null;
+  /** The game is its own page, not a board the app can draw: invites open it with ?join=CODE. */
+  ownPage?: string;
 }
 
 const ticTacToe: GameRules = {
@@ -38,7 +48,7 @@ const ticTacToe: GameRules = {
   },
 };
 
-export const GAMES: Readonly<Record<string, GameRules>> = { [ticTacToe.id]: ticTacToe, ...Object.fromEntries(TABLE_GAMES.map(g => [g.id, g])) };
+export const GAMES: Readonly<Record<string, GameRules>> = { [ticTacToe.id]: ticTacToe, ...Object.fromEntries([...TABLE_GAMES, ...POOL_GAMES].map(g => [g.id, g])) };
 export const gameRules = (id: unknown): GameRules | null => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(GAMES, id) ? GAMES[id] : null);
 
 /**

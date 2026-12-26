@@ -131,11 +131,13 @@ export class RealtimeClient {
     return r.matchId;
   }
 
+  /** The live room beside a refereed match (LIVE_TABLES): same socket, seat taken from that match. */
+  connectTable(matchId: string): Promise<void> { return this.connect(matchId, '/table'); }
   /** Get a ticket for the match and open the room socket. */
-  async connect(matchId: string): Promise<void> {
+  async connect(matchId: string, path: '/ticket' | '/table' = '/ticket'): Promise<void> {
     this.matchId = matchId;
     this.setPhase('connecting');
-    const t = await this.api('POST', '/ticket', { matchId });
+    const t = await this.api('POST', path, { matchId });
     if (!t.url) throw new Error('No realtime server configured');
     if (t.meta) this.meta = t.meta;
     this.url = t.url;

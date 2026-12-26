@@ -22,7 +22,7 @@ export interface CoachKit extends Pick<ClubKit, 'mats' | 'rows' | 'hash' | 'k'> 
 export function coachTints(): Record<ClubMat, V3> {
   return {
     lacquer: [0.115, 0.036, 0.02], brass: [0.78, 0.53, 0.24], plaster: [0.5, 0.42, 0.3], ceiling: [0.66, 0.56, 0.41], boards: [0.3, 0.17, 0.09], parquet: [0.5, 0.31, 0.15], shell: [0.3, 0.2, 0.12],
-    sunburst: [1, 1, 1], chevron: [1, 1, 1], mirror: [1, 1, 1], velvet: [0.03, 0.105, 0.092], darkWood: [0.2, 0.1, 0.055], tableTop: [0.23, 0.115, 0.06], leather: [0.24, 0.05, 0.035], carpet: [1, 1, 1], poster: [1, 1, 1],
+    sunburst: [1, 1, 1], chevron: [1, 1, 1], mirror: [1, 1, 1], velvet: [0.03, 0.105, 0.092], darkWood: [0.2, 0.1, 0.055], tableTop: [0.23, 0.115, 0.06], leather: [0.24, 0.05, 0.035], carpet: [1, 1, 1], poster: [1, 1, 1], brick: [1, 1, 1], felt: [0.03, 0.13, 0.085], slate: [1, 1, 1],
     neon: [1, 0.72, 0.4], amber: [1, 0.62, 0.3], bulb: [1, 0.8, 0.55], lantern: [1, 0.7, 0.4],
   };
 }

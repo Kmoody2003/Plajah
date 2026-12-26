@@ -25,7 +25,24 @@ export interface DesignedLight {
   rows: () => { base: N; hash: N; hash2: N; wall: N; glass: N; floorH: N };
   /** vec3(wash, line, colour mix a..b) and the two colours, and how many of its rooms are lit */
   light: () => { wash: N; line: N; rooms: N };
+  /** the short lighting as GLSL, for materials of three's WebGLRenderer (only with `simple`): see PJ_DESIGNED in photorealArchMaterials.ts */
+  glsl: { table: THREE.DataTexture; vertexHead: string; vertexMain: string; fragmentHead: string };
 }
+
+const GLSL = {
+  vertexHead: `attribute float pjBld;
+uniform highp sampler2D uPjLight;
+varying vec4 vPjL0; varying vec4 vPjL1; varying vec4 vPjL2; varying vec4 vPjL4; varying vec4 vPjL5;`,
+  vertexMain: `{ int b = int(pjBld + 0.5);
+  vPjL0 = texelFetch(uPjLight, ivec2(b, 0), 0); vPjL1 = texelFetch(uPjLight, ivec2(b, 1), 0); vPjL2 = texelFetch(uPjLight, ivec2(b, 2), 0);
+  vPjL4 = texelFetch(uPjLight, ivec2(b, 4), 0); vPjL5 = texelFetch(uPjLight, ivec2(b, 5), 0); }`,
+  // the same sums as plain() below: foot, crown and body light in the building's two colours
+  fragmentHead: `varying vec4 vPjL0; varying vec4 vPjL1; varying vec4 vPjL2; varying vec4 vPjL4; varying vec4 vPjL5;
+vec3 pjDesignedWash(float y, vec3 n) {
+  float hN = clamp(y / vPjL2.w, 0.0, 1.0), wall = 1.0 - smoothstep(0.5, 0.8, abs(n.y));
+  return mix(vPjL0.rgb, vPjL1.rgb, hN) * vPjL1.w * (exp(-max(y, 0.0) / 6.0) * vPjL0.w + smoothstep(0.8, 1.0, hN) * vPjL4.w + vPjL5.w * 0.45) * wall * 0.75;
+}`,
+};
 
 const lin = (v: number): number => ((v / 255) ** 2.2);
 
@@ -49,7 +66,7 @@ export function createDesignedLight(buildings: LitBuilding[], simple = false): D
   if (simple) buildings.forEach((b, i) => { D[i * 4 + 3] = MIX[b.p][0]; D[(4 * W + i) * 4 + 3] = MIX[b.p][1]; D[(5 * W + i) * 4 + 3] = MIX[b.p][2]; });
   const plain = () => {
     const r0 = row(0), r1 = row(1), r2 = row(2), r4 = row(4), r5 = row(5), y: N = positionWorld.y.sub(r2.z), hN: N = y.div(r2.w).clamp(0, 1), wall: N = float(1).sub(smoothstep(0.5, 0.8, abs(normalWorldGeometry.y)));
-    const w: N = exp(max(y, 0.0).div(6.0).negate()).mul(r0.w).add(smoothstep(0.8, 1.0, hN).mul(r4.w)).add(r5.w).mul(wall), col: N = mix(r0.xyz, r1.xyz, hN).mul(r1.w);
+    const w: N = exp(max(y, 0.0).div(6.0).negate()).mul(r0.w).add(smoothstep(0.8, 1.0, hN).mul(r4.w)).add(r5.w.mul(0.45)).mul(wall).mul(0.75), col: N = mix(r0.xyz, r1.xyz, hN).mul(r1.w);
     return { wash: col.mul(w), line: col.mul(w).mul(0.08), rooms: float(0.7) as N };
   };
   const light = () => {
@@ -109,5 +126,5 @@ export function createDesignedLight(buildings: LitBuilding[], simple = false): D
     const v: N = out.toVar(), rooms: N = floor(v.z.div(2.0)), m: N = v.z.sub(rooms.mul(2.0)).clamp(0, 1), col: N = mix(r0.xyz, r1.xyz, m).mul(r1.w);
     return { wash: col.mul(v.x), line: col.mul(v.y), rooms: min(rooms.div(100.0), 1.0) };
   };
-  return { time: time as unknown as { value: number }, rows, light };
+  return { time: time as unknown as { value: number }, rows, light, glsl: { table: tex, ...GLSL } };
 }

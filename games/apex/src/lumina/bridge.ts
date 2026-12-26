@@ -83,6 +83,22 @@ function deckFrames(xz: [number, number][]) {
   return { tx, tz, nx, nz, W, half, END, P, at };
 }
 
+/** the streets at the bridge's two ends come up to its decks: level with them where they touch, easing off over 45 m (they stopped 0.3 m short, a lip a car hit at speed).
+ *  Changes y; call it before the streets are graded or laid. `lift` is how far a street's surface stands above its design height. */
+export function meetBridgeDecks(roads: { xz: number[][]; y: number[]; patch?: boolean }[], lift = 0.18): void {
+  const D = bridgeDeckLanes(), ends = [D.upper[0], D.upper[D.upper.length - 1], D.lower[0], D.lower[D.lower.length - 1]];
+  for (const n of [0, 1]) {
+    const E = [ends[n], ends.slice(2).reduce((a, b) => (Math.hypot(a[0] - ends[n][0], a[2] - ends[n][2]) < Math.hypot(b[0] - ends[n][0], b[2] - ends[n][2]) ? a : b))];
+    const away = (q: number[]): number => Math.min(...E.map((e) => Math.hypot(q[0] - e[0], q[1] - e[2])));
+    let base = 0, bd = 1e9; for (const r of roads) if (!r.patch) r.xz.forEach((q, i) => { const d = away(q); if (d < bd) { bd = d; base = r.y[i]; } });
+    const want = E[0][1] - lift, up = want - base; if (bd > 12 || Math.abs(up) > 1.5) continue;
+    for (const r of roads) r.xz.forEach((q, i) => {
+      const d = away(q); if (d > 45 || Math.abs(r.y[i] - base) > 4) return; const t = Math.max(0, d - 6) / 39, w = 1 - t * t * (3 - 2 * t);
+      r.y[i] = r.patch || d < 6 ? r.y[i] + (want - r.y[i]) * w : r.y[i] + up * w;
+    });
+  }
+}
+
 /** each deck's driving centre line with its design height (upper = southbound, lower = northbound), north landing to south landing; no meshes */
 export function bridgeDeckLanes(): { upper: V3[]; lower: V3[]; half: number } {
   const xz = catmullXZ(BRIDGE.cp, STEP), { P, at, half } = deckFrames(xz);

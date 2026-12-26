@@ -89,10 +89,41 @@ export function curbMeshes(chunks: Map<string, CurbBuf>, mat: THREE.Material): T
   const out: THREE.Mesh[] = [];
   for (const [k, b] of chunks) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-    g.setAttribute('aG', new THREE.Float32BufferAttribute(b.g, 3)); g.setAttribute('aDir', new THREE.Float32BufferAttribute(b.dir, 2)); g.setIndex(b.idx); g.computeVertexNormals(); g.computeBoundingSphere();
+    g.setAttribute('aG', new THREE.Float32BufferAttribute(b.g, 3)); g.setAttribute('aDir', new THREE.Float32BufferAttribute(b.dir, 2)); g.setIndex(b.idx); g.computeVertexNormals(); g.computeBoundingSphere(); g.computeBoundingBox();
     const c = new Float32Array(b.pos.length); for (let i = 0; i < c.length / 3; i++) { const kd = b.g[i * 3 + 2], t = kd === DOMES ? [0.55, 0.2, 0.15] : kd === GRASS ? [0.3, 0.38, 0.17] : kd === CURB ? [0.72, 0.71, 0.68] : [0.8, 0.79, 0.76]; c.set(t, i * 3); }
     g.setAttribute('color', new THREE.BufferAttribute(c, 3));                                  // the plain material's colours; the node material reads aG
     const m = new THREE.Mesh(g, mat); m.name = 'city-curbs ' + k; m.receiveShadow = true; m.castShadow = false; out.push(m);
   }
   return out;
+}
+
+/** How far curbs and sidewalks are drawn. From the street a sidewalk 600 m off is thinner than a pixel and hidden behind the city; from above it can be seen,
+ *  so the reach grows with the eye's height over it, and with zoom (`zoom` = the projection's vertical scale; 1.9 is the 55 degree game camera). */
+export const CURB_REACH = 600, CURB_REACH_PER_METRE_UP = 40;
+export const curbReach = (up: number, zoom = 1.9): number => Math.max(CURB_REACH, up * CURB_REACH_PER_METRE_UP) * Math.max(1, zoom / 1.9);
+
+/** The city's curb chunks: hides three's far ones, and says how far the Plajah renderer has to draw its own (0 = any distance) */
+export class CurbRange {
+  on = true;
+  /** the chunks that have a twin in the Plajah renderer stay hidden while it draws them */
+  twinsHidden = false;
+  stats = { chunks: 0, near: 0, reach: 0 };
+  private list: { x: number; y: number; z: number; r: number; low: number; mesh: THREE.Mesh | null; twin: boolean }[] = [];
+  /** Measure `g` (curbMeshes does) before its arrays are handed to a build worker: afterwards it is empty.
+   *  `mesh`: three's own mesh of the chunk, when there is one; `twin`: the Plajah renderer has it too */
+  add(g: THREE.BufferGeometry, mesh: THREE.Mesh | null, twin: boolean): void {
+    if (!g.boundingSphere) g.computeBoundingSphere(); if (!g.boundingBox) g.computeBoundingBox();
+    const s = g.boundingSphere!; let low = g.boundingBox!.min.y; if (!(s.radius >= 0)) return;                  // an empty chunk
+    if (!Number.isFinite(low)) { low = -Infinity; console.warn('curbs: a chunk was measured after its arrays were given away; it is drawn at any distance'); }
+    this.list.push({ x: s.center.x, y: s.center.y, z: s.center.z, r: s.radius, low, mesh, twin }); this.stats.chunks = this.list.length;
+  }
+  update(eye: { x: number; y: number; z: number }, zoom: number): number {
+    let far = CURB_REACH, near = 0;
+    for (const c of this.list) {
+      const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z) - c.r, seen = !this.on || d < curbReach(eye.y - c.low, zoom);
+      if (seen) { near++; if (d > far) far = d; }
+      if (c.mesh) c.mesh.visible = seen && !(c.twin && this.twinsHidden);
+    }
+    this.stats.near = near; return (this.stats.reach = this.on ? far + 1 : 0);
+  }
 }

@@ -42,7 +42,9 @@ import { CAST_RIG, NAMED, tickCastRigs, scanCastRigs } from './core/castRig';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
 import { cutMove, captureMoves, guardPose, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
-import { goldenHour } from './look';
+import { bakeSkyReflections } from '../../../playkit/render/skyReflections';
+import { goldenHour, SEA_MIST } from './look';
+import type { PlajahScenery } from '../../../playkit/render/plajahScenery';
 import { Townsfolk } from './townsfolk';
 import { Quests } from './quests';
 import { OTSU } from './otsu';
@@ -226,7 +228,7 @@ scene.fog = new THREE.Fog(0x8a5a6a, 70, 620);
 const hemi = new THREE.HemisphereLight(0xb8a8d8, 0x6a5040, 2.4); scene.add(hemi);
 const amb = new THREE.AmbientLight(0x6a5a6a, 0.6); scene.add(amb);
 /** Where the sun is (set from the HDRI when there is one); the light follows the player along it. */
-let lookCtl: { setRaid(k: number): void; setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }): void; readonly night?: number; readonly cloud?: number } | null = null;
+let lookCtl: { setRaid(k: number): void; setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }): void; readonly night?: number; readonly cloud?: number; air?(out: Float32Array): void } | null = null;
 /**
  * Night hero key: a soft, cool light carried just above and beside the camera, so after dark Haru and whoever he's
  * fighting stay readable (the trick night scenes in film and games use: a motivated moon-ish key near the lens).
@@ -296,7 +298,9 @@ const hdr = await hdrPromise;
 if (hdr) {
   hdr.mapping = THREE.EquirectangularReflectionMapping;
   scene.background = hdr;
-  scene.environment = hdr;
+  // the sky's light and reflections have been missing from the game since the shaders went to the background (installAsyncPipelines): three's own
+  // map comes out black. ?skylight puts them back; it changes the whole look, so it is off until Kenne has judged it. ?pjworld needs the real map.
+  scene.environment = params.has('skylight') || params.has('pjworld') ? bakeSkyReflections(renderer, hdr) : hdr;
   world.group.getObjectByName('paintedSky')!.visible = false;
   world.group.getObjectByName('paintedBackdrop')!.visible = false;
   const g = goldenHour({ scene, hdr, sun, sunDir, hemi, amb });
@@ -971,6 +975,15 @@ function showBuildMark() {
   document.body.appendChild(m);
 }
 let worldBundles: WorldBundles | null = null;
+/** ?pjworld (off by default): the still scenery drawn by Plajah's own world renderer, inside three's picture (playkit/render/plajahScenery.ts). */
+let plajah: PlajahScenery | null = null;
+const plajahAir = new Float32Array(12);
+async function startPlajah() {
+  const [{ createPlajahScenery }, { hazeWgsl }] = await Promise.all([import('../../../playkit/render/plajahScenery'), import('./core/plajahHaze')]);
+  lookCtl?.air?.(plajahAir);
+  plajah = createPlajahScenery({ renderer, scene, sun, hemi, ambient: amb, anisotropy: Number(params.get('pjaniso')) || (integrated ? 4 : 8), air: lookCtl?.air ? { wgsl: hazeWgsl(SEA_MIST), numbers: plajahAir } : undefined });
+  plajah.take(world.group);
+}
 function beginChapter() {
   showBuildMark();
   void music.go('explore').then(() => music.warm());
@@ -985,6 +998,7 @@ function beginChapter() {
   // ?pkbundles: the still world (buildings, walls, castle) drawn from WebGPU render bundles (core/bundles.ts), once the first
   // shaders of play are built
   if (params.has('pkbundles') && !worldBundles) window.setTimeout(() => { worldBundles = bundleWorld(renderer, world.group); console.info('[pkbundles]', worldBundles); }, 4000);
+  if (params.has('pjworld') && !plajah) window.setTimeout(() => { startPlajah().catch((e) => console.warn('[pjworld] the scenery stays with three', e)); }, 4000);
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
 }
 // The GPU can drop the device (driver reset, an integrated chip out of shared memory: seen 12-10 in Chrome); the canvas
@@ -2253,6 +2267,7 @@ renderer.setAnimationLoop(() => {
   // rig cast: faces, soft tissue, muscles and cloth wind from the designer rig (core/castRig.ts → playkit/avatar/rigRuntime.ts)
   if (!paused) tickCastRigs(scene, Math.min(raw, 0.05), undefined, camera.position);
   heroKeyFrame();
+  if (plajah) { lookCtl?.air?.(plajahAir); plajah.update(); }
   post.pipeline.render();
   desktopUltraSync?.pushFrame(raw);
   dynres?.afterRender(raw);
@@ -2532,7 +2547,7 @@ let camHold: (() => void) | null = null;
   },
   get climate() { return climate; }, dayLabel, kick, THREE, renderer, perf: () => ({ fpsText: document.getElementById('fps')?.textContent, frameEma, internalH, quality, msaa: MSAA, tier: tierChoice.tier, packageHits: resolver?.hits() ?? 0, lock30, frameTarget, gpuMs: dynres?.gpuMs ?? null, workMs: pacer.workMs, vsync: pacer.vsync }),
   pause(p: boolean) { setPaused(p); },
-  get bundles() { return worldBundles; },
+  get bundles() { return worldBundles; }, get plajah() { return plajah; },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
   opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },

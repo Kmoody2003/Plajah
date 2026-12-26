@@ -14,7 +14,7 @@
 //   POST   /queue       {game}            join matchmaking   → { status, matchId? }
 //   GET    /queue?game=ttt                poll (also tries to pair)
 //   DELETE /queue?game=ttt                leave
-//   POST   /private     {game}            invite match       → { matchId, code }
+//   POST   /private     {game, options?}  invite match       → { matchId, code }
 //   POST   /join        {code, auto?}     join an invite     → { matchId, code?, fresh? }
 //   GET    /invite/:code                  invite preview     → { game, host, open }
 //   GET    /match/:id                     match state (applies an expired move clock)
@@ -339,9 +339,9 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
   };
 
   /** Opens a friendly invite table hosted by `uid`; the code is what invite links and chat cards carry. */
-  async function openInviteTable(uid: string, game: string): Promise<{ matchId: string; code: string } | null> {
+  async function openInviteTable(uid: string, game: string, options?: unknown): Promise<{ matchId: string; code: string } | null> {
     const code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
-    const doc = M.newMatch({ id: randomUUID(), game, rated: false, now: now(), seat0: await card(uid, game), code });
+    const doc = M.newMatch({ id: randomUUID(), game, rated: false, now: now(), seat0: await card(uid, game), code, options });
     if (!doc || (await store.createOnce(MATCHES, doc.id, doc as unknown as Record<string, unknown>)) !== 'created') return null;
     return { matchId: doc.id, code };
   }
@@ -356,7 +356,7 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
   r.post('/private', async (req, res) => {
     const uid = await needUid(req, res); if (!uid) return;
     const game = s(req.body?.game, 20); if (!gameRules(game)) { res.status(400).json({ error: 'Unknown game' }); return; }
-    const out = await openInviteTable(uid, game);
+    const out = await openInviteTable(uid, game, req.body?.options);
     if (!out) { res.status(503).json({ error: 'Could not open a match' }); return; }
     res.json(out);
   });
@@ -390,7 +390,7 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
     }
     const game = d?.game || s(req.body?.game, 20);
     if (!req.body?.auto || !gameRules(game)) { res.status(404).json({ error: 'No open match with that code' }); return; }
-    const fresh = await openInviteTable(uid, game);
+    const fresh = await openInviteTable(uid, game, d?.options);
     if (!fresh) { res.status(503).json({ error: 'Could not open a match' }); return; }
     res.json({ ...fresh, game, fresh: true, hostName: d?.cards?.[0]?.name || '' });
   });
@@ -430,7 +430,7 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
       const votes = Array.from(new Set([...(d.rematchVotes ?? []), uid]));
       if (votes.length < 2) return { patch: { rematchVotes: votes }, result: 'voted' as const };
       // Both want another: swap seats so the other player opens.
-      box.create = M.newMatch({ id: nextId, game: d.game, rated: false, now: now(), seat0: { ...d.cards[1] }, seat1: { ...d.cards[0] } });
+      box.create = M.newMatch({ id: nextId, game: d.game, rated: false, now: now(), seat0: { ...d.cards[1] }, seat1: { ...d.cards[0] }, options: d.options });
       return { patch: { rematchVotes: votes, nextMatchId: nextId }, result: 'created' as const };
     });
     if (!out.ok && out.result === 'invalid') { res.status(409).json({ error: 'Rematch not available' }); return; }
@@ -438,7 +438,7 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
     const fresh = (await store.get(MATCHES, id)) as M.MatchDoc | null;
     // Heal: the vote landed but the new match write was lost — create it now from the finished one.
     if (fresh?.nextMatchId && !(await store.get(MATCHES, fresh.nextMatchId))) {
-      const again = M.newMatch({ id: fresh.nextMatchId, game: fresh.game, rated: false, now: now(), seat0: { ...fresh.cards[1] }, seat1: { ...fresh.cards[0] } });
+      const again = M.newMatch({ id: fresh.nextMatchId, game: fresh.game, rated: false, now: now(), seat0: { ...fresh.cards[1] }, seat1: { ...fresh.cards[0] }, options: fresh.options });
       if (again) await store.createOnce(MATCHES, again.id, again as unknown as Record<string, unknown>);
     }
     res.json(fresh ? view(fresh, uid) : { error: 'Match not found' });

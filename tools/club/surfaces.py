@@ -170,5 +170,22 @@ def carpet_():
     col = col * (1 + tuft[..., None] * .12 + weave[..., None] * .05) * (1 - trod[..., None] * .18) + trod[..., None] * .008
     save('carpet', col, tuft * .0005 + weave * .0003, .95, pm)
 
-for f in sys.argv[2:] or ['lacquer', 'brass', 'plaster', 'ceiling', 'boards', 'darkWood', 'parquet', 'shell', 'sunburst', 'chevron', 'mirror', 'velvet', 'tableTop', 'leather', 'carpet']:
+# --- old red brick, a running bond of eight by twenty-four a repeat: kiln-dark ends, some soot, lime mortar raked back, worn arrises
+def brick_():
+    n = 2048; pm = n / 1.8; bw, bh = n / 8, n / 24; yy, xx = np.mgrid[0:n, 0:n] + .5; warp = noise(n, [(24, 1), (7, .5)], 161)
+    row = np.floor(yy / bh).astype(int); xs = xx + (row % 2) * bw / 2; col_ = np.floor(xs / bw).astype(int) % 8; fx = (xs % bw); fy = yy % bh; Rn = np.random.default_rng(162); q = Rn.random((24, 8, 4))[row, col_]
+    edge = np.minimum(np.minimum(fx, bw - fx), np.minimum(fy, bh - fy)) + warp * 1.0 - (.0045 * pm) - q[..., 3] * 1.2; body = sm(-1.0, 2.2, edge); arris = 1 - sm(0, 9, edge)
+    fine = noise(n, [(1.1, 1)], 163); pores = sm(1.7, 2.5, noise(n, [(2.2, 1), (5, .5)], 164)) * body; mott = noise(n, [(13, 1), (34, .8)], 165); soot = sm(.3, 2.0, noise(n, [(170, 1), (50, .4)], 166)); lime = sm(1.3, 2.3, noise(n, [(60, 1), (12, .5)], 167))
+    pal = np.array([[.30, .098, .056], [.24, .070, .042], [.36, .135, .072], [.17, .052, .038], [.27, .110, .072]]); base = pal[(q[..., 0] * 5).astype(int)] * (.86 + .28 * q[..., 1])[..., None]
+    c = base * (1 + mott * .10 + fine * .05)[..., None] * (1 - .45 * pores)[..., None] * (1 + arris * .16)[..., None]; c = c * (1 - lime[..., None] * .16) + np.array([.40, .35, .29]) * lime[..., None] * .16
+    mortar = np.array([.30, .255, .20]) * (1 + fine * .08 + mott * .06)[..., None]; c = c * body[..., None] + mortar * (1 - body[..., None]); c = c * (1 - soot[..., None] * .38)
+    save('brick', c, body * .0045 + (q[..., 2] - .5) * .0022 * body + mott * .00022 + fine * .00010 - pores * .0010 + (1 - body) * noise(n, [(3, 1)], 168) * .0002, .80 + fine * .04 - arris * .08 + pores * .1, pm)
+
+# --- billiard cloth: worsted wool, a tight fine twill with the nap laid one way
+def felt_():
+    n = 1024; pm = n / .3; yy, xx = np.mgrid[0:n, 0:n] + .5; w = noise(n, [(9, 1), (3, .5)], 171); tw = np.sin((xx + yy) * 2 * np.pi / 8 + w * .5); th = np.sin((xx - yy * 3) * 2 * np.pi / 16 + w * .4)
+    fuzz = lines(n, 7, .8, 172); fine = noise(n, [(.9, 1)], 173); big = noise(n, [(120, 1)], 174); tone = .80 + tw * .035 + th * .018 + fuzz * .032 + fine * .028 + big * .012
+    save('felt', rgb(tone, (1, 1, 1)), tw * .00004 + th * .00002 + fuzz * .00003 + fine * .00002, .92 + fine * .02, pm)
+
+for f in sys.argv[2:] or ['lacquer', 'brass', 'plaster', 'ceiling', 'boards', 'darkWood', 'parquet', 'shell', 'sunburst', 'chevron', 'mirror', 'velvet', 'tableTop', 'leather', 'carpet', 'brick', 'felt']:
     globals()[f + '_'](); print(f, [os.path.getsize(f'{out}/{q}') // 1024 for q in os.listdir(out) if q.startswith(f + '_')], 'KB', flush=True)

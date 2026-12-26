@@ -1,12 +1,13 @@
 // Where to play a Parlor or board game: here in the Parlor, at the window table of a train crossing Apex's map, or in a booth at the Blue Lantern with the band on.
 // `SpotPicker` is the three pictures; `SpotFrame` opens the place over the app with this game already on the table and brings the player back here when they leave.
 // The place says how it is getting on with { type: 'plajah-place', at: 'hello' | 'progress' | 'ready' | 'leave' | 'failed', pct? } (games/apex/src/placeHost.ts).
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MapPin, X } from 'lucide-react';
 import type { Venue } from '../../../services/gamerNet/cosmetics/catalog';
 import { useBackLayer } from '../../../hooks/useBackLayer';
 import { VenueBackdrop } from '../cards/VenueBackdrop';
+import { inPlace } from './LyingTable';
 import './playSpots.css';
 
 export type SpotId = 'train' | 'club';
@@ -16,7 +17,7 @@ export const SPOTS: Record<SpotId, { name: string; short: string; line: string; 
   club: { name: 'Blue Lantern', short: 'Blue Lantern', line: 'A booth, with the band on', wait: 'Your booth is being set.', url: '/games/blue-lantern/play/blue-lantern.html?place=club', devUrl: '/blue-lantern.html?place=club' },
 };
 /** already at a table inside one of the places: it does not offer to go there again */
-export const inPlace = (): boolean => typeof document !== 'undefined' && document.documentElement.classList.contains('venue-page');
+export { inPlace };
 /** the name over the game: the place you are in, or the room you have picked in the Parlor */
 export const spotName = (venue: Venue): string => { if (!inPlace()) return venue.name; const id = new URLSearchParams(location.search).get('venueTable'); return id === 'train' || id === 'club' ? SPOTS[id].name : venue.name; };
 /** dev only: Apex's own dev server, so the places can be tried without building them */
@@ -71,10 +72,13 @@ export function SpotFrame({ spot, game, title, onExit }: { spot: SpotId; game: s
       else if (m.at === 'ready') { setState('there'); frame.current.contentWindow?.focus(); } else if (m.at === 'failed') setState(v => (v === 'going' ? 'failed' : v)); else if (m.at === 'leave') exit.current();
     };
     addEventListener('message', hear);
-    const quiet = setTimeout(() => { if (!heard.current) setState('failed'); }, 120_000);
-    // the page underneath stays as it is, but out of layout and paint while the place runs
+    const quiet = setTimeout(() => { if (!heard.current) setState('failed'); }, 240_000);   // a slow line may still be fetching it; a place that is missing is caught sooner, by onLoad below
+    return () => { removeEventListener('message', hear); clearTimeout(quiet); };
+  }, []);
+  // the page underneath stays as it is, but out of layout and paint while the place runs; it is back in the same frame the place goes
+  useLayoutEffect(() => {
     const root = document.getElementById('root'), shown = root?.style.display ?? '', over = document.body.style.overflow; if (root) root.style.display = 'none'; document.body.style.overflow = 'hidden';
-    return () => { removeEventListener('message', hear); clearTimeout(quiet); if (root) root.style.display = shown; document.body.style.overflow = over; };
+    return () => { if (root) root.style.display = shown; document.body.style.overflow = over; };
   }, []);
   return createPortal(
     <div className="spot-frame" data-testid="spot-frame" data-state={state}>

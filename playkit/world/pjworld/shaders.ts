@@ -109,9 +109,11 @@ fn unoct(p: u32) -> vec3f {
 }`;
 
 export const SHADOW_WGSL = /* wgsl */`${STRUCTS}${VERTEX}
-@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }`;
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }
+override IDS: u32 = 0u;   // renderer.ts drawDepth: which chart is in front
+@fragment fn ids(@location(4) aux: f32) -> @location(0) u32 { return IDS * u32(aux + 0.5); }`;
 
-const SURFACE_BODY = /* wgsl */`${STRUCTS}${VERTEX}
+export const SURFACE_BODY = /* wgsl */`${STRUCTS}${VERTEX}
 override CLASS: u32 = 0u;
 // the mesh surfaces (facade, cityGlass) also read: mesh = orm layer, height layer, relief depth, spare | uvT = uv scale xy, offset xy | bits = vertex colours,
 // metal trim, metres per repeat when the wall is laid out in world metres (0 = the mesh's own UVs), lean | more = aux is a city height, drawn-wall colour
@@ -136,9 +138,13 @@ struct Scene {
   fog2: vec4f,          // x = where it is complete (0 = no fog)
   shadowMatrix2: mat4x4f, // the far cascade, when the sun's shadow is two cascades (shadowMatrix is then the near one)
   breaks: vec4f,        // near cascade from, to; far cascade from, to: fractions of the shadowed depth
-  csm: vec4f,           // 1 = two cascades, camera near, shadowed depth (metres), spare
+  csm: vec4f,           // 1 = two cascades, camera near, shadowed depth (metres), 1 = three's PCFSoftShadowMap filter
   csm2: vec4f,          // far cascade: bias, normal bias, radius / map size
+  envTurn: mat3x3f,     // turns a direction into the environment map's own frame (three's scene.environmentRotation)
+  points: array<Point, 12>, // the game's point lights, fog2.y of them
+  air: array<vec4f, 16>, // the game's own haze: numbers for the airColor() it supplies (PJRendererOptions.air)
 };
+struct Point { at: vec4f, light: vec4f };   // position, cutoff distance (0 = none) | colour * intensity, decay
 @group(1) @binding(0) var<uniform> scene: Scene;
 @group(1) @binding(1) var<storage, read> materials: array<Material>;
 @group(1) @binding(2) var samp: sampler;
@@ -159,6 +165,8 @@ struct Scene {
 @group(1) @binding(16) var texSmall: texture_2d_array<f32>;
 @group(1) @binding(17) var texSmallN: texture_2d_array<f32>;
 @group(1) @binding(18) var<storage, read> night: Night;   // street lamps, headlamps and their bounced light (world/radiance/nightField.ts)
+
+@group(1) @binding(19) var lampLists: texture_2d<u32>;   // lampLists.ts: a bit for each night lamp that reaches a 16-pixel square; one pixel in size = not made
 
 const PI = 3.141592653589793;
 fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
@@ -568,8 +576,18 @@ fn cityGlassSurface(in: V2F, c: Common, m: Material) -> Surface {
 }
 
 /** three's PCFShadowFilter: five Vogel-disk taps turned by interleaved gradient noise */
+fn tap(map: texture_depth_2d, uv: vec2f, z: f32) -> f32 { return textureSampleCompareLevel(map, shadowSamp, uv, z); }
+/** three's PCFSoftShadowFilter, line for line */
+fn softTaps(map: texture_depth_2d, at: vec2f, z: f32) -> f32 {
+  let size = vec2f(textureDimensions(map)); let t = 1.0 / size; let f = fract(at * size + 0.5); let uv = at - f * t; let x = vec2f(t.x, 0.0); let y = vec2f(0.0, t.y);
+  return (tap(map, uv, z) + tap(map, uv + x, z) + tap(map, uv + y, z) + tap(map, uv + t, z)
+    + mix(tap(map, uv - x, z), tap(map, uv + 2.0 * x, z), f.x) + mix(tap(map, uv - x + y, z), tap(map, uv + 2.0 * x + y, z), f.x)
+    + mix(tap(map, uv - y, z), tap(map, uv + 2.0 * y, z), f.y) + mix(tap(map, uv + x - y, z), tap(map, uv + x + 2.0 * y, z), f.y)
+    + mix(mix(tap(map, uv - x - y, z), tap(map, uv + 2.0 * x - y, z), f.x), mix(tap(map, uv - x + 2.0 * y, z), tap(map, uv + 2.0 * x + 2.0 * y, z), f.x), f.y)) / 9.0;
+}
 fn mapVisibility(map: texture_depth_2d, m: mat4x4f, bias: f32, normalBias: f32, radius: f32, world: vec3f, normal: vec3f, phi: f32) -> f32 {
   let q = m * vec4f(world + normal * normalBias, 1.0); let uv = vec2f(q.x, 1.0 - q.y); let z = q.z + bias; var lit = 0.0;
+  if (scene.csm.w > 0.5) { return mix(1.0, select(1.0, softTaps(map, uv, z), all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0)) && z <= 1.0), scene.sunDir.w); }
   for (var i = 0; i < 5; i++) { let r = sqrt((f32(i) + 0.5) / 5.0); let a = f32(i) * 2.399963229728653 + phi; lit += textureSampleCompareLevel(map, shadowSamp, uv + vec2f(cos(a), sin(a)) * r * radius, z); }
   let inside = all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0)) && z <= 1.0;
   return mix(1.0, select(1.0, lit / 5.0, inside), scene.sunDir.w);
@@ -615,13 +633,39 @@ fn cubeTap(d: vec3f, mipIn: f32) -> vec3f {
 }
 /** the environment in direction d (world space) blurred for this roughness */
 fn environment(dWorld: vec3f, roughness: f32) -> vec3f {
-  let d = vec3f(dWorld.x, -dWorld.y, dWorld.z);            // PMREMNode flips y
+  let d = scene.envTurn * vec3f(dWorld.x, -dWorld.y, dWorld.z);            // PMREMNode flips y, then turns
   let mip = clamp(roughMip(roughness), -2.0, scene.env.w); let f = fract(mip); let i = floor(mip);
   let c0 = cubeTap(d, i); if (f == 0.0) { return c0; }
   return mix(c0, cubeTap(d, i + 1.0), f);
 }
 /** split-sum environment term (Karis' fit of the table three samples) */
-fn dfg(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04); let a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return vec2f(-1.04, 1.04) * a + r.zw; }
+fn dfgFit(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04); let a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; return vec2f(-1.04, 1.04) * a + r.zw; }
+// the table itself (three r184's DFGLUT.js, MIT: 16 roughnesses across, 16 view angles down, two half floats each), for the general material: the fit
+// is up to four times too dark on a rough surface seen edge on, which shows as a missing bright rim beside pieces three draws
+const DFG_TABLE = array<u32, 256>(
+0x3ad130b5u,0x3a4d314cu,0x391c33d2u,0x382835efu,0x36a637f3u,0x353938d1u,0x34103979u,0x325239f8u,0x30f03a53u,0x2fc93a94u,0x2e353abfu,0x2d053adau,0x2c1f3ae8u,0x2ae03aedu,0x29d13aeau,0x28ff3ae1u,
+0x38e43638u,0x38ce364au,0x385e3699u,0x372c374eu,0x35a43839u,0x346238dcu,0x32c4396eu,0x313439deu,0x30033a2bu,0x2e3a3a59u,0x2ce13a6du,0x2bba3a6eu,0x2a333a5fu,0x290a3a49u,0x28263a2du,0x26e83a0au,
+0x36d73894u,0x36c93897u,0x367538a3u,0x35ac38bcu,0x349c38eeu,0x3332393eu,0x31863997u,0x303839e2u,0x2e753a13u,0x2cf53a29u,0x2bac3a2du,0x29ff3a21u,0x28bc3a04u,0x279039dcu,0x261a39adu,0x24fa3978u,
+0x34a839acu,0x34a339acu,0x348039aeu,0x342339aeu,0x330e39b1u,0x31a939c2u,0x306339e0u,0x2eb539fcu,0x2d1d3a0cu,0x2bcf3a14u,0x29ff3a07u,0x28a339e9u,0x273c39beu,0x25b33989u,0x2488394au,0x23453907u,
+0x32233a77u,0x321f3a76u,0x32043a73u,0x31b33a6au,0x31143a58u,0x303b3a45u,0x2eb63a34u,0x2d313a26u,0x2bef3a1eu,0x2a0d3a0bu,0x28a139ecu,0x271b39c0u,0x25803987u,0x24493944u,0x22bd38fau,0x215538acu,
+0x2fca3b07u,0x2fca3b06u,0x2fb83b00u,0x2f7c3af4u,0x2eea3adbu,0x2e003ab4u,0x2cec3a85u,0x2bc53a5eu,0x2a003a36u,0x28993a0du,0x270739dcu,0x256239a0u,0x2424395au,0x2268390bu,0x20fd38b7u,0x1fd1385fu,
+0x2cb93b69u,0x2cbb3b68u,0x2cbb3b62u,0x2cae3b56u,0x2c783b3bu,0x2c0a3b0du,0x2ae33acfu,0x29983a92u,0x28673a54u,0x26d03a17u,0x253c39d3u,0x24023989u,0x22263935u,0x20bd38dcu,0x1f54387du,0x1db3381du,
+0x296b3ba9u,0x296f3ba8u,0x297b3ba3u,0x29873b98u,0x29763b7fu,0x29273b4eu,0x28953b0eu,0x27b73ac2u,0x263b3a73u,0x24e73a23u,0x239b39d0u,0x21d93976u,0x207e3917u,0x1ee738b2u,0x1d53384bu,0x1c1e37c7u,
+0x25cb3bd2u,0x25d33bd1u,0x25f03bcdu,0x261f3bc2u,0x26453badu,0x262d3b7du,0x25c43b3eu,0x250f3aecu,0x243a3a93u,0x22ce3a32u,0x215b39d0u,0x202a3969u,0x1e6e38feu,0x1cf1388fu,0x1b9b381fu,0x19dd3762u,
+0x21ab3be9u,0x21b73be9u,0x21e53be5u,0x22413bddu,0x22a73bc9u,0x22ec3ba0u,0x22cd3b62u,0x22473b0fu,0x21753aaeu,0x20883a44u,0x1f4939d4u,0x1dbe3960u,0x1c7738e9u,0x1ae83870u,0x195337f1u,0x181b3708u,
+0x1cea3bf6u,0x1cfb3bf6u,0x1d383bf3u,0x1dbd3becu,0x1e7c3bdau,0x1f253bb7u,0x1f793b7du,0x1f4c3b2cu,0x1ea63ac6u,0x1dbb3a55u,0x1cbd39dau,0x1b9d395au,0x1a0038d8u,0x18ac3855u,0x173c37abu,0x159836b7u,
+0x17363bfcu,0x17593bfcu,0x17e73bf9u,0x18963bf4u,0x19973be4u,0x1aa83bc6u,0x1b843b91u,0x1bd23b43u,0x1b8a3adeu,0x1acd3a65u,0x19d339e2u,0x18cd3957u,0x17b338cau,0x1613383eu,0x14bf376du,0x135e366fu,
+0x101b3bffu,0x10393bffu,0x10c83bfcu,0x12263bf9u,0x14283beau,0x15843bcfu,0x16c53b9fu,0x179a3b54u,0x17ce3af0u,0x17713a76u,0x16a439eau,0x15a73956u,0x14a738bfu,0x13793829u,0x11ea3735u,0x10a1362du,
+0x061b3c00u,0x066a3c00u,0x081c3bfeu,0x0a4c3bfau,0x0d163bedu,0x0fb33bd5u,0x114d3ba9u,0x127c3b63u,0x132f3b01u,0x13443a85u,0x12d239f4u,0x120d3957u,0x112238b5u,0x103c3817u,0x0ed33703u,0x0d6d35f0u,
+0x007a3c00u,0x00893c00u,0x011d3bfeu,0x027c3bfbu,0x04fa3bf0u,0x08813bdau,0x0acd3bb1u,0x0c973b6fu,0x0d7b3b10u,0x0df13a93u,0x0def39feu,0x0d8a3959u,0x0ce938afu,0x0c313808u,0x0af036d5u,0x09a335b9u,
+0x00003c00u,0x00013c00u,0x00153bffu,0x00593bfbu,0x00fd3bf2u,0x01df3bddu,0x031c3bb7u,0x047c3b79u,0x05d43b1du,0x06d53aa0u,0x075a3a08u,0x075e395du,0x06f738aau,0x064837f4u,0x057636acu,0x049f3586u,
+);
+fn dfgAt(x: i32, y: i32) -> vec2f { return unpack2x16float(DFG_TABLE[clamp(y, 0, 15) * 16 + clamp(x, 0, 15)]); }
+fn dfg(rough: f32, nv: f32) -> vec2f {
+  if (CLASS < 9u) { return dfgFit(rough, nv); }
+  let q = vec2f(rough, nv) * 16.0 - 0.5; let i = vec2i(floor(q)); let f = fract(q);
+  return mix(mix(dfgAt(i.x, i.y), dfgAt(i.x + 1, i.y), f.x), mix(dfgAt(i.x, i.y + 1), dfgAt(i.x + 1, i.y + 1), f.x), f.y);
+}
 
 struct Lit { color: vec4f, normal: vec3f, metalRough: vec2f };
 // The street underfoot along a line: sidewalk slabs, curb and gutter, tactile panels, grass strips. A port of Apex's lineMaterial('city')
@@ -666,13 +710,32 @@ fn plainSurface(in: V2F, c: Common, m: Material) -> Surface {
   var s: Surface; s.color = m.tint.rgb * mix(vec3f(1.0), in.color, m.bits.x); s.normal = c.n; s.roughness = m.phys.x; s.metalness = m.phys.y; s.ao = 1.0; s.emissive = m.emissive.rgb;
   return s;
 }
-fn shade(in: V2F) -> Lit {
+// the general material: three's MeshStandardMaterial with map, normalMap and one picture for ao (r), roughness (g) and metalness (b), on the mesh's
+// own UVs. Layers under 0 = no picture. bits.x vertex colours, mesh.z how much of the picture's occlusion counts.
+fn mappedSurface(in: V2F, c: Common, m: Material) -> Surface {
+  var s: Surface; let uv = in.uv * m.uvT.xy + m.uvT.zw; let gx = dpdx(uv); let gy = dpdy(uv); let dp1 = dpdx(c.p); let dp2 = -dpdy(c.p);   // -: up the screen, as three's dFdy
+  var col = m.tint.rgb * mix(vec3f(1.0), in.color, m.bits.x); s.normal = c.n; s.roughness = m.phys.x; s.metalness = m.phys.y; s.ao = 1.0; s.emissive = m.emissive.rgb;
+  if (m.tex.z >= 0.0) { col *= textureSampleGrad(texBase, samp, uv, u32(m.tex.z), gx, gy).rgb; }
+  if (m.tex.w >= 0.0) {
+    let tn = textureSampleGrad(texNormal, samp, uv, u32(m.tex.w), gx, gy).rgb * 2.0 - 1.0;
+    let q1 = cross(dp2, c.n); let q0 = cross(c.n, dp1); let T = q1 * gx.x - q0 * gy.x; let B = q1 * gx.y - q0 * gy.y;
+    let k = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-20)); s.normal = normalize((T * tn.x + B * tn.y) * (m.tint.w * k) + c.n * tn.z);
+  }
+  if (m.mesh.x >= 0.0) { let orm = textureSampleGrad(texRough, samp, uv, u32(m.mesh.x), gx, gy).rgb; s.ao = mix(1.0, orm.r, m.mesh.z); s.roughness *= orm.g; s.metalness *= orm.b; }
+  s.color = col; return s;
+}
+fn shade(inn: V2F, front: bool) -> Lit {
+  var in = inn; if (CLASS == 10u && !front) { in.normal = -in.normal; }   // seen from behind: the surface faces the eye there too
   let m = materials[in.material]; let c = common_(in, m); var s: Surface;
   if (CLASS == 0u) { s = opaqueSurface(c, m); } else if (CLASS == 1u) { s = glassSurface(c, m); } else if (CLASS == 2u) { s = stainedSurface(c); }
-  else if (CLASS == 3u) { s = facadeSurface(in, c, m); } else if (CLASS == 4u) { s = cityGlassSurface(in, c, m); } else if (CLASS == 5u) { s = groundSurface(in, c, m); } else { s = plainSurface(in, c, m); }
+  else if (CLASS == 3u) { s = facadeSurface(in, c, m); } else if (CLASS == 4u) { s = cityGlassSurface(in, c, m); } else if (CLASS == 5u) { s = groundSurface(in, c, m); } else if (CLASS >= 9u) { s = mappedSurface(in, c, m); } else { s = plainSurface(in, c, m); }
   if (CLASS < 3u) { s.ao = 1.0; }
   let vn = vec3f(dot(view.viewX.xyz, c.n), dot(view.viewY.xyz, c.n), dot(view.viewZ.xyz, c.n)); let dn = max(abs(dpdx(vn)), abs(dpdy(vn)));
-  let rough = min(max(s.roughness, 0.0525) + max(dn.x, max(dn.y, dn.z)), 1.0);
+  return lightSurface(c, s, max(dn.x, max(dn.y, dn.z)), in.clip.xy);
+}
+/** every light on a surface; spread: roughness added for the curve of the geometry inside this pixel */
+fn lightSurface(c: Common, s: Surface, spread: f32, frag: vec2f) -> Lit {
+  let rough = min(max(s.roughness, 0.0525) + spread, 1.0);
   let N = s.normal; let V = normalize(view.camera.xyz - c.p); let L = scene.sunDir.xyz; let H = normalize(L + V);
   let nl = sat(dot(N, L)); let nv = sat(dot(N, V)); let nh = sat(dot(N, H)); let vh = sat(dot(V, H));
   let diffuse = s.color * (1.0 - s.metalness); let f0 = mix(vec3f(0.04), s.color, s.metalness);
@@ -680,7 +743,7 @@ fn shade(in: V2F) -> Lit {
   let vis = 0.5 / max(nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl), 1e-6); let dd = nh * nh * (a2 - 1.0) + 1.0;
   let dv = dfg(rough, nv); let dl = dfg(rough, nl); let ev = 1.0 - dv.x - dv.y; let el = 1.0 - dl.x - dl.y; let favg = f0 + (1.0 - f0) * 0.047619;
   let multi = (f0 * dv.x + dv.y) * (f0 * dl.x + dl.y) * favg / (1.0 - ev * el * favg * favg + 1e-6) * ev * el;
-  let sun = scene.sunColor.rgb * nl * sunVisibility(c.p, N, in.clip.xy, dot(view.camera.xyz - c.p, view.viewZ.xyz));
+  let sun = scene.sunColor.rgb * nl * sunVisibility(c.p, N, frag, dot(view.camera.xyz - c.p, view.viewZ.xyz));
   let hemi = mix(scene.ground.rgb, scene.sky.rgb, dot(N, vec3f(0.0, 1.0, 0.0)) * 0.5 + 0.5);
   // light from the environment map, as three's EnvironmentNode + PhysicalLightingModel.indirectSpecular: single scattering from the blurred reflection,
   // the rest of the energy and the diffuse part from the irradiance (roughness 1)
@@ -698,22 +761,36 @@ fn shade(in: V2F) -> Lit {
   var lit = (sun + hemi * s.ao) * diffuse / PI + sun * (F * vis * (a2 / (PI * dd * dd)) + multi) + ibl + s.emissive;
   if (night.on > 0.0 && CLASS != 8u) {
     lit += nightBounce(c.p, N) * diffuse * s.ao / PI;
-    for (var i = 0u; i < u32(night.count); i++) {
+    var lampsHere = (1u << u32(night.count)) - 1u; if (CLASS != 7u && textureDimensions(lampLists).x > 1u) {   // paint (7) may lie on a road this renderer does not draw, so lists made from depth do not know it
+      lampsHere &= textureLoad(lampLists, vec2u(frag) / 16u, 0).r; }
+    while (lampsHere != 0u) {
+      let i = firstTrailingBit(lampsHere); lampsHere &= lampsHere - 1u;
       let l = nightAt(i, c.p, N); if (l.light.x + l.light.y + l.light.z <= 0.0) { continue; }
       let h = normalize(l.dir + V); let n1 = sat(dot(N, l.dir)); let nh1 = sat(dot(N, h)); let fr1 = exp2((sat(dot(V, h)) * -5.55473 - 6.98316) * sat(dot(V, h)));
       let v1 = 0.5 / max(n1 * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * n1 * n1), 1e-6); let d1 = nh1 * nh1 * (a2 - 1.0) + 1.0;
       lit += l.light * n1 * (diffuse / PI + min((f0 * (1.0 - fr1) + fr1) * v1 * a2 / (PI * d1 * d1), vec3f(3.5)));
     }
   }
+  for (var i = 0u; i < u32(scene.fog2.y) && CLASS != 8u; i++) {
+    // three's PointLight: getDistanceAttenuation, then the same surface response as the sun
+    let q = scene.points[i]; let to = q.at.xyz - c.p; let d = length(to); if (q.at.w > 0.0 && d >= q.at.w) { continue; }
+    let ld = to / max(d, 1e-4); let h1 = normalize(ld + V); let n1 = sat(dot(N, ld)); if (n1 <= 0.0) { continue; }
+    let fall = 1.0 / max(pow(d, q.light.w), 0.01); let r4 = pow(d / max(q.at.w, 1e-4), 4.0); let win = select(1.0, sat(1.0 - r4) * sat(1.0 - r4), q.at.w > 0.0);
+    let nh1 = sat(dot(N, h1)); let vh1 = sat(dot(V, h1)); let fr1 = exp2((vh1 * -5.55473 - 6.98316) * vh1); let d1 = nh1 * nh1 * (a2 - 1.0) + 1.0;
+    let v1 = 0.5 / max(n1 * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * n1 * n1), 1e-6);
+    let dl1 = dfg(rough, n1); let el1 = 1.0 - dl1.x - dl1.y; let multi1 = (f0 * dv.x + dv.y) * (f0 * dl1.x + dl1.y) * favg / (1.0 - ev * el1 * favg * favg + 1e-6) * ev * el1;
+    lit += q.light.rgb * (fall * win * n1) * (diffuse / PI + (f0 * (1.0 - fr1) + fr1) * v1 * a2 / (PI * d1 * d1) + multi1);
+  }
   if (CLASS == 8u) { lit = s.color; }
   if (scene.fog2.x > 0.0) { lit = mix(lit, scene.fog.rgb, smoothstep(scene.fog.w, scene.fog2.x, dot(view.camera.xyz - c.p, view.viewZ.xyz))); }
+  lit = airColor(lit, c.p, view.camera.xyz);
   return Lit(vec4f(lit, 1.0), N, vec2f(s.metalness, rough));
 }
 `;
 
 /** the pictures a frame may ask of a surface besides its colour (three's MRT names: output, normal, metalrough, velocity); 'none' is a target left alone */
 export type PJLayer = 'color' | 'normal' | 'metalRough' | 'velocity' | 'none';
-const LAYER_WGSL: Record<PJLayer, string> = {
+export const LAYER_WGSL: Record<PJLayer, string> = {
   color: 'l.color',
   // view-space shading normal packed to 0..1, as three's directionToColor(normalView)
   normal: 'vec4f(vec3f(dot(view.viewX.xyz, l.normal), dot(view.viewY.xyz, l.normal), dot(view.viewZ.xyz, l.normal)) * 0.5 + 0.5, 1.0)',
@@ -722,13 +799,17 @@ const LAYER_WGSL: Record<PJLayer, string> = {
   velocity: 'vec4f(now.xy / now.w - prev.xy / prev.w, 0.0, 1.0)',
   none: 'vec4f(0.0)',
 };
+/** a game's own haze: WGSL that defines `fn airColor(lit: vec3f, p: vec3f, eye: vec3f) -> vec3f` (linear light at world point p seen from eye) and reads
+ *  its numbers from scene.air[0..15]. This one does nothing. */
+export const NO_AIR = 'fn airColor(lit: vec3f, p: vec3f, eye: vec3f) -> vec3f { return lit; }';
 /** the surface shader for a frame whose colour targets are these layers, in this order */
-export function surfaceWgsl(layers: readonly PJLayer[] = ['color']): string {
+export function surfaceWgsl(layers: readonly PJLayer[] = ['color'], air = NO_AIR): string {
   const motion = layers.includes('velocity');
   return `${SURFACE_BODY}
+${air}
 struct Out { ${layers.map((_, i) => `@location(${i}) o${i}: vec4f`).join(', ')} };
-@fragment fn fs(in: V2F) -> Out {
-  let l = shade(in);${motion ? '\n  let now = view.motionNow * vec4f(in.world, 1.0); let prev = view.motionPrev * vec4f(in.world, 1.0);' : ''}
+@fragment fn fs(in: V2F, @builtin(front_facing) front: bool) -> Out {
+  let l = shade(in, front);${motion ? '\n  let now = view.motionNow * vec4f(in.world, 1.0); let prev = view.motionPrev * vec4f(in.world, 1.0);' : ''}
   return Out(${layers.map((k) => LAYER_WGSL[k]).join(', ')});
 }`;
 }

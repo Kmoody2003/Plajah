@@ -13,6 +13,7 @@
 import * as THREE from 'three/webgpu';
 import { texture, uv, vec2, color, normalMap } from 'three/tsl';
 import { loadGLB } from './core/character';
+import { describeSurface } from '../../../playkit/render/plajahSurface';
 
 export const FLOW_DIR = '/games/era-clash/3d/assets/flow/';
 export type FlowId = 'warship' | 'fishing_boat' | 'tenma' | 'sengoku_rowboat' | 'longship' | 'raider_skiff'
@@ -35,6 +36,7 @@ function toNode(src: THREE.MeshStandardMaterial): THREE.MeshStandardNodeMaterial
     m.colorNode = s.rgb.mul(color(src.color));
     if (src.alphaTest > 0 || src.transparent) m.opacityNode = s.a.mul(src.opacity);
     if (src.normalMap) m.normalNode = normalMap(texture(src.normalMap, u));
+    describeSurface(m, { map: t, normalMap: src.normalMap, normalScale: 1, color: src.color });   // the nodes above, for the Plajah renderer
   } else m.color.copy(src.color);
   return m;
 }

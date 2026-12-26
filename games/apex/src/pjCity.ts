@@ -91,8 +91,11 @@ export interface PJCity {
    * culler reads it) and given back when they leave. Returns the objects taken: the caller takes them out of the scene (or hides them).
    */
   takeProps(root: THREE.Object3D): THREE.Object3D[];
+  /** every host of the city, in no order (PJLeanShading.join) */
+  hosts: PJThreeHost[];
   /** once a frame: distance limits, weather, bounce light, headlights, and pictures that arrived since */
-  update(camera: THREE.Camera, viewDist: number, shadowDist: number): void;
+  /** `curbReach`: how far curbs and sidewalks are drawn, 0 = any distance */
+  update(camera: THREE.Camera, viewDist: number, shadowDist: number, curbReach?: number): void;
   /** buildMs / maxBuildMs: clustering done on the game thread (0 while the workers do it); lost: pieces whose build failed after they were taken */
   stats: { taken: number; refused: number; released: number; triangles: number; clusters: number; buildMs: number; maxBuildMs: number; pictures: number; picturesRefused: number; lost: number; curbs: number; props: number; propsHeld: number; workers: PJBuildPool['stats'] | null };
 }
@@ -102,7 +105,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   const renderer = new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: opts.anisotropy, objects: 32768 }), city = renderer;
   let pool: PJBuildPool | null = null;
   if (opts.workers !== false) try { pool = new PJBuildPool(); } catch (e) { console.warn('pjcity: no build workers, clustering on the game thread', e); }
-  // the streets have a renderer of their own: they are shown and hidden apart from the buildings, and have no distance limit
+  // the streets have a renderer of their own: they are shown and hidden apart from the buildings, and have a distance limit of their own (cityCurbs.ts curbReach)
   const ground = new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 8, objects: 1024, materials: 8 }), groundHost = hostPJWorld(rendererIn, ground, lights);
   groundHost.object.name = 'pjworld-streets';
   const small = (vertices: number): PJWorldRenderer => new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 1, objects: 8192, materials: 64, arena: { vertices, triangles: vertices, clusters: Math.ceil(vertices / 40) } });
@@ -114,7 +117,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   for (const h of [propsHost, paintHost]) h.object.userData.noCull = true;      // the game's culler must not hide the stand-in by its own (empty) bounds
   const host = hostPJWorld(rendererIn, renderer, lights), backend = (rendererIn as unknown as AnyObj).backend as AnyObj;
   host.object.name = 'pjworld-city';
-  const eye = { x: 0, y: 0, z: 0 }; host.range = { eye, view: 0, shadow: 0 }; propsHost.range = host.range; paintHost.range = host.range;
+  const eye = { x: 0, y: 0, z: 0 }; host.range = { eye, view: 0, shadow: 0 }; propsHost.range = host.range; paintHost.range = host.range; groundHost.range = { eye, view: 0, shadow: 0 };
   const stats: PJCity['stats'] = { taken: 0, refused: 0, released: 0, triangles: 0, clusters: 0, buildMs: 0, maxBuildMs: 0, pictures: 0, picturesRefused: 0, lost: 0, curbs: 0, props: 0, propsHeld: 0, workers: pool?.stats ?? null };
   const looks = new Set<PJCityLook>(), refusedKinds = new Set<string>();
   let ready = false, serial = 0, tick = 0;
@@ -284,6 +287,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
         return watch(pool!.buildMerged(`city-${serial++}`, { object: 'piece', level: 0, material: m.id, castShadow, maxDist: Number.isFinite(maxDist) ? maxDist : 0, colors, placements }, [m], geoOf), renderer);
       });
     },
+    hosts: [host, groundHost, propsHost, paintHost],
     streets: { host: groundHost, renderer: ground },
     takeCurb(mesh) {
       const g = mesh.geometry, look = (mesh.material as THREE.Material).userData.pjLook as PJCityLook | undefined, pos = g.getAttribute('position'), nrm = g.getAttribute('normal'), aG = g.getAttribute('aG'), aDir = g.getAttribute('aDir');
@@ -295,16 +299,17 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
       const idx = g.index.array instanceof Uint32Array ? own(g.index.array) : Uint32Array.from(g.index.array as ArrayLike<number>);
       if (!looks.has(look)) { looks.add(look); feed(look); }
       stats.curbs++;
-      // maxDist under 0: curbs have no distance limit in three either
-      return watch(pool.build(`curb-${serial++}`, [{ object: 'curb', level: 0, material: look.material.id, castShadow: false, maxDist: -1, positions: own(pos.array as Float32Array), normals: own(nrm.array as Float32Array), indices: idx, uvs, aux, colors }], [look.material]), ground);
+      // no limit of their own: the streets' host has one for all of them (update's curbReach)
+      return watch(pool.build(`curb-${serial++}`, [{ object: 'curb', level: 0, material: look.material.id, castShadow: false, positions: own(pos.array as Float32Array), normals: own(nrm.array as Float32Array), indices: idx, uvs, aux, colors }], [look.material]), ground);
     },
-    update(camera, viewDist, shadowDist) {
+    update(camera, viewDist, shadowDist, curbReach = 0) {
+      groundHost.range!.view = curbReach;
       eye.x = camera.position.x; eye.y = camera.position.y; eye.z = camera.position.z;
       host.range!.view = Number.isFinite(viewDist) ? viewDist : 0; host.range!.shadow = Number.isFinite(shadowDist) ? Math.max(shadowDist, 1e-3) : 0;
       const s = ctx.shared, a = host.atmosphere, gi = ctx.gi, dir = gi?.directional;
       a.night = s.uNight.value; a.wet = s.uWet.value; a.overcast = s.uOvercast.value; a.sunTint = [lights.sun.color.r, lights.sun.color.g, lights.sun.color.b];
       const lamps = apexNight.light ? apexNight.light.gpuBuffer(gpuDevice(rendererIn)) : undefined;
-      for (const h of [host, groundHost, propsHost, paintHost]) h.nightLight = lamps;
+      for (const h of [host, groundHost, propsHost, paintHost]) h.nightLight = apexNight.light && apexNight.light.nodes.on.value > 0 ? lamps : undefined;   // unlit (day, outside a tunnel): no lamp lists either
       host.headlight = !lamps && s.uHlPower.value > 0 ? { position: s.uHlPos.value.toArray(), direction: s.uHlDir.value.toArray(), power: s.uHlPower.value } : undefined;
       host.gi = gi ? { upper: lin(gi.uGiUpper.value), lower: lin(gi.uGiLower.value), interiorMix: gi.uGiInteriorMix.value,
         horizon: dir ? { color: lin(dir.horizon.value), direction: dir.direction.value.toArray(), weight: dir.weight.value } : undefined } : undefined;

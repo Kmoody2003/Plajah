@@ -146,7 +146,7 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
         title={title}
         src={src}
         className="absolute inset-0 w-full h-full border-0"
-        allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write"
+        allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write; web-share"
         allowFullScreen
         onLoad={() => {
           frame.current?.focus();

@@ -13,7 +13,7 @@ import { riserFrontZ } from './clubVenues';
 
 export type ClubMat =
   | 'lacquer' | 'brass' | 'plaster' | 'ceiling' | 'boards' | 'parquet' | 'shell' | 'sunburst' | 'chevron' | 'mirror' | 'velvet' | 'darkWood'
-  | 'tableTop' | 'leather' | 'carpet' | 'poster' | 'neon' | 'amber' | 'bulb' | 'lantern';
+  | 'tableTop' | 'leather' | 'carpet' | 'poster' | 'brick' | 'felt' | 'slate' | 'neon' | 'amber' | 'bulb' | 'lantern';
 /** surfaces that give light: no light map of their own */
 export const CLUB_EMITTERS: readonly ClubMat[] = ['neon', 'amber', 'bulb', 'lantern'];
 export interface KitMesh { pos: number[]; nor: number[]; uv: number[]; luv: number[]; idx: number[] }
@@ -27,7 +27,7 @@ export const POSTER_ASPECT = 512 / 744;
 /** light-map texels a metre, by surface */
 const DENS: Record<ClubMat, number> = {
   lacquer: 26, brass: 12, plaster: 24, ceiling: 14, boards: 30, parquet: 30, shell: 22, sunburst: 26, chevron: 20, mirror: 10, velvet: 16, darkWood: 26,
-  tableTop: 30, leather: 20, carpet: 22, poster: 22, neon: 1, amber: 1, bulb: 1, lantern: 1,
+  tableTop: 30, leather: 20, carpet: 22, poster: 22, brick: 22, felt: 34, slate: 20, neon: 1, amber: 1, bulb: 1, lantern: 1,
 };
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
@@ -47,7 +47,8 @@ interface PatchOpts {
 export class Kit {
   mats = {} as Record<ClubMat, KitMesh>;
   charts: Chart[] = [];
-  constructor(private readonly k: number) {}
+  /** `k`: light-map texels against the table above; a part of the building seen only from afar can be drawn with fewer */
+  constructor(public k: number) {}
   mesh(m: ClubMat): KitMesh { return (this.mats[m] ??= { pos: [], nor: [], uv: [], luv: [], idx: [] }); }
 
   /** a grid of nu by nv cells over f(a, b), a and b from 0 to 1 */
@@ -189,7 +190,7 @@ export interface ClubKit { id: string; mats: Record<ClubMat, KitMesh>; rows: num
 
 function rng(seed: number): () => number { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
-function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLayout } {
+export function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLayout } {
   const K = new Kit(dens), W = spec.width, H = spec.height, xHalf = W / 2, zBack = -spec.bandD - 0.8, zFront = zBack + spec.length, L = spec.length;
   const r = rng(spec.id.length * 7919 + Math.round(W * 13)), wainH = Math.min(1.35, H * 0.34), bw = spec.bandW, bd = spec.bandD, dH = spec.deckH;
   const glows: ClubLayout['glows'] = [], glow = (x: number, y: number, z: number, k = 1): void => { glows.push({ p: [x, y, z], k }); };
@@ -217,7 +218,7 @@ function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLay
   K.wallZ(spec.shell === 'proscenium' ? 'plaster' : 'shell', zBack, 1, -xHalf, xHalf, 0, H);
 
   // ---- the wall behind the house, with the street doors in it ----
-  const xd = Math.min(xHalf - 1.5, xHalf * 0.5), dw = 0.86, dTop = Math.min(2.14, H - 0.75);
+  const way = spec.archway, xd = way ? 0 : Math.min(xHalf - 1.5, xHalf * 0.5), dw = way ? way.w / 2 : 0.86, dTop = way ? way.h : Math.min(2.14, H - 0.75);
   const front = (m: ClubMat, y0: number, y1: number, uv?: (x: number, y: number) => [number, number]): void => {
     if (y1 <= dTop + 1e-6) { K.wallZ(m, zFront, -1, -xHalf, xd - dw, y0, y1, uv); K.wallZ(m, zFront, -1, xd + dw, xHalf, y0, y1, uv); }
     else if (y0 >= dTop - 1e-6) K.wallZ(m, zFront, -1, -xHalf, xHalf, y0, y1, uv);
@@ -227,7 +228,7 @@ function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLay
   K.box('lacquer', [-xHalf, 0, zFront - 0.03], [xd - dw, 0.14, zFront], 'Zyx'); K.box('lacquer', [xd + dw, 0, zFront - 0.03], [xHalf, 0.14, zFront], 'ZyX');
   K.box('brass', [-xHalf, friezeTop, zFront - 0.035], [xd - dw - 0.07, railTop, zFront], 'Zx'); K.box('brass', [xd + dw + 0.07, friezeTop, zFront - 0.035], [xHalf, railTop, zFront], 'ZX');
   // the doors: two padded leaves, brass frame, kick and push plates, a round window in each
-  for (const s of [-1, 1]) {
+  if (!way) for (const s of [-1, 1]) {
     K.box('brass', [xd + s * dw, 0, zFront - 0.05], [xd + s * (dw + 0.07), dTop + 0.07, zFront], 'Zy');
     const x0 = xd + s * 0.008, x1 = xd + s * (dw - 0.004);
     K.wallZ('leather', zFront - 0.004, -1, Math.min(x0, x1), Math.max(x0, x1), 0.22, dTop);
@@ -236,8 +237,8 @@ function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLay
     K.tube('brass', (t) => [cx + Math.cos(t * Math.PI * 2) * 0.17, cy + Math.sin(t * Math.PI * 2) * 0.17, zFront - 0.012], 0.014, 20, 5);
     K.patch('mirror', 16, 1, (a, b) => [cx + Math.cos(a * Math.PI * 2) * 0.16 * b, cy + Math.sin(a * Math.PI * 2) * 0.16 * b, zFront - 0.01], { out: [0, 0, -1], uv: () => [0.02, 0.02], cuv: (a, b) => [0.5 + Math.cos(a * Math.PI * 2) * b * 0.5, 0.5 + Math.sin(a * Math.PI * 2) * b * 0.5], size: [0.32, 0.32] });
   }
-  K.box('brass', [xd - dw - 0.07, dTop, zFront - 0.05], [xd + dw + 0.07, dTop + 0.07, zFront], 'Zy');
-  for (const [k, w] of [0.62, 0.42, 0.22].entries()) K.box(k % 2 ? 'brass' : 'lacquer', [xd - w, dTop + 0.07 + k * 0.07, zFront - 0.04 + k * 0.008], [xd + w, dTop + 0.14 + k * 0.07, zFront], 'Zy');   // a stepped head over the doors
+  if (!way) K.box('brass', [xd - dw - 0.07, dTop, zFront - 0.05], [xd + dw + 0.07, dTop + 0.07, zFront], 'Zy');
+  if (!way) for (const [k, w] of [0.62, 0.42, 0.22].entries()) K.box(k % 2 ? 'brass' : 'lacquer', [xd - w, dTop + 0.07 + k * 0.07, zFront - 0.04 + k * 0.008], [xd + w, dTop + 0.14 + k * 0.07, zFront], 'Zy');   // a stepped head over the doors
   // the blue lantern inside the doors
   const lantern = (x: number, y: number, z: number): void => {
     K.bar('brass', [x, y + 0.2, z], [x, H, z], 0.008, 4);
@@ -245,7 +246,7 @@ function buildRoom(spec: ClubVenueSpec, dens: number): { K: Kit; layout: ClubLay
     K.boxC('lantern', [x, y, z], 0.17, 0.31, 0.17, 'yY');
     for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) K.boxC('brass', [x + ax * 0.09, y, z + az * 0.09], 0.016, 0.31, 0.016, 'yY');
   };
-  lantern(xd, Math.min(H - 0.55, dTop + 0.45), zFront - 0.75);
+  if (!way) lantern(xd, Math.min(H - 0.55, dTop + 0.45), zFront - 0.75);
 
   // ---- stepped tray ceiling, neon in each step ----
   const steps = H > 5 ? 3 : 1, zc = (zBack + zFront) / 2;
@@ -531,24 +532,26 @@ export function clubTints(spec: ClubVenueSpec): Record<ClubMat, V3> {
   return {
     lacquer: clubColor(p.lacquer, 0.022), brass: clubColor(p.brass, 0.3), plaster: clubColor(p.wall, 0.075), ceiling: clubColor(p.ceiling, 0.05), boards: clubColor(p.floor, 0.1),
     parquet: [0.5, 0.31, 0.15], shell: clubColor(p.shell, 0.09), sunburst: [1, 1, 1], chevron: [1, 1, 1], mirror: [1, 1, 1], velvet: clubColor(p.velvet, 0.05), darkWood: [0.1, 0.066, 0.045],
-    tableTop: [0.12, 0.075, 0.05], leather: [0.2, 0.035, 0.03], carpet: [1, 1, 1], poster: [1, 1, 1],
+    tableTop: [0.12, 0.075, 0.05], leather: [0.2, 0.035, 0.03], carpet: [1, 1, 1], poster: [1, 1, 1], brick: [1, 1, 1], felt: [0.03, 0.13, 0.085], slate: [1, 1, 1],
     neon: clubColor(spec.cove), amber: [1, 0.6, 0.27], bulb: [1, 0.8, 0.55], lantern: clubColor(spec.blue),
   };
 }
 /** metres a repeat of each drawn surface along u and v (0 = the picture is laid once over the piece, by its own uv) */
 export const CLUB_TILE: Record<ClubMat, [number, number]> = {
   lacquer: [1.2, 1.2], brass: [0.5, 0.5], plaster: [3, 3], ceiling: [1, 1], boards: [2.4, 2.4], parquet: [1.2, 1.2], shell: [2, 2], sunburst: [0, 0], chevron: [1, 0], mirror: [0, 0], velvet: [1, 1],
-  darkWood: [2, 2], tableTop: [0.6, 0.6], leather: [0.6, 0.6], carpet: [1.2, 1.2], poster: [0, 0], neon: [0, 0], amber: [0, 0], bulb: [0, 0], lantern: [0, 0],
+  darkWood: [2, 2], tableTop: [0.6, 0.6], leather: [0.6, 0.6], carpet: [1.2, 1.2], poster: [0, 0], brick: [1.8, 1.8], felt: [0.3, 0.3], slate: [0, 0], neon: [0, 0], amber: [0, 0], bulb: [0, 0], lantern: [0, 0],
 };
 
 const kits = new Map<string, ClubKit>();
 /** A room's model. The light map is 2048 square: a big room is drawn into it at a lower texel density than a small one. */
-export function buildClubKit(spec: ClubVenueSpec): ClubKit {
-  const had = kits.get(spec.id); if (had) return had;
-  let k = 3, built = buildRoom(spec, k), rows = built.K.pack();
-  while (rows > CLUB_LM - 4 && k > 0.15) { k = Math.round(k * 0.88 * 1000) / 1000; built = buildRoom(spec, k); rows = built.K.pack(); }
+export const buildClubKit = (spec: ClubVenueSpec): ClubKit => packKit(spec.id, (k) => buildRoom(spec, k));
+/** Build at the finest texel density that fits the light map, pack it, and take its hash. Built once a page. */
+export function packKit(id: string, build: (dens: number) => { K: Kit; layout: ClubLayout }): ClubKit {
+  const had = kits.get(id); if (had) return had;
+  let k = 3, built = build(k), rows = built.K.pack();
+  while (rows > CLUB_LM - 4 && k > 0.15) { k = Math.round(k * 0.88 * 1000) / 1000; built = build(k); rows = built.K.pack(); }
   let h = 2166136261; const mats = built.K.mats;
   for (const m of Object.keys(mats).sort() as ClubMat[]) for (const a of [mats[m].pos, mats[m].luv]) for (const v of a) { h ^= Math.round(v * 20000) | 0; h = Math.imul(h, 16777619); }
-  const kit: ClubKit = { id: spec.id, mats, rows, hash: (h >>> 0).toString(16), layout: built.layout, k };
-  kits.set(spec.id, kit); return kit;
+  const kit: ClubKit = { id, mats, rows, hash: (h >>> 0).toString(16), layout: built.layout, k };
+  kits.set(id, kit); return kit;
 }

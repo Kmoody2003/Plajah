@@ -353,6 +353,18 @@ export function openTrackNear(net: RailNetwork, x: number, z: number, r = 4): bo
   return false;
 }
 
+/** the rail-head height of an open track (not in a tunnel, not high on a bridge) within r of a point */
+export function openRailHead(net: RailNetwork, x: number, z: number, r = 3): number | undefined {
+  let best = r, y: number | undefined;
+  for (const l of net.lines) { const P = l.profile;
+    for (let i = 0; i + 1 < P.pts.length; i++) {
+      const a = P.pts[i], b = P.pts[i + 1]; if (Math.min(Math.abs(a[0] - x), Math.abs(b[0] - x)) > 60 || Math.min(Math.abs(a[1] - z), Math.abs(b[1] - z)) > 60 || P.mode[i] === 'tunnel' || (P.mode[i] === 'bridge' && P.y[i] - P.g[i] > 2)) continue;
+      const ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez || 1))), d = Math.hypot(a[0] + ex * t - x, a[1] + ez * t - z) - (l.tracks === 2 ? l.trackSpacing / 2 : 0);
+      if (d < best) { best = d; y = P.y[i] + (P.y[i + 1] - P.y[i]) * t; }
+    } }
+  return y;
+}
+
 export type { TrainKind } from './timetable';
 export interface Train {
   id: number; line: number; kind: TrainKind; dir: 1 | -1;

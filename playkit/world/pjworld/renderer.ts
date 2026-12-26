@@ -11,7 +11,7 @@ import { texturePacker, PACKS_TO } from '../../render/gpuTexCompress';
 import { CLUSTER_BYTES, MAX_CLUSTER_TRIANGLES, OBJECT_BYTES, SURFACE_CLASSES, VERTEX_BYTES, classSpan, packObjects, type PJMaterial, type PJWorld } from './format';
 import { frustumPlanes, type PJView } from './cull';
 import { Ranges } from './ranges';
-import { CULL_WGSL, SHADOW_WGSL, surfaceWgsl, type PJLayer } from './shaders';
+import { CULL_WGSL, NO_AIR, SHADOW_WGSL, surfaceWgsl, type PJLayer } from './shaders';
 export type { PJLayer } from './shaders';
 
 export interface PJTextureSet { base: ImageBitmap; normal: ImageBitmap; rough: ImageBitmap }
@@ -38,17 +38,23 @@ export interface PJScene {
   sky: [number, number, number];
   ground: [number, number, number];
   night: number; wet: number; overcast: number;
-  shadow?: { map: GPUTexture; matrix: ArrayLike<number>; bias: number; normalBias: number; radius: number; intensity: number;
+  shadow?: { map: GPUTexture; matrix: ArrayLike<number>; bias: number; normalBias: number; radius: number; intensity: number; /** three's PCFSoftShadowMap filter in place of PCFShadowMap's */ soft?: boolean;
     /** the sun's shadow as two cascades: the fields above are the near one, this is the far one. breaks = near from, to, far from, to, as fractions of `depth` metres */
     far?: { map: GPUTexture; matrix: ArrayLike<number>; bias: number; normalBias: number; radius: number; cameraNear: number; depth: number; breaks: [number, number, number, number] } };
   /** three's prefiltered environment map (PMREM in the packed CubeUV layout, a filterable float format) and its intensity */
-  environment?: { map: GPUTexture; intensity: number };
+  environment?: { map: GPUTexture; intensity: number; /** column-major 3x3 that turns a direction into the map's frame (left out: not turned) */ turn?: ArrayLike<number> };
+  /** point lights as three has them: colour times intensity, cutoff distance (0 = none), decay. The first MAX_POINTS are used. */
+  points?: { position: ArrayLike<number>; color: ArrayLike<number>; distance: number; decay: number }[];
+  /** up to 64 numbers for the game's own haze (PJRendererOptions.air) */
+  air?: ArrayLike<number>;
   /** bounce light for the mesh classes (playkit/render/liveLighting.ts): from above, from below, and optionally from the horizon */
   gi?: { upper: ArrayLike<number>; lower: ArrayLike<number>; interiorMix: number; horizon?: { color: ArrayLike<number>; direction: ArrayLike<number>; weight: number } };
   /** the player's headlights on the mesh classes */
   headlight?: { position: ArrayLike<number>; direction: ArrayLike<number>; power: number };
   /** street lamps, headlamps and their bounced light (radiance/nightField.ts packNight), in place of `headlight` */
   nightLight?: GPUBuffer;
+  /** which of those lamps reach which part of the picture (lampLists.ts), for this view; left out: every pixel tries them all */
+  lampLists?: GPUTexture;
   /** linear fog by view depth */
   fog?: { color: ArrayLike<number>; near: number; far: number };
 }
@@ -64,6 +70,10 @@ export interface PJTarget {
   colorFormats: GPUTextureFormat[]; depthFormat: GPUTextureFormat; samples: number;
   /** what each colour target holds, in order (left out: the first is the colour, the rest are left alone) */
   layers?: readonly PJLayer[];
+  /** the depth picture is already complete (drawDepth): only the surface in front is shaded, and depth is not written again */
+  depthDone?: boolean;
+  /** surfaceMemory.ts has drawn the `charted` surfaces it holds and set the stencil to 1 there: draw only what it left (the pass's stencil reference must be 1) */
+  remembered?: boolean;
 }
 
 /** how much one arena holds. The defaults keep every buffer under WebGPU's guaranteed 128 MB per binding. */
@@ -79,6 +89,12 @@ export interface PJRendererOptions {
   /** how many objects and materials all pages together may have */
   objects?: number;
   materials?: number;
+  /** the depth buffer and the shadow maps run from 1 (near) to 0 (far) */
+  reversedDepth?: boolean;
+  /** bring every picture to this size (a power of two) on its way in, so pictures of any size and shape can share an array */
+  fit?: number;
+  /** the game's own haze: WGSL defining airColor() (shaders.ts NO_AIR), fed by PJScene.air */
+  air?: string;
 }
 
 /** a world that was added, and where it went */
@@ -89,7 +105,8 @@ export interface PJPage {
   objects: [number, number];
 }
 
-const VIEW_BYTES = 400, MATERIAL_FLOATS = 44, SCENE_FLOATS = 104;
+export const MAX_POINTS = 12;
+const VIEW_BYTES = 400, MATERIAL_FLOATS = 44, SCENE_FLOATS = 276;
 /** bytes per 4x4 block (or per pixel for rgba8) of the formats a ready-made picture may use */
 const BLOCK: Record<string, [number, number]> = {
   'rgba8unorm': [1, 4], 'rgba8unorm-srgb': [1, 4],
@@ -132,10 +149,13 @@ export class PJWorldRenderer {
   private noEnv: GPUTexture;
   private noNight: GPUBuffer;
   private noArray: GPUTexture;
+  private noLamps: GPUTexture;
   private sampler: GPUSampler;
   private compare: GPUSampler;
   private envSampler: GPUSampler;
-  private sceneGroup: { map: GPUTexture; map2: GPUTexture; env: GPUTexture; night: GPUBuffer; epoch: number; group: GPUBindGroup } | null = null;
+  private sceneGroup: { map: GPUTexture; map2: GPUTexture; env: GPUTexture; night: GPUBuffer; lamps: GPUTexture; epoch: number; group: GPUBindGroup } | null = null;
+  /** what each binding of the surface shader's scene group (@group(1)) holds since the last setScene, for passes that share its shader */
+  sceneResources: GPUBindingResource[] = [];
   private viewData = new ArrayBuffer(VIEW_BYTES);
   private sceneData = new Float32Array(SCENE_FLOATS);
   private arenaSize: PJArenaSize;
@@ -167,14 +187,15 @@ export class PJWorldRenderer {
     device.queue.writeTexture({ texture: this.noArray }, new Uint8Array([128, 128, 255, 255]), {}, [1, 1, 1]);
     this.envSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     this.sampler = device.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: opts.anisotropy });
-    this.compare = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+    this.noLamps = device.createTexture({ label: 'pjworld-no-lamps', size: [1, 1], format: 'r32uint', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this.compare = device.createSampler({ compare: opts.reversedDepth ? 'greater-equal' : 'less-equal', magFilter: 'linear', minFilter: 'linear' });
 
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT, K = GPUShaderStage.COMPUTE;
     const b = (binding: number, visibility: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility, buffer: { type } });
     this.cullLayout = device.createBindGroupLayout({ entries: [b(0, K, 'uniform'), b(1, K, 'read-only-storage'), b(2, K, 'read-only-storage'), b(3, K, 'storage'), b(4, K, 'storage'), b(5, K, 'storage'), b(6, K, 'storage')] });
     this.viewLayout = device.createBindGroupLayout({ entries: [b(0, V | F, 'uniform'), b(1, V, 'read-only-storage'), b(2, V, 'read-only-storage'), b(3, V, 'read-only-storage'), b(4, V, 'read-only-storage')] });
     const tex = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: F, texture: { viewDimension: '2d-array' } });
-    this.sceneLayout = device.createBindGroupLayout({ entries: [b(0, F, 'uniform'), b(1, F, 'read-only-storage'), { binding: 2, visibility: F, sampler: {} }, tex(3), tex(4), tex(5), { binding: 6, visibility: F, sampler: { type: 'comparison' } }, { binding: 7, visibility: F, texture: { sampleType: 'depth' } }, { binding: 8, visibility: F, sampler: {} }, { binding: 9, visibility: F, texture: {} }, tex(10), tex(11), tex(12), { binding: 13, visibility: F, texture: { sampleType: 'depth' } }, tex(14), tex(15), tex(16), tex(17), b(18, F, 'read-only-storage')] });
+    this.sceneLayout = device.createBindGroupLayout({ entries: [b(0, F, 'uniform'), b(1, F, 'read-only-storage'), { binding: 2, visibility: F, sampler: {} }, tex(3), tex(4), tex(5), { binding: 6, visibility: F, sampler: { type: 'comparison' } }, { binding: 7, visibility: F, texture: { sampleType: 'depth' } }, { binding: 8, visibility: F, sampler: {} }, { binding: 9, visibility: F, texture: {} }, tex(10), tex(11), tex(12), { binding: 13, visibility: F, texture: { sampleType: 'depth' } }, tex(14), tex(15), tex(16), tex(17), b(18, F, 'read-only-storage'), { binding: 19, visibility: F, texture: { sampleType: 'uint' } }] });
     const cull = device.createShaderModule({ label: 'pjworld-cull', code: CULL_WGSL }), layout = device.createPipelineLayout({ bindGroupLayouts: [this.cullLayout] });
     this.cullPipes = ['mark', 'scan', 'scatter'].map((entryPoint) => device.createComputePipeline({ label: `pjworld-${entryPoint}`, layout, compute: { module: cull, entryPoint } }));
     this.modules = { surface: new Map(), shadow: device.createShaderModule({ label: 'pjworld-shadow', code: SHADOW_WGSL }) };
@@ -198,6 +219,7 @@ export class PJWorldRenderer {
     }
   }
 
+  get reversedDepth(): boolean { return !!this.opts.reversedDepth; }
   /** bytes of GPU memory held for the world itself (not the per-view lists) */
   get gpuBytes(): { geometry: number; textures: number } {
     let geometry = this.objectBuffer.size, textures = 0;
@@ -219,8 +241,10 @@ export class PJWorldRenderer {
    * Store (or replace) a named picture. The first picture of a kind fixes that kind's size and format; false when a later one differs (the caller
    * keeps such a material out of this renderer) or the format is unknown.
    */
-  setPicture(kind: PJTexKind, name: string, pic: PJPicture): boolean {
-    const d = this.device, image = 'image' in pic ? pic.image : null, from = 'texture' in pic ? pic.texture : null;
+  setPicture(kind: PJTexKind, name: string, given: PJPicture): boolean {
+    const fitted = this.opts.fit ? this.fitPicture(kind, given, this.opts.fit) : null; if (this.opts.fit && !fitted) return false;
+    if (fitted) this.dead.push(fitted);                                         // read by commands submitted below; destroyed next frame
+    const pic: PJPicture = fitted ? { texture: fitted } : given, d = this.device, image = 'image' in pic ? pic.image : null, from = 'texture' in pic ? pic.texture : null;
     const plain: GPUTextureFormat = image ? (SRGB_KINDS.has(kind) ? 'rgba8unorm-srgb' : 'rgba8unorm') : from ? from.format : (pic as { format: GPUTextureFormat }).format;
     // plain pictures are packed into BC7 on the way in (a quarter of the memory), where the card can
     const packer = image || from ? texturePacker(d) : null, side = image ? image.width : from ? from.width : 0, packs = packer && side % 4 === 0 ? PACKS_TO[plain] : undefined, format = packs ?? plain;
@@ -268,15 +292,44 @@ export class PJWorldRenderer {
     return true;
   }
 
-  private makeMips(a: TexArray, layer: number): void {
-    const d = this.device; let pipe = this.mipPipes.get(a.format);
-    if (!pipe) {
-      const module = d.createShaderModule({ code: `@group(0) @binding(0) var s: sampler; @group(0) @binding(1) var t: texture_2d<f32>;
+  /** the picture drawn at size x size with all its mips, whatever it was; null when its format is unknown */
+  private fitPicture(kind: PJTexKind, pic: PJPicture, size: number): GPUTexture | null {
+    const d = this.device, format: GPUTextureFormat = SRGB_KINDS.has(kind) ? 'rgba8unorm-srgb' : 'rgba8unorm', use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT;
+    const mipsOf = (n: number): number => Math.floor(Math.log2(n)) + 1;
+    let src: GPUTexture, mine = true;
+    if ('texture' in pic) { src = pic.texture; mine = false; }
+    else if ('image' in pic) {
+      const w = pic.image.width, h = pic.image.height; if (!w || !h) return null;
+      src = d.createTexture({ label: 'pjworld-fitting', size: [w, h], mipLevelCount: mipsOf(Math.max(w, h)), format, usage: use });
+      d.queue.copyExternalImageToTexture({ source: pic.image, flipY: !!pic.flipY }, { texture: src }, [w, h]);
+      this.makeMips({ tex: src, format, size: Math.max(w, h), mips: src.mipLevelCount, names: [] }, 0);
+    } else {
+      const b = BLOCK[pic.format], m0 = pic.mips[0]; if (!b || !m0 || m0.width % b[0] || m0.height % b[0]) return null;
+      src = d.createTexture({ label: 'pjworld-fitting', size: [m0.width, m0.height], mipLevelCount: pic.mips.length, format: pic.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      pic.mips.forEach((m, mipLevel) => { const w = Math.ceil(m.width / b[0]) * b[0], h = Math.ceil(m.height / b[0]) * b[0]; d.queue.writeTexture({ texture: src, mipLevel }, m.data as unknown as BufferSource, { bytesPerRow: (w / b[0]) * b[1], rowsPerImage: h / b[0] }, [w, h]); });
+    }
+    const out = d.createTexture({ label: 'pjworld-fitted', size: [size, size], mipLevelCount: mipsOf(size), format, usage: use }), pipe = this.blitPipe(format), enc = d.createCommandEncoder();
+    // read from the mip nearest the size wanted, never a much larger one: that would skip pixels
+    const lod = Math.min(src.mipLevelCount - 1, Math.max(0, Math.floor(Math.log2(Math.max(src.width, src.height) / size))));
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: out.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(pipe); pass.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: this.envSampler }, { binding: 1, resource: src.createView({ dimension: '2d', baseMipLevel: lod, mipLevelCount: 1 }) }] })); pass.draw(3); pass.end();
+    d.queue.submit([enc.finish()]); if (mine) this.dead.push(src);
+    this.makeMips({ tex: out, format, size, mips: out.mipLevelCount, names: [] }, 0);
+    return out;
+  }
+
+  private blitPipe(format: GPUTextureFormat): GPURenderPipeline {
+    let pipe = this.mipPipes.get(format); if (pipe) return pipe;
+    const module = this.device.createShaderModule({ code: `@group(0) @binding(0) var s: sampler; @group(0) @binding(1) var t: texture_2d<f32>;
         struct O { @builtin(position) p: vec4f, @location(0) uv: vec2f };
         @vertex fn v(@builtin(vertex_index) i: u32) -> O { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); var o: O; o.p = vec4f(q * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0); o.uv = q; return o; }
         @fragment fn f(i: O) -> @location(0) vec4f { return textureSample(t, s, i.uv); }` });
-      this.mipPipes.set(a.format, pipe = d.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'v' }, fragment: { module, entryPoint: 'f', targets: [{ format: a.format }] } }));
-    }
+    this.mipPipes.set(format, pipe = this.device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'v' }, fragment: { module, entryPoint: 'f', targets: [{ format }] } }));
+    return pipe;
+  }
+
+  private makeMips(a: TexArray, layer: number): void {
+    const d = this.device, pipe = this.blitPipe(a.format);
     const sampler = d.createSampler({ minFilter: 'linear', magFilter: 'linear' }), enc = d.createCommandEncoder();
     const view = (baseMipLevel: number): GPUTextureView => a.tex.createView({ dimension: '2d', baseMipLevel, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 });
     for (let l = 1; l < a.mips; l++) {
@@ -438,15 +491,26 @@ export class PJWorldRenderer {
       ...v3(gi?.upper, gi?.interiorMix ?? 0), ...v3(gi?.lower, hz?.weight ?? 1), ...v3(hz?.color, hz ? 1 : 0), ...v3(hz?.direction, 0),
       ...v3(hl?.position, hl?.power ?? 0), ...v3(hl?.direction, 0), ...v3(fog?.color, fog?.near ?? 0), fog && fog.far > fog.near ? fog.far : 0, 0, 0, 0], 16);
     const far = sh?.far;
-    if (far) { f.set(far.matrix, 76); f.set([...far.breaks, 1, far.cameraNear, far.depth, 0, far.bias, far.normalBias, far.radius / far.map.width, 0], 92); } else f[96] = 0;
+    if (far) { f.set(far.matrix, 76); f.set([...far.breaks, 1, far.cameraNear, far.depth, sh.soft ? 1 : 0, far.bias, far.normalBias, far.radius / far.map.width, 0], 92); } else f[96] = 0;
+    f[99] = sh?.soft ? 1 : 0;
+    const turn = env?.turn, pts = s.points, n = Math.min(pts?.length ?? 0, MAX_POINTS);
+    for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) f[104 + c * 4 + r] = turn ? turn[c * 3 + r] : c === r ? 1 : 0;
+    f[73] = n;                                                                   // fog2.y
+    for (let i = 0; i < n; i++) { const p = pts![i]; f.set([p.position[0], p.position[1], p.position[2], p.distance, p.color[0], p.color[1], p.color[2], p.decay], 116 + i * 8); }
+    if (s.air) f.set(s.air, 212);
     this.device.queue.writeBuffer(this.sceneBuffer, 0, f);
     if (this.materialsDirty) this.writeMaterials();
-    const map = sh?.map ?? this.noShadow, map2 = far?.map ?? this.noShadow, envMap = env?.map ?? this.noEnv, night = s.nightLight ?? this.noNight;
-    if (this.sceneGroup?.map === map && this.sceneGroup.map2 === map2 && this.sceneGroup.env === envMap && this.sceneGroup.night === night && this.sceneGroup.epoch === this.texEpoch) return;
+    const map = sh?.map ?? this.noShadow, map2 = far?.map ?? this.noShadow, envMap = env?.map ?? this.noEnv, night = s.nightLight ?? this.noNight, lamps = s.lampLists ?? this.noLamps;
+    if (this.sceneGroup?.map === map && this.sceneGroup.map2 === map2 && this.sceneGroup.env === envMap && this.sceneGroup.night === night && this.sceneGroup.lamps === lamps && this.sceneGroup.epoch === this.texEpoch) return;
     const t = TEX_KINDS.map((k) => (this.arrays.get(k)?.tex ?? this.noArray).createView({ dimension: '2d-array' }));
-    const res: GPUBindingResource[] = [{ buffer: this.sceneBuffer }, { buffer: this.materialBuffer }, this.sampler, t[0], t[1], t[2], this.compare, map.createView(), this.envSampler, envMap.createView(), t[3], t[4], t[5], map2.createView(), t[6], t[7], t[8], t[9], { buffer: night }];
-    this.sceneGroup = { map, map2, env: envMap, night, epoch: this.texEpoch, group: this.device.createBindGroup({ layout: this.sceneLayout, entries: res.map((resource, binding) => ({ binding, resource })) }) };
+    const res: GPUBindingResource[] = [{ buffer: this.sceneBuffer }, { buffer: this.materialBuffer }, this.sampler, t[0], t[1], t[2], this.compare, map.createView(), this.envSampler, envMap.createView(), t[3], t[4], t[5], map2.createView(), t[6], t[7], t[8], t[9], { buffer: night }, lamps.createView()];
+    this.sceneResources = res;
+    this.sceneGroup = { map, map2, env: envMap, night, lamps, epoch: this.texEpoch, group: this.device.createBindGroup({ layout: this.sceneLayout, entries: res.map((resource, binding) => ({ binding, resource })) }) };
   }
+
+  /** the uniform block (struct View) of a view culled this frame, for passes that share the surface shader */
+  viewUniform(key: unknown): GPUBuffer | undefined { for (const a of this.arenas) { const s = a?.slots.get(key); if (a?.high && s) return s.uniform; } return undefined; }
+  materialNumber(id: string): number { return this.materialIndex.get(id) ?? -1; }
 
   /** pick what this view sees; submits its own small command buffer, so it may be called while another encoder is recording the pass that will use it */
   cull(key: unknown, v: PJRenderView): void {
@@ -481,21 +545,42 @@ export class PJWorldRenderer {
     return n;
   }
 
+  /**
+   * The depth of everything a culled view sees, before any surface is shaded. With `ids` (an r32uint colour target) it also writes, per pixel, the
+   * vertex `aux` number of `charted` surfaces (their chart number, charts.ts) and 0 for every other class.
+   * colorFormats: the colour targets of the pass when it has any (inside a game's open frame); they are left alone.
+   */
+  drawDepth(pass: GPURenderPassEncoder, key: unknown, depthFormat: GPUTextureFormat, samples = 1, ids = false, colorFormats: GPUTextureFormat[] = []): number {
+    let n = 0;
+    for (const a of this.arenas) {
+      const kind = a && SURFACE_CLASSES[a.cls]; if (!a || !a.high || kind === 'paint' || kind === 'line') continue;   // these two write no depth or are drawn on top
+      const s = a.slots.get(key); if (!s) throw new Error('PJWorld: drawDepth() before cull() for this view');
+      const cull: GPUCullMode = kind === 'ground' || kind === 'mappedBoth' ? 'none' : 'back', id = ids && kind === 'charted' ? 1 : 0, k = `d|${cull}|${id}|${ids}|${depthFormat}|${samples}|${colorFormats}`; let p = this.pipelines.get(k);
+      if (!p) this.pipelines.set(k, p = this.device.createRenderPipeline({
+        label: 'pjworld-depth', layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.viewLayout] }), vertex: { module: this.modules.shadow, entryPoint: 'vs' },
+        fragment: ids ? { module: this.modules.shadow, entryPoint: 'ids', constants: { IDS: id }, targets: [{ format: 'r32uint' }] } : colorFormats.length ? { module: this.modules.shadow, entryPoint: 'fs', targets: colorFormats.map((format) => ({ format, writeMask: 0 })) } : undefined,
+        primitive: { topology: 'triangle-list', cullMode: cull }, depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: this.opts.reversedDepth ? 'greater-equal' : 'less-equal' }, multisample: { count: samples },
+      }));
+      pass.setPipeline(p); pass.setBindGroup(0, s.draw); pass.drawIndirect(s.args, 0); n++;
+    }
+    return n;
+  }
+
   private pipeline(cls: number, t: PJTarget, shadow: boolean): GPURenderPipeline {
     const layers: readonly PJLayer[] = t.colorFormats.map((_, i) => t.layers?.[i] ?? (i ? 'none' : 'color')), lk = layers.join();
     const kind = SURFACE_CLASSES[cls], line = kind === 'line', paint = !shadow && kind === 'paint';
-    const key = `${shadow ? (line ? 'sl' : 's') : cls}|${t.colorFormats}|${t.depthFormat}|${t.samples}|${lk}`; let p = this.pipelines.get(key); if (p) return p;
+    const both = kind === 'mappedBoth', key = `${shadow ? (line ? 'sl' : both ? 'sb' : 's') : cls}|${t.colorFormats}|${t.depthFormat}|${t.samples}|${lk}|${t.depthDone ? 1 : 0}${t.remembered && kind === 'charted' ? 'r' : ''}`; let p = this.pipelines.get(key); if (p) return p;
     let surface = this.modules.surface.get(lk);
-    if (!shadow && !surface) this.modules.surface.set(lk, surface = this.device.createShaderModule({ label: `pjworld-surface(${lk})`, code: surfaceWgsl(layers) }));
-    const module = shadow ? this.modules.shadow : surface!, constants: Record<string, number> = shadow ? { PER: line ? 2 : 3 } : { CLASS: cls, PER: line ? 2 : 3 };
+    if (!shadow && !surface) this.modules.surface.set(lk, surface = this.device.createShaderModule({ label: `pjworld-surface(${lk})`, code: surfaceWgsl(layers, this.opts.air ?? NO_AIR) }));
+    const module = shadow ? this.modules.shadow : surface!, constants: Record<string, number> = shadow ? { PER: line ? 2 : 3 } : { CLASS: kind === 'charted' ? 0 : cls, PER: line ? 2 : 3 };
     p = this.device.createRenderPipeline({
       label: `pjworld-${shadow ? 'shadow' : SURFACE_CLASSES[cls]}`,
       layout: this.device.createPipelineLayout({ bindGroupLayouts: shadow ? [this.viewLayout] : [this.viewLayout, this.sceneLayout] }),
       vertex: { module, entryPoint: 'vs', constants },
       fragment: t.colorFormats.length ? { module, entryPoint: 'fs', constants, targets: t.colorFormats.map((format, i) => ({ format, writeMask: shadow || layers[i] === 'none' ? 0 : GPUColorWrite.ALL })) } : undefined,
-      primitive: { topology: line ? 'line-list' : 'triangle-list', frontFace: 'ccw', cullMode: kind === 'ground' || line ? 'none' : shadow ? 'front' : 'back' },
+      primitive: { topology: line ? 'line-list' : 'triangle-list', frontFace: 'ccw', cullMode: kind === 'ground' || line || both ? 'none' : shadow ? 'front' : 'back' },
       // paint lies in the ground's own plane: pulled towards the eye and left out of the depth picture, as three's polygonOffset (-4, -4) with depthWrite off
-      depthStencil: { format: t.depthFormat, depthWriteEnabled: !paint, depthCompare: 'less-equal', ...(paint ? { depthBias: -4, depthBiasSlopeScale: -4 } : {}) }, multisample: { count: t.samples },
+      depthStencil: { format: t.depthFormat, depthWriteEnabled: !paint && (!t.depthDone || line), depthCompare: this.opts.reversedDepth ? 'greater-equal' : 'less-equal', ...(t.remembered && kind === 'charted' ? { stencilFront: { compare: 'not-equal' }, stencilBack: { compare: 'not-equal' } } : {}), ...(paint ? { depthBias: this.opts.reversedDepth ? 4 : -4, depthBiasSlopeScale: this.opts.reversedDepth ? 4 : -4 } : {}) }, multisample: { count: t.samples },
     });
     this.pipelines.set(key, p); return p;
   }
@@ -516,7 +601,7 @@ export class PJWorldRenderer {
 
   dispose(): void {
     for (const a of this.arenas) if (a) { for (const s of a.slots.values()) for (const b of [s.uniform, s.args, s.visible, s.masks, s.offsets]) b.destroy(); a.vertices.destroy(); a.triangles.destroy(); a.clusters.destroy(); }
-    for (const x of [...this.dead.splice(0), this.sceneBuffer, this.objectBuffer, this.materialBuffer, this.noShadow, this.noEnv, this.noNight, this.noArray, ...[...this.arrays.values()].map((t) => t.tex)]) x.destroy();
+    for (const x of [...this.dead.splice(0), this.sceneBuffer, this.objectBuffer, this.materialBuffer, this.noShadow, this.noEnv, this.noNight, this.noArray, this.noLamps, ...[...this.arrays.values()].map((t) => t.tex)]) x.destroy();
     this.arenas = []; this.arrays.clear();
   }
 }

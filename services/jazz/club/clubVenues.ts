@@ -53,6 +53,8 @@ export interface ClubVenueSpec {
   /** Horseshoe booths, open towards the bandstand: centre, outer radius, the way each opens (radians: -PI/2 is straight at the band; 0 is +x) and, for a
    *  box hung on the side wall, the height of its floor. The first is the one the game seats you in from its menu. */
   booths: { x: number; z: number; r: number; face: number; up?: number }[];
+  /** an open way through the wall behind the house, in place of the street doors (the lounge in front of the pool room) */
+  archway?: { w: number; h: number };
 }
 
 export const CLUB_VENUES: Record<ClubVenueId, ClubVenueSpec> = {

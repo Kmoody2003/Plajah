@@ -24,9 +24,12 @@ export const CLUSTER_CASTS_SHADOW = 1;
 /** Materials of one class share a pipeline (and one indirect draw). The first three are the tower kit's world-projected surfaces; the rest are meshes
  *  with their own UVs (`PJMaterial.mesh`): a city wall, city curtain-wall glass, the ground beside a street. The last three have no pictures:
  *  `plain` is one colour, roughness and metalness (three's MeshStandardMaterial without maps), `paint` the same laid flush on the ground (drawn
- *  over it without writing depth), `line` unlit line segments (a part's indices are then pairs, and it has no use for normals). */
-export type SurfaceClass = 'opaque' | 'glass' | 'stained' | 'facade' | 'cityGlass' | 'ground' | 'plain' | 'paint' | 'line';
-export const SURFACE_CLASSES: readonly SurfaceClass[] = ['opaque', 'glass', 'stained', 'facade', 'cityGlass', 'ground', 'plain', 'paint', 'line'];
+ *  over it without writing depth), `line` unlit line segments (a part's indices are then pairs, and it has no use for normals). `mapped` is the general
+ *  material of any game: colour, relief and occlusion / roughness / metalness pictures on the mesh's own UVs, each optional, times a tint and the
+ *  vertex colour (three's MeshStandardMaterial with maps); `mappedBoth` is the same seen from both sides. `charted` is `opaque` on large flat faces
+ *  whose vertex aux number is their chart (charts.ts), so that surfaceMemory.ts can remember them; drawn directly it looks the same as `opaque`. */
+export type SurfaceClass = 'opaque' | 'glass' | 'stained' | 'facade' | 'cityGlass' | 'ground' | 'plain' | 'paint' | 'line' | 'mapped' | 'mappedBoth' | 'charted';
+export const SURFACE_CLASSES: readonly SurfaceClass[] = ['opaque', 'glass', 'stained', 'facade', 'cityGlass', 'ground', 'plain', 'paint', 'line', 'mapped', 'mappedBoth', 'charted'];
 
 /** what a mesh surface ('facade', 'cityGlass') needs besides the fields below. Pictures are named; the host supplies them ('' = none). */
 export interface PJMeshLook {
@@ -44,7 +47,7 @@ export interface PJMeshLook {
   lean: boolean;
   /** the vertex aux number is the height above the building's base plus a per-building seed (cityBatch.ts); otherwise world height is used */
   cityHeight: boolean;
-  /** facade with a height picture: depth of the relief shift */
+  /** facade with a height picture: depth of the relief shift. mapped: how much of the orm picture's occlusion counts, 0..1 */
   parallax: number;
 }
 
@@ -160,7 +163,7 @@ export function buildPJWorld(name: string, parts: PJWorldPart[], materials: PJMa
   let nv = 0, nt = 0, nc = 0;
   const classRanges = Object.fromEntries(SURFACE_CLASSES.map((c) => [c, [0, 0]])) as PJWorld['classRanges'];
   for (const { p } of sorted) {
-    const lines = SURFACE_CLASSES[classOf(p)] === 'line' ? lineClusters(p) : null, per = lines ? 2 : 3;
+    const both = SURFACE_CLASSES[classOf(p)] === 'mappedBoth', lines = SURFACE_CLASSES[classOf(p)] === 'line' ? lineClusters(p) : null, per = lines ? 2 : 3;
     const built = lines ? null : MeshoptClusterizer.buildMeshlets(p.indices, p.positions, 3, MAX_CLUSTER_VERTICES, MAX_CLUSTER_TRIANGLES, 0.25);
     const bounds = built ? MeshoptClusterizer.computeMeshletBounds(built, p.positions, 3) : null;
     const count = built ? built.meshletCount : lines!.length, cb = new ArrayBuffer(count * CLUSTER_BYTES), cf = new Float32Array(cb), cu = new Uint32Array(cb);
@@ -182,7 +185,7 @@ export function buildPJWorld(name: string, parts: PJWorldPart[], materials: PJMa
       if (lines) for (let i = 0; i < n; i++) t[i] = m.triangles[i * 2] | (m.triangles[i * 2 + 1] << 8);
       else for (let i = 0; i < n; i++) t[i] = m.triangles[i * 3] | (m.triangles[i * 3 + 1] << 8) | (m.triangles[i * 3 + 2] << 16);
       const o = c * 16;
-      cf.set([b.centerX, b.centerY, b.centerZ, b.radius, b.coneAxisX, b.coneAxisY, b.coneAxisZ, b.coneCutoff], o);
+      cf.set([b.centerX, b.centerY, b.centerZ, b.radius, b.coneAxisX, b.coneAxisY, b.coneAxisZ, both ? 1 : b.coneCutoff], o);   // cutoff 1: never culled by facing
       cu.set([nv, nt, n, matIndex.get(p.material)!, objIndex.get(p.object)!, p.level, p.castShadow ? CLUSTER_CASTS_SHADOW : 0], o + 8);
       cf[o + 15] = p.maxDist !== undefined && Number.isFinite(p.maxDist) ? p.maxDist : 0;   // under 0: drawn at any distance, whatever the view's own limit
       vtx.push(vb); tri.push(t); nv += m.vertices.length; nt += n;

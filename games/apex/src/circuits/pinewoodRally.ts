@@ -1,3 +1,4 @@
+import { SurfGrid } from '../surfGrid';
 import { dirtStones, layDirt, type DirtStation } from '../dirtRoad';
 import { makeDirtRoadMaterial } from '../shoulderMaterial';
 import * as THREE from 'three';
@@ -16,12 +17,18 @@ export interface PinewoodRallyOptions {
   circuit: CircuitDef;
   ground: (x: number, z: number) => number;
   exag: number;
+  /** the rail-head height of an open railway track within 3 m of a point */
+  railHead?: (x: number, z: number) => number | undefined;
 }
 
 export interface PinewoodRallyResult {
   group: THREE.Group;
   road?: THREE.Mesh;
   setLights?: (state: 'red' | 'green' | 'off') => void;
+  /** a lookup of the stage's surface as it now lies (stageAt) */
+  at?: () => ReturnType<typeof stageAt>;
+  /** level the stage with the roads that cross it, once they are built (meetRoads) */
+  meet?: (roadY: (x: number, z: number, stageY: number) => number | undefined) => number;
 }
 
 interface PathSample {
@@ -243,16 +250,26 @@ function stageRoad(samples: PathSample[]): (x: number, z: number, pad?: number) 
 /** Takes every post, tyre, panel, booth and board that stands on the stage off it. */
 function clearStage(root: THREE.Object3D, onStage: (x: number, z: number, pad?: number) => boolean): number {
   root.updateMatrixWorld(true);
-  const none = new THREE.Matrix4().makeScale(0, 0, 0), m = new THREE.Matrix4(), c = new THREE.Vector3(); let n = 0;
+  const none = new THREE.Matrix4().makeScale(0, 0, 0), m = new THREE.Matrix4(), c = new THREE.Vector3(); const gone: THREE.Object3D[] = []; let n = 0;
   root.traverse((o) => {
     const mesh = o as THREE.InstancedMesh; if (!mesh.isMesh) return;
     if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-    const b = mesh.geometry.boundingSphere!; if (b.radius > 6) return;                 // a long merged run: its builder keeps it off
+    const b = mesh.geometry.boundingSphere!;
+    if (b.radius > 6 && !mesh.isInstancedMesh) {                                        // a long merged run (a fence, a rail): only the pieces of it that cross a leg of the stage go
+      const g = mesh.geometry, p = g.getAttribute('position'), ix = g.index, N = ix ? ix.count : p.count, keep: number[] = [], a = new THREE.Vector3();
+      for (let t = 0; t + 2 < N; t += 3) {
+        const v = [0, 1, 2].map((k) => (ix ? ix.getX(t + k) : t + k)); c.set(0, 0, 0); for (const q of v) c.add(a.fromBufferAttribute(p, q)); c.multiplyScalar(1 / 3).applyMatrix4(mesh.matrixWorld);
+        if (!onStage(c.x, c.z, 0.3)) keep.push(...v);
+      }
+      if (keep.length < N) { n += (N - keep.length) / 3; g.setIndex(keep); }
+      return;
+    }
     if (mesh.isInstancedMesh) {
       for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); c.copy(b.center).applyMatrix4(m).applyMatrix4(mesh.matrixWorld); if (onStage(c.x, c.z, 0.1)) { mesh.setMatrixAt(i, none); n++; } }
       mesh.instanceMatrix.needsUpdate = true;
-    } else { c.copy(b.center).applyMatrix4(mesh.matrixWorld); if (onStage(c.x, c.z, 0.1)) { mesh.visible = false; n++; } }
+    } else { c.copy(b.center).applyMatrix4(mesh.matrixWorld); if (onStage(c.x, c.z, 0.1)) { gone.push(mesh); n++; } }
   });
+  for (const o of gone) o.removeFromParent();
   return n;
 }
 
@@ -260,8 +277,13 @@ function buildGravelRibbon(
   samples: PathSample[],
   isLoop: boolean,
   ground: (x: number, z: number) => number,
+  railHead?: (x: number, z: number) => number | undefined,
 ): THREE.Mesh {
   const m = samples.length;
+  // where the stage crosses a railway it comes up flush with the rails and runs back down over 16 m either side (they stood half a metre proud of it)
+  const up = new Float32Array(m);
+  if (railHead) samples.forEach((s, i) => { const y = railHead(s.x, s.z); if (y === undefined) return; const h = y + 0.02 - ROAD_LIFT - ground(s.x, s.z); if (h <= 0 || h > 1.6) return;
+    for (let k = 0; k < m; k++) { const d = Math.max(0, Math.abs(samples[k].dist - s.dist) - 2); if (d < 16) { const t = d / 16; up[k] = Math.max(up[k], h * (1 - t * t * (3 - 2 * t))); } } });
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -272,23 +294,23 @@ function buildGravelRibbon(
   for (let r = 0; r < ringCount; r++) {
     const s = samples[r % m];
     const d = r === m ? s.dist + Math.hypot(samples[0].x - samples[m - 1].x, samples[0].z - samples[m - 1].z) : s.dist;
-    const v = d / tileLength;
+    const v = d / tileLength, lift = up[r % m];
 
     const lxOut = s.x + s.tz * (ROAD_HALF + SHOULDER_W);
     const lzOut = s.z - s.tx * (ROAD_HALF + SHOULDER_W);
-    const lyOut = ground(lxOut, lzOut) + SHOULDER_DROP;
+    const lyOut = ground(lxOut, lzOut) + SHOULDER_DROP + lift;
 
     const lxIn = s.x + s.tz * ROAD_HALF;
     const lzIn = s.z - s.tx * ROAD_HALF;
-    const lyIn = ground(lxIn, lzIn) + ROAD_LIFT;
+    const lyIn = ground(lxIn, lzIn) + ROAD_LIFT + lift;
 
     const rxIn = s.x - s.tz * ROAD_HALF;
     const rzIn = s.z + s.tx * ROAD_HALF;
-    const ryIn = ground(rxIn, rzIn) + ROAD_LIFT;
+    const ryIn = ground(rxIn, rzIn) + ROAD_LIFT + lift;
 
     const rxOut = s.x - s.tz * (ROAD_HALF + SHOULDER_W);
     const rzOut = s.z + s.tx * (ROAD_HALF + SHOULDER_W);
-    const ryOut = ground(rxOut, rzOut) + SHOULDER_DROP;
+    const ryOut = ground(rxOut, rzOut) + SHOULDER_DROP + lift;
 
     pos.push(
       lxOut, lyOut, lzOut,
@@ -1519,6 +1541,52 @@ function buildDistanceBoards(
   return g;
 }
 
+/** Where a country road crosses the stage the gravel comes up level with it and runs back down over 16 m either side (the road stood up to half a metre proud), and where a hillside pokes through its edge that edge rises over it.
+ *  roadY: the crossing road's surface at a point, undefined where there is none within reach of the stage's own height. Returns the crossings met. */
+function meetRoads(samples: PathSample[], isLoop: boolean, mesh: THREE.Mesh, roadY: (x: number, z: number, stageY: number) => number | undefined): number {
+  const m = samples.length, last = samples[m - 1], close = Math.hypot(samples[0].x - last.x, samples[0].z - last.z), total = last.dist + (isLoop ? close : 0), SIDE = [-4, 0, 4], EASE = 16;
+  const own = new SurfGrid(), up = SIDE.map(() => new Float32Array(m)); let n = 0, lastAt = -1e9;
+  own.sync([mesh]);
+  for (let i = 0; i < (isLoop ? m : m - 1); i++) {
+    const a = samples[i], b = samples[(i + 1) % m], L = Math.hypot(b.x - a.x, b.z - a.z), K = Math.max(1, Math.round(L));
+    for (let k = 0; k < K; k++) { const t = k / K, at = a.dist + L * t; SIDE.forEach((o, c) => {
+      const x = a.x + (b.x - a.x) * t + a.tz * o, z = a.z + (b.z - a.z) * t - a.tx * o, y = own.top([mesh], x - a.tz * o * 0.01, z + a.tx * o * 0.01); if (!Number.isFinite(y)) return;
+      const ry = roadY(x, z, y); if (ry === undefined) return; const h = ry - 0.01 - y; if (h < 0.02 || h > 1.6) return;
+      if (at - lastAt > 30) n++; lastAt = at;
+      for (let q = Math.max(isLoop ? -6 : 0, i - 6); q <= Math.min(isLoop ? m + 5 : m - 1, i + 6); q++) { const j = ((q % m) + m) % m; let d = Math.abs(samples[j].dist - at); if (isLoop) d = Math.min(d, total - d); d = Math.max(0, d - 4.5); if (d >= EASE) continue; const w = d / EASE; up[c][j] = Math.max(up[c][j], h * (1 - w * w * (3 - 2 * w))); }
+    }); }
+  }
+  if (!n) return 0;
+  // every vertex of the ribbon takes the lift of the stretch of stage it lies on
+  const P = mesh.geometry.getAttribute('position') as THREE.BufferAttribute, near = new Map<string, number[]>(), C = 12;
+  for (let i = 0; i < (isLoop ? m : m - 1); i++) { const s = samples[i], gx = Math.floor(s.x / C), gz = Math.floor(s.z / C); for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) { const k = `${gx + u},${gz + v}`, l = near.get(k); if (l) l.push(i); else near.set(k, [i]); } }
+  const lifted = samples.map((_, i) => up.some((u) => u[i] > 0 || u[(i + 1) % m] > 0));
+  for (let v = 0; v < P.count; v++) {
+    const x = P.getX(v), z = P.getZ(v), l = near.get(`${Math.floor(x / C)},${Math.floor(z / C)}`); if (!l || !l.some((i) => lifted[i])) continue;
+    let bd = 1e9, bi = -1, bt = 0, bo = 0;
+    for (const i of l) { const a = samples[i], b = samples[(i + 1) % m], ex = b.x - a.x, ez = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez || 1))), dx = x - a.x - ex * t, dz = z - a.z - ez * t, d = Math.hypot(dx, dz); if (d < bd) { bd = d; bi = i; bt = t; bo = dx * a.tz - dz * a.tx; } }
+    if (bi < 0 || !lifted[bi]) continue;
+    const lift = up.map((u) => u[bi] * (1 - bt) + u[(bi + 1) % m] * bt), o = Math.max(-1, Math.min(1, bo / 4)); P.setY(v, P.getY(v) + (o < 0 ? lift[1] + (lift[0] - lift[1]) * -o : lift[1] + (lift[2] - lift[1]) * o));
+  }
+  P.needsUpdate = true; mesh.geometry.computeVertexNormals(); mesh.geometry.computeBoundingSphere(); mesh.geometry.computeBoundingBox();
+  return n;
+}
+
+/** distance from the stage's centre line, and the stage's height there (at its edge, for a point beside it); undefined more than `reach` away */
+function stageAt(samples: PathSample[], isLoop: boolean, mesh: THREE.Mesh): (x: number, z: number, reach: number) => { d: number; y: number } | undefined {
+  const g = new SurfGrid(), m = samples.length, C = 24, near = new Map<string, number[]>(); g.sync([mesh]);
+  for (let i = 0; i < (isLoop ? m : m - 1); i++) { const k = `${Math.floor(samples[i].x / C)},${Math.floor(samples[i].z / C)}`, l = near.get(k); if (l) l.push(i); else near.set(k, [i]); }
+  return (x, z, reach) => {
+    let d = reach, px = 0, pz = 0, hit = false; const cx = Math.floor(x / C), cz = Math.floor(z / C);
+    for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (const i of near.get(`${cx + u},${cz + v}`) ?? []) {
+      const a = samples[i], b = samples[(i + 1) % m], ex = b.x - a.x, ez = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez || 1))), e = Math.hypot(x - a.x - ex * t, z - a.z - ez * t);
+      if (e < d) { d = e; px = a.x + ex * t; pz = a.z + ez * t; hit = true; }
+    }
+    if (!hit) return undefined; const f = d > ROAD_HALF ? (ROAD_HALF - 0.05) / d : 1, y = g.top([mesh], px + (x - px) * f, pz + (z - pz) * f);
+    return Number.isFinite(y) ? { d, y } : undefined;
+  };
+}
+
 export function buildPinewoodRallyCircuit(opts: PinewoodRallyOptions): PinewoodRallyResult {
   const { circuit, ground, exag } = opts;
   const group = new THREE.Group();
@@ -1530,7 +1598,7 @@ export function buildPinewoodRallyCircuit(opts: PinewoodRallyOptions): PinewoodR
   }
 
   // 1. Gravel/dirt rally stage road ribbon with banked edges
-  const roadMesh = buildGravelRibbon(samples, isLoop, ground);
+  const roadMesh = buildGravelRibbon(samples, isLoop, ground, opts.railHead);
   group.add(roadMesh);
 
   // 2. Start / Finish rally timing arch (and separate finish arch if point-to-point)
@@ -1591,5 +1659,7 @@ export function buildPinewoodRallyCircuit(opts: PinewoodRallyOptions): PinewoodR
     }
   };
 
-  return { group, road: roadMesh, setLights };
+  return {
+    at: () => stageAt(samples, isLoop, roadMesh),
+    meet: (roadY) => meetRoads(samples, isLoop, roadMesh, roadY), group, road: roadMesh, setLights };
 }

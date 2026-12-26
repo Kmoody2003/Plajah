@@ -84,6 +84,7 @@ import { installSettledDraws, settledDraws } from '../../../playkit/render/settl
 import { installTextureCompression, texCompressStats } from '../../../playkit/render/gpuTexCompress';
 import { chunkPagesStats } from '../../../playkit/render/chunkPages';
 import { hostTowerWave, type HostedTowerWave } from './pjWorldArch';
+import { gpuDevice, PJLeanShading, type PJThreeHost } from '../../../playkit/world/pjworld/threeHost';
 import { createPJCity, tagCityFacade, tagCityGlass, tagCityGround, type PJCity } from './pjCity';
 import type { TowerWaveResult } from './ironportTowerMeshBuilder';
 import { installAsyncPipelines, type AsyncPipelines } from '../../../playkit/render/asyncPipelines';
@@ -222,7 +223,7 @@ import { planCurveSigns, auditCurves, type SharpCurve } from './civil/curveSigns
 import { joinRoadEnds, type JoinRoad } from './civil/roadJoin';
 import { curveSignMeshes, type PlacedSign } from './curveSignMeshes';
 import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
-import { carveScenicRoadsAsync, buildScenicRoads, scenicCorridors, scenicSurfaceY, scenicTie, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
+import { carveScenicRoadsAsync, buildScenicRoads, warpJunctions, scenicCorridors, scenicSurfaceY, scenicTie, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
 import { CompetitionEngine, AI_LEVELS, currentAiLevel, type AiLevel } from './racingAI';
 import { raceFieldIds, rivalSpec } from './raceField';
@@ -310,7 +311,7 @@ import { buildHarborYards, type Yard } from './harborYards';
 import { buildStreetDistricts, type DistrictEdges } from './streetDistricts';
 import { buildBelleIsle, type IsleData } from './belleIsle';
 import { dressTrack } from './lumina/trackDressing';
-import { bridgeDeckLanes, buildLuminaBridge, type LuminaBridge } from './lumina/bridge';
+import { bridgeDeckLanes, meetBridgeDecks, buildLuminaBridge, type LuminaBridge } from './lumina/bridge';
 import { buildLuminaCity, type LuminaCity, type LuminaPlan } from './lumina/city';
 import { buildBridgeApproaches, type BridgeApproach } from './lumina/bridgeApproach';
 import { PLACES as LUMINA_PLACES } from './lumina/plan';
@@ -332,14 +333,14 @@ import { REF_SCENES, autumnLeaf, buildReferenceDressing, type RefDressing } from
 import { buildTownSidewalks } from './townStreets';
 import { gradeHillPark, inHillPark, planBanks, planHillWall } from './civil/hillWall';
 import { buildHillPark } from './civil/hillPark';
-import { buildCurbBuffers, curbMeshes, type CurbLine } from './cityCurbs';
+import { buildCurbBuffers, CurbRange, curbMeshes, type CurbLine } from './cityCurbs';
 import { groundMeshMaterial, groundWet } from './tsl/groundSurf';
 import { buildParkedCars } from './parkedCars';
 import { settleStartTier } from './startTier';
 import { loadCarLibraryModels } from './carLibraryInstancer';
 import { denseArea } from './sim/signals';
 import { featuresToSim, type UserMapData } from './sim/data';
-import { levelCrossingPatches, overpassPatches, railCorridors, openTrackNear } from './sim/rail';
+import { levelCrossingPatches, overpassPatches, railCorridors, openTrackNear, openRailHead } from './sim/rail';
 import { clockText } from './sim/timetable';
 import { layoutAirport, layoutHalcyon } from './sim/airport';
 import { SUBSTATION as KIPT_SUBSTATION, CAMERA as KIPT_CAM, DRIVE_SPAWN as KIPT_SPAWN, KIPT, LABEL_AT as KIPT_AT, RUNWAYS as KIPT_RUNWAYS, landsideRoads as kiptRoads, landsideSites as kiptSites } from './sim/halcyon';
@@ -2876,8 +2877,8 @@ async function buildCurbs(): Promise<void> {
     const m = curbMeshes(new Map([one]), mat)[0];
     // ?pjcity: the Plajah renderer draws the chunk and no three mesh is made (in the measuring mode both exist, and one is shown)
     const taken = pjc?.takeCurb(m);
+    curbRange.twinsHidden = pjCityOn; curbRange.add(m.geometry, taken && !PJCITY_BOTH ? null : m, !!taken);
     if (taken && !PJCITY_BOTH) { m.geometry.dispose(); continue; }
-    if (taken) { m.visible = !pjCityOn; pjCurbTwins.push(m); }
     streetGroup.add(m);
   }
   console.log('curbs', Math.round(metres / 1000), 'km,', ramps, 'corner ramps,', chunks.size, 'chunks');
@@ -3458,6 +3459,15 @@ function inBuiltZone(x: number, z: number): boolean {
 }
 /** inside a substation's fenced yard (44 × 34 m, utilities.ts) with a margin: no trees or grass grow there */
 const inSubstation = (x: number, z: number, m: number): boolean => !!utilData?.substations.some((s) => Math.abs(x - s.x) < 22 + m && Math.abs(z - s.z) < 17 + m);
+/** a back road that runs into the rally stage goes under its gravel, and comes back up beside it at 8 % (Moonshine Run lay along the stage for 75 m, up to 0.4 m proud) */
+function tuckUnderRally(g: THREE.Object3D): void {
+  if (!rallyAt || !rallyNear) return; const at = rallyAt, near = rallyNear;
+  g.traverse((o) => {
+    const mesh = o as THREE.Mesh, p = mesh.isMesh && !(mesh as unknown as THREE.InstancedMesh).isInstancedMesh ? mesh.geometry.getAttribute('position') as THREE.BufferAttribute : null; if (!p) return; let n = 0;
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); if (!near(x, z, 14)) continue; const q = at(x, z, 14); if (!q) continue; const top = q.y - 0.05 + Math.max(0, q.d - 7) * 0.08, y = p.getY(i); if (y > top && y < q.y + 1.6) { p.setY(i, top); n++; } }
+    if (n) { p.needsUpdate = true; mesh.geometry.computeVertexNormals(); }
+  });
+}
 function vegOk(x: number, z: number, extra = 0): boolean {
   if (extra === 0 && !growable(x, z, 6.5, 2.5, true)) return false;
   if (inTunnelCut(x, z) || onSitePaving(x, z)) return false;                             // nor in a tunnel's cutting under its rock lid, nor on a site's paving
@@ -3532,7 +3542,7 @@ async function buildForest(): Promise<void> {
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));    // the road mask decides where trees may stand
   // the mountains' old giants (p[3] up to 6: 60 m tall) hold low boughs 18 m out, so they stand that much further from a road
   const baseForest = IS_PHONE ? rawForest.filter((_, idx) => (idx & 1) === 0) : rawForest;
-  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? [], strait ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5 + Math.max(0, p[3] - 1) * 3.4) && !inBuiltZone(p[0], p[1]));
+  const pts = await filterSliced(baseForest.concat(north ?? [], south ?? [], strait ?? []), (p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5 + Math.max(0, p[3] - 1) * 3.4) && !onCourse(p[0], p[1], 3.5 + Math.max(0, p[3] - 1) * 3.4) && !inBuiltZone(p[0], p[1]));
   await yieldToBrowser();
   forestGroup.clear();
   const list: { x: number; z: number; def: SpriteDef; h: number }[] = [];
@@ -3568,7 +3578,7 @@ async function buildForest(): Promise<void> {
         if (rr() > (rally ? 0.7 : 0.38)) continue;
         const off = (rally ? 10 : 12) + rr() * (rally ? 20 : 24), al = (rr() - 0.5) * 9;
         const x = a.x + nx * off * side + (dx / l) * al, z = a.z + nz * off * side + (dz / l) * al;
-        if (!growable(x, z, 9, 6, true) || !vegOk(x, z, 4) || surfaceAtXZ(x, z) !== 'grass') continue;
+        if (!growable(x, z, 9, 6, true) || !vegOk(x, z, 4) || onCourse(x, z, 2.5) || surfaceAtXZ(x, z) !== 'grass') continue;
         const conifer = rally ? rr() < 0.8 : rr() < 0.45;
         verge.push([x, z, conifer ? 1 : 0, rr(), 0.8 + rr() * 0.5]);
       }
@@ -3962,8 +3972,21 @@ const pjWaves: HostedTowerWave[] = [];
 const PJCITY = USE_WEBGPU && /[?&]pjcity=(1|both)/.test(location.search);
 // ?pjcity=both (measuring): three keeps its meshes too, and window.pjCityShow(on) picks which of the two draws
 const PJCITY_BOTH = PJCITY && /[?&]pjcity=both/.test(location.search);
+// ?pjlean=1, with ?pjcity or ?pjworld: at night, whatever the Plajah renderer draws gets a short lamp list for each part of the picture (threeHost.ts
+// PJLeanShading). ?pjlean=depth: depth first instead, ?pjlean=both. A trial, off by default; window.pjLean switches them while playing.
+const PJLEAN = USE_WEBGPU ? new URLSearchParams(location.search).get('pjlean') : null;
+let pjLean: PJLeanShading | null = null;
+function joinPjLean(hosts: PJThreeHost[]): void {
+  if (!PJLEAN || PJLEAN === '0') return;
+  if (!pjLean) {
+    pjLean = new PJLeanShading(gpuDevice(renderer as unknown as THREE_GPU.WebGPURenderer)); pjLean.lists = PJLEAN !== 'depth'; pjLean.depth = PJLEAN === 'depth' || PJLEAN === 'both';
+    (window as unknown as { pjLean?: PJLeanShading }).pjLean = pjLean;
+  }
+  for (const h of hosts) pjLean.join(h);
+}
 let pjCity: PJCity | null = null, pjCityOn = true, pjCityShadowRefresh = 0;
-const pjCurbTwins: THREE.Mesh[] = [];
+/** curbs and sidewalks far from the eye are not drawn, by three or by the Plajah renderer (?curbs=all: at any distance, as before) */
+const curbRange = new CurbRange(); curbRange.on = !/[?&]curbs=all/.test(location.search); (window as unknown as { curbRange: CurbRange }).curbRange = curbRange;
 /** three's own copies of street furniture the Plajah renderer took, kept only in the measuring mode: shown when it is switched off */
 const pjPropTwins: THREE.Group[] = [];
 /**
@@ -3997,17 +4020,17 @@ function ensurePjCity(): PJCity | null {
   if (!PJCITY || !tslRegionCtx) return null;
   if (!pjCity) {
     pjCity = createPJCity(renderer as unknown as THREE_GPU.WebGPURenderer, { sun: sun as unknown as THREE_GPU.DirectionalLight, hemi: hemi as unknown as THREE_GPU.HemisphereLight }, tslRegionCtx, { anisotropy: 4, workers: !/[?&]pjworkers=0/.test(location.search), keepArrays: PJCITY_BOTH });
-    scene.add(pjCity.host.object as unknown as THREE.Object3D);
+    scene.add(pjCity.host.object as unknown as THREE.Object3D); joinPjLean(pjCity.hosts);
     const w = window as unknown as { pjCity?: PJCity; pjCityShow?: (on: boolean) => void };
     w.pjCity = pjCity;
-    w.pjCityShow = (on) => { if (cityCellBatches) cityCellBatches.sinkShown = on; pjCityOn = on; pjCityShadowRefresh = 12; for (const m of pjCurbTwins) m.visible = !on; for (const g of pjPropTwins) g.visible = !on; };
+    w.pjCityShow = (on) => { if (cityCellBatches) cityCellBatches.sinkShown = on; pjCityOn = on; pjCityShadowRefresh = 12; curbRange.twinsHidden = on; for (const g of pjPropTwins) g.visible = !on; };
   }
   return pjCity;
 }
 function takeTowerWave(res: TowerWaveResult, allowShadow: boolean, suffix: string): boolean {
   if (suffix !== 'w1' && PJWORLD !== 'all') return false;
   void hostTowerWave(renderer as unknown as THREE_GPU.WebGPURenderer, `ironport-${suffix}`, res, allowShadow, { sun: sun as unknown as THREE_GPU.DirectionalLight, hemi: hemi as unknown as THREE_GPU.HemisphereLight }, { textureSize: 1024, anisotropy: 4 })
-    .then((w) => { pjWaves.push(w); scene.add(w.host.object as unknown as THREE.Object3D); })
+    .then((w) => { pjWaves.push(w); joinPjLean([w.host]); scene.add(w.host.object as unknown as THREE.Object3D); })
     .catch((e) => console.error('pjworld: wave ' + suffix + ' failed', e));
   return true;
 }
@@ -6954,7 +6977,7 @@ function startCine(): void {
   furnitureGroup.traverse((o) => { if (o instanceof THREE.Sprite) o.visible = false; });
 }
 (window as unknown as { startCine?: () => void }).startCine = startCine;
-if (import.meta.env.DEV) (window as unknown as { __apexDbg?: unknown }).__apexDbg = { scene, camera, THREE, setTimeOfDay, wx, roadWater, lookCam: cineLookCam, cityPath: () => cityPath, meshH };   // dev probes: pick objects under a pixel; set the light, the road's wet and a fixed showcase camera for look captures
+if (import.meta.env.DEV) (window as unknown as { __apexDbg?: unknown }).__apexDbg = { scene, camera, THREE, setTimeOfDay, wx, roadWater, lookCam: cineLookCam, cityPath: () => cityPath, meshH, surfaces: () => driveSurfaces };   // dev probes: pick objects under a pixel; set the light, the road's wet and a fixed showcase camera for look captures
 /** review hook (scripts, captures): cut the showcase to shot i, `t` seconds into its dolly; returns the shots' titles */
 (window as unknown as { cineGoto?: (i: number, t?: number) => string[] }).cineGoto = (i, t = 0) => {
   if (!cineOn) startCine();
@@ -7337,17 +7360,35 @@ function openBrief(id: string): void {
     <div style="font:800 26px Outfit,sans-serif;margin:4px 0 12px">${b.name}</div>
     ${b.lines.map((l) => `<div style="font:400 13px Inter,sans-serif;color:rgba(255,255,255,.78);margin:4px 0">${l}</div>`).join('')}
     <div style="font:400 12px Inter,sans-serif;color:rgba(208,188,255,.8);margin:14px 0 18px">${b.blurb}</div>
-    ${lapRow(id, b)}
+    ${lapRow(id, b)}${id === 'free' ? '' : vehicleRow(false)}
     <div style="display:flex;gap:10px"><button id="briefGo" style="height:50px;padding:0 32px;background:#FF8C00;color:#14001c;border:0;border-radius:999px;font:800 14px Outfit,sans-serif;letter-spacing:.2em;cursor:pointer;box-shadow:0 0 24px rgba(255,140,0,.45)">START</button>
     <button id="briefBack" style="height:50px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button></div>`;
   briefEl.style.display = 'block';
-  (document.getElementById('briefGo') as HTMLElement).onclick = () => { careerNow().disarm(); finaleArmed = false; void startDriveWhenCompiled(b.drive, document.getElementById('briefGo') as HTMLButtonElement); };
+  (document.getElementById('briefGo') as HTMLElement).onclick = () => { careerNow().disarm(); finaleArmed = false; { const v = id === 'free' ? 'car' : briefVehicle('car'); nextVehicle = v === 'car' ? null : v; } void startDriveWhenCompiled(b.drive, document.getElementById('briefGo') as HTMLButtonElement); };
+  wireVehicleRow(false);
   const lapSel = document.getElementById('briefLaps') as HTMLSelectElement | null;
   if (lapSel) lapSel.onchange = () => saveLaps(b.drive, parseInt(lapSel.value, 10));
   (document.getElementById('briefBack') as HTMLElement).onclick = () => { if (wxOverride === 'auto') wx.setWeather('partly', false, true); preset('overview'); };
 }
 
 /** the briefing's lap picker (closed circuits only); left/right on a controller steps it */
+/** what the player takes into a race: any circuit or motocross course can be driven in the garage car or ridden on either motorcycle. Remembered apart for the two. */
+type RaceVehicle = 'car' | 'moto' | 'street';
+const raceVehicleKey = (moto: boolean): string => (moto ? 'apex.vehicle.motocross' : 'apex.vehicle.race');
+function raceVehicle(moto: boolean): RaceVehicle {
+  try { const v = localStorage.getItem(raceVehicleKey(moto)); if (v === 'car' || v === 'moto' || v === 'street') return v; } catch { /* storage blocked */ }
+  return moto ? 'moto' : 'car';
+}
+function vehicleRow(moto: boolean): string {
+  const cur = raceVehicle(moto), kinds: RaceVehicle[] = moto ? ['moto', 'street', 'car'] : ['car', 'street', 'moto'];
+  return `<div style="display:flex;align-items:center;gap:12px;margin:0 0 16px"><label for="briefVehicle" style="font:600 10px Outfit,sans-serif;letter-spacing:.24em;color:rgba(255,255,255,.6)">VEHICLE</label><select id="briefVehicle" style="height:34px;padding:0 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.18);font:600 12px Outfit,sans-serif;cursor:pointer">${kinds.map((k) => `<option value="${k}"${k === cur ? ' selected' : ''} style="color:#14001c">${VEHICLE_LABEL[k]}</option>`).join('')}</select></div>`;
+}
+function wireVehicleRow(moto: boolean): void {
+  const el = document.getElementById('briefVehicle') as HTMLSelectElement | null; if (!el) return;
+  el.onchange = () => { try { localStorage.setItem(raceVehicleKey(moto), el.value); } catch { /* storage blocked */ } };
+}
+/** the choice on the open briefing (what is shown is what is driven, also with storage blocked) */
+const briefVehicle = (fallback: VehicleKind): VehicleKind => ((document.getElementById('briefVehicle') as HTMLSelectElement | null)?.value as VehicleKind | undefined) ?? fallback;
 function lapRow(id: string, b: { drive: string; lines: string[] }): string {
   if (id === 'free' || !CLOSED_CIRCUITS.has(b.drive)) return '';
   const info = lapInfoFromBrief(b.lines[0] ?? '', true);
@@ -7872,17 +7913,19 @@ async function buildFurniture(): Promise<void> {
   await yieldBoot();
   if (!bootDismissed) setBootProgress(66, 'BUILDING RALLY, CLIFF & COUNTRY CIRCUITS');
   const rallyCircuit = meta.circuits.pinewood_rally_stage;
+  let rallyStage: ReturnType<typeof buildPinewoodRallyCircuit> | null = null;
   if (rallyCircuit) {
     const rallyDense = densify(rallyCircuit, 6);
     rallyNear = makeCorridor(rallyDense);
     const builtRally = buildPinewoodRallyCircuit({
       circuit: rallyCircuit,
       ground: (x, z) => meshH(x, z),
+      railHead: (x, z) => (simPlan?.net ? openRailHead(simPlan.net, x, z) : undefined),
       exag,
     });
     furnitureGroup.add(builtRally.group);
     builtRally.group.traverse((o) => { if (o.userData.lamps) nightLamps.set('rally', o.userData.lamps); });
-    if (builtRally.road) { driveSurfaces.push(builtRally.road); surfGrid.invalidate(); }
+    rallyStage = builtRally;                                                         // its surface joins driveSurfaces once the country roads it crosses are built (below)
     // Register breakable wooden fence posts & corner rally signs along the off-road rally verges so you can smash right through them!
     for (let i = 4; i < rallyDense.length - 4; i += 6) {
       const a = rallyDense[i - 1], b = rallyDense[i + 1];
@@ -7891,6 +7934,7 @@ async function buildFurniture(): Promise<void> {
       const p = rallyDense[i];
       for (const side of [-1, 1]) {
         const px = p.x + nx * side * 5.6, pz = p.z + nz * side * 5.6;
+        if (rallyNear(px, pz, 4.8)) continue;                                          // another leg of the stage, at a hairpin: a post there stood in the road
         worldPhys.addBreakable(px, meshH(px, pz), pz, (i % 18 === 0) ? 'sign' : 'fence', 0.85);
       }
     }
@@ -8001,6 +8045,20 @@ async function buildFurniture(): Promise<void> {
     (window as any).countryShots = countryScenes.shots;
     if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1); }   // the country roads' retaining walls and guardrails hold the car
     { const cs = countryScenes; (window as any).apexRoadAudit = () => auditRoads(cs.pavedRuns, (x, z) => meshH(x, z)); (window as any).apexRoadProfileAt = (x: number, z: number) => profileNear(countryNet?.roads ?? [], x, z); }   // review hook: kinks, steep grades and faces beside the country roads
+  }
+
+  if (rallyStage?.road) {
+    if (rallyStage.meet) {
+      const t0 = performance.now(), cs = countryScenes, roads = cs?.roads ?? [], g = new SurfGrid(); g.sync(roads);
+      const n = rallyStage.meet((x, z, y) => {
+        let best = meshH(x, z) + 0.05; if (best > y + 1.6) best = -Infinity;          // a hillside standing through the edge of the gravel
+        if (cs && (cs.pavedNear(x, z, 3) || cs.dirtNear(x, z, 3))) { const t = g.top(roads, x, z, y + 1.6); if (Number.isFinite(t)) best = Math.max(best, t); }
+        return Number.isFinite(best) ? best : undefined;
+      });
+      rallyAt = rallyStage.at?.() ?? null;
+      console.log('rally: levelled at', n, 'places', Math.round(performance.now() - t0), 'ms');
+    }
+    driveSurfaces.push(rallyStage.road); surfGrid.invalidate();
   }
 
   if (meta.circuits[IND]) {
@@ -8337,7 +8395,7 @@ async function buildFurniture(): Promise<void> {
         shoulderFor: (r) => (r.name === STRETCH_ROAD ? stretchShoulderMat ?? undefined : undefined), deckFor: (r) => (r.name === STRETCH_ROAD ? stretchRoadMat ?? undefined : r.civic ? usRoadMatPlain ?? undefined : undefined) }); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
       scenicRailRuns = sr.railRuns;
       if (hiddenData.length) {
-        const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 'h' }); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
+        const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 'h' }); hr.group.name = 'hidden-road-surfaces'; tuckUnderRally(hr.group); furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
         // the asphalt inside each secret tunnel drawn without sun or sky, lit by the tunnel (decks are [road, shoulder, shoulder] per road; a quad per sample)
         tunnelRenderCfg.node = USE_WEBGPU;
         hiddenData.forEach((r, k) => {
@@ -8461,7 +8519,7 @@ async function buildFurniture(): Promise<void> {
       for (const q of luminaApproach.solids) worldPhys.addSolidBox(q.x, q.z, q.hw, q.hd, q.rot, 'building');
       railList.push(...luminaBridge.rails, ...luminaApproach.rails); scenicRails = railIndex(railList);
       if (luminaPlan) {
-        luminaCity = buildLuminaCity({ plan: luminaPlan, simple: !(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, tier: IS_PHONE ? 'low' : perfTier, maxTexSize: IS_PHONE || perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048, anisotropy: IS_PHONE || perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4 });
+        luminaCity = buildLuminaCity({ plan: luminaPlan, simple: !(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, webgl: !USE_WEBGPU, tier: IS_PHONE ? 'low' : perfTier, maxTexSize: IS_PHONE || perfTier === 'low' ? 512 : perfTier === 'mid' ? 1024 : 2048, anisotropy: IS_PHONE || perfTier === 'low' ? 1 : perfTier === 'mid' ? 2 : 4 });
         facadeLamps.set('lumina', luminaCity.lamps);
         scene.add(luminaCity.group);
       }                       // a skyline: seen from across the bay and from the air, like the river bridges
@@ -8651,6 +8709,7 @@ const CHASE_VIEWS: [number, number][] = [[6.0, 2.0], [8.8, 2.9]];
 interface DriveState { lock: number; goShow: number; wasLocked: boolean; readyHold: number; readyStartedAt: number; gridCompiled: boolean; camDist: number; camH: number; camView: number; circuitId: string; pos: THREE.Vector3; yaw: number; sp: number; lat: number; steer: number; car: THREE.Group; startPos: THREE.Vector3; startYaw: number; camPos: THREE.Vector3; hit: number; ps: CarState }
 let driving: DriveState | null = null;
 if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
+if (import.meta.env.DEV) (window as unknown as { apexStep: unknown }).apexStep = (dt: number): void => { driveInput.tick(); stepDrive(dt, dt); };   // the drive alone, without a picture: scripts/apex-fastlaps.mjs
 // racing line and assists (Settings > Driving)
 const assist = { ai: 'medium' as AiLevel, line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation', steerSens: 1.0, deadzone: 0.08 };
 let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
@@ -9004,6 +9063,7 @@ function runwayLayers(): MapRoadLayer[] {
 let freewayLinks: number[][][] = [];
 let netDest: NetDestination[] = [], repairedCity: { c: string; p: number[][] }[] | null = null, festivalAccessIn = false;   // the planning commission's pass (civil/networkRepair.ts)
 let finalRoads: NetRoad[] | null = null;                                               // the network as built, after grading: the minimap and window.apexNetAudit read it
+let rallyAt: ((x: number, z: number, reach: number) => { d: number; y: number } | undefined) | null = null;   // the rally stage's surface as built (pinewoodRally.ts stageAt)
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
@@ -10502,17 +10562,18 @@ function openVenueBrief(ev: VenueEvent): void {
   briefEl.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${ev.color};box-shadow:0 0 10px ${ev.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${ev.color}">${ev.tag}</span></div>
     <div style="font:800 26px Outfit,sans-serif;margin:4px 0 12px">${esc(ev.name)}</div>
     ${ev.lines.map((l) => `<div style="font:400 13px Inter,sans-serif;color:rgba(255,255,255,.78);margin:4px 0">${esc(l)}</div>`).join('')}
-    <div style="font:600 12px Inter,sans-serif;color:${ev.color};margin:10px 0 0">Vehicle: ${VEHICLE_LABEL[ev.vehicle]}</div>
-    <div style="font:400 12px Inter,sans-serif;color:rgba(208,188,255,.8);margin:10px 0 18px">${esc(ev.blurb)}</div>
+    ${ev.kind === 'race' ? '' : `<div style="font:600 12px Inter,sans-serif;color:${ev.color};margin:10px 0 0">Vehicle: ${VEHICLE_LABEL[ev.vehicle]}</div>`}
+    <div style="font:400 12px Inter,sans-serif;color:rgba(208,188,255,.8);margin:10px 0 18px">${esc(ev.blurb)}</div>${ev.kind === 'race' ? vehicleRow(ev.vehicle === 'moto') : ''}
     <div style="display:flex;gap:10px"><button id="briefGo" style="height:50px;padding:0 32px;background:#FF8C00;color:#14001c;border:0;border-radius:999px;font:800 14px Outfit,sans-serif;letter-spacing:.2em;cursor:pointer;box-shadow:0 0 24px rgba(255,140,0,.45)">START</button>
     <button id="briefBack" style="height:50px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button></div>`;
   briefEl.style.display = 'block';
-  (document.getElementById('briefGo') as HTMLElement).onclick = () => { hideBrief(); startVenueEvent(ev); };
+  (document.getElementById('briefGo') as HTMLElement).onclick = () => { const v = ev.kind === 'race' ? briefVehicle(ev.vehicle) : ev.vehicle; hideBrief(); startVenueEvent(ev, v); };
+  wireVehicleRow(ev.vehicle === 'moto');
   (document.getElementById('briefBack') as HTMLElement).onclick = () => preset('overview');
 }
-function startVenueEvent(ev: VenueEvent): void {
+function startVenueEvent(ev: VenueEvent, vehicle: VehicleKind = ev.vehicle): void {
   if (!venues) return;
-  nextVehicle = ev.vehicle;
+  nextVehicle = vehicle;
   if (ev.kind === 'race' && ev.circuit) { introFormatNext = 'festival'; introEventNext = { tag: ev.tag, name: ev.name, lines: [ev.sub] }; startDrive(ev.circuit); return; }   // broadcast intro: event races get the radio show
   if (ev.kind === 'derby') {
     const D = venues.bowl(ev.venue); if (!D) return;
@@ -11022,7 +11083,7 @@ function trainRide(): RailRide | null {
 }
 async function boardTrain(t?: ReturnType<RailRide['near']>): Promise<void> {
   const r = trainRide(); if (!r || !walker.active || r.active) return;
-  if (!(await r.board(t ?? undefined))) { if (!r.active) tellPlace('failed'); if (!r.active) showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
+  if (!(await r.board(t ?? undefined))) { if (!r.active && PLACE !== 'train') showBanner('NO PASSENGER TRAIN JUST NOW', 'bad', 1800); return; }
   walker.mesh.visible = false; walker.blend.cancel(); keys.clear(); play.coach.setHidden(true); gameAudio.setPaused(true); driveHud.style.display = 'none';
 }
 /** straight to a window seat, from the menu */
@@ -11309,8 +11370,8 @@ function straightToTheTrain(): void {
   const from = performance.now(); let asked = 0;
   const go = (): void => {
     const r = trainRide();
-    if (r?.active) { r.seat.open(PLACE_GAME); const f0 = frameNo; const wait = setInterval(() => { const n = performance.now(), grown = placeCover.woods && (deferredPending() < 8 && n - placeCover.woods > 4000 || n - placeCover.woods > 25_000); if (r.seat.laid && frameNo - f0 > 40 && (grown || n - from > 200_000)) { clearInterval(wait); placeCover.up = false; if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = 4; asyncPipelines.compile.urgentMs = 12; } tellPlace('ready'); } }, 200); return; }
-    if (bootDismissed && r?.best() && performance.now() - asked > 25_000) { asked = performance.now(); rideFromMenu(); }
+    if (r?.active) { r.seat.open(PLACE_GAME); const f0 = frameNo; const wait = setInterval(() => { const n = performance.now(), grown = placeCover.woods && (deferredPending() < 8 && n - placeCover.woods > 4000 || n - placeCover.woods > 25_000); if (r.seat.laid && frameNo - f0 > 40 && (grown || n - from > 90_000)) { clearInterval(wait); placeCover.up = false; if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = 4; asyncPipelines.compile.urgentMs = 12; } tellPlace('ready'); } }, 200); return; }
+    if (bootDismissed && r?.best() && (!asked || performance.now() - asked > 25_000)) { asked = performance.now(); rideFromMenu(); }
     if (bootDismissed && performance.now() - from > 240_000) { tellPlace('failed'); return; }
     setTimeout(go, 300);
   }; go();
@@ -12854,7 +12915,7 @@ function stepDrive(dt: number, presentationDt: number): void {
     const onAsph = surfaceAtXZ(ps.pos.x, ps.pos.z) === 'asphalt';
     groundYHint = null;
     const bankThresh = onAsph ? 0.36 : 0.32;
-    if (gMag > bankThresh && vBank === 0) {                                        // never on the speedway's banking: it is built to be driven
+    if (gMag > bankThresh && vBank === 0 && !venues?.onMoto(ps.pos.x, ps.pos.z)) {   // never on the speedway's banking or a motocross course's jumps and berms: they are built to be ridden (a take-off stopped the bike dead)
       const ux = gx / gMag, uz = gz / gMag;
       const upDot = ps.vel.x * ux + ps.vel.z * uz;
       if (upDot > 0) {
@@ -14476,6 +14537,8 @@ async function boot(): Promise<void> {
   luminaRoads = luminaPrefetched?.roads ?? [];
   for (const r of luminaRoads) if (r.name !== 'Lumina Parkway') r.civic = 'street';      // kerbs and footways (streetDistricts.ts), not a country road's shoulders
   scenicData = scenicData.concat(luminaRoads, districtPrefetched?.roads ?? [], trackPrefetched?.roads ?? [], (await preApronsP)?.roads ?? []);
+  meetBridgeDecks(scenicData.filter((r) => r.patch || luminaRoads.includes(r)));
+  console.log('junctions warped', warpJunctions(scenicData));                          // side streets take the slope of the road they meet, before anything is graded or laid from them
   roadHash = null; roadFoot = null;                                                    // rebuilt with the scenic roads in it (tree and grass clearance)
   {
     // two designed roads ending on the same spot at a sharp angle (the Superior Coast Highway and Glacier Pass at the circuit's north turn: 118 degrees at
@@ -14809,6 +14872,23 @@ async function boot(): Promise<void> {
     });
     for (const [k, y] of lift) heights[k] = y;
     for (const [k, y] of drop) heights[k] = y;
+    // where the ground falls away steeply beside the stage (its bank across a hollow, 20 m deep), the bank is built wide enough to carry the whole gravel: the
+    // drawn ground has a point every two cells, and a narrower bank on the diagonal had notches 1 to 2.5 m deep cut into the road's edges
+    {
+      const W = meta.width, best = new Map<number, { d: number; y: number }>(), REACH = 5.5 + 2 * Math.SQRT2 * meta.mpp;                    // the road's half, and the far corner of the drawn cell its edge falls in
+      S.forEach((q, i) => {
+        const ci = (q.x - GRID.ox) / meta.mpp + W / 2, cj = (q.z - GRID.oz) / meta.mpp + meta.height / 2, y = Math.abs(want[i] - q.y) < 0.12 ? q.y : want[i], R = Math.ceil(REACH / meta.mpp) + 1;
+        for (let j = Math.floor(cj) - R; j <= cj + R; j++) for (let c = Math.floor(ci) - R; c <= ci + R; c++) { const d = Math.hypot(c - ci, j - cj) * meta.mpp, k = j * W + c; if (d > REACH || k < 0 || k >= heights.length) continue; const b = best.get(k); if (!b || d < b.d) best.set(k, { d, y }); }
+      });
+      let wide = 0;
+      for (const [k, b] of best) {
+        if (heights[k] > b.y - Math.max(1, 0.4 * b.d)) continue;
+        const c = k % W, x = (c - W / 2) * meta.mpp + GRID.ox, z = ((k - c) / W - meta.height / 2) * meta.mpp + GRID.oz; if (paved(x, z, 10) || (simPlan?.net && openTrackNear(simPlan.net, x, z, 7))) continue;
+        if (scenicFlat[k] && [...scenicData, ...hiddenData].some((q) => q.xz.some((p, n) => Math.hypot(p[0] - x, p[1] - z) < q.half + 8 && q.y[n] < heights[k] + 2))) continue;   // the bed of a road lower down
+        heights[k] = b.y - Math.max(0, b.d - 5) * 0.08; wide++;
+      }
+      console.log('scenic: rally stage bank widened, cells', wide);
+    }
     console.log('scenic: rally stage dips filled, cells', lift.size, 'eased into crossings', drop.size);
   }
   if (wild) console.log('marsh carve', JSON.stringify(wild.carve({ heights, W: meta.width, H: meta.height, mpp: meta.mpp, ox: GRID.ox, oz: GRID.oz })));
@@ -16049,7 +16129,7 @@ function frame(now: number): void {
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   utilGridUpdate?.(dt);
   if (landscape) { landscape.group.visible = !mapMode; if (!mapMode) landscape.update(camera.position); }
-  { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaApproach?.update(nf); luminaCity?.update(now * 0.001, nf, camera.position); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
+  { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaApproach?.update(nf); luminaCity?.update(now * 0.001, nf, camera.position, wx.cur.wet, THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1)); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
   if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
   if (replay.active) {
@@ -16462,7 +16542,7 @@ function frame(now: number): void {
     cityVisibility.update(camera, activeShadowLights, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3);
     if (renderBundles) { const ds = deferredBuilds?.stats(); cityBundles.step(performance.now(), (!ds || (ds.pending === 0 && ds.queued === 0)) && !asyncPipelines?.stats().pending); }
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3); }
-    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
+    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } const curbsTo = curbRange.update(camera.position, camera.projectionMatrix.elements[5]); if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist, curbsTo); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
     spatialCuller.update(camera, renderer, false, baseCullView, Math.max(castMin, tierCfg.cullShadowDist), shadowStride, sun);
     if (sunShadows?.csmNode && sun.shadow.needsUpdate) {
       sunShadows.requestUpdate(firstDriveFrame);
@@ -16661,7 +16741,7 @@ function frame(now: number): void {
     cityVisibility.viewDist = tierCfg.cityViewDist; cityVisibility.shadowDist = tierCfg.cityShadowDist;
     cityVisibility.update(camera, csm ? csm.lights : [sun], i % 3, 3);
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, i % 3, 3); }
-    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
+    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } const curbsTo = curbRange.update(camera.position, camera.projectionMatrix.elements[5]); if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist, curbsTo); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
     spatialCuller.update(camera, renderer, false, tierCfg.cullViewDist, tierCfg.cullShadowDist, tierCfg.shadowStride);
     if (csm) csm.update();
     const t2 = performance.now();

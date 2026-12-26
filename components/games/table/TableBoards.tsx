@@ -181,7 +181,7 @@ export function DominoTable({ state, you, myTurn, names, onMove }: BoardProps) {
   if (keys.length === 1) first.current = keys[0];
   if (keys.join() !== seen.current.keys.join()) seen.current = { keys, fresh: keys.find(k => !seen.current.keys.includes(k)) ?? '' };
   const anchor = keys.includes(first.current) ? keys.indexOf(first.current) : Math.floor(keys.length / 2);
-  const { layout, unit } = useMemo(() => fitChain(st.line, anchor, size.w, size.h, 56), [state, anchor, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { layout, unit } = useMemo(() => fitChain(st.line, anchor, size.w, size.h, inPlace() ? 70 : 56), [state, anchor, size]); // eslint-disable-line react-hooks/exhaustive-deps
   const cx = (layout.minX + layout.maxX) / 2, cy = (layout.minY + layout.maxY) / 2;
   const theirs = st.counts?.[them] ?? 0;
 

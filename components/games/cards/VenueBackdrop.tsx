@@ -3,6 +3,7 @@
 // string lights, fireflies, rain, rising lanterns. Also the felt table surface itself, dressed per venue.
 import React from 'react';
 import './venues.css';
+import { LyingTable, inPlace } from '../table/LyingTable';
 import type { Venue } from '../../../services/gamerNet/cosmetics/catalog';
 
 /** Venues with a rendered room in public/games/parlor/art. */
@@ -88,8 +89,10 @@ export function VenueBackdrop({ venue, className = '' }: { venue: Venue; classNa
 }
 
 /** The table surface: felt, a padded rail and an inlaid ring, dressed for the venue. */
-export function FeltTable({ venue, children, className = '', shape = 'oval', testId }: { venue: Venue; children: React.ReactNode; className?: string; shape?: 'oval' | 'rect'; testId?: string }) {
+export function FeltTable({ venue, children, className = '', shape = 'oval', testId, fit, flat }: { venue: Venue; children: React.ReactNode; className?: string; shape?: 'oval' | 'rect'; testId?: string;
+  /** its rows can outgrow it (LyingTable) */ fit?: boolean; /** a picture of a table, not one to play at */ flat?: boolean }) {
   const style = { '--felt-c': venue.felt.center, '--felt-m': venue.felt.mid, '--felt-e': venue.felt.edge, '--rail': venue.rail } as React.CSSProperties;
+  if (!flat && inPlace()) return <LyingTable testId={testId} fit={fit} top={<div className={`vt vt-${shape} vt-v-${venue.id}`} style={style} aria-hidden="true"><div className="vt-felt"><div className="vt-lamp" /></div></div>}>{children}</LyingTable>;
   return (
     <div className={`vt vt-${shape} vt-v-${venue.id} ${className}`} style={style}>
       <div className="vt-felt" data-testid={testId}>

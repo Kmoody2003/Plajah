@@ -71,6 +71,7 @@ export function joinTown(groups: THREE.Object3D[], into: THREE.Object3D) {
     mesh.name = `town:${(first.material as THREE.Material).name || 'surface'}`;
     mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder; mesh.layers.mask = first.layers.mask;
     mesh.matrixAutoUpdate = false;
+    mesh.userData.drawRangeCulls = true;   // the range set below only leaves out what is off screen (playkit/render/plajahScenery.ts)
     mesh.onBeforeRender = (_r, _s, cam) => {
       const f = seenBy(cam);
       let a = 0, b = spans.length - 1;

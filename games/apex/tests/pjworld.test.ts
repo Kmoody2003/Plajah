@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { buildPJWorld, decodePJWorld, encodePJWorld, packOct, pjWorldReady, unpackOct, type PJMaterial, type PJWorldPart } from '../../../playkit/world/pjworld/format';
+import { buildPJWorld, decodePJWorld, encodePJWorld, packOct, pjWorldReady, SURFACE_CLASSES, unpackOct, type PJMaterial, type PJWorldPart } from '../../../playkit/world/pjworld/format';
 import { objectLevel, visibleClusters, type PJView } from '../../../playkit/world/pjworld/cull';
 import { classSpan } from '../../../playkit/world/pjworld/format';
 import { Ranges } from '../../../playkit/world/pjworld/ranges';
@@ -179,4 +179,46 @@ test('line segments are kept whole and in order, in runs the GPU can index, and 
   const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
   const seen = visibleClusters(w, { viewProj: vp.elements, camera: [150, 10, -2000], pixelScale: 1, maxErrorPx: 1, shadow: false, range: { eye: [150, 10, -2000], view: 500, shadow: 100 } } as unknown as PJView);
   assert.equal(seen.length, w.clusterCount);
+});
+
+test('a colour per placement multiplies the model colours, and a mirrored placement is wound the other way', async () => {
+  const { mergePlacements } = await import('../../../playkit/world/pjworld/merge');
+  const tri = { key: 't', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), colors: new Float32Array(9).fill(0.5), indices: new Uint32Array([0, 1, 2]) };
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], M = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const p = mergePlacements({ object: 'o', level: 0, material: 'm', castShadow: true, colors: true, placements: [{ key: 't', matrix: I, color: [1, 0.5, 0] }, { key: 't', matrix: M, mirrored: true }] }, () => tri);
+  assert.deepEqual([...p.colors!.subarray(0, 3)], [0.5, 0.25, 0]); assert.deepEqual([...p.colors!.subarray(9, 12)], [0.5, 0.5, 0.5]);
+  assert.deepEqual([...p.indices], [0, 1, 2, 3, 5, 4]);
+});
+
+test('the general material keeps its place in the class list, and its two-sided form is never culled by facing', async () => {
+  await pjWorldReady;
+  assert.deepEqual(SURFACE_CLASSES.slice(0, 11), ['opaque', 'glass', 'stained', 'facade', 'cityGlass', 'ground', 'plain', 'paint', 'line', 'mapped', 'mappedBoth']);   // a saved world stores the number
+  const part = (material: string) => ({ object: material, level: 0, material, castShadow: true, maxDist: -1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) });
+  const w = buildPJWorld('two', [part('one'), part('both')], [mat('one', 'mapped'), mat('both', 'mappedBoth')]), f = new Float32Array(w.clusters);
+  assert.ok(f[w.classRanges.mapped[0] * 16 + 7] < 1); assert.equal(f[w.classRanges.mappedBoth[0] * 16 + 7], 1);
+});
+
+test('charts: every triangle is kept once, a chart is one plane of one material, small and curved faces stay out', async () => {
+  const { chartParts, chartedId } = await import('../../../playkit/world/pjworld/charts');
+  // a 4 x 4 m wall in two halves, a 0.5 m2 triangle beside it, and a triangle with bent normals
+  const pos = [0, 0, 0, 4, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 5, 1, 0, 5, 0, 1, 5, 0, 0, 9, 4, 0, 9, 0, 4, 9], nor = [...Array(7)].flatMap(() => [0, 0, 1]).concat([0.6, 0, 0.8, 0, 0, 1, 0, 0, 1]);
+  const part = { object: 'o', level: 0, material: 'm', castShadow: true, positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 7, 8, 9]) };
+  const r = chartParts([part, { ...part, material: 'g' }], [mat('m', 'opaque'), mat('g', 'glass')], 1.5);
+  assert.equal(r.charts.length, 1); assert.deepEqual(r.charts[0].plane.map((v) => v + 0), [0, 0, 1, 0]); assert.equal(r.charts[0].area, 16);
+  assert.equal(r.parts.reduce((n, p) => n + p.indices.length, 0), 24);                                       // nothing lost or doubled
+  const on = r.parts.filter((p) => p.material === chartedId('m')); assert.equal(on.length, 1); assert.equal(on[0].indices.length, 6); assert.ok(Array.from(on[0].aux!).every((v) => v === 1));
+  assert.equal(r.materials.find((m) => m.id === chartedId('m'))!.surface, 'charted'); assert.equal(r.parts.filter((p) => p.material === 'g')[0].indices.length, 12);
+});
+
+test('lamp lists: a pixel and its depth lead back to the point that was drawn there, jittered and reversed cameras included', async () => {
+  const { projectionRays } = await import('../../../playkit/world/pjworld/lampLists');
+  const near = 0.3, far = 3000, W = 1920, H = 1080, p5 = 1.7, p0 = p5 * H / W, view = { axes: [1, 0, 0, 0, 1, 0, 0, 0, 1], camera: [10, 20, 30] } as never;
+  for (const reversed of [false, true]) for (const j of [0, 0.004]) {
+    const a = reversed ? near / (far - near) : -far / (far - near), b = reversed ? near * far / (far - near) : -near * far / (far - near);
+    const P = [p0, 0, 0, 0, 0, p5, 0, 0, j, -2 * j, a, -1, 0, 0, b, 0], q = [3, -2, -25], w = -q[2];   // a point 25 m ahead of the eye
+    const px = ((P[0] * q[0] + P[8] * q[2]) / w + 1) / 2 * W, py = (1 - (P[5] * q[1] + P[9] * q[2]) / w) / 2 * H, z = (a * q[2] + b) / w;
+    const r = projectionRays(view, W, H, P), d = P[14] / (z + P[10]);
+    assert.ok(Math.abs(d - 25) < 1e-6);
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(r[i] + (r[12 + i] + r[4 + i] * px + r[8 + i] * py) * d - ([10, 20, 30][i] + q[i])) < 1e-6);
+  }
 });

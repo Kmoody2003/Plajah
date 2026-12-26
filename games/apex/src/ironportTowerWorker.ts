@@ -20,6 +20,7 @@ export interface TowerWorkerRequest {
   numbers?: number[];
   plinth?: number;
   fold?: Record<string, string>;
+  pack?: boolean;
 }
 
 self.onmessage = (ev: MessageEvent<TowerWorkerRequest>) => {
@@ -31,6 +32,7 @@ self.onmessage = (ev: MessageEvent<TowerWorkerRequest>) => {
       transfers.push(c.positions.buffer, c.normals.buffer, c.uvs.buffer, c.indices.buffer);
       if (c.ids) transfers.push(c.ids.buffer);
     }
+    if (result.pack) { const p = result.pack; transfers.push(p.positions.buffer, p.normals.buffer, p.uvs.buffer, p.indices.buffer); if (p.ids) transfers.push(p.ids.buffer); }
     (self as unknown as Worker).postMessage({ id: req.id, ok: true, result }, transfers);
   } catch (err) {
     (self as unknown as Worker).postMessage({

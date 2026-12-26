@@ -58,7 +58,7 @@ GPU time the towers add, in ms (render passes only; our culling passes are not i
 ### What this does not show
 
 - Apex's towers are already well batched: they cost 1 to 4 ms, not the 140 ms measured in dense scenes. The gain has to come from moving the rest of the city (props, streetscape, buildings loaded from files) into this format. That is untested.
-- Not supported yet: environment reflections, Radiance, fog, local lights, motion vectors, reversed depth, transparency, streaming, vegetation. The lab lights both renderers with one sun and one sky light only.
+- Not supported yet: environment reflections, Radiance, fog, local lights, motion vectors, reversed depth (added 12-25, last section), transparency, streaming, vegetation. The lab lights both renderers with one sun and one sky light only.
 - Detail levels are tested on the CPU side; the lab holds only one level.
 - One GPU. Nothing measured on Intel, AMD, Apple or phones.
 
@@ -276,3 +276,136 @@ Shared by every Playkit game (`playkit/render/`):
 
 In Apex: `replayPacer.ts` shows a replay at the fastest rate the machine holds evenly (`?replaypace=0` turns it off), and the governor never lowers the
 quality tier in a replay. Damage goes onto whichever shell the replay draws. Test: `games/apex/tools/perf/replayLab.mjs`.
+
+## Era Clash 3D: any game's scenery (2026-12-25)
+
+Step 1 of `docs/PLAYKIT_LIVING_SURFACES.md`. `?pjworld` in Era Clash 3D, off by default, not committed.
+
+- **Any game:** `playkit/render/plajahScenery.ts`. `take(group)` finds the still meshes it can draw, hands them over and leaves the rest with three. A piece that later moves, hides or changes goes back to three on the next frame. A material written in nodes is taken only when its maker describes it (`plajahSurface.ts`).
+- **In the renderer:** reversed depth; classes `mapped` and `mappedBoth` (colour, relief and occlusion/roughness/metalness pictures on the mesh's UVs); a colour per placement; pictures of any size (`fit`); up to 12 point lights; ambient light; a turned environment map; three's PCFSoft shadow filter; a game's own haze as WGSL (`air`), which stays in the game (`core/plajahHaze.ts`).
+- **Taken in Era Clash:** 116 meshes, 141,513 triangles, mostly harbour boats and props. About 490 to 900 are refused as "written in nodes": the buildings and ground need the weathering rules of step 3.
+
+**Pictures** (`scripts/eraclash3d/plajahCompare.mjs`, 1600x900, three and Plajah in one session, moving pixels left out). Harbour boats: mean difference 0.57/255 by day, 0.34 by night. The other views are mostly swaying grass and leaves in the mask, so their means say nothing; by eye the bell matches, and the window slits measured 0.00 at night. For this comparison Plajah filters pictures at 1x as three does there, and three is made to refresh every object. In play Plajah filters at 8x and is sharper.
+
+**Speed:** no gain at the harbour. Six blocks each by turns, headless: render() 108-130 ms with three, 110-131 with Plajah; three's draws 725 to 627. Too little of the scene is taken to matter.
+
+**Apex:** old and new renderer code give identical pictures in the tower lab (8 pairs, largest difference 0).
+
+Not tested: a phone or integrated GPU, a full play-through with the switch on, Ravencrest, the 3-cascade ultra tier (only the first two cascades are read), instanced meshes with colours in a running game (unit test only).
+
+### Found on the way
+- **Era Clash's sky light is missing in the shipped game.** Background shader building skips the one-time draws that make three's reflection map, so it stays black. `playkit/render/skyReflections.ts` makes it properly; `?skylight` turns it on. It changes the whole look, so it waits for Kenne. Any other game with background shader building should be checked.
+- **three r184 leaves old sky light on plain materials.** With no nodes on the material, only the first object drawn with it gets fresh values (`NodeMaterialObserver.needsRefresh`). Plajah's copy is the right one.
+- The fitted reflection curve used for Apex's materials is up to four times too dark on rough surfaces seen edge on. The new classes use three's table. Apex's keep the fit, so its look has not moved.
+
+## Living surfaces, step 2: the wet night block (2026-12-25)
+
+The lab test of `docs/PLAYKIT_LIVING_SURFACES.md`: 100 of Apex's towers on a street grid, wet, 20 street lamps, two cars with headlamps, driven at 30 m/s. `games/apex/living-lab.html`, run with `games/apex/tools/livingLab.mjs`. Plain WebGPU into the game's four pictures, timed on the card, modes taking turns frame by frame. No game uses any of it yet. Not committed.
+
+**Median card time of the frame, final run**
+
+| | RTX 4070 laptop, 1080p | Intel Arc (built in), 720p | Picture against today's |
+|---|---|---|---|
+| Renderer today | 2.50 ms | 10.50 ms | |
+| Depth first, then shade only what is in front | 1.68 | 6.95 | identical |
+| **Depth first + lamp lists** | **1.27** | **5.17** | **identical** |
+| Depth first + lamp lists + surface memory | 1.45 | 5.88 | mean 1.0-1.3/255, 1-2% of pixels over 12 |
+
+The laptop's clocks move between runs (today's renderer read 1.8-2.5 and 7-15 ms), so compare within a run only. The order never changed.
+
+**Keep:** `PJWorldRenderer.drawDepth` + `PJTarget.depthDone`, and `lampLists.ts` (which lamps reach each 16-pixel square). Together they halve the lab's frame. **They did not do that in Apex: see the next section.**
+
+**Stop: surface memory** (`charts.ts`, `surfaceMemory.ts`; kept as an experiment). Why it lost:
+- Highlights, headlamps and car shadows must be worked out live, and they are most of the cost. What can be remembered (material and still bounce) is at most 27-30% of the frame, and asking, filling and reading back cost more than that saved.
+- It breaks even when the wall and road material costs about four times what it does now (`?heavy=4`: 1.48 against 1.49 ms, Intel 10.46 against 10.57).
+- At 30 m/s with 48 tiles a frame, 450-620 tiles were always waiting and 6-8% of pixels were over 12/255 off; at 70 m/s up to 1,290 tiles and 4-12%. Part of that is a coarser tile standing in, part the normal shader without the lamps' stored bounce. After a lamp went out, the tiles took about 10 frames to catch up.
+- The pool stayed at 2,070 tiles (107 MB), but only by remembering nothing beyond about 60 m. Without that limit one 1080p view wanted 2,900-4,200 tiles.
+
+**Not shown:** the lab has no sun shadow maps, sky reflections, three.js cars or post effects, so the saving as a share of a real Apex frame will be smaller. Phones were not tried. Chrome here always gets the NVIDIA card; Playwright's own Chromium gets the Intel one.
+
+**Checked:** Apex's tower lab is pixel-identical before and after these renderer changes (8 pairs); `pjworld.test.ts` 13/13.
+
+## Depth first and lamp lists in Apex: no real gain (2026-12-25)
+
+`threeHost.ts` `PJLeanShading`, in Apex behind `?pjlean=1` (lamp lists), `?pjlean=depth` or `?pjlean=both`, together with `?pjcity=1` / `?pjworld=1`.
+Off by default, not committed. `window.pjLean` switches them while playing.
+
+Grand Circuit at night, four held frames of a drive, RTX 4070 laptop, 1459x820, card timestamps, modes taking turns. Saved per frame against the renderer as it is
+(median of 43 paired rounds; minus = slower):
+
+| Stop | Scene now | Lamp lists | No lamps at all (the most lists could save) | Depth first |
+|---|---|---|---|---|
+| 1 (still loading) | 41.3 ms | 0.29 | 0.50 | -3.87 |
+| 2 | 10.2 | 0.02 | 0.07 | -1.89 |
+| 3 | 16.7 | 0.04 | 0.25 | -5.37 |
+| 4 | 13.9 | 0.09 | 0.20 | -0.01 |
+
+- **Depth first loses.** It draws the geometry twice, and in Apex geometry is the cost: 8 to 10 million city triangles are held here (0.7 to 1.2 million drawn in a frame), the lab had 138,000.
+- **Lamp lists cost 0.01-0.02 ms and save next to nothing**, because lamps on Plajah's surfaces cost at most 0.25 ms. The road, cars and trees are three's and are not covered.
+  They are now made from each square's viewing directions (`LampLists` 'directions'), with no depth pass; the first version needed one and cost 5 ms.
+- **What would help:** drawing fewer triangles. Measured later: the waste was far curbs, not hidden buildings (the next two sections).
+
+Pictures: identical in all four outputs at stops 2 to 4, with and without anti-aliasing jitter. Stop 1 was still loading and differed from itself.
+Tool: `games/apex/tools/perf/fpsLab.mjs <tag> "<query>" --tod=night --near --raw --still=4`. It warns when no lamp lists were made: three marks every view that is not the
+window's size as having a viewport, which silently switched them off at a lowered drawing size in an earlier version.
+
+**Limits:** the laptop was busy (other programs, card memory nearly full, low clocks), the game held itself at its low tier, and frame rate was not usable. Intel was not tried in the game.
+**Lesson:** a lab scene needs the game's triangle count before its speed says anything about the game.
+
+## How much of Apex's city is hidden (2026-12-25)
+
+Four held frames of a night drive on the Grand Circuit (`?pjcity=1&pjworld=1`), RTX 4070 laptop, 1459x820, card timestamps, 43 rounds with the ways taking turns.
+Tool: `games/apex/tools/perf/fpsLab.mjs <tag> "<query>" --tod=night --near --raw --still=4 --hidden` (`hiddenCity.js`).
+
+| Stop | Triangles drawn | Own no pixel | A depth-pyramid culler would skip | Curbs over 1 km away | Whole city costs | Saved by that culler | Saved by a 600 m limit on curbs |
+|---|---|---|---|---|---|---|---|
+| 1 (still loading) | 1,244k | 94% | 81% | 714k | 6.5 ms | 4.6 | 4.4 |
+| 2 | 913k | 95% | 86% | 571k | 4.1 | 0.6 | 0.6 |
+| 3 | 830k | 96% | 86% | 552k | 6.9 | 3.9 | 3.6 |
+| 4 | 687k | 98% | 86% | 459k | 2.9 | 0.7 | 0.9 |
+
+Costs and savings are medians of paired rounds in ms and spread widely (stop 2, culler: 0.1 to 4.1 between quarters); the laptop was busy.
+
+- **Curbs and sidewalks are the waste**, not buildings: 57-67% of all triangles are curbs over a kilometre away. They have no distance limit (`maxDist: -1` in `pjCity.ts` takeCurb, copied
+  from three). A 600 m limit saved as much as full hidden-surface culling, and the picture was identical at stops 2 to 4 (stop 1 was still loading and differed from itself).
+- **Stand-ins (impostors) for far buildings: not worth building here.** Buildings beyond 1 km are 0-51k triangles. Leaving out everything past 400 m saved no more than the curb limit, and
+  it removes buildings you can see.
+- **Hidden-surface culling adds little** once the curbs are limited (0 to 0.3 ms more).
+- **Choosing what to draw costs 1.4-1.9 ms** of card time by itself, whatever is then drawn. Doing all arenas' first steps together, then their second, did not help. Cause not found.
+- Pieces are full (121 of 124 triangles), so sorting them by size gains nothing.
+
+Not measured: heights (map, photo mode, hills, trains), where far curbs may be in view, so the limit must be checked there; day; other courses; Intel; the default game, where three draws the curbs,
+also without a limit. The first run's exact numbers were void: its check shader had failed unnoticed; the tool now stops on that.
+
+## Curbs have a distance limit now (2026-12-26)
+
+`cityCurbs.ts` `CurbRange`, on in the normal game and with `?pjcity`; `?curbs=all` draws them at any distance as before. A chunk is drawn within 600 m, or 40 m for every metre
+the eye is above that chunk if that is more, times the zoom. So from 15 m up and higher the reach grows, and from 250 m up every chunk is drawn.
+
+Same held frame with the limit on and off (`fpsLab.mjs ... --still=<n> --curbs`, `curbCheck.js`), RTX 4070 laptop, low tier, Grand Circuit, 60 paired rounds:
+
+| Renderer | Stop | Card time | Saved, quarter / median / quarter |
+|---|---|---|---|
+| three (the normal game), day | 2 | 28.4 ms | 3.4 / 3.5 / 3.6 |
+| three, night | 1 | 27.6 | 0.3 / 3.0 / 3.2 |
+| three, night | 2 | 26.1 | 2.6 / 2.7 / 2.8 |
+| Plajah (`?pjcity=1`), day | 2 | 16.3 | -1.1 / 0.4 / 2.3 |
+
+- Picture: identical at the two settled night stops from the street and 10, 30, 80 and 250 m above it. By day, 7 (three) and 21 (Plajah) pixels differed at +10 m, none at the other heights
+  (those day comparisons left out the bottom 2% of the picture; fixed for the night run). At each run's first stop the city was still loading and the frame differed from itself, so it says nothing.
+- Processor time: no difference that stands out of the noise.
+- Not measured: Intel, the high tier, hills, other courses, a moving drive (whether a chunk is seen to appear).
+
+**On the move, from the hills and from the train (normal game, day, low tier, 1920 x 1080).** `fpsLab.mjs --still=0 --route=drive:30,hill,rail --keep`
+(`curbRoute.js`) holds a frame at many stops and draws it twice with all curbs, twice with the limit, and once with none. It counts only pixels that hold
+still in both repeats; the frame with none shows whether curbs were in the picture at all.
+
+| Where | Stops | Stops that differ | Most pixels that visibly differ, of 2 million |
+|---|---|---|---|
+| Drive on the Grand Circuit | 34 | 8 | 14 |
+| Road spots with the clearest view of curbs past the limit (978 tried, 235 see any over the land) | 14 | 9 | 245 |
+| Passenger lines above ground, from seat height without the coach round you (290 tried, 75 see any) | 14 | 6 | 12 |
+
+The 245 are a pale line one pixel high along the far river bank, seen from the industrial circuit over 1 km away. Left as it is: covering it would take a reach
+of well over a kilometre at street level. A real ride (20 stops) said nothing: the train was going into its tunnel and no curb was in view. Not tried: night on the
+move, the high tier, Intel, and watching it at full speed by eye.
