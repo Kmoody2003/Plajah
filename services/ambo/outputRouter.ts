@@ -211,6 +211,9 @@ export interface ProgramTake extends TakeTransition { seq: number; }
 
 type Listener = (m: OutputMessage) => void;
 
+/** Whether a stack shows a camera, app or network feed. */
+const hasLiveFeed = (stack: LiveStack): boolean => Object.values(stack).some(l => l?.content.kind === 'LIVE');
+
 /**
  * The studio side. Owns the channel, tracks outputs, and broadcasts state.
  * Deliberately dumb: it sends the whole stack rather than diffs, because a
@@ -244,6 +247,11 @@ export class OutputRouter {
           if (msg?.type === 'OUTPUT_WINDOW_CLOSED' && typeof msg.outputId === 'string') {
             this.nativeOpen.delete(msg.outputId);
             this.windows.delete(msg.outputId);
+          }
+          // Sent in order with the closes, so a window closed and reopened on another display ends up
+          // open here, and one that failed to open does not stay marked as open.
+          if (msg?.type === 'OUTPUT_WINDOW_STATUS' && typeof msg.outputId === 'string') {
+            if (msg.active) this.nativeOpen.add(msg.outputId); else this.nativeOpen.delete(msg.outputId);
           }
         });
       } catch { /* */ }
@@ -408,20 +416,23 @@ export class OutputRouter {
     const existing = this.windows.get(output.id);
     if (existing && !existing.closed) { existing.focus(); return true; }
 
-    // Windows app: open via window.open(?amboOut=…&amboDisplay=…&amboTitle=…) FIRST so
-    // MainWindow's NewWindowRequested attaches a borderless fullscreen WinUI Window on the
-    // target display with e.NewWindow — keeping window.opener LIVE in the same renderer
-    // process for direct zero-copy GPU canvas output (no WebRTC streaming). Falls back to
-    // OPEN_OUTPUT_WINDOW only if window.open returns null.
+    // Windows app: the output gets its own process. Opened with window.open it shares the studio's
+    // main thread, and every bit of operator UI work (typing, dragging, opening a panel) takes frames
+    // off the projector. It hears the studio over BroadcastChannel and composites for itself.
+    // The exception is a camera or app feed: that stream lives in the studio window, and only a window
+    // opened by it can show the feed without encoding it, so then the two share a process.
     if (isWindowsApp()) {
+      if (this.nativeOpen.has(output.id)) return true;
       const displayIndex = output.screenIndex ?? output.displayIndex ?? 1;
       const title = output.name || 'Stage Output';
       const url = OutputRouter.outputUrl(output.id, { displayIndex, title });
-      const w = window.open(url, `ambo_${output.id}`, 'popup=yes,menubar=no,toolbar=no,location=no,status=no');
-      if (w) {
-        this.windows.set(output.id, w);
-        this.nativeOpen.add(output.id);
-        return true;
+      if ([this.lastStack, ...(this.lastCue?.stacks ?? [])].some(hasLiveFeed)) {
+        const w = window.open(url, `ambo_${output.id}`, 'popup=yes,menubar=no,toolbar=no,location=no,status=no');
+        if (w) {
+          this.windows.set(output.id, w);
+          this.nativeOpen.add(output.id);
+          return true;
+        }
       }
       postNativeMessage({
         type: 'OPEN_OUTPUT_WINDOW',

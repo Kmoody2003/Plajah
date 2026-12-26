@@ -7,14 +7,15 @@
 //   studio window, silent renderer   -> LOCAL (scope 'preview:<src>'): free-running, silent,
 //                                       commandable by the transport bar, never published.
 //   output window (setVideoSyncRole('follower')) -> FOLLOWER of 'program:<src>': seeks to the
-//                                       predicted position, then nudges playbackRate / hard-seeks.
+//                                       predicted position, then trims playbackRate; it seeks
+//                                       again only when the clip itself was moved.
 //   a 2nd audible renderer of the same clip in the studio (device monitors, multiview)
 //                                    -> SHADOW: muted + unrouted follower, so the room never
 //                                       hears the clip twice.
 //
 // Wire: BroadcastChannel 'ambo-video-sync-v1' {VSYNC | VHELLO | VCMD}.
 import {
-  applyCommand, driftDecision, predictedPosition, signedDrift, DEFAULT_DRIFT,
+  applyCommand, driftDecision, positionJumped, predictedPosition, signedDrift, DEFAULT_DRIFT,
   type VideoCommand, type VideoTransport,
 } from './videoSyncMath';
 import { ClockEstimator, clockNow, setClockOffset } from './clockSync';
@@ -70,6 +71,7 @@ export function snapshot(el: HTMLVideoElement, key: string): VideoTransport {
     volume: num(el.volume, 1),
     muted: !!el.muted,
     ended: !!el.ended,
+    buffering: !el.paused && !el.ended && el.readyState < 3,
   };
 }
 
@@ -103,9 +105,13 @@ function onWire(m: Wire) {
     const rx = now();
     for (const t of m.items) {
       const id = videoId('program', t.key);
+      // The operator moved the clip (seek, restart): go there now, whatever the cooldown says. A loop
+      // wrapping is not a move: the prediction wraps with it.
+      const before = latest.get(id)?.t;
+      const moved = !!before && positionJumped({ ...before, loop: t.loop, duration: t.duration }, t.pos, t.anchorMs, MOVED_SEC);
       latest.set(id, { t, rxAt: rx });
       const set = followers.get(id);
-      if (set) for (const el of set) follow(el, t, id);
+      if (set) for (const el of set) { if (moved) lastSeek.delete(el); follow(el, t, id, moved); }
     }
   }
 }
@@ -242,11 +248,15 @@ export const hasMaster = (key: string) => (masters.get(videoId('program', key))?
 // ── follower side ────────────────────────────────────────────────────────────
 
 const STALE_MS = 2000;
-const SEEK_COOLDOWN_MS = 500;
+/** Rest between drift seeks, so one that lands late is trimmed by speed instead of seeked again. */
+const SEEK_COOLDOWN_MS = 5000;
+/** The studio's clip departing this far from its own timeline was moved by someone, not late. */
+const MOVED_SEC = 0.75;
 const LEAD_SEC = 0.05;
-const MAX_LEAD_MS = 800;
+const MAX_LEAD_MS = 2500;
+const MOVED_DRIFT = { ...DEFAULT_DRIFT, seekAt: 0.3 };
 
-function follow(el: HTMLVideoElement, t: VideoTransport, id: string) {
+function follow(el: HTMLVideoElement, t: VideoTransport, id: string, moved = false) {
   try {
     const rx = latest.get(id)?.rxAt;
     // Authority gone quiet (closed / crashed): free-run rather than freeze on stale numbers.
@@ -254,6 +264,14 @@ function follow(el: HTMLVideoElement, t: VideoTransport, id: string) {
     const n = now();
     const pred = predictedPosition(t, n);
     el.loop = t.loop;
+    if (t.buffering) {
+      // The studio's clip is loading. Wait for it if we are in front, but do not jump: a hiccup there
+      // must not freeze the picture here.
+      const ahead = signedDrift(el.currentTime, pred, t.loop, Number.isFinite(el.duration) ? el.duration : t.duration);
+      if (moved && el.readyState >= 1 && Math.abs(ahead) > 0.3) el.currentTime = pred;
+      if (ahead > 0.1 && !el.paused) el.pause();
+      return;
+    }
     if (!t.playing || t.ended) {
       if (!el.paused) el.pause();
       if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - pred) > 0.04) el.currentTime = pred;
@@ -263,7 +281,7 @@ function follow(el: HTMLVideoElement, t: VideoTransport, id: string) {
     if (el.readyState < 1 || el.seeking) return;
     const dur = Number.isFinite(el.duration) ? el.duration : t.duration;
     const d = signedDrift(el.currentTime, pred, t.loop, dur);
-    const dec = driftDecision(d, pred, t.rate, DEFAULT_DRIFT);
+    const dec = driftDecision(d, pred, t.rate, moved ? MOVED_DRIFT : DEFAULT_DRIFT);
     if (dec.action === 'seek') {
       const last = lastSeek.get(el) ?? 0;
       if (n - last < SEEK_COOLDOWN_MS) {

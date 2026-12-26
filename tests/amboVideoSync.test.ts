@@ -6,9 +6,9 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   predictedPosition, signedDrift, driftDecision, applyCommand, hasEnded, reanchor, positionJumped, transportChanged, formatClock,
-  DEFAULT_DRIFT, type VideoTransport,
+  type VideoTransport,
 } from '../services/ambo/videoSyncMath';
-import { attachVideo, command, getInfo, hasMaster, videoId, _resetVideoSyncForTests } from '../services/ambo/videoSync';
+import { attachVideo, command, getInfo, hasMaster, setVideoSyncRole, snapshot, videoId, VIDEO_SYNC_CHANNEL, _resetVideoSyncForTests } from '../services/ambo/videoSync';
 
 const T = (o: Partial<VideoTransport> = {}): VideoTransport => ({
   key: 'a.mp4', playing: true, rate: 1, pos: 10, anchorMs: 1_000_000, loop: false, duration: 60, volume: 1, muted: false, ...o,
@@ -44,19 +44,22 @@ describe('signedDrift', () => {
 
 describe('driftDecision', () => {
   test('dead zone: nothing', () => assert.deepEqual(driftDecision(0.02, 5, 1), { action: 'none', rate: 1 }));
-  test('ahead -> slow down, within +/-4%', () => {
+  test('ahead -> slow down, within +/-12%', () => {
     const d = driftDecision(0.08, 5, 1);
-    assert.equal(d.action, 'nudge'); assert.ok(d.rate < 1 && d.rate >= 0.96);
+    assert.equal(d.action, 'nudge'); assert.ok(d.rate < 1 && d.rate >= 0.88);
   });
-  test('behind -> speed up, within +/-4%', () => {
+  test('behind -> speed up, within +/-12%', () => {
     const d = driftDecision(-0.08, 5, 1);
-    assert.equal(d.action, 'nudge'); assert.ok(d.rate > 1 && d.rate <= 1.04);
+    assert.equal(d.action, 'nudge'); assert.ok(d.rate > 1 && d.rate <= 1.12);
   });
   test('nudge scales with the error', () => {
     assert.ok(driftDecision(-0.1, 5, 1).rate > driftDecision(-0.04, 5, 1).rate);
   });
-  test('>= 120 ms hard seeks to the prediction', () => {
-    assert.deepEqual(driftDecision(0.12, 7.5, 1), { action: 'seek', to: 7.5, rate: 1 });
+  test('a gap under 1.5 s is closed by speed: a seek would freeze the picture', () => {
+    for (const d of [0.12, -0.3, 0.9, -1.4]) assert.equal(driftDecision(d, 7.5, 1).action, 'nudge');
+  });
+  test('>= 1.5 s seeks to the prediction', () => {
+    assert.deepEqual(driftDecision(1.5, 7.5, 1), { action: 'seek', to: 7.5, rate: 1 });
     assert.equal(driftDecision(-3, 7.5, 1).action, 'seek');
   });
   test('NaN drift seeks', () => assert.equal(driftDecision(NaN, 1, 1).action, 'seek'));
@@ -122,14 +125,14 @@ describe('change detection', () => {
   test('formatClock', () => { assert.equal(formatClock(75), '01:15'); assert.equal(formatClock(3725), '1:02:05'); assert.equal(formatClock(NaN), '00:00'); });
 });
 
-// A follower whose element starts 0.9 s late, runs 0.3% fast, with a 40 ms seek
-// latency, steered only by driftDecision every 250 ms heartbeat: must lock < 100 ms.
+// A follower whose element starts late, runs 0.3% fast, with a real clip's 2 s seek latency, steered
+// only by driftDecision every 250 ms heartbeat: must lock < 100 ms without seeking over and over.
 describe('follower convergence (simulation)', () => {
-  function simulate(opts: { startOffset: number; speedErr: number; loop?: boolean; seconds: number }) {
+  function simulate(opts: { startOffset: number; speedErr: number; loop?: boolean; seconds: number; settle?: number }) {
     const dt = 0.01, hb = 0.25;
     const auth = T({ loop: !!opts.loop, duration: 20, pos: 0, anchorMs: 0 });
     let el = auth.pos + opts.startOffset, elRate = 1, seekUntil = -1, pendingSeek = 0;
-    let worst = 0, lockedAt = -1;
+    let worst = 0, lockedAt = -1, seeks = 0;
     const skew = (tSec: number) => Math.abs(signedDrift(el, predictedPosition(auth, tSec * 1000), !!opts.loop, 20));
     for (let t = 0; t < opts.seconds; t += dt) {
       if (seekUntil >= 0 && t >= seekUntil) { el = pendingSeek; seekUntil = -1; }
@@ -140,15 +143,22 @@ describe('follower convergence (simulation)', () => {
         const pred = predictedPosition(auth, t * 1000);
         const dec = driftDecision(signedDrift(el, pred, !!opts.loop, 20), pred, 1);
         elRate = dec.rate;
-        if (dec.action === 'seek') { pendingSeek = predictedPosition(auth, (t + 0.05) * 1000); seekUntil = t + 0.04; }
+        if (dec.action === 'seek') { seeks++; pendingSeek = predictedPosition(auth, (t + 1) * 1000); seekUntil = t + 2; }
       }
-      if (t > 3) { worst = Math.max(worst, skew(t)); if (lockedAt < 0) lockedAt = t; }
+      if (t > (opts.settle ?? 3)) { worst = Math.max(worst, skew(t)); if (lockedAt < 0) lockedAt = t; }
     }
-    return { worst, lockedAt };
+    return { worst, lockedAt, seeks };
   }
-  test('late start (0.9 s behind) locks inside 100 ms after 3 s', () => assert.ok(simulate({ startOffset: -0.9, speedErr: 0.003, seconds: 20 }).worst < 0.1));
-  test('early start (+2 s ahead) locks inside 100 ms', () => assert.ok(simulate({ startOffset: 2, speedErr: -0.003, seconds: 20 }).worst < 0.1));
-  test('looping clip across seams stays inside 100 ms', () => assert.ok(simulate({ startOffset: -0.4, speedErr: 0.004, loop: true, seconds: 60 }).worst < 0.1));
+  test('late start (0.3 s behind) locks inside 100 ms after 5 s, with no seek', () => {
+    const r = simulate({ startOffset: -0.3, speedErr: 0.003, seconds: 20, settle: 5 }); assert.ok(r.worst < 0.1); assert.equal(r.seeks, 0);
+  });
+  test('0.9 s behind locks inside 100 ms after 12 s, with no seek', () => {
+    const r = simulate({ startOffset: -0.9, speedErr: 0.003, seconds: 19, settle: 12 }); assert.ok(r.worst < 0.1); assert.equal(r.seeks, 0);
+  });
+  test('4 s ahead with seeks that land 1 s late: one seek, then speed closes the rest', () => {
+    const r = simulate({ startOffset: 4, speedErr: -0.003, seconds: 19, settle: 16 }); assert.ok(r.worst < 0.1); assert.equal(r.seeks, 1);
+  });
+  test('looping clip across seams stays inside 100 ms', () => assert.ok(simulate({ startOffset: -0.4, speedErr: 0.004, loop: true, seconds: 60, settle: 7 }).worst < 0.1));
 });
 
 // ── runtime registry with fake <video> elements ─────────────────────────────
@@ -210,7 +220,28 @@ describe('videoSync runtime', () => {
     assert.equal(info.controllable, false); assert.match(info.reason ?? '', /Live stream/);
     off(); _resetVideoSyncForTests();
   });
-  test('DEFAULT_DRIFT matches the spec (120 ms seek, 4% nudge)', () => {
-    assert.equal(DEFAULT_DRIFT.seekAt, 0.12); assert.equal(DEFAULT_DRIFT.maxNudge, 0.04);
+  test('the studio clip loading is reported as buffering, not as a pause', () => {
+    const v = new FakeVideo(); v.paused = false; v.readyState = 2;
+    const loading = snapshot(asEl(v), 'k'); assert.equal(loading.playing, false); assert.equal(loading.buffering, true);
+    v.paused = true; assert.equal(snapshot(asEl(v), 'k').buffering, false);
+  });
+  test('an output follows a slow studio clip by speed, and jumps only when the operator moves it', async () => {
+    _resetVideoSyncForTests(); setVideoSyncRole('follower');
+    const studio = new BroadcastChannel(VIDEO_SYNC_CHANNEL);
+    // A second listener hears each message too; one more turn lets the follower act on it.
+    const ear = new BroadcastChannel(VIDEO_SYNC_CHANNEL); let got: () => void = () => {};
+    for (const c of [studio, ear]) (c as any).unref?.();   // a failed assertion must not hang the run
+    ear.onmessage = e => { if (e.data?.type === 'VSYNC') got(); };
+    const heard = () => new Promise<void>(r => { got = () => setTimeout(r, 60); });
+    const say = async (o: Partial<VideoTransport>) => { studio.postMessage({ type: 'VSYNC', at: Date.now(), items: [T({ key: 'k', anchorMs: Date.now(), ...o })] }); await heard(); };
+    const v = new FakeVideo(); v.paused = false; v.currentTime = 10;
+    const off = attachVideo(asEl(v), { key: 'k', master: false });
+    await new Promise(r => setTimeout(r, 100));   // the channels are up
+    await say({ pos: 10.6 }); assert.equal(v.currentTime, 10); assert.ok(v.playbackRate > 1.05);
+    await say({ pos: 10.6, playing: false, buffering: true }); assert.equal(v.currentTime, 10); assert.equal(v.paused, false);
+    await say({ pos: 10.65 }); assert.equal(v.currentTime, 10);
+    await say({ pos: 40 }); assert.ok(Math.abs(v.currentTime - 40) < 0.5);
+    await say({ pos: 5 }); assert.ok(Math.abs(v.currentTime - 5) < 0.5);   // a second move right after the first
+    off(); studio.close(); ear.close(); _resetVideoSyncForTests();
   });
 });

@@ -23,6 +23,8 @@ export interface VideoTransport {
   muted: boolean;
   /** Clip ended (non-loop) and is parked on its last frame. */
   ended?: boolean;
+  /** Not playing only because it is loading, not because someone paused it. */
+  buffering?: boolean;
 }
 
 export type VideoCommand =
@@ -78,8 +80,16 @@ export interface DriftTuning {
   seekAt: number;
   /** Max rate nudge (fraction), e.g. 0.04 = +/-4 %. */
   maxNudge: number;
+  /** Drift (s) at which the nudge reaches its maximum. */
+  fullNudgeAt: number;
 }
-export const DEFAULT_DRIFT: DriftTuning = { deadZone: 0.03, seekAt: 0.12, maxNudge: 0.04 };
+/**
+ * A seek freezes the picture until the decoder has worked forward from the previous keyframe, which
+ * takes up to seconds on an ordinary clip. Seeking at 0.12 s therefore never converged: each seek
+ * landed late, read as drift, and caused the next one. The follower is silent, so changing its speed
+ * is invisible: that closes any gap under seekAt, and a seek is kept for a clip that really moved.
+ */
+export const DEFAULT_DRIFT: DriftTuning = { deadZone: 0.03, seekAt: 1.5, maxNudge: 0.12, fullNudgeAt: 0.4 };
 
 export type DriftAction =
   | { action: 'none'; rate: number }
@@ -95,7 +105,7 @@ export function driftDecision(drift: number, predicted: number, nominalRate: num
   const a = Math.abs(drift);
   if (!finite(drift) || a >= tune.seekAt) return { action: 'seek', to: predicted, rate: nominalRate };
   if (a < tune.deadZone) return { action: 'none', rate: nominalRate };
-  const frac = Math.min(tune.maxNudge, (a / tune.seekAt) * tune.maxNudge * 1.5);
+  const frac = Math.min(tune.maxNudge, (a / tune.fullNudgeAt) * tune.maxNudge);
   return { action: 'nudge', rate: nominalRate * (1 + (drift > 0 ? -frac : frac)) };
 }
 
