@@ -401,7 +401,7 @@ export const PLAJAH_GAMES_CATALOG: PlajahGameEntry[] = [
       scenes: [
         { headline: 'RACK THEM UP', subline: '8-ball and 9-ball by the full rules', callout: 'BLUE LANTERN POOL ROOM', imageUrl: '/games/pool/screenshots/break.jpg', accentColor: '#f2c94c' },
         { headline: 'BEAT THE HOUSE PRO', subline: 'Four regulars, or someone online', callout: 'RANKED OR WITH A FRIEND', imageUrl: '/games/pool/screenshots/match.jpg', accentColor: '#4fb58a' },
-        { headline: 'LEARN EVERY /games/pool/screenshots/', subline: 'Lessons, challenges and a coach', callout: 'PLAY POOL', imageUrl: '/games/pool/screenshots/lesson.jpg', accentColor: '#f2c94c' },
+        { headline: 'LEARN EVERY SHOT', subline: 'Lessons, challenges and a coach', callout: 'PLAY POOL', imageUrl: '/games/pool/screenshots/lesson.jpg', accentColor: '#f2c94c' },
       ],
     },
     achievementTriggers: ['pool8.first-win', 'pool8.streak-3', 'pool8.wins-10', 'pool8.rating-1400', 'pool9.first-win', 'pool9.streak-3', 'pool9.wins-10', 'pool9.rating-1400'],
