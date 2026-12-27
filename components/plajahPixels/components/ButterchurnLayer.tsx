@@ -84,7 +84,7 @@ const ButterchurnLayer: React.FC<Props> = ({
         // being rendered at full-window resolution, wasting GPU headroom for no visible
         // gain and contributing to long-set context exhaustion (see cleanup below).
         const dpr = Math.min(window.devicePixelRatio || 1, 2) * Math.max(.35, Math.min(1, renderScale));
-        const rect = canvas.getBoundingClientRect();
+        const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
         const w = Math.max(1, Math.round(rect.width || window.innerWidth));
         const h = Math.max(1, Math.round(rect.height || window.innerHeight));
         // butterchurn never touches the canvas's own backing store — it only tracks its
@@ -130,7 +130,7 @@ const ButterchurnLayer: React.FC<Props> = ({
         captureThumbnail(initName, 500);
 
         const onResize = () => {
-          const r = canvas.getBoundingClientRect();
+          const r = { width: canvas.clientWidth, height: canvas.clientHeight };
           const ww = Math.max(1, Math.round(r.width || window.innerWidth));
           const hh = Math.max(1, Math.round(r.height || window.innerHeight));
           const bw = Math.round(ww * dpr), bh = Math.round(hh * dpr);

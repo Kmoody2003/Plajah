@@ -232,7 +232,7 @@ vec3 rig(vec3 ro, vec3 rd, Hit h){
   }
   vec3 ts = ball - ro; float sd = length(ts);
   float a2 = max(2.0 - 2.0 * dot(rd, ts / sd), 0.0); float lr = 0.5 / sd;
-  float sparkle = step(0.8, h21(floor(rd.xy * iResolution.y * 0.15) + floor(iTime * 6.0)));
+  float sparkle = twinkle(rd.xy * 150.0, 0.55, 0.5, iTime * 3.0) * 1.6;
   acc += vec3(0.8, 0.85, 1.0) * smoothstep(lr * lr, lr * lr * 0.8, a2) * (0.1 + sparkle * (0.8 + KICK));
   vec3 axis = normalize(vec3(0.0, -0.35, -1.0));
   acc += laserCone(ro, rd, h, ball, axis, 0.55 * SPR, MT * 0.25, 12, lookC(2.0) * (0.5 + KICK * 0.9));

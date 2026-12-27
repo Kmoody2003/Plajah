@@ -93,7 +93,7 @@ vec3 rig(vec3 ro, vec3 rd, Hit h){
   // The ball itself: a sphere of tiny mirrors catching the pin spots.
   vec3 ts = ball - ro; float sd = length(ts);
   float a2 = max(2.0 - 2.0 * dot(rd, ts / sd), 0.0); float lr = 0.4 / sd;
-  float sparkle = step(0.8, h21(floor(rd.xy * iResolution.y * 0.15) + floor(iTime * 6.0)));
+  float sparkle = twinkle(rd.xy * 150.0, 0.55, 0.5, iTime * 3.0) * 1.6;
   acc += vec3(0.8, 0.85, 1.0) * smoothstep(lr * lr, lr * lr * 0.8, a2) * (0.08 + sparkle * 1.2);
   for (int i = 0; i < 6; i++){
     float f = fan(i, 6);
@@ -330,7 +330,7 @@ vec3 rig(vec3 ro, vec3 rd, Hit h){
   }
   vec3 ts = ball - ro; float sd = length(ts);
   float a2 = max(2.0 - 2.0 * dot(rd, ts / sd), 0.0); float lr = 0.55 / sd;
-  float sparkle = step(0.82, h21(floor(rd.xy * iResolution.y * 0.12) + floor(iTime * 4.0)));
+  float sparkle = twinkle(rd.xy * 125.0, 0.55, 0.5, iTime * 2.0) * 1.6;
   acc += vec3(0.8, 0.85, 1.0) * smoothstep(lr * lr, lr * lr * 0.8, a2) * (0.06 + sparkle);
   acc += vec3(0.8, 0.85, 1.0) * lr * lr * 0.4 / (a2 + lr * lr * 3.0);
   for (int i = 0; i < 4; i++){

@@ -17,7 +17,7 @@ interface LRCParsedLine {
 
 const VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y', 'A', 'E', 'I', 'O', 'U', 'Y']);
 
-const CaptionsOverlay: React.FC<CaptionsOverlayProps> = ({ config, analyser, isPlaying, audioRef }) => {
+const Captions: React.FC<CaptionsOverlayProps> = ({ config, analyser, isPlaying, audioRef }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const requestRef = useRef<number | null>(null);
     const lastFrameTimeRef = useRef(0);
@@ -93,7 +93,8 @@ const CaptionsOverlay: React.FC<CaptionsOverlayProps> = ({ config, analyser, isP
         if (!canvas) return;
         const updateSize = (w: number, h: number) => {
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            boundsRef.current = { width: w, height: h, dpr };
+            const k = Math.max(.05, Math.min(h / 720, w / (h > w ? 720 : 1280)));   // sizes are written for a 1280x720 picture (720 wide when tall), so every screen shows the same
+            boundsRef.current = { width: w / k, height: h / k, dpr: dpr * k };
             const dw = Math.round(w * dpr);
             const dh = Math.round(h * dpr);
             if (canvas.width !== dw || canvas.height !== dh) {
@@ -109,7 +110,7 @@ const CaptionsOverlay: React.FC<CaptionsOverlayProps> = ({ config, analyser, isP
             }
         });
         ro.observe(canvas);
-        const rect = canvas.getBoundingClientRect();
+        const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
         if (rect.width > 0 && rect.height > 0) updateSize(rect.width, rect.height);
         return () => ro.disconnect();
     }, []);
@@ -375,8 +376,6 @@ const CaptionsOverlay: React.FC<CaptionsOverlayProps> = ({ config, analyser, isP
         };
     }, [config, analyser, isPlaying, lines, audioRef]); // Added audioRef dependency
 
-    if (!config.enableCaptions) return null;
-
     return (
         <canvas 
             ref={canvasRef}
@@ -384,5 +383,8 @@ const CaptionsOverlay: React.FC<CaptionsOverlayProps> = ({ config, analyser, isP
         />
     );
 };
+
+/** Mounted only while lyrics are on, so turning them on later starts the drawing. */
+const CaptionsOverlay: React.FC<CaptionsOverlayProps> = p => p.config.enableCaptions ? <Captions {...p} /> : null;
 
 export default CaptionsOverlay;

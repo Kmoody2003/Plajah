@@ -24,6 +24,8 @@ export function setFluxQuality(q: FluxQuality) {
   window.dispatchEvent(new CustomEvent('plajah:flux-quality', { detail: q }));
 }
 
+import { STRIP, fluxStrip, stillImage } from '../ui/vizStills';
+
 interface Props {
   analyser: AnalyserNode | null;
   config: VisualizationConfig;
@@ -65,7 +67,7 @@ const FluxStage: React.FC<Props> = ({ analyser, config, isPlaying, id, songTrack
     const adapt = new AdaptiveScale(0.5, 1, 1);
     function resize() {
       const host = cv.parentElement!;
-      const r = host.getBoundingClientRect();
+      const r = { width: host.clientWidth, height: host.clientHeight };
       const w = quantizePx(r.width * DPR * adapt.scale), h = quantizePx(r.height * DPR * adapt.scale);
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     }
@@ -74,7 +76,7 @@ const FluxStage: React.FC<Props> = ({ analyser, config, isPlaying, id, songTrack
     ro.observe(cv.parentElement!);
 
     let raf = 0;
-    let lastResume = 0;
+    let lastResume = 0, clock = 0, lastNow = performance.now();
     function loop(now: number) {
       if (fluxPaced()) { if (adapt.scale !== 1) { adapt.scale = 1; resize(); } } else if (adapt.frame(now)) resize();
       const cfg = cfgRef.current;
@@ -125,7 +127,8 @@ const FluxStage: React.FC<Props> = ({ analyser, config, isPlaying, id, songTrack
           beat: 0,
         };
       }
-      const t = (now - start) / 1000;
+      clock += (now - lastNow) / 1000 * ((cfg.tuneSpeed ?? 50) <= 50 ? (cfg.tuneSpeed ?? 50) / 50 : 1 + ((cfg.tuneSpeed ?? 50) - 50) / 25); lastNow = now;
+      const t = clock;
       if (songRef.current) {
         const el = document.getElementById('__plajah_audio__') as HTMLAudioElement | null;
         if (el && !el.paused) (bands as any).song = { map: songRef.current, t: el.currentTime };
@@ -136,6 +139,10 @@ const FluxStage: React.FC<Props> = ({ analyser, config, isPlaying, id, songTrack
       );
       ctx.clearRect(0, 0, cv.width, cv.height);
       if (src) ctx.drawImage(src, 0, 0, cv.width, cv.height);
+      else {                                       // still getting ready: its shipped picture, softly, in the meantime
+        const u = fluxStrip(cfg.mode), pic = u && stillImage(u);
+        if (pic) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(pic, 0, 0, STRIP.w, STRIP.h, 0, 0, cv.width, cv.height); }
+      }
       raf = requestAnimationFrame(loop);
     }
     raf = requestAnimationFrame(loop);

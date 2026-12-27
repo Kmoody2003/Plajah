@@ -12,14 +12,15 @@
 //     gravity and drag-free ballistic motion. The emitter position is bindable to a track.
 // Colour parameter convention: < 0 = white / neutral, 0..1 = hue at 80% saturation.
 import type { FxEffect } from './effects';
+import { DISC_GLSL } from './particleKit';
 
-const KIT = `
+const KIT = DISC_GLSL + `
 float ph21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 vec2 ph22(vec2 p){ return vec2(ph21(p), ph21(p+vec2(19.19,7.7))); }
 vec3 pcol(float c){ if(c<0.0) return vec3(1.0); return hsv2rgb(vec3(fract(c),0.8,1.0)); }
 // shape: 0 disc, 1 streak, 2 star, 3 ring, 4 hex, 5 square, 6 soft bokeh
 float pshape(vec2 d, float r, float shape, vec2 dir, float streak){
-  if(shape<0.5){ float q=length(d)/r; return 1.0-smoothstep(0.55,1.0,q); }
+  if(shape<0.5) return pdisc(d,r);
   if(shape<1.5){ float along=dot(d,dir), across=dot(d,vec2(-dir.y,dir.x)); float a=abs(along)/(r*streak), b=abs(across)/(r*0.35); return (1.0-smoothstep(0.6,1.0,a))*(1.0-smoothstep(0.4,1.0,b)); }
   if(shape<2.5){ float ang=atan(d.y,d.x); float star=0.55+0.45*pow(abs(cos(ang*2.0)),8.0); float q=length(d)/(r*star); return 1.0-smoothstep(0.5,1.0,q); }
   if(shape<3.5){ float q=length(d)/r; return (1.0-smoothstep(0.75,1.0,q))*smoothstep(0.45,0.7,q); }

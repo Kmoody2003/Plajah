@@ -1,49 +1,24 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import {
-    Play, Pause, Upload, Volume2, VolumeX, Disc, Square,
-    Settings, Sliders, Sparkles, Music, Cpu, Layers, Type,
-    Video, Image, Trash2, X, Plus, Wand2, RefreshCw, Layers2, Captions, Radio,
-    Save, FolderOpen, CheckCircle, Grid3x3, Piano, Gauge, Activity, Box,
-    Monitor, Maximize2, EyeOff, Eye, Circle, Tv, ArrowRight,
-    Download, Send, Loader2, SkipBack, SkipForward, Film, LayoutGrid,
-    Repeat, Shuffle, Grid, Users,
-} from 'lucide-react';
+import { Sparkles, Video, Image, Trash2, X, Wand2, RefreshCw, Layers2, FolderOpen, Box, Monitor, Eye, Download, Send, Loader2 } from 'lucide-react';
 import { AmboLedWallCanvas } from '../scripture/AmboLedWallCanvas';
 import PixelsWatchFolderLoopDeck from './components/PixelsWatchFolderLoopDeck';
 import { uploadVideo, createVideoPlaylist, postToFeed, auth } from '../../services/backendService';
-import AudioVisualizer from './components/AudioVisualizer';
-import StudioStage from './components/StudioStage';
-import FluxStage from './components/FluxStage';
-import SceneRail from './components/SceneRail';
-import ClipGrid from './components/ClipGrid';
 import ClipLauncher from './components/ClipLauncher';
 import type { LauncherLayer } from './components/ClipLauncher';
-import ButterchurnLayer from './components/ButterchurnLayer';
-import ShaderLayer from './components/ShaderLayer';
 import PostProcessLayer from './components/PostProcessLayer';
-import ShaderPanel, { SHADER_LIBRARY, DEFAULT_SHADER_SRC } from './components/ShaderPanel';
-import LibraryRail, { type LibrarySource } from './ui/LibraryRail';
+import ShaderPanel, { SHADER_LIBRARY } from './components/ShaderPanel';
+import type { LibrarySource } from './ui/LibraryRail';
 import { UniversalLibraryPanel } from '../shared/UniversalLibrary/UniversalLibraryPanel';
-import ShaderInspector from './ui/ShaderInspector';
-import PixelsInspector from './ui/PixelsInspector';
-import { SCENE_CATALOG } from './engine/sceneCatalog';
-import MidiNotesScene from './components/MidiNotesScene';
-import ThreeScene, { Three3DConfig, Three3DVariant, Three3DCamera } from './components/ThreeScene';
+import type { Three3DConfig } from './components/ThreeScene';
 import { LottieLayer, HtmlLayer, FpsMeter, LayersPanel, OverlayState } from './components/ExtraLayers';
 import MatteLayer, { MatteSettings } from './components/MatteLayer';
 import MattePanel from './components/MattePanel';
 import { MatteEngine } from './engine/matting/matteEngine';
 import { MidiController, MidiStatusHud } from './components/MidiController';
-import Controls from './components/Controls';
-import DraggablePanel from './components/DraggablePanel';
 import MotionCouncilPanel from '../motion/council/MotionCouncilPanel';
 import { PIXELS_APPLY_KINDS, pixelsTargetFrameRate } from '../../services/motion/council/motionApply';
-import {
-    AtDepth, DepthProvider, InspectorProvider, Inspector, ModeBar, SettingsShell,
-    surfacesForMode, type PixMode,
-} from './ui/shell';
-import ThemeGenerator from './components/ThemeGenerator';
+import { InspectorProvider } from './ui/shell';
 import GlobalLighting from './components/GlobalLighting';
 import SegmentationLayer from './components/SegmentationLayer';
 import TextOverlay, { TEXT_FONTS, ensureFontLoaded } from './components/TextOverlay';
@@ -60,11 +35,17 @@ import CaptionsOverlay from './components/CaptionsOverlay';
 import ColorPaletteEditor from './components/ColorPaletteEditor';
 import { getSilentAnalyser } from './engine/silentAnalyser';
 import { VisualizationConfig, VisualizerMode, AudioState, BackgroundMedia, BlendMode, isStudioMode, isFluxMode } from './types';
-import { generateThemeFromMood, generateVideoLoop, LiveLyricsSession } from './services/geminiService';
+import { generateVideoLoop, LiveLyricsSession } from './services/geminiService';
 import { saveProject, loadProject, saveProjectToCloud, listCloudProjects, loadCloudProject, deleteCloudProject } from './services/projectService';
 import { usePixelsProject } from './usePixelsProject';
 import { PIXELS_COEDIT_KIND, type PixelsLook, type PixelsProjectDoc } from './pixelsProjectDoc';
 import { CollabDock } from '../collab/CollabDock';
+import { LookDecks, LookSource, WordDecks, hasLook, useDecks, withWords, type LookState } from './ui/LookPicture';
+import { LookSliders, LookWall, Slide, SongBar, Tempo, WordsPanel, lineAt, paletteLook, useWaveform, type Listen } from './ui/PlayParts';
+import { OPENING, lookId, lookName, type LookItem } from './ui/looks';
+import { TOOLS, type Tool } from './ui/tools';
+import type { Overlays, ProgramState } from './components/ProgramOutView';
+import './ui/pixels.css';
 
 const DEFAULT_CONFIG: VisualizationConfig = {
     name: "Midnight Neon",
@@ -131,14 +112,14 @@ const DEFAULT_CONFIG: VisualizationConfig = {
     lumBassBrightness: 1.0,
     lumMidColorCycle: 0.5,
     lumTrebleFlicker: 0.5,
-    enableText: true,
-    textContent: "PLAJAH PIXELS",
+    enableText: false,
+    textContent: "Your words here",
     textColor: "#FFFFFF",
     textSize: 120,
-    textOutline: true,
+    textOutline: false,
     textShatter: false,
     textShatterIntensity: 1.0,
-    textFont: 'Inter',
+    textFont: 'Outfit',
     textGradient: false,
     textGradientColors: ['#FF00CC', '#00CCFF'],
     textGradientAngle: 0,
@@ -189,13 +170,18 @@ export interface PlajahPixelsPlatformBridge {
     onClose: () => void;
 }
 
-/* Four of the tab ids disagree with the label the user actually sees:
-   colors is Palette, ambient is FX, text is Chat, ai is Clips. The inspector
-   header has to match the tab, so it maps id -> visible label, not id -> id. */
-const TAB_TITLES: Record<string, string> = {
-    core: 'Core', colors: 'Palette', ambient: 'FX', stage: 'Stage',
-    text: 'Chat', ai: 'Clips', midi: 'MIDI', tracks: 'Tracks',
-};
+interface OnAir { look: LookState; layers: LauncherLayer[]; matte: MatteSettings; overlay: Overlays; bg1: BackgroundMedia[]; bg2: BackgroundMedia[]; words: number }
+type Shape = 'wide' | 'led' | 'tall';
+const SHAPES: [Shape, string][] = [['wide', 'Main 16:9'], ['led', 'LED wall 32:9'], ['tall', 'Tall 9:16']];
+const SIZES: Record<Shape, [number, number]> = { wide: [1920, 1080], led: [3840, 1080], tall: [1080, 1920] };
+const FADES: [string, number][] = [['Cut', 0], ['1 s', 1], ['3 s', 3]];
+const NO_LAYERS: LauncherLayer[] = [];
+/** Settings about this computer, not the picture: they apply to Preview and Live alike. */
+const BOTH = ['targetFrameRate', 'gpuGenerators', 'unifyOverlays', 'workerCompositor', 'enableLiveCaptions'] as const;
+const easy = (c: VisualizationConfig): VisualizationConfig => ({ ...c, enableBlur: false, enableMosaic: false, enableLayer2: false, enableBassShake: false, particleCount: Math.min(c.particleCount, 30), glowIntensity: Math.min(c.glowIntensity, 5) });
+/** Two looks with the same key are the same picture with its controls moved, so no fade is needed. */
+const pictureKey = (l: LookState) => [l.milk && 'milk', l.notes && 'notes', l.three && l.three.scene + l.three.variant, l.mode, l.src].filter(Boolean).join('|');
+const wordsOf = (c: VisualizationConfig) => JSON.stringify(Object.entries(c).filter(([k]) => k.startsWith('text') || k === 'enableText').sort());
 
 const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void; initialMode?: VisualizerMode }> = ({ platform, onExit, initialMode }) => {
     // Program-out popup mode: render only visualizer, no UI
@@ -221,46 +207,31 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     const liveSessionRef = useRef<LiveLyricsSession | null>(null);
     // Virtual time ref for LRC sync in platform mode — keeps currentTime in sync with the platform player
     const platformTimeRef = useRef<{ currentTime: number }>({ currentTime: 0 });
-    const [showTracklist, setShowTracklist] = useState(false);
 
-    const [config, setConfig] = useState<VisualizationConfig>(() => initialMode ? { ...DEFAULT_CONFIG, mode: initialMode } : DEFAULT_CONFIG);
+    const [config, setConfig] = useState<VisualizationConfig>(() => ({ ...DEFAULT_CONFIG, mode: initialMode ?? OPENING[1], ...(platform ? { enableText: true, textFrom: 'title' as const } : null) }));
     const [audioState, setAudioState] = useState<AudioState>({ isPlaying: false, currentTime: 0, duration: 0, volume: 0.8 });
     const [bgMedia1, setBgMedia1] = useState<BackgroundMedia[]>([
         { url: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1200", type: "image", id: "default-gradient-base" },
-        { url: "https://assets.mixkit.co/videos/preview/mixkit-abstract-laser-lights-background-loop-41851-large.mp4", type: "video", id: "default-laser-video" },
         { url: "https://images.unsplash.com/photo-1550745165-9bc0b252726f?q=80&w=1200", type: "image", id: "default-cyberpunk-base" }
     ]);
     const [bgMedia2, setBgMedia2] = useState<BackgroundMedia[]>([
         { url: "https://images.unsplash.com/photo-1541701494587-cb58502866ab?q=80&w=1200", type: "image", id: "default-stars-overlay" },
-        { url: "https://assets.mixkit.co/videos/preview/mixkit-bokeh-lights-of-a-festive-city-at-night-42171-large.mp4", type: "video", id: "default-bokeh-video" },
         { url: "https://images.unsplash.com/photo-1508739773434-c26b3d09e071?q=80&w=1200", type: "image", id: "default-misty-overlay" }
     ]);
-    const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-    const [activeTab, setActiveTab] = useState<'core' | 'colors' | 'ambient' | 'stage' | 'text' | 'ai' | 'midi' | 'tracks'>('core');
     const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
 
     // ─── Studio engine UI ───
-    const [showRail, setShowRail] = useState(true);
-    /* ── Shell (Proposal 2) ──────────────────────────────────────────────
-       Pixels had no top-level mode: it had independent booleans that could
-       be in any of eight combinations, most of which nobody wants. These
-       three named jobs drive those booleans, so only the sensible
-       combinations are reachable from the bar. */
-    // Compose is the default: one look, no deck, load a song and it reacts. Perform — the clip
-    // launcher — is the step up for someone playing a set, not the thing a newcomer meets first.
-    const [pixMode, setPixMode] = useState<PixMode>('compose');
-    const [inspectorOpen, setInspectorOpen] = useState(true);
+    // Play is the simple screen. Perform adds the clip grid and every tool, around the same pictures.
+    const [pixMode, setPixMode] = useState<'play' | 'perform'>('play');
+    const [playTab, setPlayTab] = useState<'look' | 'words'>('look');
+    const [tool, setTool] = useState<Tool>('Looks');
+    const [findTool, setFindTool] = useState('');
+    const [libraryOpen, setLibraryOpen] = useState(false);
+    const [shape, setShape] = useState<Shape>('wide');
+    const [black, setBlack] = useState(false);
     const [dockEl, setDockEl] = useState<HTMLDivElement | null>(null);
-    const [showMatte, setShowMatte] = useState(false);
-    const [showClipGrid, setShowClipGrid] = useState(false); // compose default — the effect below keeps it in sync with the mode
+    const pageRef = useRef<HTMLDivElement>(null);
     const [showWatchFolderDeck, setShowWatchFolderDeck] = useState(false); // Watch folder random loop player
-    /* One job, one set of surfaces. The booleans stay the source of truth so
-       nothing else in the studio has to change; the mode just picks them. */
-    useEffect(() => {
-        const { deck, render } = surfacesForMode(pixMode);
-        setShowClipGrid(deck);
-        setShowRenderPanel(render);
-    }, [pixMode]);
     // The real composite: the full ordered layer stack emitted by the ClipLauncher.
     const [liveLayers, setLiveLayers] = useState<LauncherLayer[]>([]);
     const liveLayersRef = useRef<LauncherLayer[]>([]);
@@ -283,29 +254,57 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
        Starts on the user's chosen mode (or Stage), ready to react immediately to audio. */
     const [shaderSrc, setShaderSrc] = useState<string | null>(null);
     const [shaderStart, setShaderStart] = useState(() => performance.now());
-    const [libraryGeneratorMode, setLibraryGeneratorMode] = useState<VisualizerMode>(initialMode ?? config.mode ?? VisualizerMode.Stage);
+    const [libraryGeneratorMode, setLibraryGeneratorMode] = useState<VisualizerMode | null>(initialMode ?? OPENING[1]);
     // iParam0..3 for the look on the canvas. Owned here so the Library rail, the inspector and
     // ShaderLayer all read one source; seeded from the selected work's declared defaults.
     const [shaderParams, setShaderParams] = useState<number[]>([0.5, 0.5, 0.5, 0.5]);
     const [shaderError, setShaderError] = useState<string | null>(null);
-    const [showShaderPanel, setShowShaderPanel] = useState(false);
-    const [showMotionCouncil, setShowMotionCouncil] = useState(false); // Motion Council + Studio Roster (floating)
-    // Per-layer shaders from clip launcher (layerIdx → shader state)
-    type LayerShaderEntry = { src: string; blendMode: string; opacity: number; params: number[]; startTimeMs: number };
-    const [layerShaders, setLayerShaders] = useState<Record<number, LayerShaderEntry | null>>({});
     // Synthesia-style MIDI falling-notes scene (driven by live MIDI input).
     const [midiNotes, setMidiNotes] = useState(false);
     // 3D mode (React Three Fiber) — null = off.
     const [three3d, setThree3d] = useState<Three3DConfig | null>(null);
-    const [showThreePanel, setShowThreePanel] = useState(false);
+    // Overlay layers (Lottie + HTML/URL) and the matte layer.
+    const [overlay, setOverlay] = useState({
+        lottieUrl: '', lottieOn: false, lottieOpacity: 0.9,
+        htmlUrl: '', htmlOn: false, htmlOpacity: 0.9, htmlInteractive: false,
+    });
+    const [matteSettings, setMatteSettings] = useState<MatteSettings>({ mode: 'none', thresh: 0.30, scale: 1.0, react: true });
+    // Eco eases the load on Live without touching the settings themselves.
+    const [eco, setEco] = useState(false);
+
+    // ── Preview and Live ────────────────────────────────────────────────────────
+    // Everything you touch changes the Preview. Live is a copy made when you press Take, or it follows along
+    // when "Straight to screens" is on. Settings about the machine rather than the picture always apply to both.
+    const edit = useMemo<LookState>(() => ({
+        config, src: shaderSrc, start: shaderStart, params: shaderParams, mode: libraryGeneratorMode,
+        milk: milkdrop, milkIdx: milkdropIdx, milkBlend: milkdropBlendMode, milkOpacity: milkdropLayerOpacity, notes: midiNotes, three: three3d,
+    }), [config, shaderSrc, shaderStart, shaderParams, libraryGeneratorMode, milkdrop, milkdropIdx, milkdropBlendMode, milkdropLayerOpacity, midiNotes, three3d]);
+    const staged: OnAir = { look: edit, layers: liveLayers, matte: matteSettings, overlay, bg1: bgMedia1, bg2: bgMedia2, words: 0 };
+    const stagedRef = useRef(staged); stagedRef.current = staged;
+    const [air, setAir] = useState<OnAir>(() => ({ ...staged, layers: [], look: { ...edit, mode: initialMode ?? OPENING[0] } }));
+    const [straight, setStraight] = useState(false);
+    const [fade, setFade] = useState(1);
+    const take = useCallback(() => { const n = stagedRef.current; setAir(a => ({ ...n, words: wordsOf(a.look.config) === wordsOf(n.look.config) ? a.words : a.words + 1 })); }, []);
+    // Take after the next render, once whatever was just picked or opened is in the Preview.
+    const [takeNext, setTakeNext] = useState(0), touched = useRef(false);
+    useEffect(() => { if (takeNext) take(); }, [takeNext, take]);
+    const toggleStraight = (on: boolean) => { take(); setStraight(on); };
+    const onAir = straight ? staged : air;
+    const airConfig = useMemo(() => { const c = { ...onAir.look.config }; for (const k of BOTH) (c as any)[k] = config[k]; return eco ? easy(c) : c; }, [onAir.look.config, config, eco]);
+    const airLook = useMemo<LookState>(() => ({ ...onAir.look, config: airConfig }), [onAir.look, airConfig]);
+    const picKey = pictureKey(airLook), fadeMs = fade * 1000;
+    const pictures = useDecks(airLook, picKey, fadeMs), words = useDecks(airLook, straight ? 'straight' : String(air.words), fadeMs);
+    // A look that fills the screen hides the clips, so they rest while it is on.
+    const fills = !!(airLook.src || (airLook.mode && (isFluxMode(airLook.mode) || isStudioMode(airLook.mode)))) && !airLook.milk && !airLook.notes && !airLook.three;
+    const [covered, setCovered] = useState(false);
+    useEffect(() => { if (!fills) { setCovered(false); return; } const t = setTimeout(() => setCovered(true), fadeMs + 700); return () => clearTimeout(t); }, [fills, fadeMs]);
+    const airLayers = covered ? NO_LAYERS : onAir.layers;
+    /** A change that belongs on both pictures, such as the lyrics of a new song. */
+    const setBoth = useCallback((f: (c: VisualizationConfig) => VisualizationConfig) => { setConfig(f); setAir(a => ({ ...a, look: { ...a.look, config: f(a.look.config) } })); }, []);
 
     // ── Output: record · fullscreen/dismiss · program-out window ────────────────
     const rootRef = useRef<HTMLDivElement>(null);
     const [uiHidden, setUiHidden] = useState(false);
-    /* The settings tabs dock into the Inspector whenever it is open; the
-       sliding drawer is the fallback for when it is not. */
-    const settingsDocked = inspectorOpen && !uiHidden;
-
     // ── 3D Depth / Parallax camera ────────────────────────────────────────────
     const depthMouseRef  = useRef({ x: 0, y: 0 });
     const depthSmoothRef = useRef({ x: 0, y: 0 });
@@ -314,15 +313,15 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     const depthFgRef     = useRef<HTMLDivElement>(null);
     const depthRafRef    = useRef<number | null>(null);
     // Live refs — read each rAF frame so sliders update instantly without restarting the loop
-    const depthParallaxRef  = useRef(config.depthParallaxIntensity ?? 0.4);
-    const cameraFlyRef      = useRef(config.cameraFlyThrough ?? true);
-    const cameraFlySpeedRef = useRef(config.cameraFlySpeed ?? 1.0);
-    useEffect(() => { depthParallaxRef.current  = config.depthParallaxIntensity ?? 0.4; }, [config.depthParallaxIntensity]);
-    useEffect(() => { cameraFlyRef.current      = config.cameraFlyThrough ?? true;       }, [config.cameraFlyThrough]);
-    useEffect(() => { cameraFlySpeedRef.current = config.cameraFlySpeed ?? 1.0;          }, [config.cameraFlySpeed]);
+    const depthParallaxRef  = useRef(airConfig.depthParallaxIntensity ?? 0.4);
+    const cameraFlyRef      = useRef(airConfig.cameraFlyThrough ?? true);
+    const cameraFlySpeedRef = useRef(airConfig.cameraFlySpeed ?? 1.0);
+    useEffect(() => { depthParallaxRef.current  = airConfig.depthParallaxIntensity ?? 0.4; }, [airConfig.depthParallaxIntensity]);
+    useEffect(() => { cameraFlyRef.current      = airConfig.cameraFlyThrough ?? true;       }, [airConfig.cameraFlyThrough]);
+    useEffect(() => { cameraFlySpeedRef.current = airConfig.cameraFlySpeed ?? 1.0;          }, [airConfig.cameraFlySpeed]);
 
     useEffect(() => {
-        if (!config.enable3dDepth) {
+        if (!airConfig.enable3dDepth) {
             [depthBgRef, depthVizRef, depthFgRef].forEach(r => {
                 if (r.current) r.current.style.transform = '';
             });
@@ -381,7 +380,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             window.removeEventListener('mousemove', onMove);
             if (depthRafRef.current) cancelAnimationFrame(depthRafRef.current);
         };
-    }, [config.enable3dDepth]); // only restart when depth mode itself toggles
+    }, [airConfig.enable3dDepth]); // only restart when depth mode itself toggles
 
     // Always-on frame clock — one tick per displayed frame. The shared analyser
     // wrapper reads it to recompute the FFT at most once per frame no matter how
@@ -392,7 +391,6 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         raf = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(raf);
     }, []);
-    const [showProgramOutPicker, setShowProgramOutPicker] = useState(false);
     const programOutRef = useRef<Window | null>(null);
     const [isRecording, setIsRecording] = useState(false);
     const [showRenderPanel, setShowRenderPanel] = useState(false);
@@ -433,11 +431,44 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     const [reelloSuccess, setReelloSuccess] = useState(false);
     const audioDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
 
+    const [recSize, setRecSize] = useState<[number, number] | null>(null);
+    const shapeRef = useRef(shape); shapeRef.current = shape;
+    const blackRef = useRef(black); blackRef.current = black;
+    /** Live as one flat picture: every canvas in order, with its fade, colour and blend. */
+    const paintLive = useCallback((g: CanvasRenderingContext2D, w: number, h: number) => {
+        g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.filter = 'none';
+        g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+        if (blackRef.current) return;
+        for (const plane of [depthBgRef.current, depthVizRef.current, depthFgRef.current]) plane?.querySelectorAll('canvas').forEach(c => {
+            if (!c.width || !c.height || c.closest('[aria-hidden]')) return;
+            let alpha = 1, filter = 'none', mix = 'normal';
+            for (let e: HTMLElement | null = c; e && e !== plane; e = e.parentElement) {
+                const cs = getComputedStyle(e);
+                if (cs.display === 'none' || cs.visibility === 'hidden') return;
+                alpha *= parseFloat(cs.opacity || '1');
+                if (cs.filter !== 'none') filter = cs.filter;
+                if (cs.mixBlendMode !== 'normal') mix = cs.mixBlendMode;
+            }
+            g.globalAlpha = alpha; g.filter = filter;
+            g.globalCompositeOperation = mix === 'normal' ? 'source-over' : mix === 'plus-lighter' ? 'lighter' : mix as GlobalCompositeOperation;
+            try { g.drawImage(c, 0, 0, w, h); } catch { /* a picture from another site */ }
+        });
+        g.filter = 'none';
+    }, []);
+    // While recording, Live is laid out at full size and shown scaled down to fit its place.
+    useEffect(() => {
+        const el = rootRef.current, box = el?.parentElement; if (!el || !box) return;
+        if (!recSize || uiHidden) { el.style.width = el.style.height = el.style.transform = ''; return; }
+        const fit = () => { const k = Math.min(box.clientWidth / recSize[0], box.clientHeight / recSize[1]); el.style.width = recSize[0] + 'px'; el.style.height = recSize[1] + 'px'; el.style.transform = `scale(${k}) translate(-50%, -50%)`; };
+        fit(); const ro = new ResizeObserver(fit); ro.observe(box); return () => ro.disconnect();
+    }, [recSize, uiHidden]);
+
     const stopRecording = useCallback(() => {
         if (recordRafRef.current) { cancelAnimationFrame(recordRafRef.current); recordRafRef.current = 0; }
         const r = recRef.current; if (!r) return;
         try { r.recorder.stop(); } catch { /* */ }
-        recRef.current = null; setIsRecording(false);
+        recRef.current = null; setIsRecording(false); setRecSize(null);
+        if (recordFullRef.current) setUiHidden(false);
     }, []);
 
     const startRecording = useCallback(async () => {
@@ -454,49 +485,25 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             const glCanvas = glCanvasRef.current;
             const root = rootRef.current;
             if (glCanvas && (glCanvas as any).captureStream && !recordFullRef.current && root) {
-                // FAST: composite EVERY visible canvas in the Pixels root (GL composite
-                // + DOM overlays) into a 2D record canvas, and capture that — so the
-                // recording is the full output, not just one layer. Hidden per-layer
-                // source canvases (inside [aria-hidden]) are skipped.
-                const MIX: Record<string, GlobalCompositeOperation> = {
-                    normal: 'source-over', screen: 'screen', multiply: 'multiply', overlay: 'overlay',
-                    'plus-lighter': 'lighter', lighten: 'lighten', darken: 'darken',
-                    difference: 'difference', exclusion: 'exclusion', 'color-dodge': 'color-dodge', 'hard-light': 'hard-light',
-                };
+                // Everything on Live, painted into one canvas at full size whatever size it is shown at here.
+                const [w, h] = SIZES[shapeRef.current];
+                setRecSize([w, h]);
+                await new Promise(r => setTimeout(r, 120));
                 const rec = document.createElement('canvas');
-                rec.width = glCanvas.width || 1920;
-                rec.height = glCanvas.height || 1080;
+                rec.width = w; rec.height = h;
                 recordCanvasRef.current = rec;
                 const rctx = rec.getContext('2d')!;
-                // Composite the visual depth planes only (bg → viz → fg), skipping
-                // toolbar/panel canvases and hidden per-layer sources.
-                const planes = [depthBgRef.current, depthVizRef.current, depthFgRef.current].filter(Boolean) as HTMLElement[];
                 let lastDraw = 0;
                 const drawAll = () => {
                     const now = performance.now();
-                    if (now - lastDraw >= 32) {    // throttle to ~30fps — halves the per-frame readback + encode cost
-                        lastDraw = now;
-                        rctx.globalCompositeOperation = 'source-over'; rctx.globalAlpha = 1;
-                        rctx.fillStyle = '#000'; rctx.fillRect(0, 0, rec.width, rec.height);
-                        for (const plane of planes) {
-                            plane.querySelectorAll('canvas').forEach(cv => {
-                                const c = cv as HTMLCanvasElement;
-                                if (c === rec || c.width === 0 || c.height === 0) return;
-                                if (c.closest('[aria-hidden]')) return; // skip hidden per-layer sources
-                                const cs = getComputedStyle(c);
-                                if (cs.display === 'none' || cs.visibility === 'hidden') return;
-                                rctx.globalAlpha = parseFloat(cs.opacity || '1');
-                                rctx.globalCompositeOperation = MIX[cs.mixBlendMode] || 'source-over';
-                                try { rctx.drawImage(c, 0, 0, rec.width, rec.height); } catch { /* tainted/none */ }
-                            });
-                        }
-                    }
+                    if (now - lastDraw >= 32) { lastDraw = now; paintLive(rctx, w, h); }    // 30 a second
                     recordRafRef.current = requestAnimationFrame(drawAll);
                 };
                 drawAll();
                 videoStream = (rec as any).captureStream(30);
                 usedCanvas = true;
             } else {
+                setUiHidden(true);      // the whole tab is recorded, so let Live fill it
                 videoStream = await (navigator.mediaDevices as any).getDisplayMedia({
                     video: { frameRate: { ideal: 60, max: 60 }, width: { ideal: 3840 }, height: { ideal: 2160 } },
                     audio: false,
@@ -558,7 +565,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             recorder.onerror = (ev) => {
                 console.warn('[Plajah Pixels] MediaRecorder error:', (ev as any).error);
                 cleanupStreams();
-                recRef.current = null; setIsRecording(false);
+                recRef.current = null; setIsRecording(false); setRecSize(null);
             };
             recorder.onstop = () => {
                 const blob = new Blob(chunks, { type: mime });
@@ -586,7 +593,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             recRef.current = { recorder, stream: combinedStream };
             setIsRecording(true);
             setProxyRecordingGate(true); // pause background proxy transcodes while recording
-        } catch (e) { console.warn('[Plajah Pixels] recording failed/cancelled:', e); }
+        } catch (e) { console.warn('[Plajah Pixels] recording failed/cancelled:', e); setRecSize(null); if (recordFullRef.current) setUiHidden(false); }
     }, [stopRecording]);
 
     const toggleRecord = useCallback(() => { isRecording ? stopRecording() : startRecording(); }, [isRecording, startRecording, stopRecording]);
@@ -617,7 +624,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             // void while Mux transcodes (also confirms the visual actually rendered).
             let thumbnailFile: File | undefined;
             try {
-                const c = glCanvasRef.current;
+                const c = recordCanvasRef.current ?? glCanvasRef.current;
                 if (c && c.width > 0) {
                     const durl = c.toDataURL('image/jpeg', 0.72);
                     const tb = await (await fetch(durl)).blob();
@@ -693,7 +700,6 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         );
         if (!w) { alert('Popup blocked — allow popups for this site to use Program Output'); return; }
         programOutRef.current = w;
-        setShowProgramOutPicker(false);
     }, []);
 
     // Open program output on an external display and fullscreen it there.
@@ -732,6 +738,13 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         popup.addEventListener('load', () => { try { popup.document.documentElement.requestFullscreen?.(); } catch { /* */ } }, { once: true });
     }, [enterFullscreen]);
 
+    // ── The song: its name and the line being sung ──
+    const [audioFileName, setAudioFileName] = useState<string | undefined>(undefined);
+    const [listen, setListen] = useState<Listen>(platform ? 'platform' : 'file');
+    const fromPlatform = !!platform && listen === 'platform';
+    const songTitle = listen === 'mic' ? 'Live input' : fromPlatform ? platform!.currentTrackTitle : (audioFileName ?? '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+    const lyric = config.captionsSyncMode === 'lrc' ? lineAt(config.captionsText, audioState.currentTime) : fromPlatform ? platform!.currentCaption : '';
+
     // ── External-display feed ───────────────────────────────────────────────
     // Expose the live analyser so the program-out window (a separate, same-origin
     // window) can read it back via window.opener — Web Audio nodes can't cross a
@@ -750,81 +763,28 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     // REQUEST_STATE so a freshly-opened window catches up immediately.
     useEffect(() => {
         const ch = new BroadcastChannel('plajah-program-out');
-        // Layers may carry blob: media URLs that won't resolve in another window;
-        // strip those so the clone shows whatever IS shareable rather than throwing.
-        const shareLayers = liveLayers.map(l => ({
-            ...l,
-            clips: l.clips.map(c => (c && c.mediaUrl?.startsWith('blob:') ? { ...c, mediaUrl: undefined } : c)),
-        }));
-        const payload = {
-            type: 'STATE',
-            config, layers: shareLayers, isPlaying: audioState.isPlaying,
-            shaderSrc, shaderStart, libraryGeneratorMode, milkdrop, milkdropIdx, milkdropBlendMode, milkdropLayerOpacity,
-            midiNotes, three3d,
-            // For the stage "Mirror slicing" effect on the external display.
-            bgMedia1, bgMedia2,
+        // Clips from this computer's files only exist in this window, so the other one leaves them out.
+        const layers = airLayers.map(l => ({ ...l, clips: l.clips.map(c => (c && c.mediaUrl?.startsWith('blob:') ? { ...c, mediaUrl: undefined } : c)) }));
+        const payload: ProgramState & { type: 'STATE' } = {
+            type: 'STATE', layers, isPlaying: audioState.isPlaying, picKey, wordsKey: straight ? 'straight' : String(air.words), fadeMs, black, title: songTitle, line: lyric,
+            // Each window counts time from its own start, so the look's start travels as a time of day.
+            look: { ...airLook, start: airLook.start + performance.timeOrigin }, overlay: onAir.overlay, albumUrl: platform?.mediaImages?.[0],
+            bgMedia1: onAir.bg1, bgMedia2: onAir.bg2,
         };
         const send = () => { try { ch.postMessage(payload); } catch { /* unclonable → ignore */ } };
         ch.onmessage = (e) => { if (e.data?.type === 'REQUEST_STATE') send(); };
         send();
         return () => ch.close();
-    }, [config, liveLayers, audioState.isPlaying, shaderSrc, shaderStart, libraryGeneratorMode, milkdrop, milkdropIdx, milkdropBlendMode, milkdropLayerOpacity, midiNotes, three3d, bgMedia1, bgMedia2]);
+    }, [airLook, airLayers, onAir.overlay, onAir.bg1, onAir.bg2, audioState.isPlaying, picKey, air.words, straight, fadeMs, black, songTitle, lyric, platform?.mediaImages]);
+    // Where the song is, for timed lyrics on the second screen.
+    useEffect(() => { const ch = new BroadcastChannel('plajah-program-out'); ch.postMessage({ type: 'TIME', t: audioState.currentTime }); ch.close(); }, [audioState.currentTime]);
 
-    // ── Preview / Program (A/B) ──────────────────────────────────────────────────
-    // Program = the live full-screen output (driven by `config` + the mode flags),
-    // never disturbed while you audition. Preview = a small second pipeline that
-    // renders a STAGED 2D/scene or GLSL look. Take promotes Preview → Program.
-    const [previewOn, setPreviewOn] = useState(false);
-    const [editTarget, setEditTarget] = useState<'program' | 'preview'>('program');
-    const [previewConfig, setPreviewConfig] = useState<VisualizationConfig>(DEFAULT_CONFIG);
-    const [previewKind, setPreviewKind] = useState<'scene' | 'shader'>('scene');
-    const [previewShader, setPreviewShader] = useState<string | null>(null);
-    const previewShaderStartRef = useRef(0);
-
-    // Route a config patch to whichever side is being edited.
+    // A change from the clip grid. A scene there takes over from the look.
     const applyLook = useCallback((patch: Partial<VisualizationConfig>) => {
-        if (editTarget === 'preview') {
-            if (patch.mode !== undefined) setPreviewKind('scene');
-            setPreviewConfig(prev => ({ ...prev, ...patch }));
-        } else {
-            if (patch.mode !== undefined) {
-                setLibraryGeneratorMode(null);
-                setMilkdrop(false); setShaderSrc(null); setThree3d(null);
-            }
-            setConfig(prev => ({ ...prev, ...patch }));
-        }
-    }, [editTarget]);
-
-    const handleLayerShader = useCallback((
-        layerIdx: number, src: string | null, blendMode: string, opacity: number, params: number[]
-    ) => {
-        setLayerShaders(prev => ({
-            ...prev,
-            [layerIdx]: src ? { src, blendMode, opacity, params, startTimeMs: performance.now() } : null,
-        }));
-    }, []);
-
-    const handleShaderParamsChange = useCallback((layerIdx: number, params: number[]) => {
-        setLayerShaders(prev => {
-            const entry = prev[layerIdx];
-            if (!entry) return prev;
-            return { ...prev, [layerIdx]: { ...entry, params } };
-        });
-    }, []);
-
-    // Live driver-bus modulation (Steps 5a–5b). Shader layers carry per-index opacity;
-    // the bg/overlay media layers carry opacity multipliers fed into BackgroundLayer.
-    const [layerMod, setLayerMod] = useState<Record<number, { opacity?: number; blendAmount?: number }>>({});
-    const [bgMediaMod, setBgMediaMod] = useState<{ m1: number; m2: number }>({ m1: 1, m2: 1 });
-    const handleLayerModulation = useCallback((layerIdx: number, layerId: string, mod: { opacity?: number; blendAmount?: number }) => {
-        if (layerId === 'bg') {
-            if (mod.opacity != null) setBgMediaMod(p => (p.m1 === mod.opacity ? p : { ...p, m1: mod.opacity! }));
-        } else if (layerId === 'overlay') {
-            if (mod.opacity != null) setBgMediaMod(p => (p.m2 === mod.opacity ? p : { ...p, m2: mod.opacity! }));
-        } else {
-            setLayerMod(prev => ({ ...prev, [layerIdx]: { ...prev[layerIdx], ...mod } }));
-        }
-    }, []);
+        if (patch.mode !== undefined) clearLook();
+        setConfig(prev => ({ ...prev, ...patch }));
+    }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+    const clearLook = useCallback(() => { touched.current = true; setLibraryGeneratorMode(null); setShaderSrc(null); setMilkdrop(false); setMidiNotes(false); setThree3d(null); }, []);
 
     /* What the spine should call the thing on screen. Resolved from the source
        itself, so applyShaderLook and every other caller keep their signatures. */
@@ -838,7 +798,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     // clock so the piece begins at its beginning rather than mid-animation.
     const selectLook = useCallback((src: string) => {
         const work = SHADER_LIBRARY.find(w => w.src === src);
-        setLibraryGeneratorMode(null);
+        setLibraryGeneratorMode(null); setShaderError(null);
         setShaderSrc(src);
         setShaderStart(performance.now());
         setMidiNotes(false); setMilkdrop(false); setThree3d(null);
@@ -851,9 +811,8 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     // Every library pick lands here. A look is one of three things, and choosing one clears the
     // others — only one thing is ON the canvas at a time. This is the single door the deck's own
     // browser used to be a second, duplicate copy of.
-    const [pixLib, setPixLib] = useState<'universal' | 'classic'>(() => { try { return (localStorage.getItem('pixels.lib.v1') as any) || 'universal'; } catch { return 'universal'; } });
-    const setPixLibP = (v: 'universal' | 'classic') => { setPixLib(v); try { localStorage.setItem('pixels.lib.v1', v); } catch { /* */ } };
     const applySource = useCallback((source: LibrarySource) => {
+        touched.current = true;
         if (source.kind === 'shader') { selectLook(source.src); return; }
         if (source.kind === 'generator') {
             setShaderSrc(null); setMilkdrop(false); setThree3d(null); setMidiNotes(false);
@@ -868,60 +827,17 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         setMilkdrop(true);
     }, [selectLook]);
 
-    const applyShaderLook = useCallback((src: string) => {
-        if (editTarget === 'preview') {
-            setPreviewKind('shader'); previewShaderStartRef.current = performance.now(); setPreviewShader(src);
-        } else {
-            setLibraryGeneratorMode(null);
-            setMilkdrop(false); setMidiNotes(false); setThree3d(null);
-            setShaderError(null); setShaderStart(performance.now()); setShaderSrc(src);
-        }
-    }, [editTarget]);
-
-    // Take the staged Preview look to the live Program output.
-    const takeToProgram = useCallback(() => {
-        setMilkdrop(false); setThree3d(null); setMidiNotes(false);
-        if (previewKind === 'shader' && previewShader) {
-            setShaderError(null); setShaderStart(performance.now()); setShaderSrc(previewShader);
-        } else {
-            setShaderSrc(null); setConfig(prev => ({ ...prev, ...previewConfig }));
-        }
-    }, [previewKind, previewShader, previewConfig]);
-
-    const openPreview = useCallback(() => {
-        setPreviewOn(v => { const n = !v; setEditTarget(n ? 'preview' : 'program'); return n; });
-    }, []);
-    // Overlay layers (Lottie + HTML/URL) + perf HUD / mode.
-    const [overlay, setOverlay] = useState({
-        lottieUrl: '', lottieOn: false, lottieOpacity: 0.9,
-        htmlUrl: '', htmlOn: false, htmlOpacity: 0.9, htmlInteractive: false,
-    });
-    const [showLayersPanel, setShowLayersPanel] = useState(false);
+    const applyShaderLook = useCallback((src: string) => applySource({ kind: 'shader', src }), [applySource]);
+    const pickLook = useCallback((l: LookItem) => { if (lookId(stagedRef.current.look) !== l.id) applySource(l.source); }, [applySource]);
+    const goLook = useCallback((l: LookItem) => { pickLook(l); setTakeNext(n => n + 1); }, [pickLook]);
+    const tune = useCallback((patch: Partial<VisualizationConfig>) => { touched.current = true; setConfig(prev => ({ ...prev, ...patch })); }, []);
     const [showFps, setShowFps] = useState(false);
     const [perfMode, setPerfMode] = useState(false); // manual "eco" reductions
     const [perfAuto, setPerfAuto] = useState(false); // adaptive auto-scaler
-    const perfPrevRef = useRef<Partial<VisualizationConfig> | null>(null);
     const perfEngagedRef = useRef(false); // are the reductions currently applied?
     const overlayState: OverlayState = { ...overlay, set: (patch) => setOverlay(o => ({ ...o, ...patch })) };
 
-    // Apply / restore the perf reductions. Idempotent and stable — saves the
-    // user's values inside the functional updater so a restore is always exact.
-    const applyPerf = useCallback((on: boolean) => {
-        if (on === perfEngagedRef.current) return;
-        perfEngagedRef.current = on;
-        if (on) {
-            setConfig(prev => {
-                perfPrevRef.current = {
-                    enableBlur: prev.enableBlur, enableMosaic: prev.enableMosaic, enableLayer2: prev.enableLayer2,
-                    enableBassShake: prev.enableBassShake, particleCount: prev.particleCount, glowIntensity: prev.glowIntensity,
-                };
-                return { ...prev, enableBlur: false, enableMosaic: false, enableLayer2: false, enableBassShake: false, particleCount: Math.min(prev.particleCount, 30), glowIntensity: Math.min(prev.glowIntensity, 8) };
-            });
-        } else if (perfPrevRef.current) {
-            const restore = perfPrevRef.current; perfPrevRef.current = null;
-            setConfig(prev => ({ ...prev, ...restore }));
-        }
-    }, []);
+    const applyPerf = useCallback((on: boolean) => { perfEngagedRef.current = on; setEco(on); }, []);
 
     // Perf button cycles Off → Eco (manual) → Auto (adaptive) → Off.
     const togglePerfMode = useCallback(() => {
@@ -954,7 +870,6 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     }, [perfAuto, config.targetFrameRate, applyPerf]);
     const matteEngineRef = useRef<MatteEngine | null>(null);
     if (!matteEngineRef.current) matteEngineRef.current = new MatteEngine();
-    const [matteSettings, setMatteSettings] = useState<MatteSettings>({ mode: 'none', thresh: 0.30, scale: 1.0, react: true });
 
     // Sync MIDI triggers with audio playback state
     useEffect(() => {
@@ -1003,7 +918,6 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     const [aiVideoPrompt, setAiVideoPrompt] = useState("");
     const [aiRefImage, setAiRefImage] = useState<string | null>(null);
     const [isLiveLyricsActive, setIsLiveLyricsActive] = useState(false);
-    const [audioFileName, setAudioFileName] = useState<string | undefined>(undefined);
     const audioBlobUrlRef = useRef<string | undefined>(undefined); // current audio blob URL for project save
     // Mirrors audioBlobUrlRef as state so the project doc notices a new audio source.
     const [audioSrcUrl, setAudioSrcUrl] = useState<string | undefined>(undefined);
@@ -1047,8 +961,10 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     const [isLedWallModalOpen, setIsLedWallModalOpen] = useState(false);
 
     // ── Audio context setup (shared between file upload and project load) ───────
+    const fileAnalyserRef = useRef<AnalyserNode | null>(null), micRef = useRef<{ stream: MediaStream; ctx: AudioContext } | null>(null);
+    const [songNote, setSongNote] = useState('');
     const ensureAudioContext = () => {
-        if (audioContextRef.current) return;
+        if (audioContextRef.current) { setVizAnalyser(fileAnalyserRef.current); return; }
         audioContextRef.current = new AudioContext();
         const rawAnalyser = audioContextRef.current.createAnalyser();
         audioElRef.current = new Audio();
@@ -1057,26 +973,49 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         // Wire the audio graph with the RAW node, then expose the cached wrapper.
         source.connect(rawAnalyser);
         rawAnalyser.connect(audioContextRef.current.destination);
+        fileAnalyserRef.current = rawAnalyser;
         setVizAnalyser(rawAnalyser);
         audioElRef.current.ontimeupdate = () => setAudioState(s => ({ ...s, currentTime: audioElRef.current?.currentTime || 0 }));
+        audioElRef.current.volume = audioState.volume;
+        audioElRef.current.onended = () => setAudioState(s => ({ ...s, isPlaying: false }));
+        audioElRef.current.onerror = () => { setSongNote('That file could not be played. Try an MP3, WAV or M4A.'); setAudioState(s => ({ ...s, isPlaying: false })); };
         audioElRef.current.onloadedmetadata = () => setAudioState(s => ({ ...s, duration: audioElRef.current?.duration || 0 }));
     };
 
-    // Audio Initialization & File Placement
+    const stopMic = () => { micRef.current?.stream.getTracks().forEach(t => t.stop()); micRef.current?.ctx.close().catch(() => {}); micRef.current = null; };
+    useEffect(() => stopMic, []);  // eslint-disable-line react-hooks/exhaustive-deps
+    /** Choose what the picture listens to: a file, the Plajah player, or this computer's microphone or line in. */
+    const changeListen = async (to: Listen) => {
+        setSongNote('');
+        if (to === 'mic') {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+                const ctx = new AudioContext(), a = ctx.createAnalyser(); ctx.createMediaStreamSource(stream).connect(a);
+                stopMic(); micRef.current = { stream, ctx };
+                if (!platform || listen === 'file') { audioElRef.current?.pause(); setAudioState(s => ({ ...s, isPlaying: false })); }
+                setVizAnalyser(a); setListen('mic');
+            } catch { setSongNote('Pixels could not hear a microphone or line in. Check that one is connected and allowed, then try again.'); }
+            return;
+        }
+        stopMic();
+        if (to === 'platform' && platform) { audioElRef.current?.pause(); setVizAnalyser(platform.analyser); setAudioState({ isPlaying: platform.isPlaying, currentTime: platform.currentTime, duration: platform.duration, volume: platform.volume }); }
+        else setVizAnalyser(fileAnalyserRef.current);
+        setListen(to);
+    };
     const handleUpload = (file: File) => {
-        setAudioFileName(file.name);
-        // Auto-populate text from audio filename only
+        setSongNote(''); setAudioFileName(file.name); stopMic(); setListen('file');
         const trackName = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-        if (trackName) setConfig(prev => ({ ...prev, textContent: trackName }));
         if (trackName) pixelsProject.nameProject(trackName);
+        if (platform) { if (platform.isPlaying) platform.togglePlay(); setBoth(c => ({ ...c, enableCaptions: false, captionsSyncMode: 'beat' })); }
         ensureAudioContext();
+        audioContextRef.current!.resume().catch(() => {});
         if (audioBlobUrlRef.current?.startsWith('blob:')) URL.revokeObjectURL(audioBlobUrlRef.current);
         const blobUrl = URL.createObjectURL(file);
         audioBlobUrlRef.current = blobUrl;
         setAudioSrcUrl(blobUrl);
         audioElRef.current!.src = blobUrl;
-        audioElRef.current!.play();
-        setAudioState(s => ({ ...s, isPlaying: true, duration: audioElRef.current?.duration || 0 }));
+        audioElRef.current!.play().catch(() => { /* onerror says why */ });
+        setAudioState(s => ({ ...s, isPlaying: true, currentTime: 0, duration: 0 }));
     };
 
     const loadAudioFromUrl = (url: string, filename?: string) => {
@@ -1115,7 +1054,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     // Keyed on the primitive transport values (NOT the bridge object, which is a
     // fresh identity every render) so this only fires on real transport changes.
     useEffect(() => {
-        if (!platform) return;
+        if (!platform || !fromPlatform) return;
         setVizAnalyser(platform.analyser);
         setAudioState({
             isPlaying: platform.isPlaying,
@@ -1137,13 +1076,6 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [platform?.mediaImages]);
 
-    // Open the tracklist once when a multi-track album/playlist is loaded (keyed
-    // on length so it never fights the user's manual toggle).
-    useEffect(() => {
-        if (platform && platform.tracklist.length > 1) setShowTracklist(true);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [platform?.tracklist.length]);
-
     // ─── Shared captions ───────────────────────────────────────────────────────
     // Drive the captions overlay from the platform's caption system.
     // When the track has time-coded LRC lyrics, use LRC sync mode (exact timing).
@@ -1151,11 +1083,11 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     useEffect(() => {
         if (!platform) return;
         if (platform.lrcLyrics) {
-            setConfig(prev => prev.captionsText === platform.lrcLyrics ? prev : {
+            setBoth(prev => prev.captionsText === platform.lrcLyrics ? prev : {
                 ...prev, captionsText: platform.lrcLyrics!, captionsSyncMode: 'lrc',
             });
         } else {
-            setConfig(prev => prev.captionsText === platform.currentCaption ? prev : {
+            setBoth(prev => prev.captionsText === platform.currentCaption ? prev : {
                 ...prev, captionsText: platform.currentCaption, captionsSyncMode: 'beat',
             });
         }
@@ -1165,7 +1097,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
     // Do NOT set enableLiveCaptions here — that controls Gemini transcription (manual opt-in only).
     useEffect(() => {
         if (!platform) return;
-        setConfig(prev => ({ ...prev, enableCaptions: platform.hasCaptions }));
+        setBoth(prev => ({ ...prev, enableCaptions: platform.hasCaptions }));
     }, [platform?.hasCaptions]);
 
     // Keep platform time ref in sync — used by CaptionsOverlay for LRC timing in platform mode.
@@ -1175,26 +1107,19 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         }
     }, [platform?.currentTime]);
 
-    // Auto-fill the text overlay with the current track name (so the headline
-    // text tracks whatever is playing). Lyrics flow separately via captions above.
-    useEffect(() => {
-        if (!platform || !platform.currentTrackTitle) return;
-        setConfig(prev => (prev.textContent === platform.currentTrackTitle ? prev : { ...prev, textContent: platform.currentTrackTitle }));
-    }, [platform?.currentTrackTitle]);
-
     // Preload all Google Fonts when the text tab is opened
     useEffect(() => {
-        if (activeTab === 'text') {
+        if (playTab === 'words' || (pixMode === 'perform' && tool === 'Words')) {
             TEXT_FONTS.forEach(f => { if (f.gfUrl) ensureFontLoaded(f.name); });
         }
-    }, [activeTab]);
+    }, [playTab, pixMode, tool]);
 
     // Effective transport: slave to the platform when bridged, else self-driven.
-    const effTogglePlay = () => (platform ? platform.togglePlay() : handleTogglePlay());
-    const effVolumeChange = (v: number) => { if (platform) platform.setVolume(v); else handleVolumeChange(v); };
+    const effTogglePlay = () => (fromPlatform ? platform!.togglePlay() : handleTogglePlay());
+    const effVolumeChange = (v: number) => { if (fromPlatform) platform!.setVolume(v); else handleVolumeChange(v); };
     const effSeek = (t: number) => {
-        if (platform) platform.seek(t);
-        else if (audioElRef.current) audioElRef.current.currentTime = t;
+        if (fromPlatform) platform!.seek(t);
+        else if (audioElRef.current) { audioElRef.current.currentTime = t; setAudioState(s => ({ ...s, currentTime: t })); }
     };
 
     // Live Lyrics / Streaming Connection
@@ -1214,10 +1139,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                     sourceRef.current,
                     (transcript, isComplete) => {
                         if (transcript) {
-                            setConfig(prev => ({
-                                ...prev,
-                                captionsText: transcript
-                            }));
+                            setBoth(prev => ({ ...prev, captionsText: transcript }));
                         }
                     }
                 ).then(() => {
@@ -1302,6 +1224,16 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         shaderSrc, shaderParams, libraryGeneratorMode: libraryGeneratorMode ?? null, milkdrop, milkdropIdx, midiNotes, three3d,
     }), [shaderSrc, shaderParams, libraryGeneratorMode, milkdrop, milkdropIdx, midiNotes, three3d]);
     const pixelsAudio = useMemo(() => ({ name: audioFileName, url: audioSrcUrl }), [audioFileName, audioSrcUrl]);
+    /** Put a saved look back in the Preview. */
+    const restoreLook = (patch: Partial<PixelsLook>) => {
+        if ('shaderSrc' in patch) { setShaderSrc(patch.shaderSrc ?? null); setShaderStart(performance.now()); }
+        if (patch.shaderParams) setShaderParams(patch.shaderParams);
+        if ('libraryGeneratorMode' in patch) setLibraryGeneratorMode(patch.libraryGeneratorMode as VisualizerMode);
+        if (patch.milkdrop !== undefined) setMilkdrop(patch.milkdrop);
+        if (patch.milkdropIdx !== undefined) setMilkdropIdx(patch.milkdropIdx);
+        if (patch.midiNotes !== undefined) setMidiNotes(patch.midiNotes);
+        if ('three3d' in patch) setThree3d(patch.three3d ?? null);
+    };
     const pixelsProject = usePixelsProject({
         enabled: !isProgramOut,
         fresh: !!initialMode,
@@ -1313,13 +1245,8 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             setBgMedia2,
             importLayers: (layers) => { setImportLayers(layers); setImportToken(t => t + 1); },
             setLook: (patch) => {
-                if ('shaderSrc' in patch) { setShaderSrc(patch.shaderSrc ?? null); setShaderStart(performance.now()); }
-                if (patch.shaderParams) setShaderParams(patch.shaderParams);
-                if ('libraryGeneratorMode' in patch) setLibraryGeneratorMode(patch.libraryGeneratorMode as VisualizerMode);
-                if (patch.milkdrop !== undefined) setMilkdrop(patch.milkdrop);
-                if (patch.milkdropIdx !== undefined) setMilkdropIdx(patch.milkdropIdx);
-                if (patch.midiNotes !== undefined) setMidiNotes(patch.midiNotes);
-                if ('three3d' in patch) setThree3d(patch.three3d ?? null);
+                restoreLook(patch);
+                if (!touched.current) setTakeNext(n => n + 1);   // the last session comes back as it was, on Live too
             },
             loadAudio: ({ url, name }) => loadAudioFromUrl(url, name),
             setAudioName: setAudioFileName,
@@ -1334,17 +1261,19 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             const audioBlobUrl = audioBlobUrlRef.current;
             const layers = liveLayersRef.current;
             // Always save locally as .plajah file (includes embedded audio + clips)
-            await saveProject(config, bgMedia1, bgMedia2, audioFileName, audioBlobUrl, layers);
+            await saveProject(config, bgMedia1, bgMedia2, audioFileName, audioBlobUrl, layers, pixelsLook);
             // If signed in, also save to cloud profile (audio goes to Firebase Storage)
             const uid = auth.currentUser?.uid;
             if (uid) {
                 // Capture a thumbnail from the output canvas (best-effort)
                 let thumbnail: string | undefined;
                 try {
-                    const canvas = rootRef.current?.querySelector<HTMLCanvasElement>('#core-visualizer canvas, canvas');
-                    if (canvas) thumbnail = canvas.toDataURL('image/jpeg', 0.4);
+                    const c = document.createElement('canvas'); c.width = 480; c.height = 270;
+                    await new Promise(r => requestAnimationFrame(r));
+                    paintLive(c.getContext('2d')!, 480, 270);
+                    thumbnail = c.toDataURL('image/jpeg', 0.6);
                 } catch { /* skip thumbnail on cross-origin canvas */ }
-                await saveProjectToCloud(uid, config, bgMedia1, bgMedia2, audioFileName, audioBlobUrl, thumbnail, liveLayersRef.current);
+                await saveProjectToCloud(uid, config, bgMedia1, bgMedia2, audioFileName, audioBlobUrl, thumbnail, liveLayersRef.current, pixelsLook);
             }
             setSaveSuccess(true);
             setTimeout(() => setSaveSuccess(false), 2500);
@@ -1377,6 +1306,8 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             const loaded = await loadCloudProject(uid, projectId);
             pixelsProject.startNewProject(loaded.projectName);
             setConfig(loaded.config);
+            if (loaded.look) restoreLook(loaded.look); else clearLook();   // an older show was its clips and settings
+            setTakeNext(n => n + 1);
             setBgMedia1(loaded.bgMedia1);
             setBgMedia2(loaded.bgMedia2);
             if (loaded.layers) { setImportLayers(loaded.layers as LauncherLayer[]); setImportToken(t => t + 1); }
@@ -1406,6 +1337,8 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
             const loaded = await loadProject(e.target.files[0]);
             pixelsProject.startNewProject(loaded.projectName);
             setConfig(loaded.config);
+            if (loaded.look) restoreLook(loaded.look); else clearLook();   // an older show was its clips and settings
+            setTakeNext(n => n + 1);
             setBgMedia1(loaded.bgMedia1);
             setBgMedia2(loaded.bgMedia2);
             if (loaded.layers) { setImportLayers(loaded.layers as LauncherLayer[]); setImportToken(t => t + 1); }
@@ -1418,411 +1351,173 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
         e.target.value = '';
     };
 
-    // Shared tracklist rows — reused by the floating panel AND the flyout tab.
-    const tracklistRows = platform ? platform.tracklist.map((t, i) => {
-        const active = t.id === platform.currentTrackId;
-        return (
-            <button
-                key={t.id}
-                onClick={() => platform.onSelectTrack(t.id)}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all ${active ? 'bg-purple-600/40 text-white' : 'text-white/55 hover:bg-white/10 hover:text-white'}`}
-            >
-                <span className="text-[9px] font-black w-4 shrink-0 opacity-50">{i + 1}</span>
-                {active && audioState.isPlaying
-                    ? <Pause className="w-3 h-3 shrink-0 fill-current" />
-                    : <Play className="w-3 h-3 shrink-0 fill-current" />}
-                <span className="min-w-0">
-                    <span className="block text-[11px] font-bold truncate">{t.title}</span>
-                    {t.artist && <span className="block text-[9px] text-white/35 truncate">{t.artist}</span>}
-                </span>
-            </button>
-        );
-    }) : null;
+    const peaks = useWaveform(audioSrcUrl);
+    const keepThumb = useCallback((name: string, url: string) => setMilkdropThumbnails(prev => prev[name] ? prev : { ...prev, [name]: url }), []);
+    const setParam = useCallback((i: number, v: number) => { touched.current = true; setShaderParams(p => p.map((x, k) => k === i ? v : x)); }, []);
+    // Esc ends a whole-tab recording, whose controls are hidden.
+    useEffect(() => { if (!isRecording || !recordFull) return; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') stopRecording(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [isRecording, recordFull, stopRecording]);
 
-    const LAUNCHER_H = 510; // px — scene bar(34) + 4 layers(368) + add-layer bar(30) + source browser(126) + buffer
+    // The second-display window shows only the picture.
+    if (isProgramOut) return <ProgramOutView />;
 
-    // ── Program-out window: a windowed CLONE of the live composite ──────────────
-    // Mirrors the LayerStack + global overrides, fed live from this window over a
-    // BroadcastChannel + the shared analyser (via window.opener). Self-contained
-    // in ProgramOutView so its hooks don't entangle the studio's.
-    if (isProgramOut) {
-        return <ProgramOutView />;
-    }
+    const vizAnalyser = analyserRef.current ?? getSilentAnalyser();    // looks move before any song plays
+    const liveHasLook = hasLook(airLook);
+    // "Draw everything on one surface" can only take in the clips; a chosen look stays its own picture above them.
+    const unify = !!airConfig.unifyOverlays && !liveHasLook;
+    const work = shaderSrc ? activeShader : undefined;
+    const perform = pixMode === 'perform';
+    const say = straight ? 'The same as Live while edits go straight to the screens.' : '';
+    const time = fromPlatform ? (platformTimeRef as any) : audioElRef;
+    const found = findTool.trim() ? (Object.keys(TOOLS) as Tool[]).flatMap(t => [t, ...TOOLS[t]].filter(n => n.toLowerCase().includes(findTool.trim().toLowerCase())).map(n => ({ t, n }))).slice(0, 12) : [];
+    const close = platform?.onClose ?? onExit;
 
-    // Overlay groups — rendered as DOM planes by default, or composited INTO the
-    // single GL canvas when config.unifyOverlays is on (so the one surface is the
-    // full output: Fast recording includes overlays, and it's the prereq for the
-    // OffscreenCanvas worker). HtmlLayer (an iframe) can't become a texture, so it
-    // always stays DOM on top; Lottie likewise stays DOM for its screen blend.
-    // Unify composites ordinary overlay layers into the single GPU surface. A selected program
-    // source stays as a visible DOM plane: uploading one WebGL canvas through another WebGL context
-    // is unreliable on some GPUs and was leaving the old Flux layer visible instead of the pick.
-    // ProgramOutView mirrors these sources directly, so external display output still follows them.
-    const hasOverride = !!shaderSrc || !!libraryGeneratorMode || milkdrop || midiNotes || !!three3d;
-    const unify = !!config.unifyOverlays && !hasOverride;
-    // A chosen look must render to program the moment it is picked — a shader animates on iTime, not
-    // on audio. The layers dereference their analyser, so before audio starts they get the silent
-    // one (zeros for the bands, motion from iTime). This is why picking a shader with nothing playing
-    // used to show nothing: the whole block was gated on a live analyser that did not exist yet.
-    const vizAnalyser = analyserRef.current ?? getSilentAnalyser();
-    const vizOverlay = (
-        <>
-            {three3d ? (
-                <ThreeScene analyser={vizAnalyser} config={three3d} albumUrl={platform?.mediaImages?.[0]} palette={config.colorPalette} />
-            ) : vizAnalyser && (
-                <>
-                    {shaderSrc && <ShaderLayer analyser={vizAnalyser} source={shaderSrc} startTimeMs={shaderStart} params={shaderParams} onError={setShaderError} />}
-                    {libraryGeneratorMode && (
-                        isFluxMode(libraryGeneratorMode)
-                            ? <FluxStage analyser={vizAnalyser} config={{ ...config, mode: libraryGeneratorMode }} isPlaying={audioState.isPlaying} />
-                            : isStudioMode(libraryGeneratorMode)
-                                ? <StudioStage analyser={vizAnalyser} config={{ ...config, mode: libraryGeneratorMode }} isPlaying={audioState.isPlaying} />
-                                : <AudioVisualizer analyser={vizAnalyser} config={{ ...config, mode: libraryGeneratorMode }} isPlaying={audioState.isPlaying} hasBackground={false} />
-                    )}
-                    {midiNotes && <MidiNotesScene palette={config.colorPalette} />}
-                    {milkdrop && <ButterchurnLayer analyser={vizAnalyser} presetIndex={milkdropIdx} blendMode={milkdropBlendMode} layerOpacity={milkdropLayerOpacity} onMeta={setMilkdropMeta} onThumbnail={(name, url) => setMilkdropThumbnails(prev => ({ ...prev, [name]: url }))} />}
-                </>
-            )}
-            <MatteLayer id="matte-layer" analyser={analyserRef.current} engine={matteEngineRef.current!} settings={matteSettings} />
-        </>
-    );
-    const fgOverlay = (
-        <>
-            <GlobalLighting id="global-lighting" config={config} analyser={analyserRef.current} isPlaying={audioState.isPlaying} />
-            <PostProcessLayer analyser={analyserRef.current} config={config} />
-            <TextOverlay id="text-overlay" config={config} analyser={analyserRef.current} isPlaying={audioState.isPlaying} />
-            <CaptionsOverlay id="captions-overlay" config={config} analyser={analyserRef.current} isPlaying={audioState.isPlaying} audioRef={platform ? (platformTimeRef as any) : audioElRef} />
-        </>
-    );
+    /** What sits in front of the look: light, effects, words, lyrics. */
+    const front = (cfg: VisualizationConfig, id: string, text: React.ReactNode) => <>
+        <GlobalLighting id={id + 'global-lighting'} config={cfg} analyser={analyserRef.current} isPlaying={audioState.isPlaying} />
+        <PostProcessLayer analyser={analyserRef.current} config={cfg} />
+        {text}
+        <CaptionsOverlay id={id + 'captions-overlay'} config={cfg.textFrom === 'lyrics' && cfg.enableText ? { ...cfg, enableCaptions: false } : cfg} analyser={analyserRef.current} isPlaying={audioState.isPlaying} audioRef={time} />
+    </>;
+    const overlays = (o: Overlays) => <>
+        {o.htmlOn && o.htmlUrl && <HtmlLayer src={o.htmlUrl} opacity={o.htmlOpacity} interactive={o.htmlInteractive} />}
+        {o.lottieOn && o.lottieUrl && <LottieLayer src={o.lottieUrl} opacity={o.lottieOpacity} />}
+    </>;
+    const matte = (m: MatteSettings, id: string) => <MatteLayer id={id} analyser={analyserRef.current} engine={matteEngineRef.current!} settings={m} />;
+    const liveBack = <>
+        {vizAnalyser && <LookDecks decks={pictures} analyser={vizAnalyser} isPlaying={audioState.isPlaying} albumUrl={platform?.mediaImages?.[0]} onMilkMeta={setMilkdropMeta} onMilkThumb={keepThumb} />}
+        {matte(onAir.matte, 'matte-layer')}
+    </>;
+    const liveFront = front(airConfig, '', <WordDecks decks={words} analyser={analyserRef.current} isPlaying={audioState.isPlaying} title={songTitle} line={lyric} />);
+    const slides = (list: [string, keyof VisualizationConfig, number, number, number][]) => list.map(([n, k, a, b, d]) => <Slide key={k} label={n} say={String(+Number(config[k] ?? d).toFixed(2))} min={a} max={b} step={(b - a) / 100} value={Number(config[k] ?? d)} onChange={v => tune({ [k]: v })} />);
+    const flip = (label: string, k: 'gpuGenerators' | 'unifyOverlays' | 'workerCompositor', why: string) => <button className="px-b" title={why} aria-pressed={!!config[k]} onClick={() => tune({ [k]: !config[k] })}>{label}</button>;
+    const Side = (title: string, body: React.ReactNode) => <section className="px-panel px-side"><h3>{title}</h3>{body}</section>;
 
     return (
-        <DepthProvider>
-        <InspectorProvider docking={inspectorOpen && !uiHidden} el={dockEl}>
-        <div className="flex flex-col overflow-hidden bg-black" style={{ height: '100dvh' }}>
+        <InspectorProvider docking={perform} el={dockEl}>
+        <div className="px-root">
+        <div ref={pageRef} id="plajah-pixels-root" className="px"><div className="px-page">
 
-        {/* ─── The spine: what you came to do, promoted above everything ─── */}
-        {!uiHidden && (
-            <ModeBar
-                mode={pixMode}
-                onMode={setPixMode}
-                lookName={activeShader?.name ?? config.name}
-                lookMode={activeShader?.series ?? config.mode}
-                onExit={onExit}
-                inspectorOpen={inspectorOpen}
-                onToggleInspector={() => setInspectorOpen(v => !v)}
-            >
-                <button
-                    onClick={() => setIsLedWallModalOpen(true)}
-                    className="h-7 px-2.5 rounded-control text-xs font-semibold flex items-center gap-1.5 transition-all text-white bg-gradient-to-r from-[#D40055]/25 to-[#FF8C00]/25 hover:from-[#D40055]/45 hover:to-[#FF8C00]/45 border border-[#FF8C00]/40 shadow-sm"
-                    title="Open LED Wall Auto-Mapping & Samsung SMART Signage Studio"
-                >
-                    <Grid size={13} className="text-[#00DAF3]" />
-                    <span className="hidden md:inline">LED & Signage</span>
-                </button>
-            </ModeBar>
-        )}
+        <header className="px-row">
+            <h1>Pixels</h1>
+            <div role="group" aria-label="Screen" className="px-modes">
+                <button className="px-b" aria-pressed={!perform} onClick={() => setPixMode('play')}>Play</button>
+                <button className="px-b" aria-pressed={perform} onClick={() => setPixMode('perform')}>Perform</button>
+            </div>
+            <div role="group" aria-label="Shape of the screens" className="px-row px-only-wide" style={{ gap: 6 }}>
+                {SHAPES.map(([k, n]) => <button key={k} className="px-b" aria-pressed={shape === k} disabled={isRecording} onClick={() => setShape(k)}>{n}</button>)}
+            </div>
+            {showFps && <span className="px-fps"><FpsMeter /></span>}
+            <div className="px-row" style={{ marginLeft: 'auto', gap: 8 }}>
+                <Tempo />
+                <button className={'px-b' + (black ? ' hot' : '')} aria-pressed={black} onClick={() => setBlack(b => !b)}>{black ? 'Bring it back' : 'Blackout'}</button>
+                <button className="px-b px-only-wide" onClick={openProgramOut}><Monitor size={17} />Second display</button>
+                {close && <button className="px-b round" aria-label="Close Pixels" onClick={close}><X size={18} /></button>}
+            </div>
+        </header>
 
-        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <SongBar title={songTitle} playing={audioState.isPlaying} at={audioState.currentTime} length={audioState.duration} volume={audioState.volume} peaks={listen === 'file' ? peaks : null}
+            listen={listen} hasSong={fromPlatform || !!audioSrcUrl} note={songNote}
+            tracks={platform?.tracklist ?? []} trackId={platform?.currentTrackId ?? null} onTrack={id => platform?.onSelectTrack(id)}
+            onLoad={handleUpload} onToggle={effTogglePlay} onSeek={effSeek} onVolume={effVolumeChange} onListen={changeListen}
+            onPrev={fromPlatform && platform!.tracklist.length > 1 ? platform!.prev : undefined} onNext={fromPlatform && platform!.tracklist.length > 1 ? platform!.next : undefined}
+            recording={isRecording} onRecord={toggleRecord} />
 
-        {/* The Library, as a place — a permanent left column, not a modal. Present from the
-            Simple rung up: "Library + canvas + four sliders" is the whole of Rung 1. */}
-        {!uiHidden && (
-            <AtDepth min="simple">
-                {pixLib === 'classic' ? (
-                    <div style={{ position: 'relative', display: 'flex', height: '100%' }}>
-                        <LibraryRail
-                            selectedSrc={shaderSrc}
-                            selectedMode={!shaderSrc && !milkdrop ? (libraryGeneratorMode || config.mode) : null}
-                            milkdropOn={milkdrop}
-                            milkdropIndex={milkdropIdx}
-                            onSelect={applySource}
-                            onImport={() => setShowShaderPanel(true)}
-                            analyser={analyserRef.current}
-                        />
-                        <button onClick={() => setPixLibP('universal')} title="Universal Library" style={{ position: 'absolute', top: 8, right: 8, zIndex: 6, width: 26, height: 26, borderRadius: 8, border: '1px solid rgba(0,218,243,.6)', background: 'rgba(0,218,243,.12)', color: '#fff', cursor: 'pointer' }}>▦</button>
-                    </div>
-                ) : (
-                    <UniversalLibraryPanel
-                        accent="#00DAF3"
-                        side="left"
-                        storageKey="pixels.ullib.geo.v1"
-                        accepts={['shader', 'gen']}
-                        onImport={() => setShowShaderPanel(true)}
-                        onUse={(it) => {
-                            const p = it.preview;
-                            if (p.mode === 'shader' && p.shaderSrc) applySource({ kind: 'shader', src: p.shaderSrc });
-                            else if (p.mode === 'gen' && p.genMode) applySource({ kind: 'generator', mode: p.genMode as any });
-                        }}
-                        headerExtra={<button onClick={() => setPixLibP('classic')} title="Classic library — milkdrop, ISF, live preview" style={{ width: 24, height: 24, borderRadius: 7, border: '1px solid rgba(255,255,255,.12)', background: 'rgba(255,255,255,.06)', color: '#B7AEC7', cursor: 'pointer', fontSize: 11 }}>◐</button>}
-                    />
-                )}
-            </AtDepth>
-        )}
+        <main className={`px-main ${pixMode}${uiHidden ? ' bare' : ''}`}>
+            <div className="px-screens">
+                <section className="px-mon px-pv" aria-label="Preview">
+                    <header><i aria-hidden /><h2>Preview</h2><span className="px-quiet">Only you see this</span><b>{lookName(edit, milkdropMeta.name)}</b></header>
+                    <div className="px-glass"><div className="px-out" data-shape={shape}>
+                        {straight ? <p className="px-same">{say}</p> : !uiHidden && <>
+                            {(!hasLook(edit) || milkdrop || midiNotes) && <GLCompositorView key="pv" layers={liveLayers} analyser={vizAnalyser} config={config} isPlaying={audioState.isPlaying} bgSlice={config.enableSlicing ? { mediaList1: bgMedia1, mediaList2: bgMedia2 } : null} gpuGenerators={config.gpuGenerators} />}
+                            {vizAnalyser && <LookSource key={pictureKey(edit)} look={edit} analyser={vizAnalyser} isPlaying={audioState.isPlaying} albumUrl={platform?.mediaImages?.[0]} onError={setShaderError} onMilkMeta={setMilkdropMeta} onMilkThumb={keepThumb} />}
+                            {matte(matteSettings, 'pv-matte')}
+                            {front(config, 'pv-', <TextOverlay id="pv-text" config={withWords(config, songTitle, lyric)} analyser={analyserRef.current} isPlaying={audioState.isPlaying} />)}
+                            {overlays(overlay)}
+                        </>}
+                    </div></div>
+                </section>
 
-        <div ref={rootRef} id="plajah-pixels-root" className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-black text-white font-sans">
-            {/* ─── Platform-slaved chrome: exit, title, tracklist toggle — sits below icon row ─── */}
-            {platform && !uiHidden && (
-                <div className="absolute top-[68px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-black/50 backdrop-blur-xl border border-white/10 rounded-full px-2 py-1.5 shadow-xl">
-                    <button
-                        onClick={platform.onClose}
-                        title="Exit Plajah Pixels"
-                        className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-all"
-                    >
-                        <X className="w-4 h-4" />
-                    </button>
-                    <div className="flex items-center gap-1.5 px-1">
-                        <Sparkles className="w-3.5 h-3.5 text-purple-300" />
-                        <span className="text-[11px] font-black uppercase tracking-widest text-white/80 max-w-[200px] truncate">
-                            {platform.title || 'Plajah Pixels'}
-                        </span>
-                    </div>
-                    {platform.tracklist.length > 0 && (
-                        <button
-                            onClick={() => setShowTracklist(v => !v)}
-                            title="Toggle tracklist"
-                            className={`flex items-center gap-1.5 h-8 px-3 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${showTracklist ? 'bg-purple-600/40 text-white' : 'text-white/60 hover:text-white hover:bg-white/10'}`}
-                        >
-                            <Music className="w-3.5 h-3.5" /> {platform.tracklist.length}
-                        </button>
-                    )}
+                <div className="px-take">
+                    <button className="px-go" onClick={take} disabled={straight}>Take</button>
+                    <div role="group" aria-label="How fast Live changes" className="px-three">{FADES.map(([n, v]) => <button key={n} className="px-b" aria-pressed={fade === v} onClick={() => setFade(v)}>{n}</button>)}</div>
+                    <label className="px-check"><input type="checkbox" checked={straight} onChange={e => toggleStraight(e.target.checked)} />Straight to screens</label>
                 </div>
-            )}
 
-            {/* ─── Tracklist — draggable, pinnable, collapsible (hide via handle ×) ─── */}
-            {platform && showTracklist && !uiHidden && platform.tracklist.length > 0 && (
-                <DraggablePanel id="tracklist" defaultPos={{ x: 24, y: 96 }} zIndex={40} label="Tracklist" onClose={() => setShowTracklist(false)}>
-                    <div className="w-64 max-h-[58vh] overflow-y-auto bg-black/70 backdrop-blur-2xl border border-white/10 border-t-0 rounded-b-2xl p-2 shadow-2xl scrollbar-none">
-                        {tracklistRows}
-                    </div>
-                </DraggablePanel>
-            )}
-
-            {/* ─── Clip Launcher — Resolume-style bottom strip ───
-                ALWAYS MOUNTED. Hiding it only collapses its height — it never
-                unmounts, so the scene-automation engine keeps running and the
-                clip session is never reloaded/wiped when it's out of view. */}
-                    <motion.div
-                        key="clip-launcher"
-                        initial={false}
-                        animate={{ height: (showClipGrid && !uiHidden) ? LAUNCHER_H : 0 }}
-                        transition={{ type: 'spring', damping: 32, stiffness: 260 }}
-                        className="shrink-0 flex flex-col overflow-hidden"
-                        style={{ order: 2, zIndex: 10, background: 'rgba(6,6,14,0.97)', backdropFilter: 'blur(24px)', borderTop: '1px solid rgba(255,255,255,0.08)', boxShadow: '0 -8px 40px rgba(0,0,0,0.7)', pointerEvents: (showClipGrid && !uiHidden) ? 'auto' : 'none' }}
-                    >
-                        {/* Close handle */}
-                        <button
-                            onClick={() => setShowClipGrid(false)}
-                            className="absolute top-1 right-2 w-6 h-6 flex items-center justify-center rounded text-white/20 hover:text-white hover:bg-white/10 transition-all z-20"
-                        >
-                            <X className="w-3.5 h-3.5" />
-                        </button>
-
-                        {/* Resolume-style clip launcher (fills the middle) */}
-                        <div className="flex-1 min-h-0 overflow-hidden">
-                            <ClipLauncher
-                                config={editTarget === 'preview' ? previewConfig : config}
-                                onApply={applyLook}
-                                onPowerOff={() => setShowClipGrid(false)}
-                                onLayersChange={setLiveLayers}
-                                onUpcomingColChange={setUpcomingCol}
-                                onSceneLaunch={handleSceneLaunch}
-                                importLayers={importLayers}
-                                importToken={importToken}
-                                /* Render bridges are NO-OPS now — the LayerStack renders every
-                                   clip (media/generator/milkdrop/shader) directly from the layer
-                                   stack, so firing a clip only updates that stack, never the old
-                                   global single-core pipeline. */
-                                onSetLayerMedia={() => {}}
-                                bgMedia1={bgMedia1}
-                                bgMedia2={bgMedia2}
-                                shaderLibrary={SHADER_LIBRARY}
-                                onApplyShader={applyShaderLook}
-                                onLayerShader={() => {}}
-                                onShaderParamsChange={handleShaderParamsChange}
-                                onLayerModulation={handleLayerModulation}
-                                onSyncSceneAuto={(interval) => setConfig(prev => ({ ...prev, enableBackgroundRotation: true, backgroundRotationInterval: Math.min(20, interval) }))}
-                                analyser={analyserRef.current}
-                                milkdrop={{
-                                    enabled: milkdrop,
-                                    name: milkdropMeta.name,
-                                    count: milkdropMeta.count,
-                                    idx: milkdropIdx,
-                                    /* No-op: firing a Milkdrop CLIP must not flip the global
-                                       Milkdrop override — the LayerStack renders the clip itself. */
-                                    onToggle: () => {},
-                                    onPrev:   () => setMilkdropIdx(i => i - 1),
-                                    onNext:   () => setMilkdropIdx(i => i + 1),
-                                    onRandom: () => setMilkdropIdx(() => Math.floor(Math.random() * (milkdropMeta.count || 1))),
-                                    onSetIdx: (i) => setMilkdropIdx(i),
-                                    onSetBlendMode: (m) => setMilkdropBlendMode(m),
-                                    onSetOpacity: (o) => setMilkdropLayerOpacity(o),
-                                    thumbnails: milkdropThumbnails,
-                                }}
-                                rightPanel={
-                                    <div className="h-full flex flex-col text-xs overflow-hidden">
-                                        {/* ── Program Output ───────────────────────────────── */}
-                                        <div className="shrink-0 px-3 pt-3 pb-2 space-y-2" style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-                                            <p className="text-[8px] font-black uppercase tracking-widest text-white/40">Program Output</p>
-                                            <button
-                                                onClick={openProgramOut}
-                                                className="w-full py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all"
-                                                style={{ background: 'rgba(14,165,233,0.2)', border: '1px solid rgba(14,165,233,0.4)', color: '#7dd3fc' }}
-                                            >
-                                                <Monitor className="w-3 h-3" /> Open Output Window
-                                            </button>
-                                            <button
-                                                onClick={sendToDisplay}
-                                                className="w-full py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all"
-                                                style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.35)' }}
-                                            >
-                                                <Maximize2 className="w-3 h-3" /> Fullscreen External Display
-                                            </button>
-                                            <button
-                                                onClick={() => setIsLedWallModalOpen(true)}
-                                                className="w-full py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all text-white bg-gradient-to-r from-[#D40055]/30 to-[#FF8C00]/30 hover:from-[#D40055]/50 hover:to-[#FF8C00]/50 border border-[#FF8C00]/40 shadow-sm"
-                                                title="Open LED Wall Auto-Mapping & Samsung SMART Signage Studio"
-                                            >
-                                                <Grid className="w-3 h-3 text-[#00DAF3]" /> LED Wall & Signage Studio
-                                            </button>
-                                        </div>
-
-                                        {/* ── Music transport ─────────────────────────────── */}
-                                        <div className="shrink-0 p-3 space-y-2 border-b border-white/07" style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-                                            {platform?.currentTrackTitle && (
-                                                <div className="text-[9px] font-bold text-white/50 truncate px-0.5">
-                                                    {platform.currentTrackTitle}
-                                                </div>
-                                            )}
-                                            {/* Transport buttons */}
-                                            <div className="flex items-center justify-center gap-2">
-                                                <button
-                                                    onClick={platform ? platform.prev : () => {}}
-                                                    className="w-7 h-7 flex items-center justify-center rounded-full bg-white/05 hover:bg-white/10 border border-white/08 transition-all"
-                                                    style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}
-                                                >
-                                                    <SkipBack className="w-3.5 h-3.5 text-white/60" />
-                                                </button>
-                                                <button
-                                                    onClick={effTogglePlay}
-                                                    className="w-9 h-9 flex items-center justify-center rounded-full transition-all"
-                                                    style={{ background: audioState.isPlaying ? 'rgba(139,92,246,0.5)' : 'rgba(255,255,255,0.08)', border: `1px solid ${audioState.isPlaying ? '#8b5cf6' : 'rgba(255,255,255,0.12)'}` }}
-                                                >
-                                                    {audioState.isPlaying
-                                                        ? <Pause className="w-4 h-4 text-purple-300" />
-                                                        : <Play  className="w-4 h-4 text-white/70" />}
-                                                </button>
-                                                <button
-                                                    onClick={platform ? platform.next : () => {}}
-                                                    className="w-7 h-7 flex items-center justify-center rounded-full transition-all"
-                                                    style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)' }}
-                                                >
-                                                    <SkipForward className="w-3.5 h-3.5 text-white/60" />
-                                                </button>
-                                            </div>
-                                            {/* Progress */}
-                                            <input
-                                                type="range" min="0" max={audioState.duration || 1} step="0.1"
-                                                value={audioState.currentTime}
-                                                onChange={e => effSeek(Number(e.target.value))}
-                                                className="pj-range pj-range--dense w-full"
-                                                
-                                            />
-                                            {/* Volume */}
-                                            <div className="flex items-center gap-2">
-                                                {audioState.volume > 0
-                                                    ? <Volume2 className="w-3 h-3 text-white/30 shrink-0" />
-                                                    : <VolumeX className="w-3 h-3 text-white/30 shrink-0" />}
-                                                <input
-                                                    type="range" min="0" max="1" step="0.01"
-                                                    value={audioState.volume}
-                                                    onChange={e => effVolumeChange(Number(e.target.value))}
-                                                    className="pj-range pj-range--dense flex-1"
-                                                    
-                                                />
-                                            </div>
-                                        </div>
-
-                                        {/* The settings tabs used to be duplicated here, compacted. They live
-                                            in the Inspector now — one place, one copy. What stays in the deck
-                                            is what is genuinely deck-local: program output and transport. */}
-                                    </div>
-                                }
-                            />
+                <section className="px-mon px-live" aria-label="Live">
+                    <header><i aria-hidden /><h2>Live</h2><span className="px-quiet">On the screens</span><b>{lookName(airLook, milkdropMeta.name)}</b></header>
+                    <div className="px-glass"><div ref={rootRef} className={'px-out' + (recSize && !uiHidden ? ' rec' : '')} data-shape={shape}>
+                        {/* The clip grid's layers, as one picture */}
+                        <div ref={depthBgRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}>
+                            {airConfig.workerCompositor && !unify
+                                ? <WorkerCompositorView key="worker" layers={airLayers} analyser={vizAnalyser} config={airConfig} />
+                                : <GLCompositorView key="main" layers={airLayers} analyser={vizAnalyser} config={airConfig} isPlaying={audioState.isPlaying}
+                                    bgSlice={airConfig.enableSlicing && !covered ? { mediaList1: onAir.bg1, mediaList2: onAir.bg2 } : null} gpuGenerators={airConfig.gpuGenerators}
+                                    onCanvas={c => { glCanvasRef.current = c; }} overlays={unify ? <>{liveBack}{liveFront}</> : undefined} upcomingCol={upcomingCol} />}
                         </div>
+                        {/* Keep every clip decoded, so a scene starts at once */}
+                        <MediaPreloader layers={liveLayers} upcomingCol={upcomingCol} />
+                        <div ref={depthVizRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>{!unify && liveBack}</div>
+                        <div ref={depthFgRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>{!unify && liveFront}{overlays(onAir.overlay)}</div>
+                        {airConfig.enable3dDepth && airConfig.enableSegmentation && <SegmentationLayer sourceSelector="#px-bg" useMediaPipe interval={100} luminanceThreshold={0.52} />}
+                        <div className="px-black" style={{ opacity: black ? 1 : 0 }} />
+                    </div></div>
+                </section>
+            </div>
 
-                    </motion.div>
+            {/* The grid stays loaded in Play too, so scenes that change by themselves keep going */}
+            <section className="px-clips" aria-label="Clips">
+                <ClipLauncher
+                    config={config} onApply={applyLook} onFire={clearLook}
+                    dock={perform ? dockEl : null} dockTab={tool === 'Auto' || tool === 'Music' ? 'auto' : tool === 'Looks' || tool === 'Media' ? 'clip' : null}
+                    onLayersChange={setLiveLayers} onUpcomingColChange={setUpcomingCol} onSceneLaunch={handleSceneLaunch}
+                    importLayers={importLayers} importToken={importToken}
+                    onSetLayerMedia={() => {}} onLayerShader={() => {}}
+                    bgMedia1={bgMedia1} bgMedia2={bgMedia2} shaderLibrary={SHADER_LIBRARY} onApplyShader={applyShaderLook}
+                    onSyncSceneAuto={interval => setConfig(prev => ({ ...prev, enableBackgroundRotation: true, backgroundRotationInterval: Math.min(20, interval) }))}
+                    analyser={analyserRef.current}
+                    milkdrop={{
+                        enabled: milkdrop, name: milkdropMeta.name, count: milkdropMeta.count, idx: milkdropIdx,
+                        onToggle: () => {},     // a Milkdrop clip is drawn as a clip, never as the look
+                        onPrev: () => setMilkdropIdx(i => i - 1), onNext: () => setMilkdropIdx(i => i + 1),
+                        onRandom: () => setMilkdropIdx(Math.floor(Math.random() * (milkdropMeta.count || 1))), onSetIdx: setMilkdropIdx,
+                        onSetBlendMode: setMilkdropBlendMode, onSetOpacity: setMilkdropLayerOpacity, thumbnails: milkdropThumbnails,
+                    }}
+                />
+            </section>
 
-            {/* ─── Output Area: all canvas layers + UI panels + toolbar ─── */}
-            {/* order:1 = renders visually above the clip launcher (order:2) */}
-            <div className="relative min-h-0 overflow-hidden" style={{ order: 1, flex: 1, contain: 'strict' }}>
+            {!perform && <section className="px-panel px-ctl" aria-label="Controls">
+                <div role="group" aria-label="What to change" className="px-row" style={{ gap: 8 }}>
+                    <button className="px-b" aria-pressed={playTab === 'look'} onClick={() => setPlayTab('look')}>Look</button>
+                    <button className="px-b" aria-pressed={playTab === 'words'} onClick={() => setPlayTab('words')}>Words</button>
+                    <span className="px-quiet">{straight ? 'Changes show on the screens at once.' : 'Changes show in Preview. Press Take to send them.'}</span>
+                </div>
+                {playTab === 'look'
+                    ? <LookSliders config={config} tune={tune} names={work?.params} params={shaderParams} onParam={setParam} usesPalette={paletteLook(libraryGeneratorMode)} />
+                    : <WordsPanel config={config} tune={tune} songTitle={songTitle} hasLyrics={config.captionsSyncMode === 'lrc' || !!lyric} />}
+            </section>}
+            {!perform && <LookWall pv={lookId(edit)} live={lookId(airLook)} milkThumbs={milkdropThumbnails} onPick={pickLook} onGo={goLook} scroller={pageRef} onOwn={() => { setPixMode('perform'); setTool('Looks'); setTimeout(() => dockEl?.scrollIntoView({ behavior: 'smooth' }), 80); }} />}
 
-            {/* ─── Custom GLSL shader editor — draggable, pinnable ─── */}
-            {showShaderPanel && !uiHidden && (
-                <DraggablePanel
-                    id="shaderpanel"
-                    defaultPos={{ x: (typeof window !== 'undefined' ? window.innerWidth : 1280) - 372, y: 96 }}
-                    zIndex={37}
-                    label="Shader"
-                    onClose={() => setShowShaderPanel(false)}
-                >
-                    <ShaderPanel
-                        active={!!shaderSrc}
-                        error={shaderError}
-                        onApply={applyShaderLook}
-                        onOff={() => { setShaderSrc(null); setShaderError(null); }}
-                    />
-                </DraggablePanel>
-            )}
-
-            {/* ─── Motion Council — direction for the set from the six directors + a Studio Roster crew ─── */}
-            {showMotionCouncil && !uiHidden && (
-                <DraggablePanel
-                    id="motioncouncil"
-                    defaultPos={{ x: Math.max(16, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 640), y: 96 }}
-                    zIndex={38}
-                    label="Motion Council"
-                    onClose={() => setShowMotionCouncil(false)}
-                >
-                    <div className="w-[600px] max-w-[calc(100vw-32px)] max-h-[70vh] overflow-y-auto">
-                        <MotionCouncilPanel
-                            supports={PIXELS_APPLY_KINDS}
-                            initial={{ ask: 'How should this set build into the drop?', medium: 'vj-loop', delivery: config.targetFrameRate === 60 ? 'web' : 'broadcast' }}
-                            onApply={a => {
-                                if (a.kind !== 'fps') return false;
-                                setConfig(prev => ({ ...prev, targetFrameRate: pixelsTargetFrameRate(a.fps) }));
-                                return true;
-                            }}
-                        />
+            {perform && <section className="px-tools" aria-label="Tools">
+                <div className="px-row">
+                    <h2 style={{ fontSize: 22 }}>Tools</h2>
+                    <div style={{ position: 'relative', flex: '0 1 300px' }}>
+                        <input className="px-field" type="search" aria-label="Find any control" placeholder="Find any control" value={findTool} onChange={e => setFindTool(e.target.value)} />
+                        {findTool.trim() && <div className="px-found">{found.map(({ t, n }) => <button key={t + n} onClick={() => { setTool(t); setFindTool(''); }}><b>{n}</b><span>{t}</span></button>)}{!found.length && <p className="px-quiet">Nothing by that name. Try blur, lyrics or MIDI.</p>}</div>}
                     </div>
-                </DraggablePanel>
-            )}
-
-            {/* ─── 3D panel — scene / day-night / camera presets ─── */}
-            {/* ─── 3D Scene Panel — fixed right-side slide-in (always on top) ─── */}
-            <AnimatePresence>
-                {showThreePanel && !uiHidden && (
-                    <motion.div
-                        key="three-panel"
-                        initial={{ x: '100%' }}
-                        animate={{ x: 0 }}
-                        exit={{ x: '100%' }}
-                        transition={{ type: 'spring', damping: 28, stiffness: 220 }}
-                        className="fixed top-0 right-0 h-full flex flex-col"
-                        style={{ width: 280, zIndex: 300, background: 'rgba(6,6,16,0.97)', backdropFilter: 'blur(24px)', borderLeft: '1px solid rgba(14,165,233,0.2)', boxShadow: '-8px 0 40px rgba(0,0,0,0.7)' }}
-                    >
-                        {/* Header */}
-                        <div className="flex items-center justify-between px-3 py-3 shrink-0" style={{ borderBottom: '1px solid rgba(14,165,233,0.15)' }}>
-                            <div className="flex items-center gap-2">
-                                <Box className="w-3.5 h-3.5 text-sky-400" />
-                                <span className="text-[10px] font-black uppercase tracking-widest text-white/70">3D Scenes</span>
-                            </div>
-                            <button onClick={() => setShowThreePanel(false)} className="w-6 h-6 flex items-center justify-center rounded text-white/30 hover:text-white hover:bg-white/10 transition-all">
-                                <X className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
-
-                        {/* Content */}
-                        <div className="flex-1 overflow-y-auto p-3 space-y-4 scrollbar-none">
+                    <span className="px-quiet">{straight ? 'Changes show on the screens at once.' : 'Changes show in Preview until you press Take.'}</span>
+                </div>
+                <div role="group" aria-label="Tools" className="px-tabs">{(Object.keys(TOOLS) as Tool[]).map(t => <button key={t} className="px-b" aria-pressed={t === tool} title={TOOLS[t].join(', ')} onClick={() => setTool(t)}>{t}</button>)}</div>
+                <div className="px-dock" ref={setDockEl}>
+                    {tool === 'Words' && Side('Words', <WordsPanel config={config} tune={tune} songTitle={songTitle} hasLyrics={config.captionsSyncMode === 'lrc' || !!lyric} />)}
+                    {tool === 'Looks' && <>
+                        {Side(lookName(edit, milkdropMeta.name), <LookSliders config={config} tune={tune} names={work?.params} params={shaderParams} onParam={setParam} usesPalette={paletteLook(libraryGeneratorMode)} />)}
+                        {Side('Milkdrop and falling notes', <><div className="px-row">
+                            <button className="px-b" aria-pressed={milkdrop} onClick={() => { const n = !milkdrop; clearLook(); setMilkdrop(n); }}>Milkdrop</button>
+                            <button className="px-b" disabled={!milkdrop} onClick={() => setMilkdropIdx(i => i - 1)}>Previous</button><button className="px-b" disabled={!milkdrop} onClick={() => setMilkdropIdx(i => i + 1)}>Next</button>
+                            <button className="px-b" disabled={!milkdrop} onClick={() => setMilkdropIdx(Math.floor(Math.random() * (milkdropMeta.count || 1)))}>Random</button>
+                            <button className="px-b" aria-pressed={midiNotes} title="Notes fall as you play a MIDI keyboard" onClick={() => { const n = !midiNotes; clearLook(); setMidiNotes(n); }}>Falling MIDI notes</button></div>
+                            <button className="px-b" onClick={() => setLibraryOpen(true)}>Open the Plajah library</button></>)}
+                        <section className="px-panel px-side"><h3>Water and forest in 3D</h3><div className="space-y-4">
                             {/* Enable / disable 3D */}
                             <button
                                 onClick={() => setThree3d(c => {
@@ -1905,711 +1600,46 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     ? 'Album art floats on the water and reflects. Waves & splashes pulse to the beat.'
                                     : 'Trees sway with the song. Ground pulses on kicks. Highs shift leaf color.'}
                             </p>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
 
-            {/* ─── Overlay layers panel (Lottie + HTML) — draggable, pinnable ─── */}
-            {showLayersPanel && !uiHidden && (
-                <DraggablePanel
-                    id="layerspanel"
-                    defaultPos={{ x: (typeof window !== 'undefined' ? window.innerWidth : 1280) - 332, y: 96 }}
-                    zIndex={38}
-                    label="Layers"
-                    onClose={() => setShowLayersPanel(false)}
-                >
-                    <LayersPanel state={overlayState} />
-                </DraggablePanel>
-            )}
-
-            {/* ── The real composite: the full ordered clip-launcher layer stack ──
-                Every active layer of the column renders at once, stacked top-of-list
-                foremost, with per-row opacity × per-clip opacity and the row's blend
-                mode. Clear a clip → that row renders nothing. Replaces the old
-                bgMedia1/bgMedia2 backdrop + single-core pipeline entirely. */}
-            {/* isolated: the composite's own z-order must stay in here, or its black canvas covers the look above */}
-            <div ref={depthBgRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}>
-              {/* Single-surface GPU compositor (Pixels Core). Composites every
-                  active launcher layer + the stage slicing surface into ONE
-                  vsync-locked canvas — replacing the old DOM mix-blend-mode stack.
-                  Falls back to the DOM LayerStack if WebGL2 is unavailable. */}
-              {config.workerCompositor && !unify ? (
-                <WorkerCompositorView key="worker" layers={liveLayers} analyser={analyserRef.current} config={config} />
-              ) : (
-                <GLCompositorView
-                  key="main"
-                  layers={liveLayers}
-                  analyser={analyserRef.current}
-                  config={config}
-                  isPlaying={audioState.isPlaying}
-                  bgSlice={config.enableSlicing ? { mediaList1: bgMedia1, mediaList2: bgMedia2 } : null}
-                  gpuGenerators={config.gpuGenerators}
-                  onCanvas={c => { glCanvasRef.current = c; }}
-                  overlays={unify ? <>{vizOverlay}{fgOverlay}</> : undefined}
-                  upcomingCol={upcomingCol}
-                />
-              )}
-            </div>
-
-            {/* Keep every launcher media clip decoded + buffered so firing a
-                column swaps instantly and holds 60fps (no first-frame stall). */}
-            <MediaPreloader layers={liveLayers} upcomingCol={upcomingCol} />
-
-            {/* ── Depth plane: VIZ midground (DOM) — empty when overlays are unified
-                into the GL canvas. ── */}
-            <div ref={depthVizRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-            {!unify && vizOverlay}
-            </div>{/* end depthVizRef */}
-
-            {/* ── Depth plane: foreground overlays (closest to camera) ── */}
-            <div ref={depthFgRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-
-            {!unify && fgOverlay}
-
-            {/* User-loadable overlay layers — always DOM on top (iframe can't be a
-                texture; Lottie keeps its screen blend). */}
-            {overlay.htmlOn && overlay.htmlUrl && <HtmlLayer src={overlay.htmlUrl} opacity={overlay.htmlOpacity} interactive={overlay.htmlInteractive} />}
-            {overlay.lottieOn && overlay.lottieUrl && <LottieLayer src={overlay.lottieUrl} opacity={overlay.lottieOpacity} />}
-
-            </div>{/* end depthFgRef */}
-
-            {/* Auto-segmentation engine — generates FG/BG masks when depth+segmentation is on */}
-            {config.enable3dDepth && config.enableSegmentation && (
-                <SegmentationLayer
-                    sourceSelector="#px-bg"
-                    useMediaPipe
-                    interval={100}
-                    luminanceThreshold={0.52}
-                />
-            )}
-
-            {/* Performance HUD */}
-            {showFps && !uiHidden && <FpsMeter />}
-
-            {/* MIDI Status Floating HUD */}
-            {!uiHidden && <MidiStatusHud config={config} />}
-
-            {/* ─── Preview / Program (A/B) inset — audition a 2D/GLSL look ─── */}
-            {previewOn && !uiHidden && (
-                <div className="fixed z-[210] w-[340px] max-w-[80vw] rounded-2xl overflow-hidden border border-amber-500/30 shadow-2xl"
-                    style={{ top: 64, right: 16, background: 'rgba(6,6,14,0.95)', backdropFilter: 'blur(20px)' }}>
-                    <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/10">
-                        <span className="text-[9px] font-black uppercase tracking-widest text-amber-300 flex items-center gap-1.5"><Tv className="w-3 h-3" /> Preview</span>
-                        <div className="flex items-center gap-1.5">
-                            <div className="flex items-center rounded-md bg-white/[0.06] p-0.5" title="Send panel edits to the Preview or the live Program">
-                                <button onClick={() => setEditTarget('preview')} className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider ${editTarget === 'preview' ? 'bg-amber-500/40 text-white' : 'text-white/40'}`}>Stage</button>
-                                <button onClick={() => setEditTarget('program')} className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider ${editTarget === 'program' ? 'bg-white/15 text-white' : 'text-white/40'}`}>Live</button>
-                            </div>
-                            <button onClick={() => { setPreviewOn(false); setEditTarget('program'); }} className="w-5 h-5 flex items-center justify-center rounded text-white/40 hover:text-white transition-colors"><X className="w-3 h-3" /></button>
-                        </div>
-                    </div>
-                    <div className="relative w-full bg-black" style={{ height: 180 }}>
-                        {analyserRef.current ? (
-                            previewKind === 'shader' && previewShader
-                                ? <ShaderLayer analyser={analyserRef.current} source={previewShader} startTimeMs={previewShaderStartRef.current} onError={() => { }} />
-                                : isFluxMode(previewConfig.mode)
-                                    ? <FluxStage analyser={analyserRef.current} config={previewConfig} isPlaying={audioState.isPlaying} />
-                                    : isStudioMode(previewConfig.mode)
-                                        ? <StudioStage analyser={analyserRef.current} config={previewConfig} isPlaying={audioState.isPlaying} />
-                                        : <AudioVisualizer analyser={analyserRef.current} config={previewConfig} isPlaying={audioState.isPlaying} hasBackground={false} />
-                        ) : (
-                            <div className="absolute inset-0 flex items-center justify-center text-[9px] text-white/30">Play audio to preview</div>
-                        )}
-                    </div>
-                    <button onClick={takeToProgram} className="w-full flex items-center justify-center gap-2 py-2 bg-amber-500/30 hover:bg-amber-500/50 text-[10px] font-black uppercase tracking-widest text-white transition-all">
-                        Take to Program <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                </div>
-            )}
-
-            {/* Scenes rail + NL timeline now live inside the bottom deck (above
-                and below the clip launcher). Only the matte panel floats here. */}
-            <MattePanel
-                engine={matteEngineRef.current!}
-                settings={matteSettings}
-                setSettings={setMatteSettings}
-                visible={showMatte && !uiHidden}
-                onClose={() => setShowMatte(false)}
-            />
-
-            {/* Floating Top Header */}
-            {/* The floating title header lived here. It was a second wordmark
-                over the canvas, and it collided with the icon row as soon as the
-                Inspector narrowed the stage — both were pinned to top-6. The name
-                and mode it carried are on the ModeBar now. */}
-
-            {/* Save / Load Project Buttons (top-right, beside settings toggle) */}
-            <div className={`absolute top-6 right-20 z-30 flex items-center gap-2 ${uiHidden ? 'hidden' : ''}`}>
-                {/* ── Output: record · send to display · fullscreen · dismiss UI ── */}
-                <button onClick={toggleRecord} title={isRecording ? 'Stop recording' : `Record ${recordFull ? 'FULL (screen — includes overlays)' : 'FAST (GPU canvas — drop-free, composite only)'} · high-bitrate MP4`}
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${isRecording ? 'bg-red-500/40 border-red-500/60 animate-pulse' : 'bg-black/40 border-white/10 hover:bg-red-500/30'}`}>
-                    <Circle className="w-4 h-4" fill={isRecording ? 'currentColor' : 'none'} style={{ color: isRecording ? '#fca5a5' : 'rgba(255,255,255,0.8)' }} />
-                </button>
-                {!isRecording && (
-                    <button onClick={() => setRecordFull(v => !v)}
-                        title={recordFull ? 'Capture: FULL (screen) — includes text/lighting overlays, heavier. Click for Fast.' : 'Capture: FAST (GPU canvas) — drop-free, composite only. Click for Full (with overlays).'}
-                        className={`px-2 h-9 rounded-full text-[8px] font-black uppercase tracking-widest backdrop-blur-xl border transition-all shadow-lg ${recordFull ? 'bg-sky-600/40 border-sky-500/50 text-sky-200' : 'bg-black/40 border-white/10 text-white/55 hover:text-white'}`}>
-                        {recordFull ? 'Full' : 'Fast'}
-                    </button>
-                )}
-                {/* Render Timeline (offline) — pick a song, render scenes to an accurate MP4 */}
-                {!isRecording && (
-                    <button onClick={() => setShowRenderPanel(true)}
-                        title="Timeline — drag scenes onto the waveform, auto-cut to the beats, render"
-                        className="w-9 h-9 backdrop-blur-xl border border-white/10 rounded-full flex items-center justify-center transition-all shadow-lg bg-black/40 hover:bg-[#FF8C00]/30">
-                        <Film className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.8)' }} />
-                    </button>
-                )}
-                {/* Watch Folder Random LoopDeck — point to a folder and set loop amounts */}
-                <button
-                    onClick={() => setShowWatchFolderDeck(v => !v)}
-                    title="Watch Folder Loops — Point to a folder and auto-play loops randomly with custom loop amounts"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${
-                        showWatchFolderDeck ? 'bg-purple-600/40 border-purple-500/60 shadow-purple-500/30' : 'bg-black/40 border-white/10 hover:bg-purple-500/30'
-                    }`}>
-                    <Repeat className="w-4 h-4 text-white/80" />
-                </button>
-                {/* Export to Fabula — send this session (scenes + live cut-list) to the editor */}
-                {!isRecording && (
-                    <button onClick={exportToFabula}
-                        title="Export to Fabula — send these scenes + the live cut-list to the video editor"
-                        className="w-9 h-9 backdrop-blur-xl border border-white/10 rounded-full flex items-center justify-center transition-all shadow-lg bg-black/40 hover:bg-purple-500/30">
-                        <Send className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.8)' }} />
-                    </button>
-                )}
-                {/* Program Output — quick launch (full controls in right panel when clip launcher is open) */}
-                <button
-                    onClick={openProgramOut}
-                    title="Program Output — open visualizer on a second display"
-                    className="w-9 h-9 backdrop-blur-xl border border-white/10 bg-black/40 hover:bg-sky-600/30 rounded-full flex items-center justify-center transition-all shadow-lg">
-                    <Monitor className="w-4 h-4 text-white/80" />
-                </button>
-                <button onClick={() => enterFullscreen()} title="Fullscreen"
-                    className="w-9 h-9 bg-black/40 hover:bg-white/15 backdrop-blur-xl border border-white/10 rounded-full flex items-center justify-center transition-all shadow-lg">
-                    <Maximize2 className="w-4 h-4 text-white/80" />
-                </button>
-                <button onClick={() => setUiHidden(true)} title="Dismiss UI (full-screen visual)"
-                    className="w-9 h-9 bg-black/40 hover:bg-white/15 backdrop-blur-xl border border-white/10 rounded-full flex items-center justify-center transition-all shadow-lg">
-                    <EyeOff className="w-4 h-4 text-white/80" />
-                </button>
-                <button onClick={openPreview} title="Preview / Program (A/B) — audition a look before going live"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${previewOn ? 'bg-amber-500/40 border-amber-500/60' : 'bg-black/40 border-white/10 hover:bg-amber-500/30'}`}>
-                    <Tv className="w-4 h-4 text-white/80" />
-                </button>
-                <div className="w-px h-5 bg-white/10 mx-0.5" />
-                {/* Studio: clip-launcher grid toggle (Resolume-style cells) */}
-                <AtDepth min="studio">{/* the deck — DEPTHS names this rung's surfaces */}
-                    <button onClick={() => setShowClipGrid(v => !v)} title="Toggle clip grid (launch scenes, palettes, captured looks)"
-                        className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showClipGrid ? 'bg-[#FF8C00]/35 border-[#FF8C00]/55' : 'bg-black/40 border-white/10 hover:bg-[#FF8C00]/20'}`}>
-                        <Grid3x3 className="w-4 h-4 text-white/80" />
-                    </button>
-                </AtDepth>
-                {/* The Library. Named for what it opens ON — ninety-five works you pick from —
-                    rather than for the GLSL editor folded away at the bottom of it. The panel's
-                    own comment says "GLSL is Rung 3, it opens closed so the library is what you
-                    meet first"; the button contradicted that and was the reason the Library was
-                    reported missing. A Cpu icon said the same wrong thing, so it is a grid now. */}
-                <button onClick={() => setShowShaderPanel(v => !v)} title="Library — 95 signature works, and your own GLSL"
-                    aria-label="Library"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showShaderPanel || shaderSrc ? 'bg-cyan-600/40 border-cyan-500/50' : 'bg-black/40 border-white/10 hover:bg-cyan-600/30'}`}>
-                    <LayoutGrid className="w-4 h-4 text-white/80" />
-                </button>
-                {/* Studio: 3D mode (React Three Fiber) */}
-                <button onClick={() => setShowThreePanel(v => !v)} title="3D visualizers (water, reflections, orbiting camera)"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showThreePanel || three3d ? 'bg-sky-600/40 border-sky-500/50' : 'bg-black/40 border-white/10 hover:bg-sky-600/30'}`}>
-                    <Box className="w-4 h-4 text-white/80" />
-                </button>
-                {/* Studio: Synthesia-style MIDI falling-notes scene */}
-                <AtDepth min="full">{/* MIDI — DEPTHS names this rung's surfaces */}
-                    <button onClick={() => setMidiNotes(v => { const n = !v; if (n) { setLibraryGeneratorMode(null); setShaderSrc(null); setMilkdrop(false); setThree3d(null); } return n; })} title="MIDI notes (Synthesia-style falling notes)"
-                        className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${midiNotes ? 'bg-[#FF8C00]/35 border-[#FF8C00]/55' : 'bg-black/40 border-white/10 hover:bg-[#FF8C00]/20'}`}>
-                        <Piano className="w-4 h-4 text-white/80" />
-                    </button>
-                </AtDepth>
-                {/* Studio: overlay layers (Lottie + HTML/URL) */}
-                <AtDepth min="studio">{/* layers — DEPTHS names this rung's surfaces */}
-                    <button onClick={() => setShowLayersPanel(v => !v)} title="Overlay layers (Lottie / HTML)"
-                        className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showLayersPanel || overlay.lottieOn || overlay.htmlOn ? 'bg-pink-600/40 border-pink-500/50' : 'bg-black/40 border-white/10 hover:bg-pink-600/30'}`}>
-                        <Layers2 className="w-4 h-4 text-white/80" />
-                    </button>
-                </AtDepth>
-                {/* Studio: GPU generators (Pixels Core) — native GLSL for supported modes */}
-                <button onClick={() => setConfig(p => ({ ...p, gpuGenerators: !p.gpuGenerators }))}
-                    title={`GPU generators: ${config.gpuGenerators ? 'ON — supported modes render natively on the GPU' : 'OFF (Canvas2D)'} · experimental`}
-                    className={`relative w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${config.gpuGenerators ? 'bg-[#FF8C00]/35 border-[#FF8C00]/55' : 'bg-black/40 border-white/10 hover:bg-[#FF8C00]/20'}`}>
-                    <Cpu className="w-4 h-4 text-white/80" />
-                    {config.gpuGenerators && <span className="absolute -bottom-0.5 -right-0.5 text-[6px] font-black px-1 rounded-full bg-[#FF8C00] text-black leading-tight">GPU</span>}
-                </button>
-                {/* Studio: unify overlays into the GPU canvas (full-output / Fast recording) */}
-                <button onClick={() => setConfig(p => ({ ...p, unifyOverlays: !p.unifyOverlays }))}
-                    title={`Unify overlays into the GPU canvas: ${config.unifyOverlays ? 'ON — text/lighting/3D composite on the single surface (Fast recording captures everything)' : 'OFF (overlays render as DOM on top)'} · experimental`}
-                    className={`relative w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${config.unifyOverlays ? 'bg-sky-600/40 border-sky-500/50' : 'bg-black/40 border-white/10 hover:bg-sky-600/30'}`}>
-                    <Layers2 className="w-4 h-4 text-white/80" />
-                    {config.unifyOverlays && <span className="absolute -bottom-0.5 -right-0.5 text-[6px] font-black px-1 rounded-full bg-sky-400 text-black leading-tight">1</span>}
-                </button>
-                {/* Studio: off-main-thread worker compositor (experimental, GPU-native scenes) */}
-                <button onClick={() => setConfig(p => ({ ...p, workerCompositor: !p.workerCompositor }))}
-                    title={`Worker compositor (off-main-thread): ${config.workerCompositor ? 'ON — GPU-generator scenes render on a worker thread (frees the main thread)' : 'OFF'} · experimental · GPU-native scenes only (no media/Milkdrop/overlays)`}
-                    className={`relative w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center text-[10px] font-black tracking-widest transition-all shadow-lg ${config.workerCompositor ? 'bg-green-600/40 border-green-500/50 text-green-200' : 'bg-black/40 border-white/10 text-white/55 hover:bg-green-600/25'}`}>
-                    WK
-                </button>
-                {/* Studio: performance mode + FPS — cycles Off → Eco → Auto */}
-                <button onClick={togglePerfMode}
-                    title={perfAuto ? 'Performance: AUTO — adaptively drops effects only when FPS dips' : perfMode ? 'Performance: ECO — effects reduced now (click for Auto)' : 'Performance mode: Off (click for Eco, then Auto)'}
-                    className={`relative w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${perfAuto ? 'bg-[#FF8C00]/35 border-[#FF8C00]/55' : perfMode ? 'bg-green-600/40 border-green-500/50' : 'bg-black/40 border-white/10 hover:bg-green-600/30'}`}>
-                    <Gauge className="w-4 h-4 text-white/80" />
-                    {perfAuto && <span className="absolute -bottom-0.5 -right-0.5 text-[6px] font-black px-1 rounded-full bg-[#FF8C00] text-black leading-tight">A</span>}
-                </button>
-                {/* Studio: Motion Council (six directors + Studio Roster crew) */}
-                <button onClick={() => setShowMotionCouncil(v => !v)} title="Motion Council — ask the directors and a studio crew how to move this set"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showMotionCouncil ? 'bg-[#3DD6FF]/30 border-[#3DD6FF]/55' : 'bg-black/40 border-white/10 hover:bg-[#3DD6FF]/20'}`}>
-                    <Film className="w-4 h-4 text-white/80" />
-                </button>
-                <button onClick={() => setShowFps(v => !v)} title="Toggle FPS meter"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showFps ? 'bg-white/20 border-white/30' : 'bg-black/40 border-white/10 hover:bg-white/10'}`}>
-                    <Activity className="w-4 h-4 text-white/80" />
-                </button>
-                {/* Studio: scene rail toggle */}
-                <button onClick={() => setShowRail(v => !v)} title="Toggle scene rail"
-                    className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showRail ? 'bg-[#FF8C00]/35 border-[#FF8C00]/55' : 'bg-black/40 border-white/10 hover:bg-[#FF8C00]/20'}`}>
-                    <Layers className="w-4 h-4 text-white/80" />
-                </button>
-                {/* Studio: matte panel toggle */}
-                <AtDepth min="full">{/* matte — DEPTHS names this rung's surfaces */}
-                    <button onClick={() => setShowMatte(v => !v)} title="Toggle media / matte layer"
-                        className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showMatte ? 'bg-pink-600/40 border-pink-500/50' : 'bg-black/40 border-white/10 hover:bg-pink-600/30'}`}>
-                        <Video className="w-4 h-4 text-white/80" />
-                    </button>
-                </AtDepth>
-
-                {/* Save Project */}
-                <button
-                    onClick={handleSaveProject}
-                    disabled={isSaving}
-                    title="Save Project (.plajah)"
-                    className="w-9 h-9 bg-black/40 hover:bg-purple-600/40 backdrop-blur-xl border border-white/10 hover:border-purple-500/50 rounded-full flex items-center justify-center transition-all shadow-lg disabled:opacity-50"
-                >
-                    {saveSuccess
-                        ? <CheckCircle className="w-4 h-4 text-green-400" />
-                        : <Save className={`w-4 h-4 ${isSaving ? 'text-purple-300 animate-pulse' : 'text-white/70'}`} />
-                    }
-                </button>
-
-                {/* Load Project (local file) */}
-                <label title="Load Project (.plajah)" className="w-9 h-9 bg-black/40 hover:bg-pink-600/30 backdrop-blur-xl border border-white/10 hover:border-pink-500/50 rounded-full flex items-center justify-center transition-all shadow-lg cursor-pointer">
-                    <FolderOpen className="w-4 h-4 text-white/70" />
-                    <input type="file" accept=".plajah" onChange={handleLoadProject} className="hidden" />
-                </label>
-
-                {/* Collaborate — people, chat, call, shared + private history (CollabDock) */}
-                {pixelsProject.doc && (
-                    <button
-                        onClick={() => setCollabOpen(v => !v)}
-                        title={pixelsProject.co.isShared ? 'Collaborating live — people, chat, history' : 'Collaborate & version history'}
-                        className={`relative w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${collabOpen ? 'bg-violet-600/40 border-violet-400/50' : 'bg-black/40 border-white/10 hover:bg-violet-600/30'}`}
-                    >
-                        <Users className="w-4 h-4 text-white/80" />
-                        {pixelsProject.co.isShared && (
-                            <span className="absolute top-1 right-1 min-w-[8px] h-2 rounded-full bg-emerald-400" />
-                        )}
-                    </button>
-                )}
-
-                {/* Cloud Projects — only shown when signed in */}
-                {auth.currentUser && (
-                    <button
-                        onClick={handleOpenCloudProjects}
-                        title="My Cloud Projects — open a saved project from your Plajah profile"
-                        className={`w-9 h-9 backdrop-blur-xl border rounded-full flex items-center justify-center transition-all shadow-lg ${showCloudProjects ? 'bg-sky-600/40 border-sky-400/60' : 'bg-black/40 border-white/10 hover:bg-sky-600/30'}`}
-                    >
-                        <Download className="w-4 h-4 text-white/70" />
-                    </button>
-                )}
-            </div>
-
-            {/* Cloud Projects Modal */}
-            <AnimatePresence>
-                {showCloudProjects && (
-                    <motion.div
-                        key="cloud-projects-backdrop"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-[400] flex items-center justify-center"
-                        style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)' }}
-                        onClick={() => setShowCloudProjects(false)}
-                    >
-                        <motion.div
-                            initial={{ scale: 0.9, opacity: 0, y: 20 }}
-                            animate={{ scale: 1, opacity: 1, y: 0 }}
-                            exit={{ scale: 0.9, opacity: 0, y: 20 }}
-                            className="w-[480px] max-w-[92vw] max-h-[70vh] flex flex-col rounded-2xl overflow-hidden border border-white/10 shadow-2xl"
-                            style={{ background: 'rgba(6,6,18,0.98)', backdropFilter: 'blur(32px)' }}
-                            onClick={e => e.stopPropagation()}
-                        >
-                            {/* Header */}
-                            <div className="flex items-center justify-between px-5 py-4 border-b border-white/08" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-                                <div>
-                                    <p className="text-[11px] font-black uppercase tracking-widest text-white/80">My Cloud Projects</p>
-                                    <p className="text-[9px] text-white/30 mt-0.5">Saved to your Plajah profile · {auth.currentUser?.displayName || auth.currentUser?.email || 'You'}</p>
-                                </div>
-                                <button onClick={() => setShowCloudProjects(false)} className="w-7 h-7 flex items-center justify-center rounded-lg text-white/30 hover:text-white hover:bg-white/10 transition-all">
-                                    <X className="w-4 h-4" />
-                                </button>
-                            </div>
-
-                            {/* Content */}
-                            <div className="flex-1 overflow-y-auto p-3 space-y-1.5 scrollbar-none">
-                                {cloudProjectsLoading ? (
-                                    <div className="flex items-center justify-center py-12">
-                                        <Loader2 className="w-5 h-5 text-[#FF8C00] animate-spin" />
-                                        <span className="text-[10px] text-white/40 ml-2">Loading projects…</span>
-                                    </div>
-                                ) : cloudProjects.length === 0 ? (
-                                    <div className="flex flex-col items-center justify-center py-12 text-white/25">
-                                        <FolderOpen className="w-8 h-8 mb-2" />
-                                        <p className="text-[10px] font-black uppercase tracking-widest">No cloud projects yet</p>
-                                        <p className="text-[9px] mt-1">Save a project to see it here</p>
-                                    </div>
-                                ) : cloudProjects.map(p => (
-                                    <div key={p.id}
-                                        className="flex items-center gap-3 p-3 rounded-xl border border-white/06 hover:border-white/15 hover:bg-white/04 transition-all group cursor-pointer"
-                                        onClick={() => handleLoadCloudProject(p.id)}
-                                    >
-                                        {/* Thumbnail */}
-                                        <div className="w-14 h-10 rounded-lg overflow-hidden shrink-0 bg-black/40">
-                                            {p.thumbnail
-                                                ? <img src={p.thumbnail} className="w-full h-full object-cover" alt="" />
-                                                : <div className="w-full h-full flex items-center justify-center"><Sparkles className="w-4 h-4 text-[#FF8C00]/50" /></div>
-                                            }
-                                        </div>
-                                        {/* Info */}
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-[11px] font-black text-white truncate">{p.projectName}</p>
-                                            <p className="text-[8px] text-white/35 mt-0.5">
-                                                {p.mode && <span className="uppercase tracking-widest mr-1.5">{p.mode}</span>}
-                                                {p.savedAt && new Date(p.savedAt).toLocaleDateString()}
-                                            </p>
-                                        </div>
-                                        {/* Delete */}
-                                        <button
-                                            onClick={e => { e.stopPropagation(); handleDeleteCloudProject(p.id); }}
-                                            className="w-6 h-6 flex items-center justify-center rounded text-white/20 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
-                                        >
-                                            <Trash2 className="w-3 h-3" />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-
-                            {/* Footer */}
-                            <div className="px-4 py-3 border-t border-white/06" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                                <label className="flex items-center gap-2 text-[9px] text-white/30 hover:text-white/60 cursor-pointer transition-colors">
-                                    <FolderOpen className="w-3.5 h-3.5" />
-                                    Load from local .plajah file instead
-                                    <input type="file" accept=".plajah" onChange={e => { handleLoadProject(e); setShowCloudProjects(false); }} className="hidden" />
-                                </label>
-                            </div>
-                        </motion.div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            {/* Trigger Button: Toggle Inspector */}
-            <button 
-                id="toggle-inspector-btn"
-                onClick={() => setInspectorOpen(v => !v)}
-                className={`absolute top-6 right-6 z-30 w-11 h-11 bg-black/40 hover:bg-black/60 backdrop-blur-xl border border-white/10 rounded-full flex items-center justify-center hover:scale-105 transition-all text-white hover:border-[#FF8C00]/40 shadow-xl ${uiHidden ? 'hidden' : ''}`}
-                title={inspectorOpen ? "Close Inspector" : "Open Inspector"}
-            >
-                {inspectorOpen ? <X className="w-5 h-5 text-[#FF8C00]" /> : <Sliders className="w-5 h-5" />}
-            </button>
-
-            {/* Floating Control Center Dock — fallback when Inspector is closed */}
-            {!uiHidden && !inspectorOpen && <DraggablePanel
-                id="controls-dock"
-                defaultPos={{
-                    x: Math.max(16, (typeof window !== 'undefined' ? window.innerWidth : 1280) / 2 - 360),
-                    y: (typeof window !== 'undefined' ? window.innerHeight : 720) - 128,
-                }}
-                zIndex={30}
-                label="Transport"
-            >
-                <div className="bg-black/40 backdrop-blur-2xl border border-white/10 border-t-0 rounded-b-2xl p-4 flex items-center justify-between gap-4 shadow-2xl w-[720px] max-w-[92vw]">
-                    <Controls
-                        audioState={audioState}
-                        onTogglePlay={effTogglePlay}
-                        onUpload={handleUpload}
-                        onVolumeChange={effVolumeChange}
-                        isRecording={isRecording}
-                        onToggleRecord={toggleRecord}
-                        hideUpload={!!platform}
-                        slaved={!!platform}
-                        onSeek={effSeek}
-                        onPrev={platform ? platform.prev : undefined}
-                        onNext={platform ? platform.next : undefined}
-                    />
-                    {/* Gemini theme generator disabled in the UI for now (code retained
-                        in ./components/ThemeGenerator and the import below). To re-enable,
-                        restore: <ThemeGenerator onThemeGenerated={c => setConfig(prev => ({ ...prev, ...c }))} currentConfigName={config.name} /> */}
-                </div>
-            </DraggablePanel>}
-
-            {/* Restore UI pill (shown only when the UI is dismissed) */}
-            {uiHidden && (
-                <button onClick={() => setUiHidden(false)} title="Show controls"
-                    className="fixed top-3 left-3 z-[300] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 backdrop-blur-xl border border-white/15 text-white/70 hover:text-white text-[10px] font-black uppercase tracking-widest transition-all">
-                    <Eye className="w-3.5 h-3.5" /> Show UI
-                </button>
-            )}
-
-            {/* ─── Recording Save Modal ──────────────────────────────────────────── */}
-            <AnimatePresence>
-                {showWatchFolderDeck && (
-                    <PixelsWatchFolderLoopDeck
-                        onClose={() => setShowWatchFolderDeck(false)}
-                        bgMedia1={bgMedia1}
-                        setBgMedia1={setBgMedia1}
-                    />
-                )}
-                {showRenderPanel && (
-                    <TimelineMode layers={liveLayers} config={config} analyser={analyserRef.current}
-                        sessionAudioUrl={audioBlobUrlRef.current} sessionAudioName={audioFileName}
-                        onClose={() => { setShowRenderPanel(false); setPixMode(m => m === 'render' ? 'compose' : m); }} />
-                )}
-                {showSaveModal && recordedBlob && (
-                    <motion.div
-                        key="save-modal-backdrop"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-[400] flex items-center justify-center"
-                        style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(12px)' }}
-                        onClick={e => { if (e.target === e.currentTarget) handleDismissSaveModal(); }}
-                    >
-                        <motion.div
-                            key="save-modal"
-                            initial={{ scale: 0.9, opacity: 0, y: 20 }}
-                            animate={{ scale: 1, opacity: 1, y: 0 }}
-                            exit={{ scale: 0.9, opacity: 0, y: 20 }}
-                            transition={{ type: 'spring', damping: 24, stiffness: 220 }}
-                            className="relative w-[380px] max-w-[92vw] rounded-2xl overflow-hidden shadow-2xl"
-                            style={{
-                                background: 'rgba(8,4,24,0.96)',
-                                border: '1px solid rgba(139,92,246,0.35)',
-                                boxShadow: '0 0 60px rgba(139,92,246,0.2), 0 0 0 1px rgba(139,92,246,0.15)',
-                            }}
-                        >
-                            {/* Header */}
-                            <div className="flex items-center justify-between px-5 py-4"
-                                style={{ borderBottom: '1px solid rgba(139,92,246,0.2)', background: 'rgba(139,92,246,0.08)' }}>
-                                <div className="flex items-center gap-2.5">
-                                    <div className="w-8 h-8 rounded-full bg-[#FF8C00]/25 border border-[#FF8C00]/40 flex items-center justify-center">
-                                        <Circle className="w-4 h-4 text-purple-300 fill-red-500" />
-                                    </div>
-                                    <div>
-                                        <p className="text-[11px] font-black uppercase tracking-widest text-white">Recording Complete</p>
-                                        <p className="text-[9px] text-white/40 mt-0.5">
-                                            {recordedBlob.type.includes('mp4') ? 'MP4' : 'WebM'} · {(recordedBlob.size / 1024 / 1024).toFixed(1)} MB
-                                        </p>
-                                    </div>
-                                </div>
-                                <button onClick={handleDismissSaveModal}
-                                    className="w-7 h-7 rounded-full flex items-center justify-center text-white/30 hover:text-white hover:bg-white/10 transition-all">
-                                    <X className="w-3.5 h-3.5" />
-                                </button>
-                            </div>
-
-                            {/* Actions */}
-                            <div className="p-5 space-y-3">
-                                {/* Download */}
-                                <button
-                                    onClick={handleDownloadRecording}
-                                    className="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl border transition-all group"
-                                    style={{
-                                        background: 'rgba(255,255,255,0.04)',
-                                        border: '1px solid rgba(255,255,255,0.1)',
-                                    }}
-                                    onMouseEnter={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
-                                    onMouseLeave={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.04)')}
-                                >
-                                    <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                                        <Download className="w-4 h-4 text-white/80" />
-                                    </div>
-                                    <div className="text-left">
-                                        <p className="text-[11px] font-black text-white">
-                                            Download {recordedBlob.type.includes('mp4') ? 'MP4' : 'WebM'}
-                                        </p>
-                                        <p className="text-[9px] text-white/40 mt-0.5">Save to your device</p>
-                                    </div>
-                                </button>
-
-                                {/* Send to Reello — only when signed in */}
-                                {auth.currentUser && (
-                                    <button
-                                        onClick={handleSendToReello}
-                                        disabled={reelloSending || reelloSuccess}
-                                        className="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl border transition-all disabled:opacity-70"
-                                        style={{
-                                            background: reelloSuccess ? 'rgba(16,185,129,0.15)' : 'rgba(139,92,246,0.15)',
-                                            border: reelloSuccess ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(139,92,246,0.4)',
-                                        }}
-                                    >
-                                        <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                                            style={{ background: reelloSuccess ? 'rgba(16,185,129,0.25)' : 'rgba(139,92,246,0.25)' }}>
-                                            {reelloSending
-                                                ? <Loader2 className="w-4 h-4 text-purple-300 animate-spin" />
-                                                : reelloSuccess
-                                                ? <CheckCircle className="w-4 h-4 text-green-400" />
-                                                : <Send className="w-4 h-4 text-purple-300" />
-                                            }
-                                        </div>
-                                        <div className="text-left flex-1 min-w-0">
-                                            <p className="text-[11px] font-black text-white">
-                                                {reelloSuccess ? 'Sent to Reello!' : 'Send to Reello'}
-                                            </p>
-                                            <p className="text-[9px] text-white/40 mt-0.5">
-                                                {reelloSuccess
-                                                    ? 'Published to your Plajah Pixels playlist'
-                                                    : `Publish as ${auth.currentUser.displayName || 'your'} Plajah Pixels`
-                                                }
-                                            </p>
-                                        </div>
-                                        {/* Progress bar */}
-                                        {reelloSending && reelloProgress > 0 && (
-                                            <div className="w-16 h-1 bg-white/10 rounded-full overflow-hidden shrink-0">
-                                                <div className="h-full bg-purple-400 rounded-full transition-all"
-                                                    style={{ width: `${reelloProgress}%` }} />
-                                            </div>
-                                        )}
-                                    </button>
-                                )}
-
-                                {/* Discard */}
-                                <button
-                                    onClick={handleDismissSaveModal}
-                                    className="w-full py-2 text-[10px] font-black uppercase tracking-widest text-white/30 hover:text-white/60 transition-colors"
-                                >
-                                    Discard Recording
-                                </button>
-                            </div>
-                        </motion.div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            {/* Sliding Tabbed Configuration Drawer (Glassmorphism) */}
-            <AnimatePresence>
-                {isSettingsOpen && !uiHidden && (
-                    <SettingsShell docked={settingsDocked} el={dockEl}>
-                        {/* Drawer header — the Inspector supplies its own when docked. */}
-                        {!settingsDocked && (
-                        <div className="p-5 border-b border-white/10 flex justify-between items-center bg-black/20">
-                            <div>
-                                <h2 className="font-semibold text-white tracking-wide">Audio-Reactive Controls</h2>
-                                <p className="text-xs text-white/40">Fine-tune visual parameters & layers</p>
-                            </div>
-                        </div>
-                        )}
-
-                        {/* Drawer Navigation Tabs */}
-                        <div className="flex flex-wrap bg-white/5 border-b border-white/10 text-[11px] font-mono">
-                            <button
-                                onClick={() => setActiveTab('core')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'core' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Cpu className="w-3.5 h-3.5" />
-                                <span>Core</span>
-                            </button>
-                            <button
-                                onClick={() => setActiveTab('colors')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'colors' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Sparkles className="w-3.5 h-3.5" />
-                                <span>Palette</span>
-                            </button>
-                            <button
-                                onClick={() => setActiveTab('ambient')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'ambient' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Layers className="w-3.5 h-3.5" />
-                                <span>FX</span>
-                            </button>
-                            <button
-                                onClick={() => setActiveTab('stage')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'stage' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Layers2 className="w-3.5 h-3.5" />
-                                <span>Stage</span>
-                            </button>
-                            <button
-                                onClick={() => setActiveTab('text')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'text' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Type className="w-3.5 h-3.5" />
-                                <span>Chat</span>
-                            </button>
-                             <button
-                                onClick={() => setActiveTab('ai')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'ai' ? 'border-[#FF8C00] text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Grid3x3 className="w-3.5 h-3.5" />
-                                <span>Clips</span>
-                            </button>
-                            <button
-                                onClick={() => setActiveTab('midi')}
-                                className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'midi' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                            >
-                                <Radio className="w-3.5 h-3.5" />
-                                <span>MIDI</span>
-                            </button>
-                            {/* Tracks tab — only when an album/playlist is loaded from the platform */}
-                            {platform && platform.tracklist.length > 0 && (
-                                <button
-                                    onClick={() => setActiveTab('tracks')}
-                                    className={`px-2 py-2.5 flex-1 min-w-[68px] flex flex-col items-center gap-1 border-b-2 transition-colors ${activeTab === 'tracks' ? 'border-purple-500 text-[#FF8C00] font-bold bg-white/5' : 'border-transparent text-white/50 hover:text-white'}`}
-                                >
-                                    <Music className="w-3.5 h-3.5" />
-                                    <span>Tracks</span>
-                                </button>
-                            )}
-                        </div>
-
-                        {/* Scrollable Settings Panel Content */}
-                        <div className="flex-1 overflow-y-auto p-5 space-y-5 scrollbar-thin">
-                            {activeTab === 'tracks' && platform && (
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <p className="text-xs text-white/50">{platform.title || 'Tracklist'} · {platform.tracklist.length} tracks</p>
-                                        <button
-                                            onClick={() => setShowTracklist(v => !v)}
-                                            className="text-[10px] font-black uppercase tracking-widest text-purple-300 hover:text-white transition-colors"
-                                        >
-                                            {showTracklist ? 'Hide floating' : 'Show floating'}
-                                        </button>
-                                    </div>
-                                    <div className="space-y-1">{tracklistRows}</div>
-                                </div>
-                            )}
-                            {activeTab === 'core' && (
-                                <div className="space-y-4">
-                                    {/* Mode Selector */}
-                                    <div>
-                                        <label className="text-xs text-white/50 block mb-1">Visualizer Mode *</label>
-                                        <select 
-                                            value={config.mode}
-                                            onChange={e => applySource({ kind: 'generator', mode: e.target.value as VisualizerMode })}
-                                            className="w-full bg-black/60 border border-white/10 rounded-lg p-2 text-white text-xs outline-none focus:border-purple-500"
-                                        >
-                                            {Object.values(VisualizerMode).map(mode => (
-                                                <option key={mode} value={mode} className="bg-zinc-900">{mode}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-
+                        </div></section>
+                        <section data-part><ShaderPanel active={!!shaderSrc} error={shaderError} onApply={applyShaderLook} onOff={() => { setShaderSrc(null); setShaderError(null); }} /></section>
+                    </>}
+                    {tool === 'Controllers' && <section data-part className="px-hud"><MidiStatusHud config={config} /></section>}
+                    {tool === 'Effects' && Side('Glow', slides([['Glow', 'glowIntensity', 0, 50, 15]]))}
+                    {tool === 'Colour' && Side('Grade', <>{slides([['Brightness', 'gradeBrightness', 0, 2, 1], ['Contrast', 'gradeContrast', 0, 2, 1], ['Saturation', 'gradeSaturation', 0, 2, 1], ['Gamma', 'gradeGamma', .4, 2.4, 1]])}<button className="px-b" onClick={() => tune({ gradeBrightness: 1, gradeContrast: 1, gradeSaturation: 1, gradeGamma: 1 })}>Back to as made</button></>)}
+                    {tool === 'Media' && <>
+                        {Side('A folder that plays by itself', <><p className="px-quiet">Point Pixels at a folder and it plays the loops in it at random.</p><button className="px-b" onClick={() => setShowWatchFolderDeck(true)}>Choose a folder</button></>)}
+                        <section data-part><LayersPanel state={overlayState} /></section>
+                        <section data-part className="px-matte"><MattePanel engine={matteEngineRef.current!} settings={matteSettings} setSettings={setMatteSettings} visible onClose={() => {}} /></section>
+                    </>}
+                    {tool === 'Auto' && <>
+                        {!straight && Side('Reaching the screens', <><p className="px-quiet">Clips that change by themselves show in Preview. Turn this on and they play on the screens.</p><label className="px-check"><input type="checkbox" checked={straight} onChange={e => toggleStraight(e.target.checked)} />Straight to screens</label></>)}
+                        <section data-part><h3>Motion Council</h3><MotionCouncilPanel supports={PIXELS_APPLY_KINDS}
+                            initial={{ ask: 'How should this set build into the drop?', medium: 'vj-loop', delivery: config.targetFrameRate === 60 ? 'web' : 'broadcast' }}
+                            onApply={a => { if (a.kind !== 'fps') return false; setConfig(prev => ({ ...prev, targetFrameRate: pixelsTargetFrameRate(a.fps) })); return true; }} /></section>
+                    </>}
+                    {tool === 'Timeline' && Side('Timeline', <><p className="px-quiet">Lay your scenes on the song's waveform, snap them to the beat and render a video.</p><div className="px-row"><button className="px-b" onClick={() => setShowRenderPanel(true)}>Open the timeline</button><button className="px-b" onClick={exportToFabula}>Send to Fabula</button></div></>)}
+                    {tool === 'Screens' && <>
+                        {Side('Second display', <><p className="px-quiet">Live, on its own, in a window for the projector or wall.</p><div className="px-row"><button className="px-b" onClick={openProgramOut}>Open the window</button><button className="px-b" onClick={sendToDisplay}>Fill the other display</button></div></>)}
+                        {Side('This display', <div className="px-row"><button className="px-b" onClick={() => enterFullscreen()}>Live, full screen</button><button className="px-b" onClick={() => setUiHidden(true)}>Hide the controls</button></div>)}
+                        {Side('Shape of the screens', <div className="px-row">{SHAPES.map(([k, n]) => <button key={k} className="px-b" aria-pressed={shape === k} disabled={isRecording} onClick={() => setShape(k)}>{n}</button>)}</div>)}
+                        {Side('LED walls and signs', <><p className="px-quiet">Map panels, and drive Samsung signage.</p><button className="px-b" onClick={() => setIsLedWallModalOpen(true)}>Open LED wall and signage</button></>)}
+                    </>}
+                    {tool === 'Show' && <>
+                        {Side('Your show', <div className="px-row">
+                            <button className="px-b" disabled={isSaving} onClick={handleSaveProject}>{isSaving ? 'Saving' : saveSuccess ? 'Saved' : 'Save show'}</button>
+                            <label className="px-b">Open show<input type="file" accept=".plajah" onChange={handleLoadProject} /></label>
+                            {auth.currentUser && <button className="px-b" onClick={handleOpenCloudProjects}>Cloud shows</button>}
+                            {pixelsProject.doc && <button className="px-b" onClick={() => setCollabOpen(v => !v)}>Work together and history</button>}</div>)}
+                        {Side('Recording', <><p className="px-quiet">{recordFull ? 'Records this whole tab, web pages included. The controls hide while it runs. Press Esc to stop.' : 'Records Live at full size, with words, light and effects. Web page and Lottie layers are left out.'}</p><button className="px-b" aria-pressed={recordFull} disabled={isRecording} onClick={() => setRecordFull(v => !v)}>Record with everything on screen</button></>)}
+                        {Side('Speed', <><div className="px-row"><button className="px-b" aria-pressed={showFps} onClick={() => setShowFps(v => !v)}>Speed meter</button><button className="px-b" title="Off, always, or only when the picture slows down" onClick={togglePerfMode}>{perfAuto ? 'Ease the load: when needed' : perfMode ? 'Ease the load: always' : 'Ease the load: off'}</button></div>
+                            <p className="px-quiet">For the clip grid, on this computer:</p><div className="px-row">
+                            {flip('Draw clips on the graphics chip', 'gpuGenerators', 'Uses the chip for the clip looks that support it')}{flip('Draw everything on one surface', 'unifyOverlays', 'Clips, words and light in one picture')}{flip('Draw clips on their own thread', 'workerCompositor', 'Keeps the controls quick while many clips play')}</div></>)}
+                    </>}
+                            {(['Music', 'Show'] as Tool[]).includes(tool) && (
+<div className="px-parts">
                                     {/* Smoothing Slider */}
-                                    <div>
+                                    <div data-part hidden={tool !== 'Music'}>
                                         <div className="flex justify-between text-xs text-white/60 mb-1">
                                             <span>Smoothing Time</span>
                                             <span className="font-mono text-[#FF8C00]">{config.smoothingTimeConstant}</span>
@@ -2626,7 +1656,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* FFT Size */}
-                                    <div>
+                                    <div data-part hidden={tool !== 'Music'}>
                                         <label className="text-xs text-white/50 block mb-1">Audio Buffer FFT Size</label>
                                         <select 
                                             value={config.fftSize}
@@ -2640,7 +1670,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Sensitivity */}
-                                    <div>
+                                    <div data-part hidden={tool !== 'Music'}>
                                         <div className="flex justify-between text-xs text-white/60 mb-1">
                                             <span>Waveform Sensitivity</span>
                                             <span className="font-mono text-[#FF8C00]">{config.sensitivity}x</span>
@@ -2657,7 +1687,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Frame rate Limit */}
-                                    <div>
+                                    <div data-part hidden={tool !== 'Show'}>
                                         <label className="text-xs text-white/50 block mb-1">Target Frame Rate</label>
                                         <div className="flex gap-2">
                                             {[30, 60].map(fps => (
@@ -2673,7 +1703,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Speed */}
-                                    <div>
+                                    <div data-part hidden={tool !== 'Music'}>
                                         <div className="flex justify-between text-xs text-white/60 mb-1">
                                             <span>Wave Generation Speed</span>
                                             <span className="font-mono text-[#FF8C00]">{config.speed}x</span>
@@ -2691,9 +1721,9 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                 </div>
                             )}
 
-                            {activeTab === 'colors' && (
-                                <div className="space-y-4">
-                                    <h3 className="text-xs font-semibold text-white/60 tracking-wider">Gradient Palette Manager</h3>
+                            {tool === 'Colour' && (
+<div data-part className="space-y-4">
+                                    <h3 className="text-xs font-semibold text-white/60 tracking-wider">Palette</h3>
                                     <p className="text-xs text-white/40">Add, delete, or choose from your dynamic multi-colored reactive palette.</p>
                                     
                                     <ColorPaletteEditor 
@@ -2703,10 +1733,10 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                 </div>
                             )}
 
-                            {activeTab === 'ambient' && (
-                                <div className="space-y-5">
+                            {(['Effects', 'Shapes', 'Music', 'Auto'] as Tool[]).includes(tool) && (
+<div className="px-parts">
                                     {/* Blur Properties */}
-                                    <div className="space-y-3">
+                                    <div data-part hidden={tool !== 'Effects'} className="space-y-3">
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-white/60">Glow Soft Blur</span>
                                             <input 
@@ -2736,7 +1766,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Particle Settings */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Shapes'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <span className="text-xs font-medium text-[#FF8C00] block">Particles System</span>
                                         <div>
                                             <div className="flex justify-between text-xs text-white/60 mb-1">
@@ -2772,7 +1802,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Lyrics Phonetic Visual Drive */}
-                                    <div className="p-3 bg-purple-900/10 rounded-xl border border-purple-500/20 space-y-3">
+                                    <div data-part hidden={tool !== 'Music'} className="p-3 bg-purple-900/10 rounded-xl border border-purple-500/20 space-y-3">
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-purple-300 font-medium">Phonetic Lyric Visual Drive</span>
                                             <input 
@@ -2803,8 +1833,8 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* 12 Post-Processing Visual Matrices */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
-                                        <span className="text-xs font-semibold text-[#FF8C00] block">12 Interactive Post-Processing Effects</span>
+                                    <div data-part hidden={tool !== 'Effects'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                        <span className="text-xs font-semibold text-[#FF8C00] block">Picture effects</span>
                                         
                                         {/* Effect 1: Chromatic Aberration */}
                                         <div className="space-y-2 border-b border-white/5 pb-2">
@@ -3005,7 +2035,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Blend Overlay */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
+                                    <div data-part hidden={tool !== 'Effects'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-white/60">Activate Blend Overlay</span>
                                             <input 
@@ -3207,7 +2237,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Scene Automation */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
+                                    <div data-part hidden={tool !== 'Auto'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-white/60">Scene Automation</span>
                                             <input 
@@ -3283,10 +2313,10 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                 </div>
                             )}
 
-                            {activeTab === 'stage' && (
-                                <div className="space-y-5">
+                            {(['Shapes', 'Stage'] as Tool[]).includes(tool) && (
+<div className="px-parts">
                                     {/* Slicing Controls */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Shapes'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-[#FF8C00] font-medium">Stage Mirror Slicing</span>
                                             <input 
@@ -3387,7 +2417,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Concert Stage Lighting */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Stage'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <div className="flex justify-between items-center">
                                             <span className="text-xs font-medium text-[#FF8C00]">Concert Stage Lighting</span>
                                             <input
@@ -3449,7 +2479,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* 3D Depth Mode */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Shapes'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <div className="flex justify-between items-center">
                                             <span className="text-xs font-medium text-cyan-400">3D Depth Mode</span>
                                             <input
@@ -3526,7 +2556,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Bass shake */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Stage'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <span className="text-xs font-medium text-[#FF8C00] block">Camera Shake</span>
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-white/60">Enable Bass Camera Shake</span>
@@ -3559,10 +2589,10 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                 </div>
                             )}
 
-                            {activeTab === 'text' && (
-                                <div className="space-y-5">
+                            {(['Words'] as Tool[]).includes(tool) && (
+<div className="px-parts">
                                     {/* Text Overlay — full style gallery */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Words'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <div className="flex justify-between items-center text-xs">
                                             <span className="text-[#FF8C00] font-medium">Graphic Text Overlays</span>
                                             <input
@@ -3804,9 +2834,9 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Sync Lyrics & Captions */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
+                                    <div data-part hidden={tool !== 'Words'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-4">
                                         <div className="flex justify-between items-center text-xs">
-                                            <span className="text-[#FF8C00] font-medium">Digital lyric overlays</span>
+                                            <span className="text-[#FF8C00] font-medium">Lyrics on screen</span>
                                             <input 
                                                 type="checkbox" 
                                                 checked={config.enableCaptions}
@@ -3818,11 +2848,11 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                         {config.enableCaptions && (
                                             <>
                                                 <div>
-                                                    <label className="text-xs text-white/60 block mb-1">Subtitles Content Preview</label>
-                                                    <input 
-                                                        type="text" 
+                                                    <label className="text-xs text-white/60 block mb-1" htmlFor="px-lyrics">Lyrics. Add times to follow the song, like [00:12] First line</label>
+                                                    <textarea
+                                                        id="px-lyrics" rows={5}
                                                         value={config.captionsText}
-                                                        onChange={e => setConfig(prev => ({ ...prev, captionsText: e.target.value }))}
+                                                        onChange={e => { const t = e.target.value; setConfig(prev => ({ ...prev, captionsText: t, captionsSyncMode: /\[\d+:\d+/.test(t) ? 'lrc' : 'beat' })); }}
                                                         className="w-full bg-black/50 border border-white/10 rounded-lg p-2 text-white text-xs outline-none focus:border-purple-500"
                                                     />
                                                 </div>
@@ -3832,17 +2862,17 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                                     <div className="flex justify-between items-center">
                                                         <span className="text-xs font-semibold text-white/80 flex items-center gap-1.5">
                                                             <Wand2 className="w-3.5 h-3.5 text-[#FF8C00]" />
-                                                            Gemini Live Lyrics Stream
+                                                            Write the lyrics by listening
                                                         </span>
                                                         <span className={`w-2.5 h-2.5 rounded-full ${isLiveLyricsActive ? 'bg-green-500 animate-pulse' : 'bg-white/20'}`} />
                                                     </div>
-                                                    <p className="text-[10px] text-white/40">Continuously listens to playing track and transcribes lyrics into moving live captions using our Gemini Live Client.</p>
+                                                    <p className="text-[10px] text-white/40">Listens to the song that is playing and writes the words as they are sung.</p>
                                                     
                                                     <button
                                                         onClick={() => setConfig(prev => ({ ...prev, enableLiveCaptions: !prev.enableLiveCaptions }))}
                                                         className={`w-full py-1.5 rounded-lg border text-xs font-medium transition-all ${config.enableLiveCaptions ? 'bg-purple-600 border-purple-500 hover:bg-purple-500 text-white shadow-md' : 'bg-white/5 border-white/10 text-white/60 hover:text-white'}`}
                                                     >
-                                                        {config.enableLiveCaptions ? 'Disable Live Transcription' : 'Enable Live Transcription'}
+                                                        {config.enableLiveCaptions ? 'Stop listening' : 'Start listening'}
                                                     </button>
                                                 </div>
                                             </>
@@ -3851,7 +2881,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                 </div>
                             )}
 
-                            {activeTab === 'midi' && (
+                            {tool === 'Controllers' && (
                                 <MidiController 
                                     config={config}
                                     setConfig={setConfig}
@@ -3862,37 +2892,10 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                 />
                             )}
 
-                            {activeTab === 'ai' && (
-                                <div className="space-y-5">
-                                    {/* Project Save / Load */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
-                                        <span className="text-xs font-semibold text-[#FF8C00] flex items-center gap-1.5">
-                                            <Save className="w-4 h-4 text-[#FF8C00]" />
-                                            Project File (.plajah)
-                                        </span>
-                                        <p className="text-[10.5px] text-white/50">Save your full session — config, visual layers, colors & text — as a portable <span className="font-mono text-purple-300">.plajah</span> file. Load it back anytime to pick up exactly where you left off.</p>
-                                        {audioFileName && (
-                                            <div className="text-[10px] text-white/40 font-mono truncate">🎵 {audioFileName}</div>
-                                        )}
-                                        <div className="flex gap-2">
-                                            <button
-                                                onClick={handleSaveProject}
-                                                disabled={isSaving}
-                                                className="flex-1 py-2 bg-purple-600/80 hover:bg-purple-500 disabled:bg-purple-600/30 text-white rounded-lg text-xs font-medium transition-colors flex justify-center items-center gap-1.5"
-                                            >
-                                                {saveSuccess ? <><CheckCircle className="w-3.5 h-3.5" /> Saved!</> : isSaving ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Saving…</> : <><Save className="w-3.5 h-3.5" /> Save Project</>}
-                                            </button>
-                                            <label className="flex-1 cursor-pointer">
-                                                <input type="file" accept=".plajah" onChange={handleLoadProject} className="hidden" />
-                                                <div className="w-full py-2 bg-white/10 hover:bg-white/15 border border-white/10 rounded-lg text-xs font-medium text-center transition-all flex justify-center items-center gap-1.5">
-                                                    <FolderOpen className="w-3.5 h-3.5" /> Load Project
-                                                </div>
-                                            </label>
-                                        </div>
-                                    </div>
-
+                            {(['Show', 'Media'] as Tool[]).includes(tool) && (
+<div className="px-parts">
                                     {/* AI Generate — present but NOT active yet (coming soon) */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3 opacity-70">
+                                    <div data-part hidden={tool !== 'Media'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3 opacity-70">
                                         <span className="text-xs font-semibold text-[#FF8C00] flex items-center gap-1.5">
                                             <Video className="w-4 h-4 text-[#FF8C00]" />
                                             AI Generate
@@ -3945,7 +2948,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Upload Ambient Backdrop Media assets - Layer 1 */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
+                                    <div data-part hidden={tool !== 'Media'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
                                         <div className="flex justify-between items-center">
                                             <span className="text-xs font-semibold text-[#FF8C00] flex items-center gap-1.5">
                                                 <Image className="w-4 h-4 text-[#FF8C00]" />
@@ -3997,7 +3000,7 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
 
                                     {/* Upload Ambient Backdrop Media assets - Blend Overlay */}
-                                    <div className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
+                                    <div data-part hidden={tool !== 'Media'} className="p-3 bg-white/5 rounded-xl border border-white/5 space-y-3">
                                         <div className="flex justify-between items-center">
                                             <span className="text-xs font-semibold text-pink-400 flex items-center gap-1.5">
                                                 <Layers2 className="w-4 h-4 text-pink-400" />
@@ -4049,75 +3052,137 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                                     </div>
                                 </div>
                             )}
-                        </div>
-                    </SettingsShell>
+
+                </div>
+                {tool === 'Looks' && <LookWall pv={lookId(edit)} live={lookId(airLook)} milkThumbs={milkdropThumbnails} onPick={pickLook} onGo={goLook} scroller={pageRef} />}
+            </section>}
+        </main>
+        </div></div>
+
+        {uiHidden && !(isRecording && recordFull) && <button className="px-b px-back" onClick={() => setUiHidden(false)}><Eye size={16} />Show the controls</button>}
+        
+        {libraryOpen && <div className="px-library"><button className="px-b" onClick={() => setLibraryOpen(false)}>Close the library</button>
+            <UniversalLibraryPanel accent="#00DAF3" side="left" storageKey="pixels.ullib.geo.v1" accepts={['shader', 'gen']} onImport={() => { setLibraryOpen(false); setPixMode('perform'); setTool('Looks'); }}
+                onUse={it => { const p = it.preview; if (p.mode === 'shader' && p.shaderSrc) applySource({ kind: 'shader', src: p.shaderSrc }); else if (p.mode === 'gen' && p.genMode) applySource({ kind: 'generator', mode: p.genMode as VisualizerMode }); }} /></div>}
+            {/* Cloud Projects Modal */}
+            <AnimatePresence>
+                {showCloudProjects && (
+                    <motion.div
+                        key="cloud-projects-backdrop"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 z-[400] flex items-center justify-center"
+                        style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)' }}
+                        onClick={() => setShowCloudProjects(false)}
+                    >
+                        <motion.div
+                            initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                            animate={{ scale: 1, opacity: 1, y: 0 }}
+                            exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                            className="w-[480px] max-w-[92vw] max-h-[70vh] flex flex-col rounded-2xl overflow-hidden border border-white/10 shadow-2xl"
+                            style={{ background: 'rgba(6,6,18,0.98)', backdropFilter: 'blur(32px)' }}
+                            onClick={e => e.stopPropagation()}
+                        >
+                            {/* Header */}
+                            <div className="flex items-center justify-between px-5 py-4 border-b border-white/08" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                                <div>
+                                    <p className="text-[11px] font-black uppercase tracking-widest text-white/80">My Cloud Projects</p>
+                                    <p className="text-[9px] text-white/30 mt-0.5">Saved to your Plajah profile · {auth.currentUser?.displayName || auth.currentUser?.email || 'You'}</p>
+                                </div>
+                                <button onClick={() => setShowCloudProjects(false)} className="w-7 h-7 flex items-center justify-center rounded-lg text-white/30 hover:text-white hover:bg-white/10 transition-all">
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+
+                            {/* Content */}
+                            <div className="flex-1 overflow-y-auto p-3 space-y-1.5 scrollbar-none">
+                                {cloudProjectsLoading ? (
+                                    <div className="flex items-center justify-center py-12">
+                                        <Loader2 className="w-5 h-5 text-[#FF8C00] animate-spin" />
+                                        <span className="text-[10px] text-white/40 ml-2">Loading projects…</span>
+                                    </div>
+                                ) : cloudProjects.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center py-12 text-white/25">
+                                        <FolderOpen className="w-8 h-8 mb-2" />
+                                        <p className="text-[10px] font-black uppercase tracking-widest">No cloud projects yet</p>
+                                        <p className="text-[9px] mt-1">Save a project to see it here</p>
+                                    </div>
+                                ) : cloudProjects.map(p => (
+                                    <div key={p.id}
+                                        className="flex items-center gap-3 p-3 rounded-xl border border-white/06 hover:border-white/15 hover:bg-white/04 transition-all group cursor-pointer"
+                                        onClick={() => handleLoadCloudProject(p.id)}
+                                    >
+                                        {/* Thumbnail */}
+                                        <div className="w-14 h-10 rounded-lg overflow-hidden shrink-0 bg-black/40">
+                                            {p.thumbnail
+                                                ? <img src={p.thumbnail} className="w-full h-full object-cover" alt="" />
+                                                : <div className="w-full h-full flex items-center justify-center"><Sparkles className="w-4 h-4 text-[#FF8C00]/50" /></div>
+                                            }
+                                        </div>
+                                        {/* Info */}
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-[11px] font-black text-white truncate">{p.projectName}</p>
+                                            <p className="text-[8px] text-white/35 mt-0.5">
+                                                {p.mode && <span className="uppercase tracking-widest mr-1.5">{p.mode}</span>}
+                                                {p.savedAt && new Date(p.savedAt).toLocaleDateString()}
+                                            </p>
+                                        </div>
+                                        {/* Delete */}
+                                        <button
+                                            onClick={e => { e.stopPropagation(); handleDeleteCloudProject(p.id); }}
+                                            className="w-6 h-6 flex items-center justify-center rounded text-white/20 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
+                                        >
+                                            <Trash2 className="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Footer */}
+                            <div className="px-4 py-3 border-t border-white/06" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                                <label className="flex items-center gap-2 text-[9px] text-white/30 hover:text-white/60 cursor-pointer transition-colors">
+                                    <FolderOpen className="w-3.5 h-3.5" />
+                                    Load from local .plajah file instead
+                                    <input type="file" accept=".plajah" onChange={e => { handleLoadProject(e); setShowCloudProjects(false); }} className="hidden" />
+                                </label>
+                            </div>
+                        </motion.div>
+                    </motion.div>
                 )}
             </AnimatePresence>
-            {/* ── End output area */}
-            </div>
-        </div>
 
-        {/* ─── One rail, about whatever is selected. The six floating panels
-             dock in here through DraggablePanel; none of them moved. ─── */}
-        {/* ─── Consolidated Right Panel: Inspector of the user chosen generator / look from the library,
-             holding all parameters, color palette, reactivity options, transport bar with upload,
-             and Chora playlist / album tracks. ─── */}
-        {inspectorOpen && !uiHidden && (
-            <Inspector
-                kind={activeShader ? 'Shader layer' : milkdrop ? 'Milkdrop' : 'Generator'}
-                title={
-                    activeShader
-                        ? activeShader.name
-                        : milkdrop
-                            ? (milkdropMeta.name || 'Milkdrop')
-                            : (SCENE_CATALOG.find(s => s.mode === (libraryGeneratorMode || config.mode))?.name || config.mode)
-                }
-                subtitle={
-                    activeShader
-                        ? (activeShader.series ? `Series ${activeShader.series}` : 'GLSL Shader')
-                        : milkdrop
-                            ? 'Butterchurn Visualizer'
-                            : (SCENE_CATALOG.find(s => s.mode === (libraryGeneratorMode || config.mode))?.cat || 'Audio Reactive Generator')
-                }
-                onClose={() => setInspectorOpen(false)}
-                dockRef={setDockEl}
-                wide={true}
-                selection={
-                    <PixelsInspector
-                        config={config}
-                        onUpdateConfig={setConfig}
-                        selectedGeneratorMode={libraryGeneratorMode || config.mode}
-                        activeShader={activeShader ?? null}
-                        shaderParams={shaderParams}
-                        onShaderParam={(i, v) => setShaderParams(p => { const n = [...p]; n[i] = v; return n; })}
-                        onOpenShaderSource={() => setShowShaderPanel(true)}
-                        onOffShader={() => {
-                            setShaderSrc(null);
-                            setLibraryGeneratorMode(config.mode || VisualizerMode.Stage);
-                        }}
-                        milkdropOn={milkdrop}
-                        milkdropMeta={{ name: milkdropMeta.name, count: milkdropMeta.count, idx: milkdropIdx }}
-                        onMilkdropPrev={() => setMilkdropIdx(i => i - 1)}
-                        onMilkdropNext={() => setMilkdropIdx(i => i + 1)}
-                        onMilkdropRandom={() => setMilkdropIdx(() => Math.floor(Math.random() * (milkdropMeta.count || 1)))}
-                        audioState={audioState}
-                        onTogglePlay={effTogglePlay}
-                        onSeek={effSeek}
-                        onVolumeChange={effVolumeChange}
-                        onAudioUpload={handleUpload}
-                        audioFileName={audioFileName}
-                        platform={platform}
-                        onBgUpload={handleBgUpload}
-                        bgMediaCount={{ layer1: bgMedia1.length, layer2: bgMedia2.length }}
+
+            {/* ─── Recording Save Modal ──────────────────────────────────────────── */}
+            <AnimatePresence>
+                {showWatchFolderDeck && (
+                    <PixelsWatchFolderLoopDeck
+                        onClose={() => setShowWatchFolderDeck(false)}
+                        bgMedia1={bgMedia1}
+                        setBgMedia1={setBgMedia1}
                     />
-                }
-            />
-        )}
-        {/* ── End canvas + inspector row */}
-        </div>
+                )}
+                {showRenderPanel && (
+                    <TimelineMode layers={liveLayers} config={config} analyser={analyserRef.current}
+                        sessionAudioUrl={audioBlobUrlRef.current} sessionAudioName={audioFileName}
+                        onClose={() => setShowRenderPanel(false)} />
+                )}
+                {showSaveModal && recordedBlob && (
+                    <motion.div key="save-modal" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="px-ask" role="dialog" aria-label="Your recording"
+                        onClick={e => { if (e.target === e.currentTarget) handleDismissSaveModal(); }}>
+                        <div className="px-panel">
+                            <h2>Your recording is ready</h2>
+                            <p className="px-quiet">{recordedBlob.type.includes('mp4') ? 'MP4' : 'WebM'} video, {(recordedBlob.size / 1024 / 1024).toFixed(1)} MB</p>
+                            <button className="px-b white" onClick={handleDownloadRecording}><Download size={17} />Download</button>
+                            {auth.currentUser && <button className="px-b" onClick={handleSendToReello} disabled={reelloSending || reelloSuccess}>
+                                {reelloSending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
+                                {reelloSuccess ? 'On Reello, in your Plajah Pixels playlist' : reelloSending ? `Sending to Reello${reelloProgress ? ` ${Math.round(reelloProgress)}%` : ''}` : 'Publish on Reello'}</button>}
+                            <button className="px-b" onClick={handleDismissSaveModal}>{reelloSuccess ? 'Done' : 'Discard recording'}</button>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
-        {/* ── End outer flex wrapper */}
-        </div>
 
         {/* Live collaboration + version history for the open Pixels project */}
         {pixelsProject.doc && !uiHidden && (
@@ -4143,8 +3208,9 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                 onClose={() => setIsLedWallModalOpen(false)}
             />
         )}
+
+        </div>
         </InspectorProvider>
-        </DepthProvider>
     );
 };
 

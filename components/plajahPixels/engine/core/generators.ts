@@ -32,6 +32,7 @@ import {
   IMAGE4_CHEVRON_TRANQUIL_GLSL,
   IMAGE4_CHEVRON_ENERGETIC_GLSL,
 } from '../presets/milkdropCouncilShaders';
+import { SPECK_FRAG_GLSL } from '../fx/particleKit';
 import { CEL_COMMON, COSMOS_GLSL, COSMOS_RENDER_SCALE } from './generatorsCosmos';
 import { FLUID_GLSL, FLUID_RENDER_SCALE } from './generatorsFluid';
 import { PLANES_GLSL, PLANES_RENDER_SCALE } from './generatorsPlanes';
@@ -254,20 +255,29 @@ void main(){
   fragColor = vec4(col, 1.0);
 }`;
 
+// Lit dust in a slow current: six depths, each a rotating sheet of the shared speck. Sharp in the middle distance,
+// large soft discs up close, fine points far off. The bass pushes the sheets outward, the highs make single specks flash.
 const PARTICLES_FS = HEADER + `
-float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
+float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+${SPECK_FRAG_GLSL}
 void main(){
   vec2 p = fitP(vUv, iResolution);
-  vec3 col = vec3(0.0);
-  for (int i = 0; i < 40; i++) {
-    float fi = float(i);
-    float a = h2(vec2(fi, 1.0)), b = h2(vec2(fi, 2.0));
-    float ang = a * 6.2831853 + iTime * (0.2 + b * 0.5);
-    float rad = 0.1 + b * 0.4 + sin(iTime + fi) * 0.05 + iBass * 0.12;
-    vec2 pos = vec2(cos(ang), sin(ang)) * rad;
-    col += mix(iC0, iC1, a) * smoothstep(0.02, 0.0, length(p - pos)) * (0.5 + iLevel);
+  float r0 = length(p), push = 1.0 - iBass * 0.10;
+  vec3 col = mix(iC0, iC1, 0.5 + 0.5 * sin(iTime * 0.1)) * exp(-r0 * r0 * 3.2) * (0.05 + iBass * 0.10);
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i), z = fract(fi / 6.0 + iTime * 0.018);          // each sheet drifts from far to near, then starts again
+    float a = iTime * 0.03 * (fi - 2.5) * 0.4 + fi * 1.7, k = mix(26.0, 2.6, sqrt(z));
+    vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * p * push;
+    q += 0.05 * vec2(sin(q.y * 4.0 + iTime * 0.35 + fi), cos(q.x * 4.0 - iTime * 0.3 + fi * 2.0));   // the current
+    vec2 g = q * k + fi * 31.7;
+    float blur = abs(z - 0.42) * 1.7, h = h21(floor(g) + 41.0), size = mix(0.13, 0.46, clamp(blur, 0.0, 1.0) * step(0.42, z));
+    float d = speck(g, 0.52, size), flash = pow(0.5 + 0.5 * sin(iTime * (0.8 + h * 1.6) + h * 60.0), 6.0);
+    vec3 tint = h < 0.5 ? mix(iC0, iC1, h * 2.0) : mix(iC1, iC2, h * 2.0 - 1.0);
+    float lit = smoothstep(0.0, 0.18, z) * smoothstep(1.0, 0.75, z) / (1.0 + blur * blur * 9.0 * step(0.42, z));
+    col += mix(tint, vec3(1.0), 0.25 + 0.35 * flash) * d * lit * (0.45 + iLevel * 0.7 + flash * (0.5 + iTreble * 1.6));
   }
-  fragColor = vec4(col, 1.0);
+  col *= 1.0 - 0.35 * r0 * r0;
+  fragColor = vec4(col / (1.0 + col * 0.35), 1.0);
 }`;
 
 const STUDIO_AURORA_FS = HEADER + `

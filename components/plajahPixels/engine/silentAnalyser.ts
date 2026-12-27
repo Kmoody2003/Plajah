@@ -16,12 +16,11 @@ export function getSilentAnalyser(): AnalyserNode | null {
   if (shared) return shared;
   if (typeof window === 'undefined') return null;
   try {
-    const Ctx = window.AudioContext
-      || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
+    // Offline: silence needs no sound device, so a busy or missing one cannot trouble a show that has no song yet.
+    const ctx = new OfflineAudioContext(1, 1, 48000);
     const a = ctx.createAnalyser();
     a.fftSize = 2048;
-    // Deliberately not connected and never resumed. getByteFrequencyData on a suspended context
+    // Deliberately not connected and never started. getByteFrequencyData on such a context
     // returns zeros, which is exactly the "no audio" reading we want.
     shared = a;
     return a;

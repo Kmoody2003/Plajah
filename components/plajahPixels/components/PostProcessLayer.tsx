@@ -30,7 +30,7 @@ const PostProcessLayer: React.FC<Props> = ({ analyser, config }) => {
     const resize = () => {
       const p = canvas.parentElement;
       if (!p) return;
-      const { width: w, height: h } = p.getBoundingClientRect();
+      const w = p.clientWidth, h = p.clientHeight;
       canvas.width = w;
       canvas.height = h;
     };

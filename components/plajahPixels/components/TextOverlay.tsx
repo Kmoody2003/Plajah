@@ -22,6 +22,7 @@ interface CharState {
 
 // ─── Google Font loader ────────────────────────────────────────────────────────
 export const TEXT_FONTS: { name: string; label: string; gfUrl?: string }[] = [
+    { name: 'Outfit', label: 'Outfit', gfUrl: 'https://fonts.googleapis.com/css2?family=Outfit:wght@900&display=swap' },
     { name: 'Inter', label: 'Inter' },
     { name: 'Impact', label: 'Impact' },
     { name: 'Bebas Neue', label: 'Bebas', gfUrl: 'https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap' },
@@ -64,7 +65,7 @@ const easeOutCubic  = (t: number) => 1 - Math.pow(1 - t, 3);
 const easeInOutCubic = (t: number) =>
     t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
-const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }) => {
+const Words: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const boundsRef = useRef<{ width: number; height: number; dpr: number }>({ width: 0, height: 0, dpr: 1 });
     const rafRef = useRef<number | null>(null);
@@ -155,7 +156,8 @@ const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }
 
         const updateSize = (w: number, h: number) => {
             const dpr = Math.min(window.devicePixelRatio || 1, 2); // Cap at 2x for high-DPI perf
-            boundsRef.current = { width: w, height: h, dpr };
+            const k = Math.max(.05, Math.min(h / 720, w / (h > w ? 720 : 1280)));   // sizes are written for a 1280x720 picture (720 wide when tall), so every screen shows the same
+            boundsRef.current = { width: w / k, height: h / k, dpr: dpr * k };
             const dw = Math.round(w * dpr);
             const dh = Math.round(h * dpr);
             if (canvas.width !== dw || canvas.height !== dh) {
@@ -175,7 +177,7 @@ const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }
         });
 
         ro.observe(canvas);
-        const rect = canvas.getBoundingClientRect();
+        const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
         if (rect.width > 0 && rect.height > 0) {
             updateSize(rect.width, rect.height);
         }
@@ -290,7 +292,7 @@ const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }
                 prevSnareBodyRef.current  = snareBodyLevel;
                 prevSnareCrackRef.current = snareCrackLevel;
 
-                if (kickLevel * cfg.sensitivity > 0.7) {
+                if (kickLevel * cfg.sensitivity > 0.7 && (cfg.textPhysics ?? 'none') !== 'none') {     // words set to Still stay still
                     const s = (kickLevel * cfg.sensitivity - 0.7) * 16;
                     jitterX = (Math.random() - 0.5) * s;
                     jitterY = (Math.random() - 0.5) * s;
@@ -383,12 +385,14 @@ const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }
             }
 
             const fontFamily = cfg.textFont || 'Inter';
-            const fontSize = cfg.textSize || 120;
+            let fontSize = cfg.textSize || 120;
             const weight = (fontFamily === 'VT323' || fontFamily === 'Permanent Marker' || fontFamily === 'Audiowide' || fontFamily === 'Righteous') ? '400' : '900';
             ctx.font = `${weight} ${fontSize}px '${fontFamily}', sans-serif`;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
 
+            const room = width * .92 / (1 + bassLevel * cfg.sensitivity * .4) / Math.max(1, chars.reduce((s, ch) => s + ctx.measureText(ch).width, 0));
+            if (room < 1) { fontSize *= room; ctx.font = `${weight} ${fontSize}px '${fontFamily}', sans-serif`; }   // long words shrink to fit
             const charWidths = chars.map(ch => ctx.measureText(ch).width);
             const totalWidth = charWidths.reduce((s, w) => s + w, 0);
             const startX = cx - totalWidth / 2;
@@ -589,8 +593,6 @@ const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }
         };
     }, []);
 
-    if (!config.enableText) return null;
-
     return (
         <canvas
             ref={canvasRef}
@@ -598,5 +600,8 @@ const TextOverlay: React.FC<TextOverlayProps> = ({ config, analyser, isPlaying }
         />
     );
 };
+
+/** Mounted only while the words are on, so turning them on later starts the drawing. */
+const TextOverlay: React.FC<TextOverlayProps> = p => p.config.enableText ? <Words {...p} /> : null;
 
 export default React.memo(TextOverlay);

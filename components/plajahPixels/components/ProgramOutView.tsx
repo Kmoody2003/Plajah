@@ -2,8 +2,7 @@
 // display / video wall. It runs in a SEPARATE browser window (opened with
 // ?programOut=1) and mirrors the main window's composite:
 //
-//   • LayerStack (the real composite) + the explicit global override modes
-//     (shader / Milkdrop / MIDI / 3D) — exactly what the operator sees.
+//   • The clip grid's layers, the look, words, light and effects — exactly what Live shows.
 //   • State (config, layers, the override flags, isPlaying) arrives live over a
 //     BroadcastChannel from the main window.
 //   • The audio analyser cannot be cloned, so we reach back into the OPENER
@@ -15,42 +14,51 @@
 // we show a small "waiting for the studio" card instead of a black void.
 
 import React, { useEffect, useRef, useState } from 'react';
-import LayerStack from './LayerStack';
 import GLCompositorView from './GLCompositorView';
-import ShaderLayer from './ShaderLayer';
 import { getSilentAnalyser } from '../engine/silentAnalyser';
-import ButterchurnLayer from './ButterchurnLayer';
-import MidiNotesScene from './MidiNotesScene';
-import ThreeScene, { Three3DConfig } from './ThreeScene';
-import TextOverlay from './TextOverlay';
-import BackgroundLayer from './BackgroundLayer';
-import AudioVisualizer from './AudioVisualizer';
-import StudioStage from './StudioStage';
-import FluxStage from './FluxStage';
-import { VisualizationConfig, BackgroundMedia, VisualizerMode, isStudioMode, isFluxMode } from '../types';
+import GlobalLighting from './GlobalLighting';
+import PostProcessLayer from './PostProcessLayer';
+import CaptionsOverlay from './CaptionsOverlay';
+import { LottieLayer, HtmlLayer, type OverlayState } from './ExtraLayers';
+import { LookDecks, WordDecks, useDecks, type LookState } from '../ui/LookPicture';
+import '../ui/pixels.css';
+import type { BackgroundMedia } from '../types';
 import type { LauncherLayer } from './ClipLauncher';
 import { AudioDriverSampler } from '../engine/audioDrivers';
 
-interface ProgramState {
-  config: VisualizationConfig;
-  layers: LauncherLayer[];
-  isPlaying: boolean;
-  shaderSrc: string | null;
-  shaderStart: number;
-  libraryGeneratorMode: VisualizerMode | null;
-  milkdrop: boolean;
-  milkdropIdx: number;
-  milkdropBlendMode: string;
-  milkdropLayerOpacity: number;
-  midiNotes: boolean;
-  three3d: Three3DConfig | null;
-  bgMedia1: BackgroundMedia[];
-  bgMedia2: BackgroundMedia[];
+export type Overlays = Omit<OverlayState, 'set'>;
+export interface ProgramState {
+  look: LookState; layers: LauncherLayer[]; isPlaying: boolean;
+  /** What changes when a new look or new words come on, and how long the change takes. */
+  picKey: string; wordsKey: string; fadeMs: number;
+  black: boolean; title: string; line: string; overlay: Overlays; albumUrl?: string;
+  bgMedia1: BackgroundMedia[]; bgMedia2: BackgroundMedia[];
 }
+
+/** The picture itself: the same looks, words and light as Live, with the same fades. */
+const Picture: React.FC<{ s: ProgramState; analyser: AnalyserNode | null; time: React.MutableRefObject<{ currentTime: number }> }> = ({ s, analyser, time }) => {
+  const a = analyser ?? getSilentAnalyser(), c = s.look.config;       // a look moves before any song plays
+  const looks = useDecks(s.look, s.picKey, s.fadeMs), words = useDecks(s.look, s.wordsKey, s.fadeMs);
+  return <>
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}><GLCompositorView layers={s.layers} analyser={a} config={c} isPlaying={s.isPlaying} gpuGenerators={c.gpuGenerators}
+      bgSlice={c.enableSlicing && s.bgMedia1 ? { mediaList1: s.bgMedia1, mediaList2: s.bgMedia2 || [] } : null} /></div>
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>{a && <LookDecks decks={looks} analyser={a} isPlaying={s.isPlaying} albumUrl={s.albumUrl} />}</div>
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+      <GlobalLighting id="global-lighting" config={c} analyser={analyser} isPlaying={s.isPlaying} />
+      <PostProcessLayer analyser={analyser} config={c} />
+      <WordDecks decks={words} analyser={analyser} isPlaying={s.isPlaying} title={s.title} line={s.line} />
+      <CaptionsOverlay id="captions-overlay" config={c.textFrom === 'lyrics' && c.enableText ? { ...c, enableCaptions: false } : c} analyser={analyser} isPlaying={s.isPlaying} audioRef={time as any} />
+      {s.overlay.htmlOn && s.overlay.htmlUrl && <HtmlLayer src={s.overlay.htmlUrl} opacity={s.overlay.htmlOpacity} interactive={false} />}
+      {s.overlay.lottieOn && s.overlay.lottieUrl && <LottieLayer src={s.overlay.lottieUrl} opacity={s.overlay.lottieOpacity} />}
+    </div>
+    <div className="px-black" style={{ opacity: s.black ? 1 : 0 }} />
+  </>;
+};
 
 const ProgramOutView: React.FC = () => {
   const [state, setState] = useState<ProgramState | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const timeRef = useRef({ currentTime: 0 });
 
   // ── Receive live state from the studio over BroadcastChannel ──────────────
   useEffect(() => {
@@ -58,9 +66,9 @@ const ProgramOutView: React.FC = () => {
     ch.onmessage = (e) => {
       const msg = e.data;
       if (msg?.type === 'STATE') {
-        const { type, ...rest } = msg;
-        setState(rest as ProgramState);
-      }
+        const { type, ...rest } = msg as ProgramState & { type: string };
+        setState({ ...rest, look: { ...rest.look, start: rest.look.start - performance.timeOrigin } });
+      } else if (msg?.type === 'TIME') timeRef.current.currentTime = msg.t;
     };
     // Ask the studio to send the current state immediately on open.
     ch.postMessage({ type: 'REQUEST_STATE' });
@@ -97,7 +105,7 @@ const ProgramOutView: React.FC = () => {
     let raf = 0;
     const tick = () => {
       const root = rootRef.current;
-      const cfg = stateRef.current?.config as any;
+      const cfg = stateRef.current?.look.config as any;
       if (root && cfg) {
         if (cfg.enableBassShake && analyser) {
           const s = (shakeSamplerRef.current ??= new AudioDriverSampler());
@@ -138,50 +146,13 @@ const ProgramOutView: React.FC = () => {
     );
   }
 
-  // A look animates on iTime, so program-out must render it even before the opener's live
-  // analyser can be pulled across. Silent analyser = zeros for the bands, motion from the clock.
-  const poAnalyser = analyser ?? getSilentAnalyser();
-  const { config, layers, isPlaying, shaderSrc, shaderStart, libraryGeneratorMode, milkdrop, milkdropIdx,
-          milkdropBlendMode, milkdropLayerOpacity, midiNotes, three3d, bgMedia1, bgMedia2 } = state;
-
   return (
     <div
       ref={rootRef}
       style={{ width: '100vw', height: '100dvh', background: '#000', position: 'relative', overflow: 'hidden', cursor: 'none', transformOrigin: 'center center', willChange: 'transform' }}
       onDoubleClick={onDoubleClick}
     >
-      {/* Step 7: Single-surface GPU Compositor — mirrors the studio composite 1:1 on the external display */}
-      <GLCompositorView
-        layers={layers}
-        analyser={poAnalyser}
-        config={config}
-        isPlaying={isPlaying}
-        bgSlice={config.enableSlicing && bgMedia1 ? { mediaList1: bgMedia1, mediaList2: bgMedia2 || [] } : null}
-        gpuGenerators={config.gpuGenerators}
-        overlays={
-          <>
-            {three3d ? (
-              <ThreeScene analyser={poAnalyser} config={three3d} palette={config.colorPalette} />
-            ) : poAnalyser && (
-              <>
-                {shaderSrc && <ShaderLayer analyser={poAnalyser} source={shaderSrc} startTimeMs={shaderStart} onError={() => {}} />}
-                {libraryGeneratorMode && (
-                  isFluxMode(libraryGeneratorMode)
-                    ? <FluxStage analyser={poAnalyser} config={{ ...config, mode: libraryGeneratorMode }} isPlaying={isPlaying} />
-                    : isStudioMode(libraryGeneratorMode)
-                      ? <StudioStage analyser={poAnalyser} config={{ ...config, mode: libraryGeneratorMode }} isPlaying={isPlaying} />
-                      : <AudioVisualizer analyser={poAnalyser} config={{ ...config, mode: libraryGeneratorMode }} isPlaying={isPlaying} hasBackground={false} />
-                )}
-                {midiNotes && <MidiNotesScene palette={config.colorPalette} />}
-                {milkdrop && (
-                  <ButterchurnLayer analyser={poAnalyser} presetIndex={milkdropIdx} blendMode={milkdropBlendMode} layerOpacity={milkdropLayerOpacity} />
-                )}
-              </>
-            )}
-            <TextOverlay config={config} analyser={analyser} isPlaying={isPlaying} />
-          </>
-        }
-      />
+      <Picture s={state} analyser={analyser} time={timeRef} />
     </div>
   );
 };

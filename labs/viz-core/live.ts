@@ -31,7 +31,7 @@ const tick = (t: number) => {
     const src = srcOf(n), o = { opacity: i ? .6 : 1, blendMode: blends[i % 5] };
     if (src) return { texture: sh.render('l' + i, src, W, H, { time, audio: sa, params: [.4, .4, .4, .4], fit: 1 }), ...o };
     if (hasGenerator(n)) return { texture: gen.render('l' + i, n, W, H, { time, audio: at, colors: [[.4, .3, 1], [1, .4, .5], [.2, .9, .8]], params: [.5, .5, .5, .5] }), ...o };
-    return { element: renderFluxLatest({ scene: n as any }, W, H, time, { bass: .5, mid: .4, treble: .3, level: .5 } as any), ...o };
+    return { element: renderFluxLatest({ scene: n as any }, W, H, time, { bass: .5, mid: .4, treble: .3, level: .5, beat: 0 }), ...o };
   }).filter((l: any) => l.texture || l.element) as any;
   if (loops) list.forEach((l: any, i: number) => { if (!deck.isReady('l' + i)) deck.feed('l' + i, now[i], 4, beat, 120, l.texture ?? l.element, W, H); });
   const c1 = performance.now(), ok = n0++ % 3 === 0 && ct.begin(x => cg.push(x)); comp.render(list); if (ok) ct.end();

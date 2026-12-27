@@ -23,7 +23,7 @@ export interface Landscape {
   ambient: { up: RGB; down: RGB };
   skyGain?: number; exposure: number; bloom: number;
   /** Camera: eye height over the ground (or over the water), degrees, and how far it drifts (m). */
-  cam: { x: number; d: number; eye: number; yaw: number; pitch: number; fov: number; drift: [number, number] };
+  cam: { x: number; d: number; eye: number; yaw: number; pitch: number; fov: number; drift: [number, number]; /** turn this many degrees on a tall screen, to keep the sun or the peak in view */ tall?: number };
   haze: { density: number; height: number; base: number; color?: RGB };
   /** A low bank of mist: thickness (m), how thick, how patchy. */
   mist?: { base: number; top: number; density: number; patch: number };
@@ -45,15 +45,15 @@ export const LANDSCAPES: Landscape[] = [
     ground: { grass: [.1, .115, .05], dry: [.22, .19, .09], soil: [.13, .1, .075], rock: [.24, .225, .22], snow: { from: 620, full: 1050 } },
     blades: { height: .5, base: [.035, .05, .015], tip: [.25, .25, .09], count: 26000 } }),
   L({ id: 'land-golden-meadow', sky: 'golden', sun: { az: -14, el: 8, color: [5, 2.9, 1.2] }, ambient: { up: [.36, .4, .52], down: [.16, .13, .07] }, exposure: 1.02, bloom: .3,
-    cam: { x: 0, d: 0, eye: 1.45, yaw: 0, pitch: 1.5, fov: 48, drift: [10, 6] }, haze: { density: .00022, height: 260, base: 0 }, mist: { base: 0, top: 26, density: .0011, patch: .6 },
+    cam: { x: 0, d: 0, eye: 1.45, yaw: 0, pitch: 1.5, fov: 48, drift: [10, 6], tall: -12 }, haze: { density: .00022, height: 260, base: 0 }, mist: { base: 0, top: 26, density: .0011, patch: .6 },
     ground: { grass: [.12, .12, .04], dry: [.3, .22, .085], soil: [.15, .11, .07], rock: [.26, .24, .2] },
     treeTint: { oak: [.75, .66, .42], birch: [.8, .7, .5] },
     blades: { height: .72, base: [.04, .042, .012], tip: [.4, .3, .1], count: 90000, flowers: [[.9, .82, .62], [.86, .3, .22], [.5, .4, .86]], share: .05 }, air: { kind: 'motes', count: 260, color: [1, .8, .45] } }),
   L({ id: 'land-pine-mist', sky: 'sunrise', sun: { az: 20, el: 12, color: [3, 2.2, 1.7] }, ambient: { up: [.46, .5, .62], down: [.15, .15, .15] }, exposure: 1.02, bloom: .22,
-    cam: { x: 0, d: 0, eye: 62, yaw: 0, pitch: -5, fov: 36, drift: [40, 0] }, haze: { density: .00022, height: 500, base: 0 }, mist: { base: 0, top: 150, density: .0042, patch: .7 },
+    cam: { x: 0, d: 0, eye: 62, yaw: 0, pitch: -5, fov: 36, drift: [40, 0], tall: 14 }, haze: { density: .00022, height: 500, base: 0 }, mist: { base: 0, top: 150, density: .0042, patch: .7 },
     ground: { grass: [.05, .075, .03], dry: [.1, .1, .05], soil: [.09, .075, .055], rock: [.2, .2, .2] } }),
   L({ id: 'land-quiet-shore', sky: 'sunset', sun: { az: 12, el: 8, color: [5, 2.3, .95] }, ambient: { up: [.36, .34, .5], down: [.17, .12, .09] }, exposure: 1, bloom: .3,
-    cam: { x: 0, d: 0, eye: 2, yaw: 0, pitch: 0, fov: 50, drift: [12, 4] }, haze: { density: .00016, height: 300, base: 0 },
+    cam: { x: 0, d: 0, eye: 2, yaw: 0, pitch: 0, fov: 50, drift: [12, 4], tall: 12 }, haze: { density: .00016, height: 300, base: 0 },
     water: { level: 0, deep: [.012, .035, .055], shallow: [.1, .17, .17], wave: 1, sea: true },
     ground: { grass: [.1, .12, .05], dry: [.3, .25, .14], soil: [.3, .23, .15], rock: [.17, .15, .14], sand: [.36, .27, .18] },
     blades: { height: .8, base: [.1, .09, .045], tip: [.5, .42, .24], count: 26000 } }),
@@ -78,14 +78,14 @@ export const LANDSCAPES: Landscape[] = [
     ground: { grass: [.11, .1, .04], dry: [.26, .15, .055], soil: [.15, .1, .06], rock: [.25, .24, .23], snow: { from: 900, full: 1300 } }, treeTint: { birch: [1.05, .8, .5], oak: [2.6, .62, .5] },
     blades: { height: .5, base: [.05, .055, .02], tip: [.42, .32, .12], count: 26000 }, air: { kind: 'petals', count: 60, color: [.9, .5, .12] } }),
   L({ id: 'land-above-clouds', sky: 'sunrise', sun: { az: -10, el: 7, color: [3.8, 2.3, 1.45] }, ambient: { up: [.46, .46, .64], down: [.38, .3, .34] }, exposure: 1, bloom: .28,
-    cam: { x: 0, d: 0, eye: 210, yaw: 0, pitch: -4, fov: 44, drift: [60, 10] }, haze: { density: .00005, height: 1400, base: 0 }, clouds: { level: 60, billow: 210, size: 6000 },
+    cam: { x: 0, d: 0, eye: 210, yaw: 0, pitch: -4, fov: 44, drift: [60, 10], tall: -14 }, haze: { density: .00005, height: 1400, base: 0 }, clouds: { level: 60, billow: 210, size: 6000 },
     ground: { grass: [.1, .11, .06], dry: [.2, .17, .11], soil: [.14, .12, .1], rock: [.2, .185, .19], snow: { from: 420, full: 800 } } }),
   L({ id: 'land-lavender-evening', sky: 'sunset', sun: { az: 26, el: 9, color: [4.6, 2.5, 1.3] }, ambient: { up: [.4, .36, .54], down: [.17, .12, .13] }, exposure: 1.02, bloom: .26,
-    cam: { x: 0, d: 0, eye: 2.3, yaw: 0, pitch: -1, fov: 48, drift: [9, 7] }, haze: { density: .0002, height: 300, base: 0 }, mist: { base: 0, top: 40, density: .0007, patch: .6 },
+    cam: { x: 0, d: 0, eye: 2.3, yaw: 0, pitch: -1, fov: 48, drift: [9, 7], tall: 16 }, haze: { density: .0002, height: 300, base: 0 }, mist: { base: 0, top: 40, density: .0007, patch: .6 },
     ground: { grass: [.12, .15, .05], dry: [.32, .25, .11], soil: [.2, .14, .095], rock: [.28, .24, .2], rows: [.1, .075, .27] },
     blades: { height: .62, base: [.035, .045, .025], tip: [.15, .1, .31], count: 170000 }, air: { kind: 'motes', count: 120, color: [1, .7, .5] } }),
   L({ id: 'land-moonlit-cove', sky: 'moon', sun: { az: 18, el: 33, color: [.72, .84, 1.05] }, ambient: { up: [.075, .1, .16], down: [.03, .035, .05] }, skyGain: 1.35, exposure: 1.2, bloom: .35,
-    cam: { x: 0, d: 24, eye: 7, yaw: 0, pitch: 2, fov: 50, drift: [14, 4] }, haze: { density: .00012, height: 500, base: 0 }, mist: { base: 0, top: 14, density: .002, patch: .85 },
+    cam: { x: 0, d: 24, eye: 7, yaw: 0, pitch: 2, fov: 50, drift: [14, 4], tall: 15 }, haze: { density: .00012, height: 500, base: 0 }, mist: { base: 0, top: 14, density: .002, patch: .85 },
     water: { level: 0, deep: [.006, .014, .024], shallow: [.02, .035, .045], wave: .5, glitter: 1.1 },
     ground: { grass: [.05, .06, .035], dry: [.09, .085, .055], soil: [.1, .09, .07], rock: [.16, .16, .17], sand: [.14, .135, .125] },
     blades: { height: .5, base: [.015, .02, .012], tip: [.07, .08, .05], count: 24000 }, air: { kind: 'fireflies', count: 46, color: [.75, 1, .35] } }),

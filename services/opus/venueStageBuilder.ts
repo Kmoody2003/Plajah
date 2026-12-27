@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { CONCERT_HALLS, type ConcertHallId, type ConcertHallSpec } from './concertVenues';
 import { buildOutdoorScenery, sandstoneFin, type OutdoorScenery } from './outdoorScenery';
 import { buildHallInterior } from './hallInterior';
+import { softDot } from '../../components/plajahPixels/engine/fx/particleKit';
 
 export interface BuiltVenueArchitecture {
   hall: ConcertHallSpec;
@@ -64,7 +65,7 @@ function addStarfield(group: THREE.Group, count: number, seed: number): void {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const mat = new THREE.PointsMaterial({ color: 0xf6ebd2, size: 0.28, sizeAttenuation: true, transparent: true, opacity: 0.82 });
+  const mat = new THREE.PointsMaterial({ map: softDot(THREE), depthWrite: false, color: 0xf6ebd2, size: 0.42, sizeAttenuation: true, transparent: true, opacity: 0.82 });
   group.add(new THREE.Points(geo, mat));
 }
 

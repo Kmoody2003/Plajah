@@ -16,6 +16,7 @@
 // the councils' per-image direction (imageWorldDirection*.ts); the Lighting Director's looks drive the
 // rig and the colour wash. Efficiency: counts scale with the device tier and a frame governor trims
 // instances/points live (never during export), points are shuffled so trimming thins evenly.
+import { SPECK_GLSL } from '../fx/particleKit';
 import type { SceneInst } from './flux';
 import type { FluxAudio, FluxDriven } from '../../../../services/fabula/fluxNode';
 import { WorldEars, type WorldAudioIn, type WorldCues } from './imageWorldAudio';
@@ -53,6 +54,7 @@ const seg = (n: number) => Math.max(8, Math.round(n * Math.sqrt(Q)));
 const LIB = `
   float h31(vec3 p){p=fract(p*0.3183099+0.1);p*=17.0;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
   float h21(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+  ${SPECK_GLSL}
   float h11(float x){return fract(sin(x*127.1+311.7)*43758.5453);}
   float vnoise(vec3 p){vec3 i=floor(p),f=fract(p);vec3 u=f*f*f*(f*(f*6.0-15.0)+10.0);
     return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),u.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),u.x),u.y),
@@ -315,7 +317,7 @@ uniform float uCut,uShade,uGloss,uBright,uSpark,uEq,uSatin;uniform vec4 uGlossA;
         float gm=uGlossA.y>0.?hueMask(s,uGlossA):1.;
         c+=pow(max(dot(reflect(-L,N),V),0.),48.)*uGloss*gm*(1.+uMid*2.+uKick)*vec3(1.);
         float hi=smoothstep(.55,.92,luma(s));
-        c+=step(.988,h21(floor(vUv*vec2(560.,312.))+floor(uFlow*9.)))*hi*(uTre+uHat)*uSpark*4.;
+        c+=speckAt(vUv*vec2(320.,180.),.97,.42,max(fwidth(vUv.x)*320.,fwidth(vUv.y)*180.))*pow(.5+.5*sin(uFlow*5.+h21(floor(vUv*vec2(320.,180.)))*300.),3.)*hi*(uTre+uHat)*uSpark*4.;
         c+=c*vRing*1.5;
         if(uSatin>0.){float band=pow(.5+.5*sin(dot(vUv,vec2(2.,3.))*5.-uFlow*1.6+luma(s)*5.),14.)*uSatin*(.45+uMid*.9+uPump*.2);
           c+=c*band*1.1+vec3(1.,.93,.86)*band*.22;}   // a satin highlight gliding along the fabric

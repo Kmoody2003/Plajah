@@ -10,6 +10,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Stars } from '@react-three/drei';
 import { Water } from 'three/examples/jsm/objects/Water.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { softDot } from '../engine/fx/particleKit';
 
 export type Three3DScene = 'water' | 'forest';
 export type Three3DVariant = 'day' | 'night' | 'park';
@@ -282,6 +283,8 @@ const ForestScene: React.FC<{ bands: React.MutableRefObject<Bands>; palette: str
   const trees = useMemo(() => Array.from({ length: TREES }, () => { const a = Math.random() * Math.PI * 2, r = 18 + Math.random() * 150; return { x: Math.cos(a) * r, z: Math.sin(a) * r, h: 10 + Math.random() * 18, w: 0.7 + Math.random() * 0.8, fr: 4 + Math.random() * 4 }; }), []);
   const grasses = useMemo(() => Array.from({ length: GRASS }, () => { const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 150; return { x: Math.cos(a) * r, z: Math.sin(a) * r, h: 1.2 + Math.random() * 1.8, rot: Math.random() * Math.PI }; }), []);
   const flowers = useMemo(() => Array.from({ length: FLOWERS }, () => { const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 140; return { x: Math.cos(a) * r, z: Math.sin(a) * r, hue: Math.random() }; }), []);
+  const dot = useMemo(() => softDot(THREE), []);
+  useEffect(() => () => dot.dispose(), [dot]);
   const dust = useMemo(() => { const arr = new Float32Array(DUST * 3); for (let i = 0; i < DUST; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * 140; arr[i * 3] = Math.cos(a) * r; arr[i * 3 + 1] = Math.random() * 12; arr[i * 3 + 2] = Math.sin(a) * r; } return arr; }, []);
 
   useEffect(() => {
@@ -343,7 +346,7 @@ const ForestScene: React.FC<{ bands: React.MutableRefObject<Bands>; palette: str
         <bufferGeometry>
           <bufferAttribute attach="attributes-position" args={[dust, 3]} />
         </bufferGeometry>
-        <pointsMaterial size={0.6} color={0xc9b48a} transparent opacity={0.1} depthWrite={false} sizeAttenuation />
+        <pointsMaterial map={dot} size={0.6} color={0xc9b48a} transparent opacity={0.1} depthWrite={false} sizeAttenuation />
       </points>
     </>
   );

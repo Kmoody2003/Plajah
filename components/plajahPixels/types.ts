@@ -344,6 +344,10 @@ export interface VisualizationConfig {
   textReactorIntensity?: number;
   textPhysics?: 'none' | 'float' | 'wave' | 'bounce' | 'scatter' | 'elastic';
   textPhysicsIntensity?: number;
+  /** Where the words come from: typed in, the song's title, or its lyrics. */
+  textFrom?: 'own' | 'title' | 'lyrics';
+  /** The four Play sliders, 0-100. Missing = as made (80, 0, 50, 50). */
+  tuneIntensity?: number; tuneColour?: number; tuneSpeed?: number; tuneMusic?: number;
 
   enableCaptions: boolean;
   enableLiveCaptions: boolean;
@@ -458,6 +462,8 @@ export interface PlajahProject {
   savedAt: string;
   /** Full visualization config snapshot */
   config: VisualizationConfig;
+  /** The look on screen: which one, and its own controls */
+  look?: unknown;
   /** Layer 1 background media references */
   bgMedia1: PlajahMediaRef[];
   /** Layer 2 overlay media references */

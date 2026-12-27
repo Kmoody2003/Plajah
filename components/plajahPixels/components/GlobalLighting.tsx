@@ -74,9 +74,10 @@ const GlobalLighting: React.FC<GlobalLightingProps> = ({ config, analyser, isPla
             const ctx = canvas.getContext('2d');
             if (!ctx) return;
 
-            if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-                canvas.width = window.innerWidth;
-                canvas.height = window.innerHeight;
+            const boxW = canvas.clientWidth || window.innerWidth, boxH = canvas.clientHeight || window.innerHeight;
+            if (canvas.width !== boxW || canvas.height !== boxH) {
+                canvas.width = boxW;
+                canvas.height = boxH;
             }
 
             ctx.clearRect(0, 0, canvas.width, canvas.height);

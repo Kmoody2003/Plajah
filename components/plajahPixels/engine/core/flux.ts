@@ -373,7 +373,9 @@ function buildTapestry(THREE: any, renderer: any): SceneInst {
   const camera = new THREE.PerspectiveCamera(43, 1, 0.1, 140);
 
   // JS value noise for the procedural marble
-  const h2 = (x: number, y: number) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
+  // Only whole-number points are ever asked for, the same few thousand millions of times, so each is worked out once.
+  const seen = new Float64Array(320 * 160).fill(-1);
+  const h2 = (x: number, y: number) => { const k = y * 320 + x; let v = seen[k]; if (v >= 0) return v; const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; v = n - Math.floor(n); if (x < 320 && y < 160) seen[k] = v; return v; };
   const vn = (x: number, y: number) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi; const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf); const a = h2(xi, yi), b = h2(xi + 1, yi), c = h2(xi, yi + 1), d = h2(xi + 1, yi + 1); return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v; };
   const fbm = (x: number, y: number) => { let s = 0, a = .5, f = 1; for (let i = 0; i < 5; i++) { s += a * vn(x * f, y * f); f *= 2; a *= .5; } return s; };
   function marbleTex(sz: number, warm: boolean, lvl: number) {
@@ -651,17 +653,51 @@ export async function renderFlux(specIn: Partial<FluxSpec>, w: number, h: number
   catch (err) { console.warn('[flux] render failed:', (err as Error)?.message || err); return null; }
 }
 
-/** Live per-rAF render. Returns null until three is ready (kicking off the init). */
+// ── getting a look ready without stopping the picture ──
+// The graphics driver can take seconds over a new look's programs. Live playback asks for them, carries on, and shows the
+// look once they are done. Exports wait instead (renderFlux), so their frames are unchanged.
+const compiled = new WeakMap<object, 'wait' | 'done'>();
+function compileAside(e: Env, scene: any, camera: any, target: any): Promise<unknown> {
+  const r = e.renderer, was = r.getRenderTarget();
+  try { r.setRenderTarget(target); return Promise.race([r.compileAsync(scene, camera), new Promise(ok => setTimeout(ok, 20000))]); }
+  catch { return Promise.resolve(); }
+  finally { r.setRenderTarget(was); }
+}
+function whenCompiled(key: object, start: () => Promise<unknown>): boolean {
+  const s = compiled.get(key); if (s) return s === 'done';
+  compiled.set(key, 'wait'); const done = () => { compiled.set(key, 'done'); };
+  start().then(done, done); return false;
+}
+/** Looks that light themselves from a picture of a room: three.js's programs for that are the slowest of all. */
+const ROOM_LIT = new Set<string>(['tapestry', 'venetian-maiolica', 'hellenic-marble', 'japanese-ink']);
+const roomKey = {}, finishKey = {};
+async function compileRoomLight(e: Env) {
+  const T = e.THREE, p = new T.PMREMGenerator(e.renderer) as any;
+  if (!p._setSize || !p._allocateTargets) return;                     // inside three.js; without them it compiles when first used
+  p._setSize(256); const target = p._allocateTargets(); p.compileEquirectangularShader(); (e as any).roomLight = p;   // kept: three.js drops programs nobody holds
+  const s = new T.Scene(), g = p._lodMeshes?.[0]?.geometry ?? new T.PlaneGeometry(1, 1).deleteAttribute('normal');   // same attributes, or it counts as another program
+  for (const m of [p._ggxMaterial, p._blurMaterial, p._equirectMaterial]) if (m) s.add(new T.Mesh(g, m));
+  await compileAside(e, s, new T.OrthographicCamera(), target);
+}
+async function compileFinish(e: Env) {
+  const T = e.THREE, g = new T.PlaneGeometry(2, 2), of = (...m: any[]) => { const s = new T.Scene(); m.forEach(x => s.add(new T.Mesh(g, x))); return s; };
+  await Promise.all([compileAside(e, of(e.brightMat, e.blurMat), e.qCam, e.rtA), compileAside(e, of(e.compMat), e.qCam, null)]);
+}
+
+/** Live per-rAF render. Returns null until three and the look are ready (kicking off the work). */
 export function renderFluxLatest(specIn: Partial<FluxSpec>, w: number, h: number, localT: number, audio?: FluxAudio, sizeK = 1): HTMLCanvasElement | null {
   const spec = resolveSpec(specIn);
   if (!sceneAvailable(spec.scene)) { ensureEnv(); return null; }
   if (!env) { ensureEnv(); return null; }
+  const live = env, finish = whenCompiled(finishKey, () => compileFinish(live));
+  if (ROOM_LIT.has(spec.scene) && !live.scenes.has(spec.scene) && !whenCompiled(roomKey, () => compileRoomLight(live))) return null;
   const inst = getScene(env, spec.scene); if (!inst) return null;
   if (inst.ready) {
     // still fetching. If that fails (a dropped connection), let go of it shortly, so the next frame tries again.
     if (!inst.watched) { inst.watched = true; const e = env, id = spec.scene; inst.ready.catch(err => { console.warn('[flux] scene failed to load, trying again:', (err as Error)?.message || err); setTimeout(() => { if (e.scenes.get(id) === inst) { e.scenes.delete(id); inst.dispose(); } }, 3000); }); }
     return null;
   }
+  if (!whenCompiled(inst, () => compileAside(live, inst.scene, inst.camera, live.rtScene)) || !finish) return null;
   try { return renderFrame(env, inst, spec, w, h, localT, audio || SILENT_AUDIO, sizeK, w * h > 1e5); }
   catch (err) { console.warn('[flux] live render failed:', (err as Error)?.message || err); return null; }
 }

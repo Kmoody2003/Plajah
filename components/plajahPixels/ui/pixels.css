@@ -1,0 +1,124 @@
+/* Plajah Pixels: Play and Perform. Preview is light blue, Live is magenta, a choice is lilac, and Take is the one gradient. */
+@keyframes px-out { from { opacity: 1 } to { opacity: 0 } }
+@keyframes px-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes px-beat { 0%, 24% { opacity: 1 } 25%, 100% { opacity: .25 } }
+.px { --live: #FF2BD6; --prev: #7CC8FF; --pick: #D0BCFF; --line: rgba(255,255,255,.15); --quiet: rgba(255,255,255,.7); height: 100%; overflow-y: auto; overflow-x: hidden; background: #020202; color: #fff; font-family: Inter, system-ui, sans-serif; font-size: 15px; container: px / inline-size; scrollbar-color: #444 transparent }
+.px-page { box-sizing: border-box; min-height: 100%; padding: 14px clamp(14px, 2.2cqw, 30px) 120px; display: flex; flex-direction: column; gap: 14px }
+.px h1, .px h2, .px h3, .px-b, .px-head { font-family: Outfit, Inter, sans-serif }
+.px-root { --live: #FF2BD6; --prev: #7CC8FF; --pick: #D0BCFF; --line: rgba(255,255,255,.15); --quiet: rgba(255,255,255,.7); font-family: Inter, system-ui, sans-serif; position: relative; height: 100%; overflow: hidden; background: #020202; color: #fff }
+.px:has(.bare) { container-type: normal; overflow: hidden }
+.px h3 { margin: 0; font-size: 17px; font-weight: 700 }
+.px p { margin: 0; line-height: 1.5 }
+.px h1 { margin: 0; font-size: 28px; font-weight: 900; letter-spacing: -.02em }
+.px h2 { margin: 0; font-size: 18px; font-weight: 800 }
+.px-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+.px-quiet { color: var(--quiet); font-size: 14px }
+.px-panel { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 24px; padding: 14px 20px; min-width: 0; box-sizing: border-box }
+.px-b { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.05); color: #fff; font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 9px; cursor: pointer; position: relative; box-sizing: border-box; transition: background .15s }
+.px-b:hover { background: rgba(255,255,255,.12) }
+.px-b[aria-pressed=true], .px-b[aria-selected=true] { background: rgba(208,188,255,.22); border-color: var(--pick) }
+.px-b:disabled { opacity: .45; cursor: default }
+.px-b.white { background: #fff; color: #020202 } .px-b.round { width: 44px; padding: 0 } .px-b.hot { background: #B91C1C; border-color: #ff7a7a }
+.px-b input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 0 }
+.px :is(button, input, select, textarea):focus-visible, .px label:focus-within:has(input[type=file]:focus-visible) { outline: 2px solid #FF8C00; outline-offset: 2px }
+.px-modes { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,.07) }
+.px-modes .px-b { border-color: transparent; background: none; font-size: 15px; padding: 0 22px }
+.px-modes .px-b[aria-pressed=true] { background: #fff; color: #020202 }
+.px-field { min-height: 44px; box-sizing: border-box; width: 100%; border-radius: 14px; border: 1px solid var(--line); background: #17171c; color: #fff; padding: 0 12px; font: 500 15px Inter, sans-serif }
+textarea.px-field { min-height: 74px; padding: 11px 12px; resize: vertical }
+.px-l { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; min-width: 0; flex: 1 1 150px }
+.px-s { flex: 1 1 200px; min-width: 0 }
+.px-s > span { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; font-family: Outfit, Inter, sans-serif; font-size: 16px } .px-s small { font: 400 13px Inter, sans-serif; color: var(--quiet) }
+.px-s input[type=range] { width: 100%; height: 36px; margin: 0; accent-color: var(--pick); cursor: pointer; display: block }
+
+/* The song */
+.px-wave { position: relative; height: 40px; flex: 1 1 240px; min-width: 0 } .px-wave > div { position: absolute; inset: 4px 0; display: flex; align-items: center; gap: 2px } .px-wave i { flex: 1; min-width: 0; border-radius: 2px }
+.px-wave input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: .01; cursor: pointer }
+.px-song { flex: 1 1 260px; min-width: 0 } .px-song > span { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600 } .px-song b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600 }
+.px-tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; flex: 1 1 100%; max-height: 210px; overflow-y: auto }
+.px-tracks button { min-height: 44px; border: 0; border-radius: 12px; background: rgba(255,255,255,.05); color: #fff; text-align: left; padding: 4px 12px; font-size: 14px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .px-tracks button[aria-current=true] { background: rgba(208,188,255,.22) }
+
+/* Screens */
+.px-main { display: grid; gap: 16px 18px; grid-template: "pv take live" auto "ctl ctl ctl" auto "wall wall wall" auto / minmax(0,1fr) 172px minmax(0,1fr); align-items: start }
+.px-main.perform { grid-template: "clips pv" auto "clips take" auto "clips live" auto "tools tools" auto / minmax(0,1fr) minmax(280px, 26%) }
+.px-screens { display: contents }
+.px-mon { min-width: 0; display: flex; flex-direction: column; gap: 8px }
+.px-mon header { display: flex; align-items: center; gap: 10px; min-height: 28px } .px-mon header > i { width: 10px; height: 10px; border-radius: 50%; flex: none } .px-mon header b { margin-left: auto; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.px-glass { aspect-ratio: 16 / 9; border-radius: 20px; background: #0b0b0e; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; width: 100% }
+.px-out { position: relative; overflow: hidden; background: #000; width: 100%; height: 100%; flex: none; contain: strict }
+.px-out[data-shape=led] { height: 50% } .px-out[data-shape=tall] { width: 31.64% }
+.px-pv { grid-area: pv } .px-pv .px-glass { box-shadow: 0 0 0 2px var(--prev) } .px-pv header > i { background: var(--prev) }
+.px-live { grid-area: live } .px-live .px-glass { box-shadow: 0 0 0 2px var(--live) } .px-live header > i { background: var(--live) }
+.px-take { grid-area: take; display: flex; flex-direction: column; justify-content: center; gap: 10px; align-self: center }
+.px-main.perform .px-take { align-self: start }
+.px-go { min-height: 68px; border: 0; border-radius: 999px; background: linear-gradient(100deg, #6B0099, #D40055); box-shadow: 0 6px 22px rgba(212,0,85,.34); font: 900 24px Outfit, sans-serif; color: #fff; cursor: pointer; width: 100% } .px-go:hover { filter: brightness(1.14) } .px-go:active { transform: scale(.98) } .px-go:disabled { opacity: .45; cursor: default }
+.px-three { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px } .px-three .px-b { padding: 0; border-radius: 14px; font-size: 13px }
+.px-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer } .px-check input { width: 22px; height: 22px; margin: 0; accent-color: #D40055; flex: none }
+.px-black { position: absolute; inset: 0; background: #000; transition: opacity .3s; pointer-events: none; z-index: 50 }
+/* The screens stay in view while the wall of looks scrolls under them. */
+@container px (min-width: 900px) { .px-main.play .px-screens { display: grid; grid-area: pv / pv / live / live; grid-template: "pv take live" auto / minmax(0,1fr) 172px minmax(0,1fr); gap: 18px; position: sticky; top: 0; z-index: 20; background: #020202; padding: 6px 2px 14px; margin: -6px -2px 0; justify-content: center } .px-main.play .px-glass { max-height: 42vh; } .px-main.play .px-out { max-width: calc(42vh * 16 / 9) } .px-main.play .px-out[data-shape=tall] { width: auto; aspect-ratio: 9 / 16 } .px-main.play .px-out[data-shape=led] { height: auto; aspect-ratio: 32 / 9 } }
+/* Full screen, or the controls put away */
+.px-main.bare .px-live { position: fixed; inset: 0; z-index: 400; gap: 0 } .px-main.bare .px-live header { display: none } .px-main.bare .px-live .px-glass { border-radius: 0; box-shadow: none; max-height: none; height: 100%; aspect-ratio: auto } .px-main.bare .px-live .px-out { width: 100%; height: 100%; max-width: none; aspect-ratio: auto }
+.px-out:fullscreen { transform: none !important; left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important }
+/* Recording draws the picture at full size and shows it small. */
+.px-out.rec { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; max-width: none !important; aspect-ratio: auto !important }
+
+/* The wall of looks */
+.px-ctl { grid-area: ctl; display: flex; flex-direction: column; gap: 12px } .px-ctl .sliders { display: flex; flex-wrap: wrap; gap: 6px 34px }
+.px-wallbox { grid-area: wall; min-width: 0; display: flex; flex-direction: column; gap: 14px }
+.px-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(196px, 44%), 1fr)); gap: 16px }
+.px-look { padding: 0; border: 0; background: none; color: #fff; text-align: left; display: flex; flex-direction: column; gap: 7px; cursor: pointer; min-width: 0; font-size: 14px; font-weight: 600 }
+.px-pic { display: block; position: relative; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; background: #15151a; box-shadow: 0 0 0 1px rgba(255,255,255,.1) } .px-look:hover .px-pic { box-shadow: 0 0 0 2px rgba(255,255,255,.55) }
+.px-look[data-on=pv] .px-pic { box-shadow: 0 0 0 3px var(--prev) } .px-look[data-on=live] .px-pic { box-shadow: 0 0 0 3px var(--live) }
+.px-look > span:last-child { display: flex; justify-content: space-between; gap: 8px } .px-look b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .px-look[data-on=pv] em { color: var(--prev) } .px-look[data-on=live] em { color: #FF7BE4 } .px-look em { font-style: normal; flex: none }
+.px-dots { display: flex; gap: 8px; flex-wrap: wrap } .px-dots button { width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--line); cursor: pointer; padding: 0 } .px-dots button[aria-pressed=true] { border-color: var(--pick) }
+
+/* Perform */
+.px-clips { grid-area: clips; min-width: 0 } .px-main.play .px-clips, .px-main.play .px-tools { display: none }
+.px-tools { grid-area: tools; display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+.px-tabs { display: flex; flex-wrap: wrap; gap: 8px }
+.px-dock { columns: 340px; column-gap: 18px } .px-dock:empty { display: none }
+.px-dock > * { max-width: 100% }
+.px-side { break-inside: avoid; margin-bottom: 14px; display: inline-flex; flex-direction: column; gap: 12px; width: 100% }
+.px-map { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.1) }
+.px-found { position: absolute; z-index: 40; top: 50px; left: 0; width: max(100%, 320px); background: #17171c; border: 1px solid var(--line); border-radius: 16px; padding: 6px; box-shadow: 0 18px 50px #000a } .px-found button { width: 100%; min-height: 44px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: #fff; font-size: 14px; text-align: left; cursor: pointer } .px-found button:hover { background: rgba(255,255,255,.1) } .px-found span { color: var(--quiet) } .px-found p { padding: 10px 12px }
+.px-same { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 16px; color: var(--quiet) }
+.px-fps > div { position: static !important }
+.px-library { position: absolute; z-index: 60; inset: 0 auto 0 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #0a0a0d; border-right: 1px solid rgba(255,255,255,.12) } .px-back { position: fixed; top: 14px; left: 14px; z-index: 500; background: rgba(0,0,0,.6); color: #fff }
+.px-pick { position: fixed; inset: 0; z-index: 600; background: rgba(0,0,0,.7); height: auto; padding: 4vh 4vw; overflow: hidden; box-sizing: border-box } .px-pickbox { height: 100%; box-sizing: border-box; overflow-y: auto; background: #0c0c10; border: 1px solid rgba(255,255,255,.14); border-radius: 24px; padding: 20px; display: flex; flex-direction: column; gap: 16px }
+.px-matte > div { position: static !important; width: auto !important; box-shadow: none !important; background: none !important; border: 0 !important; padding: 0 !important }
+/* The deep controls, brought up to a readable size inside the new shell */
+.px-dock .px-parts { display: contents } .px [data-part][hidden] { display: none !important } .px-dock [data-part] { break-inside: avoid; margin: 0 0 14px !important; background: rgba(255,255,255,.04) !important; border: 1px solid rgba(255,255,255,.1) !important; border-radius: 18px !important; padding: 14px 16px !important }
+.px-dock :is(p, span, label, button, select, h3, h4, option, div)[class*="text-"], .px-deep :is(p, span, label, button, select, h3, h4)[class*="text-"], .px-dock :is(p, span, label, button, select, h3, h4):not([class]) { font-size: 14px; line-height: 1.4; letter-spacing: normal; text-transform: none }
+.px-dock .font-mono, .px-dock .font-black, .px-deep .font-black { font-family: Inter, sans-serif; font-weight: 600 }
+.px-dock :is([class*="text-white/2"], [class*="text-white/3"], [class*="text-white/4"], [class*="text-white/5"]) { color: rgba(255,255,255,.72) }
+.px-dock :is(button, select, input:not([type=range]):not([type=checkbox]):not([type=color]):not([type=file])) { min-height: 36px } .px-dock input[type=range] { min-height: 28px; accent-color: var(--pick) }
+.px-dock :is(select, input[type=number], input[type=text], textarea) { background: #17171c; color: #fff }
+
+/* The clip grid */
+.pxg { overflow-x: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px } .pxg-row { display: grid; grid-auto-flow: column; gap: 8px; align-items: stretch; min-width: max-content }
+.pxg-scene { min-height: 44px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,.07); color: #fff; font: 700 14px Outfit, sans-serif; display: flex; align-items: center; gap: 8px; padding: 0 12px; cursor: pointer } .pxg-scene[data-on=true] { background: rgba(255,43,214,.2); border-color: var(--live) }
+.pxg-lay { position: sticky; left: 0; z-index: 5; background: #0e0e12; border-radius: 14px; padding: 6px 10px; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box }
+.pxg-lay > div { display: flex; align-items: center; justify-content: space-between; gap: 6px } .pxg-lay b { font: 700 15px Outfit, sans-serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pxg-lay button { min-height: 30px; min-width: 30px; padding: 0 7px; border: 1px solid transparent; border-radius: 10px; background: none; color: rgba(255,255,255,.75); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px } .pxg-lay button:hover { background: rgba(255,255,255,.1) } .pxg-lay button[aria-pressed=true] { background: rgba(208,188,255,.22); color: #fff }
+.pxg-lay select { min-height: 30px; width: 96px; border-radius: 10px; border: 1px solid var(--line); background: #17171c; color: #fff; font-size: 13px } .pxg-lay input[type=range] { min-width: 0; flex: 1; accent-color: var(--pick); height: 28px; margin: 0 } .pxg-lay input[type=number] { width: 44px; min-height: 28px; background: #17171c; color: #fff; border: 1px solid var(--line); border-radius: 8px; text-align: center }
+.pxg-cell { position: relative; height: 100px; border-radius: 14px; overflow: hidden; background: rgba(255,255,255,.04); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); cursor: pointer } .pxg-cell:hover { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4) }
+.pxg-cell[data-on=true] { box-shadow: inset 0 0 0 3px var(--live) } .pxg-cell[data-drag=true] { background: rgba(208,188,255,.25) }
+.pxg-cell .cap { position: absolute; inset: auto 0 0; padding: 16px 8px 7px; background: linear-gradient(transparent, rgba(0,0,0,.88)); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none }
+.pxg-cell .pad { position: absolute; top: 6px; left: 8px; font-size: 12px; color: rgba(255,255,255,.75); text-shadow: 0 1px 3px #000 }
+.pxg-cell .add { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; color: rgba(255,255,255,.3) }
+.pxg-cell .op { position: absolute; left: 8px; right: 8px; bottom: 26px; height: 22px; margin: 0; width: calc(100% - 16px); opacity: 0; accent-color: var(--pick) } .pxg-cell:hover .op, .pxg-cell .op:focus-visible { opacity: 1 }
+
+@container px (max-width: 899px) {
+  .px-main.play { grid-template: "live" auto "pv" auto "take" auto "ctl" auto "wall" auto / minmax(0,1fr) } .px-main.perform { grid-template: "live" auto "pv" auto "take" auto "clips" auto "tools" auto / minmax(0,1fr) }
+  .px-take { flex-direction: row; flex-wrap: wrap; align-items: center } .px-go { flex: 1 1 100%; min-height: 58px } .px-three { flex: 1 1 170px } .px-main .px-take { align-self: stretch }
+  .px-live .px-glass { aspect-ratio: 16 / 5 } .px-live .px-out:not([data-shape=tall]):not([data-shape=led]) { width: auto; aspect-ratio: 16 / 9 }
+  .px-song { flex-basis: 100% } .px-page > section.px-row > .px-b:not(.white) { flex: 1 1 auto; padding: 0 12px }
+  .px-page { gap: 12px } .px-panel { padding: 12px 14px; border-radius: 20px } .px-kinds { flex-wrap: nowrap; overflow-x: auto; max-width: 100% } .px-kinds .px-b { flex: none } .px-only-wide { display: none }
+}
+@media (prefers-reduced-motion: reduce) { .px-b, .px-black { transition: none } }
+
+.px-side .sliders { display: flex; flex-direction: column; gap: 10px } .px .px-side .px-s { flex: none; width: 100%; min-width: 0 }
+.px-hud > * { position: static !important; width: 100% !important; max-width: none !important; background: none !important; border: 0 !important; box-shadow: none !important; padding: 0 !important }
+.px-dock > [data-part] > div { width: 100% !important; max-width: none !important }
+.px-ask { position: fixed; inset: 0; z-index: 650; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.72) } .px-ask .px-panel { width: min(400px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; background: #111116 } .px-ask h2 { margin: 0; font-size: 22px } .px-ask p { margin: 0 }

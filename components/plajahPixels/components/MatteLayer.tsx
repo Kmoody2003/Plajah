@@ -29,7 +29,7 @@ const MatteLayer: React.FC<Props> = ({ analyser, engine, settings, id }) => {
     const data = new Uint8Array(2048);
     let W = 0, H = 0; const DPR = Math.min(window.devicePixelRatio || 1, 2);
     function resize() {
-      const r = canvas.parentElement!.getBoundingClientRect();
+      const host = canvas.parentElement!, r = { width: host.clientWidth, height: host.clientHeight };
       W = r.width; H = r.height; canvas.width = W * DPR; canvas.height = H * DPR;
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     }

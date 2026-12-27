@@ -48,8 +48,8 @@ const MidiNotesScene: React.FC<{ palette: string[] }> = ({ palette }) => {
     const ctx = canvas.getContext('2d', { alpha: false } as CanvasRenderingContext2DSettings);
     if (!ctx) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const resize = () => { canvas.width = window.innerWidth * dpr; canvas.height = window.innerHeight * dpr; };
-    window.addEventListener('resize', resize); resize();
+    const resize = () => { canvas.width = (canvas.clientWidth || window.innerWidth) * dpr; canvas.height = (canvas.clientHeight || window.innerHeight) * dpr; };
+    const ro = new ResizeObserver(resize); ro.observe(canvas); resize();
 
     const accent = (i: number) => palette[i % palette.length] || '#b56cff';
     const span = HIGH - LOW + 1;
@@ -108,7 +108,7 @@ const MidiNotesScene: React.FC<{ palette: string[] }> = ({ palette }) => {
       rafRef.current = requestAnimationFrame(loop);
     };
     rafRef.current = requestAnimationFrame(loop);
-    return () => { window.removeEventListener('resize', resize); cancelAnimationFrame(rafRef.current); };
+    return () => { ro.disconnect(); cancelAnimationFrame(rafRef.current); };
   }, [palette]);
 
   return <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" style={{ zIndex: 1 }} />;

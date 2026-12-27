@@ -2,6 +2,7 @@
 // The earlier Lattice/Tunnel/Aurora studies remain available in the catalog.
 // Tapestry II now lives in its own transforming-embroidery implementation.
 import type { SceneInst } from './flux';
+import { softDot } from '../fx/particleKit';
 import { PLAJAH_BRAND_GLSL } from './fluxBrand';
 
 function stage(T: any) {
@@ -551,7 +552,7 @@ export function buildAurora(T: any): SceneInst {
     starPos.push((h(i + 1) - 0.5) * 90, h(i + 402) * 28 - 2, -35 - h(i + 800) * 45);
   }
   starsG.setAttribute('position', new T.Float32BufferAttribute(starPos, 3));
-  const starsMat = new T.PointsMaterial({ color: 0x88bbcc, size: 0.05, transparent: true, opacity: 0.65 });
+  const starsMat = new T.PointsMaterial({ map: softDot(T), depthWrite: false, color: 0x88bbcc, size: 0.09, transparent: true, opacity: 0.65 });
   const stars = new T.Points(starsG, starsMat);
   scene.add(stars);
 
@@ -595,7 +596,7 @@ export function buildAurora(T: any): SceneInst {
       geo.dispose();
       mat.dispose();
       starsG.dispose();
-      starsMat.dispose();
+      starsMat.map.dispose(); starsMat.dispose();
       terrainGeo.dispose();
       terrainMat.dispose();
     },

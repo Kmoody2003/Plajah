@@ -1906,7 +1906,7 @@ const AudioVisualizer = forwardRef<HTMLCanvasElement, AudioVisualizerProps>(({ a
     // Cap DPR at 2 — rendering this heavy 2D path at 3×/4× backing resolution on
     // hi-DPI screens quadruples fill cost for no visible gain. Caps fill rate.
     const dpr = Math.min(window.devicePixelRatio || 1, 2) * Math.max(.35, Math.min(1, renderScale));
-    const rect = canvas.getBoundingClientRect();
+    const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
     const desiredWidth = rect.width * dpr;
     const desiredHeight = rect.height * dpr;
     
@@ -2136,7 +2136,7 @@ const AudioVisualizer = forwardRef<HTMLCanvasElement, AudioVisualizerProps>(({ a
             for (let i = 0; i < 4; i++) {
                 const sx = Math.random() * width;
                 const sy = Math.random() * height;
-                ctx.fillRect(sx, sy, Math.random() * 3 + 1, Math.random() * 3 + 1);
+                ctx.beginPath(); ctx.arc(sx, sy, Math.random() * 1.5 + 0.5, 0, Math.PI * 2); ctx.fill();
             }
             ctx.restore();
         }

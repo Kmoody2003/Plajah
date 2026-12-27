@@ -9,6 +9,8 @@
 // Slider convention (names in GEN_PARAM_LABELS):
 //   iParam0 Shape · iParam1 Detail (cost) · iParam2 Music response · iParam3 Variation
 
+import { SPECK_FRAG_GLSL } from '../fx/particleKit';
+
 /** Shared helpers for the cosmic and fluid sets. */
 export const CEL_COMMON = `
 #define PI 3.14159265
@@ -16,7 +18,7 @@ export const CEL_COMMON = `
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 uniform float iCamZoom;   // director camera zoom (1 when not directed): point sources must not grow with it
 float h21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec2 h22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+${SPECK_FRAG_GLSL}vec2 h22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 float h31(vec3 p3){ p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p){
   vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);

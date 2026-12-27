@@ -44,7 +44,7 @@ const StudioStage: React.FC<Props> = ({ analyser, config, isPlaying, id }) => {
 
     function resize() {
       const host = vizCanvas.parentElement!;
-      const r = host.getBoundingClientRect();
+      const r = { width: host.clientWidth, height: host.clientHeight };
       W = r.width; H = r.height;
       [glCanvas, vizCanvas].forEach(c => { c.width = W * DPR; c.height = H * DPR; });
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);

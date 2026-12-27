@@ -33,6 +33,8 @@ interface Props {
   renderScale?: number;
   /** Deterministic timeline time. Omit to use the normal wall-clock transport. */
   timeSeconds?: number;
+  /** 1 = as made, 0 = still. Changing it never makes the picture jump. */
+  speed?: number;
 }
 
 const SHOW_VS = `#version 300 es
@@ -40,12 +42,12 @@ layout(location=0) in vec2 aPos; out vec2 vUv; void main(){ vUv = aPos*0.5+0.5; 
 const SHOW_FS = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uTex; void main(){ o = texture(uTex, vUv); }`;
 
-const ShaderLayer: React.FC<Props> = ({ analyser, source, startTimeMs, onError, blendMode, layerOpacity, params, sanctuary, fpsCap, renderScale = 1, timeSeconds }) => {
+const ShaderLayer: React.FC<Props> = ({ analyser, source, startTimeMs, onError, blendMode, layerOpacity, params, sanctuary, fpsCap, renderScale = 1, timeSeconds, speed }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mouseRef = useRef<[number, number, number, number]>([0, 0, 0, 0]);
   // Read inside the loop, so a new look, knob or clock never restarts it.
-  const live = useRef({ source, params, sanctuary, timeSeconds, startTimeMs, fpsCap, renderScale, onError });
-  live.current = { source, params, sanctuary, timeSeconds, startTimeMs, fpsCap, renderScale, onError };
+  const live = useRef({ source, params, sanctuary, timeSeconds, startTimeMs, fpsCap, renderScale, onError, speed });
+  live.current = { source, params, sanctuary, timeSeconds, startTimeMs, fpsCap, renderScale, onError, speed };
   const analyserRef = useRef(analyser); analyserRef.current = analyser;
 
   useEffect(() => {
@@ -63,7 +65,7 @@ const ShaderLayer: React.FC<Props> = ({ analyser, source, startTimeMs, onError, 
     measure();
     const ro = new ResizeObserver(measure); ro.observe(canvas);
 
-    let raf = 0, lastDrawn = 0, lastResume = 0, last = 0, frame = 0, shown = '', told = '';
+    let ahead = 0, raf = 0, lastDrawn = 0, lastResume = 0, last = 0, frame = 0, shown = '', told = '';
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const p = live.current, now = performance.now();
@@ -87,7 +89,7 @@ const ShaderLayer: React.FC<Props> = ({ analyser, source, startTimeMs, onError, 
       const w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       const tex = looks.render('layer', shown, w, h, {
-        time: p.timeSeconds ?? (now - p.startTimeMs) / 1000, delta: dt, frame: frame++, audio, params: p.params ?? [], fit: 1, sanctuary: p.sanctuary, mouse: mouseRef.current,
+        time: p.timeSeconds ?? (now - p.startTimeMs) / 1000 + (ahead += dt * ((p.speed ?? 1) - 1)), delta: dt, frame: frame++, audio, params: p.params ?? [], fit: 1, sanctuary: p.sanctuary, mouse: mouseRef.current,
       });
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.disable(gl.BLEND);
       gl.useProgram(show); gl.bindVertexArray(quad);

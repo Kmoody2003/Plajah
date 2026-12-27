@@ -139,7 +139,8 @@ export async function saveProject(
   bgMedia2: BackgroundMedia[],
   audioFileName?: string,
   audioBlobUrl?: string,
-  layers?: any[]
+  layers?: any[],
+  look?: unknown
 ): Promise<void> {
   const [serialized1, serialized2, audioResult, serializedLayers] = await Promise.all([
     serializeMediaList(bgMedia1),
@@ -160,6 +161,7 @@ export async function saveProject(
     audioData: audioResult?.dataUrl,
     audioMimeType: audioResult?.mimeType,
     layers: serializedLayers,
+    look,
   };
 
   const json = JSON.stringify(project, null, 2);
@@ -188,6 +190,8 @@ export interface LoadedProject {
   audioBlobUrl?: string;
   /** Clip-launcher layer/clip matrix to restore into the launcher. */
   layers?: any[];
+  /** The look that was on. Shows saved before looks were kept have none. */
+  look?: any;
 }
 
 /**
@@ -231,7 +235,7 @@ export function loadProject(file: File): Promise<LoadedProject> {
           savedAt: project.savedAt,
           audioFileName: project.audioFileName,
           audioBlobUrl,
-          layers: deserializeLayers(project.layers),
+          layers: deserializeLayers(project.layers), look: project.look,
         });
       } catch (err) {
         reject(err);
@@ -265,7 +269,8 @@ export async function saveProjectToCloud(
   audioFileName?: string,
   audioBlobUrl?: string,
   thumbnail?: string,
-  layers?: any[]
+  layers?: any[],
+  look?: unknown
 ): Promise<string> {
   const [serialized1, serialized2, serializedLayers] = await Promise.all([
     serializeMediaList(bgMedia1),
@@ -302,6 +307,7 @@ export async function saveProjectToCloud(
     audioFileName,
     audioStorageUrl,
     layers: serializedLayers,
+    look,
   };
 
   await setDoc(projectRef, {
@@ -359,7 +365,7 @@ export async function loadCloudProject(uid: string, projectId: string): Promise<
     savedAt: project.savedAt,
     audioFileName: project.audioFileName,
     audioBlobUrl: audioSrc,
-    layers: deserializeLayers(project.layers),
+    layers: deserializeLayers(project.layers), look: project.look,
   };
 }
 

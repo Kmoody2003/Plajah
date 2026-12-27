@@ -1,0 +1,6 @@
+// Real clicks through the Pixels studio. node labs/viz-core/pixels/lyrics.mjs <picture prefix> (a folder holding Night_Drive.wav)
+import { open, page } from '../open.mjs'; const S = process.argv[2], b = await open('dgpu', '1440,950'), p = await page(b, 'pixels.html'); p.setDefaultTimeout(8000); const btn = n => p.getByRole('button', { name: n, exact: true }).first();
+await p.locator('input[accept="audio/*"]').setInputFiles(S + '/Night_Drive.wav'); await btn('Perform').click(); await p.locator('.px-tabs').getByRole('button', { name: 'Words', exact: true }).click();
+const part = p.locator('.px-dock [data-part]').filter({ hasText: 'Lyrics on screen' }); await part.locator('input[type=checkbox]').first().check(); await p.waitForTimeout(400); console.log((await part.innerText()).replace(/\n/g, ' | ').slice(0, 400));
+await part.locator('textarea').first().fill('[00:00]First line here\n[00:20]Second line here'); await part.locator('input[type=checkbox]').first().uncheck(); await btn('Lyrics').click(); await btn('Take').click(); await p.waitForTimeout(1500); await p.locator('.px-live').screenshot({ path: S + '/px-j1.png' });
+await p.getByLabel('Place in the song').fill('25'); await p.waitForTimeout(1500); await p.locator('.px-live').screenshot({ path: S + '/px-j2.png' }); await b.close();

@@ -205,7 +205,7 @@ void mainImage(out vec4 o, in vec2 C){
   }
   
   vec3 col = dCol + pu*0.1 / (length(uv) + 0.1);
-  if(dot(p,p) >= 0.25) col += step(0.99, h21(floor(v.xy*200.0))) * (0.2 + a.sib);
+  if(dot(p,p) >= 0.25) col += speck(v.xy*200.0, 0.99, 0.45) * (0.2 + a.sib);
   col = max(col, 0.0); col = col/(1.0+col*0.72);
   o = vec4(pow(col, vec3(0.88)), 1.0);
 }`

@@ -1,0 +1,6 @@
+// Real clicks through the Pixels studio. node labs/viz-core/pixels/player.mjs <picture prefix> (a folder holding Night_Drive.wav)
+import { open, page } from '../open.mjs'; const S = process.argv[2], b = await open('dgpu', '1440,950'), p = await page(b, 'pixels.html?player=1'); p.setDefaultTimeout(8000); const btn = n => p.getByRole('button', { name: n, exact: true }).first(), song = async () => (await p.locator('.px-song').innerText()).replace(/\n/g, ' '), aria = () => p.evaluate(() => [...document.querySelectorAll('.px-page > section button, .px-page > section select')].map(b => b.getAttribute('aria-label') || b.textContent).join(' / '));
+await p.waitForTimeout(3000); console.log(await song(), '||', await aria()); await p.screenshot({ path: S + '/px-k1.png' });
+await p.getByRole('button', { name: /next/i }).first().click(); await p.waitForTimeout(800); console.log('next:', await song());
+await p.locator('input[accept="audio/*"]').setInputFiles(S + '/Night_Drive.wav'); await p.waitForTimeout(1500); console.log('own file:', await song()); await btn('Plajah playlist').click(); await p.waitForTimeout(800); console.log('back:', await song()); await p.screenshot({ path: S + '/px-k2.png' });
+await btn('Close Pixels').click(); await p.waitForTimeout(500); console.log('closed', await p.locator('#closed').count()); await b.close();

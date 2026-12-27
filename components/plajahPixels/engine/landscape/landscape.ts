@@ -80,10 +80,10 @@ export function buildLandscape(THREE: any, renderer: any, id: string): SceneInst
       add(geo, mat(TREE_VS, TREE_FS, { tTree: { value: tc }, tTreeN: { value: tn }, uTint: { value: v3(l.treeTint?.[name] ?? (ki < 2 ? [.62, .74, .72] : [1, 1, 1])) }, uCard: { value: new THREE.Vector4(CARD[name], 0, l.water?.sea ? 1.4 : 1, 0) }, uSnowy: { value: new THREE.Vector2(ki < 2 ? l.snowyTrees ?? 0 : 0, 0) } }, { transparent: true, depthWrite: true }), 3 + ki * .1);
     }
     if (l.blades) {
-      const b = l.blades, n = b.count, T = new Float32Array(n * 4), S = new Float32Array(n * 4), fT: number[] = [], fS: number[] = [], fC: number[] = []; let k = 0; const rows = !!G.rows;
+      const b = l.blades, n = Math.round(b.count * 1.19), T = new Float32Array(n * 4), S = new Float32Array(n * 4), fT: number[] = [], fS: number[] = [], fC: number[] = []; let k = 0; const rows = !!G.rows, wide = Math.round(n * .84);
       for (let tries = 0; k < n && tries < n * 12; tries++) {
         if (!(tries & 1023)) await breathe();
-        const r = 1.1 + (rows ? 120 : 85) * Math.pow(R(), 1.55), a = (R() - .5) * 1.75; let x = l.cam.x + Math.sin(a) * r; const d = l.cam.d + Math.cos(a) * r - 1.2;
+        const r = 1.1 + (rows ? 120 : 85) * Math.pow(R(), 1.55), a = k < wide ? (R() - .5) * 1.75 : (R() < .5 ? -1 : 1) * (.875 + R() * .2); let x = l.cam.x + Math.sin(a) * r; const d = l.cam.d + Math.cos(a) * r - 1.2;
         if (rows) { const w = x + 3 * Math.sin(d * .012); x += (Math.round(w / 2.4) * 2.4 + (R() + R() - 1) * .62) - w; }
         const y = groundAt(g, x, d); if (y < level + (l.water?.sea ? 3.2 : .12)) continue;
         const clump = noiseAt(x * .21, d * .21) * .6 + noiseAt(x * .05 + 9, d * .05) * .4; if (!rows && R() > ss(.22, .56, clump) * 1.1 + .16) continue;
@@ -91,7 +91,7 @@ export function buildLandscape(THREE: any, renderer: any, id: string): SceneInst
         if (b.flowers && R() < (b.share ?? .05)) { const c = b.flowers[Math.floor(noiseAt(x * .09 + 40, d * .09) * 2.2 * b.flowers.length + R() * .8) % b.flowers.length]; fT.push(x + .03, y, -d, tall * (.85 + .3 * R())); fS.push(R(), R(), R(), R()); fC.push(...c); }
       }
       const blade = new THREE.InstancedBufferGeometry(), sg = 4, p: number[] = [], ix: number[] = []; for (let i = 0; i < sg; i++) p.push(-.5, i / sg, 0, .5, i / sg, 0); p.push(0, 1, 0); for (let i = 0; i < sg - 1; i++) { const q = i * 2; ix.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } ix.push(sg * 2 - 2, sg * 2 - 1, sg * 2);
-      blade.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); blade.setIndex(ix); blade.setAttribute('aT', new THREE.InstancedBufferAttribute(T, 4)); blade.setAttribute('aS', new THREE.InstancedBufferAttribute(S, 4)); blade.instanceCount = k;
+      blade.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); blade.setIndex(ix); blade.setAttribute('aT', new THREE.InstancedBufferAttribute(T, 4)); blade.setAttribute('aS', new THREE.InstancedBufferAttribute(S, 4)); blade.instanceCount = Math.min(k, wide); sides = far => { blade.instanceCount = far ? k : Math.min(k, wide); };
       noReflect.push(add(blade, mat(BLADE_VS, BLADE_FS, { uBlade: { value: new THREE.Vector4(rows ? .0095 : .0095, rows ? .065 : .085, rows ? 1 : 0, 0) }, uBase: { value: v3(b.base) }, uTip: { value: v3(b.tip) } }), .5));
       if (fT.length) { const f = new THREE.InstancedBufferGeometry(); f.index = quad.index; f.setAttribute('position', new THREE.Float32BufferAttribute([-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0], 3)); f.setAttribute('aT', new THREE.InstancedBufferAttribute(new Float32Array(fT), 4)); f.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(fS), 4)); f.setAttribute('aC', new THREE.InstancedBufferAttribute(new Float32Array(fC), 3)); f.instanceCount = fT.length / 4; noReflect.push(add(f, mat(FLOWER_VS, FLOWER_FS), .6)); }
     }
@@ -105,14 +105,14 @@ export function buildLandscape(THREE: any, renderer: any, id: string): SceneInst
     const all = [...scene.children]; for (const o of all) o.visible = false; for (const o of all) { o.visible = true; const w = renderer.getRenderTarget(), v = o.visible; renderer.setRenderTarget(aim); renderer.render(scene, camera); renderer.setRenderTarget(w); o.visible = false; void v; await rest(); if (gone) return; } for (const o of all) o.visible = true;
   };
 
-  let yaw = 0, pitch = 0;
+  let yaw = 0, pitch = 0, frame = { fov: l.cam.fov, zoom: 1, lift: 0 }, sides: ((far: boolean) => void) | null = null;   // the grass past the edges of a normal screen, drawn only on wide ones
   const inst: SceneInst = {
     scene, camera, cam: { target: [0, 0, 0], radius: 1, yaw: 0, pitch: 0, fov: l.cam.fov } as SceneInst['cam'], exposure: l.exposure, brightThreshold: .8, grain: .016, bloom: () => l.bloom, vignette: .3,
     ready: null, dispose() { gone = true; junk.forEach(j => j.dispose()); },
     direct(t, _a, spec, aspect) {
-      const c = l.cam, s = Math.sin(t * .031), q = Math.sin(t * .021 + 1.1), k = Math.min(1.6, Math.max(.4, spec.distance)), x = c.x + c.drift[0] * s * .5, d = c.d + c.drift[1] * (q * .5 + .5) - (k - 1) * 12; yaw = c.yaw + spec.yaw + s * -1.6; pitch = c.pitch + spec.pitch + Math.sin(t * .043) * .35;
+      const c = l.cam, s = Math.sin(t * .031), q = Math.sin(t * .021 + 1.1), k = Math.min(1.6, Math.max(.4, spec.distance)), x = c.x + c.drift[0] * s * .5, d = c.d + c.drift[1] * (q * .5 + .5) - (k - 1) * 12; frame = framing(c.fov, aspect); yaw = c.yaw + spec.yaw + s * -1.6 + (c.tall ?? 0) * ss(1.3, .6, aspect); pitch = Math.atan(Math.tan((c.pitch + spec.pitch + Math.sin(t * .043) * .35) * Math.PI / 180) * frame.zoom + frame.lift) * 180 / Math.PI;
       const y = (g ? Math.max(groundAt(g, x, d), level > -1e3 ? level + .15 : -1e9) * .6 + Math.max(floor, level > -1e3 ? level + .15 : -1e9) * .4 : 0) + c.eye; camera.position.set(x, y, -d); camera.rotation.set(pitch * Math.PI / 180, -yaw * Math.PI / 180, Math.sin(t * .037) * .003, 'YXZ');
-      camera.fov = aspect < 1.2 ? Math.min(75, c.fov * 1.25) : c.fov; return true;
+      camera.fov = frame.fov; sides?.(aspect > 2.1); return true;
     },
     update(t, a, spec) {
       U.uTime.value = t; U.uEye.value.copy(camera.position); U.uExpInv.value = 1 / ((inst.exposure ?? 1) * 1); void spec;
@@ -131,6 +131,13 @@ export function buildLandscape(THREE: any, renderer: any, id: string): SceneInst
   let FLIP: any = null;
   inst.ready = build().then(() => { inst.ready = null; });
   return inst;
+}
+/** How a view made for 16:9 fits another screen. A long LED strip sees at most about 113 degrees across, so the ends do not
+ *  stretch; a tall screen opens up and down until it still sees 53 degrees across. `zoom` keeps the horizon at its height;
+ *  `lift` lowers it a little on a strip, where the peaks would otherwise be cut off. */
+export function framing(fov: number, aspect: number) {
+  const own = Math.tan(fov * Math.PI / 360), a = Math.max(.05, aspect || 16 / 9), v = a >= 16 / 9 ? Math.min(own, Math.max(own * 16 / 9, 1.5) / a) : Math.max(own, Math.min(.87, .5 / a));
+  return { fov: Math.atan(v) * 360 / Math.PI, zoom: Math.min(1, v / own), lift: Math.max(0, 1 - v / own) * v * .75 };
 }
 export const landscapeBuilders = () => Object.fromEntries(LANDSCAPES.map((l: Landscape) => [l.id, (T: any, r: any) => buildLandscape(T, r, l.id)]));
 
