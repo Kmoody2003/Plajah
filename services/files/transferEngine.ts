@@ -103,12 +103,23 @@ export interface TransferOptions {
   arrivalStalledMs?: number;
   /** Not showing up at all (or size unknown) this long = it isn't coming (default 10 minutes). */
   arrivalNeverShowedMs?: number;
+  /** Waits before reading a destination folder again when listing it fails (default 1.5 s, then 4 s). */
+  listRetryDelaysMs?: number[];
+  /**
+   * The names this job has started writing, by destination folder + source path. Pass the same object to every
+   * attempt of a job: with it, a 'resume' only continues or replaces files the job itself started, and a file
+   * that merely shares the name is settled by `firstPolicy` instead.
+   */
+  ledger?: Record<string, string>;
+  /** The conflict choice the job was started with (default 'keepBoth'); used by 'resume' with a ledger. */
+  firstPolicy?: Exclude<ConflictPolicy, 'resume'>;
 }
 
 /** Quick looks first, then every 10 s (the last wait repeats) for as long as the file is still changing. */
 const DEFAULT_ARRIVAL_CHECK_DELAYS_MS = [0, 2000, 3000, 5000, 10_000];
 const DEFAULT_ARRIVAL_STALLED_MS = 60_000;
 const DEFAULT_ARRIVAL_NEVER_SHOWED_MS = 10 * 60_000;
+const DEFAULT_LIST_RETRY_DELAYS_MS = [1500, 4000];
 
 export interface TransferResult extends TransferProgress {
   cancelled: boolean;
@@ -197,8 +208,21 @@ export async function runTransfer(
   const existingCache = new Map<string, Map<string, UnifiedEntry>>();
   const loadDst = async (dir: string) => {
     if (!existingCache.has(dir)) {
-      let list: UnifiedEntry[] = [];
-      try { list = await dst.list(dir); } catch { /* new or unreadable folder: treat as empty */ }
+      // An unreadable folder is NOT an empty one: treating it as empty after a dropped connection sent files
+      // from byte 0 over finished ones. (Folders this transfer makes are cached as empty and never listed.)
+      let list: UnifiedEntry[] | undefined;
+      const waits = opts.listRetryDelaysMs ?? DEFAULT_LIST_RETRY_DELAYS_MS;
+      for (let i = 0; !list; i++) {
+        try {
+          list = await dst.list(dir);
+        } catch (err: any) {
+          if (opts.conflict === 'replace') { list = []; break; } // overwriting is what was asked for
+          if (i >= waits.length || cancelled()) {
+            throw new Error(`Nothing was sent, because the destination folder could not be read: ${err?.message || err}`);
+          }
+          await new Promise(r => setTimeout(r, waits[i]));
+        }
+      }
       existingCache.set(dir, new Map(list.map(x => [x.name.toLowerCase(), x])));
       takenCache.set(dir, new Set(list.map(x => x.name.toLowerCase())));
     }
@@ -206,16 +230,20 @@ export async function runTransfer(
   };
 
   /** Settle the destination name for one item; null = skip it. */
-  const resolveName = async (dir: string, name: string, isDir: boolean, size?: number, canAppend = false): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry; resumeFrom?: number } | null> => {
+  const resolveName = async (dir: string, name: string, isDir: boolean, size?: number, canAppend = false, ownName?: string): Promise<{ name: string; replace?: UnifiedEntry; merge?: UnifiedEntry; resumeFrom?: number } | null> => {
     const { existing, taken } = await loadDst(dir);
+    // A retry goes back to the name this job was writing ("Clip (2).mp4"), not the original one.
+    if (ownName) name = ownName;
     const clash = existing.get(name.toLowerCase());
     if (!clash) { taken.add(name.toLowerCase()); return { name }; }
     // Folder onto folder of the same name: merge contents (what every file manager does).
     if (isDir && clash.isDirectory) return { name, merge: clash };
-    if (opts.conflict === 'skip') return null;
-    if (opts.conflict === 'resume') {
-      // Same size = it already made it across.
-      if (!isDir && !clash.isDirectory && size && (clash.size || 0) === size) return null;
+    // Same size = it already made it across.
+    if (opts.conflict === 'resume' && !isDir && !clash.isDirectory && size && (clash.size || 0) === size) return null;
+    // Resuming, but this job never wrote that file: it is someone's own file, so the first choice applies.
+    const policy = opts.conflict === 'resume' && opts.ledger && !ownName ? opts.firstPolicy ?? 'keepBoth' : opts.conflict;
+    if (policy === 'skip') return null;
+    if (policy === 'resume') {
       // A shorter partial: carry on from its last byte when both ends can.
       if (canAppend && !isDir && !clash.isDirectory && size && clash.size && clash.size > 0 && clash.size < size) {
         return { name, resumeFrom: clash.size };
@@ -230,7 +258,7 @@ export async function runTransfer(
       taken.add(fresh.toLowerCase());
       return { name: fresh };
     }
-    if (opts.conflict === 'replace') return { name, replace: clash };
+    if (policy === 'replace') return { name, replace: clash };
     const fresh = uniqueName(name, taken);
     taken.add(fresh.toLowerCase());
     return { name: fresh };
@@ -363,7 +391,8 @@ export async function runTransfer(
 
   const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
     const size = e.size || 0;
-    const settled = await resolveName(dir, e.name, false, size, canAppend);
+    const ledgerKey = `${dir}\n${e.path}`;
+    const settled = await resolveName(dir, e.name, false, size, canAppend, opts.ledger?.[ledgerKey]);
     if (!settled) { progress.skipped++; settledBytes += size; syncBytes(); return false; }
     progress.current = e.name;
     const resumeFrom = settled.resumeFrom || 0;
@@ -375,7 +404,10 @@ export async function runTransfer(
       syncBytes();
     };
     try {
-      if (settled.replace) await dst.remove(settled.replace).catch(() => {});
+      let clear = true;
+      if (settled.replace) await dst.remove(settled.replace).catch(() => { clear = false; });
+      // From here the file under this name is ours. (Old one still there = not ours: a retry must not append to it.)
+      if (clear && opts.ledger) opts.ledger[ledgerKey] = settled.name;
       if (route === 'viaDisk') {
         // Disk destination: land the file straight in its final spot. Otherwise stage it in a temp folder.
         const finalSpot = dst.onDisk ? dst.childPath(dir, settled.name) : undefined;
@@ -426,7 +458,13 @@ export async function runTransfer(
     const width = Math.max(1, Math.min(opts.parallelFiles || 1, files.length));
     let next = 0;
     // Settle names up front, in order, so "keep both" numbering is the same however the uploads finish.
-    await loadDst(dir);
+    try {
+      await loadDst(dir);
+    } catch (err: any) {
+      progress.failed.push(...items.map(x => ({ name: x.name, error: err?.message || String(err) })));
+      report();
+      return false;
+    }
     const lane = async () => {
       while (next < files.length && !cancelled()) {
         const f = files[next++];

@@ -770,6 +770,16 @@ internal sealed class WindowsStorageConnectorService
                 SendFtpCmd(writer, reader, "TYPE I");
                 var total = new FileInfo(localPath).Length;
                 var offset = CurrentOffset.Value;
+                if (offset > 0)
+                {
+                    var there = SendFtpCmd(writer, reader, $"SIZE {clean}");
+                    var digits = there.Message.Length > 4 ? there.Message[4..].Trim() : string.Empty;
+                    if (there.Code == 213 && long.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var have))
+                    {
+                        if (have == total) return new { success = true, verifiedBySize = true, resumedFrom = total };
+                        offset = CheckedResumeOffset(have, total);
+                    }
+                }
                 var resume = offset > 0 && offset < total;
                 using var dataClient = OpenPasvDataClient(writer, reader, host);
                 // Resume: APPE adds to the end of the partial file already on the server.
@@ -799,6 +809,12 @@ internal sealed class WindowsStorageConnectorService
                             CurrentProgress.Value?.Add(offset);
                         }
                         FastTransferService.Copy(fs, dataStream, CurrentProgress.Value);
+                        // Say goodbye properly: some servers treat a TLS upload that just stops as cut off, and discard it.
+                        if (dataStream is SslStream tls)
+                        {
+                            tls.Flush();
+                            try { tls.ShutdownAsync().GetAwaiter().GetResult(); } catch (IOException) { /* server already closed */ }
+                        }
                     }
                     // Some servers take minutes to confirm a big upload (flushing, scanning, moving it into place).
                     // Waiting is not failing: give the final reply plenty of time before checking the file itself.
@@ -915,6 +931,13 @@ internal sealed class WindowsStorageConnectorService
             var total = fs.Length;
             // Resume: the server already holds the first `offset` bytes — append the rest (APPE).
             var offset = CurrentOffset.Value;
+            if (offset > 0)
+            {
+                // The page's listing can be stale: ask again right before writing. Whole = done, touch nothing.
+                var have = FtpRemoteSize(uri, useSsl, usePassive, user, secret);
+                if (have == total) return new { success = true, verifiedBySize = true, resumedFrom = total };
+                if (have >= 0) offset = CheckedResumeOffset(have, total);
+            }
             var resume = offset > 0 && offset < total;
             Stream reqStream;
             if (resume)
@@ -949,14 +972,14 @@ internal sealed class WindowsStorageConnectorService
             {
                 FastTransferService.Copy(fs, reqStream, CurrentProgress.Value);
             }
-            catch
+            catch (Exception ex)
             {
                 try { reqStream.Dispose(); } catch { /* already broken */ }
                 // The data link often breaks right at the end, after every byte reached the server.
                 // Look before reporting a failure — a "failed" upload gets sent again.
                 if (FtpArrivedWhole(uri, useSsl, usePassive, user, secret, total))
                     return new { success = true, verifiedBySize = true, resumedFrom = resume ? offset : 0 };
-                throw;
+                throw UploadBroken(ex);
             }
             // Closing the data stream waits for the server's final reply, so it sits inside the check below.
             try
@@ -964,8 +987,9 @@ internal sealed class WindowsStorageConnectorService
                 reqStream.Close();
                 using var _ = (FtpWebResponse)req.GetResponse();
             }
-            catch (Exception) when (FtpArrivedWhole(uri, useSsl, usePassive, user, secret, total))
+            catch (Exception ex)
             {
+                if (!FtpArrivedWhole(uri, useSsl, usePassive, user, secret, total)) throw UploadBroken(ex);
                 // Every byte landed but the "226 Transfer complete" reply got lost (the idle control
                 // connection is often cut on long uploads). The file is whole — don't make the page resend it.
                 return new { success = true, verifiedBySize = true, resumedFrom = resume ? offset : 0 };
@@ -1235,6 +1259,21 @@ internal sealed class WindowsStorageConnectorService
         {
             return -1;
         }
+    }
+
+    /// <summary>Where to carry on from, given what the server holds now. Never writes over a bigger file.</summary>
+    private static long CheckedResumeOffset(long have, long total) => have <= total
+        ? have
+        : throw new IOException("The file on the server is bigger than the one being sent, so it was left alone.");
+
+    /// <summary>
+    /// An upload that failed after sending started. Deliberately not a WebException: those can trigger the
+    /// "server wants TLS" fallback, which would send the whole file again from the start.
+    /// </summary>
+    private static IOException UploadBroken(Exception ex)
+    {
+        var said = ((ex as WebException)?.Response as FtpWebResponse)?.StatusDescription?.Trim();
+        return new IOException(string.IsNullOrEmpty(said) ? ex.Message : said, ex);
     }
 
     /// <summary>How long the server may take to send "226 Transfer complete" after the last byte.</summary>

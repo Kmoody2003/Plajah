@@ -513,4 +513,59 @@ describe('FTP resume and lost final replies', () => {
     const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 5], arrivalNeverShowedMs: 30 });
     assert.equal(r.failed.length, 1);
   });
+
+  test('when the folder cannot be read after a drop, nothing is sent over a finished file', async () => {
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({ '/up/big.mov': 'BIGFILEBYTES' });
+    const calls: string[] = [];
+    const dst = ftpAdapter(srv, pc, calls);
+    dst.list = async () => { throw new Error('Connection reset'); };
+    for (const conflict of ['resume', 'keepBoth', 'skip'] as const) {
+      const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', {
+        mode: 'move', conflict, listRetryDelaysMs: [0, 1], arrivalCheckDelaysMs: [0, 1], arrivalNeverShowedMs: 5,
+      });
+      assert.equal(r.filesDone, 0);
+      assert.match(r.failed[0].error, /Connection reset/, 'keeps the cause, so the queue reconnects and tries again');
+    }
+    assert.deepEqual(calls, [], 'the server file was not touched');
+    assert.equal(pc.read('/C/big.mov'), 'BIGFILEBYTES', 'a move keeps the original');
+  });
+
+  test('a listing that fails once is read again before sending', async () => {
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({ '/up/big.mov': 'BIGFILEBYTES' });
+    const calls: string[] = [];
+    const dst = ftpAdapter(srv, pc, calls);
+    const list = dst.list.bind(dst);
+    let n = 0;
+    dst.list = async d => { if (n++ === 0) throw new Error('Connection reset'); return list(d); };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'resume', listRetryDelaysMs: [0, 1] });
+    assert.equal(r.skipped, 1);
+    assert.deepEqual(calls, []);
+  });
+
+  test('a retry carries on with the name it was sending to, never an older file of the original name', async () => {
+    const pc = new MemFs({ '/C/clip.mov': 'NEWCLIPBYTES' });
+    const srv = new MemFs({ '/up/clip.mov': 'OLDER' });
+    const dst = ftpAdapter(srv, pc);
+    const send = dst.fromLocalFile!.bind(dst);
+    dst.fromLocalFile = async (_lp, parent, name) => { srv.nodes.set(join(parent, name), { data: 'NEWC' }); throw new Error('Connection reset'); };
+    const ledger: Record<string, string> = {};
+    const base = { mode: 'copy' as const, ledger, firstPolicy: 'keepBoth' as const, arrivalCheckDelaysMs: [0, 1], arrivalStalledMs: 5 };
+    const first = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/clip.mov', 'local')], '/up', { ...base, conflict: 'keepBoth' });
+    assert.equal(first.failed.length, 1);
+    dst.fromLocalFile = send;
+    await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/clip.mov', 'local')], '/up', { ...base, conflict: 'resume' });
+    assert.equal(srv.read('/up/clip.mov'), 'OLDER');
+    assert.equal(srv.read('/up/clip (2).mov'), 'NEWCLIPBYTES');
+    assert.equal(srv.read('/up/clip (3).mov'), undefined);
+  });
+
+  test('a retry of a file that never started leaves a shorter file of that name alone', async () => {
+    const pc = new MemFs({ '/C/clip.mov': 'NEWCLIPBYTES' });
+    const srv = new MemFs({ '/up/clip.mov': 'OLDER' });
+    await runTransfer(pcAdapter(pc), ftpAdapter(srv, pc), [pc.entry('/C/clip.mov', 'local')], '/up', { mode: 'copy', conflict: 'resume', ledger: {}, firstPolicy: 'keepBoth' });
+    assert.equal(srv.read('/up/clip.mov'), 'OLDER');
+    assert.equal(srv.read('/up/clip (2).mov'), 'NEWCLIPBYTES');
+  });
 });

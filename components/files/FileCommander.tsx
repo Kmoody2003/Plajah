@@ -90,6 +90,10 @@ interface TransferSpec {
   dst: PaneSource;
   dstDir: string;
   mode: TransferMode;
+  /** What to do about same-named files, as chosen when the transfer was started. */
+  policy?: Exclude<ConflictPolicy, 'resume'>;
+  /** Names this transfer has started writing, so a retry only ever touches its own files. */
+  ledger?: Record<string, string>;
 }
 
 interface TransferJob {
@@ -392,6 +396,7 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
   /** The job body for a spec. Adapters are looked up when it RUNS, so a resume gets a fresh connection. */
   const makeRun = useCallback((spec: TransferSpec, policy: ConflictPolicy): TransferJob['run'] =>
     (isCancelled, onProgress) => runTransfer(adapterFor(spec.src), adapterFor(spec.dst), spec.entries, spec.dstDir, {
+      ledger: (spec.ledger ??= {}), firstPolicy: spec.policy,
       mode: spec.mode, conflict: policy, onProgress, isCancelled, getTempDir: transferTempDir,
       // Several files in flight: many small files over FTP or to Drive finish far sooner.
       parallelFiles: 4,
@@ -409,7 +414,9 @@ export const FileCommander: React.FC<FileCommanderProps> = ({
     }
     if (srcA.placeId === dstA.placeId && sourceDir(src) === dstDir && mode === 'move') return; // dropped where it was
     const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
-    const spec: TransferSpec = { src, entries, dst, dstDir, mode };
+    const spec: TransferSpec = {
+      src, entries, dst, dstDir, mode, policy: conflict === 'resume' ? 'keepBoth' : conflict, ledger: {},
+    };
     enqueue({ mode, label: what, from: sourceLabel(src), to: sourceLabel(dst), spec, attempt: 0, run: makeRun(spec, conflict) });
   }, [adapterFor, conflict, enqueue, flash, makeRun]);
 
