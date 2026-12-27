@@ -130,7 +130,7 @@ export interface WorkCardProps {
 export const WorkCard: React.FC<WorkCardProps> = ({
   name, cacheKey, src, meta, bands, selected, picked, live, livePreview, onClick, onDoubleClick,
 }) => {
-  const [thumb, setThumb] = useState<string | null>(() => peekShaderThumb(cacheKey));
+  const [thumb, setThumb] = useState<string | null>(() => peekShaderThumb(cacheKey, src));
 
   // Queue the still on mount. The renderer does one per animation frame, which
   // is what stops ninety-five compiles becoming a stall — so visibility is not

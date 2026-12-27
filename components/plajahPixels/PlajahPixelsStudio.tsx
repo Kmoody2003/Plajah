@@ -1928,7 +1928,8 @@ const App: React.FC<{ platform?: PlajahPixelsPlatformBridge; onExit?: () => void
                 foremost, with per-row opacity × per-clip opacity and the row's blend
                 mode. Clear a clip → that row renders nothing. Replaces the old
                 bgMedia1/bgMedia2 backdrop + single-core pipeline entirely. */}
-            <div ref={depthBgRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+            {/* isolated: the composite's own z-order must stay in here, or its black canvas covers the look above */}
+            <div ref={depthBgRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate' }}>
               {/* Single-surface GPU compositor (Pixels Core). Composites every
                   active launcher layer + the stage slicing surface into ONE
                   vsync-locked canvas — replacing the old DOM mix-blend-mode stack.

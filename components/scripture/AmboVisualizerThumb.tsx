@@ -14,6 +14,7 @@ import type { AmboMediaSourceItem } from './AmboMediaBin';
 import { GeneratorPreviewTile, ShaderPreviewTile } from '../plajahPixels/components/ShaderPreviewTile';
 import { hasGenerator } from '../plajahPixels/engine/core/generators';
 import { getShaderThumb, peekShaderThumb } from '../plajahPixels/ui/shaderThumbs';
+import { fluxStrip } from '../plajahPixels/ui/vizStills';
 import { AmboPoster } from './AmboPoster';
 import { SQUARE_SNAPSHOT_PX } from './AmboSquareThumb';
 import { normalizeGeneratorMode, snapshotVisualizer } from '../../services/ambo/layerSources';
@@ -145,10 +146,10 @@ export const AmboVisualizerThumb: React.FC<{ item: AmboMediaSourceItem; hovered?
   const isShader = item.kind === 'SHADER';
   const shaderSrc = isShader ? (item.src || item.mode || '') : '';
   const mode = isShader ? '' : normalizeGeneratorMode(item.mode);
-  const liveGen = !isShader && hasGenerator(mode);
+  const liveGen = !isShader && (hasGenerator(mode) || !!fluxStrip(mode));
   const [boxRef, onScreen] = useOnScreen<HTMLDivElement>();
   const shaderKey = `ambo-viz:${item.id}`;
-  const [still, setStill] = useState<string | null>(() => (isShader ? peekShaderThumb(shaderKey) : (snapCache.get(snapKey(mode)) ?? null)));
+  const [still, setStill] = useState<string | null>(() => (isShader ? peekShaderThumb(shaderKey, shaderSrc) : (snapCache.get(snapKey(mode)) ?? null)));
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {

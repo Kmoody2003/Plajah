@@ -10,7 +10,7 @@
 //
 // Without EXT_color_buffer_float the rigs fall back to tone-mapping in their own shader (iHDR = 0).
 
-import { GL, RenderTarget, createProgram } from './glUtil';
+import { GL, RenderTarget, startProgram, programDone, finishProgram, type PendingProgram } from './glUtil';
 
 const VS = `#version 300 es
 layout(location=0) in vec2 aPos;
@@ -100,14 +100,26 @@ function floatTarget(gl: GL, w: number, h: number): RenderTarget {
 const MIPS = 5;
 
 export class StageLens {
-  private down: WebGLProgram; private up: WebGLProgram; private comp: WebGLProgram;
+  private down!: WebGLProgram; private up!: WebGLProgram; private comp!: WebGLProgram;
+  private pending: PendingProgram[] | null;
   private chains = new Map<string, Chain>();
   private loc = new Map<WebGLProgram, Record<string, WebGLUniformLocation | null>>();
 
   constructor(private gl: GL, private quad: WebGLVertexArrayObject) {
-    this.down = createProgram(gl, VS, DOWN);
-    this.up = createProgram(gl, VS, UP);
-    this.comp = createProgram(gl, VS, COMPOSITE);
+    this.pending = [DOWN, UP, COMPOSITE].map(fs => startProgram(gl, VS, fs));
+  }
+
+  /** Built? Never waits. */
+  ready(): boolean {
+    if (!this.pending) return true;
+    const ext = this.gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
+    if (!this.pending.every(p => programDone(this.gl, p, ext))) return false;
+    this.build(); return true;
+  }
+  private build() {
+    if (!this.pending) return;
+    const gl = this.gl, ps = this.pending; this.pending = null;
+    [this.down, this.up, this.comp] = ps.map(p => finishProgram(gl, p));
     for (const p of [this.down, this.up, this.comp]) {
       const u: Record<string, WebGLUniformLocation | null> = {};
       for (const n of ['uSrc', 'uTexel', 'uHdr', 'uBloom', 'uRes', 'uTime', 'uBloomK']) u[n] = gl.getUniformLocation(p, n);
@@ -117,6 +129,7 @@ export class StageLens {
 
   /** The HDR target a rig renders its scene into (per layer id, w×h). */
   hdrTarget(id: string, w: number, h: number): RenderTarget {
+    this.build();
     let c = this.chains.get(id);
     if (!c || c.w !== w || c.h !== h) {
       if (c) this.free(c);

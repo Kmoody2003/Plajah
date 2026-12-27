@@ -28,9 +28,10 @@ export const SILENT_AUDIO: FluxAudio = { bass: 0, mid: 0, treble: 0, level: 0, b
 
 import { FLUX_MATH_SCENES, type FluxMathSceneId } from './fluxMathCatalog';
 import { FLUX_CANVAS_SCENES } from './fluxCanvasCatalog';
+import { FLUX_LANDSCAPES, type FluxLandscapeId } from './fluxLandscapeCatalog';
 /** Flux Canvas ids carry the image: canvas:<id> (directed), canvas-plate:<id> (2.5D), canvas-world:<id> (3D). */
 export type FluxCanvasSceneId = `canvas:${string}` | `canvas-plate:${string}` | `canvas-world:${string}`;
-export type FluxSceneId = FluxCanvasSceneId | FluxMathSceneId | 'math-morph' | 'field' | 'tapestry' | 'tapestry-ii' | 'lattice' | 'tunnel' | 'aurora' | 'sanctum' | 'porcelain-tide' | 'velvet-bloom' | 'prism-archive' | 'deco-morph' | 'egypt-temple' | 'venetian-maiolica' | 'hellenic-marble' | 'japanese-ink' | 'african-bogolan';
+export type FluxSceneId = FluxCanvasSceneId | FluxLandscapeId | FluxMathSceneId | 'math-morph' | 'field' | 'tapestry' | 'tapestry-ii' | 'lattice' | 'tunnel' | 'aurora' | 'sanctum' | 'porcelain-tide' | 'velvet-bloom' | 'prism-archive' | 'deco-morph' | 'egypt-temple' | 'venetian-maiolica' | 'hellenic-marble' | 'japanese-ink' | 'african-bogolan';
 
 export interface FluxSceneInfo {
   id: FluxSceneId;
@@ -78,6 +79,7 @@ export const FLUX_SCENES: FluxSceneInfo[] = [
     line: 'An impossible crimson couture sculpture. Bass opens the pleated petals, voices torque the folds, and high frequencies ignite the silk edges.' },
   { id: 'prism-archive', name: 'Prism Archive', cat: 'Optics', built: true,
     line: 'Suspended dichroic pages over an ink-black plinth. Bass fans the archive open, mids turn its glass leaves, and treble draws spectral light across the floor.' },
+  ...FLUX_LANDSCAPES.map(s => ({ ...s, cat: 'Quiet Places', built: true })),
   ...FLUX_CANVAS_SCENES,
 ];
 

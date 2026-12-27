@@ -16,10 +16,13 @@
 // rendered against a dead analyser shows you its idle state, which is exactly
 // the frame that tells you least about it.
 
+import { startProgram, programDone, finishProgram } from '../engine/core/glUtil';
+import { shippedShaderStill } from './vizStills';
+
 const W = 320, H = 180;
 
 const VERT = `#version 300 es
-in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
+layout(location=0) in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -28,6 +31,7 @@ uniform vec3 iResolution; uniform float iTime; uniform float iTimeDelta; uniform
 uniform vec4 iMouse; uniform sampler2D iChannel0;
 uniform float iBass, iMid, iTreble, iLevel;
 uniform float iParam0, iParam1, iParam2, iParam3;
+uniform float iSanctuary, uFit;
 `;
 const TAIL = `
 void main(){ vec4 c = vec4(0.0,0.0,0.0,1.0); mainImage(c, gl_FragCoord.xy); _frag = c; }
@@ -155,25 +159,17 @@ function init(): boolean {
   }
 }
 
-function renderOne(src: string): string | null {
-  if (!gl || !canvas) return null;
-  const mk = (type: number, s: string) => {
-    const sh = gl!.createShader(type)!;
-    gl!.shaderSource(sh, s); gl!.compileShader(sh);
-    if (!gl!.getShaderParameter(sh, gl!.COMPILE_STATUS)) { gl!.deleteShader(sh); return null; }
-    return sh;
-  };
-  const v = mk(gl.VERTEX_SHADER, VERT);
-  const f = mk(gl.FRAGMENT_SHADER, HEAD + '\n' + src + '\n' + TAIL);
-  if (!v || !f) { if (v) gl.deleteShader(v); if (f) gl.deleteShader(f); return null; }
+const napFrame = () => new Promise<void>(r => setTimeout(r, 16));
 
-  const pr = gl.createProgram()!;
-  gl.attachShader(pr, v); gl.attachShader(pr, f);
-  gl.bindAttribLocation(pr, 0, 'p');
-  gl.linkProgram(pr);
-  const linked = gl.getProgramParameter(pr, gl.LINK_STATUS);
-  gl.deleteShader(v); gl.deleteShader(f);
-  if (!linked) { gl.deleteProgram(pr); return null; }
+async function renderOne(src: string): Promise<string | null> {
+  if (!gl || !canvas) return null;
+  // Built in the background: the page keeps running while the compiler works.
+  let pr: WebGLProgram;
+  try {
+    const pp = startProgram(gl, VERT, HEAD + '\n' + src + '\n' + TAIL), ext = gl.getExtension('KHR_parallel_shader_compile');
+    while (ext && !programDone(gl, pp, ext)) await napFrame();
+    pr = finishProgram(gl, pp);
+  } catch { return null; }
 
   gl.useProgram(pr);
   const U = (n: string) => gl!.getUniformLocation(pr, n);
@@ -182,7 +178,7 @@ function renderOne(src: string): string | null {
   // slow pieces have drifted off their composition.
   gl.uniform1f(U('iTime'), 12.4);
   gl.uniform1f(U('iTimeDelta'), 1 / 60);
-  gl.uniform1i(U('iFrame'), 744);
+  gl.uniform1i(U('iFrame'), 744); gl.uniform1f(U('uFit'), 1);
   gl.uniform4f(U('iMouse'), 0, 0, 0, 0);
   gl.uniform1f(U('iBass'), 0.58); gl.uniform1f(U('iMid'), 0.44);
   gl.uniform1f(U('iTreble'), 0.30); gl.uniform1f(U('iLevel'), 0.45);
@@ -203,12 +199,12 @@ function renderOne(src: string): string | null {
 function pump() {
   if (pumping) return;
   pumping = true;
-  const step = () => {
+  const step = async () => {
     const job = queue.shift();
     if (!job) { pumping = false; return; }
     // A shader that will not compile must not take the queue down with it.
     let url: string | null = null;
-    try { url = cache.get(job.key) ?? renderOne(job.src); } catch { url = null; }
+    try { url = cache.get(job.key) ?? await renderOne(job.src); } catch { url = null; }
     if (url) cache.set(job.key, url); else failed.add(job.key);
     job.done(url);
     // One per frame: sixty compiles in a row is a visible stall.
@@ -217,8 +213,9 @@ function pump() {
   requestAnimationFrame(step);
 }
 
-/** Cached still for a shader, or null if it will not compile here. */
+/** Cached still for a shader, or null if it will not compile here. Built-in looks have a shipped picture. */
 export function getShaderThumb(key: string, src: string): Promise<string | null> {
+  const shipped = shippedShaderStill(src); if (shipped) return Promise.resolve(shipped);
   const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
   if (failed.has(key)) return Promise.resolve(null);
@@ -246,6 +243,6 @@ export function getShaderThumb(key: string, src: string): Promise<string | null>
 }
 
 /** Already rendered? Lets a card paint instantly on re-open without a flash. */
-export function peekShaderThumb(key: string): string | null {
-  return cache.get(key) ?? null;
+export function peekShaderThumb(key: string, src?: string): string | null {
+  return (src ? shippedShaderStill(src) : null) ?? cache.get(key) ?? null;
 }

@@ -5,7 +5,9 @@
 // scalars. Paste a shader, it compiles live; errors are surfaced to the UI.
 
 import React, { useEffect, useRef } from 'react';
-import { extractChroma, smoothChroma, writeChromaAlpha } from '../engine/core/audioChroma';
+import { createProgram, createFullscreenQuad } from '../engine/core/glUtil';
+import { ShaderRenderer } from '../engine/core/shaderRenderer';
+import { ShaderAudio } from '../engine/core/shaderAudio';
 
 interface Props {
   /** Optional for silent design previews; live hosts pass their master analyser. */
@@ -33,243 +35,74 @@ interface Props {
   timeSeconds?: number;
 }
 
-const VERT = `#version 300 es
-in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
-
-const FRAG_HEADER = `#version 300 es
-precision highp float;
-out vec4 _frag;
-uniform vec3 iResolution;
-uniform float iTime;
-uniform float iTimeDelta;
-uniform int iFrame;
-uniform vec4 iMouse;
-uniform sampler2D iChannel0;
-uniform float iBass, iMid, iTreble, iLevel;
-uniform float iParam0, iParam1, iParam2, iParam3;
-/**
- * 1 in a meditative host, 0 in the VJ studio.
- *
- * The same shader is allowed to be two things. Loaded into Pixels it can be as lively as any
- * other clip; loaded into Stillness or channel 8.1 it is bound by the meditation rules — no
- * strobing, no zoom, a third of the motion. Shaders that do not read it are unaffected, which
- * is every shader in the VJ library.
- */
-uniform float iSanctuary;
-`;
-const FRAG_MAIN = `
-void main(){ vec4 c = vec4(0.0,0.0,0.0,1.0); mainImage(c, gl_FragCoord.xy); _frag = c; }
-`;
+const SHOW_VS = `#version 300 es
+layout(location=0) in vec2 aPos; out vec2 vUv; void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+const SHOW_FS = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uTex; void main(){ o = texture(uTex, vUv); }`;
 
 const ShaderLayer: React.FC<Props> = ({ analyser, source, startTimeMs, onError, blendMode, layerOpacity, params, sanctuary, fpsCap, renderScale = 1, timeSeconds }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const glRef = useRef<WebGL2RenderingContext | null>(null);
-  const progRef = useRef<WebGLProgram | null>(null);
-  const texRef = useRef<WebGLTexture | null>(null);
-  const rafRef = useRef<number>(0);
-  const fftRef = useRef<Uint8Array>(new Uint8Array(0));
-  const waveRef = useRef<Uint8Array>(new Uint8Array(0));
-  const texDataRef = useRef<Uint8Array>(new Uint8Array(0));
-  const frameRef = useRef(0);
-  const lastRef = useRef(0);
-  const chromaRef = useRef(new Float32Array(12));
   const mouseRef = useRef<[number, number, number, number]>([0, 0, 0, 0]);
-  const timeSecondsRef = useRef(timeSeconds); timeSecondsRef.current = timeSeconds;
-  // Compiled-program cache keyed by exact source. Switching back to a previously
-  // seen shader (the common case during beat-driven scene switches) then reuses
-  // the linked program instantly instead of re-running compileShader/linkProgram
-  // — which is a synchronous GPU stall and the main per-switch hitch.
-  const progCacheRef = useRef<Map<string, WebGLProgram>>(new Map());
+  // Read inside the loop, so a new look, knob or clock never restarts it.
+  const live = useRef({ source, params, sanctuary, timeSeconds, startTimeMs, fpsCap, renderScale, onError });
+  live.current = { source, params, sanctuary, timeSeconds, startTimeMs, fpsCap, renderScale, onError };
+  const analyserRef = useRef(analyser); analyserRef.current = analyser;
 
-  // Init GL once.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, powerPreference: 'high-performance' } as WebGLContextAttributes);
-    if (!gl) { onError?.('WebGL2 unavailable'); return; }
-    glRef.current = gl;
-    const quad = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    if (!gl) { live.current.onError?.('WebGL2 unavailable'); return; }
+    // The renderer builds shaders in the background (the last look stays up meanwhile) and draws at the size this GPU can hold.
+    const looks = new ShaderRenderer(gl, { live: true }), audio = new ShaderAudio(gl);
+    const show = createProgram(gl, SHOW_VS, SHOW_FS), quad = createFullscreenQuad(gl), uTex = gl.getUniformLocation(show, 'uTex');
 
-    // Audio texture: width = FFT bins, height = 2 (row0 FFT, row1 waveform).
-    const W = 512;
-    fftRef.current = new Uint8Array(analyser?.frequencyBinCount || W);
-    waveRef.current = new Uint8Array(analyser?.fftSize || W * 2);
-    texDataRef.current = new Uint8Array(W * 2 * 4);
-    const tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, texDataRef.current);
-    texRef.current = tex;
+    // Sized by the observer, not by asking for layout every frame.
+    let cssW = 0, cssH = 0;
+    const measure = () => { cssW = canvas.clientWidth || window.innerWidth; cssH = canvas.clientHeight || window.innerHeight; };
+    measure();
+    const ro = new ResizeObserver(measure); ro.observe(canvas);
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2) * Math.max(.35, Math.min(1, renderScale));
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(1, Math.round((rect.width || window.innerWidth) * dpr));
-      const h = Math.max(1, Math.round((rect.height || window.innerHeight) * dpr));
+    let raf = 0, lastDrawn = 0, lastResume = 0, last = 0, frame = 0, shown = '', told = '';
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      const p = live.current, now = performance.now();
+      // Frame budget for the cap. Subtract a slice so a frame that lands a hair early still draws,
+      // instead of being pushed to the next vsync and halving the effective rate to 15.
+      if (p.fpsCap && p.fpsCap > 0 && now - lastDrawn < 1000 / p.fpsCap - 2) return;
+      lastDrawn = now;
+      if (gl.isContextLost()) return;
+      const a = analyserRef.current;
+      if (a && now - lastResume > 5000) {           // browsers suspend idle audio; wake it now and then
+        lastResume = now;
+        const ctx = a.context as AudioContext;
+        if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
+      }
+      const dt = last ? (now - last) / 1000 : 0; last = now;
+      audio.update(a, now, dt);
+      if (told !== p.source && looks.warm(p.source)) { told = p.source; frame = 0; p.onError?.(looks.errorOf(p.source)?.slice(0, 500) ?? null); }
+      if (told === p.source && !looks.errorOf(p.source)) shown = p.source;    // a broken or unbuilt look leaves the last one up
+      if (!shown) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2) * Math.max(.35, Math.min(1, p.renderScale ?? 1));
+      const w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      gl.viewport(0, 0, canvas.width, canvas.height);
+      const tex = looks.render('layer', shown, w, h, {
+        time: p.timeSeconds ?? (now - p.startTimeMs) / 1000, delta: dt, frame: frame++, audio, params: p.params ?? [], fit: 1, sanctuary: p.sanctuary, mouse: mouseRef.current,
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.disable(gl.BLEND);
+      gl.useProgram(show); gl.bindVertexArray(quad);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(uTex, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
     };
-    window.addEventListener('resize', resize); resize();
-    const ro = new ResizeObserver(resize); ro.observe(canvas);
+    raf = requestAnimationFrame(loop);
     return () => {
-      window.removeEventListener('resize', resize);
-      ro.disconnect();
-      cancelAnimationFrame(rafRef.current);
-      // Free the GPU context explicitly — this layer remounts often (every preset
-      // switch), and without this browsers can exhaust their live-WebGL-context
-      // ceiling over a long session (a full Mix set switches scenes for an hour+),
-      // after which getContext('webgl2') starts returning null and the canvas
-      // just goes black with no error.
+      cancelAnimationFrame(raf); ro.disconnect();
+      looks.releaseLayer('layer');
+      // Free the GPU context explicitly: this layer remounts often, and browsers allow only about sixteen live ones
+      // before getContext starts returning null and the canvas goes black with no error.
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analyser]);
-
-  // (Re)compile on source change.
-  useEffect(() => {
-    const gl = glRef.current; if (!gl) return;
-    // Fast path: this exact source was already compiled — just point at it. No
-    // GPU stall, so a rapid scene switch back to a known shader is instant.
-    const cached = progCacheRef.current.get(source);
-    if (cached) {
-      progRef.current = cached;
-      frameRef.current = 0;
-      onError?.(null);
-      return;
-    }
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s) || 'compile error'; gl.deleteShader(s); throw new Error(log); }
-      return s;
-    };
-    try {
-      const v = compile(gl.VERTEX_SHADER, VERT);
-      const f = compile(gl.FRAGMENT_SHADER, FRAG_HEADER + '\n' + source + '\n' + FRAG_MAIN);
-      const prog = gl.createProgram()!;
-      gl.attachShader(prog, v); gl.attachShader(prog, f); gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link error');
-      // Keep compiled programs cached (don't delete the previous one — it may be
-      // re-fired). Sources are bounded by the clips the user added, so the cache
-      // stays small.
-      progCacheRef.current.set(source, prog);
-      progRef.current = prog;
-      frameRef.current = 0;
-      onError?.(null);
-    } catch (e: any) {
-      onError?.(String(e?.message || e).slice(0, 500));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
-
-  // Render loop.
-  useEffect(() => {
-    // Frame budget for the cap. Subtract a slice so a frame that lands a hair early still draws,
-    // instead of being pushed to the next vsync and halving the effective rate to 15.
-    const minFrameMs = fpsCap && fpsCap > 0 ? (1000 / fpsCap) - 2 : 0;
-    let lastDrawn = 0;
-    let lastResume = 0;
-    const loop = () => {
-      const gl = glRef.current, prog = progRef.current, canvas = canvasRef.current;
-      const tNow = performance.now();
-      if (minFrameMs && tNow - lastDrawn < minFrameMs) { rafRef.current = requestAnimationFrame(loop); return; }
-      lastDrawn = tNow;
-      if (gl && prog && canvas) {
-        // Periodically resume suspended AudioContext (~every 5 seconds)
-        if (analyser && tNow - lastResume > 5000) {
-          lastResume = tNow;
-          const ctx = analyser.context as AudioContext;
-          if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
-        }
-        const now = tNow;
-        const dt = lastRef.current ? (now - lastRef.current) / 1000 : 0; lastRef.current = now;
-
-        // Update audio texture + bands.
-        analyser?.getByteFrequencyData(fftRef.current as any);
-        analyser?.getByteTimeDomainData(waveRef.current as any);
-        const W = 512, td = texDataRef.current;
-        const fb = fftRef.current, wb = waveRef.current;
-
-        // Check if incoming audio is silent or flat
-        let hasSignal = false;
-        for (let i = 0; i < Math.min(fb.length, 64); i++) {
-          if (fb[i] > 2) { hasSignal = true; break; }
-        }
-
-        let bass = 0, mid = 0, treble = 0, level = 0;
-        if (hasSignal) {
-          for (let x = 0; x < W; x++) {
-            const fv = fb[Math.floor((x / W) * fb.length)] || 0;
-            const wv = wb[Math.floor((x / W) * wb.length)] || 128;
-            let o = x * 4;            // row 0 = FFT
-            td[o] = td[o + 1] = td[o + 2] = fv; td[o + 3] = 255;
-            o = (W + x) * 4;          // row 1 = waveform
-            td[o] = td[o + 1] = td[o + 2] = wv; td[o + 3] = 255;
-            if (x < W * 0.08) bass += fv; else if (x < W * 0.35) mid += fv; else treble += fv;
-            level += fv;
-          }
-          bass /= (W * 0.08 * 255); mid /= (W * 0.27 * 255); treble /= (W * 0.65 * 255); level /= (W * 255);
-          // Boost dynamic contrast and transient punch for GLSL uniforms
-          bass = Math.min(1.0, Math.pow(bass * 1.35, 1.25));
-          mid = Math.min(1.0, Math.pow(mid * 1.25, 1.15));
-          treble = Math.min(1.0, treble * 1.20);
-        } else {
-          // Ambient rest state: calm breathing oscillation
-          const t = now / 1000;
-          for (let x = 0; x < W; x++) {
-            const fx = x / W;
-            const fv = Math.floor((Math.sin(t * 1.8 + fx * 3.14) * 0.5 + 0.5) * Math.exp(-fx * 3.5) * 35);
-            const wv = Math.floor(128 + Math.sin(t * 3.0 + fx * 6.28) * 12);
-            let o = x * 4;
-            td[o] = td[o + 1] = td[o + 2] = fv; td[o + 3] = 255;
-            o = (W + x) * 4;
-            td[o] = td[o + 1] = td[o + 2] = wv; td[o + 3] = 255;
-            if (x < W * 0.08) bass += fv; else if (x < W * 0.35) mid += fv; else treble += fv;
-            level += fv;
-          }
-          bass = (bass / (W * 0.08 * 255)) * 0.5 + 0.04;
-          mid = (mid / (W * 0.27 * 255)) * 0.5 + 0.03;
-          treble = (treble / (W * 0.65 * 255)) * 0.5 + 0.02;
-          level = (level / (W * 255)) * 0.5 + 0.03;
-        }
-
-        smoothChroma(chromaRef.current, extractChroma(fb, analyser?.context.sampleRate || 48_000), dt || 1 / 60);
-        writeChromaAlpha(td, chromaRef.current);
-
-        gl.useProgram(prog);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, texRef.current);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, 2, gl.RGBA, gl.UNSIGNED_BYTE, td);
-        const u = (n: string) => gl.getUniformLocation(prog, n);
-        gl.uniform3f(u('iResolution'), canvas.width, canvas.height, 1);
-        gl.uniform1f(u('iTime'), timeSecondsRef.current ?? (now - startTimeMs) / 1000);
-        gl.uniform1f(u('iTimeDelta'), dt);
-        gl.uniform1i(u('iFrame'), frameRef.current);
-        gl.uniform4f(u('iMouse'), ...mouseRef.current);
-        gl.uniform1i(u('iChannel0'), 0);
-        gl.uniform1f(u('iBass'), bass); gl.uniform1f(u('iMid'), mid);
-        gl.uniform1f(u('iTreble'), treble); gl.uniform1f(u('iLevel'), level);
-        gl.uniform1f(u('iParam0'), params?.[0] ?? 0.5);
-        gl.uniform1f(u('iParam1'), params?.[1] ?? 0.5);
-        gl.uniform1f(u('iParam2'), params?.[2] ?? 0.5);
-        gl.uniform1f(u('iParam3'), params?.[3] ?? 0.5);
-        // Defaults to 0 — the free behaviour — so nothing in the existing library changes.
-        gl.uniform1f(u('iSanctuary'), sanctuary ? 1 : 0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        frameRef.current++;
-      }
-      rafRef.current = requestAnimationFrame(loop);
-    };
-    rafRef.current = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analyser, startTimeMs, fpsCap, renderScale]);
+  }, []);
 
   return (
     <canvas

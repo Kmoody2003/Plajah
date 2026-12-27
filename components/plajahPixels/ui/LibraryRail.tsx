@@ -108,9 +108,9 @@ const Preview: React.FC<{ work: ShaderLibraryEntry | null; label: string | null;
   // Prefer live audio when it is running; otherwise fall back to the silent analyser so the
   // preview still MOVES rather than freezing on a still.
   const driver = analyser ?? getSilentAnalyser();
-  const [still, setStill] = useState<string | null>(() => (work ? peekShaderThumb(work.name) : null));
+  const [still, setStill] = useState<string | null>(() => (work ? peekShaderThumb(work.name, work.src) : null));
   useEffect(() => {
-    setStill(work ? peekShaderThumb(work.name) : null);
+    setStill(work ? peekShaderThumb(work.name, work.src) : null);
     if (!work) return;
     let dead = false;
     getShaderThumb(work.name, work.src).then(u => { if (!dead && u) setStill(u); });

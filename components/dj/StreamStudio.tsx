@@ -156,8 +156,8 @@ const StreamStudio: React.FC<Props> = ({ audioCtx, masterGain, nowPlaying, bpm, 
     try {
       const comp = new Compositor(cv);
       compRef.current = comp;
-      genRef.current = new GeneratorRenderer(comp.gl);
-      shRef.current = new ShaderRenderer(comp.gl);
+      genRef.current = new GeneratorRenderer(comp.gl, { live: true });
+      shRef.current = new ShaderRenderer(comp.gl, { live: true });
       audioTexRef.current = new AudioTexture(comp.gl);
       glOkRef.current = true;
     } catch (e) {

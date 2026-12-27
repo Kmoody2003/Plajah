@@ -9,6 +9,7 @@ import { PROCEDURAL_PRESETS } from '../engine/presets/proceduralPresets';
 import { SIGNATURE_WORKS, signatureSource } from '../engine/presets/signatureShaders';
 import { MATERIAL_SHADER_WORKS } from '../engine/presets/materialShaders';
 import { SANCTUARY_WORKS } from '../engine/presets/sanctuaryShaders';
+import { STILL_COLOUR_WORKS } from '../engine/presets/stillColourShaders';
 
 // ─── Shader library ────────────────────────────────────────────────────────────
 // Four sources merge into one searchable/filterable library (see BASE_SHADERS):
@@ -666,10 +667,14 @@ const SANCTUARY_ENTRIES: ShaderEntry[] = SANCTUARY_WORKS.map(w => ({
   energy: w.energy,
 }));
 
+// Series IX · Still Colour — twelve calming colour gradients.
+const STILL_COLOUR_ENTRIES: ShaderEntry[] = STILL_COLOUR_WORKS.map(({ id: _id, ...w }) => ({ ...w, kind: 'signature' as const }));
+
 const BASE_SHADERS: ShaderEntry[] = [
   ...SIGNATURE_ENTRIES,
   ...MATERIAL_ENTRIES,
   ...SANCTUARY_ENTRIES,
+  ...STILL_COLOUR_ENTRIES,
   ...SHADERS.map(s => ({ ...s, kind: 'raw' as const })),
   ...PROCEDURAL_PRESETS.map(p => ({ name: p.name, cat: p.cat, src: p.src, kind: 'procedural' as const })),
   ...ISF_CATALOG.map(e => ({ name: e.name, cat: e.cat, src: e.src, kind: 'isf' as const, license: e.license, credit: e.credit })),

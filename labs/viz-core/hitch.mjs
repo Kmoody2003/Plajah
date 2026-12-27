@@ -1,0 +1,4 @@
+// node labs/viz-core/hitch.mjs igpu ids   the longest frame while each landscape loads behind a running page
+import { open, page } from './open.mjs'; const [gpu = 'igpu', ids = 'land-mirror-lake'] = process.argv.slice(2), b = await open(gpu), p = await page(b, 'live.html'); await p.evaluate(() => new Promise(r => setTimeout(r, 1500)));
+await p.evaluate(() => { window.long = []; let l = performance.now(); const f = t => { if (t - l > 25) window.long.push(Math.round(t - l)); l = t; requestAnimationFrame(f); }; requestAnimationFrame(f); new PerformanceObserver(e => e.getEntries().forEach(x => window.long.push('task' + Math.round(x.duration)))).observe({ entryTypes: ['longtask'] }); });
+for (const id of ids.split(',')) { await p.evaluate(() => { window.long = []; }); await p.evaluate(n => window.play([n], 3), id); console.log(id, (await p.evaluate(() => window.long)).join(' ')); } await b.close();

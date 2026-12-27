@@ -19,6 +19,11 @@ import BackgroundLayer from './BackgroundLayer';
 import { Compositor, LayerInput, ShakeParams } from '../engine/core/compositor';
 import { AudioTexture } from '../engine/core/audioTexture';
 import { GeneratorRenderer, hasGenerator, hexToRgb } from '../engine/core/generators';
+import { LoopDeck } from '../engine/core/loopDeck';
+import { beatClock } from '../engine/core/beatClock';
+import { sourceKey } from '../engine/core/vizPace';
+import { ShaderRenderer } from '../engine/core/shaderRenderer';
+import { ShaderAudio } from '../engine/core/shaderAudio';
 import { ensureProxy } from '../engine/core/proxyCache';
 import { AudioDriverSampler } from '../engine/audioDrivers';
 import { VisualizationConfig, BackgroundMedia } from '../types';
@@ -74,6 +79,8 @@ function pickSliceCanvas(w: HTMLElement | null | undefined): HTMLCanvasElement |
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+/** What a loop was caught from: any change to it means catching again. */
+const loopKeyOf = (c: NonNullable<LauncherLayer['clips'][number]>) => [c.type, c.sceneMode, c.shaderSrc && sourceKey(c.shaderSrc), c.milkdropIdx, (c.params || []).join()].join(':');
 
 const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying, bgSlice, gpuGenerators, onCanvas, overlays, upcomingCol }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -82,6 +89,15 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
   const compRef = useRef<Compositor | null>(null);
   const genRef = useRef<GeneratorRenderer | null>(null);
   const audioTexRef = useRef<AudioTexture | null>(null);
+  // Shader clips draw in the compositor's own context: no second context and no copy between them, per layer.
+  const shaderRef = useRef<ShaderRenderer | null>(null);
+  const shaderAudioRef = useRef<ShaderAudio | null>(null);
+  const lastTickRef = useRef(0);
+  // Beat loops: a looped layer is caught once, then played from the graphics card instead of being drawn.
+  const loopRef = useRef<LoopDeck | null>(null);
+  const loopSampler = useRef<AudioDriverSampler | null>(null);
+  const [looped, setLooped] = useState('');            // layers whose hidden source can rest: "id|clip" joined by newlines
+  const loopedRef = useRef('');
   const startRef = useRef<number>(0);
   const [failed, setFailed] = useState(false);
 
@@ -208,8 +224,11 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
     try {
       const comp = new Compositor(canvasRef.current);
       compRef.current = comp;
-      genRef.current = new GeneratorRenderer(comp.gl);
+      genRef.current = new GeneratorRenderer(comp.gl, { live: true });
       audioTexRef.current = new AudioTexture(comp.gl);
+      shaderRef.current = new ShaderRenderer(comp.gl, { live: true });
+      shaderAudioRef.current = new ShaderAudio(comp.gl);
+      loopRef.current = new LoopDeck(comp.gl);
       startRef.current = performance.now();
       onCanvas?.(canvasRef.current);
     } catch (e) {
@@ -221,6 +240,9 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
       onCanvas?.(null);
       genRef.current?.dispose(); genRef.current = null;
       audioTexRef.current?.dispose(); audioTexRef.current = null;
+      shaderRef.current?.dispose(); shaderRef.current = null;
+      shaderAudioRef.current?.dispose(); shaderAudioRef.current = null;
+      loopRef.current?.dispose(); loopRef.current = null;
       compRef.current?.dispose(); compRef.current = null;
       mediaPool.current.forEach(el => { if (el instanceof HTMLVideoElement) { try { el.pause(); el.removeAttribute('src'); el.load(); } catch { /* */ } } });
       mediaPool.current.clear();
@@ -251,6 +273,11 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
         const palette = (configRef.current.colorPalette || []).slice(0, 3).map(hexToRgb);
         const time = (performance.now() - startRef.current) / 1000;
 
+        const nowMs = performance.now(), dt = lastTickRef.current ? (nowMs - lastTickRef.current) / 1000 : 0; lastTickRef.current = nowMs;
+        let heard = false;
+        const deck = loopRef.current, wantsLoop = layersRef.current.some(l => l.loopBeats), keep = new Set<string>(), resting: string[] = [];
+        if (wantsLoop && analyserRef.current) { const s = (loopSampler.current ??= new AudioDriverSampler()); s.update(analyserRef.current, nowMs); beatClock.update(nowMs, s.bpm, s.isKick); }
+        else beatClock.update(nowMs);
         const inputs: LayerInput[] = [];
         const activeMedia = new Set<string>(); // media URLs on-screen this frame
         // Bottom: stage slicing surface.
@@ -268,11 +295,27 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
           if (!clip || clip.type === 'empty') continue;
           if (clip.type === 'generator' && clip.sceneMode?.startsWith('__fx_')) continue;
           const opacity = clamp01((layer.opacity ?? 1) * (clip.opacity ?? 1));
+          const beats = clip.type === 'media' || clip.type === 'color' ? 0 : layer.loopBeats || 0, loopKey = beats ? loopKeyOf(clip) : '';
+          if (beats && deck) {
+            keep.add(layer.id);
+            const tex = deck.play(layer.id, loopKey, beats, beatClock.beat, w, h);
+            if (tex) { resting.push(layer.id + '|' + loopKey); inputs.push({ texture: tex, opacity, blendMode: layer.blendMode || 'normal' }); continue; }
+          }
+          const catchLoop = (src: WebGLTexture | TexImageSource) => { if (beats && deck) deck.feed(layer.id, loopKey, beats, beatClock.beat, beatClock.bpm, src, w, h); };
           // Native GPU generator → render straight into a texture (no Canvas2D).
           if (genActive && clip.type === 'generator' && hasGenerator(clip.sceneMode)) {
             const tex = gen!.render(layer.id, clip.sceneMode!, w, h, {
               time, audio: audioTex!, colors: palette, params: clip.params || [],
             });
+            catchLoop(tex);
+            inputs.push({ texture: tex, opacity, blendMode: layer.blendMode || 'normal' });
+            continue;
+          }
+          if (clip.type === 'shader' && clip.shaderSrc && shaderRef.current && shaderAudioRef.current) {
+            if (!analyserRef.current) continue;                       // as LayerSource: no sound source, no picture
+            if (!heard) { shaderAudioRef.current.update(analyserRef.current, nowMs, dt); heard = true; }
+            const tex = shaderRef.current.render(layer.id, clip.shaderSrc, w, h, { time: nowMs / 1000, delta: dt, audio: shaderAudioRef.current, params: clip.params || [], fit: 1 });
+            catchLoop(tex);
             inputs.push({ texture: tex, opacity, blendMode: layer.blendMode || 'normal' });
             continue;
           }
@@ -285,8 +328,11 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
             element = m;
           }
           else element = pickSource(wrapRefs.current.get(layer.id));
+          if (element && beats) catchLoop(element);
           if (element) inputs.push({ element, opacity, blendMode: layer.blendMode || 'normal' });
         }
+        deck?.keepOnly(keep);
+        const rest = resting.join('\n'); if (rest !== loopedRef.current) { loopedRef.current = rest; setLooped(rest); }
         // Pause off-screen pooled videos so only on-screen clips actually decode —
         // keeps the pool warm without overwhelming the hardware decoders.
         mediaPool.current.forEach((el, url) => {
@@ -352,9 +398,11 @@ const GLCompositorView: React.FC<Props> = ({ layers, analyser, config, isPlaying
     const clip = layer.clips[layer.activeCol];
     if (!clip || clip.type === 'empty' || clip.type === 'color' || clip.type === 'media') return null; // media → pre-warmed pool, no wrapper
     if (clip.type === 'generator' && clip.sceneMode?.startsWith('__fx_')) return null;
+    if (clip.type === 'shader') return null;  // drawn natively in the loop
+    if (layer.loopBeats && looped.split('\n').includes(layer.id + '|' + loopKeyOf(clip))) return null; // playing from its loop
     if (useGpuGen(clip)) return null; // rendered natively on the GPU — no Canvas2D needed
     return { layer, clip };
-  }).filter(Boolean) as { layer: LauncherLayer; clip: NonNullable<LauncherLayer['clips'][number]> }[], [layers, gpuGenerators]);
+  }).filter(Boolean) as { layer: LauncherLayer; clip: NonNullable<LauncherLayer['clips'][number]> }[], [layers, gpuGenerators, looped]);
 
   // Fallback: the original DOM composite (only if WebGL2 init failed).
   if (failed) {

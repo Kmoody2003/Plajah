@@ -139,7 +139,7 @@ export function parseISF(raw: string, filenameHint?: string): ParsedISF {
     if (input.TYPE === 'audioFFT' || input.TYPE === 'audio') continue; // handled via body substitution below
     if ((input.TYPE === 'float' || input.TYPE === 'long' || input.TYPE === 'bool') && liveSlot < MAX_LIVE_PARAMS) {
       const idx = liveSlot++;
-      defines.push(`#define ${input.NAME} iParam${idx}`);
+      defines.push(`#define ${input.NAME} ${input.TYPE === 'bool' ? `(iParam${idx} > 0.5)` : `iParam${idx}`}`);
       paramBindings.push({
         name: input.NAME, paramIndex: idx, type: input.TYPE,
         label: input.LABEL || input.NAME,

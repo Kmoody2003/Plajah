@@ -23,6 +23,8 @@ import { FORGE_LOOKS, LOOK_CATEGORIES, allLooks, deleteUserLook } from "../../se
 import { FABULA_LOTTIE_LIBRARY, fabulaLottieAsMediaAsset } from "../../services/fabulaLottieLibrary";
 import { FLUX_PLATFORM_MODES } from '../plajahPixels/engine/fluxPlatformCatalog';
 import { TYPO_CATALOG } from '../../services/ambo/typoCatalog';
+import { STILL_COLOUR_WORKS } from '../plajahPixels/engine/presets/stillColourShaders';
+import { shippedShaderStill } from '../plajahPixels/ui/vizStills';
 
 /* ─────────────── FILTER PRESETS (map to the clip fx model: bri/con/sat/blur/op) ─────────────── */
 export const FILTER_PRESETS = [
@@ -179,6 +181,15 @@ export function FxLibraryPanel({ prod, selClipId, onApplyFilter, onApplyLook, on
                 <button key={mode} className="fxcard" onClick={() => onInsertGenerator(mode, name)} title={`Insert ${name} generator`}>
                   <GenPreviewTile mode={mode} className="fxthumb" />
                   <span className="fxname">{name}</span>
+                </button>
+              ))}
+            </div>
+            <div className="lbl" style={{ margin: "10px 2px 4px" }}>STILL COLOUR</div>
+            <div className="fxgrid">
+              {STILL_COLOUR_WORKS.map((w) => (
+                <button key={w.id} className="fxcard" onClick={() => onInsertGenerator(null, w.name, { type: "shader", shaderSrc: w.src, params: w.params.map((p) => p.def), opacity: 1 })} title={`Insert ${w.name} generator`}>
+                  <img src={shippedShaderStill(w.src) || undefined} alt="" loading="lazy" className="fxthumb" style={{ width: "100%", height: 44, objectFit: "cover", display: "block" }} />
+                  <span className="fxname">{w.name}</span>
                 </button>
               ))}
             </div>

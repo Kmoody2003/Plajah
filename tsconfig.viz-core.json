@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "components/plajahPixels/engine/core/vizPace.ts",
+    "components/plajahPixels/engine/core/generators.ts",
+    "components/plajahPixels/engine/core/shaderRenderer.ts",
+    "components/plajahPixels/engine/fx/fxPreview.ts",
+    "components/plajahPixels/components/ShaderLayer.tsx",
+    "components/plajahPixels/engine/landscape/landscape.ts",
+    "components/plajahPixels/components/GLCompositorView.tsx",
+    "components/plajahPixels/ui/vizStills.ts",
+    "components/plajahPixels/components/FluxStage.tsx",
+    "components/plajahPixels/components/SceneView.tsx"
+  ]
+}

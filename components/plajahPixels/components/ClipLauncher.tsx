@@ -31,6 +31,7 @@ import {
 import { VisualizationConfig, VisualizerMode, BackgroundMedia, BlendMode } from '../types';
 import { SCENE_CATALOG, SceneEntry } from '../engine/sceneCatalog';
 import { AudioDriverSampler } from '../engine/audioDrivers';
+import { beatClock } from '../engine/core/beatClock';
 import {
   Mapping, DriverKind, TargetKind, DRIVER_KINDS, TARGET_KINDS,
   isRowTarget, makeMapping, loadMappings, saveMappings,
@@ -78,6 +79,8 @@ export interface LauncherLayer {
   activeCol:     number | null;
   autoMode?:     'off' | 'next' | 'random';
   autoInterval?: number;  // seconds, default 4
+  /** Play the layer as a beat loop of this length: caught once, then nearly free to show. */
+  loopBeats?:    0 | 4 | 8 | 16;
 }
 
 export interface MilkdropControls {
@@ -447,6 +450,20 @@ interface LayerRowProps {
 const CELL_HEIGHT = 92;
 const LAYER_COLORS = ['#6366f1','#FF8C00','#06b6d4','#10b981','#f59e0b','#ef4444','#ec4899'];
 
+/** The tempo the beat loops follow. Tap it to set it by hand. */
+const TapTempo: React.FC = () => {
+  const [bpm, setBpm] = useState(Math.round(beatClock.bpm));
+  useEffect(() => { const t = setInterval(() => setBpm(Math.round(beatClock.bpm)), 500); return () => clearInterval(t); }, []);
+  return (
+    <button
+      onPointerDown={() => { beatClock.tap(performance.now()); setBpm(Math.round(beatClock.bpm)); }}
+      className="px-1.5 py-0.5 rounded text-[8px] font-black tracking-widest"
+      style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.45)' }}
+      title="Tempo for beat loops. It follows the music; tap in time to set it yourself."
+    >TAP {bpm}</button>
+  );
+};
+
 const LayerRow: React.FC<LayerRowProps> = ({
   layer, layerIdx, scrollLeft, flashedPads,
   onUpdateLayer, onUpdateClip, onFireClip, onDropMedia, onAssignClip, onClearClip, onCopyClip,
@@ -533,6 +550,7 @@ const LayerRow: React.FC<LayerRowProps> = ({
           </div>
         </div>
 
+        <div className="flex items-center justify-between gap-1">
         {/* Mute toggle */}
         <button
           onClick={() => onUpdateLayer({ muted: !layer.muted })}
@@ -542,6 +560,18 @@ const LayerRow: React.FC<LayerRowProps> = ({
           {layer.muted ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           <span className="text-[8px] uppercase tracking-widest">{layer.muted ? 'MUTED' : 'LIVE'}</span>
         </button>
+        {/* Beat loop */}
+        <button
+          onClick={() => { const steps = [0, 4, 8, 16] as const; onUpdateLayer({ loopBeats: steps[(steps.indexOf(layer.loopBeats ?? 0) + 1) % 4] }); }}
+          className="px-1.5 rounded text-[8px] leading-none py-0.5 font-black uppercase tracking-widest"
+          style={{
+            background: layer.loopBeats ? `${layerColor}30` : 'rgba(255,255,255,0.04)',
+            border: layer.loopBeats ? `1px solid ${layerColor}66` : '1px solid rgba(255,255,255,0.08)',
+            color: layer.loopBeats ? layerColor : 'rgba(255,255,255,0.35)',
+          }}
+          title="Beat loop: OFF → 4 → 8 → 16 beats. Records the layer on the beat, then plays it in time using very little graphics power. Video and image clips are not affected."
+        >{layer.loopBeats ? `↻ ${layer.loopBeats} beats` : '↻ loop'}</button>
+        </div>
 
         {/* Row automation */}
         <div className="flex items-center gap-1 mt-0.5">
@@ -1862,6 +1892,7 @@ const ClipLauncher: React.FC<Props> = ({
 
           {/* Scene automation controls */}
           <div className="flex items-center gap-1 ml-2 shrink-0">
+            <TapTempo />
             <button
               onClick={() => {
                 const modes: ('off' | 'next' | 'random')[] = ['off', 'next', 'random'];

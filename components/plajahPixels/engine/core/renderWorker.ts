@@ -26,7 +26,7 @@ ctx.onmessage = (e: MessageEvent) => {
   if (msg.type === 'init') {
     try {
       comp = new Compositor(msg.canvas as OffscreenCanvas);
-      gen = new GeneratorRenderer(comp.gl);
+      gen = new GeneratorRenderer(comp.gl, { live: true });
       audioTex = new AudioTexture(comp.gl);
       ctx.postMessage({ type: 'ready' });
     } catch (err) {

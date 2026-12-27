@@ -2672,12 +2672,12 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   };
   const trackMeshForward = () => trackMesh(1);
   const trackMeshBackward = () => trackMesh(-1);
-  const insertGenerator = (mode, name) => {
+  const insertGenerator = (mode, name, clip = { type: "generator", sceneMode: mode, opacity: 1 }) => {
     // A Pixels generator scene as a pool asset: MonitorLayer plays it live (SceneView) and the
     // export renders it on the GPU (offlineRenderer) — full parity, no media file needed.
     const asset = {
       id: uid(), name: name + " (generator)", type: "graphic", generated: true, duration: 8, bin: "generators",
-      pixels: { name, layers: [{ id: "g1", blendMode: "normal", opacity: 1, clip: { type: "generator", sceneMode: mode, opacity: 1 } }] },
+      pixels: { name, layers: [{ id: "g1", blendMode: "normal", opacity: 1, clip }] },
     };
     updateProd((p) => { p.mediaPool.push(asset); });
     insertAssetClip(asset);
@@ -6305,7 +6305,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                         {poolShown.map((a) => {
                           const playable = a.url && (a.type === "video" || a.type === "audio");
                           return (
-                            <div key={a.id} className={`ptcard ${previewAsset?.id === a.id ? "previewing" : ""} ${(!a.url || a.offline) ? "offline" : ""}`}
+                            <div key={a.id} className={`ptcard ${previewAsset?.id === a.id ? "previewing" : ""} ${((!a.url && !a.pixels) || a.offline) ? "offline" : ""}`}
                               title={(!a.url || a.offline) ? (missingMediaHint(a) || "Media not linked — relink or add its sync folder") : "Hover: play + scrub in the source monitor · Double-click: load & play · Right-click: menu"}
                               onMouseEnter={() => { if (a.url) openInViewer(a, !!playable); }}
                               onMouseMove={(e) => {
@@ -6336,7 +6336,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                     )}
                     <div className="poollist" style={poolView === "thumbs" ? { display: "none" } : undefined}>
                       {poolShown.map((a) => (
-                        <div className={`poolitem ${previewAsset?.id === a.id ? "previewing" : ""} ${(!a.url || a.offline) ? "offline" : ""}`} key={a.id} onClick={() => openInViewer(a, false)} onDoubleClick={() => openInViewer(a, true)} title={(!a.url || a.offline) ? (missingMediaHint(a) || "Media not linked — locate it (relink) or add its sync folder") : "Click: load in source viewer · Double-click: load & play"}>
+                        <div className={`poolitem ${previewAsset?.id === a.id ? "previewing" : ""} ${((!a.url && !a.pixels) || a.offline) ? "offline" : ""}`} key={a.id} onClick={() => openInViewer(a, false)} onDoubleClick={() => openInViewer(a, true)} title={(!a.url || a.offline) ? (missingMediaHint(a) || "Media not linked — locate it (relink) or add its sync folder") : "Click: load in source viewer · Double-click: load & play"}>
                           {(a.type === "video" || a.type === "audio") && (
                             <input type="checkbox" className="mcchk" checked={mcSel.includes(a.id)} title="Select for multicam group"
                               onClick={(e) => e.stopPropagation()}
@@ -6871,7 +6871,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                         )}
                         {selClip.kind === "media" && (() => {
                           const a = prod.mediaPool.find((x) => x.id === selClip.assetId);
-                          return a && !a.url ? (
+                          return a && !a.url && !a.pixels ? (
                             <>
                               <div className="insp-div" />
                               <div className="lbl">RELINK OFFLINE MEDIA — "{a.name}"</div>
@@ -7844,7 +7844,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                               const shot = c.shotId ? scene?.shots.find((s) => s.id === c.shotId) : null;
                               const sel = selClipId === c.id || selIds.includes(c.id);
                               const cAsset = c.assetId ? prod?.mediaPool?.find((m) => m.id === c.assetId) : null;
-                              const noMedia = !!c.assetId && (!cAsset || !cAsset.url || cAsset.offline);
+                              const noMedia = !!c.assetId && (!cAsset || (!cAsset.url && !cAsset.pixels) || cAsset.offline);
                               const wfUrl = (tr.type === "audio" || c.kind === "voice") && c.assetId ? (cAsset?.url) : null;
                               const cOrigin = c.assetId ? mediaOriginOf(c.assetId) : null; // disk/cache/proxy vs cloud
                               const localGlow = !!cOrigin?.local; // playing straight off the drive → blue hue + glow
@@ -8828,7 +8828,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                         : assets.length === 0 && <div className="dim small">No assets yet — import a folder or files above.</div>}
                       <div className="magrid">
                         {pageAssets.map((a) => (
-                          <div className={`macard ${mediaSel === a.id ? "sel" : ""} ${(!a.url || a.offline) ? "offline" : ""}`} key={a.id} title={a.bin || "imports"}
+                          <div className={`macard ${mediaSel === a.id ? "sel" : ""} ${((!a.url && !a.pixels) || a.offline) ? "offline" : ""}`} key={a.id} title={a.bin || "imports"}
                             onClick={() => setMediaSel(a.id)} onDoubleClick={() => { setPage("edit"); setEditWs("media"); setBinFilter(a.bin || "imports"); openInViewer(a, false); }}>
                             <div className="mathumb">
                               {a.url && a.type === "video" && <ScrubThumb url={a.url} className="poolthumb" />}

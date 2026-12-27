@@ -95,8 +95,8 @@ const SceneView: React.FC<Props> = ({ snapshot, analyser, audioFrame, palette, p
     const canvas = canvasRef.current; if (!canvas) return;
     try {
       compRef.current = new Compositor(canvas);
-      genRef.current = new GeneratorRenderer(compRef.current.gl);
-      shaderRef.current = new ShaderRenderer(compRef.current.gl);
+      genRef.current = new GeneratorRenderer(compRef.current.gl, { live: true });
+      shaderRef.current = new ShaderRenderer(compRef.current.gl, { live: true });
       graphRef.current = new NodeGraphRenderer(compRef.current.gl);
       audioTexRef.current = new AudioTexture(compRef.current.gl);
       startRef.current = performance.now();

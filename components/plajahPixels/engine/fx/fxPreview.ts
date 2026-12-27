@@ -6,8 +6,12 @@
 // GeneratorRenderer / ForgeTransitionRenderer) and presents each into a per-tile
 // 2D canvas via drawImage — the "one context → many canvases" pattern, so
 // hundreds of tiles never hit the browser's ~16 live-context cap. Only on-screen
-// tiles (IntersectionObserver) render, at a ~30fps budget, and the loop sleeps
-// when the tab is hidden or nothing is visible.
+// tiles (IntersectionObserver) render, and the loop stops when nothing is visible.
+//
+// A tile opens on its shipped picture (ui/vizStills) at once. Its shader then builds in the background and the tile
+// starts moving when it is done; nothing here ever waits for the compiler. The GPU's own clock times each tile, and all
+// tiles together get a few milliseconds of a frame — less while frames are arriving late, because a gallery shares the
+// machine with whatever is on air.
 import { FxRenderer } from './fxRenderer';
 import { AudioTexture } from '../core/audioTexture';
 import { GeneratorRenderer, hasGenerator } from '../core/generators';
@@ -17,11 +21,15 @@ import { createGL, createProgram, createFullscreenQuad, makeSourceTexture, uploa
 import { previewSource } from './previewScene';
 import { MODE_TO_FLUX_SCENE } from '../../types';
 import { SILENT_AUDIO } from '../../../../services/fabula/fluxNode';
+import { GpuTimer } from '../core/gpuTimer';
+import { drawStrip, setPicture, fluxStrip, shippedModeStill, shippedShaderStill, stillImage } from '../../ui/vizStills';
 let fluxPreview:typeof import('../core/flux')|undefined;
 let fluxPreviewLoading=false;
 
-const PW = 320, PH = 180; // internal render size; tiles downscale from this
-const MAX_PER_FRAME = 10; // cap GPU work per frame; extra visible tiles render round-robin
+const PW = 256, PH = 144;                  // internal render size; tiles downscale from this
+const BUDGET_MS = 4, LEAST_MS = 0.6;       // GPU time per frame for all tiles together
+const UNKNOWN_MS = 1.2;                    // a tile never timed yet
+const TILE_GAP = 32;                       // a tile moves at 30 frames a second when there is room
 
 const VS = `#version 300 es
 layout(location=0) in vec2 aPos; out vec2 vUv; void main(){ vUv = aPos*0.5+0.5; gl_Position = vec4(aPos,0.0,1.0); }`;
@@ -36,7 +44,12 @@ export interface FxPreviewTileRef {
   transId?: string; transParams?: Record<string, number>; // trans
   look?: { effectId: string; params: number[]; mix?: number }[]; // look = resolved effect stack
   shaderSrc?: string;                       // shader (generative GLSL: void mainImage(out vec4, in vec2))
+  /** Set by the engine. */
+  drawn?: number; pictured?: boolean;
 }
+const costKey = (t: FxPreviewTileRef) => (t.kind || 'fx') + ':' + (t.kind === 'gen' ? t.mode : t.kind === 'trans' ? t.transId : t.effectId);
+/** The shipped picture for a tile, when it has one. */
+const stillFor = (t: FxPreviewTileRef) => t.kind === 'gen' && t.mode && fluxStrip(t.mode) || (t.kind === 'shader' && t.shaderSrc ? shippedShaderStill(t.shaderSrc) : t.kind === 'gen' && t.mode ? shippedModeStill(t.mode) : null);
 
 class FxPreviewEngine {
   private gl: GL | null = null;
@@ -52,7 +65,8 @@ class FxPreviewEngine {
   private srcCanvas2!: HTMLCanvasElement;
   private blit!: WebGLProgram; private quad!: WebGLVertexArrayObject; private uTex!: WebGLUniformLocation | null;
   private tiles = new Set<FxPreviewTileRef>();
-  private raf = 0; private t0 = 0; private lastFrame = 0; private rr = 0;
+  private raf = 0; private t0 = 0; private lastFrame = 0;
+  private timer!: GpuTimer; private cost = new Map<string, number>(); private budget = BUDGET_MS; private building: { key: string; tile: FxPreviewTileRef } | null = null; private ready = new Set<string>(); private dead = new Set<string>();
   private freq = new Uint8Array(256); private wave = new Uint8Array(256);
   private failed = false;
 
@@ -63,7 +77,7 @@ class FxPreviewEngine {
       this.glCanvas = document.createElement('canvas'); this.glCanvas.width = PW; this.glCanvas.height = PH;
       const gl = createGL(this.glCanvas); if (!gl) { this.failed = true; return false; }
       this.gl = gl;
-      this.renderer = new FxRenderer(gl);
+      this.renderer = new FxRenderer(gl); this.timer = new GpuTimer(gl);
       this.audio = new AudioTexture(gl);
       this.srcTex = makeSourceTexture(gl);
       this.srcTex2 = makeSourceTexture(gl);
@@ -77,35 +91,62 @@ class FxPreviewEngine {
 
   available(): boolean { return !this.failed && (!!this.gl || this.init()); }
 
-  register(tile: FxPreviewTileRef) { this.tiles.add(tile); this.ensureLoop(); }
+  register(tile: FxPreviewTileRef) {
+    this.tiles.add(tile);
+  }
+  /** About to scroll into view: put its shipped picture up. */
+  setNear(tile: FxPreviewTileRef) {
+    if (tile.pictured || tile.drawn) return; tile.pictured = true;
+    const u = stillFor(tile); if (!u) return;
+    setPicture(tile.canvas, u);
+  }
   unregister(tile: FxPreviewTileRef) { this.tiles.delete(tile); if (!this.tiles.size) this.stop(); }
-  setVisible(tile: FxPreviewTileRef, v: boolean) { tile.visible = v; if (v) this.ensureLoop(); }
+  setVisible(tile: FxPreviewTileRef, v: boolean) { tile.visible = v; if (v) { this.setNear(tile); this.ensureLoop(); } }
 
   private ensureLoop() { if (!this.raf && this.init()) { if (!this.t0) this.t0 = performance.now(); this.raf = requestAnimationFrame(this.tick); } }
   private stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
 
-  /** Generator modes whose first render (shader compile start) has happened. */
-  private warmed = new Set<string>();
+  /** Built and ready to draw without waiting? Starts one build at a time. */
+  private built(t: FxPreviewTileRef): boolean {
+    const key = costKey(t);
+    if (this.ready.has(key)) return true;
+    if (t.kind !== 'shader' && !(t.kind === 'gen' && t.mode && hasGenerator(t.mode))) return true;
+    if (this.building && this.building.key !== key) {
+      if (this.building.tile.visible && this.tiles.has(this.building.tile)) return false;
+      this.building = null;                                                  // scrolled away: the next one may start
+    }
+    const ok = t.kind === 'shader' ? (this.shader ??= new ShaderRenderer(this.gl!)).warm(t.shaderSrc!) : (this.gen ??= new GeneratorRenderer(this.gl!)).isReady(t.mode!);
+    if (ok) this.ready.add(key);
+    this.building = ok ? null : { key, tile: t };
+    return ok;
+  }
 
   private tick = (now: number) => {
+    const allVisible = [...this.tiles].filter(t => t.visible && t.canvas.isConnected);
+    if (!allVisible.length) { this.raf = 0; this.lastFrame = 0; return; }        // nothing on screen: stop until something is
     this.raf = requestAnimationFrame(this.tick);
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (now - this.lastFrame < 33) return; // ~30fps
-    this.lastFrame = now;
+    const gap = this.lastFrame ? now - this.lastFrame : 16; this.lastFrame = now;
+    this.budget = gap > 25 ? Math.max(LEAST_MS, this.budget * 0.7) : Math.min(BUDGET_MS, this.budget + 0.03);
     const gl = this.gl; if (!gl) return;
     const time = (now - this.t0) / 1000;
 
-    const allVisible = [...this.tiles].filter(t => t.visible && t.canvas.isConnected);
-    if (!allVisible.length) return; // nothing on screen — idle (RAF still armed, but no GPU work)
-    // Budget: render at most MAX_PER_FRAME tiles per frame, round-robin, so a dense
-    // grid of heavy shaders degrades to a lower per-tile fps instead of stalling.
-    let visible = allVisible;
-    if (allVisible.length > MAX_PER_FRAME) {
-      const start = this.rr % allVisible.length;
-      visible = [];
-      for (let i = 0; i < MAX_PER_FRAME; i++) visible.push(allVisible[(start + i) % allVisible.length]);
-      this.rr = (this.rr + MAX_PER_FRAME) % allVisible.length;
+    // Longest-waiting tiles first, until this frame's GPU time is spent. A heavy tile moves at a lower rate.
+    const visible: FxPreviewTileRef[] = []; let spend = 0;
+    for (const t of allVisible.filter(t => now - (t.drawn ?? 0) >= Math.max(TILE_GAP, (this.cost.get(costKey(t)) ?? 0) * 10) - 4).sort((x, y) => (x.drawn ?? 0) - (y.drawn ?? 0))) {
+      if (this.dead.has(costKey(t))) continue;
+      const strip = t.kind === 'gen' && t.mode && !hasGenerator(t.mode) ? fluxStrip(t.mode) : null;
+      if (strip) {
+        const img = stillImage(strip), ctx = img && t.canvas.getContext('2d');
+        if (img && ctx) { drawStrip(ctx, img, time, t.canvas.width, t.canvas.height); t.drawn = now; }
+        continue;
+      }
+      if (!this.built(t)) continue;
+      const ms = this.cost.get(costKey(t)) ?? UNKNOWN_MS;
+      if (visible.length && spend + ms > this.budget) break;
+      visible.push(t); spend += ms;
     }
+    if (!visible.length) return;
 
     // One animated source frame + synthetic audio, shared by every tile this frame.
     // previewSource returns a NEW canvas unless the one passed already matches PW×PH,
@@ -123,24 +164,15 @@ class FxPreviewEngine {
     }
     try { this.audio.updateFromArrays(this.freq, this.wave, 48000); } catch { /* audio optional */ }
 
-    // These tiles share the main thread with live output (Stage Program, Tela playback): never let a
-    // grid of them eat a frame. One NEW shader starts compiling per tick (opening the Visualizers tab
-    // used to kick off ten at once — 0.5–4 s each on Quadro FXC), and a tick stops after ~4 ms;
-    // the round-robin picks up the rest next time.
     const tickStart = performance.now();
-    let newCompiles = 0;
     for (const tile of visible) {
-      if (performance.now() - tickStart > 4) break;
-      if (tile.kind === 'gen' && tile.mode && !this.warmed.has(tile.mode)) {
-        if (newCompiles >= 1) continue;
-        newCompiles++;
-        this.warmed.add(tile.mode);
-      }
+      if (performance.now() - tickStart > 4) break;          // the page's own time is shared with live output too
+      const key = costKey(tile); tile.drawn = now;
+      const timing = this.timer.begin(ms => { const c = this.cost.get(key); this.cost.set(key, c === undefined ? ms : c + (ms - c) * 0.3); });
       try {
         let out: WebGLTexture;
         if (tile.kind === 'gen' && tile.mode && hasGenerator(tile.mode)) {
-          if (!this.gen) this.gen = new GeneratorRenderer(gl);
-          out = this.gen.render('fxprev:' + tile.mode, tile.mode, PW, PH, { time, audio: this.audio, colors: tile.colors || [], params: tile.params || [] });
+          out = (this.gen ??= new GeneratorRenderer(gl)).render('fxprev:' + tile.mode, tile.mode, PW, PH, { time, audio: this.audio, colors: tile.colors || [], params: tile.params || [] });
         } else if(tile.kind==='gen'&&tile.mode&&MODE_TO_FLUX_SCENE[tile.mode]){
           if(!fluxPreview){
             if(!fluxPreviewLoading){fluxPreviewLoading=true;void import('../core/flux').then(m=>{fluxPreview=m;}).catch(()=>{fluxPreviewLoading=false;});}
@@ -152,8 +184,8 @@ class FxPreviewEngine {
           if(ctx){if(tile.canvas.width!==PW||tile.canvas.height!==PH){tile.canvas.width=PW;tile.canvas.height=PH;}ctx.drawImage(canvas,0,0,PW,PH);}
           continue;
         } else if (tile.kind === 'shader' && tile.shaderSrc) {
-          if (!this.shader) this.shader = new ShaderRenderer(gl);
-          out = this.shader.render('fxprev:shader:' + (tile.effectId || ''), tile.shaderSrc, PW, PH, { time, audio: this.audio, params: tile.params || [] });
+          out = (this.shader ??= new ShaderRenderer(gl)).render('fxprev:shader', tile.shaderSrc, PW, PH, { time, audio: this.audio, params: tile.params || [], fit: 1 });
+          if (this.shader.errorOf(tile.shaderSrc)) { this.dead.add(key); continue; }      // will not build here: keep the picture
         } else if (tile.kind === 'trans' && tile.transId) {
           if (!this.trans) this.trans = new ForgeTransitionRenderer(gl);
           const progress = Math.sin(time * 1.4) * 0.5 + 0.5; // ping-pong so both directions read
@@ -175,7 +207,7 @@ class FxPreviewEngine {
         gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
         const ctx = tile.canvas.getContext('2d');
         if (ctx) { ctx.clearRect(0, 0, tile.canvas.width, tile.canvas.height); ctx.drawImage(this.glCanvas, 0, 0, tile.canvas.width, tile.canvas.height); }
-      } catch { /* one bad effect must not kill the loop */ }
+      } catch { /* one bad effect must not kill the loop */ } finally { if (timing) this.timer.end(); }
     }
   };
 }

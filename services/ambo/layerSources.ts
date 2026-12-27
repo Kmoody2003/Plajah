@@ -843,7 +843,7 @@ function getOrCreateSharedGenHost(mods: GenModules, w: number, h: number): Share
     desynchronized: false,
   }) as WebGL2RenderingContext | null;
   if (!gl) return null;
-  const renderer = new mods.gens.GeneratorRenderer(gl);
+  const renderer = new mods.gens.GeneratorRenderer(gl, { live: true });
   const audio = new mods.AudioTexture(gl);
   const prog = mods.glUtil.createProgram(gl, PRESENT_VS, PRESENT_FS);
   const uTex = gl.getUniformLocation(prog, 'uTex');
@@ -1370,7 +1370,7 @@ export class ShaderSource implements LayerSource {
         const gl = glUtil.createGL(this.canvas);
         if (!gl) { this.toFallback('WebGL2 unavailable'); return; }
         this.gl = gl;
-        this.renderer = new ShaderRenderer(gl);
+        this.renderer = new ShaderRenderer(gl, { live: true });
         this.audio = new AudioTexture(gl);
         this.prog = glUtil.createProgram(gl, PRESENT_VS, PRESENT_FS);
         this.uTex = gl.getUniformLocation(this.prog, 'uTex');

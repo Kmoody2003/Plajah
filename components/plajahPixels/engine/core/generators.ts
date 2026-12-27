@@ -7,6 +7,7 @@
 // mode at a time. Uniform convention matches ShaderLayer (iChannel0 audio texture,
 // iBass/iMid/iTreble/iLevel, palette iC0..iC2, iParam0..3).
 
+import { PacedLayer } from './pacedLayer';
 import { GL, RenderTarget, createProgram, createFullscreenQuad, makeTarget, startProgram, programDone, finishProgram, PendingProgram } from './glUtil';
 import { AudioTexture } from './audioTexture';
 import {
@@ -36,7 +37,7 @@ import { FLUID_GLSL, FLUID_RENDER_SCALE } from './generatorsFluid';
 import { PLANES_GLSL, PLANES_RENDER_SCALE } from './generatorsPlanes';
 import { OPTICS_GLSL, OPTICS_RENDER_SCALE } from './generatorsOptics';
 import { CALM_AUDIO_MODES } from './generatorPalettes';
-import { FluidSim, SIM_MODE_ID, cosmicSimId, simSupported } from './fluidSim';
+import { FluidSim, SIM_MODE_ID, cosmicSimId, simReady, simSupported } from './fluidSim';
 import { FLUID_SIM_GLSL } from './generatorsFluidSim';
 import { STAGE_LIB, STAGE_MAIN, STAGE_BODIES, STAGE_RENDER_SCALE } from './generatorsStage';
 import { StageAudio } from './stageAudio';
@@ -592,10 +593,12 @@ export class GeneratorRenderer {
   private simModes = new Map<string, string>();
   private stageEars = new Map<string, StageAudio>();
   private lens?: StageLens;
+  private paced?: PacedLayer;
 
   /** waitForShaders: offline renders (exports) must never emit a frame before its shader is built. */
-  constructor(private gl: GL, private opts: { waitForShaders?: boolean } = {}) {
+  constructor(private gl: GL, private opts: { waitForShaders?: boolean; /** Draw at the size this GPU can hold (vizPace). Never for exports. */ live?: boolean } = {}) {
     this.quad = createFullscreenQuad(gl);
+    if (opts.live && !opts.waitForShaders) this.paced = new PacedLayer(gl, this.quad);
   }
 
   private program(mode: string, sim = false, wait = true) {
@@ -616,7 +619,9 @@ export class GeneratorRenderer {
         if (this.parallel === undefined) this.parallel = this.gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
         let pp = this.pending.get(key);
         if (!pp) { pp = startProgram(this.gl, vs, src); this.pending.set(key, pp); }
-        if (!programDone(this.gl, pp, this.parallel)) return null;
+        // What the look draws with has to be built too, or its first frame would wait for it.
+        const simOk = !sim || simReady(this.gl), lensOk = !src.includes('iHDR') || !simSupported(this.gl) || (this.lens ??= new StageLens(this.gl, this.quad)).ready();
+        if (!programDone(this.gl, pp, this.parallel) || !simOk || !lensOk) return null;
         this.pending.delete(key);
         p = finishProgram(this.gl, pp);
       } else {
@@ -669,6 +674,7 @@ export class GeneratorRenderer {
 
   /** Free per-layer dynamic resources (FBOs, FluidSim, audio followers) while keeping compiled shaders cached. */
   releaseLayer(id: string): void {
+    this.paced?.release(id);
     this.envs.delete(id);
     this.vocals.delete(id);
     this.stageEars.delete(id);
@@ -700,10 +706,13 @@ export class GeneratorRenderer {
     }
     const scale = sim && simId !== undefined && simId < 20 ? 1 : (GEN_RENDER_SCALE[base] ?? 1);
     if (scale !== 1) { w = Math.max(2, Math.round(w * scale)); h = Math.max(2, Math.round(h * scale)); }
-    sim?.step(ctx.time, ctx.audio, ctx.params, w, h);
+    const built = this.program(mode, !!sim, false);
+    // The simulation keeps its own fixed grid; only the picture drawn from it changes size.
+    const W = w, H = h;
+    if (built) sim?.step(ctx.time, ctx.audio, ctx.params, w, h);
+    if (this.paced && built) ({ w, h } = this.paced.size(id, base, w, h));
     const target = makeTarget(gl, w, h, this.pool.get(id));
     this.pool.set(id, target);
-    const built = this.program(mode, !!sim, false);
     if (!built) {                                   // still compiling: hold black rather than stall the frame
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo); gl.viewport(0, 0, w, h);
       gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -763,10 +772,12 @@ export class GeneratorRenderer {
     gl.uniform1f(u.iParam3, ctx.params[3] ?? 0.5);
 
     if (u.iHDR) gl.uniform1f(u.iHDR, lens ? 1 : 0);
+    this.paced?.begin(id, base, w * h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
     if (lens) lens.develop(id, target, ctx.time);
-    return target.tex;
+    this.paced?.end();
+    return this.paced ? this.paced.finish(id, target, W, H) : target.tex;
   }
 
   private vocalHistory(id: string, audio: AudioTexture): Float32Array {
@@ -812,6 +823,7 @@ export class GeneratorRenderer {
     this.vocals.clear();
     this.stageEars.clear();
     this.lens?.dispose(); this.lens = undefined;
+    this.paced?.dispose();
     this.sims.forEach(s => s.dispose());
     this.sims.clear(); this.simModes.clear();
     this.directors.clear();

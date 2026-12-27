@@ -8,7 +8,9 @@
 // shader; both render everywhere.
 
 import { GL, RenderTarget, createProgram, startProgram, programDone, finishProgram, createFullscreenQuad, makeTarget, type PendingProgram } from './glUtil';
-import { AudioTexture } from './audioTexture';
+import { PacedLayer } from './pacedLayer';
+import { SlicedLook } from './slicedLook';
+import { sourceKey } from './vizPace';
 
 const VS = `#version 300 es
 layout(location=0) in vec2 aPos;
@@ -26,12 +28,14 @@ uniform vec4 iMouse;
 uniform sampler2D iChannel0;
 uniform float iBass, iMid, iTreble, iLevel;
 uniform float iParam0, iParam1, iParam2, iParam3;
+uniform float iSanctuary;
+uniform float uFit;
 `;
 const MAIN = `
 void main(){
   vec2 R = iResolution.xy;
   float aspect = R.x / max(R.y, 1.0);
-  float fitScale = 1.32 * max(1.0, 1.7777778 / max(aspect, 0.1));
+  float fitScale = uFit > 0.0 ? uFit : 1.32 * max(1.0, 1.7777778 / max(aspect, 0.1));
   vec2 fc = 0.5 * R + (gl_FragCoord.xy - 0.5 * R) * fitScale;
   vec4 c = vec4(0.0,0.0,0.0,1.0);
   mainImage(c, fc);
@@ -39,12 +43,19 @@ void main(){
 }
 `;
 
-const U_NAMES = ['iResolution', 'iTime', 'iTimeDelta', 'iFrame', 'iMouse', 'iChannel0', 'iBass', 'iMid', 'iTreble', 'iLevel', 'iParam0', 'iParam1', 'iParam2', 'iParam3'];
+const U_NAMES = ['iResolution', 'iTime', 'iTimeDelta', 'iFrame', 'iMouse', 'iChannel0', 'iBass', 'iMid', 'iTreble', 'iLevel', 'iParam0', 'iParam1', 'iParam2', 'iParam3', 'iSanctuary', 'uFit'];
 
 export interface ShaderContext {
   time: number;
-  audio: AudioTexture;
+  audio: { tex: WebGLTexture; bass: number; mid: number; treble: number; level: number };
   params: number[];
+  /** Framing: 1 = the shader's own (what ShaderLayer shows). Left out = the wider layer framing. */
+  fit?: number;
+  /** Bind the meditation rules (see ShaderLayer). */
+  sanctuary?: boolean;
+  mouse?: [number, number, number, number];
+  frame?: number;
+  delta?: number;
 }
 
 export class ShaderRenderer {
@@ -57,8 +68,23 @@ export class ShaderRenderer {
   private pending = new Map<string, PendingProgram>();
   private parallel: { COMPLETION_STATUS_KHR: number } | null | undefined;
 
-  constructor(private gl: GL) {
+  private errors = new Map<string, string>();
+  private paced?: PacedLayer;
+  private sliced?: SlicedLook<ShaderContext>;
+
+  /** live: draw at the size this GPU can hold (vizPace). Leave off for exports and stills, which must be exact. */
+  constructor(private gl: GL, opts: { live?: boolean } = {}) {
     this.quad = createFullscreenQuad(gl);
+    if (opts.live) this.paced = new PacedLayer(gl, this.quad, true);
+  }
+
+  /** The compiler's message for a source that would not build, else null. */
+  errorOf(src: string): string | null { return this.errors.get(src) ?? null; }
+
+  /** A layer is gone: free its buffers, keep the built shaders. */
+  releaseLayer(id: string) {
+    this.paced?.release(id); this.sliced?.release(id);
+    const t = this.pool.get(id); if (t) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo); this.pool.delete(id); }
   }
 
   /** Compile without blocking the thread. True once render() can draw it (or knows it is broken). */
@@ -79,7 +105,7 @@ export class ShaderRenderer {
       const pp = this.pending.get(src);
       this.pending.delete(src);
       try { p = pp ? finishProgram(this.gl, pp) : createProgram(this.gl, VS, HEADER + '\n' + src + '\n' + MAIN); }
-      catch (e) { console.warn('[ShaderRenderer] compile failed:', (e as Error)?.message || e); p = null; }
+      catch (e) { this.errors.set(src, String((e as Error)?.message || e)); console.warn('[ShaderRenderer] compile failed:', (e as Error)?.message || e); p = null; }
       const u: Record<string, WebGLUniformLocation | null> = {};
       if (p) for (const n of U_NAMES) u[n] = this.gl.getUniformLocation(p, n);
       entry = { p, u };
@@ -91,13 +117,37 @@ export class ShaderRenderer {
   /** Render `src` into a pooled texture (keyed by layer id) and return it. */
   render(id: string, src: string, w: number, h: number, ctx: ShaderContext): WebGLTexture {
     const gl = this.gl;
+    // On screen, never wait for the compiler: the layer keeps its last picture (black at first) until the look is built.
+    if (this.paced && !this.warm(src)) {
+      const last = this.pool.get(id); if (last) return last.tex;
+      const t = makeTarget(gl, 2, 2); this.pool.set(id, t);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return t.tex;
+    }
+    const { p, u } = this.program(src), cost = this.paced ? sourceKey(src) : '', W = w, H = h;
+    if (this.paced && p) ({ w, h } = this.paced.size(id, cost, w, h));
+    const bands = this.paced && p ? this.paced.bands(id) : 1;
+    if (bands > 1) {
+      this.sliced ??= new SlicedLook(gl, this.quad);
+      const t = this.sliced.run(id, cost, w, h, bands, ctx, (into, held, n) => this.draw(p!, u, into, held, W, H, id, cost, w * h / n, n));
+      return this.paced!.finish(id, t, W, H);
+    }
+    this.sliced?.release(id);
     const target = makeTarget(gl, w, h, this.pool.get(id));
     this.pool.set(id, target);
-    const { p, u } = this.program(src);
 
+    if (!p) { // bad shader → transparent
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo); gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return target.tex;
+    }
+    this.draw(p, u, target, ctx, W, H, id, cost, w * h);
+    return this.paced ? this.paced.finish(id, target, W, H) : target.tex;
+  }
+
+  /** The look itself, into `target`. `px` = pixels really drawn (a band draws fewer). */
+  private draw(p: WebGLProgram, u: Record<string, WebGLUniformLocation | null>, target: RenderTarget, ctx: ShaderContext, W: number, H: number, id: string, cost: string, px: number, bands = 1) {
+    const gl = this.gl, w = target.width, h = target.height;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.viewport(0, 0, w, h);
-    if (!p) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return target.tex; } // bad shader → transparent
 
     gl.disable(gl.BLEND);
     gl.useProgram(p);
@@ -108,9 +158,12 @@ export class ShaderRenderer {
     gl.uniform1i(u.iChannel0, 2);
     gl.uniform3f(u.iResolution, w, h, 1);
     gl.uniform1f(u.iTime, ctx.time);
-    gl.uniform1f(u.iTimeDelta, 1 / 60);
-    gl.uniform1i(u.iFrame, Math.max(0, Math.floor(ctx.time * 60)));
-    gl.uniform4f(u.iMouse, 0, 0, 0, 0);
+    gl.uniform1f(u.iTimeDelta, ctx.delta ?? 1 / 60);
+    gl.uniform1i(u.iFrame, ctx.frame ?? Math.max(0, Math.floor(ctx.time * 60)));
+    const m = ctx.mouse, mx = w / W, my = h / H;
+    gl.uniform4f(u.iMouse, m ? m[0] * mx : 0, m ? m[1] * my : 0, m ? m[2] * mx : 0, m ? m[3] * my : 0);
+    gl.uniform1f(u.iSanctuary, ctx.sanctuary ? 1 : 0);
+    gl.uniform1f(u.uFit, ctx.fit ?? 0);
     gl.uniform1f(u.iBass, ctx.audio.bass);
     gl.uniform1f(u.iMid, ctx.audio.mid);
     gl.uniform1f(u.iTreble, ctx.audio.treble);
@@ -120,15 +173,17 @@ export class ShaderRenderer {
     gl.uniform1f(u.iParam2, ctx.params[2] ?? 0.5);
     gl.uniform1f(u.iParam3, ctx.params[3] ?? 0.5);
 
+    this.paced?.begin(id, cost, px, bands);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.paced?.end();
     gl.bindVertexArray(null);
-    return target.tex;
   }
 
   dispose() {
     const gl = this.gl;
     this.progs.forEach(e => { if (e.p) gl.deleteProgram(e.p); });
     this.pool.forEach(t => { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); });
+    this.paced?.dispose(); this.sliced?.dispose();
     this.progs.clear(); this.pool.clear();
   }
 }

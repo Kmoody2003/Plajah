@@ -27,13 +27,18 @@ import { buildBogolan } from './culture/bogolanScene';
 import { PLAJAH_BRAND_GLSL } from './fluxBrand';
 import { FluxDirector } from './fluxDirector';
 import { FLUX_LEAK_GLSL } from './fluxLightLeaks';
+import { PacedLayer } from './pacedLayer';
 import { imageWorldBuilders } from './fluxImageWorlds';
+import { landscapeBuilders } from '../landscape/landscape';
+import type { FluxLandscapeId } from '../../../../services/fabula/fluxLandscapeCatalog';
 
 // One camera director per scene instance (Deco Morph runs its own).
 const directors = new WeakMap<object, FluxDirector>();
 
 let status: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
 export function fluxStatus() { return status; }
+/** True when flux picks its own drawing size to hold the frame rate, so a host must not scale as well. */
+export function fluxPaced() { return !!env?.paced?.active; }
 
 // ── shared GLSL ──────────────────────────────────────────────────────────────────────────────────
 // Rotated-octave fbm (quintic interp + domain rotation between octaves) — avoids the square-tile
@@ -79,6 +84,13 @@ export interface SceneInst {
   /** Free-roaming worlds: use the cinematic director (wide orbits, cranes, flythroughs) instead of the framed one. */
   immersive?: boolean;
   optics?():{energy:number;x:number;y:number;phase:number};
+  /** Set while the scene is still fetching: live views show nothing yet, exact renders wait for it. */
+  ready?: Promise<void> | null;
+  watched?: boolean;
+  /** Passes of its own (a reflection), drawn just before the scene at the size the scene is about to be drawn. */
+  before?(w: number, h: number): void;
+  /** How much the corners darken (1 = as always). */
+  vignette?: number;
   dispose(): void;
 }
 
@@ -87,10 +99,11 @@ interface Env {
   THREE: any; renderer: any; DPR: number; HTYPE: any;
   qScene: any; qCam: any; quad: any;
   brightMat: any; blurMat: any; compMat: any;
-  rtScene: any; rtA: any; rtB: any; W: number; H: number; hW: number; hH: number;
+  rtScene: any; rtA: any; rtB: any; W: number; H: number; outW: number; outH: number; hW: number; hH: number;
   scenes: Map<FluxSceneId, SceneInst>;
   audio: FluxAudioState;
   bgColor: any;
+  paced: PacedLayer;
 }
 /** Keep at most 4 heavy 3D Flux scenes resident in VRAM (LRU eviction prevents Quadro/workstation VRAM bloat). */
 const MAX_CACHED_FLUX_SCENES = 4;
@@ -138,8 +151,8 @@ async function ensureEnv(): Promise<Env | null> {
         fragmentShader: 'uniform sampler2D tDiffuse;uniform float uThresh;varying vec2 vUv;void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;float l=dot(c,vec3(.2126,.7152,.0722));gl_FragColor=vec4(c*smoothstep(uThresh,uThresh+0.5,l),1.);}' });
       const blurMat = new THREE.ShaderMaterial({ uniforms: { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: VQ,
         fragmentShader: 'uniform sampler2D tDiffuse;uniform vec2 uDir;varying vec2 vUv;void main(){vec4 s=texture2D(tDiffuse,vUv)*0.227027;s+=texture2D(tDiffuse,vUv+uDir*1.3846)*0.316216;s+=texture2D(tDiffuse,vUv-uDir*1.3846)*0.316216;s+=texture2D(tDiffuse,vUv+uDir*3.2307)*0.070270;s+=texture2D(tDiffuse,vUv-uDir*3.2307)*0.070270;gl_FragColor=s;}' });
-      const compMat = new THREE.ShaderMaterial({ uniforms: { tScene: { value: null }, tBloom: { value: null }, uRes: { value: new THREE.Vector2() }, uTime: { value: 0 }, uBloom: { value: 0.7 }, uExposure: { value: 1.05 }, uGrain: { value: 0.022 }, uAtmosphere:{value:0},uLeakPhase:{value:0},uLightEnergy:{value:0},uLightAnchor:{value:new THREE.Vector2(.8,.7)} }, vertexShader: VQ,
-        fragmentShader: `precision highp float;uniform sampler2D tScene,tBloom;uniform vec2 uRes,uLightAnchor;uniform float uTime,uBloom,uExposure,uGrain,uAtmosphere,uLightEnergy,uLeakPhase;varying vec2 vUv;
+      const compMat = new THREE.ShaderMaterial({ uniforms: { tScene: { value: null }, tBloom: { value: null }, uRes: { value: new THREE.Vector2() }, uTime: { value: 0 }, uBloom: { value: 0.7 }, uExposure: { value: 1.05 }, uGrain: { value: 0.022 }, uVignette: { value: 1 }, uAtmosphere:{value:0},uLeakPhase:{value:0},uLightEnergy:{value:0},uLightAnchor:{value:new THREE.Vector2(.8,.7)} }, vertexShader: VQ,
+        fragmentShader: `precision highp float;uniform sampler2D tScene,tBloom;uniform vec2 uRes,uLightAnchor;uniform float uVignette,uTime,uBloom,uExposure,uGrain,uAtmosphere,uLightEnergy,uLeakPhase;varying vec2 vUv;
           ${FLUX_LEAK_GLSL}
           vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.,1.);}
           void main(){vec2 uv=vUv;vec2 dir=uv-0.5;
@@ -179,14 +192,14 @@ async function ensureEnv(): Promise<Env | null> {
               col=mix(currentBlend,nextBlend,blendPhase);
             }
             col=aces(col*uExposure);
-            float vig=smoothstep(1.25,0.3,length(dir));col*=mix(0.5,1.0,vig);
+            float vig=smoothstep(1.25,0.3,length(dir));col*=mix(1.0-.5*uVignette,1.0,vig);
             float gr=fract(sin(dot(uv*uRes+uTime,vec2(12.9898,78.233)))*43758.5453);col+=(gr-0.5)*uGrain;
             col=pow(max(col,0.),vec3(1.0/2.2));gl_FragColor=vec4(col,1.);}` });
       const RT = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { type: HTYPE, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
       env = {
         THREE, renderer, DPR, HTYPE, qScene, qCam, quad, brightMat, blurMat, compMat,
-        rtScene: RT(2, 2), rtA: RT(2, 2), rtB: RT(2, 2), W: 2, H: 2, hW: 1, hH: 1,
-        scenes: new Map(), audio: newFluxAudioState(), bgColor: new THREE.Color(),
+        rtScene: RT(2, 2), rtA: RT(2, 2), rtB: RT(2, 2), W: 2, H: 2, outW: 0, outH: 0, hW: 1, hH: 1,
+        scenes: new Map(), audio: newFluxAudioState(), bgColor: new THREE.Color(), paced: new PacedLayer(gl),
       };
       status = 'ready';
       return env;
@@ -216,6 +229,8 @@ const SCENE_BUILDERS: Record<FluxSceneId, ((THREE: any, renderer: any) => SceneI
   'japanese-ink': buildJapaneseInk,
   'african-bogolan': buildBogolan,
   // Flux Canvas: every image × directed / 2.5D / 3D (assets under /visualizers/canvas/)
+  // Quiet Places: real-time landscapes (engine/landscape)
+  ...(landscapeBuilders() as Record<FluxLandscapeId, (THREE: any, renderer: any) => SceneInst>),
   ...(imageWorldBuilders() as Record<string, (THREE: any, renderer: any) => SceneInst>),
 };
 
@@ -231,6 +246,22 @@ function resolveSpec(specIn: Partial<FluxSpec>): FluxSpec {
 }
 const sceneAvailable = (id: FluxSceneId) => fluxSceneBuilt(id) || LAB_BUILDERS.has(id);
 
+/**
+ * Dot sizes are written in pixels, so a bigger picture made them smaller and dimmer. A caller that wants the same
+ * look at any size passes how much bigger its picture is than the usual 1280 (1 = as written).
+ */
+const pointScale = { value: 1 };
+function scalePoints(scene: any) {
+  scene?.traverse?.((o: any) => {
+    for (const m of [o.material].flat()) {
+      if (!m?.isShaderMaterial || m.uniforms.uPointScale || !/gl_PointSize/.test(m.vertexShader)) continue;
+      m.uniforms.uPointScale = pointScale;
+      m.vertexShader = m.vertexShader.replace(/void\s+main\s*\(\s*(void)?\s*\)/, 'void sizedMain()') + '\nuniform float uPointScale;void main(){sizedMain();gl_PointSize*=uPointScale;}';
+      m.needsUpdate = true;
+    }
+  });
+}
+
 function getScene(e: Env, id: FluxSceneId): SceneInst | null {
   const cached = e.scenes.get(id);
   if (cached) {
@@ -241,6 +272,7 @@ function getScene(e: Env, id: FluxSceneId): SceneInst | null {
   }
   const b = SCENE_BUILDERS[id] ?? LAB_BUILDERS.get(id); if (!b) return null;
   const inst = b(e.THREE, e.renderer);
+  scalePoints(inst.scene);
   e.scenes.set(id, inst);
   while (e.scenes.size > MAX_CACHED_FLUX_SCENES) {
     const oldestKey = e.scenes.keys().next().value as FluxSceneId | undefined;
@@ -527,20 +559,23 @@ function buildTapestry(THREE: any, renderer: any): SceneInst {
 }
 
 // ── render ───────────────────────────────────────────────────────────────────────────────────────
-function ensureSize(e: Env, w: number, h: number) {
-  const W = Math.max(2, Math.floor(w)), H = Math.max(2, Math.floor(h));
+/** w × h = the finished picture; sw × sh = the size the 3D scene is drawn at. */
+function ensureSize(e: Env, w: number, h: number, sw = w, sh = h) {
+  const OW = Math.max(2, Math.floor(w)), OH = Math.max(2, Math.floor(h)), W = Math.max(2, Math.floor(sw)), H = Math.max(2, Math.floor(sh));
+  if (e.outW !== OW || e.outH !== OH) { e.outW = OW; e.outH = OH; e.renderer.setSize(OW, OH, false); e.compMat.uniforms.uRes.value.set(OW, OH); }
   if (W === e.W && H === e.H) return;
   e.W = W; e.H = H; e.hW = Math.max(2, W >> 1); e.hH = Math.max(2, H >> 1);
-  e.renderer.setSize(W, H, false);
   e.rtScene.setSize(W, H); e.rtA.setSize(e.hW, e.hH); e.rtB.setSize(e.hW, e.hH);
-  e.compMat.uniforms.uRes.value.set(W, H);
 }
 
 function pass(e: Env, m: any, target: any) { e.quad.material = m; e.renderer.setRenderTarget(target || null); e.renderer.render(e.qScene, e.qCam); }
 
-function renderFrame(e: Env, inst: SceneInst, spec: FluxSpec, w: number, h: number, localT: number, audio: FluxAudio): HTMLCanvasElement {
+function renderFrame(e: Env, inst: SceneInst, spec: FluxSpec, w: number, h: number, localT: number, audio: FluxAudio, sizeK = 1, live = false): HTMLCanvasElement {
   const { THREE, renderer } = e;
-  ensureSize(e, w, h);
+  const cost = 'flux:' + spec.scene, s = live ? e.paced.size(spec.scene, cost, w, h) : { w, h };
+  pointScale.value = sizeK * s.w / w;               // dots are sized in pixels: keep their size on screen
+  sizeK = Math.max(1, sizeK * s.w / w);
+  ensureSize(e, w, h, s.w, s.h);
   const a = driveFluxAudio(e.audio, audio || SILENT_AUDIO, localT, spec.sensitivity);
 
   const ownsCamera = !!inst.direct?.(localT, a, spec, w / Math.max(1, h), audio || SILENT_AUDIO);
@@ -576,12 +611,15 @@ function renderFrame(e: Env, inst: SceneInst, spec: FluxSpec, w: number, h: numb
 
   e.bgColor.set(spec.background);
   renderer.setClearColor(e.bgColor, 1);
+  if (live) e.paced.begin(spec.scene, cost, s.w * s.h);
+  inst.before?.(s.w, s.h);
   renderer.setRenderTarget(e.rtScene); renderer.clear(); renderer.render(inst.scene, inst.camera);
 
   e.brightMat.uniforms.uThresh.value = inst.brightThreshold ?? 0.85;
   e.brightMat.uniforms.tDiffuse.value = e.rtScene.texture; pass(e, e.brightMat, e.rtA);
   const tx = 1 / e.hW, ty = 1 / e.hH;
-  for (let r = 1; r <= 2; r++) {
+  // The glow keeps its width on screen; a wider step needs one finer pass first or it shows as rings.
+  for (const r of sizeK > 1.2 ? [0.5 * sizeK, sizeK, 2 * sizeK] : [1, 2]) {
     e.blurMat.uniforms.tDiffuse.value = e.rtA.texture; e.blurMat.uniforms.uDir.value.set(tx * r * 1.8, 0); pass(e, e.blurMat, e.rtB);
     e.blurMat.uniforms.tDiffuse.value = e.rtB.texture; e.blurMat.uniforms.uDir.value.set(0, ty * r * 1.8); pass(e, e.blurMat, e.rtA);
   }
@@ -591,10 +629,12 @@ function renderFrame(e: Env, inst: SceneInst, spec: FluxSpec, w: number, h: numb
   e.compMat.uniforms.uLightEnergy.value=optics?.energy??0;
   e.compMat.uniforms.uLeakPhase.value=optics?.phase??0;
   e.compMat.uniforms.uLightAnchor.value.set(optics?.x??.8,optics?.y??.7);
+  e.compMat.uniforms.uVignette.value = inst.vignette ?? 1;
   e.compMat.uniforms.uGrain.value = inst.grain ?? 0.022;
   e.compMat.uniforms.uBloom.value = inst.bloom(a) * spec.bloom;
   e.compMat.uniforms.uExposure.value = (inst.exposure ?? 1.05) * spec.exposure;
   e.compMat.uniforms.tScene.value = e.rtScene.texture; e.compMat.uniforms.tBloom.value = e.rtA.texture;
+  if (live) e.paced.end();
   pass(e, e.compMat, null);
   renderer.setRenderTarget(null);
   return renderer.domElement as HTMLCanvasElement;
@@ -606,17 +646,23 @@ export async function renderFlux(specIn: Partial<FluxSpec>, w: number, h: number
   if (!sceneAvailable(spec.scene)) return null;
   const e = await ensureEnv(); if (!e) return null;
   const inst = getScene(e, spec.scene); if (!inst) return null;
+  if (inst.ready) { try { await inst.ready; } catch (err) { console.warn('[flux] scene failed to load:', (err as Error)?.message || err); e.scenes.delete(spec.scene); return null; } }
   try { return renderFrame(e, inst, spec, w, h, localT, audio || SILENT_AUDIO); }
   catch (err) { console.warn('[flux] render failed:', (err as Error)?.message || err); return null; }
 }
 
 /** Live per-rAF render. Returns null until three is ready (kicking off the init). */
-export function renderFluxLatest(specIn: Partial<FluxSpec>, w: number, h: number, localT: number, audio?: FluxAudio): HTMLCanvasElement | null {
+export function renderFluxLatest(specIn: Partial<FluxSpec>, w: number, h: number, localT: number, audio?: FluxAudio, sizeK = 1): HTMLCanvasElement | null {
   const spec = resolveSpec(specIn);
   if (!sceneAvailable(spec.scene)) { ensureEnv(); return null; }
   if (!env) { ensureEnv(); return null; }
   const inst = getScene(env, spec.scene); if (!inst) return null;
-  try { return renderFrame(env, inst, spec, w, h, localT, audio || SILENT_AUDIO); }
+  if (inst.ready) {
+    // still fetching. If that fails (a dropped connection), let go of it shortly, so the next frame tries again.
+    if (!inst.watched) { inst.watched = true; const e = env, id = spec.scene; inst.ready.catch(err => { console.warn('[flux] scene failed to load, trying again:', (err as Error)?.message || err); setTimeout(() => { if (e.scenes.get(id) === inst) { e.scenes.delete(id); inst.dispose(); } }, 3000); }); }
+    return null;
+  }
+  try { return renderFrame(env, inst, spec, w, h, localT, audio || SILENT_AUDIO, sizeK, w * h > 1e5); }
   catch (err) { console.warn('[flux] live render failed:', (err as Error)?.message || err); return null; }
 }
 

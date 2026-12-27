@@ -117,6 +117,19 @@ export enum VisualizerMode {
   CouncilMonolithEnergetic = 'COUNCIL_MONOLITH_ENERGETIC',
   CouncilChevronTranquil = 'COUNCIL_CHEVRON_TRANQUIL',
   CouncilChevronEnergetic = 'COUNCIL_CHEVRON_ENERGETIC',
+  // Quiet Places: real-time landscapes
+  LandMirrorLake = 'FLUX_LAND_MIRROR_LAKE',
+  LandGoldenMeadow = 'FLUX_LAND_GOLDEN_MEADOW',
+  LandPineMist = 'FLUX_LAND_PINE_MIST',
+  LandQuietShore = 'FLUX_LAND_QUIET_SHORE',
+  LandFirstSnow = 'FLUX_LAND_FIRST_SNOW',
+  LandSilkDunes = 'FLUX_LAND_SILK_DUNES',
+  LandHighlandLoch = 'FLUX_LAND_HIGHLAND_LOCH',
+  LandAuroraFjord = 'FLUX_LAND_AURORA_FJORD',
+  LandAutumnWater = 'FLUX_LAND_AUTUMN_WATER',
+  LandAboveClouds = 'FLUX_LAND_ABOVE_CLOUDS',
+  LandLavenderEvening = 'FLUX_LAND_LAVENDER_EVENING',
+  LandMoonlitCove = 'FLUX_LAND_MOONLIT_COVE',
 }
 
 /** Studio scene id (engine-side) ↔ VisualizerMode mapping. */
@@ -206,6 +219,19 @@ export const MODE_TO_FLUX_SCENE: Record<string, string> = {
   [VisualizerMode.FluxCanvasPeachSatin]: 'canvas:peach-satin',
   [VisualizerMode.FluxCanvasPeachSatinPlate]: 'canvas-plate:peach-satin',
   [VisualizerMode.FluxCanvasPeachSatinWorld]: 'canvas-world:peach-satin',
+  // Quiet Places (appended, as above)
+  [VisualizerMode.LandMirrorLake]: 'land-mirror-lake',
+  [VisualizerMode.LandGoldenMeadow]: 'land-golden-meadow',
+  [VisualizerMode.LandPineMist]: 'land-pine-mist',
+  [VisualizerMode.LandQuietShore]: 'land-quiet-shore',
+  [VisualizerMode.LandFirstSnow]: 'land-first-snow',
+  [VisualizerMode.LandSilkDunes]: 'land-silk-dunes',
+  [VisualizerMode.LandHighlandLoch]: 'land-highland-loch',
+  [VisualizerMode.LandAuroraFjord]: 'land-aurora-fjord',
+  [VisualizerMode.LandAutumnWater]: 'land-autumn-water',
+  [VisualizerMode.LandAboveClouds]: 'land-above-clouds',
+  [VisualizerMode.LandLavenderEvening]: 'land-lavender-evening',
+  [VisualizerMode.LandMoonlitCove]: 'land-moonlit-cove',
 };
 export const FLUX_SCENE_TO_MODE: Record<string, VisualizerMode> =
   Object.fromEntries(Object.entries(MODE_TO_FLUX_SCENE).map(([k, v]) => [v, k as VisualizerMode]));

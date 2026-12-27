@@ -17,7 +17,7 @@
 // turbulence. Whatever it does persists and decays naturally. An ambient curl-noise breeze means
 // the liquid never stops, music or not.
 
-import { GL, createProgram } from './glUtil';
+import { GL, startProgram, programDone, finishProgram, type PendingProgram } from './glUtil';
 import type { AudioTexture } from './audioTexture';
 
 /** Mode → sim behaviour id (the shaders branch on it). */
@@ -424,7 +424,7 @@ class Pair {
 }
 
 interface Prog { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> }
-const PROGS = new WeakMap<GL, Record<string, Prog>>();
+const PROGS = new WeakMap<GL, Record<string, Prog>>(), STARTED = new WeakMap<GL, Record<string, PendingProgram>>();
 const SOURCES: Record<string, string> = {
   force: FORCE_FS, curl: CURL_FS, vort: VORT_FS, div: DIV_FS, pscale: PSCALE_FS, jacobi: JACOBI_FS,
   grad: GRAD_FS, advVel: ADVECT_VEL_FS, dye: DYE_FS, init: INIT_FS, wave: WAVE_FS, gas: GAS_FS,
@@ -433,10 +433,24 @@ function progs(gl: GL): Record<string, Prog> {
   let r = PROGS.get(gl);
   if (!r) {
     r = {};
-    for (const [k, fs] of Object.entries(SOURCES)) r[k] = { p: createProgram(gl, VS, fs), u: new Map() };
-    PROGS.set(gl, r);
+    for (const [k, pp] of Object.entries(started(gl))) r[k] = { p: finishProgram(gl, pp), u: new Map() };
+    PROGS.set(gl, r); STARTED.delete(gl);
   }
   return r;
+}
+/** All twelve passes start building together, so the driver can spread them over its threads. */
+function started(gl: GL): Record<string, PendingProgram> {
+  let s = STARTED.get(gl);
+  if (!s) { s = {}; for (const [k, fs] of Object.entries(SOURCES)) s[k] = startProgram(gl, VS, fs); STARTED.set(gl, s); }
+  return s;
+}
+/** Are the simulation's shaders built? Starts them the first time and never waits. A failure turns the simulation off. */
+export function simReady(gl: GL): boolean {
+  if (PROGS.has(gl) || !simSupported(gl)) return true;
+  const ext = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
+  for (const pp of Object.values(started(gl))) if (!programDone(gl, pp, ext)) return false;
+  try { progs(gl); } catch (e) { console.warn('[fluidSim] disabled:', e); supportCache.set(gl, false); }
+  return true;
 }
 
 const supportCache = new WeakMap<GL, boolean>();
@@ -445,7 +459,6 @@ export function simSupported(gl: GL): boolean {
   let ok = supportCache.get(gl);
   if (ok === undefined) {
     ok = !!gl.getExtension('EXT_color_buffer_float');
-    if (ok) { try { progs(gl); } catch (e) { console.warn('[fluidSim] disabled:', e); ok = false; } }
     supportCache.set(gl, ok);
   }
   return ok;

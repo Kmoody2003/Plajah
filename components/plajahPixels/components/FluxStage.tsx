@@ -6,7 +6,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { VisualizationConfig, MODE_TO_FLUX_SCENE } from '../types';
-import { renderFluxLatest } from '../engine/core/flux';
+import { fluxPaced, renderFluxLatest } from '../engine/core/flux';
 import { FluxMusicSampler } from '../../../services/fabula/fluxMusic';
 import { getOrComputeAnalysis } from '../../../services/djAnalysis';
 import type { SongMap } from '../../../services/fabula/songMap';
@@ -76,7 +76,7 @@ const FluxStage: React.FC<Props> = ({ analyser, config, isPlaying, id, songTrack
     let raf = 0;
     let lastResume = 0;
     function loop(now: number) {
-      if (adapt.frame(now)) resize();
+      if (fluxPaced()) { if (adapt.scale !== 1) { adapt.scale = 1; resize(); } } else if (adapt.frame(now)) resize();
       const cfg = cfgRef.current;
       const scene = MODE_TO_FLUX_SCENE[cfg.mode] || 'field';
       const a = analyserRef.current;
