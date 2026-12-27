@@ -13,6 +13,7 @@ members = [
     "plajah-fx",
     "plajah-modular",
     "plajah-mesh",
+    "plajah-physics",
 ]
 
 [workspace.package]

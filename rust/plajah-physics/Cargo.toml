@@ -1,0 +1,10 @@
+[package]
+name = "plajah-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic 3D physics core for all Plajah games: materials, rigid bodies, contacts, stacking, sleeping, bonds, fracture, and destruction."
+
+[lib]
+name = "plajah_physics"
+crate-type = ["cdylib", "rlib"]

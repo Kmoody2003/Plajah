@@ -1,7 +1,7 @@
 // playkit/physics/runtime.ts
 //
 // Unified 3D Physics Runtime for ALL Plajah games:
-//   - Pluggable WASM backend contract (`PhysicsBackendAdapter`) so `@dimforge/rapier3d-compat`
+//   - Pluggable WASM backend contract (`PhysicsBackendAdapter`) so `@dimforge/rapier3d-simd-compat`
 //     or `jolt-physics` WASM can drop in without changing any game or creator code.
 //   - Production-grade built-in deterministic solver (pure TS, runs identically in Node tests
 //     and browsers without external binaries):
@@ -74,7 +74,7 @@ export interface RaycastHit {
   surfaceTag: string;
 }
 
-/** Optional pluggable WASM physics backend (e.g. Rapier3D or Jolt WASM). */
+/** Optional pluggable WASM physics backend (e.g. Plajah Physics Core, Rapier3D or Jolt WASM). */
 export interface PhysicsBackendAdapter {
   readonly name: string;
   addBody(spec: RigidBodySpec): void;
@@ -83,6 +83,13 @@ export interface PhysicsBackendAdapter {
   getBodyPosition(id: string): Vec3 | null;
   applyImpulse(id: string, impulse: Vec3): void;
   raycast(origin: Vec3, dir: Vec3, maxDist: number): RaycastHit | null;
+  getBodyRotation?(id: string): [number, number, number, number] | null;
+  addTrimesh?(id: string, positions: Float32Array, indices: Uint32Array, surfaceTag?: string): void;
+  addJoint?(spec: JointSpec): boolean;
+  addBond?(bodyA: string, bodyB: string, area?: number, strengthScale?: number): number;
+  getContactEvents?(): unknown[];
+  getDebrisHandoffs?(): unknown[];
+  dispose?(): void;
 }
 
 // ── 4-Wheel Raycast Vehicle Suspension (Kith Racing / Apex / Creator Vehicles) ──
