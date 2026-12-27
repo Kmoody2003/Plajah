@@ -139,9 +139,16 @@ export function applyEyeLook(eyes: THREE.Mesh[], look: EyeLook): void {
       // Gaze-coupled socket/lid AO + wet corneal tear meniscus + subtle iris caustic bounce (WebGL;
       // 1:1 WebGPU parity lives in playkit/character/livingSkin.ts `livingEyeMaterial`).
       const gaze = { value: new THREE.Vector4(0, 0, 0, 1) };
+      const pupilScale = { value: 1.0 };
+      const opticsWeight = { value: 1.0 };
+      mat.userData.gaze = gaze;
+      mat.userData.pupilScale = pupilScale;
+      mat.userData.opticsWeight = opticsWeight;
       mat.userData.gaze = gaze;
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uGaze = gaze;
+        sh.uniforms.uPupilScale = pupilScale;
+        sh.uniforms.uOpticsWeight = opticsWeight;
         sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
 uniform vec4 uGaze;
 varying vec3 vBall;
@@ -150,6 +157,8 @@ varying vec3 vEyeLoc;`)
 vEyeLoc = normalize(objectNormal);
 vBall = objectNormal + 2.0 * cross(uGaze.xyz, cross(uGaze.xyz, objectNormal) + uGaze.w * objectNormal);`);
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform float uPupilScale;
+uniform float uOpticsWeight;
 varying vec3 vBall;
 varying vec3 vEyeLoc;`)
           .replace('#include <map_fragment>', `#include <map_fragment>
@@ -159,20 +168,38 @@ varying vec3 vEyeLoc;`)
             float corner = 1.0 - 0.25 * smoothstep(0.40, 0.82, abs(b.x));
             float under = 1.0 - 0.09 * smoothstep(0.30, 0.64, -b.y);
             float irisZone = smoothstep(0.84, 0.96, el.z);
-            float caustic = irisZone * (1.0 - smoothstep(-0.32, 0.05, el.y)) * 0.16;
-            float meniscus = smoothstep(-0.36, -0.19, b.y) * (1.0 - smoothstep(-0.19, -0.04, b.y)) * 0.10;
+            float eyeAngle = acos(clamp(el.z, -1.0, 1.0));
+            float pupilEdge = 0.112 * clamp(uPupilScale, 0.72, 1.42);
+            float pupilMask = 1.0 - smoothstep(pupilEdge * 0.84, pupilEdge * 1.06, eyeAngle);
+            float dilateFactor = smoothstep(1.0, 1.38, uPupilScale);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.009, 0.012), pupilMask * (0.45 + 0.55 * dilateFactor));
+            float caustic = irisZone * (1.0 - pupilMask) * (1.0 - smoothstep(-0.32, 0.05, el.y)) * (0.16 * uOpticsWeight);
+            float meniscus = smoothstep(-0.36, -0.19, b.y) * (1.0 - smoothstep(-0.19, -0.04, b.y)) * (0.10 * uOpticsWeight);
+            // caustic scaled above by uOpticsWeight
+            // meniscus scaled above by uOpticsWeight
             diffuseColor.rgb = diffuseColor.rgb * (lid * corner * under) * (1.0 + caustic) + vec3(0.95, 0.96, 1.0) * meniscus * 0.28; }`)
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           {
             vec3 socket = normalize(vBall);
             float tear = 1.0 - smoothstep(0.008, 0.065, abs(socket.y + 0.19 - 0.12 * socket.x * socket.x));
             float cornea = smoothstep(0.80, 0.93, normalize(vEyeLoc).z);
-            roughnessFactor = mix(0.19, 0.055, max(cornea, tear));
+            roughnessFactor = mix(0.19, mix(0.11, 0.048, uOpticsWeight), max(cornea, tear));
           }`);
       };
       m.material = mat;
     }
     mat.vertexColors = false; mat.color.set(0xffffff); mat.map = tex; mat.needsUpdate = true;
     m.receiveShadow = false;                          // a shadow map's lid shadow on the ball is a staircase at this size
+  }
+}
+
+
+/** Update live autonomic pupil dilation (`0.74..1.38`) and corneal optics quality weight (`0..1`) on eye meshes. */
+export function updateEyeOpticsLive(eyes: readonly THREE.Mesh[], pupilScale: number, opticsWeight = 1.0): void {
+  for (const m of eyes) {
+    const mat = m.material as THREE.MeshPhysicalMaterial | undefined;
+    if (!mat?.userData?.eye) continue;
+    if (mat.userData.pupilScale) mat.userData.pupilScale.value = pupilScale;
+    if (mat.userData.opticsWeight) mat.userData.opticsWeight.value = opticsWeight;
   }
 }

@@ -95,6 +95,19 @@ import type { MuscleFlexTelemetry } from '../../../playkit/avatar/poseMuscleFlex
 import type { AnimalBaseSpec } from '../../../playkit/character/animalLibrary';
 import type { AnatomicalShapeControls } from '../../../playkit/character/humanPhysiology';
 import type { CreatureBuildStats } from './creaturePreview';
+import {
+  DRAMATIC_ACTING_SCENES,
+  GAZE_BEHAVIORS,
+  MetaHumanActingDirector,
+  type ActingDirectorFrame,
+  type GazeBehavior,
+} from '../../../playkit/character/actingDirector';
+import type { CharacterPhysicsTelemetry } from '../../../playkit/character/characterPhysicsBridge';
+import type {
+  CharacterGovernorMetrics,
+  CharacterQualityBudget,
+  CharacterQualityMode,
+} from '../../../playkit/character/characterQualityTier';
 
 export interface LocalEngineProbe {
   npuOnline: boolean;
@@ -169,6 +182,16 @@ export interface HolisticTabsHost {
     activeAnimalName?: string | null;
     isRuminant?: boolean;
     muscles: MuscleFlexTelemetry | null;
+  };
+  /** Dual-tier In-Game High-FPS vs Cutscene MetaHuman Ultra mode & live Physics Core telemetry. */
+  getQualityMode?(): CharacterQualityMode;
+  setQualityMode?(mode: CharacterQualityMode): void;
+  triggerPhysicsShockwave?(): void;
+  getRuntimeTelemetry?(): {
+    governor: CharacterGovernorMetrics;
+    budget: CharacterQualityBudget;
+    physics: CharacterPhysicsTelemetry | null;
+    acting: ActingDirectorFrame | null;
   };
   toast(msg: string): void;
   onChange(): void;
@@ -251,7 +274,9 @@ export class HolisticTabsController {
   duplexState: DuplexSessionState = 'idle';
   duplexNote = 'Idle — press Start Live Duplex for real-time voice + Audio2Face barge-in.';
   duplexTurns: DuplexTurn[] = [];
-  // Plajah Emotional Performance Engine & Studio Acting/Walk Dataset state
+  // Plajah Emotional Performance Engine & MetaHuman Acting Director state
+  readonly actingDirector = new MetaHumanActingDirector();
+  lastActingFrame: ActingDirectorFrame | null = null;
   emotionEngineActive = false;
   primaryEmotion: EmotionId = 'confident';
   secondaryEmotion: EmotionId | '' = '';
@@ -341,6 +366,24 @@ export class HolisticTabsController {
       this.studioCategory = found.category;
       this.selectedStudioVideoId = found.id;
     }
+  }
+
+  /** Step the real-time MetaHuman Acting Director (returns null when paused or overridden by a captured dataset clip). */
+  stepActingDirector(
+    dt: number,
+    opts?: { voiceEnergy?: number; allowMicroExpressions?: boolean; allowPupilDilation?: boolean },
+  ): ActingDirectorFrame | null {
+    if (!this.emotionEngineActive) {
+      this.lastActingFrame = null;
+      return null;
+    }
+    if (this.activeTimelineId && !this.actingDirector.getActiveSceneId()) {
+      this.lastActingFrame = null;
+      return null;
+    }
+    const frame = this.actingDirector.step(dt, opts);
+    this.lastActingFrame = frame;
+    return frame;
   }
 
   /** Evaluate the live Plajah Emotional Performance Engine for this animation frame (returns null when inactive). */
@@ -674,13 +717,28 @@ export class HolisticTabsController {
     const p = d.personality;
     const plan = this.plan();
     const promptPreview = buildHolisticSystemPrompt(d);
-    const previewFrame = this.currentEmotionalFrame(performance.now() * 0.001, 0)
-      ?? blendEmotions(
-        this.secondaryEmotion && this.secondaryEmotion !== this.primaryEmotion
-          ? [{ emotion: this.primaryEmotion, weight: 1 - this.secondaryBlend }, { emotion: this.secondaryEmotion, weight: this.secondaryBlend }]
-          : [{ emotion: this.primaryEmotion, weight: 1 }],
-        { intensity: this.emotionIntensity },
-      );
+    const actingFrame = this.lastActingFrame;
+    const previewFrame = actingFrame
+      ? {
+          timeSec: actingFrame.timeSec,
+          dominantEmotion: actingFrame.dominantEmotion,
+          vad: actingFrame.vad,
+          faceChannels: actingFrame.arkit,
+          headPose: actingFrame.headPose,
+          bodyActing: actingFrame.bodyActing,
+          audioProsody: actingFrame.audioProsody,
+          blinkRateHz: actingFrame.blinkRateHz,
+          activeCue: actingFrame.activeCue,
+        }
+      : this.currentEmotionalFrame(performance.now() * 0.001, 0)
+        ?? blendEmotions(
+          this.secondaryEmotion && this.secondaryEmotion !== this.primaryEmotion
+            ? [{ emotion: this.primaryEmotion, weight: 1 - this.secondaryBlend }, { emotion: this.secondaryEmotion, weight: this.secondaryBlend }]
+            : [{ emotion: this.primaryEmotion, weight: 1 }],
+          { intensity: this.emotionIntensity },
+        );
+    const adCfg = this.actingDirector.config;
+    const activeSceneId = this.actingDirector.getActiveSceneId();
     const filteredVideos = STUDIO_REFERENCE_VIDEOS.filter((sv) => sv.category === this.studioCategory);
     const curVideo = filteredVideos.find((sv) => sv.id === this.selectedStudioVideoId) ?? filteredVideos[0] ?? STUDIO_REFERENCE_VIDEOS[0];
     const actingClipsCount = STUDIO_REFERENCE_VIDEOS.filter((x) => x.category === 'acting_emotion').length;
@@ -692,38 +750,57 @@ export class HolisticTabsController {
       title: 'Voice & Emotion',
       subtitle: 'Plajah Emotional Performance Engine, studio acting/gait motion dataset (48 clips), voice cloning, and full-duplex speech.',
       body: `
-        <div class="ad-eyebrow">Plajah Emotional Performance Engine (Face + Body + Audio)</div>
+        <div class="ad-eyebrow">MetaHuman Acting Director &amp; Emotional Performance Engine</div>
         <div class="ad-chips">
-          ${chip('data-h-em-toggle="1"', this.emotionEngineActive ? 'Emotional Engine: LIVE ON 3D RIG' : 'Enable Emotional Engine on 3D Rig', this.emotionEngineActive)}
-          <button class="ad-chip" data-h-em-apply-prosody>Sync Prosody to Voice</button>
-          <button class="ad-chip" data-h-voice-test aria-pressed="true">Speak Emotional Line</button>
+          ${chip('data-h-em-toggle="1"', this.emotionEngineActive ? 'Acting Engine: LIVE ON 3D RIG' : 'Enable Acting Engine on 3D Rig', this.emotionEngineActive)}
+          <button class="ad-chip" data-h-em-micro>Flash Micro-Expr (&lt;180ms)</button>
+          <button class="ad-chip" data-h-em-breath>Pre-Speech Breath</button>
+          <button class="ad-chip" data-h-em-apply-prosody>Sync Prosody</button>
+          <button class="ad-chip" data-h-voice-test aria-pressed="true">Speak Line</button>
         </div>
-        <div class="ad-chips" style="margin-top:8px">
+        <div class="ad-eyebrow">Dramatic Acting Reels (Subtext + Gaze + Micro-Leaks)</div>
+        <div class="ad-chips">
+          ${DRAMATIC_ACTING_SCENES.map((sc) =>
+            chip(`data-h-acting-scene="${sc.id}"`, sc.name, activeSceneId === sc.id),
+          ).join('')}
+          ${activeSceneId ? '<button class="ad-chip" data-h-acting-scene-stop>Stop Scene</button>' : ''}
+        </div>
+        <div class="ad-eyebrow">Surface Emotion &amp; Hidden Subtext Mask</div>
+        <div class="ad-chips" style="margin-top:4px">
           ${EMOTION_LIST.map((em) =>
-            chip(`data-h-em="${em.id}"`, em.label, this.primaryEmotion === em.id && !this.activeTimelineId, em.color),
+            chip(`data-h-em="${em.id}"`, em.label, adCfg.surfaceEmotion === em.id && !activeSceneId && !this.activeTimelineId, em.color),
           ).join('')}
         </div>
         <div class="ad-field-row" style="margin-top:8px">
-          <label class="ad-field" style="margin-top:0"><span>Secondary Blend Emotion</span>
-            <select class="ad-select" data-h-em-sec>
-              <option value="" ${!this.secondaryEmotion ? 'selected' : ''}>None (Pure primary)</option>
-              ${EMOTION_LIST.map((em) => `<option value="${em.id}" ${this.secondaryEmotion === em.id ? 'selected' : ''}>${esc(em.label)}</option>`).join('')}
+          <label class="ad-field" style="margin-top:0"><span>Hidden Subtext Emotion</span>
+            <select class="ad-select" data-h-em-subtext>
+              <option value="" ${!adCfg.subtextEmotion ? 'selected' : ''}>None (Open expression)</option>
+              ${EMOTION_LIST.map((em) => `<option value="${em.id}" ${adCfg.subtextEmotion === em.id ? 'selected' : ''}>${esc(em.label)}</option>`).join('')}
             </select>
           </label>
           <label class="ad-field" style="margin-top:0"><span>Acting Timeline Arc</span>
             <select class="ad-select" data-h-em-timeline>
-              <option value="" ${!this.activeTimelineId ? 'selected' : ''}>Manual Emotion Blend</option>
+              <option value="" ${!this.activeTimelineId ? 'selected' : ''}>Manual / Scene Director</option>
               ${PERFORMANCE_TIMELINES.map((tl) => `<option value="${tl.id}" ${this.activeTimelineId === tl.id ? 'selected' : ''}>${esc(tl.name)}</option>`).join('')}
               ${this.performanceDataset.clips.map((c) => `<option value="${c.id}" ${this.activeTimelineId === c.id ? 'selected' : ''}>Dataset: ${esc(c.title)}</option>`).join('')}
             </select>
           </label>
         </div>
-        ${this.secondaryEmotion ? sliderRow('Secondary Blend Weight', 'data-h-emslider="blend"', 0, 0.85, 0.05, this.secondaryBlend, `${Math.round(this.secondaryBlend * 100)}%`) : ''}
+        ${adCfg.subtextEmotion ? sliderRow('Emotional Suppression Mask (Triggers <180ms Leaks)', 'data-h-emslider="suppression"', 0, 0.95, 0.05, adCfg.suppression, `${Math.round(adCfg.suppression * 100)}%`) : ''}
         ${sliderRow('Acting Intensity', 'data-h-emslider="intensity"', 0.1, 1.4, 0.05, this.emotionIntensity, `${Math.round(this.emotionIntensity * 100)}%`)}
+        ${sliderRow('Bilateral Facial Asymmetry', 'data-h-emslider="asymmetry"', -0.20, 0.20, 0.02, adCfg.asymmetryBias, `${adCfg.asymmetryBias >= 0 ? '+' : ''}${Math.round(adCfg.asymmetryBias * 100)}%`)}
+        <div class="ad-eyebrow">Social Gaze &amp; Eye-Contact Behavior</div>
+        <div class="ad-chips">
+          ${GAZE_BEHAVIORS.map((gb) =>
+            chip(`data-h-em-gaze="${gb.id}"`, gb.label, adCfg.gazeBehavior === gb.id),
+          ).join('')}
+        </div>
         <div class="ad-card-stack" style="margin-top:8px">
-          <div class="ad-metric"><span>VAD Emotion State</span><b>V ${previewFrame.vad.valence >= 0 ? '+' : ''}${previewFrame.vad.valence.toFixed(2)} · A ${previewFrame.vad.arousal.toFixed(2)} · D ${previewFrame.vad.dominance.toFixed(2)}</b></div>
+          <div class="ad-metric"><span>Active Acting Cue</span><b>${esc(previewFrame.activeCue ?? EMOTION_PRESETS[previewFrame.dominantEmotion].label)}</b></div>
+          <div class="ad-metric"><span>VAD Momentum</span><b>V ${previewFrame.vad.valence >= 0 ? '+' : ''}${previewFrame.vad.valence.toFixed(2)} · A ${previewFrame.vad.arousal.toFixed(2)} · D ${previewFrame.vad.dominance.toFixed(2)}</b></div>
+          <div class="ad-metric"><span>Pupil &amp; Micro-Expr</span><b>Pupil ×${(actingFrame?.pupilScale ?? 1.0).toFixed(2)} · ${actingFrame?.microLeakActive ? `LEAK (${EMOTION_PRESETS[actingFrame.microLeakEmotion!].label})` : adCfg.subtextEmotion && adCfg.suppression >= 0.4 ? 'Leak Armed' : 'Clear'} · ${previewFrame.blinkRateHz.toFixed(2)} blink/s</b></div>
           <div class="ad-metric"><span>Synchronized Voice Prosody</span><b>${previewFrame.audioProsody.pitchShiftSemitones >= 0 ? '+' : ''}${previewFrame.audioProsody.pitchShiftSemitones} st · ${previewFrame.audioProsody.speakingRate}× · pause ${previewFrame.audioProsody.pauseCadenceMs}ms</b></div>
-          <div class="ad-metric"><span>Body &amp; Breath Acting</span><b>${esc(previewFrame.bodyActing.gestureStyle.replace(/_/g, ' '))} · ${Math.round(previewFrame.bodyActing.gestureIntensity * 100)}%</b></div>
+          <div class="ad-metric"><span>Body &amp; Breath Acting</span><b>${esc(previewFrame.bodyActing.gestureStyle.replace(/_/g, ' '))} · ${Math.round(previewFrame.bodyActing.gestureIntensity * 100)}% · Shldr ${Math.round(previewFrame.bodyActing.shoulderTension * 100)}%</b></div>
         </div>
         <div class="ad-note"><b>Audio Delivery Directive:</b> ${esc(previewFrame.audioProsody.stylePrompt)}</div>
 
@@ -879,13 +956,33 @@ export class HolisticTabsController {
   rigHtml(): { title: string; subtitle: string; body: string } {
     const d = this.host.doc();
     const t = d.anatomy.tune;
+    const qMode = this.host.getQualityMode?.() ?? (this.previewQuality === 'Game' ? 'in_game' : this.previewQuality === 'Cinema' ? 'cutscene' : 'auto');
+    const rt = this.host.getRuntimeTelemetry?.();
+    const gov = rt?.governor;
+    const bud = rt?.budget;
+    const phy = rt?.physics;
 
     return {
-      title: 'Rig, Muscle & Physiology',
-      subtitle: 'Unified bodyContract v2 ↔ forge58 ↔ MHR skeleton, live pose-space muscle flexing, blood flow & 2D rig.',
+      title: 'Rig, Physics & Quality',
+      subtitle: 'Dual-tier In-Game High-FPS vs Cutscene MetaHuman Ultra, Rust WASM Physics Core, NPU muscle prediction & 3D organs.',
       body: `
-        <div class="ad-eyebrow">Preview resolution</div>
-        <div class="ad-chips">${['Auto','Game','Cinema'].map(q=>chip('data-h-quality="'+q+'"',q,this.previewQuality===q)).join('')}</div>
+        <div class="ad-eyebrow">Dual-Tier Runtime Mode (In-Game High-FPS ↔ Cutscene Ultra)</div>
+        <div class="ad-chips">
+          ${chip('data-h-qmode="in_game"', 'In-Game (High-FPS)', qMode === 'in_game')}
+          ${chip('data-h-qmode="auto"', 'Auto (60+ FPS)', qMode === 'auto')}
+          ${chip('data-h-qmode="cutscene"', 'Cutscene (MetaHuman Ultra)', qMode === 'cutscene')}
+        </div>
+        ${gov && bud ? `<div class="ad-card-stack" style="margin-top:8px">
+          <div class="ad-metric"><span>Active Tier &amp; FPS</span><b>${esc(bud.label)} · ${gov.fps} FPS (${gov.frameMs.toFixed(1)} ms · Char ${gov.charCpuMs.toFixed(2)} ms)</b></div>
+          <div class="ad-metric"><span>Physics Core (${phy ? phy.backend.toUpperCase() : 'INIT'})</span><b>Flesh ${phy?.fleshLod ?? bud.physicsLod} · Hair ${phy?.hairLod ?? bud.physicsLod} · Cloth ${phy?.clothLod ?? bud.physicsLod} (${(phy?.stepMs ?? 0).toFixed(2)} ms)</b></div>
+          <div class="ad-metric"><span>Soft Tissue &amp; Cloth Peak</span><b>Flesh ${(phy?.peakFleshMm ?? 0).toFixed(1)}mm · Hair ${(phy?.peakHairSwingMm ?? 0).toFixed(1)}mm · Cloth ${(phy?.peakClothSwingMm ?? 0).toFixed(1)}mm</b></div>
+          <div class="ad-metric"><span>NPU / MLP Flesh Model</span><b>${esc(phy?.npuBackend ?? 'cpu-mlp')} · ${phy?.npuFleshEnabled ? 'GATED ON' : 'Fallback'} · ${esc(phy?.npuGainSummary ?? '')}</b></div>
+          ${phy ? `<div class="ad-metric"><span>Predicted Coupled Muscles</span><b>Bi ${Math.round(phy.predictedMuscles.bicepBulge * 100)}% · Quad ${Math.round(phy.predictedMuscles.quadBulge * 100)}% · Glute ${Math.round(phy.predictedMuscles.gluteTension * 100)}% · Core ${Math.round(phy.predictedMuscles.abdominalBrace * 100)}%</b></div>` : ''}
+          <div class="ad-metric"><span>Optics &amp; Shading Budget</span><b>SSS ${Math.round(bud.skinSssWeight * 100)}% · Eye ${Math.round(bud.eyeOpticsWeight * 100)}% · Hair ${Math.round(bud.hairScatterWeight * 100)}% · CinLight ${Math.round(bud.cinematicLightWeight * 100)}%</b></div>
+        </div>
+        <div class="ad-chips" style="margin-top:8px">
+          <button class="ad-chip" data-h-phys-shockwave>Pulse Heel-Strike Shockwave</button>
+        </div>` : ''}
         ${this.doctorPanel()}
         <div class="ad-eyebrow">Active Stage Medium</div>
         <div class="ad-chips">
@@ -997,7 +1094,26 @@ export class HolisticTabsController {
 
   click(el: HTMLElement): boolean {
     const ds = el.dataset;
-    if(ds.hQuality){this.previewQuality=ds.hQuality;this.host.onChange();return true}
+    if(ds.hQuality){
+      this.previewQuality=ds.hQuality;
+      this.host.setQualityMode?.(ds.hQuality==='Game'?'in_game':ds.hQuality==='Cinema'?'cutscene':'auto');
+      this.host.onChange();
+      return true;
+    }
+    if(ds.hQmode){
+      const m = ds.hQmode as CharacterQualityMode;
+      this.previewQuality = m === 'in_game' ? 'Game' : m === 'cutscene' ? 'Cinema' : 'Auto';
+      this.host.setQualityMode?.(m);
+      this.host.toast(m === 'cutscene' ? 'Cutscene MetaHuman Ultra: full DPR, full WASM soft physics, corneal optics & 3-point cinema lighting.' : m === 'in_game' ? 'In-Game High-FPS mode: distance LOD, stride throttling & fast gameplay shaders.' : 'Auto 60+ FPS quality governor active.');
+      this.host.onChange();
+      return true;
+    }
+    if(ds.hPhysShockwave !== undefined){
+      this.host.triggerPhysicsShockwave?.();
+      this.host.toast('Injected ground-reaction shockwave into WASM/TS viscoelastic flesh chain.');
+      this.host.onChange();
+      return true;
+    }
     if(ds.hDoctor){
       const root=this.host.doctorRoot?.();
       if(!root)return true;
@@ -1403,16 +1519,55 @@ export class HolisticTabsController {
     if (ds.hEmToggle !== undefined) {
       this.emotionEngineActive = !this.emotionEngineActive;
       this.timelineStartedAtSec = performance.now() * 0.001;
-      this.host.toast(this.emotionEngineActive ? 'Plajah Emotional Performance Engine LIVE on 3D rig.' : 'Emotional Performance Engine paused.');
+      this.host.toast(this.emotionEngineActive ? 'MetaHuman Acting Engine LIVE on 3D rig.' : 'MetaHuman Acting Engine paused.');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hActingScene) {
+      const sc = this.actingDirector.startScene(ds.hActingScene);
+      if (sc) {
+        this.activeTimelineId = '';
+        this.emotionEngineActive = true;
+        this.host.toast(`Playing Acting Reel: ${sc.name} — ${sc.shortDesc}`);
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hActingSceneStop !== undefined) {
+      this.actingDirector.stopScene();
+      this.host.toast('Stopped dramatic acting reel (manual director active).');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEmMicro !== undefined) {
+      this.emotionEngineActive = true;
+      this.actingDirector.triggerMicroExpression(undefined, 0.165, 0.92);
+      this.host.toast('Triggered <180ms involuntary micro-expression flash!');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEmBreath !== undefined) {
+      this.emotionEngineActive = true;
+      this.actingDirector.triggerPrePhonationBreath(0.32);
+      this.host.toast('Triggered pre-phonation inhale breath anticipation.');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEmGaze) {
+      this.actingDirector.setTarget({ gazeBehavior: ds.hEmGaze as GazeBehavior });
+      this.emotionEngineActive = true;
+      this.host.toast(`Gaze behavior: ${GAZE_BEHAVIORS.find((g) => g.id === ds.hEmGaze)?.label ?? ds.hEmGaze}`);
       this.host.onChange();
       return true;
     }
     if (ds.hEm) {
       this.primaryEmotion = ds.hEm as EmotionId;
+      this.actingDirector.stopScene();
+      this.actingDirector.setTarget({ surfaceEmotion: this.primaryEmotion });
       this.activeTimelineId = '';
       this.emotionEngineActive = true;
       const arch = EMOTION_PRESETS[this.primaryEmotion];
-      if (arch) this.host.toast(`Emotion: ${arch.label} — ${arch.shortDesc}`);
+      if (arch) this.host.toast(`Surface Emotion: ${arch.label} — ${arch.shortDesc}`);
       this.host.onChange();
       return true;
     }
@@ -1707,8 +1862,22 @@ export class HolisticTabsController {
       if (out) out.textContent = k === 'xray' ? (v <= 0.02 ? 'Opaque' : `${Math.round(v * 100)}% Glass`) : k === 'flush' ? `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%` : `${Math.round(v * 100)}%`;
       return true;
     }
+    if (ds.hEmSubtext !== undefined && el instanceof HTMLSelectElement) {
+      const sub = (el.value || null) as EmotionId | null;
+      this.secondaryEmotion = (el.value || '') as EmotionId | '';
+      this.actingDirector.stopScene();
+      this.actingDirector.setTarget({
+        subtextEmotion: sub,
+        suppression: sub && this.actingDirector.config.suppression < 0.15 ? 0.65 : this.actingDirector.config.suppression,
+      });
+      this.emotionEngineActive = true;
+      this.activeTimelineId = '';
+      this.host.onChange();
+      return true;
+    }
     if (ds.hEmSec !== undefined && el instanceof HTMLSelectElement) {
       this.secondaryEmotion = (el.value || '') as EmotionId | '';
+      this.actingDirector.setTarget({ subtextEmotion: (el.value || null) as EmotionId | null });
       this.emotionEngineActive = true;
       this.activeTimelineId = '';
       this.host.onChange();
@@ -1716,6 +1885,7 @@ export class HolisticTabsController {
     }
     if (ds.hEmTimeline !== undefined && el instanceof HTMLSelectElement) {
       this.activeTimelineId = el.value;
+      if (el.value) this.actingDirector.stopScene();
       this.emotionEngineActive = true;
       this.timelineStartedAtSec = performance.now() * 0.001;
       const cap = this.performanceDataset.clips.find((c) => c.id === el.value);
@@ -1731,11 +1901,18 @@ export class HolisticTabsController {
     if (ds.hEmslider && el instanceof HTMLInputElement) {
       const v = parseFloat(el.value);
       if (ds.hEmslider === 'blend') this.secondaryBlend = v;
-      else if (ds.hEmslider === 'intensity') this.emotionIntensity = v;
+      else if (ds.hEmslider === 'intensity') {
+        this.emotionIntensity = v;
+        this.actingDirector.setTarget({ intensity: v });
+      } else if (ds.hEmslider === 'suppression') {
+        this.actingDirector.setTarget({ suppression: v });
+      } else if (ds.hEmslider === 'asymmetry') {
+        this.actingDirector.setTarget({ asymmetryBias: v });
+      }
       this.emotionEngineActive = true;
       el.style.setProperty('--fill', `${((v - parseFloat(el.min)) / (parseFloat(el.max) - parseFloat(el.min))) * 100}%`);
       const out = el.parentElement?.querySelector('output');
-      if (out) out.textContent = `${Math.round(v * 100)}%`;
+      if (out) out.textContent = ds.hEmslider === 'asymmetry' ? `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%` : `${Math.round(v * 100)}%`;
       return true;
     }
 

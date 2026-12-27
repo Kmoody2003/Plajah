@@ -37,7 +37,7 @@ export interface DesignerContext {
 export const PLAYER_TABS: DesignerTab[] = ['looks', 'capture', 'body', 'face', 'skin', 'hair', 'outfit', 'gear', 'voice'];
 export const CREATOR_TABS: DesignerTab[] = ['capture', 'looks', 'body', 'face', 'skin', 'hair', 'outfit', 'gear', 'voice', 'rig', 'export'];
 
-const CONTEXTS: Record<string, Omit<DesignerContext, 'role' | 'tabs'>> = {
+const CONTEXTS: Record<string, Omit<DesignerContext, 'role' | 'tabs' | 'plajahStudio' | 'supervisedLookId'>> = {
   apex: { id: 'apex', product: 'Plajah Motorsport Apex', title: 'Character Designer', accent: ['#6B0099', '#D40055'] },
   eraclash: { id: 'eraclash', product: 'Era Clash 3D', title: 'Fighter Rigger', accent: ['#8a5a00', '#e0a526'] },
   ravencrest: { id: 'ravencrest', product: 'Ravencrest', title: 'Character Rigger', accent: ['#1d4d2b', '#5fbf4a'] },
