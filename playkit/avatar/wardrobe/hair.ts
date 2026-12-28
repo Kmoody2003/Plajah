@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { REGION, type BodyMap } from './bodyMap';
 import { rigidPart } from './garments';
 import { furShells } from './furShells';
+import { buildCrop } from './cropHair';
 
 export interface HairStyle {
   id: string;
@@ -25,6 +26,8 @@ export interface HairStyle {
   braidStyle?: 'twin' | 'french';
   /** the hanging hair is still grown on a head built from photos (its scalp and hairline are in the picture, the length below is not) */
   overPhoto?: boolean;
+  /** cut so short that it is fur on the scalp, not locks: straight and combed, or in tight coils */
+  crop?: 'straight' | 'coil';
   source?: string;
 }
 
@@ -33,15 +36,15 @@ const MENS = "Men's hairstyle sheets";
 const WOMENS = "Women's hairstyle sheets";
 export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'bald', name: 'Bald', group: 'None' }),
-  s({ id: 'buzz', name: 'Buzz cut', group: 'Short', shell: { top: 0.003, fade: 0.2 }, source: 'Short crew cut hairstyles' }),
-  s({ id: 'crew', name: 'Crew cut', group: 'Short', shell: { top: 0.012, fade: 0.6, noise: 0.15 }, source: 'Short crew cut hairstyles' }),
+  s({ id: 'buzz', name: 'Buzz cut', group: 'Short', crop: 'straight', shell: { top: 0.003, fade: 0.2 }, source: 'Short crew cut hairstyles' }),
+  s({ id: 'crew', name: 'Crew cut', group: 'Short', crop: 'straight', shell: { top: 0.012, fade: 0.6, noise: 0.15 }, source: 'Short crew cut hairstyles' }),
   s({ id: 'ivy', name: 'Ivy league', group: 'Short', shell: { top: 0.02, fade: 0.65, noise: 0.15, volume: 0.3 }, source: "Men's classic haircut sheet" }),
   s({ id: 'sidepart', name: 'Side part', group: 'Short', shell: { top: 0.022, fade: 0.5, noise: 0.08, volume: 0.25 }, source: "Men's classic haircut sheet" }),
   s({ id: 'slickback', name: 'Slick back', group: 'Short', shell: { top: 0.018, fade: 0.45, noise: 0.05, volume: 0.2 }, crest: 'slickback', source: "Men's classic haircut sheet" }),
-  s({ id: 'lowfade', name: 'Low fade', group: 'Fade', shell: { top: 0.016, fade: 0.85, noise: 0.2 }, source: 'Man afro fade haircut views' }),
+  s({ id: 'lowfade', name: 'Low fade', group: 'Fade', crop: 'coil', shell: { top: 0.016, fade: 0.85, noise: 0.2 }, source: 'Man afro fade haircut views' }),
   s({ id: 'highfade', name: 'High-top fade', group: 'Fade', shell: { top: 0.06, fade: 1, noise: 0.25, noiseScale: 30, volume: 1 }, source: 'Man afro fade haircut views' }),
   s({ id: 'undercut', name: 'Undercut', group: 'Fade', shell: { top: 0.036, fade: 0.95, noise: 0.25, volume: 0.65 }, crest: 'undercut', source: "Men's modern hairstyles" }),
-  s({ id: 'waves', name: 'Waves', group: 'Fade', shell: { top: 0.006, fade: 0.5, ridges: 18 }, source: MENS }),
+  s({ id: 'waves', name: 'Waves', group: 'Fade', crop: 'coil', shell: { top: 0.006, fade: 0.5, ridges: 18 }, source: MENS }),
   s({ id: 'textured', name: 'Textured crop', group: 'Textured', shell: { top: 0.028, fade: 0.8, noise: 0.5, noiseScale: 22, volume: 0.4 }, source: "Men's modern hairstyles" }),
   s({ id: 'spiky', name: 'Spiky', group: 'Textured', shell: { top: 0.035, fade: 0.7, noise: 1.1, noiseScale: 34, volume: 0.6 }, source: 'Men spiky textured hairstyles' }),
   s({ id: 'quiff', name: 'Quiff', group: 'Textured', shell: { top: 0.045, fade: 0.75, noise: 0.25, volume: 1.4 }, source: "Men's modern hairstyles" }),
@@ -52,7 +55,7 @@ export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'curls', name: 'Loose curls', group: 'Curly & coily', shell: { top: 0.06, fade: 0.2, noise: 0.8, noiseScale: 34, volume: 0.6 }, source: "Men's curly hair sheet" }),
   s({ id: 'curlyBob', name: 'Curly bob', group: 'Curly & coily', shell: { top: 0.024, fade: 0, noise: 0.5 }, strands: { kind: 'ribbon', length: 0.12, count: 230, width: 0.022, from: 'all', wave: 1.35 }, source: 'Women curly afro hair' }),
   s({ id: 'afro', name: 'Afro', group: 'Curly & coily', shell: { top: 0.09, fade: 0.05, noise: 0.5, noiseScale: 26, volume: 1.2 }, source: 'Women curly afro hair' }),
-  s({ id: 'twa', name: 'Short natural', group: 'Curly & coily', shell: { top: 0.025, fade: 0.1, noise: 0.6, noiseScale: 44 }, source: 'Women curly afro hair' }),
+  s({ id: 'twa', name: 'Short natural', group: 'Curly & coily', crop: 'coil', shell: { top: 0.025, fade: 0.1, noise: 0.6, noiseScale: 44 }, source: 'Women curly afro hair' }),
   s({ id: 'afropuff', name: 'Afro puff', group: 'Curly & coily', shell: { top: 0.008, fade: 0.1, noise: 0.3 }, bun: { size: 0.075, at: 'crown' }, source: 'Female avatar turnaround' }),
   s({ id: 'locsShort', name: 'Short locs', group: 'Locs & braids', shell: { top: 0.012, fade: 0.2, noise: 0.5 }, strands: { kind: 'loc', length: 0.12, count: 70, width: 0.0065, from: 'all' }, source: "Men's dreadlocks and braided hair" }),
   s({ id: 'locsLong', name: 'Long locs', group: 'Locs & braids', shell: { top: 0.012, fade: 0.2, noise: 0.5 }, strands: { kind: 'loc', length: 0.36, count: 90, width: 0.0065, from: 'all' }, source: 'Women dreadlocks hairstyles' }),
@@ -296,7 +299,7 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?:
   // fur shells: strands stacked out of the scalp, combed back and down (curly styles clump and stand)
   if (scalp.verts.length && !painted) {
     const P = new THREE.Vector3(), N = new THREE.Vector3();
-    const curly = style.group === 'Curly & coily' || (sh.noise ?? 0) > 0.7;
+    const curly = style.crop === 'coil' || style.group === 'Curly & coily' || (sh.noise ?? 0) > 0.7;
     const fur = furShells(map, scalp.verts, scalp.tris, (v) => {
       P.set(map.pos[v * 3], map.pos[v * 3 + 1], map.pos[v * 3 + 2]); N.set(map.normal[v * 3], map.normal[v * 3 + 1], map.normal[v * 3 + 2]);
       // the reference's own hair volume where it was measured; the style's shell elsewhere
@@ -307,6 +310,8 @@ export function buildHair(map: BodyMap, style: HairStyle, color: string, shape?:
       layers: shape ? 32 : undefined, fill: !!shape, core: shape ? 0.8 : undefined,
       curl: curly ? 1 : 0, coverage: (sh.top ?? 0) < 0.005 ? 0.55 : 0.9, density: curly ? 4 : 5, edgeFade: 2,
     }, 'hair:shell');
+    // a crop has better hair on a renderer that can draw it: livingHairOnRoot changes this fur for it
+    if (style.crop && !shape) fur.userData.livingCrop = () => buildCrop(map, { top: sh.top, fade: sh.fade ?? 0, coil: style.crop === 'coil', ridges: sh.ridges }, color);
     grp.add(fur);
   }
   void mat;

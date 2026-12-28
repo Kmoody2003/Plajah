@@ -53,3 +53,14 @@ test('inside a budget: a stage or so a frame, and what the picture is missing go
     assert.ok(f.log.indexOf('urgent done') < f.log.indexOf('pipeline a'), f.log.join());
   } finally { clearInterval(tick); delete (globalThis as any).requestAnimationFrame; }
 });
+
+test('a shader the picture asks for while a warm-up is making it is not made twice, and moves up the line', async () => {
+  const f = fake(), api = installBackgroundCompile(f.r)!;
+  const warm = f.r.compileAsync([obj('a'), obj('b')]);
+  for (let i = 0; i < 40 && !api.building('b') && !api.building('a'); i++) await null;
+  const p = api.build(Object.assign(f.r._nodes._createNodeBuilder({ material: 'c' }), { renderer: f.r }), true, 10, 1, 'c');
+  assert.equal(api.building('c', true, 50), true); assert.equal(api.building('never'), false);
+  const later = f.r.compileAsync([obj('c')]);                                        // waits for the one above
+  await Promise.all([p.then(() => { f.r._nodes.nodeBuilderCache.set('c', { usedTimes: 0 }); }), warm, later]);
+  assert.equal(f.log.filter((l) => l.startsWith('c:')).length, f.log.filter((l) => l.startsWith('a:')).length, f.log.join()); assert.ok(!f.log.some((l) => l.startsWith('SYNC')), f.log.join()); assert.equal(api.building('c'), false);
+});

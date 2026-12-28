@@ -35,6 +35,8 @@ export interface ApexLightingInit {
   lowTier: boolean;
   /** Override fixed native PointLight pool count (pass 0 on WebGPU to avoid dusk/night WGSL shader recompiles & 4-light fragment stalls). */
   activePointLights?: number;
+  /** keep the lamp pool on for good, so no shader is built again when a tunnel lights it (phones, headsets) */
+  steadyPool?: boolean;
 }
 
 export class ApexPlaykitLighting {
@@ -52,6 +54,7 @@ export class ApexPlaykitLighting {
       lowTier: opts.lowTier,
       // Fixed small WebGL2 PointLight pool created once before warmShaders() (0 on WebGPU so night transitions NEVER recompile 364 WGSL pipelines!)
       activePointLights: opts.activePointLights ?? (opts.lowTier ? 2 : 4),
+      steadyPool: opts.steadyPool,
       maxLightDistanceM: opts.lowTier ? 140 : 240,
       palette: {
         skyColor: [0.46, 0.68, 0.96],

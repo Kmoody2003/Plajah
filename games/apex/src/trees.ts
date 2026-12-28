@@ -147,12 +147,17 @@ export class TreeField {
   private _col = new THREE.Color();
   count = 0;
 
-  constructor(pts: number[][], private hAt: (x: number, z: number) => number, private exag: () => number) {
+  add(pts: number[][]): void {
     for (const p of pts) {
       const k = Math.floor(p[0] / this.cell) * 4096 + Math.floor(p[1] / this.cell);
       let a = this.grid.get(k); if (!a) { a = []; this.grid.set(k, a); }
       a.push({ x: p[0], z: p[1], conifer: !!p[2], k: p[3], s: p[4] ?? 1 });
     }
+    if (pts.length) this.last.set(1e9, 1e9);
+  }
+
+  constructor(pts: number[][], private hAt: (x: number, z: number) => number, private exag: () => number) {
+    this.add(pts);
     const tslCtx = getRegionTslContext();
     const mk = (g: THREE.BufferGeometry): THREE.InstancedMesh => {
       let m: THREE.Material;

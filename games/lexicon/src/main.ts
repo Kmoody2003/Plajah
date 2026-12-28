@@ -20,6 +20,7 @@ import {
   type MobilePerfMode,
 } from '../../../playkit/platform/mobileStandard';
 import { createPlaykitPostPipeline, type PlaykitPostHandle } from '../../../playkit/render/unifiedPost';
+import { installAsyncPipelines } from '../../../playkit/render/asyncPipelines';
 import { createManuscriptLook, type ErasureZone } from '../../../playkit/render/manuscriptLook';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { VegetationScene } from '../../../services/vegetation/scene';
@@ -2397,6 +2398,9 @@ async function boot() {
   const starter = project.levels.find((l) => l.id === startId) ?? project.levels[0]!;
   $('startBtn').textContent = 'Loading…';
   await renderer.init();
+  // and compiled on the browser's own threads: one after another they held the title page still for 34 s. The sun's shadow map is redrawn all the time, so a tree may join it late
+  const pipes = installAsyncPipelines(renderer, scene); if (pipes) pipes.shadowsWait = () => true;
+  const building = pipes?.compile ?? null;                                    // shaders in short steps, so the title page answers while the forest is made ready
   // the photoreal half (AO, godrays, glyph bloom, grade, LUT) + the drawn half (manuscript stage)
   // graded toward the art: deep moss shade, warm key, glyph glow (identity §2–3)
   scene.userData.look = { bloomThreshold: 0.86, bloomStrength: 0.42, bloomRadius: 0.45, warm: 0.28, contrast: 1.18, toe: 0.12, aoRadius: 1.4, aoScale: 1.5, lutPreset: 'fable-warm', lutStrength: 0.6 };
@@ -2459,6 +2463,7 @@ async function boot() {
   renderPadMap();
   updateDifficultyLabels();
   bootReady = true;
+  if (building) { building.budgetMs = building.urgentMs = 6; building.stretch = false; }
   if (hasSave) {
     const levelNames: Record<string, string> = {
       glossa: 'Glossa Hollow', cavern: 'Crystal Cavern', wilds: 'Great Forest Wilderness', temple: 'Temple of Numerals',

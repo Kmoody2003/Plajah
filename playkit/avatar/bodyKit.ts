@@ -38,8 +38,9 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   skin: '#c68a64',
   iris: '#5a3a22',
   preset: 'f-adult',
-  look: 'race-day',
-  outfit: DEFAULT_OUTFIT,
+  look: 'race-day-f',
+  // (the wardrobe lists the man's race day first: until 2026-12-27 this woman wore his beard and his cut)
+  outfit: LOOK_BY_ID.get('race-day-f')?.outfit ?? DEFAULT_OUTFIT,
 };
 
 /** Where a saved avatar lives on this device until Plajah ID sync carries it everywhere. */

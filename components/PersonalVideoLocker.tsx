@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Lock, FolderUp, Film, Play, Trash2, Loader2, Clapperboard } from 'lucide-react';
 import { Video } from '../types';
-import { fetchPersonalVideos, uploadPersonalVideo, deletePersonalVideo, uploadFile, auth } from '../services/backendService';
+import { fetchPersonalVideos, uploadPersonalVideo, deletePersonalVideo, lockerLinksAreSigned, uploadFile, auth } from '../services/backendService';
 import { captureVideoPoster } from '../services/videoPoster';
 
 const VIDEO_RE = /\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|mpg|mpeg|ts|ogv)$/i;
@@ -29,7 +29,10 @@ const PersonalVideoLocker: React.FC<{ onPlay: (video: Video) => void }> = ({ onP
   const [videos, setVideos] = useState<Video[]>([]);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [signedLinks, setSignedLinks] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
   const uid = auth.currentUser?.uid;
+  useEffect(() => { lockerLinksAreSigned().then(setSignedLinks).catch(() => {}); }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,9 +81,15 @@ const PersonalVideoLocker: React.FC<{ onPlay: (video: Video) => void }> = ({ onP
   };
 
   const remove = async (id: string) => {
-    if (!window.confirm('Remove this from your locker?')) return;
-    await deletePersonalVideo(id);
-    setVideos(prev => prev.filter(v => v.id !== id));
+    if (!window.confirm('Delete this film from your locker? The uploaded copy is deleted too, and this cannot be undone.')) return;
+    setRemoving(id);
+    try {
+      const hosted = await deletePersonalVideo(id);
+      setVideos(prev => prev.filter(v => v.id !== id));
+      if (hosted === 'kept-no-owner-record') alert('Removed from your locker. The uploaded copy could not be matched to your account, so it was not deleted. Contact support to have it removed.');
+    } catch (e: any) {
+      alert(e?.message || 'Could not remove this film. Try again.');
+    } finally { setRemoving(null); }
   };
 
   return (
@@ -90,7 +99,9 @@ const PersonalVideoLocker: React.FC<{ onPlay: (video: Video) => void }> = ({ onP
         <Lock size={16} className="text-[#D0BCFF] mt-0.5 shrink-0" />
         <div className="flex-1">
           <p className="text-[11px] font-black uppercase tracking-widest text-white">Your private movie & TV locker</p>
-          <p className="text-[10px] text-white/40 mt-1 leading-relaxed">Bring your own movie and TV collection — upload a folder and stream it in Cinema from any device you sign in on. These titles are <span className="text-white/70 font-bold">private to you and are never shared, posted, or discoverable</span>.</p>
+          <p className="text-[10px] text-white/40 mt-1 leading-relaxed">Bring your own movie and TV collection — upload a folder and stream it in Cinema from any device you sign in on. These titles are <span className="text-white/70 font-bold">never shared, posted, or listed anywhere on Plajah</span>. {signedLinks && !videos.some(v => !v.privateVideoId && !v.muxUploadId)
+            ? 'Only your account can open them.'
+            : 'Video addresses are not locked for every film yet: someone who has the exact address of one could open it.'}</p>
         </div>
         <label className="flex items-center gap-2 px-5 py-2.5 bg-white text-black rounded-full text-[10px] font-black uppercase tracking-widest cursor-pointer hover:bg-[#D0BCFF] transition-all shrink-0">
           <FolderUp size={14} /> Upload
@@ -131,7 +142,7 @@ const PersonalVideoLocker: React.FC<{ onPlay: (video: Video) => void }> = ({ onP
                   <h4 className="text-xs font-black truncate uppercase tracking-tight text-white">{v.tvMetadata?.seriesTitle ? `S${v.tvMetadata.seasonNumber || 1}·E${v.tvMetadata.episodeNumber || ''}` : v.title}</h4>
                 </div>
               </button>
-              <button onClick={() => remove(v.id)} title="Remove from locker" className="absolute top-2 right-2 z-10 p-2 rounded-full bg-black/60 text-white/60 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-all"><Trash2 size={13} /></button>
+              <button onClick={() => remove(v.id)} disabled={removing === v.id} title="Delete from locker" aria-label="Delete from locker" className="absolute top-2 right-2 z-10 p-2 rounded-full bg-black/60 text-white/60 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-all">{removing === v.id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}</button>
             </motion.div>
           ))}
         </div>

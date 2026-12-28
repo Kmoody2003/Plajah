@@ -35,6 +35,13 @@ export class TreeOcclusion {
     }
   }
 
+  /** the trees within `r` metres */
+  near(x: number, z: number, r: number): TreePt[] {
+    const out: TreePt[] = [], c = this.cell;
+    for (let gx = Math.floor((x - r) / c); gx <= Math.floor((x + r) / c); gx++) for (let gz = Math.floor((z - r) / c); gz <= Math.floor((z + r) / c); gz++) for (const t of this.grid.get(gx * 65536 + gz) ?? []) if (Math.hypot(t.x - x, t.z - z) <= r) out.push(t);
+    return out;
+  }
+
   clear(): void { this.grid.clear(); this.count = 0; }
 
   /**

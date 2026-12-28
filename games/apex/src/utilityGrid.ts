@@ -126,6 +126,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   const clock = typeof performance !== 'undefined' ? () => performance.now() : () => Date.now();
   let tl = clock();
   const lap = (stage: string): void => { const t = clock(); inp.log?.(stage, Math.round(t - tl)); stats['ms_' + stage] = Math.round(t - tl); tl = t; };
+  let y0 = clock(); const due = (): boolean => clock() - y0 > 5;                  // inside the long loops too: a stage was up to two seconds in one go
 
   // ── the street network, undirected, and what each street serves ──
   const U: UEdge[] = [], repOf = new Map<number, number>();
@@ -245,7 +246,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   const compLoad = new Map<number, number>();
   for (const [ni, kw] of loadAt) { const c = comp.get(ni)!; compLoad.set(c, (compLoad.get(c) ?? 0) + kw); }
   let lastPass = false;
-  for (let guard = 0; guard < 120; guard++) {
+  for (let guard = 0; guard < 120; guard++) { if (due()) { yield; y0 = clock(); }
     const D = dijkstra(subs.map((s) => s.node), len, RURAL_REACH + 1);
     let pick = -1, pv = 0;
     for (const [ni, kw] of loadAt) {
@@ -350,7 +351,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   const cx = (c: number): number => inp.bounds.x0 + (c % NX + 0.5) * G, cz = (c: number): number => inp.bounds.z0 + (Math.floor(c / NX) + 0.5) * G;
   const KIND = new Uint8Array(NX * NZ);     // 0 open, 1 built-up, 2 water
   const COST = new Float32Array(NX * NZ);
-  for (let c = 0; c < NX * NZ; c++) {
+  for (let c = 0; c < NX * NZ; c++) { if ((c & 255) === 0 && due()) { yield; y0 = clock(); }
     const x = cx(c), z = cz(c);
     if (water(x, z)) { KIND[c] = 2; COST[c] = 30; continue; }
     const nb = bk.sum(x, z, 70);
@@ -400,7 +401,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
     return -1;
   };
   let ugKm = 0, subKm = 0, ohKm = 0;
-  for (const [ia, ib] of links) {
+  for (const [ia, ib] of links) { if (due()) { yield; y0 = clock(); }
     const A = T[ia], B = T[ib];
     const path = route(cellOf(A.x, A.z), cellOf(B.x, B.z));
     if (!path) { lines.push({ from: A.id, to: B.id, kind: 'underground', pts: [[A.x, A.z], [B.x, B.z]] }); continue; }
@@ -477,7 +478,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   const poles: Pole[] = [], wires: [number, number][] = [], covers: Cover[] = [];
   // poles on the +normal side of each street (the far side from the hydrants), ~40 m apart in town, ~50 m out of town
   const endPole = new Map<string, number>();     // `${street}:${node}` -> the pole nearest that end
-  for (const ui of feeder) {
+  for (const ui of feeder) { if (due()) { yield; y0 = clock(); }
     const u = U[ui], pts = u.e.pts;
     if (u.dense) {     // underground in the core: vault lids in the street
       walk(pts, 110, 40, (x, z, ux, uz) => { const o = u.e.half * 0.45, X = x - uz * o, Z = z + ux * o; if (coverOk(X, Z)) covers.push({ x: X, z: Z, rot: Math.atan2(ux, uz), kind: 'electric' }); });
@@ -506,7 +507,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
     if (first >= 0) { endPole.set(ui + ':' + u.a, first); endPole.set(ui + ':' + u.b, prev); }   // the street's points run from its node a to b
   }
   // across each junction: the end pole of a street to the nearest end pole of the street that feeds it
-  for (const ui of feeder) {
+  for (const ui of feeder) { if (due()) { yield; y0 = clock(); }
     const u = U[ui];
     for (const n of [u.a, u.b]) {
       const mine = endPole.get(ui + ':' + n); if (mine === undefined) continue;

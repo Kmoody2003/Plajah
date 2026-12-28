@@ -58,7 +58,8 @@ export const gameRules = (id: unknown): GameRules | null => (typeof id === 'stri
  */
 export const PLAY_ONLY_GAMES: ReadonlySet<string> = new Set([
   'ravencrest', 'era-clash-2d', 'era-clash-3d', 'apex-elohim', 'rift-realm', 'lexicon',
-  'kith-circuit', 'kith-tennis', 'kith-kombat', 'kith-crystals', 'kith-rhythm', 'kith-quest',
-  'sketch-rush', 'brain-rush', 'crowd-says', 'impostor-night', 'firstlight', 'solitaire', 'blackjack', 'pool',
+  'kith-circuit', 'kith-tennis', 'kith-kombat', 'kith-crystals', 'kith-rhythm', 'kith-quest', 'kith-prism',
+  'sketch-rush', 'brain-rush', 'crowd-says', 'impostor-night', 'firstlight', 'solitaire', 'blackjack',
+  'pool', 'table-tennis', 'foosball', 'darts', 'air-hockey', 'bowling', 'skee-ball',
 ]);
 export const canLogPlay = (id: unknown): boolean => !!gameRules(id) || (typeof id === 'string' && PLAY_ONLY_GAMES.has(id));

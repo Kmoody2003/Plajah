@@ -40,11 +40,12 @@ import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import ScrollableTabRow from './ScrollableTabRow';
 import ChipRail from './ui/ChipRail';
 import PlajahPlusBanner from './PlajahPlusBanner';
-import { fetchPublicClubs, fetchVideoById } from '../services/backendService';
+import { fetchPersonalVideoById, fetchPublicClubs, fetchVideoById } from '../services/backendService';
 import HoverPreviewThumb, { previewSourceFor } from './HoverPreviewThumb';
 import { getContinueWatching, removeEntry, WatchEntry } from '../services/watchHistoryService';
 import { shareAsset, buildShareUrl } from '../services/deepLinkService';
 import ShareButton from './ShareButton';
+import { findWatchedTitle } from '../services/resumeLookup';
 import PersonalVideoLocker from './PersonalVideoLocker';
 import type { Club } from '../types';
 import TaleoFilmMuseum from './TaleoFilmMuseum';
@@ -62,9 +63,9 @@ import {
   findPlayableFilmById,
 } from './taleo/ClassicCinemaDossier';
 import { getDirectorProfile, type ClassicDirectorProfile } from '../data/classicDirectors';
-import {
 import { isHeldRecord } from '../data/heldFilms';
 import { heldFilmsOpen } from '../services/heldFilmGate';
+import {
   getCharactersForFilm,
   getHalloweenStoryIntelBundle,
   type HalloweenCharacterWithActor,
@@ -501,13 +502,12 @@ const HomeView: React.FC<{
       onSelectMovie(platMatch._original || platMatch);
       return;
     }
-    // 3. Remote fallback: videos -> albums -> archive.org
-    const v = await fetchVideoById(cleanId).catch(() => null);
-    if (v) { onSelectMovie(v); return; }
-    const alb = await fetchProjectFromCloud(cleanId).catch(() => null);
-    if (alb) { onSelectMovie(alb); return; }
-    const remoteArch = await fetchArchiveVideoById(cleanId).catch(() => null);
-    if (remoteArch) onSelectArchiveItem(remoteArch);
+    // 3. Remote: the viewer's own locker (locker ids only), then videos -> albums -> archive.org
+    const found = await findWatchedTitle(cleanId, {
+      personal: fetchPersonalVideoById, video: fetchVideoById, album: fetchProjectFromCloud, archive: fetchArchiveVideoById,
+    });
+    if (found?.kind === 'ITEM') onSelectMovie(found.item);
+    else if (found) onSelectArchiveItem(found.archive);
   };
   const handleRemoveContinueWatching = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -789,7 +789,7 @@ const HomeView: React.FC<{
                       <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/40"><div className="h-full bg-[#3FBE85]" style={{ width: `${pct}%` }} /></div>
                     </div>
                     <h4 className="mt-2 text-xs font-black uppercase tracking-tight truncate text-white/85 group-hover:text-white transition-colors">{e.title || 'Untitled'}</h4>
-                    <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{e.completed ? 'Watched' : `${Math.round(pct)}% · Resume`}</p>
+                    <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{e.completed ? 'Watched' : e.positionUnknown ? 'Opened' : `${Math.round(pct)}% · Resume`}</p>
                   </motion.div>
                 );
               })}
@@ -2554,12 +2554,11 @@ const LibraryView: React.FC<{
     if (archMatch) { onSelectArchiveItem(archMatch); return; }
     const localMatch = localContent.find(a => a.id === w.id);
     if (localMatch) { onSelectMovie(localMatch); return; }
-    const v = await fetchVideoById(w.id).catch(() => null);
-    if (v) { onSelectMovie(v); return; }
-    const alb = await fetchProjectFromCloud(w.id).catch(() => null);
-    if (alb) { onSelectMovie(alb); return; }
-    const remoteArch = await fetchArchiveVideoById(w.id).catch(() => null);
-    if (remoteArch) onSelectArchiveItem(remoteArch);
+    const found = await findWatchedTitle(w.id, {
+      personal: fetchPersonalVideoById, video: fetchVideoById, album: fetchProjectFromCloud, archive: fetchArchiveVideoById,
+    });
+    if (found?.kind === 'ITEM') onSelectMovie(found.item);
+    else if (found) onSelectArchiveItem(found.archive);
   };
 
   const filteredVaultCatalog = useMemo(() => {
@@ -2821,9 +2820,9 @@ const FilmClubsView: React.FC<{
 );
 
 // ── Stale-While-Revalidate Session Cache (eliminates remount skeleton flash & duplicate traffic) ──
+interface TaleoSessionSnapshot {
   /** Loaded for someone who keeps the held films (data/heldFilms.ts)? */
   heldOpen: boolean;
-interface TaleoSessionSnapshot {
   movies: ArchiveVideo[];
   tvSeries: ArchiveVideo[];
   genreCollections: GenreCollection[];
@@ -2843,10 +2842,10 @@ let taleoSessionCache: TaleoSessionSnapshot | null = null;
 const TALEO_CACHE_TTL_MS = 5 * 60 * 1000;
 
 // ── MoviesTVView ───────────────────────────────────────────────────────────────
+const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNavigate }) => {
   // App.tsx draws this page afresh when the answer changes; what was remembered for the other answer is dropped.
   const heldOpen = heldFilmsOpen();
   if (taleoSessionCache && taleoSessionCache.heldOpen !== heldOpen) taleoSessionCache = null;
-const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNavigate }) => {
   const [movies, setMovies] = useState<ArchiveVideo[]>(() => taleoSessionCache?.movies ?? [
     ...CURATED_HALLOWEEN_FILMS,
     ...CURATED_ANIME_AND_ANIMATION_FILMS,

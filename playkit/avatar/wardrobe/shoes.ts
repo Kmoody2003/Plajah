@@ -87,11 +87,11 @@ export function buildShoes(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec)
     cap(b, rings[K - 1], [cx[K - 1], soleY + (top[K - 1] - soleY) * 0.45, z1 + 0.006], skinAt(soleY, z1), false);
     // boots: a shaft up the shin
     if (t.cut.shaft !== undefined) {
-      const hip = map.joints[`${side}UpperLeg`], shaftY = ankle.y + (hip.y - ankle.y) * (1 - t.cut.shaft) * 0.85 + 0.04;
+      const hip = map.joints[`${side}UpperLeg`], shaftY = ankle.y + (hip.y - ankle.y) * (1 - t.cut.shaft) * 0.85 + 0.04, under = t.shaftUnder;
       const shaftRings: number[][] = [];
       const S = 8;
       for (let k = 0; k <= S; k++) {
-        const y = collarY - 0.03 + (shaftY - collarY + 0.03) * (k / S);
+        const y = collarY - 0.03 + ((under ? Math.min(shaftY, ankle.y + 0.045) : shaftY) - collarY + 0.03) * (k / S);
         const tL = (y - ankle.y) / (map.joints[`${side}LowerLeg`].y - ankle.y);
         const c = ankle.clone().lerp(map.joints[`${side}LowerLeg`], Math.max(0, tL));
         // (only the ankle's own ring of skin: at the collar the foot's top runs out to the toes, and measuring it made
@@ -102,7 +102,7 @@ export function buildShoes(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec)
         for (let q = 0; q < M; q++) {
           const a = (q / M) * Math.PI * 2;
           ring.push(b.pos.length / 3);
-          b.pos.push(c.x + Math.cos(a) * (rx + off + 0.004), y, c.z + Math.sin(a) * (rz + off + 0.006));
+          b.pos.push(c.x + Math.cos(a) * (rx + (under ? 0.001 : off + 0.004)), y, c.z + Math.sin(a) * (rz + (under ? 0.001 : off + 0.006)));
           const w = Math.min(1, Math.max(0, (y - ankle.y) / 0.06));
           b.skin.push([footB, shinB, 1 - w, w]);
         }

@@ -638,7 +638,8 @@ export class Vegetation {
         const sc = 0.85 + ihash(i, j, 4) * 1.35 + patch * 0.50;
         const dry = s.sand > 0.4 ? 0.50 : 0;
         const g = 0.40 + ihash(i, j, 6) * 0.28;
-        return { scale: sc, col: [0.22 + dry * 0.30 + ihash(i, j, 7) * 0.12, g * (0.94 + (1 - dry) * 0.32), 0.12 + ihash(i, j, 8) * 0.08] };
+        // near a plain grey: the leaf picture is green already, and a green tint over it made every wood glow neon (green 4.4 x red; a leaf is 1.8)
+        return { scale: sc, col: [g * (1.12 + dry * 0.5) + ihash(i, j, 7) * 0.12, g * 1.02, g * (1.05 - dry * 0.3) + ihash(i, j, 8) * 0.08] };
       },
     };
     // rocks: 2K v4 PBR stone-rubble textured crags with mossy woodland caps on slopes, dunes and woods

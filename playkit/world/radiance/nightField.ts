@@ -8,6 +8,10 @@
 // street round it, a row of facades glows from the pools at its feet, and headlamps brighten the walls they run between. The grid keeps its light from step
 // to step, so the bounces add up over a few frames at a fraction of a millisecond each.
 //
+// By day the sun is one more source. Every open cell asks once whether the sun reaches its ground and the walls beside it (past the roofs in the way), and
+// what is lit sends its own colour back: a sunlit brick front warms the pavement and the shaded side of the street. Nothing is worked out again until the
+// sun has moved, or the grid has moved on over new ground; once the bounces have settled the grid stands still.
+//
 // No three.js here: plain numbers in, two float arrays out.
 
 export interface NightSource {
@@ -23,11 +27,17 @@ export interface NightSource {
   /** stands still: its light on the grid is worked out once */
   fixed?: boolean;
 }
+export interface DaySun { /** towards the sun, unit */ x: number; y: number; z: number; /** its light on a face turned to it */ r: number; g: number; b: number }
+/** what the field asks the world. `top`: the height of the roof standing at a place (undefined or below ground: none). `paint`: how much light the ground sends
+ *  back there, or, inside a building, its walls */
+export interface NightPlace { solid(x: number, z: number): boolean; ground(x: number, z: number): number; top?(x: number, z: number): number; paint?(x: number, z: number, solid: boolean, out: number[]): void }
 export interface NightCaster { x: number; y: number; z: number; yaw: number; halfW: number; halfH: number; halfL: number }
 
 export const NIGHT_SOURCES = 28, NIGHT_CASTERS = 6;
 /** cells a side, metres a cell, vec4s a cell */
 export const NIGHT_GRID = 48, NIGHT_CELL = 4, NIGHT_LAYERS = 5;
+/** steps for the light to have gone round (it loses a quarter or more each) */
+const SETTLE = 24;
 const N = NIGHT_GRID, C = NIGHT_CELL, CELLS = N * N;
 /** the four ways light travels: +x, -x, +z, -z */
 const STEP = [1, -1, N, -N], OPP = [1, 0, 3, 2], DX = [1, -1, 0, 0], DZ = [0, 0, 1, -1];
@@ -60,14 +70,24 @@ export class NightField {
   wall = 0.42; ground = 0.2;
   /** light leaving the buildings' own windows and shopfronts at street level */
   windows: [number, number, number] = [0, 0, 0];
+  /** the sun, or null when it is down (or the player is underground). Needs `top` and `paint` */
+  sun: DaySun | null = null;
+  /** metres up over which the bounced light thins to a third: lamps light a street's foot, the sun its whole height */
+  tall = 11;
+  /** cells still to ask the sun (0 = settled) */
+  get waiting(): number { return this.ask.length; }
 
   private ready = false;
   private flux = new Float32Array(CELLS * 12); private next = new Float32Array(CELLS * 12);
   private solid = new Uint8Array(CELLS); private level = new Float32Array(CELLS);
   private still = new Float32Array(CELLS * 3); private lit = new Float32Array(CELLS * 3);
   private stillKey = '';
+  private paint = new Float32Array(CELLS * 3);                                   // open: the ground's colour; built: the walls'
+  private open = new Float32Array(CELLS * 2);                                    // how much of the sun reaches the ground, and the walls 9 m up
+  private day = new Float32Array(CELLS * 3); private face = new Float32Array(CELLS * 12);      // light the ground throws up; light a sunlit wall sends each way
+  private ask: number[] = []; private asked: [number, number, number] | null = null; private sunKey = ''; private settle = 0; private hadSun = false; private lamps = false;
 
-  constructor(private readonly place: { solid(x: number, z: number): boolean; ground(x: number, z: number): number }) {}
+  constructor(private readonly place: NightPlace) {}
 
   groundAt(x: number, z: number): number { return this.place.ground(x, z); }
 
@@ -77,13 +97,15 @@ export class NightField {
   private recentre(x: number, z: number): void {
     const ox = (Math.round(x / C) - N / 2) * C, oz = (Math.round(z / C) - N / 2) * C, sx = (ox - this.originX) / C, sz = (oz - this.originZ) / C;
     if (this.ready && Math.abs(sx) < 5 && Math.abs(sz) < 5) return;
-    const keep = this.ready && Math.abs(sx) < N && Math.abs(sz) < N, solid = new Uint8Array(CELLS), level = new Float32Array(CELLS), flux = this.next; flux.fill(0);
+    const keep = this.ready && Math.abs(sx) < N && Math.abs(sz) < N, solid = new Uint8Array(CELLS), level = new Float32Array(CELLS), paint = new Float32Array(CELLS * 3), open = new Float32Array(CELLS * 2), flux = this.next, rgb = [0.2, 0.2, 0.2]; flux.fill(0);
+    const was = new Set(this.ask); this.ask = [];
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const c = j * N + i, a = i + sx, b = j + sz;
-      if (keep && a >= 0 && b >= 0 && a < N && b < N) { const o = b * N + a; solid[c] = this.solid[o]; level[c] = this.level[o]; for (let k = 0; k < 12; k++) flux[c * 12 + k] = this.flux[o * 12 + k]; }
-      else { const wx = ox + (i + 0.5) * C, wz = oz + (j + 0.5) * C; solid[c] = this.place.solid(wx, wz) ? 1 : 0; level[c] = this.place.ground(wx, wz); }
+      if (keep && a >= 0 && b >= 0 && a < N && b < N) { const o = b * N + a; solid[c] = this.solid[o]; level[c] = this.level[o]; for (let k = 0; k < 12; k++) flux[c * 12 + k] = this.flux[o * 12 + k]; for (let k = 0; k < 3; k++) paint[c * 3 + k] = this.paint[o * 3 + k]; open[c * 2] = this.open[o * 2]; open[c * 2 + 1] = this.open[o * 2 + 1]; if (was.has(o)) this.ask.push(c); }
+      else { const wx = ox + (i + 0.5) * C, wz = oz + (j + 0.5) * C; solid[c] = this.place.solid(wx, wz) ? 1 : 0; level[c] = this.place.ground(wx, wz);
+        if (this.place.paint) { this.place.paint(wx, wz, !!solid[c], rgb); paint.set(rgb, c * 3); } if (!solid[c]) this.ask.push(c); }
     }
-    this.next = this.flux; this.flux = flux; this.solid = solid; this.level = level; this.originX = ox; this.originZ = oz; this.ready = true; this.stillKey = '';
+    this.next = this.flux; this.flux = flux; this.solid = solid; this.level = level; this.paint = paint; this.open = open; this.originX = ox; this.originZ = oz; this.ready = true; this.stillKey = ''; this.sunKey = ''; this.settle = SETTLE;
   }
 
   /** light landing on the ground of every cell a source reaches */
@@ -101,9 +123,40 @@ export class NightField {
     }
   }
 
+  /** is the sun seen from `up` metres over this cell, past every roof within 400 m? */
+  private sees(c: number, up: number, s: DaySun): number {
+    const h = Math.hypot(s.x, s.z), y0 = this.level[c] + up; if (h < 1e-3) return 1;
+    const ux = s.x / h, uz = s.z / h, rise = s.y / h, x = this.originX + (c % N + 0.5) * C, z = this.originZ + (((c / N) | 0) + 0.5) * C;
+    for (let d = C; d < 400; d += d < 60 ? 3.5 : 9) { const y = y0 + rise * d; if (y > y0 + 330) break; const t = this.place.top!(x + ux * d, z + uz * d); if (t > y) return Math.max(0, 1 - (t - y) / (1.5 + d * 0.02)); }
+    return 1;
+  }
+  /** a few cells a frame ask the sun; then what is lit is put in its own colour */
+  private daylight(most: number): void {
+    const s = this.sun; if (!this.place.top || !this.place.paint) return;
+    if (!s || s.y < 0.02) { if (this.hadSun) { this.hadSun = false; this.day.fill(0); this.face.fill(0); this.asked = null; this.sunKey = ''; this.settle = SETTLE; } return; }
+    if (!this.asked || s.x * this.asked[0] + s.y * this.asked[1] + s.z * this.asked[2] < 0.9994) { this.asked = [s.x, s.y, s.z]; this.ask = []; for (let c = 0; c < CELLS; c++) if (!this.solid[c]) this.ask.push(c); }   // two degrees
+    const key = `${s.x.toFixed(2)},${s.y.toFixed(2)},${s.z.toFixed(2)},${s.r.toFixed(1)},${s.g.toFixed(1)},${s.b.toFixed(1)},${this.ground.toFixed(2)}`;
+    if (key === this.sunKey && !this.ask.length) return;
+    for (let n = 0; n < most && this.ask.length; n++) { const c = this.ask.pop()!; this.open[c * 2] = this.sees(c, 0.5, s); this.open[c * 2 + 1] = this.sees(c, 9, s); }
+    this.sunKey = key; this.hadSun = true; this.settle = SETTLE;
+    const E = [s.r, s.g, s.b], P = this.paint, wet = this.ground / 0.2;
+    for (let c = 0; c < CELLS; c++) {
+      if (this.solid[c]) continue;
+      const i = c % N, j = (c / N) | 0, g = this.open[c * 2] * s.y * wet, w = this.open[c * 2 + 1] * 0.45;
+      for (let k = 0; k < 3; k++) this.day[c * 3 + k] = E[k] * g * P[c * 3 + k];
+      for (let d = 0; d < 4; d++) {
+        const a = i - DX[d], b = j - DZ[d], from = c - STEP[d], lit = a >= 0 && b >= 0 && a < N && b < N && this.solid[from] ? Math.max(0, DX[d] * s.x + DZ[d] * s.z) * w : 0;
+        for (let k = 0; k < 3; k++) this.face[c * 12 + d * 3 + k] = lit ? E[k] * lit * P[from * 3 + k] : 0;
+      }
+    }
+  }
+
   /** once a frame: sources and casters are filled in by the game, the grid follows x,z */
   step(x: number, z: number, bounces = 2): void {
-    this.recentre(x, z);
+    this.recentre(x, z); this.daylight(110);
+    const lamps = this.sources.length > 0 || this.windows[0] > 0; if (lamps !== this.lamps) { this.lamps = lamps; this.settle = SETTLE; }
+    if (!lamps && this.settle <= 0) return;                                      // the sun alone, and its light has gone round: nothing to do
+    this.settle--;
     let key = '';
     for (const s of this.sources) if (s.fixed) key += `${s.x | 0},${s.z | 0},${(s.r * 4) | 0};`;
     if (key !== this.stillKey) { this.stillKey = key; this.still.fill(0); for (const s of this.sources) if (s.fixed) this.pool(s, this.still); }
@@ -115,7 +168,7 @@ export class NightField {
 
   /** the light goes one cell further */
   private move(): void {
-    const F = this.flux, G = this.next, solid = this.solid, lit = this.lit, up = this.ground, wall = this.wall, win = this.windows;
+    const F = this.flux, G = this.next, solid = this.solid, lit = this.lit, up = this.ground, wall = this.wall, win = this.windows, P = this.place.paint ? this.paint : null;
     for (let c = 0; c < CELLS; c++) {
       const o = c * 12;
       if (solid[c]) { for (let k = 0; k < 12; k++) G[o + k] = 0; continue; }
@@ -124,10 +177,10 @@ export class NightField {
         const a = i - DX[d], b = j - DZ[d], inside = a >= 0 && b >= 0 && a < N && b < N, from = c - STEP[d], q = o + d * 3, back = o + OPP[d] * 3;
         for (let k = 0; k < 3; k++) {
           // a quarter of what the ground throws up leaves each way; a wall behind sends back what ran into it, and its own windows' light
-          const own = lit[c * 3 + k] * up * 0.25;
+          const own = (lit[c * 3 + k] * up + this.day[c * 3 + k]) * 0.25;
           let v = own;
           if (inside && !solid[from]) { const p = from * 12; v += F[p + d * 3 + k] * 0.76 + (F[p + ((d + 2) & 3) * 3 + k] + F[p + (((d + 2) & 3) ^ 1) * 3 + k]) * 0.05; }
-          else if (inside) v += F[back + k] * wall + lit[c * 3 + k] * wall * 0.3 + win[k];
+          else if (inside) { const w = P ? Math.min(0.7, 0.06 + P[from * 3 + k]) : wall; v += F[back + k] * w + lit[c * 3 + k] * w * 0.3 + win[k] + this.face[o + d * 3 + k]; }      // a wall sends back its own colour
           G[q + k] = v;
         }
       }
@@ -140,7 +193,7 @@ export class NightField {
     for (let c = 0; c < CELLS; c++) {
       const o = c * NIGHT_LAYERS * 4, p = c * 12;
       for (let d = 0; d < 4; d++) for (let k = 0; k < 3; k++) g[o + d * 4 + k] = F[p + d * 3 + k];
-      for (let k = 0; k < 3; k++) g[o + 16 + k] = lit[c * 3 + k] * this.ground;
+      for (let k = 0; k < 3; k++) g[o + 16 + k] = lit[c * 3 + k] * this.ground + this.day[c * 3 + k];
       g[o + 19] = this.level[c];
     }
     // inside the walls the shader still blends: give those cells their open neighbours' light, so facades are not dark at their feet
@@ -162,7 +215,7 @@ export class NightField {
 export const NIGHT_BUFFER_FLOATS = 8 + NIGHT_SOURCES * 12 + NIGHT_CASTERS * 8 + CELLS * NIGHT_LAYERS * 4;
 /** the header: sources, casters, amount (0 = day), bounce, the grid's corner */
 export function packNight(f: NightField, amount: number, bounce: number, out: Float32Array): void {
-  out.set([f.sourceCount, f.casterCount, amount, bounce, f.originX, f.originZ, 0, 0], 0);
+  out.set([f.sourceCount, f.casterCount, amount, bounce, f.originX, f.originZ, f.tall, 0], 0);
   out.set(f.sourceData, 8); out.set(f.casterData, 8 + NIGHT_SOURCES * 12); out.set(f.grid, 8 + NIGHT_SOURCES * 12 + NIGHT_CASTERS * 8);
 }
 /** the same light for WGSL (render/nightRadiance.ts is the three.js twin): nightAt() gives each lamp's light and direction, nightBounce() the ambient part */
@@ -196,7 +249,7 @@ fn nightBounce(p: vec3f, n: vec3f) -> vec3f {
     let a = m & 1u; let b = m >> 1u; let q = ((u32(c.y) + b) * ${NIGHT_GRID}u + u32(c.x) + a) * ${NIGHT_LAYERS}u;
     let k = select(1.0 - f.x, f.x, a == 1u) * select(1.0 - f.y, f.y, b == 1u); let up = night.grid[q + 4u];
     let side = night.grid[q + wx].xyz * w.x + night.grid[q + wz].xyz * w.z; let all = night.grid[q].xyz + night.grid[q + 1u].xyz + night.grid[q + 2u].xyz + night.grid[q + 3u].xyz;
-    o += (side * 1.6 + up.xyz * sat(0.5 - n.y * 0.5) + all * w.y * 0.22) * k * exp(max(p.y - up.w, 0.0) / -11.0);
+    o += (side * 1.6 + up.xyz * sat(0.5 - n.y * 0.5) + all * w.y * 0.22) * k * exp(max(p.y - up.w, 0.0) / -night.spare.x);
   }
   return o * smoothstep(0.0, 5.0, edge) * night.on * night.bounce;
 }`;

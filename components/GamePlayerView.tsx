@@ -70,7 +70,7 @@ const GamePlayerView: React.FC<GamePlayerViewProps> = ({ game, onBack }) => {
             src={game.url}
             className="w-full h-full border-none"
             title={game.title}
-            allow="autoplay; fullscreen; gamepad"
+            allow="autoplay; fullscreen; gamepad; xr-spatial-tracking"
           />
           
           <div className="absolute bottom-3 right-3 sm:bottom-8 sm:right-8 opacity-80 sm:opacity-0 group-hover:opacity-100 transition-all">

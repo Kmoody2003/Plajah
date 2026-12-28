@@ -8,7 +8,8 @@
 //   c = ap.apply(c);           // linear HDR colour, before bloom and grade
 //   ap.set({ density, falloff, color, sunColor, sunDir });   // every frame, from the weather
 //
-// Sky pixels (and anything past maxDist, like the sky dome) are left alone: the sky already carries its atmosphere.
+// Sky pixels (nothing written to the depth, so it is still 1) are left alone: the sky already carries its atmosphere. Land past maxDist keeps the haze of
+// maxDist: it used to get none at all, and far hills stood bright and sharp behind a hazy city with a hard line between (2026-12-27).
 
 import * as THREE from 'three/webgpu';
 import { Fn, If, float, vec3, vec4, uniform, uv, exp, max, min, pow, dot, normalize, clamp, abs, getViewPosition } from 'three/tsl';
@@ -36,7 +37,7 @@ export function aerialPerspective(depthTex: any, camera: THREE.Camera, o: { maxD
   const uCamPos = uniform(new THREE.Vector3()).onRenderUpdate(() => camPos.setFromMatrixPosition(camera.matrixWorld));
   const uDensity = uniform(0.00016), uFalloff = uniform(1 / 410), uBaseY = uniform(0);
   const uColor = uniform(new THREE.Color(0.62, 0.74, 0.88)), uSunCol = uniform(new THREE.Color(1, 0.95, 0.85)), uSunDir = uniform(new THREE.Vector3(0, 1, 0));
-  const maxDist = float(o.maxDist ?? 4500), mieK = float(o.mie ?? 0.55);
+  const maxDist = float(o.maxDist ?? 12000), mieK = float(o.mie ?? 0.55);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apply = (color: any): any => Fn(() => {
@@ -48,7 +49,7 @@ export function aerialPerspective(depthTex: any, camera: THREE.Camera, o: { maxD
     const rawDist = ray.length();
     const dist = min(rawDist, maxDist).toVar();
     // the sky dome carries its own atmosphere: hazing it again washed out the frame's blue (-15 tone points at the hero spot)
-    If(d.greaterThanEqual(0.9999).or(rawDist.greaterThan(maxDist)), () => { dist.assign(0); });
+    If(d.greaterThanEqual(0.9999999), () => { dist.assign(0); });
     const dir = normalize(ray);
     // optical depth through exp(-falloff * (y - base)) from the camera along dir for `dist` metres (analytic; the |dy| guard keeps level rays finite)
     const h0 = max(uCamPos.y.sub(uBaseY), float(0));

@@ -120,8 +120,10 @@ export function rigPose(want: Record<string, number>, gaze: Gaze, out: Record<st
   }
   // the lips stay sealed over a part-open jaw only as far as the jaw is open
   if (out.mouthClose) set(out, 'mouthClose', Math.min(out.mouthClose, out.jawOpen ?? 0));
+  // the kit's funnel bares both rows of teeth; a spoken O is a small round hole: mostly pucker, a little funnel
+  if (out.mouthFunnel) { const f = out.mouthFunnel; set(out, 'mouthPucker', Math.max(out.mouthPucker ?? 0, Math.min(1, f * 1.25))); set(out, 'mouthFunnel', f * 0.35); }
   // a pucker and a wide smile fight: the pucker narrows what the corners can do
-  const pucker = Math.max(out.mouthPucker ?? 0, (out.mouthFunnel ?? 0) * 0.6);
+  const pucker = out.mouthPucker ?? 0;
   if (pucker > 0) for (const s of ['Left', 'Right']) for (const ch of ['mouthSmile', 'mouthStretch', 'mouthDimple']) if (out[ch + s]) set(out, ch + s, out[ch + s] * (1 - 0.7 * pucker));
   // Couple the upper lip to the nose and support open smiles with the lower lip.
   // Preserve stronger authored channels and keep the two sides independent.
@@ -472,18 +474,12 @@ export interface FormantTrack {
   fric: Float32Array;
 }
 
-/** Goertzel single-frequency spectral magnitude squared on a Hann-windowed audio slice. */
-function goertzelPower(samples: ArrayLike<number>, start: number, len: number, freqHz: number, sampleRate: number): number {
+/** Goertzel single-frequency spectral magnitude squared of a windowed audio slice. */
+function goertzelPower(x: Float64Array, len: number, freqHz: number, sampleRate: number): number {
   const k = Math.max(1, Math.round((len * freqHz) / sampleRate));
-  const w = (2 * Math.PI * k) / len;
-  const coeff = 2 * Math.cos(w);
+  const coeff = 2 * Math.cos((2 * Math.PI * k) / len);
   let s0 = 0, s1 = 0, s2 = 0;
-  for (let i = 0; i < len; i++) {
-    const win = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / Math.max(1, len - 1));
-    s0 = samples[start + i] * win + coeff * s1 - s2;
-    s2 = s1;
-    s1 = s0;
-  }
+  for (let i = 0; i < len; i++) { s0 = x[i] + coeff * s1 - s2; s2 = s1; s1 = s0; }
   return Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2) / (len * len + 1e-12);
 }
 
@@ -502,11 +498,13 @@ export function extractFormantTrack(samples: ArrayLike<number>, sampleRate: numb
   const rawFric = new Float32Array(frames);
 
   const nyq = sampleRate * 0.48;
-  const bandAvg = (start: number, len: number, freqs: readonly number[]) => {
+  // the Hann window is worked out once, not for every sample of all twelve bands of every frame (1.2 s for one line, 2026-12-26)
+  let hann = new Float64Array(0); const slice = new Float64Array(win);
+  const bandAvg = (len: number, freqs: readonly number[]) => {
     let sum = 0, cnt = 0;
     for (const f of freqs) {
       if (f >= nyq) continue;
-      sum += Math.sqrt(goertzelPower(samples, start, len, f, sampleRate));
+      sum += Math.sqrt(goertzelPower(slice, len, f, sampleRate));
       cnt++;
     }
     return cnt ? sum / cnt : 0;
@@ -519,10 +517,12 @@ export function extractFormantTrack(samples: ArrayLike<number>, sampleRate: numb
     let e = 0;
     for (let i = 0; i < len; i++) { const v = samples[start + i]; e += v * v; }
     rms[fi] = Math.sqrt(e / len);
-    rawRound[fi] = bandAvg(start, len, [240, 380, 490]);
-    rawOpen[fi] = bandAvg(start, len, [680, 880, 1080]);
-    rawSpread[fi] = bandAvg(start, len, [1750, 2200, 2650]);
-    rawFric[fi] = bandAvg(start, len, [4000, 5200, 6400]);
+    if (hann.length !== len) hann = Float64Array.from({ length: len }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / Math.max(1, len - 1)));
+    for (let i = 0; i < len; i++) slice[i] = samples[start + i] * hann[i];
+    rawRound[fi] = bandAvg(len, [240, 380, 490]);
+    rawOpen[fi] = bandAvg(len, [680, 880, 1080]);
+    rawSpread[fi] = bandAvg(len, [1750, 2200, 2650]);
+    rawFric[fi] = bandAvg(len, [4000, 5200, 6400]);
   }
 
   const sorted = Array.from(rms).sort((a, b) => a - b);

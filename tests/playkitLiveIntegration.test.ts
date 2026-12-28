@@ -75,7 +75,7 @@ describe('#1 — Live Studio -> Playable World Prefab Spawner', () => {
 });
 
 describe('#2 — Real Rapier3D WASM Physics Backend (Trimesh, Rigid Bodies, Joints & Raycast)', () => {
-  it('boots @dimforge/rapier3d-compat WASM, lands dynamic body on concave BIM trimesh, solves hinge joint & raycasts', async () => {
+  it('boots Rapier WASM, lands dynamic body on concave BIM trimesh, solves hinge joint & raycasts', async () => {
     const rapier = await createRapierPhysicsAdapter({ gravity: [0, -20, 0] });
     const world = new PlajahPhysicsWorld({ gravity: [0, -20, 0] });
     world.attachBackend(rapier);

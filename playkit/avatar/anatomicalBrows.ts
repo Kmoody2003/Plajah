@@ -77,7 +77,7 @@ function anatomicalBrowTexture(): THREE.CanvasTexture {
 }
 
 /** Bind face cards to the body's skeleton & morph targets (1:1 ARKit + likeness + body shape sync). */
-function bindBrowCardsToBody(
+export function bindBrowCardsToBody(
   body: THREE.SkinnedMesh,
   geo: THREE.BufferGeometry,
   src: number[],

@@ -68,7 +68,7 @@ export const POT_GEO = {
   jar: lathe([[0.001, 0], [0.16, 0.01], [0.3, 0.22], [0.32, 0.42], [0.26, 0.62], [0.16, 0.72], [0.17, 0.77], [0.15, 0.78]]),
 };
 
-export function buildVillage(o: { heightAt: (x: number, z: number) => number; roadX: (z: number) => number; avoid: Avoid[]; mats: VillageMats; seed?: number;
+export async function buildVillage(o: { heightAt: (x: number, z: number) => number; roadX: (z: number) => number; avoid: Avoid[]; mats: VillageMats; seed?: number;
   /** Rows run from z0 to z1; `rows` are their distances from the road (three rows make the alley maze). */
   z0?: number; z1?: number; rows?: number[]; plaza?: Plaza; huddleZ?: number[];
   /** The merchant quarter's street grid: machiya along both sides of each segment, facing it, gaps at crossings. */
@@ -81,7 +81,10 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
   /** A house's world-space footprint (centre and half extents) must not land here (risers, lanes, the zone edge). */
   keepOutRect?: (cx: number, cz: number, hx: number, hz: number) => boolean;
   /** Ground no house may stand on (the canal and its banks). */
-  keepOut?: (x: number, z: number, r: number) => boolean }): Village {
+  keepOut?: (x: number, z: number, r: number) => boolean;
+  /** Waited for between houses, so the opening keeps playing while the town goes up (all of it at once held it for 1.5 s). */
+  rest?: () => Promise<void> }): Promise<Village> {
+  let from = performance.now(); const breathe = async (): Promise<void> => { if (o.rest && performance.now() - from > 12) { await o.rest(); from = performance.now(); } };
   const { heightAt, roadX, avoid, mats } = o;
   const R = rng(o.seed ?? 4242);
   const stone = new THREE.MeshStandardNodeMaterial({ color: 0x6d675f, roughness: 0.95 });
@@ -413,7 +416,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
       const yaw = side > 0 ? -Math.PI / 2 : Math.PI / 2;
       if (!blocked(cx, cz, Math.max(w, DEPTH) / 2 + 0.5)) {
         house(cx, cz, yaw, w, DEPTH, burntLeft > 0 && off === FRONT && R() < 0.12 && !!burntLeft--);
-        run++;
+        run++; await breathe();
       } else run = 0;
       // row houses touch; every two or three a cross-alley opens (deeper rows: more often, and they jog)
       const gap = run >= (off > BACK ? 1 : 2) + (R() < 0.5 ? 1 : 0) ? (run = 0, 2.4 + R() * 0.8) : 0.25;
@@ -432,7 +435,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
       const a = (i / ringN) * Math.PI * 2 + 0.11;
       if (nearRoad(a, 0.36)) continue;
       const x = PZ.x + Math.sin(a) * ringR, z = PZ.z + Math.cos(a) * ringR;
-      house(x, z, a + Math.PI, 5.0 + R() * 0.9, DEPTH, false);
+      house(x, z, a + Math.PI, 5.0 + R() * 0.9, DEPTH, false); await breathe();
     }
     const stallN = 11, sr = PZ.r * 0.6;
     const madder = new THREE.MeshStandardNodeMaterial({ color: 0x7a2418, roughness: 1, side: THREE.DoubleSide });
@@ -488,7 +491,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
         const yaw = Math.atan2(-nx * side, -nz * side);
         const hx = Math.abs(Math.cos(yaw)) * w / 2 + Math.abs(Math.sin(yaw)) * dep / 2, hz = Math.abs(Math.sin(yaw)) * w / 2 + Math.abs(Math.cos(yaw)) * dep / 2;
         if (!cross && !blocked(cx, cz, Math.max(w, dep) / 2 + 0.3) && !(o.keepOut?.(cx, cz, Math.max(w, dep) / 2 + 0.5)) && !(o.keepOutRect?.(cx, cz, hx, hz))) {
-          house(cx, cz, yaw, w, dep, burntLeft > 0 && R() < 0.05 && !!burntLeft--); run++;
+          house(cx, cz, yaw, w, dep, burntLeft > 0 && R() < 0.05 && !!burntLeft--); run++; await breathe();
         } else run = 0;
         const gap = run >= 2 + (R() < 0.5 ? 1 : 0) ? (run = 0, 2.4 + R() * 0.8) : 0.25;
         t += w + gap;

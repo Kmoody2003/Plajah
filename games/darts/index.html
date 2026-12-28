@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <link rel="icon" href="data:,">
+  <title>Darts — Blue Lantern Club</title>
+  <style>
+    .darts-strip {
+      position: absolute;
+      left: 50%;
+      top: calc(max(12px, env(safe-area-inset-top)) + 66px);
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(10, 12, 18, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13px;
+      pointer-events: none;
+      z-index: 2;
+      white-space: nowrap;
+    }
+    .darts-strip[hidden] { display: none; }
+    .darts-strip .pip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 34px;
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #f3efe6;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .darts-strip .pip.hit { background: rgba(242, 201, 76, 0.22); color: #f7d972; border: 1px solid rgba(242, 201, 76, 0.35); }
+    .darts-strip .pip.empty { opacity: 0.45; }
+    .darts-strip .checkout {
+      margin-left: 6px;
+      padding-left: 10px;
+      border-left: 1px solid rgba(255, 255, 255, 0.16);
+      color: #7ee3b2;
+      font-weight: 700;
+    }
+    .darts-meter {
+      position: absolute;
+      right: max(18px, env(safe-area-inset-right));
+      top: 50%;
+      transform: translateY(-48%);
+      width: 52px;
+      height: min(44vh, 290px);
+      border-radius: 26px;
+      background: rgba(10, 12, 18, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      z-index: 3;
+      touch-action: none;
+      cursor: pointer;
+    }
+    .darts-meter[hidden] { display: none; }
+    .darts-meter .sweet {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 72%;
+      height: 16%;
+      background: rgba(242, 201, 76, 0.26);
+      border-top: 2px solid rgba(242, 201, 76, 0.9);
+      border-bottom: 2px solid rgba(242, 201, 76, 0.9);
+      pointer-events: none;
+    }
+    .darts-meter .fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: calc(var(--p, 0) * 100%);
+      background: linear-gradient(to top, #3b82f6, #4fb58a 52%, #f2c94c 78%, #e24c38 96%);
+      opacity: 0.9;
+      pointer-events: none;
+    }
+    .darts-meter .knob {
+      position: absolute;
+      left: 5px;
+      right: 5px;
+      bottom: calc(5px + var(--p, 0) * (100% - 44px));
+      height: 34px;
+      border-radius: 17px;
+      background: #f8f2e2;
+      color: #261b05;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      pointer-events: none;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    }
+    .darts-callout {
+      position: absolute;
+      left: 50%;
+      top: 22%;
+      transform: translate(-50%, -50%) scale(0.92);
+      padding: 8px 22px;
+      border-radius: 999px;
+      background: rgba(14, 17, 25, 0.88);
+      border: 1px solid rgba(242, 201, 76, 0.55);
+      color: #f7d972;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s, transform 0.22s;
+      z-index: 4;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+    }
+    .darts-callout.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    @media (max-width: 760px) {
+      .darts-strip { top: calc(max(12px, env(safe-area-inset-top)) + 114px); font-size: 12px; }
+      .darts-meter { width: 44px; right: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

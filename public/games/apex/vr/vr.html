@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="icon" href="data:," />
+    <title>Plajah Motorsport: Apex VR — Vintner's Vale Circuit</title>
+    <style>
+      :root {
+        --pj-bg: #0b0812;
+        --pj-surface: rgba(16, 12, 26, 0.9);
+        --pj-border: rgba(208, 188, 255, 0.24);
+        --pj-text: #f5f2fa;
+        --pj-muted: #b8aecb;
+        --pj-purple: #6b0099;
+        --pj-magenta: #d40055;
+        --pj-orange: #ff8c00;
+        --pj-cyan: #00daf3;
+        --pj-success: #06d6a0;
+        --pj-danger: #ef4444;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--pj-bg);
+        color: var(--pj-text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      #xr-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      #xr-overlay {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 18px;
+        z-index: 10;
+      }
+
+      #xr-overlay.presenting {
+        display: none;
+      }
+
+      .xr-card {
+        pointer-events: auto;
+        max-width: 540px;
+        background: var(--pj-surface);
+        border: 1px solid var(--pj-border);
+        border-radius: 18px;
+        padding: 16px 20px;
+        backdrop-filter: blur(12px);
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+      }
+
+      .xr-brand-bar {
+        height: 4px;
+        border-radius: 999px;
+        margin-bottom: 10px;
+        background: linear-gradient(90deg, var(--pj-purple), var(--pj-magenta), var(--pj-orange), var(--pj-cyan));
+      }
+
+      .xr-title {
+        margin: 0 0 4px 0;
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+      }
+
+      .xr-subtitle {
+        margin: 0 0 12px 0;
+        font-size: 13px;
+        color: var(--pj-muted);
+      }
+
+      .xr-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 7px 14px;
+        font-size: 13px;
+        margin-bottom: 14px;
+      }
+
+      .xr-kv {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .xr-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--pj-muted);
+      }
+
+      .xr-value {
+        font-family: ui-monospace, Consolas, monospace;
+        font-weight: 600;
+        color: var(--pj-text);
+      }
+
+      .xr-value.webgpu {
+        color: var(--pj-cyan);
+      }
+
+      .xr-value.webgl {
+        color: var(--pj-orange);
+      }
+
+      .xr-value.ok {
+        color: var(--pj-success);
+      }
+
+      .xr-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .xr-btn {
+        appearance: none;
+        border: none;
+        border-radius: 999px;
+        padding: 11px 20px;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        color: #ffffff;
+        background: linear-gradient(135deg, var(--pj-magenta), var(--pj-orange));
+        transition: transform 0.12s ease, opacity 0.12s ease;
+      }
+
+      .xr-btn:hover:not(:disabled) {
+        transform: translateY(-1px);
+      }
+
+      .xr-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .xr-btn.secondary {
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid var(--pj-border);
+        font-size: 12px;
+        padding: 8px 13px;
+      }
+
+      .xr-btn.secondary.active {
+        background: rgba(107, 0, 153, 0.55);
+        border-color: var(--pj-cyan);
+      }
+
+      .xr-links {
+        margin-top: 10px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 12px;
+      }
+
+      .xr-links a {
+        color: var(--pj-cyan);
+        text-decoration: none;
+      }
+
+      .xr-links a:hover {
+        text-decoration: underline;
+      }
+
+      .xr-hint {
+        margin-top: 8px;
+        font-size: 11px;
+        color: var(--pj-muted);
+      }
+
+      #xr-error {
+        margin-top: 10px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.16);
+        border: 1px solid rgba(239, 68, 68, 0.5);
+        color: #fecaca;
+        font-size: 12px;
+        font-family: ui-monospace, Consolas, monospace;
+        display: none;
+        white-space: pre-wrap;
+      }
+
+      #xr-error.visible {
+        display: block;
+      }
+    </style>
+    <script type="module" crossorigin src="/games/apex/vr/assets/vr-bu1pUeMa.js"></script>
+  </head>
+  <body>
+    <canvas id="xr-canvas"></canvas>
+
+    <div id="xr-overlay">
+      <div class="xr-card">
+        <div class="xr-brand-bar"></div>
+        <h1 class="xr-title">Plajah Motorsport: Apex VR</h1>
+        <p class="xr-subtitle" id="stat-subtitle">
+          Kestrel Sovereign GT-R · Ironport Grand Circuit (4.20 km)
+        </p>
+
+        <div class="xr-grid">
+          <div class="xr-kv">
+            <span class="xr-label">Backend</span>
+            <span class="xr-value" id="stat-backend">initializing…</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">Three.js</span>
+            <span class="xr-value" id="stat-three">—</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">WebXR Support</span>
+            <span class="xr-value" id="stat-support">probing…</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">Pipeline</span>
+            <span class="xr-value" id="stat-pipeline">—</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">Chip Profile</span>
+            <span class="xr-value" id="stat-chip">probing…</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">View / Scene</span>
+            <span class="xr-value" id="stat-mode">immersive · drive</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">Frame Rate</span>
+            <span class="xr-value" id="stat-fps">—</span>
+          </div>
+          <div class="xr-kv">
+            <span class="xr-label">Draws / Tris</span>
+            <span class="xr-value" id="stat-draws">—</span>
+          </div>
+        </div>
+
+        <div class="xr-actions">
+          <button id="btn-enter-vr" class="xr-btn" disabled>Enter VR &amp; Drive</button>
+          <button id="btn-exit-vr" class="xr-btn secondary" style="display: none">Exit VR</button>
+          <button id="btn-exp-drive" class="xr-btn secondary active">Drive Track</button>
+          <button id="btn-exp-lobby" class="xr-btn secondary">Apex Lobby</button>
+          <button id="btn-exp-cockpit" class="xr-btn secondary">Sit in Car</button>
+          <button id="btn-recenter" class="xr-btn secondary">Recenter</button>
+        </div>
+
+        <div class="xr-links">
+          <a href="vr.html">Auto (WebGPU)</a>
+          <a href="vr.html?backend=webgl">Force WebGL2</a>
+          <a href="vr.html?scene=lobby">Start in Lobby</a>
+          <a href="vr.html?scene=stage0">Stage 0 Boxes</a>
+          <a href="vr.html?xrstats=1">In-Headset Stats</a>
+        </div>
+
+        <div class="xr-hint">
+          Touch Plus / Xbox: RT Gas · LT Brake · Left Stick Steer · A Handbrake · Y Camera (Driver / Hood / Chase) · X Reset Grid · B Menu · Left Grip + Y View Mode (Immersive / 180° / 360° / 3D Movie) · L3/R3 Recenter · Desktop: WASD + C + Space
+        </div>
+
+        <div id="xr-error" role="alert"></div>
+      </div>
+    </div>
+
+  </body>
+</html>

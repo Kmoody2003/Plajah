@@ -288,10 +288,10 @@ export const DesktopLauncherOverlay: React.FC<DesktopLauncherOverlayProps> = ({
       const w = continueWatching[0];
       const mins = Math.floor(w.positionSec / 60);
       const totalMins = Math.floor(w.durationSec / 60);
-      const pct = w.durationSec > 0 ? Math.min(100, Math.round((w.positionSec / 60) / (w.durationSec / 60) * 100)) : 50;
+      const pct = w.durationSec > 0 ? Math.min(100, Math.round((w.positionSec / 60) / (w.durationSec / 60) * 100)) : 0;
       return {
         title: w.title || 'Continue Watching',
-        subtitle: w.ownerName ? `${w.ownerName} • Paused at ${mins}m / ${totalMins}m` : `Paused at ${mins}m`,
+        subtitle: w.positionUnknown ? [w.ownerName, 'Opened'].filter(Boolean).join(' • ') : w.ownerName ? `${w.ownerName} • Paused at ${mins}m / ${totalMins}m` : `Paused at ${mins}m`,
         pct,
         view: w.kind === 'TALEO' ? 'MOVIE_UX' : 'RELLO',
         payload: { videoId: w.id },

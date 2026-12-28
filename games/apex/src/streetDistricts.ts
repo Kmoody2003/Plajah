@@ -47,7 +47,7 @@ export async function buildStreetDistricts(o: { edges: DistrictEdges; roads: Sce
   const opts = { ground: (x: number, z: number) => top(x, z, 0.35) ?? o.ground(x, z), shift: (x: number, z: number, nx: number, nz: number) => (o.dry(x + nx * 2, z + nz * 2) ? 0 : null) };
   const chunks: ReturnType<typeof buildCurbBuffers>['chunks'] = new Map(); let metres = 0, ramps = 0;
   for (let i = 0; i < E.curbs.length; i += 6) { const p = buildCurbBuffers(E.curbs.slice(i, i + 6), opts, chunks); metres += p.metres; ramps += p.ramps; await wait(); }
-  for (const m of curbMeshes(chunks, o.curbMat)) { m.name = 'district-' + m.name; group.add(m); decks.push(m); }
+  for (const one of chunks) { for (const m of curbMeshes(new Map([one]), o.curbMat)) { m.name = 'district-' + m.name; group.add(m); decks.push(m); } await wait(); }
   await wait();
   // the pavement inside the rounded corners, level with the streets that meet there
   {

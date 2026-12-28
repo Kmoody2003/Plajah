@@ -1,6 +1,7 @@
 // Player avatar check (avatar-check.html): the real Walker wearing the player's avatar, walking and running in circles,
 // beside the kestrel with the avatar seated at the wheel. Light enough to run without the 9 GB world.
 import * as THREE from 'three';
+import * as THREE_GPU from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadScanCarById } from '../scancar';
@@ -8,7 +9,9 @@ import { Walker } from '../wild/onFoot';
 import { updatePlayerDriver } from './playerAvatar';
 import type { CarKit } from '../carKit';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+// the game's renderer: on any other the player has neither the living skin nor the lit hair (?gl=1: what an older browser gets)
+const renderer = new THREE_GPU.WebGPURenderer({ antialias: true, forceWebGL: new URLSearchParams(location.search).has('gl') });
+await renderer.init();
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -17,10 +20,10 @@ renderer.shadowMap.enabled = true;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fb4c8);
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = new THREE_GPU.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.6;
 const sun = new THREE.DirectionalLight(0xfff2e0, 2.6);
-sun.position.set(6, 10, 4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+sun.position.set(6, 10, 4); sun.castShadow = true; sun.shadow.normalBias = 0.03; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12 });
 scene.add(sun, new THREE.HemisphereLight(0xcfe3ff, 0x4a4036, 0.6));
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.9 }));
@@ -33,8 +36,9 @@ controls.target.set(0, 0.9, 0);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
 const stat = document.getElementById('stat')!;
-const walker = new Walker();
+const walker = new Walker(undefined, { dq: true });
 scene.add(walker.mesh);
+walker.ensureAvatarLoaded();
 walker.exit(0, 0, 0, 0, () => 0);
 walker.pos.set(3, 0, 0);
 const world = { ground: () => 0, water: () => null };
@@ -69,15 +73,24 @@ function setView(v: string) {
 }
 document.querySelectorAll<HTMLButtonElement>('[data-v]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.v!)));
 
+/** the same moment every time, for pictures that can be compared: `seconds` of walking or running round the circle from its start, then held still */
+let held = false;
+function pose(seconds: number, run: boolean, camera_: { turn: number; far: number; high: number; look: number }): void {
+  held = true; view = 'held'; walker.pos.set(3, 0, 0); walker.yaw = 0;
+  for (let k = 0; k < Math.round(seconds * 60); k++) walker.step(1 / 60, { fwd: 1, back: 0, turn: 0.32, run, jump: false }, world);
+  const w = walker.pos, a = walker.yaw + camera_.turn; camera.position.set(w.x + Math.sin(a) * camera_.far, camera_.high, w.z + Math.cos(a) * camera_.far); controls.target.set(w.x, camera_.look, w.z); controls.update();
+}
+
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
   t += dt;
   // walk a circle, run every other lap, a hop now and then
   const run = Math.floor(t / 9) % 2 === 1;
-  walker.step(dt, { fwd: 1, back: 0, turn: 0.32, run, jump: Math.floor(t * 10) % 70 === 0 }, world);
+  if (!held) walker.step(dt, { fwd: 1, back: 0, turn: 0.32, run, jump: Math.floor(t * 10) % 70 === 0 }, world);
   if (car) {
     const kit = car.userData.kit as CarKit | undefined, driver = car.getObjectByName('driver');
+    car.traverse((o) => { if (o.userData.cabinLiner) o.visible = view !== 'pov'; });      // as the game does: in the Driver view the cockpit kit is the cabin, with the wheel that turns
     if (kit?.cockpit) {
       kit.cockpit.group.visible = view === 'pov' || view === 'cut';
       kit.cockpit.update({ steer: Math.sin(t * 0.8) * 0.12, rpm: 3000, speedMps: 20, gear: 3 });   // the wheel swings so the hands follow it
@@ -102,4 +115,4 @@ function frame() {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-(window as unknown as { avatarCheck: unknown }).avatarCheck = { setView, walker, camera, controls, get car() { return car; } };
+(window as unknown as { avatarCheck: unknown }).avatarCheck = { setView, pose, walker, camera, controls, get car() { return car; } };

@@ -174,7 +174,7 @@ varying vec3 vEyeLoc;`)
             float dilateFactor = smoothstep(1.0, 1.38, uPupilScale);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.009, 0.012), pupilMask * (0.45 + 0.55 * dilateFactor));
             float caustic = irisZone * (1.0 - pupilMask) * (1.0 - smoothstep(-0.32, 0.05, el.y)) * (0.16 * uOpticsWeight);
-            float meniscus = smoothstep(-0.36, -0.19, b.y) * (1.0 - smoothstep(-0.19, -0.04, b.y)) * (0.10 * uOpticsWeight);
+            float meniscus = smoothstep(-0.42, -0.36, b.y) * (1.0 - smoothstep(-0.36, -0.31, b.y)) * (0.10 * uOpticsWeight);
             // caustic scaled above by uOpticsWeight
             // meniscus scaled above by uOpticsWeight
             diffuseColor.rgb = diffuseColor.rgb * (lid * corner * under) * (1.0 + caustic) + vec3(0.95, 0.96, 1.0) * meniscus * 0.28; }`)

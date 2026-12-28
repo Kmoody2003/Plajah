@@ -50,6 +50,8 @@ const tubeMaterial = (color: string) => {
  */
 export function argillaHandles(style: HairStyle): 'locs' | 'braids' | 'cards' | null {
   if (style.id === 'bald') return null;
+  // ...but for a crop: hair of a centimetre or two has no strand long enough for a card, and the cards lay on the head like scales. It is grown as fur (hair.ts)
+  if (style.crop) return null;
   // Universal AAA standard: EVERY non-bald hairstyle (including locs, box braids, cornrows, braided updo,
   // afro, high-top fade, pompadour, mohawk, space buns, twin braids, hanging waves) runs natively through
   // Plajah's curved-card Marschner Grooming Engine (`hairEngine.ts`) conformed to the real skull hairline!

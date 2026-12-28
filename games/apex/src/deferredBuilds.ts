@@ -32,8 +32,16 @@ export interface DeferredBuilds {
   startBudgetMs: number;
   /** ordinary meshes the frame had no budget for start between frames, in slices of this many milliseconds */
   sliceMs: number;
+  /** one such slice a frame and no more, so the picture keeps moving while a long line of builds is worked off; otherwise slices follow each other until the line is empty */
+  oncePerFrame: boolean;
   /** how a started build runs its stages; playkit's backgroundCompile keeps them inside a frame budget. Default: three's own buildAsync */
-  build: ((builder: object, size: number) => Promise<unknown>) | null;
+  build: ((builder: object, size: number, key: unknown) => Promise<unknown>) | null;
+  /** is someone else building the shader of this key (a warm-up)? The mesh waits for that one; `size` in metres, so it can be moved up the line */
+  elsewhere: ((key: unknown, size: number) => boolean) | null;
+  /** asked before a mesh's first draw, once its shader exists: true keeps it out for now (playkit's texturePace: its pictures are not on the card yet) */
+  holdDraw: ((renderObject: object, frameId: number) => boolean) | null;
+  /** what the picture is about (the cars of a race show): its shaders go before all others in line */
+  first: ((object: THREE.Object3D) => boolean) | null;
   /** builds started / finished / failed (failed ones fall back to the normal synchronous build), draws skipped while waiting, and builds queued to start
    *  between frames (non-zero means a backlog) */
   stats(): { started: number; done: number; failed: number; skipped: number; pending: number; buildMs: number; queued: number; startMs: number; maxStartMs: number; frames: number };
@@ -49,9 +57,13 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
 
   const st = { started: 0, done: 0, failed: 0, skipped: 0, pending: 0, buildMs: 0, queued: 0, startMs: 0, maxStartMs: 0, frames: 0 };
   let startsThisFrame = 0, frameId = -1, startMsThisFrame = 0;
-  const plainBuilt = new WeakMap<object, unknown>();
+  // what has drawn, per picture it was drawn into: the menu's map and the race's picture need different shaders for the same mesh, and one that had been on the map was taken
+  // for ready in the race and built in the frame (60 of them, 2.5 s of the first frame of a race, 2026-12-26)
+  type Seen = WeakMap<object, unknown>; type Seens = WeakMap<object, Seen>;
+  const plainBuilt: Seens = new WeakMap(), instReady: Seens = new WeakMap(), nowhere = {};
+  const seenIn = (of: Seens, context: object | null): Seen => { let s = of.get(context ?? nowhere); if (!s) of.set(context ?? nowhere, s = new WeakMap()); return s; };
   /** shader keys being built: meshes that share a shader (playkit sharedInstancing, ordinary meshes) wait for the one build instead of starting their own */
-  const building = new Set<unknown>();
+  const building = new Set<unknown>(), reach = (o: AnyObj): number => o.boundingSphere?.radius ?? o.geometry?.boundingSphere?.radius ?? 0;
   // Builds the frame had no budget for wait here, each with the renderer view pinned at its draw, and start in short slices between frames: on a
   // slow countdown (frames ~1 s apart, 300+ first-time shaders) a per-frame allowance alone drained 2–3 a second and left whole cars undrawn.
   const queue: { ro: AnyObj; data: AnyObj; view: AnyObj; key: unknown }[] = [];
@@ -60,7 +72,7 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
   /** how much of the picture waits for a shader: the summed size of the meshes that sat out for it, so the road and the towers go before a sign */
   const wants = (key: unknown, object: AnyObj): void => {
     const r = object.geometry?.boundingSphere?.radius;
-    queuedKeys.set(key, (queuedKeys.get(key) ?? 0) + Math.min(500, r > 0 ? r : 1) * Math.min(64, Math.max(1, object.count ?? 1)));
+    queuedKeys.set(key, (queuedKeys.get(key) ?? 0) + (api.first?.(object as THREE.Object3D) ? 1e6 : 0) + Math.min(500, r > 0 ? r : 1) * Math.min(64, Math.max(1, object.count ?? 1)));
   };
   const takeNext = (): (typeof queue)[number] => {
     let bi = 0, bw = -1;
@@ -78,21 +90,24 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
       if (q.data.nodeBuilderState !== undefined || q.data.__dbPending || q.data.__dbFailed) { queuedKeys.delete(q.key); continue; }
       const key = nodes.getForRenderCacheKey(q.ro);
       queuedKeys.delete(q.key);
-      if (building.has(key) || nodes.nodeBuilderCache.get(key) !== undefined) continue;   // another build made it meanwhile: the draw takes it
+      if (building.has(key) || api.elsewhere?.(key, 0) || nodes.nodeBuilderCache.get(key) !== undefined) continue;   // another build made it meanwhile: the draw takes it
       const t0 = performance.now();
       try { start(q.ro, q.data, q.view); } catch { q.data.__dbFailed = true; }
       const dt = performance.now() - t0; st.startMs += dt; st.maxStartMs = Math.max(st.maxStartMs, dt);
     }
-    if (queue.length) tick.port2.postMessage(0); else pumping = false;
+    if (!queue.length) pumping = false;
+    else if (api.oncePerFrame && typeof requestAnimationFrame === 'function') { let gone = false; const go = (): void => { if (!gone) { gone = true; tick.port2.postMessage(0); } }; requestAnimationFrame(go); setTimeout(go, 250); }   // (a hidden tab has no frames)
+    else tick.port2.postMessage(0);
   };
   tick.port1.onmessage = pump;
+  for (const p of [tick.port1, tick.port2]) (p as unknown as { unref?(): void }).unref?.();       // (under node: a test ends when it is done)
   const enqueue = (ro: AnyObj, data: AnyObj, key: unknown): void => {
     if (data.__dbQueued || queuedKeys.has(key)) return;
     data.__dbQueued = true; wants(key, ro.object);
     queue.push({ ro, data, view: pinned(), key });
     if (!pumping) { pumping = true; tick.port2.postMessage(0); }
   };
-  const api: DeferredBuilds = { enabled: true, startsPerFrame: 3, startBudgetMs: Infinity, sliceMs: 6, build: null, deferMesh: null,
+  const api: DeferredBuilds = { enabled: true, startsPerFrame: 3, startBudgetMs: Infinity, sliceMs: 6, oncePerFrame: false, build: null, elsewhere: null, holdDraw: null, first: null, deferMesh: null,
     stats: () => ({ ...st, queued: queue.length }) };
 
   /** the renderer as the draw saw it: target, MRT and cube face fixed, everything else read live */
@@ -117,7 +132,7 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
     st.started++; st.pending++;
     const t0 = performance.now();
     let p: Promise<unknown>;
-    try { p = api.build ? api.build(builder, ro.object.boundingSphere?.radius ?? ro.object.geometry?.boundingSphere?.radius ?? 0) : builder.buildAsync(); } catch (e) { p = Promise.reject(e); }
+    try { p = api.build ? api.build(builder, api.first?.(ro.object) ? 5000 : reach(ro.object), key) : builder.buildAsync(); } catch (e) { p = Promise.reject(e); }
     p.then(() => {
       builder.renderer = renderer;
       // another draw may have built it synchronously meanwhile (deferral switched off, a compileAsync warm): keep that one
@@ -139,16 +154,21 @@ export function installDeferredBuilds(rendererIn: THREE.WebGLRenderer | object):
     const inst = object.isInstancedMesh === true || object.count > 1;
     // ordinary meshes: only while the game asks (deferMesh), and once a mesh has drawn with its shader it is remembered, so the steady state adds one
     // WeakMap lookup per draw rather than a render-object lookup
-    const plain = !inst && api.deferMesh !== null && object.isMesh === true && plainBuilt.get(object) !== material && api.deferMesh(object as THREE.Object3D, scene);
+    const plain = !inst && api.deferMesh !== null && object.isMesh === true && seenIn(plainBuilt, this._currentRenderContext).get(object) !== material && api.deferMesh(object as THREE.Object3D, scene);
     if (api.enabled && this._currentRenderBundle === null && (inst || plain)) {
       const ro = objects!.get(object, material, scene, camera, lightsNode, this._currentRenderContext, clippingContext, passId) as AnyObj;
-      if (plain && (ro._nodeBuilderState || nodes.get(ro).nodeBuilderState !== undefined)) plainBuilt.set(object, material);
+      const built = ro._nodeBuilderState || nodes.get(ro).nodeBuilderState !== undefined;
+      if (built && api.holdDraw !== null && api.deferMesh !== null && (plain || seenIn(instReady, this._currentRenderContext).get(object) !== material)) {
+        if (api.holdDraw(ro, nodes.nodeFrame?.frameId ?? 0)) { st.skipped++; return; }
+        if (inst) seenIn(instReady, this._currentRenderContext).set(object, material);
+      }
+      if (plain && built) seenIn(plainBuilt, this._currentRenderContext).set(object, material);
       else if (!ro._nodeBuilderState) {                               // null until three builds it
         const data = nodes.get(ro) as AnyObj;
         if (data.nodeBuilderState === undefined && !data.__dbFailed) {
           const key = nodes.getForRenderCacheKey(ro), cached = nodes.nodeBuilderCache.get(key);
           if (cached === undefined) {
-            if (!data.__dbPending && !data.__dbQueued && !building.has(key)) {
+            if (!data.__dbPending && !data.__dbQueued && !building.has(key) && !api.elsewhere?.(key, reach(object))) {
               const fid = nodes.nodeFrame?.frameId ?? 0;
               if (fid !== frameId) { frameId = fid; st.frames++; startsThisFrame = 0; startMsThisFrame = 0; }
               // a time budget, not only a count: the countdown's frames can be a second long while hundreds of meshes wait, and a fixed 3 starts per

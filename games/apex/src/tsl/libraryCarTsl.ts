@@ -13,17 +13,28 @@ const paint = (): N => max(varyingProperty('vec3', 'vInstanceColor') as N, vec3(
 
 export interface CarZones { glassMinY: number; glassMaxY: number; glassZ0: number; glassZ1: number; halfWid: number; halfLen: number; wheelY: number; wheelR: number }
 
-export function farCarMaterial(z: CarZones, lit: boolean): THREE.MeshStandardNodeMaterial {
+/** the zones as two vertex attributes, the same on every vertex of a car: one material then draws every kind of car (`farCarMaterial(null, …)`) */
+export function writeZones(g: THREE.BufferGeometry, z: CarZones): void {
+  const n = g.getAttribute('position').count, a = new Float32Array(n * 4), b = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { a.set([z.glassMinY, z.glassMaxY, z.glassZ0, z.glassZ1], i * 4); b.set([z.halfWid, z.halfLen, z.wheelY, z.wheelR], i * 4); }
+  g.setAttribute('aZoneA', new THREE.BufferAttribute(a, 4)); g.setAttribute('aZoneB', new THREE.BufferAttribute(b, 4));
+}
+/** `zones` null: read from the geometry (writeZones), painted by a batch's colours instead of an instanced mesh's */
+export function farCarMaterial(zones: CarZones | null, lit: boolean): THREE.MeshStandardNodeMaterial {
+  const za: N = zones ? null : varying(attribute('aZoneA', 'vec4') as N), zb: N = zones ? null : varying(attribute('aZoneB', 'vec4') as N);
+  const z: Record<keyof CarZones, N> = zones ? Object.fromEntries(Object.entries(zones).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, float(v)])) as Record<keyof CarZones, N>
+    : { glassMinY: za.x, glassMaxY: za.y, glassZ0: za.z, glassZ1: za.w, halfWid: zb.x, halfLen: zb.y, wheelY: zb.z, wheelR: zb.w };
+  const paint = (): N => max(varyingProperty('vec3', zones ? 'vInstanceColor' : 'vBatchColor') as N, vec3(0.001, 0.001, 0.001));
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.26, metalness: 0.48 });
   m.name = 'street-car-far'; m.envMapIntensity = 0.92;
   const p: N = varying(positionGeometry as N), ax: N = abs(p.x), zN: N = p.z.div(z.halfLen), y: N = p.y;
-  const wz = z.halfLen * 0.62, dw: N = min(length(vec2(p.z.sub(wz), y.sub(z.wheelY))), length(vec2(p.z.add(wz), y.sub(z.wheelY))));
-  const wheel: N = ax.greaterThan(z.halfWid * 0.56).and(dw.lessThan(z.wheelR)).and(y.lessThan(z.wheelY + z.wheelR * 0.82)), rim: N = wheel.and(dw.lessThan(z.wheelR * 0.56));
+  const wz: N = z.halfLen.mul(0.62), dw: N = min(length(vec2(p.z.sub(wz), y.sub(z.wheelY))), length(vec2(p.z.add(wz), y.sub(z.wheelY))));
+  const wheel: N = ax.greaterThan(z.halfWid.mul(0.56)).and(dw.lessThan(z.wheelR)).and(y.lessThan(z.wheelY.add(z.wheelR.mul(0.82)))), rim: N = wheel.and(dw.lessThan(z.wheelR.mul(0.56)));
   const glass: N = y.greaterThan(z.glassMinY).and(y.lessThan(z.glassMaxY)).and(p.z.greaterThan(z.glassZ0)).and(p.z.lessThan(z.glassZ1))
-    .and(ax.greaterThan(z.halfWid * 0.42).or(abs(p.z.sub((z.glassZ0 + z.glassZ1) / 2)).greaterThan((z.glassZ1 - z.glassZ0) * 0.28)));
-  const head: N = zN.greaterThan(0.84).and(ax.greaterThan(z.halfWid * 0.54)).and(ax.lessThan(z.halfWid * 0.94)).and(y.greaterThan(0.52)).and(y.lessThan(0.76));
-  const tail: N = zN.lessThan(-0.85).and(ax.greaterThan(z.halfWid * 0.42)).and(ax.lessThan(z.halfWid * 0.94)).and(y.greaterThan(0.58)).and(y.lessThan(0.84));
-  const grille: N = zN.greaterThan(0.88).and(ax.lessThan(z.halfWid * 0.56)).and(y.greaterThan(0.36)).and(y.lessThan(0.72));
+    .and(ax.greaterThan(z.halfWid.mul(0.42)).or(abs(p.z.sub(z.glassZ0.add(z.glassZ1).div(2))).greaterThan(z.glassZ1.sub(z.glassZ0).mul(0.28))));
+  const head: N = zN.greaterThan(0.84).and(ax.greaterThan(z.halfWid.mul(0.54))).and(ax.lessThan(z.halfWid.mul(0.94))).and(y.greaterThan(0.52)).and(y.lessThan(0.76));
+  const tail: N = zN.lessThan(-0.85).and(ax.greaterThan(z.halfWid.mul(0.42))).and(ax.lessThan(z.halfWid.mul(0.94))).and(y.greaterThan(0.58)).and(y.lessThan(0.84));
+  const grille: N = zN.greaterThan(0.88).and(ax.lessThan(z.halfWid.mul(0.56))).and(y.greaterThan(0.36)).and(y.lessThan(0.72));
   const low: N = y.lessThan(0.28).or(abs(zN).greaterThan(0.86).and(y.lessThan(0.46)));
   const pick = (r: N, w: N, g: N, h: N, t: N, gr: N, l: N, body: N): N => select(rim, r, select(wheel, w, select(glass, g, select(head, h, select(tail, t, select(grille, gr, select(low, l, body)))))));
   const ao: N = mix(float(0.45), float(1), smoothstep(0.05, 0.42, y)), own = (r: number, g: number, b: number): N => vec3(r, g, b).div(paint());

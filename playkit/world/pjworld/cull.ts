@@ -2,7 +2,7 @@
 //
 // The visibility rule of the Plajah world renderer, in plain TypeScript. shaders.ts runs the same rule on the GPU; the tests and the lab's
 // self-check compare the two. No three.js here.
-import { CLUSTER_CASTS_SHADOW, type PJWorld } from './format';
+import { CLUSTER_CASTS_SHADOW, CLUSTER_STRATA, NO_GROUP, type PJWorld } from './format';
 
 export interface PJView {
   /** column-major clip-from-world, WebGPU depth 0..1 */
@@ -37,14 +37,22 @@ export function objectLevel(sphere: ArrayLike<number>, errors: ArrayLike<number>
   return 0;
 }
 
+/** a Strata group (strata.ts) is good enough for this view */
+export function fineEnough(sphere: ArrayLike<number>, error: number, v: PJView): boolean {
+  const d = v.direction ? 1 : Math.max(Math.hypot(sphere[0] - v.camera[0], sphere[1] - v.camera[1], sphere[2] - v.camera[2]) - sphere[3], 1);
+  return error * v.pixelScale / d <= v.maxErrorPx;
+}
+
 /** cluster numbers visible in a view, in draw order */
 export function visibleClusters(w: PJWorld, v: PJView): number[] {
+  const fine = w.objects.map((o) => fineEnough(o.sphere, o.errors[0], v));
   const f = new Float32Array(w.clusters), u = new Uint32Array(w.clusters), planes = frustumPlanes(v.viewProj);
   const level = w.objects.map((o) => objectLevel(o.sphere, o.errors, o.errors.length, v)), out: number[] = [];
   for (let c = 0; c < w.clusterCount; c++) {
     const o = c * 16, x = f[o], y = f[o + 1], z = f[o + 2], r = f[o + 3];
     if (!u[o + 10]) continue;                                           // an empty slot
-    if (u[o + 13] !== level[u[o + 12]]) continue;
+    if (u[o + 14] & CLUSTER_STRATA) { if (fine[u[o + 12]] || (u[o + 13] !== NO_GROUP && !fine[u[o + 13]])) continue; }
+    else if (u[o + 13] !== level[u[o + 12]]) continue;
     if (v.shadow && !(u[o + 14] & CLUSTER_CASTS_SHADOW)) continue;
     let reach = v.range && v.range.view > 0 ? v.range.view : Infinity;
     if (f[o + 15] > 0) reach = Math.min(reach, f[o + 15]); else if (f[o + 15] < 0) reach = Infinity;

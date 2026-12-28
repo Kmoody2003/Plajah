@@ -1,5 +1,6 @@
 // The Blue Lantern Pool Room round the table: the traced model, what stands about in it, and the band on the stand beyond the arch.
 import * as THREE from 'three';
+import { musicianPace } from '../../../services/opus/orchestraAvatarCast';
 import * as GPU from 'three/webgpu';
 import { attribute, clamp, dot, float, mix, max, normalWorld, normalize, positionGeometry, positionWorld, cameraPosition, pow, reflect, step, texture as tex, uniform, uniformArray, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { CLUB_EMITTERS, type ClubMat } from '../../../services/jazz/club/clubKit';
@@ -44,7 +45,12 @@ class BandPicture {
     const clip = (this.seenFrom as any).mul(vec4(positionWorld as any, 1)), at = clip.xy.div(clip.w).mul(vec2(0.5, -0.5)).add(0.5), inside = step(0.001, at.x).mul(step(at.x, 0.999)).mul(step(0.001, at.y)).mul(step(at.y, 0.999)), m = new GPU.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }); m.fog = false;
     this.node = tex(this.rt[1].texture, at); m.colorNode = this.node.rgb.div(max(this.node.a, 0.004)); m.opacityNode = this.node.a.mul(inside).mul(this.any); this.sheet = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 4.1), m); this.sheet.position.set(0, 2.35, 0.05); this.sheet.renderOrder = -1; hall.add(this.sheet);
   }
-  warm(r: GPU.WebGPURenderer, o: THREE.Object3D, eye: THREE.Camera): Promise<unknown> { r.setRenderTarget(this.rt[0]); const p = r.compileAsync(o, eye, this.scene); r.setRenderTarget(null); return p; }
+  async warm(r: GPU.WebGPURenderer, o: THREE.Object3D, eye: THREE.Camera): Promise<unknown> {
+    // a musician's pictures (skin, hair, cloth) go to the graphics card one a frame: together, in the frame that first showed them, they held the table for 1.7 s
+    const pics = new Set<THREE.Texture>(); o.traverse((q) => { const m = (q as THREE.Mesh).material; for (const k of Array.isArray(m) ? m : m ? [m] : []) for (const v of Object.values(k)) if ((v as THREE.Texture | null)?.isTexture && (v as THREE.Texture).version) pics.add(v as THREE.Texture); });
+    for (const p of pics) { await new Promise((done) => requestAnimationFrame(done)); r.initTexture(p); }
+    r.setRenderTarget(this.rt[0]); const p = r.compileAsync(o, eye, this.scene); r.setRenderTarget(null); return p;
+  }
   /** One frame's share of the work: first everybody moves, then they are drawn a slice at a time, then the new picture is shown. */
   turn(r: GPU.WebGPURenderer, eye: THREE.PerspectiveCamera, move: () => void): void {
     if (!this.step) { move(); const c = r.getDrawingBufferSize(new THREE.Vector2()); this.rt[this.back].setSize(c.x, c.y); this.cam.copy(eye, false); this.cam.updateMatrixWorld(true); const all: THREE.Object3D[] = []; this.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh || (o as THREE.Sprite).isSprite) all.push(o); else if ((o as THREE.Light).isLight) o.layers.enableAll(); }); all.forEach((o, i) => o.layers.set(1 + Math.floor((i * this.slices) / all.length))); this.step = 1; return; }
@@ -96,7 +102,7 @@ export class PoolHall {
 
   /** The band walks on, playing the tune Blue Lantern 8.9 is airing, on the channel's own clock; and people at the tables. */
   async callBand(r: GPU.WebGPURenderer, scene: THREE.Scene, eye: THREE.PerspectiveCamera): Promise<void> {
-    if (this.wanted++) return; const { ClubBand } = await import('../../apex/src/musicVenues/clubBand'), pic = new BandPicture(this.group); if (matchMedia('(pointer: coarse)').matches) pic.slices = 4;
+    if (this.wanted++) return; musicianPace.rest = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0))); const { ClubBand } = await import('../../apex/src/musicVenues/clubBand'), pic = new BandPicture(this.group); if (matchMedia('(pointer: coarse)').matches) pic.slices = 4;
     this.band = new ClubBand((o) => pic.warm(r, o, eye)); this.band.setRoom(POOL_LOUNGE); pic.holder.add(this.band.group); this.band.group.add(new THREE.HemisphereLight(0xffe2c0, 0x2a2430, 1.7)); this.pic = pic;
     // the people at the nearer tables sit still and are lit like the chairs they sit on
     const { seatGuests } = await import('../../apex/src/musicVenues/clubGuests'), near = [...this.spots].sort((a, b) => b.z - a.z).slice(0, 6), guests = await seatGuests(near).catch(() => null); if (!guests) return;

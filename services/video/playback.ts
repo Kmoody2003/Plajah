@@ -106,6 +106,28 @@ export function hostedAnimatedUrl(v: HostedVideoFields | null | undefined, muxQu
   return undefined;
 }
 
+/** Fields for a locker film in the PRIVATE library: its id only. No address is stored, because the only
+ *  working one is a signed link the owner asks the server for at play time (hooks/useLockerPlayback). */
+export function lockerDocFields(guid: string) {
+  return { privateVideoId: guid, videoHost: 'bunny' as const, url: '', muxUploadId: null };
+}
+
+/** Every Bunny video a locker doc points at: finished (private or shared library) or still uploading. */
+export function lockerGuids(d: { privateVideoId?: unknown; bunnyVideoId?: unknown; muxUploadId?: unknown }): string[] {
+  const upload = typeof d.muxUploadId === 'string' && d.muxUploadId.startsWith('bunny:') ? d.muxUploadId.slice(6) : null;
+  return [...new Set([d.privateVideoId, d.bunnyVideoId, upload].filter(isBunnyGuid))];
+}
+
+/** What a player needs, from the live locker doc plus the signed link (private films only). */
+export function lockerPlaybackPatch(d: Record<string, any>, signedUrl?: string | null): Record<string, any> {
+  if (d.privateVideoId) return { url: signedUrl || '', muxUploadId: null };
+  return {
+    url: d.url || '', muxUploadId: d.muxUploadId ?? null,
+    ...(d.bunnyVideoId ? { bunnyVideoId: d.bunnyVideoId, bunnyCdnHost: d.bunnyCdnHost } : {}),
+    ...(d.muxPlaybackId ? { muxPlaybackId: d.muxPlaybackId } : {}),
+  };
+}
+
 /** Fields to write onto a video doc once a Bunny upload is ready (url/thumbnailUrl keep old players working). */
 export function bunnyDocFields(guid: string, cdnHost: string) {
   return {

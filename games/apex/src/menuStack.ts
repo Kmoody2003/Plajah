@@ -58,7 +58,7 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
   const free = document.createElement('div'); free.style.cssText = 'display:flex;flex-direction:column;gap:10px';
   scroller.appendChild(free);
   el.append(top, scroller, bottom);
-  const hint = document.createElement('div');
+  const hint = document.createElement('div'); hint.dataset.xr = 'skip';
   hint.style.cssText = 'font:600 10px Outfit,sans-serif;opacity:.55;letter-spacing:.22em;text-transform:uppercase;padding-left:4px';
   hint.innerHTML =
     '<span class="plajah-touch-only">TAP A CATEGORY &nbsp;&middot;&nbsp; SWIPE TO BROWSE &nbsp;&middot;&nbsp; DRAG MAP</span>' +

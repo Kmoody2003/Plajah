@@ -27,14 +27,15 @@ export class PJBuildPool {
     }
   }
 
-  build(name: string, parts: PJWorldPart[], materials: PJMaterial[]): Promise<PJWorld> {
+  /** `strata`: detail is chosen cluster by cluster (strata.ts); slower to build, far cheaper to draw from a distance */
+  build(name: string, parts: PJWorldPart[], materials: PJMaterial[], strata = false): Promise<PJWorld> {
     const id = this.next++, slot = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a));
     const buffers = new Set<ArrayBufferLike>();
     for (const p of parts) for (const a of [p.positions, p.normals, p.indices, p.uvs, p.aux, p.colors]) if (ArrayBuffer.isView(a)) buffers.add(a.buffer);
     slot.busy++; this.stats.pending++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      slot.w.postMessage({ id, name, parts, materials } satisfies PJBuildRequest, [...buffers] as Transferable[]);
+      slot.w.postMessage({ id, name, parts, strata, materials } satisfies PJBuildRequest, [...buffers] as Transferable[]);
     });
   }
 
@@ -42,13 +43,13 @@ export class PJBuildPool {
    * The same for an object made of placed models: the worker merges them (positions, normals, height) and then clusters, so the game thread does
    * neither. `geoOf` is asked once per worker for each model it has not seen; those arrays are copied to it, not handed over.
    */
-  buildMerged(name: string, spec: PJMergeSpec, materials: PJMaterial[], geoOf: (key: string) => PJSourceGeo): Promise<PJWorld> {
+  buildMerged(name: string, spec: PJMergeSpec, materials: PJMaterial[], geoOf: (key: string) => PJSourceGeo, strata = false): Promise<PJWorld> {
     const id = this.next++, slot = this.workers.reduce((a, b) => (b.busy < a.busy ? b : a)), geos: PJSourceGeo[] = [];
     for (const p of spec.placements) if (!slot.has.has(p.key)) { slot.has.add(p.key); geos.push(geoOf(p.key)); }
     slot.busy++; this.stats.pending++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      slot.w.postMessage({ id, name, merge: spec, geos, materials } satisfies PJBuildRequest);
+      slot.w.postMessage({ id, name, merge: spec, geos, strata, materials } satisfies PJBuildRequest);
     });
   }
 

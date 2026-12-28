@@ -75,11 +75,13 @@ let pending: Promise<HeroLibrary> | undefined;
 export function loadHeroes() {
   return pending ??= (async()=>{
     const neon=neonFoliageEnabled();
+    // The limit is for a connection that has died, not for a busy start-up: at 3.5 s a slow machine lost its detailed trees for the whole session.
+    // (While they are on their way the painted tree cards stand in.)
     const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),neon?9000:3500);
+    const timer=setTimeout(()=>controller.abort(),45000);
     try {
       const fetchAsset=async(url:URL)=>{
-        const res=await fetch(url,{signal:controller.signal});
+        const res=await fetch(url,{signal:controller.signal}).catch(async(error)=>{ if(controller.signal.aborted) throw error; await new Promise(r=>setTimeout(r,1200)); return fetch(url,{signal:controller.signal}); });
         if(!res.ok) throw Error('Tree asset HTTP '+res.status);
         return res;
       };

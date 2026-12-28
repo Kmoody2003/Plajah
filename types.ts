@@ -1311,6 +1311,10 @@ export interface Video {
   muxPlaybackId?: string; // Mux streaming support
   muxAssetId?: string;
   muxUploadId?: string; // in-flight Mux direct-upload id, polled for the playback id after transcode
+  /** A film in the owner's private locker (personal_videos): never shared, posted, or put in a Watch Party. */
+  isPersonalMedia?: boolean;
+  /** Locker film in the private library: its id only; plays through a signed link (hooks/useLockerPlayback). */
+  privateVideoId?: string;
   podcastMetadata?: PodcastMetadata;
   /** Saved recording of a finished live stream — shown in Reello's "Past Live Streams". */
   isLiveRecording?: boolean;
@@ -5916,13 +5920,13 @@ export interface FastChannelSchedule {
   /** Per-day schedules keyed 0=Sun … 6=Sat. When a day has an entry the playout + guide use it for
    *  that weekday; days without an entry fall back to `slots` (the default "same every day" loop). */
   weeklySlots?: Record<number, FastChannelSlot[]>;
+  /** One date only ('YYYY-MM-DD' on the station's calendar): a holiday, a special, a planned week. Goes before
+   *  `weeklySlots`; past dates are dropped at the next publish (services/fast/weekPlan). */
+  dateSlots?: Record<string, FastChannelSlot[]>;
   /** Midnight-anchored playout: the day's slots start at local 00:00 and never clip an asset — when
    *  the next asset would cross midnight the channel shows a "Schedule resumes at midnight" card until
    *  00:00, then restarts. Off = the classic continuous epoch-anchored loop. */
   midnightAnchored?: boolean;
-  /** One date only ('YYYY-MM-DD' on the station's calendar): a holiday, a special, a planned week. Goes before
-   *  `weeklySlots`; past dates are dropped at the next publish (services/fast/weekPlan). */
-  dateSlots?: Record<string, FastChannelSlot[]>;
   /** 'tv' (default) or 'radio' — the same scheduler organizes both linear channels and radio stations. */
   stationKind?: 'tv' | 'radio';
   // Pending live interrupt

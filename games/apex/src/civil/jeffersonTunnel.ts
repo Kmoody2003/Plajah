@@ -2,6 +2,7 @@
 // that meet a bore are marked in region/trench.json (`port`, tools/plan_jefferson_tunnel.py). The hill, the park and the streets stay on top: the bores are `deep` in
 // tunnelKit.ts, so nothing on the surface knows about them, and what stands on the ground here depends on the height it is at (roadY).
 import * as THREE from 'three';
+import { mergeStaticScenery } from '../carBatch';
 import { buildTunnelKit, tunnelLightRows, tunnelLiningMaterial, tunnelRenderCfg, tunnelRoadVariants, type TunnelRing } from '../tunnelKit';
 import { tunnelLining } from '../tunnelLining';
 import type { TrenchLine, TrenchSolid } from '../trench';
@@ -160,6 +161,7 @@ export function buildJeffersonTunnel(t: JeffersonTunnel, o: { ground: (x: number
     const solid = (a: number, c: number, lo: number, up: number): void => { const u = (a + c) / 2, d = DEEP / 2 - FACE; solids.push({ x: p.x + nx * u + p.tx * d, z: p.z + nz * u + p.tz * d, hw: DEEP / 2, hd: Math.abs(c - a) / 2, rot: Math.atan2(nx, nz), y0: y0 + lo, y1: y0 + up }); };
     solid(-W, -W + (W + Math.min(...p.u) - BORE.wall), -1, hi + 1); solid(Math.min(...p.u) + BORE.wall, Math.max(...p.u) - BORE.wall, -1, hi + 1); solid(Math.max(...p.u) + BORE.wall, W, -1, hi + 1); solid(-W, W, Math.min(...tops) - 0.3, hi + 1.05);
   }
+  mergeStaticScenery(group, 120, new Set<THREE.Object3D>(surfaces));        // the trims, copings, fans and lanterns of a mouth: 75 draws before, one a material now
   return { group, surfaces, solids };
 }
 /** ExtrudeGeometry's uv is in metres: to a picture of `m` metres */

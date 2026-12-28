@@ -32,6 +32,8 @@ export class FrameProfiler {
   readonly adapter: { renderer: string; vendor: string; family: GpuFamily; timer: boolean; compression: string[]; backend: 'webgpu' | 'webgl2' };
   private gl: WebGL2RenderingContext | null;
   private isWebGpu: boolean;
+  /** true while the game draws into a headset (region.ts sets it) */
+  twoEyes: () => boolean = () => false;
   private timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
   private query: WebGLQuery | null = null;
   private pending: WebGLQuery[] = [];
@@ -127,6 +129,7 @@ export class FrameProfiler {
     const now = performance.now();
     if (!this.gl || !this.timer || now < this.nextGpu || this.pending.length > 1) return;
     // Don't collide with a timer owned by another renderer diagnostic.
+    if (this.twoEyes()) return;                                      // a picture drawn for both eyes at once may not be timed: the driver refuses every draw
     if (this.gl.getQuery(this.timer.TIME_ELAPSED_EXT, this.gl.CURRENT_QUERY)) return;
     this.query = this.gl.createQuery();
     if (this.query) this.gl.beginQuery(this.timer.TIME_ELAPSED_EXT, this.query);

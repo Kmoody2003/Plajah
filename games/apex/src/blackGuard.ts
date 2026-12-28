@@ -57,9 +57,14 @@ export class BlackGuard {
     return c.matrixWorld.elements.every(Number.isFinite) && c.projectionMatrix.elements.every(Number.isFinite) && Number.isFinite(c.fov) && c.near > 0 && c.far > c.near;
   }
 
+  /** pixels on their way back from the graphics chip (WebGL2): reading them at once made the game wait for the whole frame, 40-60 ms every 60 frames on a Quest 3S */
+  private pending: { buf: WebGLBuffer; sync: WebGLSync } | null = null;
+  private readonly px = new Uint8Array(20);
+
   /** call right after the frame is drawn to the screen */
   check(): void {
-    if ((++this.frame % 60) !== 30) return;
+    if (this.pending) this.collect();
+    if ((++this.frame % 60) !== 30 || this.pending) return;
     const r = this.h.renderer;
     if (r?.isWebGPURenderer) {
       if (!this.cameraFinite()) this.h.resetCamera();
@@ -67,13 +72,40 @@ export class BlackGuard {
     }
     const gl = typeof r?.getContext === 'function' ? r.getContext() : null;
     if (!gl || gl.isContextLost() || !this.h.shouldBeLit()) return;
-    const w = r.domElement.width, hgt = r.domElement.height, px = new Uint8Array(4);
+    const w = r.domElement.width, hgt = r.domElement.height, px = this.px;
     // four of five points near black (fog and film grain leave a faulted frame a few levels above 0; a stray lit cloud can survive the fault)
     const at: [number, number][] = [[0.5, 0.5], [0.5, 0.8], [0.25, 0.6], [0.75, 0.6], [0.5, 0.25]];
+    const gl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl : null, buf = gl2?.createBuffer();
+    if (gl2 && buf) {
+      gl2.bindBuffer(gl2.PIXEL_PACK_BUFFER, buf);
+      gl2.bufferData(gl2.PIXEL_PACK_BUFFER, 20, gl2.STREAM_READ);
+      at.forEach(([fx, fy], i) => gl2.readPixels(Math.floor(w * fx), Math.floor(hgt * fy), 1, 1, gl2.RGBA, gl2.UNSIGNED_BYTE, i * 4));
+      gl2.bindBuffer(gl2.PIXEL_PACK_BUFFER, null);
+      const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) { this.pending = { buf, sync }; return; }
+      gl2.deleteBuffer(buf);
+    }
+    at.forEach(([fx, fy], i) => { const one = new Uint8Array(4); gl.readPixels(Math.floor(w * fx), Math.floor(hgt * fy), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one); px.set(one, i * 4); });
+    this.judge(gl);
+  }
+
+  /** the pixels asked for a frame or more ago, if they have arrived */
+  private collect(): void {
+    const gl = this.h.renderer.getContext() as WebGL2RenderingContext, p = this.pending!;
+    if (gl.isContextLost()) { this.pending = null; return; }
+    if (gl.getSyncParameter(p.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, p.buf);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.px);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.deleteSync(p.sync); gl.deleteBuffer(p.buf); this.pending = null;
+    if (this.h.shouldBeLit()) this.judge(gl);                                  // a curtain or the map may have come down since
+  }
+
+  private judge(gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+    const px = this.px;
     let lit = 0, peak = 0;
-    for (const [fx, fy] of at) {
-      gl.readPixels(Math.floor(w * fx), Math.floor(hgt * fy), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      const m = Math.max(px[0], px[1], px[2]);
+    for (let i = 0; i < 20; i += 4) {
+      const m = Math.max(px[i], px[i + 1], px[i + 2]);
       peak = Math.max(peak, m);
       if (m > 12) lit++;
     }

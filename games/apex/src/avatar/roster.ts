@@ -19,7 +19,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { createPlayerAvatar } from './playerAvatar';
 import { FOOT, footLocomotion, type FootGait } from '../../../../playkit/character/footMotor';
 import { unlocks, onUnlocks, unlocksReady } from './unlocks';
-import { FootPlant, bestLoop } from '../../../../playkit/character/footPlant';
+import { FootPlant, bestLoop, restSole } from '../../../../playkit/character/footPlant';
 export { unlocksReady };
 
 export type AvatarId = 'plajah' | 'chora' | 'reello' | 'tutto' | 'void_stalker' | 'jack' | 'elise' | 'scribe';
@@ -233,6 +233,12 @@ export async function loadRosterAvatar(id: AvatarId, opts: AvatarLoadOpts = {}):
       if (!av) return null;
       let gait = entry.gait ?? { walk: FOOT.walk, run: FOOT.run };
       const model = av.root.children[0] ?? av.root;
+      if (opts.dq && av.dresser) {
+        try {                                                                                 // on foot the camera comes close: the living skin, clear eyes and lit hair the host has
+          const { livingEyesOnRoot, livingHairOnRoot, livingSkinOnBody } = await import('../../../../playkit/character/livingSkin');
+          await av.skinReady; livingSkinOnBody(av.dresser.body as unknown as THREE.Mesh); livingEyesOnRoot(av.root); livingHairOnRoot(av.root);
+        } catch (e) { console.warn('[avatar] living skin:', e); }
+      }
       if (opts.dq) {
         try {
           const { enableDualQuaternionSkinning } = await import('../../../../playkit/character/dqSkinning');
@@ -263,7 +269,7 @@ export async function loadRosterAvatar(id: AvatarId, opts: AvatarLoadOpts = {}):
         gait = { walk: gait.walk, run: Math.min(gait.run, natural.run * MAX_RUN) };
         const mixer = new THREE.AnimationMixer(model);
         const step = locomotion(mixer, { idle, walk: walkL.clip, run: runL.clip, air }, gait, natural, MAX_RUN);
-        const feet = new FootPlant(model);
+        const feet = new FootPlant(model, { sole: restSole(model) });
         console.info('[avatar] plajah captures', JSON.stringify({ natural: { walk: +natural.walk.toFixed(2), run: +natural.run.toFixed(2) }, walk: +walkL.clip.duration.toFixed(2), run: +runL.clip.duration.toFixed(2), air: !!air, feet: feet.ok }));
         return {
           id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait, feet: feet.ok ? feet : null,

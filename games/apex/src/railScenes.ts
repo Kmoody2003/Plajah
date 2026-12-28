@@ -239,7 +239,10 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
 
   // the metro under ground: its stations, and the tunnels between them, lit by their own lamps (structures/subwayStation.ts)
   const subway = buildSubwayStations(halls.map((h) => ({ line: net.lines[h.line], i: (h.from + h.to) / 2, name: h.name })), net.lines.filter((l) => l.city));
-  group.add(subway.group, buildMetroTubes(tubes.map((t) => ({ line: net.lines[t.line], from: t.from, to: t.to, dayA: t.dayA, dayB: t.dayB })), { map: concreteTex }));
+  const tubeGroup = buildMetroTubes(tubes.map((t) => ({ line: net.lines[t.line], from: t.from, to: t.to, dayA: t.dayA, dayB: t.dayB })), { map: concreteTex });
+  group.add(subway.group, tubeGroup);
+  // the tunnels are only to be seen from inside them, or into a mouth: 143,000 triangles were drawn under every street (2026-12-27)
+  const mouths = tubes.flatMap((t) => { const P = net.lines[t.line].profile; return [...(t.dayA ? [t.from] : []), ...(t.dayB ? [t.to] : [])].map((i) => onTrack(P, 0, 0, 0, i * 10)); });
   // ---- level crossings ----
   const levels = net.crossings.filter((c) => c.level);
   const postGeo = new THREE.BoxGeometry(0.2, 3.4, 0.2), armGeo = new THREE.BoxGeometry(1, 0.13, 0.13); armGeo.translate(0.5, 0, 0);
@@ -536,8 +539,12 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     }
   }
   mergeStaticScenery(stationsGroup, 500);
+  // what the look-alike merge leaves (glass, signs sharing a picture): one draw per material per cell. An object with parts of its own stays whole.
+  stationsGroup.traverse((obj) => { if ((obj as THREE.Mesh).isMesh && obj.children.length) obj.userData.keep = true; });
+  mergeByMaterial(stationsGroup, 500);
   // Precompute bounding centers for O(1) distance-culling of station cells while driving
-  const stationCullList: { m: THREE.Mesh; cx: number; cz: number; r: number }[] = [];
+  // `far`: how far it shows. A 3 m sign is a dozen pixels wide at 200 m, and a city view drew 71 station pieces for 1,516 triangles (2026-12-27)
+  const stationCullList: { m: THREE.Object3D; cx: number; cz: number; r: number; far: number }[] = [], farOf = (r: number): number => Math.min(520, Math.max(90, r * 130));
   stationsGroup.updateMatrixWorld(true);
   stationsGroup.traverse((obj) => {
     const m = obj as THREE.Mesh;
@@ -546,7 +553,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     const bs = m.geometry.boundingSphere;
     if (!bs) return;
     const sp = bs.clone().applyMatrix4(m.matrixWorld);
-    stationCullList.push({ m, cx: sp.center.x, cz: sp.center.z, r: sp.radius });
+    stationCullList.push({ m, cx: sp.center.x, cz: sp.center.z, r: sp.radius, far: farOf(sp.radius) });
   });
 
   // ---- trains ----
@@ -692,6 +699,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   const grooveMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 1, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
   const railHeadMat = new THREE.MeshStandardMaterial({ color: 0xb4b7ba, metalness: 0.9, roughness: 0.25, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 });
   const dressCrossing = (L: typeof lv[number]): void => {
+    const dressing = new THREE.Group(); allDressing.add(dressing);
     const surf = o.surface ?? o.ground, rx = L.rx, rz = L.rz, gx = L.rgx, gz = L.rgz, half = L.c.half;
     // the deck: concrete panels over the whole road width, a parallelogram with two sides on the road's edges and two along the track (so a skewed
     // crossing is covered too), laid on the pavement as it is (crown and banking) and never under the rail plane; the rails and their flangeway
@@ -763,8 +771,13 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; (mesh.material as THREE.Material).side = THREE.DoubleSide; dressing.add(mesh);
     };
     mk(bars, barIdx, barMat); mk(pos, idx, rxrMat, uv);
+    // one draw per material, shown by distance (it used to be drawn for the rest of the session): the signs, posts and paint 80 m each way with the rest
+    mergeByMaterial(dressing);
+    for (const c of dressing.children) { const m = c as THREE.Mesh; m.geometry.computeBoundingSphere(); const b = m.geometry.boundingSphere!.clone().applyMatrix4(m.matrixWorld); stationCullList.push({ m, cx: b.center.x, cz: b.center.z, r: b.radius, far: m.name === 'crossing-deck' ? 420 : 200 }); }
   };
-  const dressing = new THREE.Group(); dressing.name = 'rail-crossing-dressing'; dressing.userData.noCull = true; group.add(dressing);
+  // a departure board is a metre or two of text: only those of the stations nearby are drawn (60 draws in a city view, 2026-12-27)
+  for (const m of depGroup.children) stationCullList.push({ m, cx: m.position.x, cz: m.position.z, r: 0, far: 180 });
+  const allDressing = new THREE.Group(); allDressing.name = 'rail-crossing-dressing'; allDressing.userData.noCull = true; group.add(allDressing);
   const update = (now: number, dt: number, cam?: THREE.Vector3): void => {
     if (cam) for (let i = 0; i < lv.length; i++) {
       if (dressed.has(i)) continue;
@@ -775,13 +788,14 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     if (cam) {
       for (let i = 0; i < stationCullList.length; i++) {
         const s = stationCullList[i];
-        const dx = s.cx - cam.x, dz = s.cz - cam.z, reach = 520 + s.r;
+        const dx = s.cx - cam.x, dz = s.cz - cam.z, reach = s.far + s.r;
         s.m.visible = dx * dx + dz * dz <= reach * reach;
       }
     } else {
       for (let i = 0; i < stationCullList.length; i++) stationCullList[i].m.visible = true;
     }
     subway.update(cam);
+    tubeGroup.visible = !!cam && (cam.y < o.ground(cam.x, cam.z) - 0.5 || mouths.some((m) => (m.x - cam.x) ** 2 + (m.z - cam.z) ** 2 < 600 * 600));
     // sleepers: within ~450 m of the driving camera, none on the map overview
     for (let i = 0; i < sleeperCull.length; i++) { const sc2 = sleeperCull[i]; sc2.m.visible = !!cam && (sc2.cx - cam.x) ** 2 + (sc2.cz - cam.z) ** 2 < 450 * 450; }
     // departure boards: redrawn every few seconds while the camera is within 180 m (on the overview, not at all)

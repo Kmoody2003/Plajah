@@ -28,7 +28,7 @@ export class NightRadianceLight extends THREE.Light {
     this.attr = new THREE.StorageBufferAttribute(field.grid, 4);
     const vec = (n: number): THREE.Vector4[] => Array.from({ length: n }, () => new THREE.Vector4());
     this.nodes = {
-      count: frameUniform(0, 'int' as never), casters: frameUniform(0, 'int' as never), on: frameUniform(0), bounce: frameUniform(1), origin: frameUniform(new THREE.Vector2()),
+      count: frameUniform(0, 'int' as never), casters: frameUniform(0, 'int' as never), on: frameUniform(0), bounce: frameUniform(1), tall: frameUniform(1 / 11), origin: frameUniform(new THREE.Vector2()),
       source: frameUniformArray(vec(NIGHT_SOURCES * 3), 'vec4'), caster: frameUniformArray(vec(NIGHT_CASTERS * 2), 'vec4'),
       grid: (storage(this.attr, 'vec4', field.grid.length / 4) as N).toReadOnly().setGroup(renderGroup),
     };
@@ -44,7 +44,7 @@ export class NightRadianceLight extends THREE.Light {
   /** once a frame after field.step(); amount 0 by day */
   sync(amount: number, bounce = 1): void {
     const n = this.nodes, f = this.field; if (!this.enabled) amount = 0;
-    n.on.value = amount; n.bounce.value = bounce; n.count.value = amount > 0 ? f.sourceCount : 0; n.casters.value = amount > 0 ? f.casterCount : 0;
+    n.on.value = amount; n.bounce.value = bounce; n.tall.value = 1 / f.tall; n.count.value = amount > 0 ? f.sourceCount : 0; n.casters.value = amount > 0 ? f.casterCount : 0;
     if (!(amount > 0) || this.seen === f.version) return;
     this.seen = f.version; n.origin.value.set(f.originX, f.originZ);
     for (let i = 0; i < f.sourceCount * 3; i++) n.source.array[i].fromArray(f.sourceData, i * 4);
@@ -113,7 +113,7 @@ class NightRadianceNode extends (THREE as N).AnalyticLightNode {
             const all = u.grid.element(cell).xyz.add(u.grid.element(cell.add(1)).xyz).add(u.grid.element(cell.add(2)).xyz).add(u.grid.element(cell.add(3)).xyz);
             // undersides and walls see the lit ground; the sky side only what the street scatters; all of it thins with height
             const sum = side.mul(1.6).add(up.xyz.mul(clamp(float(0.5).sub(Nw.y.mul(0.5)), 0.0, 1.0))).add(all.mul(w.y).mul(0.22));
-            out.addAssign(sum.mul(k).mul(exp(max(P.y.sub(up.w), 0.0).mul(-1 / 11))));
+            out.addAssign(sum.mul(k).mul(exp(max(P.y.sub(up.w), 0.0).mul(u.tall).negate())));
           }
           out.mulAssign(smoothstep(0.0, 5.0, edge).mul(u.on).mul(u.bounce));
         });

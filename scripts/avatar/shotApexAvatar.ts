@@ -20,16 +20,21 @@ try {
   await page.goto('http://127.0.0.1:4398/avatar-check.html', { timeout: 180_000 });
   await page.waitForFunction(() => {
     const c = (window as any).avatarCheck?.car;
-    return c && c.getObjectByName('driver')?.userData.avatar === 'seated';
+    return c && c.getObjectByName('driver')?.userData.avatar === 'seated' && (window as any).avatarCheck.walker.avatar;
   }, null, { timeout: 180_000, polling: 500 });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: `${out}/apex-walk.png` });
-  await page.waitForTimeout(6500);                       // the second lap is a run
-  await page.screenshot({ path: `${out}/apex-run.png` });
+  // held moments, the same in every run: whole figure walking and running, then close from in front at three points of the stride
+  const still: [string, number, boolean, object][] = [['walk', 2, false, { turn: 2.2, far: 4.2, high: 1.9, look: 0.95 }], ['front', 2.3, false, { turn: 0.4, far: 4.2, high: 1.5, look: 0.95 }], ['run', 3, true, { turn: 2.2, far: 4.2, high: 1.9, look: 0.95 }],
+    ['near', 2, false, { turn: 0.5, far: 1.5, high: 1.6, look: 1.42 }], ['near-1', 2.35, false, { turn: 0.5, far: 1.5, high: 1.6, look: 1.42 }], ['near-2', 2.6, false, { turn: -0.6, far: 1.5, high: 1.5, look: 1.35 }]];
+  for (const [name, at, run, cam] of still) {
+    await page.evaluate(([at, run, cam]) => (window as any).avatarCheck.pose(at, run, cam), [at, run, cam] as const);
+    await page.waitForTimeout(700); await page.screenshot({ path: `${out}/apex-${name}.png` });
+  }
   for (const v of ['car', 'cut', 'pov']) {
     await page.evaluate((v) => (window as any).avatarCheck.setView(v), v);
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `${out}/apex-${v}.png` });
+    if (v === 'pov') for (let k = 1; k < 4; k++) { await page.waitForTimeout(1300); await page.screenshot({ path: `${out}/apex-pov-${k}.png` }); }      // the hands, over a few seconds
   }
   console.log('shots saved to', out);
 } finally {

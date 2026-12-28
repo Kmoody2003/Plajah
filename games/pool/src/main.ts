@@ -4,6 +4,7 @@ import * as GPU from 'three/webgpu';
 import { CLOTHS, SHOT_LIMITS, cleanShot, isFree, pieceAt, pieceFor, rack, simulate, type BallState, type PathPiece, type Shot, type SimResult } from '../../../playkit/physics/billiards';
 import { CueStroke, StickStroke, powerToSpeed, speedToPower } from '../../../playkit/input/cueStroke';
 import { BallSound } from '../../../playkit/tabletop/ballSound';
+import { installBackgroundCompile } from '../../../playkit/render/backgroundCompile';
 import { buildTable, dressTable } from './table3d';
 import { clothTint, cueEnd, cueTip, loadLight } from './light3d';
 import { PoolHall, warmAll } from './room3d';
@@ -53,7 +54,7 @@ const cueBall = (): BallState => balls[0], canShoot = (): boolean => !play && !d
 
 // ── the picture ──
 const DENSITY = [2, 1.5, 1.25, 1, 0.8, 0.65].filter((v) => v <= Math.max(1, devicePixelRatio)); let step = 0;
-const renderer = new GPU.WebGPURenderer({ antialias: true }); await renderer.init(); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
+const renderer = new GPU.WebGPURenderer({ antialias: true }); await renderer.init(); /* shaders in short steps: a whole one held the page for up to a tenth of a second, and the band's hundred for seconds */ const building = installBackgroundCompile(renderer); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
 const canvas = renderer.domElement; canvas.className = 'view'; canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'Pool table'); app.prepend(canvas); { const l = document.createElement('div'); l.className = 'lens'; canvas.after(l); }
 const scene = new THREE.Scene(), eye = new THREE.PerspectiveCamera(45, 1, 0.03, 40); scene.background = new THREE.Color(0x07080c);
 performance.mark('p-light'); const light = await loadLight().catch((e) => { $('veil').textContent = 'The pool room could not be loaded. Check your connection and reload.'; throw e; }), hall = await (performance.mark('p-room'), PoolHall.build(light, T)); performance.mark('p-built');
@@ -414,7 +415,7 @@ choices<'pull' | 'push'>('stroke', [['pull', 'Draw and let go'], ['push', 'Push 
 choices<'on' | 'off'>('coachS', [['on', 'On'], ['off', 'Off']], () => (set.coach ? 'on' : 'off'), (k) => { set.coach = k === 'on'; showCall(); });
 const size = (): void => { renderer.setPixelRatio(DENSITY[step]); renderer.setSize(innerWidth, innerHeight, false); eye.aspect = innerWidth / innerHeight; eye.updateProjectionMatrix(); settled = false; if (viewing) lookAt(viewing); }; size(); addEventListener('resize', size);
 showCall(); start('eight'); if (!/practice/.test(location.search)) openSetup(); const opening = intro; setCam('cue'); intro = opening; framing(1); if (intro) { eye.position.set(-2.75, 0.95, 2.05); look.set(1.3, 0.2, -0.7); settled = false; } else { eye.position.copy(eyeTo); look.copy(lookTo); } if (device === 'touch') hint(); else setTimeout(hint, 3500);
-for (const v of views) v.tell(); performance.mark('p-warm'); await warmAll(renderer, scene, eye, scene); performance.mark('p-ready'); $('veil').classList.add('gone'); setTimeout(() => { $('veil').remove(); if (!location.search.includes('noband')) void hall.callBand(renderer, scene, eye).catch((e) => console.warn('[pool] the band did not come', e)); }, 900);
+for (const v of views) v.tell(); performance.mark('p-warm'); await warmAll(renderer, scene, eye, scene); performance.mark('p-ready'); if (building) { building.budgetMs = building.urgentMs = 6; building.stretch = false; } $('veil').classList.add('gone'); setTimeout(() => { $('veil').remove(); if (!location.search.includes('noband')) void hall.callBand(renderer, scene, eye).catch((e) => console.warn('[pool] the band did not come', e)); }, 900);
 // a link from a friend, a match left half way, or a tournament table
 { const q = new URLSearchParams(location.search), code = (q.get('join') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), kept = q.get('match') ?? keptMatch(); if (code.length === 6) { if (q.has('join')) { q.delete('join'); window.history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}`); } void joinTable(code, true).then((why) => { if (!game?.net) desk.open(why); }); } else if (kept) void enterMatch(kept); }
 let fast = 1; /* the lab's own clock */ let last = performance.now(), n = 0, slow = 0, since = last + 4000; const times: number[] = [];

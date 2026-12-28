@@ -6,6 +6,7 @@
 
 import { db, auth } from './firebase';
 import { collection, doc, setDoc, deleteDoc, getDocs, query, orderBy, limit as qlimit } from 'firebase/firestore';
+import { COMPLETE_RATIO, isInProgress, withoutInventedPosition } from './watchPosition';
 import { upsertWatchNext, removeWatchNext, type WatchNextItem } from './watchNextBridge';
 
 export type WatchKind = 'RELLO' | 'TALEO' | 'CHORA' | 'VIDEO';
@@ -20,6 +21,8 @@ export interface WatchEntry {
   durationSec: number;
   updatedAt: number;
   completed?: boolean;     // watched to (near) the end
+  /** Opened in an embedded player that never reports a position; positionSec/durationSec are 0. */
+  positionUnknown?: boolean;
   /** Optional grouping for series — resume the series, not just one episode. */
   seriesId?: string;
   worldId?: string;
@@ -45,8 +48,6 @@ export interface WatchEntry {
 
 const LS_KEY = 'plajah_watch_history_v1';
 const MAX_LOCAL = 200;
-// Consider a title "finished" past 92% so it drops out of Continue Watching.
-const COMPLETE_RATIO = 0.92;
 
 /** Drop undefined-valued keys — see the note in recordProgress for why this is not optional. */
 function stripUndefined<T extends object>(obj: T): Partial<T> {
@@ -56,7 +57,7 @@ function stripUndefined<T extends object>(obj: T): Partial<T> {
 }
 
 function readLocal(): WatchEntry[] {
-  try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch { return []; }
+  try { return (JSON.parse(localStorage.getItem(LS_KEY) || '[]') as WatchEntry[]).map(withoutInventedPosition); } catch { return []; }
 }
 
 /** Local entries this viewer is entitled to see: their own, plus anything watched signed out. */
@@ -97,6 +98,7 @@ function toWatchNextItem(e: WatchEntry): WatchNextItem | null {
 
 /** Mirror one entry into the TV home row (no-op off-TV). Finished titles are pulled from the row. */
 function syncWatchNext(entry: WatchEntry): void {
+  if (entry.positionUnknown) return; // the TV row draws a progress bar; there is none to draw
   const item = toWatchNextItem(entry);
   if (!item) return;
   // Fire-and-forget: the home row must never slow or break progress recording.
@@ -108,7 +110,7 @@ function syncWatchNext(entry: WatchEntry): void {
 export async function recordProgress(entry: Omit<WatchEntry, 'updatedAt' | 'completed'> & { updatedAt?: number }): Promise<void> {
   const completed = entry.durationSec > 0 && entry.positionSec / entry.durationSec >= COMPLETE_RATIO;
   const signedInAs = auth.currentUser?.uid;
-  const full: WatchEntry = { ...entry, updatedAt: entry.updatedAt ?? Date.now(), completed };
+  const full: WatchEntry = { positionUnknown: false, ...entry, updatedAt: entry.updatedAt ?? Date.now(), completed };
   if (signedInAs) full.uid = signedInAs;
 
   // localStorage first — instant + offline.
@@ -134,6 +136,15 @@ export async function recordProgress(entry: Omit<WatchEntry, 'updatedAt' | 'comp
 }
 
 /**
+ * Note that a title was opened in an embedded player (YouTube, archive.org) that never reports where the viewer
+ * is. It appears in Continue Watching without a made-up position, and never replaces a real one.
+ */
+export async function recordOpened(entry: Omit<WatchEntry, 'updatedAt' | 'completed' | 'positionSec' | 'durationSec' | 'positionUnknown'>): Promise<void> {
+  if (getResumePosition(entry.id) > 0) return;
+  return recordProgress({ ...entry, positionSec: 0, durationSec: 0, positionUnknown: true });
+}
+
+/**
  * Reconcile the whole home row against current continue-watching. Call once on TV startup so the
  * row reflects progress made on other devices (Firestore sync) and drops anything now finished.
  * No-op off-TV.
@@ -141,6 +152,7 @@ export async function recordProgress(entry: Omit<WatchEntry, 'updatedAt' | 'comp
 export async function reconcileWatchNext(max = 20): Promise<void> {
   try {
     const items = (await getContinueWatching(undefined, max))
+      .filter(e => !e.positionUnknown)
       .map(toWatchNextItem)
       .filter((x): x is WatchNextItem => x !== null);
     if (items.length) await upsertWatchNext(items);
@@ -158,7 +170,7 @@ export async function loadHistory(max = 100): Promise<WatchEntry[]> {
         orderBy('updatedAt', 'desc'),
         qlimit(max),
       ));
-      remote = snap.docs.map(d => d.data() as WatchEntry);
+      remote = snap.docs.map(d => withoutInventedPosition(d.data() as WatchEntry));
     } catch { /* fall back to local */ }
   }
   // Merge by id, remote winning ties, newest updatedAt first.
@@ -181,7 +193,7 @@ export async function loadHistory(max = 100): Promise<WatchEntry[]> {
 export async function getContinueWatching(kind?: WatchKind, max = 20): Promise<WatchEntry[]> {
   const all = await loadHistory(Math.max(max * 4, 60));
   return all
-    .filter(e => !e.completed && e.positionSec > 5 && (!kind || e.kind === kind))
+    .filter(e => isInProgress(e) && (!kind || e.kind === kind))
     .slice(0, max);
 }
 

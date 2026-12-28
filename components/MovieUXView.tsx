@@ -21,7 +21,9 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import { getDoc, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { onSnapshot } from '../services/safeSnapshot';
-import { recordProgress, getResumePosition } from '../services/watchHistoryService';
+import { recordOpened, recordProgress, getResumePosition } from '../services/watchHistoryService';
+import { resumeTarget } from '../services/watchPosition';
+import { useLockerPlayback } from '../hooks/useLockerPlayback';
 import { trackStart, trackProgress, trackComplete } from '../services/contentMetrics';
 import { subscribePublicStats, submitRating, positiveShare, formatCount, type PublicStats } from '../services/publicStats';
 import { setVideoReaction, matchScoreFor, type MatchResult } from '../services/videoTasteService';
@@ -61,10 +63,10 @@ import { MoreLikeThis, StoryBreakdown, useRelatedFilms, filmArt } from './taleo/
 import { getArchiveItemFiles, getBestVideoUrl, archiveVideoToAlbum } from '../services/archiveContentService';
 import { getSelfHostedFilm, hydrateSelfHostedFilmsFromServer, registerSelfHostedFilm } from '../services/selfHostedFilms';
 import { ARCHIVE_FILM_ITEMS } from '../services/filmIngestSources';
-import {
-  DirectorSpotlightCard,
 import { useHeldFilmsOpen } from '../services/heldFilmGate';
 import { isHeldRecord } from '../data/heldFilms';
+import {
+  DirectorSpotlightCard,
   CharactersAndActorsSection,
   findPlayableFilmById,
 } from './taleo/ClassicCinemaDossier';
@@ -113,6 +115,8 @@ interface CinemaPlayerProps {
   onBack?: () => void;
   party?: UseParty;
   resyncSignal?: number;
+  /** The source stopped loading. Return true when a fresh one is on its way (an expired private link). */
+  onSourceExpired?: () => boolean;
 }
 
 type CinemaStrategy = 'mux' | 'mux-mp4' | 'hls' | 'direct' | 'embed' | 'processing' | 'error';
@@ -128,6 +132,7 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
   onBack,
   party,
   resyncSignal,
+  onSourceExpired,
 }) => {
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
@@ -193,7 +198,8 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
 
   // ── Firestore snapshot — mirrors VideoPlayer.tsx ──────────────────────────
   useEffect(() => {
-    if (!liveVideo.id || liveVideo.id.startsWith('arc_') || liveVideo.id.startsWith('tv_')) return;
+    // Locker films have no `videos` doc; MovieUXView follows theirs (useLockerPlayback).
+    if (!liveVideo.id || liveVideo.isPersonalMedia || liveVideo.id.startsWith('arc_') || liveVideo.id.startsWith('tv_')) return;
     const unsub = onSnapshot(doc(db, 'videos', liveVideo.id), snap => {
       if (!snap.exists()) return;
       const data = snap.data() as Video;
@@ -250,6 +256,7 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
     let torn = false;
     const onFatal = () => {
       if (torn) return;
+      if (onSourceExpired?.()) return;
       if (strategy === 'mux') setMuxFailed(true);
       else setDirectFailed(true);
     };
@@ -310,8 +317,10 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
       // Creator metrics — the aggregate view count and retention curve, distinct from the private
       // resume position written just below. Taleo reported neither before, which is why every
       // number on the detail page had to be invented to have anything to show.
-      trackStart(liveVideo.id, 'film', (liveVideo as any).ownerId);
-      trackProgress(liveVideo.id, 'film', videoEl.currentTime, videoEl.duration, (liveVideo as any).ownerId);
+      if (!liveVideo.isPersonalMedia) { // a private locker film has no audience to count
+        trackStart(liveVideo.id, 'film', (liveVideo as any).ownerId);
+        trackProgress(liveVideo.id, 'film', videoEl.currentTime, videoEl.duration, (liveVideo as any).ownerId);
+      }
       recordProgress({
         id: liveVideo.id,
         kind: 'TALEO',
@@ -381,8 +390,8 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
       } else if (!party?.party && !resumeAppliedRef.current && liveVideo.id) {
         // Resume from last position (skip if near the end), once per video — only when NOT in a Watch Party.
         resumeAppliedRef.current = true;
-        const pos = getResumePosition(liveVideo.id);
-        if (pos > 5 && isFinite(videoEl.duration) && pos < videoEl.duration - 15) {
+        const pos = resumeTarget(getResumePosition(liveVideo.id), videoEl.duration);
+        if (pos > 0) {
           try { videoEl.currentTime = pos; } catch {}
         }
       }
@@ -390,7 +399,7 @@ const CinemaPlayer: React.FC<CinemaPlayerProps> = ({
 
     const onEndedEvt = () => {
       record();
-      if (liveVideo.id) trackComplete(liveVideo.id, 'film', videoEl.duration, (liveVideo as any).ownerId);
+      if (liveVideo.id && !liveVideo.isPersonalMedia) trackComplete(liveVideo.id, 'film', videoEl.duration, (liveVideo as any).ownerId);
       onEnded?.();
     };
 
@@ -992,6 +1001,13 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
   // suspense / Halloween Vault titles, the general Cinema reveal for everything else.
   const prerollIdent = useMemo(() => (prerollFor ? pickCinemaIdent(item, prerollFor) : null), [prerollFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const [activeVideo, setActiveVideo] = useState<Video | null>(null);
+  // A film from the viewer's own locker: live processing state and, for private films, the signed link.
+  const isLockerFilm = !!(item as Video).isPersonalMedia;
+  const { patch: lockerPatch, refresh: refreshLockerLink } = useLockerPlayback(item as Video);
+  const playingVideo = useMemo(
+    () => (activeVideo && lockerPatch && activeVideo.id === item.id ? ({ ...activeVideo, ...lockerPatch } as Video) : activeVideo),
+    [activeVideo, lockerPatch, item.id],
+  );
   const [useUniversalPlayer, setUseUniversalPlayer] = useState(() => {
     // Universal player is the default (versioned key so devices that had the old opt-in saved as off get it too).
     try { return localStorage.getItem('plajah_use_universal_player_v2') !== 'false'; } catch { return true; }
@@ -1639,26 +1655,21 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
     setIsUIVisible(false);
     activateVideoSource(payload);
 
-    // If playing through Universal Player or an embed iframe (KOFA YouTube / Europeana),
-    // CinemaPlayer's <video> timeupdate won't fire, so seed Continue Watching progress now.
+    // Both players save the real position. An embed (KOFA YouTube / Europeana) never reports one, so it is
+    // listed as opened, with no position claimed.
     const isEmbedOnly = !payload.url && !payload.muxPlaybackId && !!payload.embedUrl;
-    if ((useUniversalPlayer || isEmbedOnly) && payload.id) {
-      const existingPos = getResumePosition(payload.id);
-      if (existingPos <= 5) {
-        recordProgress({
-          id: payload.id,
-          kind: 'TALEO',
-          title: payload.title || item.title,
-          thumbnailUrl: coverImage || payload.thumbnailUrl || undefined,
-          ownerName: payload.artist || artist || undefined,
-          positionSec: 60,
-          durationSec: 5400,
-          genre: payload.genre || (item as any).genre,
-          creatorId: payload.ownerId || ownerId,
-        }).catch(() => {});
-      }
+    if (isEmbedOnly && payload.id) {
+      recordOpened({
+        id: payload.id,
+        kind: 'TALEO',
+        title: payload.title || item.title,
+        thumbnailUrl: coverImage || payload.thumbnailUrl || undefined,
+        ownerName: payload.artist || artist || undefined,
+        genre: payload.genre || (item as any).genre,
+        creatorId: payload.ownerId || ownerId,
+      }).catch(() => {});
     }
-  }, [activateVideoSource, useUniversalPlayer, item, coverImage, artist, ownerId]);
+  }, [activateVideoSource, item, coverImage, artist, ownerId]);
 
   // Auto-pop-up the player whenever a user joins or opens a Watch Party (via shared link or Club auto-sync)
   useEffect(() => {
@@ -1682,6 +1693,7 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
   };
 
   const handleStartWatchParty = async () => {
+    if (isLockerFilm) return;
     if (!auth.currentUser) {
       partyToast('Sign in to host a Watch Party', 'info');
       loginWithGoogle();
@@ -1722,6 +1734,7 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
   };
 
   const handleStartClubWatchPartyNow = async (club: Club) => {
+    if (isLockerFilm) return;
     if (!auth.currentUser) {
       loginWithGoogle();
       return;
@@ -2127,8 +2140,9 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
                 className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.9)] border border-white/15"
               >
                 <CinemaPlayer
-                  key={activeVideo.id || activeVideo.url}
-                  video={activeVideo}
+                  key={(activeVideo.id || activeVideo.url) + (lockerPatch?.url || '')}
+                  video={playingVideo || activeVideo}
+                  onSourceExpired={isLockerFilm ? refreshLockerLink : undefined}
                   poster={coverImage || undefined}
                   onVideoRef={el => { setVideoElement(el); if (el) videoRef.current = el; }}
                   isFullscreen={isFullscreen}
@@ -2326,8 +2340,9 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
           {useUniversalPlayer ? (
             <React.Suspense fallback={<div className="w-full h-full flex items-center justify-center bg-black"><div className="w-12 h-12 border-4 border-amber-500/20 border-t-amber-500 rounded-full animate-spin" /></div>}>
               <ReelloUniversalVideoPlayer
-                video={activeVideo}
+                video={playingVideo || activeVideo}
                 album={item as Album}
+                onSourceExpired={isLockerFilm ? refreshLockerLink : undefined}
                 context="TALEO"
                 currentUser={currentUser}
                 onClose={exitPlayer}
@@ -2336,8 +2351,9 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
             </React.Suspense>
           ) : (
             <CinemaPlayer
-              key={activeVideo.id || activeVideo.url}
-              video={activeVideo}
+              key={(activeVideo.id || activeVideo.url) + (lockerPatch?.url || '')}
+              video={playingVideo || activeVideo}
+              onSourceExpired={isLockerFilm ? refreshLockerLink : undefined}
               poster={coverImage || undefined}
               onVideoRef={el => { setVideoElement(el); if (el) videoRef.current = el; }}
               isFullscreen={isFullscreen}
@@ -2603,7 +2619,8 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
                           <Play fill="currentColor" size={18} /> Watch Now
                         </motion.button>
 
-                        <motion.button
+                        {/* Watch Parties are readable by anyone with the link, so a private film can't be in one. */}
+                        {!isLockerFilm && <motion.button
                           whileHover={{ scale: 1.04 }}
                           whileTap={{ scale: 0.97 }}
                           onClick={handleStartWatchParty}
@@ -2613,7 +2630,7 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
                         >
                           <Users size={17} />
                           <span>{activePartyId ? 'Resume Watch Party' : startingWatchParty ? 'Starting…' : 'Watch Party'}</span>
-                        </motion.button>
+                        </motion.button>}
 
                         <button
                           onClick={() => {
@@ -2683,7 +2700,7 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
                       {inWatchlist ? <Check size={17} /> : <Bookmark size={17} />}
                       {inWatchlist ? 'Saved' : 'Watchlist'}
                     </button>
-                    <button
+                    {!isLockerFilm && <><button
                       onClick={handleWatchWithClubClick}
                       disabled={checkingClubParties}
                       className={`h-12 px-5 backdrop-blur-sm border font-black text-sm uppercase tracking-widest rounded-full flex items-center gap-2.5 transition-all ${
@@ -2724,8 +2741,8 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
                       className="h-12 px-5 bg-white/[0.07] hover:bg-white/[0.12] backdrop-blur-sm border border-white/[0.10] rounded-full flex items-center justify-center gap-2 text-white/65 hover:text-white font-black text-sm uppercase tracking-widest transition-all">
                       <Share2 size={17} />
                       <span>Share</span>
-                    </button>
-                    {isOwner && (
+                    </button></>}
+                    {isOwner && !isLockerFilm && (
                       <motion.button
                         whileHover={{ scale: 1.04 }}
                         whileTap={{ scale: 0.97 }}
@@ -3418,7 +3435,7 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
           </h1>
 
           <div className="flex items-center gap-2.5">
-            {isOwner && (
+            {isOwner && !isLockerFilm && (
               <button
                 onClick={() => setShowPromoModal(true)}
                 title="Promote Film — Auto-Promo Cards & Assets"
@@ -3478,6 +3495,17 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
 
 /** A scheduled title ("Release later") does not exist for anyone but its owner until releaseDate: a deep link must not open it. */
 const MovieUXView: React.FC<MovieUXViewProps> = (props) => {
+  // Held back until its rights are settled (data/heldFilms.ts): any link, record or party can lead here.
+  const heldOpen = useHeldFilmsOpen();
+  if (!heldOpen && isHeldRecord(props.item)) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-8 text-center text-white" role="status">
+        <p className="text-sm font-black uppercase tracking-widest">Not available</p>
+        <p className="text-xs text-white/50">This film isn't available on your account right now.</p>
+        <button type="button" onClick={props.onBack} className="rounded-xl bg-white/10 px-5 py-2 text-[10px] font-black uppercase tracking-widest">Back</button>
+      </div>
+    );
+  }
   if (!releaseVisibleToViewer(props.item as any, props.currentUser?.uid)) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-8 text-center text-white" role="status">
@@ -3491,14 +3519,3 @@ const MovieUXView: React.FC<MovieUXViewProps> = (props) => {
 };
 
 export default MovieUXView;
-  // Held back until its rights are settled (data/heldFilms.ts): any link, record or party can lead here.
-  const heldOpen = useHeldFilmsOpen();
-  if (!heldOpen && isHeldRecord(props.item)) {
-    return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-8 text-center text-white" role="status">
-        <p className="text-sm font-black uppercase tracking-widest">Not available</p>
-        <p className="text-xs text-white/50">This film isn't available on your account right now.</p>
-        <button type="button" onClick={props.onBack} className="rounded-xl bg-white/10 px-5 py-2 text-[10px] font-black uppercase tracking-widest">Back</button>
-      </div>
-    );
-  }

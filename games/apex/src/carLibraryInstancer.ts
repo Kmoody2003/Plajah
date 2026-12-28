@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
-import { farCarMaterial } from './tsl/libraryCarTsl';
+import { farCarMaterial, writeZones, type CarZones } from './tsl/libraryCarTsl';
 import { DETAIL_CARS, streetCars } from './streetCars';
 
 export type LibraryVehicleRole =
@@ -193,6 +193,8 @@ function decimateAndNormalizeGlb(root: THREE.Object3D, def: LibraryVehicleDef): 
   return { geo, size: outSize };
 }
 
+const zonesOf = (def: LibraryVehicleDef, size: THREE.Vector3): CarZones => ({ ...def, halfWid: size.x * 0.5, halfLen: size.z * 0.5, wheelY: def.role === 'truck' ? 0.44 : 0.36, wheelR: def.role === 'truck' ? 0.48 : 0.40 });
+
 /**
  * Shared instanced automotive PBR shader: turns each decimated Car Library mesh into glossy
  * metallic paint (tinted by `instanceColor`), dark smoked glass greenhouse, matte-black wheels
@@ -200,7 +202,7 @@ function decimateAndNormalizeGlb(root: THREE.Object3D, def: LibraryVehicleDef): 
  */
 function createInstancedCarMaterial(def: LibraryVehicleDef, size: THREE.Vector3, emissiveLights: boolean): THREE.MeshStandardMaterial {
   // WebGPURenderer ignores onBeforeCompile: the zones below as a node material (without it every car was one flat colour)
-  if (isRegionWebGpuActive()) return farCarMaterial({ ...def, halfWid: size.x * 0.5, halfLen: size.z * 0.5, wheelY: def.role === 'truck' ? 0.44 : 0.36, wheelR: def.role === 'truck' ? 0.48 : 0.40 }, emissiveLights) as unknown as THREE.MeshStandardMaterial;
+  if (isRegionWebGpuActive()) return farCarMaterial(zonesOf(def, size), emissiveLights) as unknown as THREE.MeshStandardMaterial;
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.28,
@@ -418,6 +420,41 @@ export function createTrafficLibraryMaterial(role: LibraryVehicleRole, size: THR
   return createInstancedCarMaterial(def, size, true);
 }
 
+type CarEntry = { x: number; y: number; z: number; yaw: number; color: number; scaleZ?: number };
+let carStock: { batch: THREE.BatchedMesh; ids: Map<LibraryVehicleRole, number>; material: THREE.Material } | null = null;
+/**
+ * Every kind of car in a square as one object: ten kinds were ten objects a square, and again in the shadow pass (93 of the frame's draws, 2026-12-27).
+ * The kinds' shapes are kept once, in the first batch; the others only hold where their cars stand.
+ */
+export function batchCars(parent: THREE.Group, entries: CarEntry[], models: Map<LibraryVehicleRole, DecimatedLibraryVehicle>, roles: LibraryVehicleRole[], shadow: boolean, mid: boolean): void {
+  if (!carStock || roles.some((r) => !carStock!.ids.has(r))) {
+    const geos = roles.map((r) => {
+      const m = models.get(r)!, src = m.geometry, g = new THREE.BufferGeometry(); g.setIndex(src.index); g.setAttribute('position', src.getAttribute('position')); g.setAttribute('normal', src.getAttribute('normal'));
+      writeZones(g, zonesOf(LIBRARY_DEFS.find((d) => d.role === r)!, m.size)); return g;
+    });
+    const material = farCarMaterial(null, false) as unknown as THREE.Material, batch = new THREE.BatchedMesh(1, geos.reduce((n, g) => n + g.getAttribute('position').count, 0), geos.reduce((n, g) => n + g.index!.count, 0), material);
+    carStock = { batch, material, ids: new Map(roles.map((r, i) => [r, batch.addGeometry(geos[i])])) };
+  }
+  const { batch: stock, ids, material } = carStock, CELL = 220, squares = new Map<string, { e: CarEntry; role: LibraryVehicleRole }[]>();
+  entries.forEach((e, i) => { const k = Math.floor(e.x / CELL) + ',' + Math.floor(e.z / CELL); let l = squares.get(k); if (!l) squares.set(k, l = []); l.push({ e, role: roles[i % roles.length] }); });
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
+  for (const list of squares.values()) {
+    list.sort((a, b) => ids.get(a.role)! - ids.get(b.role)!);
+    const b = new THREE.BatchedMesh(list.length, 3, 3, material); b.geometry.dispose(); b.geometry = stock.geometry; b.name = 'parked-cars-square';
+    const own = b as unknown as Record<string, unknown>, from = stock as unknown as Record<string, unknown>;
+    for (const k of ['_geometryInfo', '_geometryCount', '_nextIndexStart', '_nextVertexStart', '_maxVertexCount', '_maxIndexCount', '_geometryInitialized']) own[k] = from[k];
+    b.dispose = function (this: THREE.BatchedMesh) { this.geometry = new THREE.BufferGeometry(); return THREE.BatchedMesh.prototype.dispose.call(this); };        // the shapes belong to all of them
+    b.perObjectFrustumCulled = false; b.sortObjects = false;                                                                                                    // the square is culled whole: nothing to do per car per frame
+    parent.add(b);                                                                                                                                              // before its cars are named: the detailed cars ask which group they belong to
+    list.forEach(({ e, role }) => {
+      const i = b.addInstance(ids.get(role)!); m4.compose(pos.set(e.x, e.y, e.z), q.setFromAxisAngle(up, e.yaw), sc.set(1, 1, e.scaleZ ?? 1)); b.setMatrixAt(i, m4);
+      b.setColorAt(i, col.setHex(DETAIL_CARS[role]?.own ?? e.color)); streetCars()?.addParked({ x: e.x, z: e.z, role, far: b, index: i, matrix: m4.clone(), color: e.color });
+    });
+    b.castShadow = shadow; b.receiveShadow = true; b.computeBoundingBox(); b.computeBoundingSphere(); b.frustumCulled = true;
+    b.userData.maxDist = mid ? 200 : 300; b.userData.maxShadowDist = shadow ? 130 : 0;
+  }
+}
+
 /**
  * Spatial-chunked instanced builder for static parked cars (curbs, driveways, parking lots):
  * Splits cars into frustum- & distance-cullable 220 m cells per vehicle class so thousands of
@@ -439,6 +476,7 @@ export function populateChunkedLibraryCars(
   if (!roles.length || !entries.length) return;
   const effShadow = castShadow && !isMidGpu;
 
+  if (isRegionWebGpuActive()) { batchCars(parent, entries, models, roles, effShadow, isMidGpu); return; }
   const CELL = 220;
   const buckets = new Map<string, Array<{ x: number; y: number; z: number; yaw: number; color: number; scaleZ?: number }>>();
 

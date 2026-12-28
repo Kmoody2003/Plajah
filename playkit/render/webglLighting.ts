@@ -126,6 +126,9 @@ export interface PlaykitWebGLGiUniforms {
 export interface PlaykitWebGLLightingOptions {
   /** Fixed number of native Three.js PointLight slots created once at startup (default 4 on mid/high, 2 on low). */
   activePointLights?: number;
+  /** Keep the pool switched on for good, dark when unused. three.js builds the number of lights into every shader, so switching the pool rebuilds every lit
+   *  material in view: 5 s on a Quest 3S at the first tunnel. Right wherever shaders are slow to build (phones, headsets). */
+  steadyPool?: boolean;
   /** Low-tier GPU flag (reduces active pool & micro-detail budget). */
   lowTier?: boolean;
   /** Max cull distance for clustered dynamic lights (m). */
@@ -396,12 +399,13 @@ export class PlaykitWebGLLightingController {
 
     // Constant-size native PointLight pool created once; binary-toggled visible=false during clear daytime
     // so NUM_POINT_LIGHTS=0 in daylight (0.0 ms overhead), and visible=true as a fixed pool at dusk/night/tunnel.
+    this.steadyPool = opts.steadyPool ?? false;
     const slotCount = opts.activePointLights ?? (lo ? 2 : 4);
     for (let i = 0; i < slotCount; i++) {
       const light = new THREE.PointLight(0xffb866, 0, 0.001, 1.8);
       light.name = `playkit-webgl-cluster-light-${i}`;
       light.position.set(0, -10000, 0);
-      light.visible = false;
+      light.visible = this.steadyPool;
       parent.add(light);
       this.slots.push({
         light,
@@ -415,6 +419,8 @@ export class PlaykitWebGLLightingController {
     }
   }
 
+  private steadyPool = false;
+
   /** Enable/disable Playkit GI & clustered lights at runtime (for Settings / A/B testing). */
   setEnabled(on: boolean): void {
     this._enabled = on;
@@ -426,7 +432,7 @@ export class PlaykitWebGLLightingController {
         s.currentIntensity = 0;
         s.light.intensity = 0;
         s.light.distance = 0.001;
-        s.light.visible = false;
+        s.light.visible = this.steadyPool;
       }
       this.fogMod.tintWeight = 0;
       this.fogMod.densityMul = 1;
@@ -818,7 +824,7 @@ export class PlaykitWebGLLightingController {
     // Binary toggle ALL slots together (0 in bright daytime outdoor -> fixed pool size at dusk/night/tunnel)
     if (anySlotLit !== this.poolVisible) {
       this.poolVisible = anySlotLit;
-      for (const slot of this.slots) slot.light.visible = anySlotLit;
+      for (const slot of this.slots) slot.light.visible = anySlotLit || this.steadyPool;
     }
 
     // ── Evaluate Baked L2 SH9 GI Probe Volume at focusPos ────────────────────────

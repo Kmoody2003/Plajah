@@ -13,6 +13,8 @@ import { REGION } from '../../../../playkit/avatar/wardrobe/bodyMap';
 import { driveFormantVisemes, driveSpeechVisemes, extractFormantTrack, sampleFormantTrack, type FormantFrame, type FormantTrack } from '../../../../playkit/head/faceRig';
 import { livingEyesOnRoot, livingHairOnRoot, livingSkinOnBody } from '../../../../playkit/character/livingSkin';
 import { isRegionWebGpuRequested } from '../tsl/webgpuRuntime';
+import { RHEA_LINES, lineCaption } from './rheaLines';
+import { RHEA_RECORDED } from './rheaRecorded';
 
 // ---------- the recorded lines ----------
 
@@ -39,34 +41,37 @@ export const ANCHOR_CLIPS: Record<AnchorClipId, { file: string; text: string; se
 };
 export const ANCHOR_VOICE_URL = '/games/apex/broadcast/anchor/isadora/';
 
-/** the caption for a recorded line: the player's real name (and car number) where the recording says "our driver" */
-export function clipCaption(id: AnchorClipId, name: string, carNumber: number): string {
-  const t = ANCHOR_CLIPS[id].text;
-  return t.replace('the crew of our driver', `the crew of car ${carNumber}`).replace('our driver', `${name}, car ${carNumber}`);
+/** a recorded line: the pilot set above, or one of rheaLines.ts that has been recorded since; null when it has no recording */
+export function clipInfo(id: string): { file: string; text: string; sec: number } | null {
+  const c = ANCHOR_CLIPS[id as AnchorClipId]; if (c) return c;
+  const sec = RHEA_RECORDED[id], l = sec ? RHEA_LINES.find((x) => x.id === id) : undefined;
+  return l ? { file: `lines/${id}`, text: l.text, sec } : null;
 }
+/** the caption for a recorded line: the player's real name (and car number) where the recording says "our driver" */
+export function clipCaption(id: AnchorClipId, name: string, carNumber: number): string { return lineCaption(ANCHOR_CLIPS[id].text, name, carNumber); }
 
 /**
  * The recorded clips, decoded once, each with its loudness envelope (100 frames a second, 0..1) for the lips. Plays through the
  * game's own audio graph (its master volume and mute), on the context the game already started.
  */
 export class AnchorVoice {
-  private buffers = new Map<AnchorClipId, { buf: AudioBuffer; env: Float32Array; formants: FormantTrack }>();
+  private buffers = new Map<string, { buf: AudioBuffer; env: Float32Array; formants: FormantTrack }>();
   private src: AudioBufferSourceNode | null = null;
   private gain: GainNode | null = null;
-  private playing: { id: AnchorClipId; at: number; env: Float32Array; formants: FormantTrack; dur: number } | null = null;
+  private playing: { id: string; at: number; env: Float32Array; formants: FormantTrack; dur: number } | null = null;
   private clockNoAudio = 0;
   private disposed = false;
 
   constructor(private out: () => { ctx: AudioContext; dest: AudioNode } | null, private base = ANCHOR_VOICE_URL) {}
 
   /** fetch and decode the clips this show will use (in the background), extracting real acoustic formant tracks */
-  load(ids: AnchorClipId[]): Promise<void> {
+  load(ids: string[]): Promise<void> {
     const o = this.out();
     if (!o) return Promise.resolve();
     return Promise.all([...new Set(ids)].map(async (id) => {
-      if (this.buffers.has(id)) return;
+      const info = clipInfo(id); if (!info || this.buffers.has(id)) return;
       try {
-        const r = await fetch(`${this.base}${ANCHOR_CLIPS[id].file}.mp3`);
+        const r = await fetch(`${this.base}${info.file}.mp3`);
         if (!r.ok) return;
         const buf = await o.ctx.decodeAudioData(await r.arrayBuffer());
         if (!this.disposed) {
@@ -77,10 +82,10 @@ export class AnchorVoice {
     })).then(() => undefined);
   }
 
-  has(id: AnchorClipId): boolean { return this.buffers.has(id); }
+  has(id: string): boolean { return this.buffers.has(id); }
 
   /** start a clip now (stops the one playing); false when it isn't loaded */
-  play(id: AnchorClipId): boolean {
+  play(id: string): boolean {
     const o = this.out(), b = this.buffers.get(id);
     if (!o || !b) return false;
     this.stop();
@@ -106,7 +111,7 @@ export class AnchorVoice {
     if (t > p.dur + 0.05) { this.playing = null; return null; }
     return t;
   }
-  get current(): AnchorClipId | null { return this.position() !== null ? this.playing!.id : null; }
+  get current(): string | null { return this.position() !== null ? this.playing!.id : null; }
 
   /** the voice's loudness 0..1 at `ahead` seconds past now (the face eases, so it reads a little ahead) */
   level(ahead = 0.06): number {
@@ -261,6 +266,8 @@ interface Piping { mesh: THREE.SkinnedMesh; src: Uint32Array; off: Float32Array;
 export class RaceDayAnchor {
   /** her skin as a living skin (wrinkles, blood, pores, drawn teeth): node materials, so only on the WebGPU renderer */
   static nodeSkin = isRegionWebGpuRequested();
+  /** her recorded lines play over the show's other shots and her figure is never built (standalone headsets: the figure is ~1 GB of graphics memory there) */
+  static voiceOnly = false;
   /** an expression laid over her own (the lab's expression checks); null in the game */
   extraFace: Record<string, number> | null = null;
   readonly group = new THREE.Group();
@@ -292,7 +299,7 @@ export class RaceDayAnchor {
    * compile), then taken off the scene until the show adopts her. Once per race; a failed build is dropped.
    */
   static prewarm(scene: THREE.Scene, at: THREE.Vector3, compile?: (o: THREE.Object3D) => void | Promise<unknown>): void {
-    if (RaceDayAnchor.pre && !RaceDayAnchor.pre.failed) return;
+    if (RaceDayAnchor.voiceOnly || (RaceDayAnchor.pre && !RaceDayAnchor.pre.failed)) return;
     const a = new RaceDayAnchor(scene, at, 0, compile);
     a.prewarmed = true;
     RaceDayAnchor.pre = a;
@@ -328,7 +335,8 @@ export class RaceDayAnchor {
 
   private async build(): Promise<void> {
     try {
-      const av = await createAvatarFrom(anchorConfig());
+      const t0 = performance.now(), at: number[] = [], lap = (): void => { at.push(Math.round(performance.now() - t0)); };
+      const av = await createAvatarFrom(anchorConfig()); lap();
       if (!av || !this.group.parent) { this.failed = !av; return; }
       av.root.position.y = 0.1;                                               // on the riser
       av.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -337,7 +345,7 @@ export class RaceDayAnchor {
       av.setFace({ mouthSmileLeft: 0.3, mouthSmileRight: 0.3, cheekSquintLeft: 0.12, cheekSquintRight: 0.12 });   // her head is fitted at rest (head sheet front); the on-air smile is ours
       this.prepareCloth(av);
       if (RaceDayAnchor.nodeSkin && av.dresser) {                               // living WebGPU skin, wet eyes, and Marschner dual-scattering hair
-        await av.skinReady;
+        await av.skinReady; lap();
         const live = livingSkinOnBody(av.dresser.body as unknown as THREE.Mesh);
         if (live) this.ownMats.push(live);
         const liveEyes = livingEyesOnRoot(av.root);
@@ -350,8 +358,9 @@ export class RaceDayAnchor {
       av.dresser?.springs?.reset();
       this.group.visible = true;                                              // before the compile: a hidden object's shaders are not compiled
       // ready once her shaders are built: WebGPU skips drawing an object while its pipeline compiles (her clothes showed, her body did not)
-      await Promise.race([Promise.resolve(this.compile?.(this.group)), new Promise((r) => setTimeout(r, 8000))]);
-      this.ready = true;
+      await Promise.race([Promise.resolve(this.compile?.(this.group)), new Promise((r) => setTimeout(r, 45_000))]);      // (8 s called her ready with her shaders still in line: on air, only her microphone showed)
+      this.ready = true; lap();
+      console.info('[apex intro] Rhea is ready: figure, skin, shaders at', at.join(', '), 'ms');
       if (this.prewarmed) this.group.removeFromParent();                       // compiled: off the scene until the show adopts her
     } catch (e) { console.warn('[apex intro] anchor avatar', e); this.failed = true; }
   }

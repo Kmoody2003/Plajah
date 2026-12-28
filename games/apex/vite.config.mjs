@@ -3,6 +3,7 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
 import fs from 'node:fs';
+import { worldKeyPlugin } from '../../scripts/games/worldKey.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 const IRONPORT_DIR = 'D:\\plajah game assets deign from promtps\\racer\\ironport-complete';
@@ -137,6 +138,7 @@ function ezTreeLean() {
 
 export default defineConfig(({ command }) => ({
   plugins: [
+    worldKeyPlugin({ publicDir: path.resolve(here, '../../public'), level: path.resolve(here, '../../public/games/apex/world/level.json') }),
     ezTreeLean(),
     {
       name: 'apex-local-frame-samples',

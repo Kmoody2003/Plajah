@@ -409,3 +409,9 @@ still in both repeats; the frame with none shows whether curbs were in the pictu
 The 245 are a pale line one pixel high along the far river bank, seen from the industrial circuit over 1 km away. Left as it is: covering it would take a reach
 of well over a kilometre at street level. A real ride (20 stops) said nothing: the train was going into its tunnel and no curb was in view. Not tried: night on the
 move, the high tier, Intel, and watching it at full speed by eye.
+
+## On by default in Apex, smaller corners, Strata joined (2026-12-27)
+
+- **`pjcity` is on by default** on desktop (WebGPU, not phones or TVs, not where the browser reports under 8 GB of memory). `?pjcity=0` turns it off, `?pjcity=both` keeps three's meshes too, for comparing. Switched back and forth inside one running game: a city block 187 -> 129 ms a frame, the Grand Circuit 147 -> 118 ms. Day pictures match; night has not been compared since the corners were packed.
+- **Corners take 20 bytes, were 32** (format v3): 18-bit positions on a shared grid of 2^-11 m from the middle of the cluster (larger clusters use a coarser step), normal in 9+9 bits, 8-bit colour, 16-bit uv times a scale per cluster. Neighbouring clusters round a shared corner the same way, so there are no cracks. City geometry in view: 555-634 MB.
+- **Strata joined** (`strata.ts`): each cluster picks its own detail by the error seen on screen, with no cracks between levels (tests/pjStrata.test.ts). **Off for city blocks** (`?pjstrata=1`): they are plain quads already, so nothing could be thinned below 1.2-2.5 m of error, memory for corners doubled and builds took 6-9 times as long. It is meant for dense or curved pieces, which have not been moved over yet.

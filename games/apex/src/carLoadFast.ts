@@ -50,6 +50,48 @@ const nextFrame = (): Promise<void> => new Promise((done) => {
   const late = setTimeout(end, 120);                                            // a hidden tab has no frames: the build still finishes
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(end); else end();
 });
-let line: Promise<void> = Promise.resolve();
-/** Wait for a frame of one's own: every caller, whichever car it builds, is let through one per frame. */
-export function ownFrame(): Promise<void> { return (line = line.then(nextFrame)); }
+/** the player's own car is built in one go where it is waited for (a loading screen), and in stages while the menu behind which it loads is in use */
+export const playerCarPace = { on: false };
+const line: { rank: number; go: () => void }[] = [];
+let serving = false;
+/** Wait for one's turn: every caller, whichever car it builds, goes through one after another, a few milliseconds' worth in a frame. (One a frame, however small, made twelve cars
+ *  wait for hundreds of frames: at the start of a race they were still not in when the show about them had ended.) */
+export function ownFrame(rank = 0): Promise<void> { return new Promise((go) => { line.push({ rank, go }); if (!serving) void serve(); }); }
+/** the same line, but ahead of the cars: the reporter the show opens on, and the player's own figure */
+export const personFrame = (): Promise<void> => ownFrame(1);
+/** steps taken and what they cost, for the timing tools */
+export const lineStats = { who: 'car' as 'car' | 'person', person: { n: 0, ms: 0, max: 0 }, car: { n: 0, ms: 0, max: 0 }, waited: 0 };
+/** who goes next: the highest rank, and of equals the one who came first. The reporter (1), the player's car (0.5), a car that only has to be finished (0), then the grid one car after
+ *  another (carRank). Cars and people in turn was tried (2026-12-27): the reporter was twenty seconds late, eleven cars were half made and none was done at the green light */
+export function nextInLine(q: readonly { rank: number }[]): number { let k = 0; for (let i = 1; i < q.length; i++) if (q[i].rank > q[k].rank) k = i; return k; }
+let carSerial = 0;
+/** the next car's place in the line */
+export const carRank = (): number => -(++carSerial) / 1000;
+/** the player's own figure: it sits in the car, so the first rivals go before it */
+export const figureRank = (): number => -(carSerial + 3.5) / 1000;
+async function serve(): Promise<void> {
+  serving = true;
+  while (line.length) { const w0 = performance.now(); await turn(); lineStats.waited += performance.now() - w0; const k = nextInLine(line); lineStats.who = line[k].rank === 1 ? 'person' : 'car'; line.splice(k, 1)[0].go(); void hear(); }
+  serving = false;
+}
+/** when the step just let go stopped working. It runs in this same task, between these hops; the message that follows may only be heard after a frame has been drawn and
+ *  shaders built, and that was all counted as the step's own (22 s for 5.5 s of work): each frame's allowance was gone after one step, and the cars waited behind the people */
+async function hear(): Promise<void> { for (let i = 0; i < 24; i++) { await null; stepEnd = performance.now(); } }
+/** set by the game: whether a step may run in this frame, how long the last one took (region.ts, its shared allowance), and what the steps of one frame may take together */
+export const framePace: { may: (() => boolean) | null; spent: ((ms: number) => void) | null; perFrame: number } = { may: null, spent: null, perFrame: 3 };
+const channel = typeof MessageChannel === 'undefined' ? null : new MessageChannel();
+let stepAt = 0, stepEnd = 0, frameUsed = Infinity, heard: (() => void) | null = null;
+if (channel) {
+  channel.port1.onmessage = (): void => { const ms = Math.max(0, stepEnd - stepAt); frameUsed += ms; { const s = lineStats[lineStats.who]; s.n++; s.ms += ms; if (ms > s.max) s.max = ms; } framePace.spent?.(ms); const h = heard; heard = null; h?.(); };
+  for (const p of [channel.port1, channel.port2]) (p as unknown as { unref?(): void }).unref?.();
+}
+let running: Promise<void> | null = null;                                       // the step let through last, until it has been timed
+async function turn(): Promise<void> {
+  if (running) await running;
+  // a new frame since the last step? then its allowance is new too
+  if (frameNow() !== frameAt || frameUsed >= framePace.perFrame || (framePace.may && !framePace.may())) { do await nextFrame(); while (framePace.may && !framePace.may()); frameUsed = 0; frameAt = frameNow(); }
+  if (channel) { running = new Promise((r) => { heard = r; }); stepAt = stepEnd = performance.now(); channel.port2.postMessage(0); }      // heard right after the step that starts now
+}
+let frameAt = -1;
+/** the page's own frame clock where there is one: the same all through a frame */
+const frameNow = (): number => (typeof document === 'undefined' ? 0 : Number(document.timeline?.currentTime ?? 0));

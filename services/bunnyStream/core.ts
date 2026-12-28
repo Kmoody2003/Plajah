@@ -40,6 +40,29 @@ export function bunnyStreamConfig(env: Env): BunnyStreamConfig | null {
   return { libraryId, apiKey, readOnlyKey, cdnHost, resolutions };
 }
 
+/** The PRIVATE library: personal locker films. Bunny's link signing ("Token Authentication") is a switch on a
+ *  library's whole CDN host, never on one video, so private films need a library of their own: turning it on
+ *  for the shared library would stop every public video on the site. */
+export interface BunnyPrivateConfig extends BunnyStreamConfig {
+  /** The private pull zone's URL Token Authentication key. Server only. */
+  tokenKey: string;
+}
+
+/** Reads BUNNY_PRIVATE_*. Null unless complete AND a different library from the shared one. */
+export function bunnyPrivateConfig(env: Env): BunnyPrivateConfig | null {
+  const cfg = bunnyStreamConfig({
+    BUNNY_STREAM_ENABLED: env.BUNNY_STREAM_ENABLED,
+    BUNNY_STREAM_LIBRARY_ID: env.BUNNY_PRIVATE_LIBRARY_ID,
+    BUNNY_STREAM_API_KEY: env.BUNNY_PRIVATE_API_KEY,
+    BUNNY_STREAM_READONLY_KEY: env.BUNNY_PRIVATE_READONLY_KEY,
+    BUNNY_STREAM_CDN_HOST: env.BUNNY_PRIVATE_CDN_HOST,
+    BUNNY_STREAM_RESOLUTIONS: env.BUNNY_STREAM_RESOLUTIONS,
+  });
+  const tokenKey = (env.BUNNY_PRIVATE_TOKEN_KEY || '').trim();
+  if (!cfg || !tokenKey || cfg.libraryId === (env.BUNNY_STREAM_LIBRARY_ID || '').trim()) return null;
+  return { ...cfg, tokenKey };
+}
+
 /** Bunny video ids are GUIDs. Anything else is refused before it reaches a URL or an API path. */
 export const isBunnyGuid = (id: unknown): id is string =>
   typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);

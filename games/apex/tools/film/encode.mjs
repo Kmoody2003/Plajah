@@ -1,0 +1,11 @@
+// games/apex/tools/film/encode.mjs
+// The filmed masters (courseFilm.mjs) graded and written as AV1 for the game, with film.json beside them.   node games/apex/tools/film/encode.mjs <circuit id> [--crf=33] [--drop=shot,shot] [--to=folder, instead of the game's own]
+import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { gradeOf } from './grade.mjs';
+const argv = process.argv.slice(2), flags = Object.fromEntries(argv.filter((a) => a.startsWith('--')).map((a) => a.slice(2).split(/=(.*)/s))), id = argv.find((a) => !a.startsWith('--'));
+const src = path.join(flags.out ?? 'D:/plajah-tmp/coursefilm', id), dst = flags.to ? path.join(flags.to, id) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../public/games/apex/broadcast/film', id), FF = flags.ffmpeg ?? 'D:/plajah-tmp/appcheck/out/ffmpeg/ffmpeg.exe';
+const drop = (flags.drop ?? '').split(','), shots = JSON.parse(fs.readFileSync(path.join(src, 'shots.json'))).filter((s) => !drop.includes(s.name) && fs.existsSync(path.join(src, s.name + '.mp4'))); fs.mkdirSync(dst, { recursive: true });
+const run = (s) => new Promise((ok, bad) => spawn(FF, ['-y', '-loglevel', 'error', '-i', path.join(src, s.name + '.mp4'), '-vf', `${gradeOf(s.name, id.startsWith('lumina'))},format=yuv420p10le`, '-c:v', 'libsvtav1', '-preset', '5', '-crf', flags.crf ?? '33', '-g', '60', '-svtav1-params', 'lp=4:tune=0:film-grain=4', '-movflags', '+faststart', '-an', path.join(dst, s.name + '.mp4')], { stdio: 'inherit' }).on('close', (c) => (c ? bad(new Error(s.name + ' ' + c)) : ok())));
+const left = shots.slice(); await Promise.all([0, 1, 2].map(async () => { for (let s; (s = left.shift());) await run(s); }));      // three at a time: the machine stays usable
+fs.writeFileSync(path.join(dst, 'film.json'), JSON.stringify({ tod: flags.tod ?? (id.startsWith('lumina') ? 'night' : 'golden'), shots: shots.map((s) => ({ name: s.name, size: s.size, sec: s.sec, file: s.name + '.mp4' })) }, null, 1));
+console.log(id, shots.length, 'shots,', (shots.reduce((a, s) => a + fs.statSync(path.join(dst, s.name + '.mp4')).size, 0) / 1e6).toFixed(1), 'MB');

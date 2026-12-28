@@ -9,8 +9,9 @@ import { thumb, THUMB, onThumbError } from '../../src/lib/imageThumb';
 import TvBrandBackdrop from './TvBrandBackdrop';
 import { loadPlatformRails, loadArchiveRails, loadLiveRail, type TaleoRail, type TaleoItem } from './moviesTvSections';
 import TvHeroCarousel from './TvHeroCarousel';
-import { fetchVideoById, syncPublicDomainAsset } from '../../services/backendService';
-import { getArchiveItemFiles, getBestVideoUrl } from '../../services/archiveContentService';
+import { fetchPersonalVideoById, fetchProjectFromCloud, fetchVideoById, syncPublicDomainAsset } from '../../services/backendService';
+import { findWatchedTitle } from '../../services/resumeLookup';
+import { fetchArchiveVideoById, getArchiveItemFiles, getBestVideoUrl, type ArchiveVideo } from '../../services/archiveContentService';
 
 const FastChannelPlayer = React.lazy(() => import('../FastChannelPlayer'));
 const TvLiveSourcePlayer = React.lazy(() => import('./TvLiveSourcePlayer'));
@@ -129,18 +130,28 @@ const MoviesTvView: React.FC<{
     const a = item.action;
     if (a.kind === 'ITEM') { onSelectMovie(a.item); return; }
     if (a.kind === 'RESUME') {
-      // Continue watching → re-fetch the full video, then open (mirrors MoviesTVView.resumeItem).
-      fetchVideoById(a.id).then(v => { if (v) onSelectMovie(v); }).catch(() => {});
+      // Continue watching → find the title wherever it lives (own locker, videos, albums, archive), then open.
+      if (opening.current) return;
+      opening.current = true;
+      findWatchedTitle(a.id, { personal: fetchPersonalVideoById, video: fetchVideoById, album: fetchProjectFromCloud, archive: fetchArchiveVideoById })
+        .then(found => {
+          opening.current = false;
+          if (found?.kind === 'ITEM') onSelectMovie(found.item);
+          else if (found) openArchive(found.archive);
+        })
+        .catch(() => { opening.current = false; });
       return;
     }
     if (a.kind === 'CHANNEL') { setChannel(a.channel); return; }
     if (a.kind === 'LIVESOURCE') { setLivePlaying({ ownerId: a.ownerId, source: a.source }); return; }
     // Internet Archive → resolve a playable derivative + synthesize the VIDEO album MovieUXView
     // expects (mirrors MoviesTVView.handleSelectArchiveItem). Async, so guard against re-entry.
-    if (a.kind === 'ARCHIVE') {
+    if (a.kind === 'ARCHIVE') openArchive(a.archive);
+  };
+
+  const openArchive = (v: ArchiveVideo) => {
       if (opening.current) return;
       opening.current = true;
-      const v = a.archive;
       const ownerId = v.source === 'EUROPEANA' ? 'europeana' :
         v.source === 'KOFA' ? 'korean-film-archive' :
         v.source === 'LIBRARY_OF_CONGRESS' ? 'library-of-congress' : 'internet-archive';
@@ -175,7 +186,6 @@ const MoviesTvView: React.FC<{
         })
         .catch(() => {})
         .finally(() => { opening.current = false; });
-    }
   };
 
   // Stable grid callbacks (through refs): useTvGrid re-binds its key listener when these change.

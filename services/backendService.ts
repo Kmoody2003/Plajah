@@ -9,6 +9,7 @@ import {
   getDownloadURL,
   updateMetadata,
   getMetadata,
+  deleteObject,
 } from 'firebase/storage';
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch,
@@ -7145,15 +7146,14 @@ export const uploadPersonalVideo = async (video: Partial<Video>, file: File, onP
   if (!auth.currentUser) return;
   const uid = auth.currentUser.uid;
   const id = `pvid_${Math.random().toString(36).substr(2, 9)}`;
-  // Upload the film to Mux — resumable, chunked, no 25 GB cap; a crash mid-upload resumes from
-  // the global ResumeUploadPrompt. Taleo streams the locker item from muxPlaybackId. Fall back to
-  // Firebase Storage only if the Mux endpoint is unreachable (no bytes were sent yet).
+  // Resumable chunked upload to our video host, into the private library once that is set up. If the host can't
+  // be reached (no bytes sent yet), the owner-only personal/<uid>/ area of Firebase Storage takes the file.
   let url = '';
   let muxUploadId: string | undefined;
   try {
-    muxUploadId = await uploadVideoFileMux(file, onProgress);
+    muxUploadId = await uploadVideoFileMux(file, onProgress, undefined, undefined, { locker: true });
   } catch (e: any) {
-    if (e?.resumable) throw e; // mid-transfer drop → let the ResumeUploadPrompt continue, don't restart
+    if (e?.resumable) throw e; // mid-transfer drop: don't silently start again from 0
     url = await uploadFile(`personal/${uid}/videos/${Date.now()}_${file.name}`, file, onProgress);
   }
   const newVideo: Video = removeUndefined({
@@ -7196,13 +7196,40 @@ export const fetchPersonalVideos = async (): Promise<Video[]> => {
   }
 };
 
-export const deletePersonalVideo = async (videoId: string) => {
-  if (!auth.currentUser) return;
+/** One film from the viewer's own locker, or null (gone, or someone else's: the rules refuse the read). */
+export const fetchPersonalVideoById = async (id: string): Promise<Video | null> => {
+  if (!auth.currentUser) return null;
   try {
-    await deleteDoc(doc(db, 'personal_videos', videoId));
-  } catch (e) {
-    handleFirestoreError(e, OperationType.DELETE, `personal_videos/${videoId}`);
-  }
+    const snap = await getDoc(doc(db, 'personal_videos', id));
+    return snap.exists() && snap.data().ownerId === auth.currentUser.uid ? ({ ...snap.data(), id: snap.id } as Video) : null;
+  } catch { return null; }
+};
+
+/** Signed, expiring link to a private-library film. The server gives it to the owner only. */
+export const fetchLockerPlayUrl = async (guid: string): Promise<string | null> => {
+  const { getPrivatePlayback } = await import('./video/bunnyUpload');
+  return (await getPrivatePlayback(getRequiredIdToken, guid))?.hlsUrl ?? null;
+};
+
+/** True once locker uploads go to the private library, where a film's address only works when signed. */
+export const lockerLinksAreSigned = async (): Promise<boolean> =>
+  (await (await import('./video/bunnyUpload')).videoUploadProvider()).privateReady === true;
+
+/** Remove a locker film for good: its file, its hosted copy, then its record. Throws if any part of the film is
+ *  still there, and the record stays so the owner can try again. */
+export const deletePersonalVideo = async (videoId: string): Promise<string> => {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Sign in first.');
+  const film = await fetchPersonalVideoById(videoId);
+  const removeFile = async (url?: string) => {
+    if (!url?.includes('firebasestorage') || !url.includes(encodeURIComponent(`personal/${uid}/`))) return;
+    await deleteObject(ref(storage, url)).catch((e: any) => { if (e?.code !== 'storage/object-not-found') throw e; });
+  };
+  await removeFile(film?.url);
+  const { deleteLockerVideo } = await import('./video/bunnyUpload');
+  const { hosted } = await deleteLockerVideo(getRequiredIdToken, videoId);
+  await removeFile(film?.thumbnailUrl).catch(() => {}); // the poster is a leftover, not the film
+  return hosted;
 };
 
 // ── Personal BOOK locker (ebooks the user OWNS → private Lorea library) ───────────
@@ -7966,13 +7993,13 @@ export const uploadVideoFileMux = async (
   onProgress?: (p: number) => void,
   existing?: { id: string; url: string },   // pass to RESUME an interrupted upload
   ledger?: { surface: import('./uploadReports').UploadSurface; role: string; targetId?: string; targetTitle?: string },
-  opts?: { forceMux?: boolean },
+  opts?: { forceMux?: boolean; locker?: boolean },
 ): Promise<string> => {
   const hosted = await import('./video/bunnyUpload');
-  const toBunny = existing
-    ? hosted.isBunnyUploadRef(existing.id)
-    : !opts?.forceMux && (await hosted.videoUploadProvider()).provider === 'bunny';
-  if (toBunny) return uploadVideoFileBunny(file, onProgress, existing, ledger);
+  const host = existing ? null : await hosted.videoUploadProvider();
+  const toBunny = existing ? hosted.isBunnyUploadRef(existing.id) : !opts?.forceMux && host?.provider === 'bunny';
+  if (toBunny) return uploadVideoFileBunny(file, onProgress, existing, ledger, !!opts?.locker && host?.privateReady === true);
+  if (opts?.locker) throw Object.assign(new Error('Video host unavailable'), { muxUnavailable: true }); // → owner-only Storage
   return uploadVideoFileMuxOnly(file, onProgress, existing, ledger);
 };
 
@@ -7982,6 +8009,7 @@ const uploadVideoFileBunny = async (
   onProgress: ((p: number) => void) | undefined,
   existing: { id: string; url: string } | undefined,
   ledger: { surface: import('./uploadReports').UploadSurface; role: string; targetId?: string; targetTitle?: string } | undefined,
+  isPrivate = false,
 ): Promise<string> => {
   const hosted = await import('./video/bunnyUpload');
   const { beginUploadAttempt } = await import('./uploadReports');
@@ -8001,7 +8029,7 @@ const uploadVideoFileBunny = async (
     ].filter(Boolean).join(';');
     ticket = existing
       ? await hosted.resumeBunnyUpload(getRequiredIdToken, hosted.bunnyGuidOfRef(existing.id))
-      : await hosted.createBunnyUpload(getRequiredIdToken, file.name.replace(/\.[^.]+$/, ''), trace);
+      : await hosted.createBunnyUpload(getRequiredIdToken, file.name.replace(/\.[^.]+$/, ''), trace, isPrivate);
   } catch (e: any) {
     // No bytes sent: same contract as Mux, so uploadVideo() may fall back to Firebase Storage.
     if (e && typeof e === 'object') e.muxUnavailable = true;
@@ -8010,14 +8038,15 @@ const uploadVideoFileBunny = async (
   }
   const ref = `${hosted.BUNNY_REF}${ticket.videoId}`;
   attempt.attach({ transport: ref });
-  saveResumable({
+  // Not for a private film: the resume prompt finishes an upload as a `videos` doc, outside the locker.
+  if (!isPrivate) saveResumable({
     uploadId: ref, uploadUrl: '',
     fileName: file.name, fileSize: file.size,
     title: file.name.replace(/\.[^.]+$/, ''),
     createdAt: Date.now(), progress: 0,
   });
   const handle = await hosted.uploadToBunny(file, ticket, p => {
-    onProgress?.(p); updateResumableProgress(p); updateTransfer(ref, { progress: p }); attempt.beat(p, Math.round((p / 100) * file.size));
+    onProgress?.(p); if (!isPrivate) updateResumableProgress(p); updateTransfer(ref, { progress: p }); attempt.beat(p, Math.round((p / 100) * file.size));
   });
   registerTransfer({
     id: ref, fileName: file.name, progress: 0, paused: false,
@@ -8032,7 +8061,7 @@ const uploadVideoFileBunny = async (
     throw err; // flagged resumable: the ResumeUploadPrompt continues it against the same video
   }
   removeTransfer(ref);
-  clearResumable();
+  if (!isPrivate) clearResumable();
   attempt.settle('COMPLETED');
   return ref;
 };
@@ -8056,10 +8085,11 @@ export const pollHostedUploadUntilReady = (
   }
   void (async () => {
     const hosted = await import('./video/bunnyUpload');
-    const { bunnyDocFields } = await import('./video/playback');
+    const { bunnyDocFields, lockerDocFields } = await import('./video/playback');
     const guid = hosted.bunnyGuidOfRef(ref);
     try {
       const s = await hosted.waitForBunnyReady(getRequiredIdToken, guid, { intervalMs, timeoutMs: maxAttempts * intervalMs });
+      if (s.library === 'private') { await onReady(lockerDocFields(guid)); return; }
       const cdnHost = s.hlsUrl ? new URL(s.hlsUrl).host : (await hosted.videoUploadProvider()).cdnHost;
       if (!cdnHost) return;
       const { thumbnailUrl, ...fields } = bunnyDocFields(guid, cdnHost);
@@ -9364,6 +9394,10 @@ export const fetchFastChannelSchedule = async (uid: string): Promise<FastChannel
   }
 };
 
+/** Follow a channel's schedule while it is being watched: a live cut-in is announced seconds before it airs. */
+export const watchFastChannelSchedule = (uid: string, cb: (s: FastChannelSchedule | null) => void): (() => void) =>
+  onSnapshot(doc(db, 'fast_channel_schedules', uid), (snap) => cb(snap.exists() ? (snap.data() as FastChannelSchedule) : null), () => {});
+
 // Firestore is initialized without ignoreUndefinedProperties → an `undefined` field THROWS. Playout
 // slots carry optional keys (bugLabel, isReplay, weeklySlots, liveSourceKind, …), so deep-strip
 // undefined before any schedule write or the whole doc fails to persist.
@@ -9394,10 +9428,6 @@ export const saveFastChannelSchedule = async (schedule: FastChannelSchedule): Pr
 // ── RADIO station schedule ──────────────────────────────────────────────────
 // A radio station is the SAME linear-slot model as a FAST channel (reuses FastChannelSchedule /
 // FastChannelSlot / the shared timeline resolver) but its slots are AUDIO — music tracks, audio
-/** Follow a channel's schedule while it is being watched: a live cut-in is announced seconds before it airs. */
-export const watchFastChannelSchedule = (uid: string, cb: (s: FastChannelSchedule | null) => void): (() => void) =>
-  onSnapshot(doc(db, 'fast_channel_schedules', uid), (snap) => cb(snap.exists() ? (snap.data() as FastChannelSchedule) : null), () => {});
-
 // stingers/station-IDs, ad breaks, and scheduled LIVE audio (a Reello live stream, Live Talk room,
 // or podcast episode). Stored in its own collection so TV and Radio run side-by-side (never either/or).
 export const fetchRadioSchedule = async (uid: string): Promise<FastChannelSchedule | null> => {

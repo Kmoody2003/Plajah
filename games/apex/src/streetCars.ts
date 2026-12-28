@@ -106,7 +106,7 @@ class Batch {
   private touch(): void { const m = this.mesh; m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true; m.count = this.shadow.count = this.slots.top; m.visible = this.shadow.visible = this.slots.slot.size > 0; }
 }
 
-interface Parked { x: number; z: number; role: LibraryVehicleRole; far: THREE.InstancedMesh; index: number; matrix: THREE.Matrix4; color: number }
+interface Parked { x: number; z: number; role: LibraryVehicleRole; far: THREE.InstancedMesh | THREE.BatchedMesh; index: number; matrix: THREE.Matrix4; color: number }
 const CELL = 60;
 export class StreetCars {
   readonly group = new THREE.Group();
@@ -140,7 +140,7 @@ export class StreetCars {
     for (const i of this.shown) if (!want.has(i)) { const p = this.parked[i]; this.cars.get(p.role)!.parked.drop(i); this.fold(p, false); this.shown.delete(i); }
     for (const i of want) if (!this.shown.has(i)) { const p = this.parked[i]; if (this.cars.get(p.role)!.parked.set(i, p.matrix, p.color)) { this.fold(p, true); this.shown.add(i); } }
   }
-  private fold(p: Parked, away: boolean): void { p.far.setMatrixAt(p.index, away ? HIDDEN : p.matrix); p.far.instanceMatrix.needsUpdate = true; }
+  private fold(p: Parked, away: boolean): void { p.far.setMatrixAt(p.index, away ? HIDDEN : p.matrix); if ('instanceMatrix' in p.far) p.far.instanceMatrix.needsUpdate = true; }
   /** traffic, between beginMoving and endMoving: true when the car is drawn here (the caller then leaves its light one out) */
   beginMoving(): void { this.live.clear(); }
   putMoving(id: number, role: LibraryVehicleRole, matrix: THREE.Matrix4, color: number, dist2: number): boolean {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { buildPJWorld, decodePJWorld, encodePJWorld, packOct, pjWorldReady, SURFACE_CLASSES, unpackOct, type PJMaterial, type PJWorldPart } from '../../../playkit/world/pjworld/format';
+import { buildPJWorld, decodePJWorld, encodePJWorld, packOct, pjWorldReady, readVertices, SURFACE_CLASSES, unpackOct, type PJMaterial, type PJWorldPart } from '../../../playkit/world/pjworld/format';
 import { objectLevel, visibleClusters, type PJView } from '../../../playkit/world/pjworld/cull';
 import { classSpan } from '../../../playkit/world/pjworld/format';
 import { Ranges } from '../../../playkit/world/pjworld/ranges';
@@ -18,9 +18,11 @@ function view(eye: [number, number, number], look: [number, number, number], ext
   c.position.set(...eye); c.lookAt(...look); c.updateMatrixWorld();
   return { viewProj: new THREE.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse).elements, camera: eye, shadow: false, pixelScale: 900, maxErrorPx: 1, ...extra };
 }
+/** positions are kept on a grid of 2^-11 m */
+const snap = (v: number): number => Math.round(v * 2048) / 2048 + 0;
 /** sorted triangle corner positions, to compare geometry whatever the vertex order */
 function soup(w: ReturnType<typeof buildPJWorld>, clusters: number[]): string[] {
-  const f = new Float32Array(w.vertices), u = new Uint32Array(w.clusters), out: string[] = [];
+  const f = readVertices(w).f, u = new Uint32Array(w.clusters), out: string[] = [];
   for (const c of clusters) for (let t = 0; t < u[c * 16 + 10]; t++) {
     const k = w.triangles[u[c * 16 + 9] + t];
     out.push([k & 255, (k >> 8) & 255, (k >> 16) & 255].map((v) => { const o = (u[c * 16 + 8] + v) * 8; return `${f[o]},${f[o + 1]},${f[o + 2]}`; }).sort().join('|'));
@@ -47,7 +49,7 @@ test('every source triangle is kept, classes stay contiguous, and the file round
   const parts = [part('a', 0, 'glass', [0, 0, 0]), part('a', 0, 'brick', [0, 12, 0], 40), part('b', 0, 'brick', [60, 0, 0])];
   const w = buildPJWorld('t', parts, [{ ...mat('brick', 'opaque'), wall: { size: 1.626, units: [8, 24], bond: 0.5 } }, mat('glass', 'glass')]);
   assert.equal(w.triangleCount, parts.reduce((s, p) => s + p.indices.length / 3, 0));
-  const src = parts.flatMap((p) => { const o: string[] = []; for (let i = 0; i < p.indices.length; i += 3) o.push([0, 1, 2].map((k) => { const v = p.indices[i + k] * 3; return `${p.positions[v]},${p.positions[v + 1]},${p.positions[v + 2]}`; }).sort().join('|')); return o; }).sort();
+  const src = parts.flatMap((p) => { const o: string[] = []; for (let i = 0; i < p.indices.length; i += 3) o.push([0, 1, 2].map((k) => { const v = p.indices[i + k] * 3; return `${snap(p.positions[v])},${snap(p.positions[v + 1])},${snap(p.positions[v + 2])}`; }).sort().join('|')); return o; }).sort();
   assert.deepEqual(soup(w, [...Array(w.clusterCount).keys()]), src);
   assert.equal(w.classRanges.opaque[0], 0);
   assert.equal(w.classRanges.glass[0], w.classRanges.opaque[1]);
@@ -60,7 +62,7 @@ test('every source triangle is kept, classes stay contiguous, and the file round
 test('culling never drops a triangle that faces the camera on screen', async () => {
   await pjWorldReady;
   const w = buildPJWorld('t', [part('a', 0, 'brick', [0, 0, 0], 48), part('b', 0, 'brick', [90, 0, 0], 48)], [mat('brick', 'opaque')]);
-  const f = new Float32Array(w.vertices), u = new Uint32Array(w.clusters), all = [...Array(w.clusterCount).keys()];
+  const f = readVertices(w).f, u = new Uint32Array(w.clusters), all = [...Array(w.clusterCount).keys()];
   for (const eye of [[0, 3, 30], [12, 0, 2], [-20, 14, -9]] as [number, number, number][]) {
     const v = view(eye, [0, 0, 0]), vis = new Set(visibleClusters(w, v)), m = new THREE.Matrix4().fromArray(v.viewProj as number[]);
     assert.ok(vis.size < all.length, 'something is culled');
@@ -94,7 +96,7 @@ test('a class is one run of clusters, vertices and triangles; uv, aux and colour
   await pjWorldReady;
   const a = part('a', 0, 'glass', [0, 0, 0]), b = part('b', 0, 'brick', [30, 0, 0], 20), n = b.positions.length / 3;
   b.uvs = Float32Array.from({ length: n * 2 }, (_, i) => i / 8); b.aux = Float32Array.from({ length: n }, (_, i) => 2048 * 3 + i / 16); b.colors = new Float32Array(n * 3).fill(0.5); b.maxDist = 700;
-  const w = buildPJWorld('t', [a, b], [mat('brick', 'facade'), mat('glass', 'cityGlass')]), f = new Float32Array(w.vertices), u = new Uint32Array(w.vertices), cu = new Uint32Array(w.clusters), cf = new Float32Array(w.clusters);
+  const w = buildPJWorld('t', [a, b], [mat('brick', 'facade'), mat('glass', 'cityGlass')]), { f, u } = readVertices(w), cu = new Uint32Array(w.clusters), cf = new Float32Array(w.clusters);
   const fa = classSpan(w, 'facade'), gl = classSpan(w, 'cityGlass');
   assert.deepEqual([fa.clusters[0], gl.clusters[0], gl.clusters[0] + gl.clusters[1]], [0, fa.clusters[1], w.clusterCount]);
   assert.deepEqual([fa.vertices[0], gl.vertices[0], gl.vertices[0] + gl.vertices[1]], [0, fa.vertices[1], w.vertexCount]);
@@ -102,10 +104,10 @@ test('a class is one run of clusters, vertices and triangles; uv, aux and colour
   assert.equal(classSpan(w, 'opaque').clusters[1], 0);
   for (let c = 0; c < w.clusterCount; c++) assert.equal(cf[c * 16 + 15], c < fa.clusters[1] ? 700 : 0);
   // every facade vertex carries the uv, aux and colour of the source vertex at the same position
-  const at = new Map<string, number>(); for (let i = 0; i < n; i++) at.set(`${b.positions[i * 3]},${b.positions[i * 3 + 1]},${b.positions[i * 3 + 2]},${b.uvs[i * 2]}`, i);
+  const at = new Map<string, number>(); for (let i = 0; i < n; i++) at.set(`${snap(b.positions[i * 3])},${snap(b.positions[i * 3 + 1])},${snap(b.positions[i * 3 + 2])},${Math.round(b.uvs[i * 2] * 8)}`, i);
   for (let v = 0; v < fa.vertices[1]; v++) {
-    const o = v * 8, i = at.get(`${f[o]},${f[o + 1]},${f[o + 2]},${f[o + 4]}`);
-    assert.ok(i !== undefined, 'vertex ' + v); assert.equal(f[o + 5], b.uvs[i * 2 + 1]); assert.equal(f[o + 6], b.aux[i]); assert.equal(u[o + 7], 0xff808080);
+    const o = v * 8, i = at.get(`${f[o]},${f[o + 1]},${f[o + 2]},${Math.round(f[o + 4] * 8)}`);
+    assert.ok(i !== undefined, 'vertex ' + v); assert.ok(Math.abs(f[o + 5] - b.uvs[i * 2 + 1]) < 0.02); assert.equal(f[o + 6], b.aux[i]); assert.equal(u[o + 7], 0xff808080);
   }
   assert.equal(u[gl.vertices[0] * 8 + 7], 0xffffffff);
   void cu;
@@ -165,12 +167,12 @@ test('line segments are kept whole and in order, in runs the GPU can index, and 
   for (let i = 0; i < n; i++) { positions.set([i, 10 - Math.sin(i / 10), 0, i + 1, 10 - Math.sin((i + 1) / 10), 0], i * 6); indices[i * 2] = i * 2; indices[i * 2 + 1] = i * 2 + 1; }
   const w = buildPJWorld('wire', [{ object: 'w', level: 0, material: 'l', castShadow: false, maxDist: -1, positions, normals: new Float32Array(n * 6), indices }], [mat('l', 'line')]);
   assert.equal(w.triangleCount, n); assert.equal(w.vertexCount, n * 2); assert.deepEqual(w.classRanges.line, [0, w.clusterCount]);
-  const u = new Uint32Array(w.clusters), f = new Float32Array(w.clusters), v = new Float32Array(w.vertices); let seg = 0;
+  const u = new Uint32Array(w.clusters), f = new Float32Array(w.clusters), v = readVertices(w).f; let seg = 0;
   for (let c = 0; c < w.clusterCount; c++) {
     const o = c * 16, count = u[o + 10]; assert.ok(count > 0 && count <= 124); assert.equal(f[o + 7], 1); assert.ok(f[o + 15] < 0);
     for (let t = 0; t < count; t++, seg++) for (let k = 0; k < 2; k++) {
       const local = (w.triangles[u[o + 9] + t] >> (8 * k)) & 255, at = (u[o + 8] + local) * 8;
-      assert.deepEqual([v[at], v[at + 1], v[at + 2]], [...positions.subarray(seg * 6 + k * 3, seg * 6 + k * 3 + 3)]);
+      assert.deepEqual([v[at], v[at + 1], v[at + 2]], [...positions.subarray(seg * 6 + k * 3, seg * 6 + k * 3 + 3)].map(snap));
     }
   }
   assert.equal(seg, n);
@@ -220,5 +222,16 @@ test('lamp lists: a pixel and its depth lead back to the point that was drawn th
     const r = projectionRays(view, W, H, P), d = P[14] / (z + P[10]);
     assert.ok(Math.abs(d - 25) < 1e-6);
     for (let i = 0; i < 3; i++) assert.ok(Math.abs(r[i] + (r[12 + i] + r[4 + i] * px + r[8 + i] * py) * d - ([10, 20, 30][i] + q[i])) < 1e-6);
+  }
+});
+
+test('packed corners: within a quarter of a millimetre far from the origin, normals within half a degree, corners shared by clusters identical', async () => {
+  await pjWorldReady; const p = part('far', 0, 'brick', [7000, 40, -6500], 60), w = buildPJWorld('t', [p], [mat('brick', 'opaque')]), { f, u } = readVertices(w), at = new Map<string, number>();
+  for (let i = 0; i < p.positions.length; i += 3) at.set([0, 1, 2].map((k) => snap(p.positions[i + k])).join(), i);
+  assert.ok(w.clusterCount > 10); assert.equal(w.vertices.byteLength, w.vertexCount * 20);
+  for (let v = 0; v < w.vertexCount; v++) {
+    const o = v * 8, i = at.get(`${f[o]},${f[o + 1]},${f[o + 2]}`)!; assert.ok(i !== undefined, 'on the shared grid');
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(f[o + k] - p.positions[i + k]) <= 0.00025);
+    const n = unpackOct(u[o + 3]), l = Math.hypot(p.normals[i], p.normals[i + 1], p.normals[i + 2]); assert.ok((n[0] * p.normals[i] + n[1] * p.normals[i + 1] + n[2] * p.normals[i + 2]) / l > Math.cos(0.5 * Math.PI / 180));
   }
 });

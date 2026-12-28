@@ -232,7 +232,8 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
         if (ctx.depth) {
           const rawZ = ctx.depth.sample(uv0).r;
           const linDist = max(float(0.0), perspectiveDepthToViewZ(rawZ, uCamNear, uCamFar).negate());
-          const isSky = step(float(0.99992), rawZ);
+          // the sky leaves the depth at 1. (0.99992 here took everything past about 6 km for sky: far hills stood clear and bright behind a hazy city, 2026-12-27)
+          const isSky = step(float(0.9999999), rawZ);
           // Keep 0..380 m foreground racing corridor & buildings razor-crisp on dry days; start Rayleigh perspective smoothly beyond 380 m
           const distEff = max(float(0.0), linDist.sub(uHazeStart));
           const hazeOpt = float(1.0).sub(exp(distEff.negate().mul(uHazeDensity).mul(float(0.36).add(uMistBoost.mul(0.24)))));
@@ -262,7 +263,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       // Linear view depth using Three's native perspectiveDepthToViewZ (handles WebGPU [0..1] & reversed-Z cleanly)
       const rawZ = ctx.depth ? ctx.depth.sample(uv0).r : float(1.0);
       const linDist = max(float(0.0), perspectiveDepthToViewZ(rawZ, uCamNear, uCamFar).negate());
-      const isSky = step(float(0.99992), rawZ);
+      const isSky = step(float(0.9999999), rawZ);
 
       // 0. 5-Tap AMD CAS (Contrast-Adaptive Sharpening, luma-weighted to prevent chroma ringing)
       const s0 = srcTex.sample(uv0).rgb;

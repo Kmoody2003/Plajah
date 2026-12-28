@@ -8,7 +8,7 @@
 // spoken line uses a generic phrase ("our driver in car 12").
 
 export type IntroFormat = 'festival' | 'circuit';
-export type IntroBeat = 'open' | 'track' | 'lineup' | 'hero' | 'filler' | 'garage' | 'sky' | 'clouds';
+export type IntroBeat = 'open' | 'track' | 'scenic' | 'lineup' | 'hero' | 'filler' | 'garage' | 'sky' | 'clouds';
 
 export interface IntroHost {
   id: string;
@@ -103,7 +103,7 @@ function fill(t: string, f: IntroFacts, beat: IntroBeat): IntroLine {
 // ---------- the scripts ----------
 // {weather} lines are only used when the weather is known; {pole} lines only when the player is not on pole.
 
-const NEWS: Record<Exclude<IntroBeat, 'sky' | 'clouds'>, string[]> = {
+const NEWS: Record<Exclude<IntroBeat, 'sky' | 'clouds' | 'scenic'>, string[]> = {
   open: [
     'Good afternoon and welcome to Apex Race Day, live from the {circuit}.',
     'It is race day at the {circuit}, and we are live on Apex Race Day.',
@@ -131,7 +131,7 @@ const NEWS: Record<Exclude<IntroBeat, 'sky' | 'clouds'>, string[]> = {
   ],
 };
 
-const RADIO: Record<Exclude<IntroBeat, 'sky' | 'clouds'>, string[]> = {
+const RADIO: Record<Exclude<IntroBeat, 'sky' | 'clouds' | 'scenic'>, string[]> = {
   open: [
     'You are locked in to {station}, live from the {circuit}! {catch}',
     '{station}, coming to you from the {circuit}, and it is race time. {catch}',
@@ -165,14 +165,14 @@ export function introLines(f: IntroFacts, host: IntroHost, seed = 0): Record<Int
   const usable = (t: string): boolean => !(t.includes('{weather}') && !f.weather) && !(t.includes('{pole}') && f.player.slot === 1)
     && !(t.includes('{fact0}') && !f.facts[0]) && !(t.includes('{fact1}') && !f.facts[1]);
   const station = host.station === 'PLAJAH FM' ? 'Plajah FM' : host.station.charAt(0) + host.station.slice(1).toLowerCase();
-  const one = (beat: Exclude<IntroBeat, 'sky' | 'clouds'>, k: number): IntroLine | null => {
+  const one = (beat: Exclude<IntroBeat, 'sky' | 'clouds' | 'scenic'>, k: number): IntroLine | null => {
     const opts = set[beat].filter(usable);
     if (!opts.length) return null;
     const t = pick(opts, seed + k).replace(/\{station\}/g, station).replace(/\{catch\}/g, host.catchphrase ?? '').trim();
     return fill(t, f, beat);
   };
   const fillers = set.filler.filter(usable).map((t) => fill(t.replace(/\{station\}/g, station), f, 'filler'));
-  const out: Record<IntroBeat, IntroLine[]> = { open: [], track: [], lineup: [], hero: [], filler: fillers, garage: [], sky: [], clouds: [] };
+  const out: Record<IntroBeat, IntroLine[]> = { open: [], track: [], scenic: fillers.slice().reverse(), lineup: [], hero: [], filler: fillers, garage: [], sky: [], clouds: [] };
   for (const [i, b] of (['open', 'track', 'lineup', 'hero', 'garage'] as const).entries()) { const l = one(b, i); if (l) out[b].push(l); }
   if (/ironport|ironworks|harbor district|civic riverfront/i.test(f.circuit)) {
     out.open = [fill((host.kind === 'radio' ? station + ' is live in Ironport, the Motor City. ' : 'Welcome to Ironport, the Motor City. ') + 'Apex organizes the Festival and the Circuit Series.', f, 'open')];

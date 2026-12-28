@@ -1,0 +1,2 @@
+/** how much a point is face, 0..1, by its height over the chin and how far before the head's middle it lies (m). A yes or no changed the skin's settings inside single triangles: a saw's edge of light down the temple */
+export function faceFade(up: number, front: number): number { const s = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }; return s(-0.03, -0.004, up) * s(-0.045, -0.012, front); }

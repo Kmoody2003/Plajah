@@ -20,7 +20,7 @@ import { surfaceVisibility } from '../../../../playkit/world/viewDetail';
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, asin, atan, attribute, cameraPosition, cameraViewMatrix, clamp, color as tslColor, cos, cross, dFdx, dFdy, directionToFaceDirection, dot, exp, float, floor, fract,
+  abs, asin, atan, attribute, cameraFar, cameraPosition, cameraViewMatrix, clamp, color as tslColor, cos, cross, dFdx, dFdy, directionToFaceDirection, dot, exp, float, floor, fract,
   instanceIndex, length, luminance, max, min, mix, modelWorldMatrix, mx_fractal_noise_float,
   normalLocal, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, normalize, positionGeometry, positionLocal, positionView,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, sqrt, step,
@@ -535,6 +535,13 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
 
   const fg = smoothstep(uFogNear, uFogFar, dist);
   col = mix(col, uFog, fg);
+  // Past the edge of the map there is no ground under the water, and the water writes no depth: the haze pass (aerialPerspective.ts) takes it for sky, and the
+  // open sea stood as a dark line on the horizon. It hazes itself there, by the same sum (not on the map view, which has no haze).
+  const hazeH = max(cameraPosition.y.sub(positionWorld.y), float(4.0)).div(410.0);
+  const seaHaze = float(1.0).sub(exp(min(dist, float(12000.0)).mul(0.000157).mul(uRain.mul(1.4).add(1.0)).mul(float(1.0).sub(exp(hazeH.negate())).div(hazeH)).negate()));
+  // On the map the lake's floor is 72 m down at its deepest: far out on a long low view it lies past the far plane, nothing is behind the water there either, and it hazes itself too
+  const floorAt = cameraFar.div(float(72.0).div(max(toCam.y, float(1.0))).add(1.0)), farFloor = smoothstep(floorAt.mul(0.8), floorAt, positionView.z.negate()).mul(step(float(10.0), dep));
+  col = mix(col, uFog, inside.select(farFloor, float(1.0)).mul(seaHaze).mul(float(1.0).sub(uMapFade)));
 
   // Inland border fades (keep open lake west & northwest, zero apron sticking out behind east/south land borders)
   const eastBoundary = float(1.0).sub(smoothstep(float(0.992), float(1.003), fuv.x));
@@ -552,6 +559,8 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
     .mul(smoothstep(float(0.02), float(0.90), dep.add(inside.select(float(0.0), float(1.0)))))
     .mul(eastBoundary).mul(southBoundary).mul(neBoundary)
     .mul(edgeAlpha)
+    // the open lake ends where its bed (20 m down, 'lake-bed-apron') meets the far plane, not after it: water with nothing behind it misses the haze and drew a dark line on the horizon
+    .mul(inside.select(float(1.0), step(positionView.z.negate().mul(float(22.0).div(max(toCam.y, float(1.0))).add(1.0)), cameraFar.mul(0.999))))
     .mul(opts.swell ? step(float(opts.swell.clip.x), wp.x).mul(step(wp.x, float(opts.swell.clip.z))).mul(step(float(opts.swell.clip.y), wp.y)).mul(step(wp.y, float(opts.swell.clip.w))) : float(1.0));
 
   const mat = new THREE.MeshBasicNodeMaterial({

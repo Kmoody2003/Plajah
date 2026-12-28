@@ -8,7 +8,7 @@
 // CPU work per view is constant whatever the arenas hold: one small buffer write, three compute dispatches and one indirect draw per arena.
 import { NIGHT_BUFFER_FLOATS } from '../radiance/nightField';
 import { texturePacker, PACKS_TO } from '../../render/gpuTexCompress';
-import { CLUSTER_BYTES, MAX_CLUSTER_TRIANGLES, OBJECT_BYTES, SURFACE_CLASSES, VERTEX_BYTES, classSpan, packObjects, type PJMaterial, type PJWorld } from './format';
+import { CLUSTER_BYTES, CLUSTER_STRATA, NO_GROUP, MAX_CLUSTER_TRIANGLES, OBJECT_BYTES, SURFACE_CLASSES, VERTEX_BYTES, classSpan, packObjects, type PJMaterial, type PJWorld } from './format';
 import { frustumPlanes, type PJView } from './cull';
 import { Ranges } from './ranges';
 import { CULL_WGSL, NO_AIR, SHADOW_WGSL, surfaceWgsl, type PJLayer } from './shaders';
@@ -391,7 +391,7 @@ export class PJWorldRenderer {
       for (let i = 0; i < this.arenas.length && at < 0; i++) if (tryTake(i)) at = i;
       if (at < 0) { at = this.newArena(cls, { vertices: Math.max(this.arenaSize.vertices, vN), triangles: Math.max(this.arenaSize.triangles, tN), clusters: Math.max(this.arenaSize.clusters, cN) }); tryTake(at); }
       const a = this.arenas[at]!, bytes = new Uint8Array(w.clusters.slice(cFirst * CLUSTER_BYTES, (cFirst + cN) * CLUSTER_BYTES)), u = new Uint32Array(bytes.buffer);
-      for (let i = 0; i < cN; i++) { const k = i * 16; u[k + 8] += v0 - vFirst; u[k + 9] += t0 - tFirst; u[k + 11] = mats[u[k + 11]]; u[k + 12] += o0; }
+      for (let i = 0; i < cN; i++) { const k = i * 16; u[k + 8] += v0 - vFirst; u[k + 9] += t0 - tFirst; u[k + 11] = mats[u[k + 11]]; u[k + 12] += o0; if ((u[k + 14] & CLUSTER_STRATA) && u[k + 13] !== NO_GROUP) u[k + 13] += o0; }
       d.queue.writeBuffer(a.vertices, v0 * VERTEX_BYTES, w.vertices, vFirst * VERTEX_BYTES, vN * VERTEX_BYTES);
       d.queue.writeBuffer(a.triangles, t0 * 4, w.triangles as unknown as BufferSource, tFirst, tN);
       d.queue.writeBuffer(a.clusters, c0 * CLUSTER_BYTES, bytes);

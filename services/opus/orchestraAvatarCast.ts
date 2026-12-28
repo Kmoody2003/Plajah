@@ -18,6 +18,7 @@ import { fitSkeleton, type BoneDeltas } from '../../playkit/avatar/skeletonFit';
 import { HEAD_BASE_URL, SKIN_BASE_URL, applySkinTexture } from '../../playkit/avatar/skinMaterial';
 import { LOOKS, LOOK_BY_ID, type Look, type OutfitSelection } from '../../playkit/avatar/wardrobe/catalog';
 import { AvatarDresser } from '../../playkit/avatar/wardrobe/dress';
+import { warmAaaHairAtlas } from '../../playkit/avatar/wardrobe/hairEngine';
 import {
   buildDetailedBow,
   buildDetailedCelloOrBass,
@@ -427,6 +428,10 @@ const _bowQ = new THREE.Quaternion();
 const _negX = new THREE.Vector3(-1, 0, 0);
 const _tmpQuat = new THREE.Quaternion();
 
+/** Set by a page that is already in use while musicians walk on (a game's table): each figure is dressed a few milliseconds at a time, `rest` between them.
+ *  Left alone, a figure is made in one go (0.5-1.5 s), as behind a loading screen. */
+export const musicianPace: { rest: (() => Promise<void>) | null } = { rest: null };
+
 /** Build ONE fully-dressed, photorealistic Playkit Character Designer musician with attached 3D instrument! */
 export async function createPlaykitMusicianAvatar(opts: {
   rigId: OpusRigId | 'conductor';
@@ -505,7 +510,9 @@ export async function createPlaykitMusicianAvatar(opts: {
   dresser.enableSoftBody = false;      // skip unused soft-body jiggle morphs on seated/playing musicians
 
   const concertOutfit = opts.outfit ?? buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
-  dresser.apply(concertOutfit, look.skin, sliders);
+  const rest = musicianPace.rest;
+  if (rest) { await warmAaaHairAtlas(rest, 6); await rest(); await dresser.applyPaced(rest, 6, concertOutfit, look.skin, sliders); }
+  else dresser.apply(concertOutfit, look.skin, sliders);
   if (!opts.isHero) {
     dresser.springs = null;
     dresser.cloth = null;

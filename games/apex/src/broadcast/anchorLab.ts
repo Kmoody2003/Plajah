@@ -1,6 +1,9 @@
 // Race-day anchor lab (anchor-lab.html): Rhea at her media spot on a stand-in pit lane (pit wall, track, a few cars), framed the way
 // the broadcast intro frames her, with the wind on and her recorded lines playing. Light enough to run without the 9 GB world.
 import * as THREE from 'three/webgpu';
+import { skinLightAmount } from '../../../../playkit/character/skinLight';
+import { eyeOpticsAmount } from '../../../../playkit/character/eyeOptics';
+import { hairLightAmount } from '../../../../playkit/character/hairLight';
 import { ANCHOR_CLIPS, AnchorVoice, RaceDayAnchor, type AnchorClipId } from './anchor';
 
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -54,7 +57,7 @@ function frame(): void {
   const dt = 1 / 60;                                                       // fixed: headless frames come slowly
   t += dt;
   const head = anchor.head(new THREE.Vector3()), f = anchor.facing(new THREE.Vector3());
-  const [dist, ang, drop, fov] = shot === 'filler' ? [2.75, -0.3, 0.3, 30] : shot === 'pit' ? [1.6, 0.14, 0.13, 30] : shot === 'wide' ? [6, 0.4, 0.7, 34] : shot === 'side' ? [2.2, 1.45, 0.25, 30] : shot === 'face' ? [0.9, 0, 0.02, 24] : [1.85, 0.26, 0.15, 30];   // face: a straight-on close-up for likeness scoring
+  const [dist, ang, drop, fov] = shot === 'face' ? [0.95, 0.25, 0.075, 18] : shot === 'hair' ? [1.1, 1.9, 0.06, 24] : shot === 'cheek' ? [0.8, 0.95, 0.075, 18] : shot === 'eyes' ? [0.42, 0.12, 0.085, 14] : shot === 'eyeside' ? [0.42, 0.8, 0.085, 14] : shot === 'filler' ? [2.75, -0.3, 0.3, 30] : shot === 'pit' ? [1.6, 0.14, 0.13, 30] : shot === 'wide' ? [6, 0.4, 0.7, 34] : shot === 'side' ? [2.2, 1.45, 0.25, 30] : shot === 'face' ? [0.9, 0, 0.02, 24] : [1.85, 0.26, 0.15, 30];   // face: a straight-on close-up for likeness scoring
   const c = Math.cos(ang), s = Math.sin(ang), dx = f.x * c + f.z * s, dz = f.z * c - f.x * s;
   const hx = 0.011 * Math.sin(t * 1.27) + 0.006 * Math.sin(t * 2.93 + 1.1), hy = 0.009 * Math.sin(t * 1.07 + 2) + 0.005 * Math.sin(t * 3.71);
   camera.position.set(head.x + dx * dist + dz * hx, head.y - 0.05 + hy, head.z + dz * dist - dx * hx);
@@ -64,5 +67,15 @@ function frame(): void {
   stat.textContent = `${anchor.ready ? 'ready' : anchor.failed ? 'FAILED' : 'building…'} · ${voice.current ?? 'quiet'} · level ${voice.level(0).toFixed(2)}`;
   void renderer.renderAsync(scene, camera).then(() => requestAnimationFrame(frame));
 }
-void renderer.init().then(() => requestAnimationFrame(frame));
-(window as unknown as { anchorLab: unknown }).anchorLab = { anchor, voice, setShot, speak, get t() { return t; } };
+/** a plain sky to reflect: without one every dark, shiny thing (hair, eyes) is judged against nothing */
+async function sky(): Promise<void> {
+  const s = new THREE.Scene(), g = new THREE.SphereGeometry(50, 32, 16), p = g.getAttribute('position'), c = new Float32Array(p.count * 3), low = new THREE.Color(0x6a6258), mid = new THREE.Color(0xdfe8f0), top = new THREE.Color(0x5d8fc9), k = new THREE.Color();
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 50; if (y < 0) k.copy(mid).lerp(low, Math.min(1, -y * 8)); else k.copy(mid).lerp(top, Math.min(1, y * 1.6)); c.set([k.r, k.g, k.b], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(s, 0.02).texture;
+}
+void renderer.init().then(sky).then(() => requestAnimationFrame(frame));
+/** the sun from `side` (radians round her, 0 = in her face), `up` 0..1, and how much sky; `real` 0 shows three's own skin light and painted eyes */
+function light(side: number, up: number, sky = 1.1): void { scene.environmentIntensity = sky * 0.7; sun.position.set(Math.sin(side) * 12, 14 * up + 0.8, Math.cos(side) * 12); (scene.children.find((o) => (o as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight).intensity = sky * 0.3; }
+function real(k: number): void { skinLightAmount.value = k; eyeOpticsAmount.value = k; hairLightAmount.value = k; }
+(window as unknown as { anchorLab: unknown }).anchorLab = { light, real, anchor, voice, setShot, speak, get t() { return t; } };

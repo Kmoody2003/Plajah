@@ -1252,8 +1252,8 @@ test('runRecursiveAgenticRigLoop catches floating hair, ear occlusion & recessed
 
 test('Universal AAA Hair Standard automatically handles every non-bald hairstyle across all 5 groom archetypes', () => {
   for (const st of HAIR_STYLES) {
-    if (st.id === 'bald') {
-      assert.equal(argillaHandles(st), null, 'bald returns null');
+    if (st.id === 'bald' || st.crop) {
+      assert.equal(argillaHandles(st), null, 'bald has none, and a crop is single hairs on the scalp (cropHair.ts), not cards');
     } else {
       assert.ok(argillaHandles(st) !== null, `every non-bald style (${st.id}) automatically routes through AAA groom engine`);
     }

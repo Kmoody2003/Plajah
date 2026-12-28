@@ -4,10 +4,12 @@
  * Call apply() again after the body shape changes.
  */
 import * as THREE from 'three';
+import { seatTongue } from '../mouthSeat';
 import { buildBodyMap, REGION, type BodyMap } from './bodyMap';
-import { buildGarment, coverMask, TEMPLATES } from './garments';
+import { garmentSteps, coverMask, TEMPLATES } from './garments';
 import { buildShoes } from './shoes';
 import { headRefineOf } from '../headRefine';
+import { restNormals, wearNormalSteps } from '../ownNormals';
 import { spreadToAppended, upsampleOnBody } from '../../head/refineBody';
 import { buildHair, buildBeard, buildBrows, buildLashes, buildTearLine, decodeHairShape, HAIR_STYLES, BEARD_STYLES, BROW_STYLES, type HairShape } from './hair';
 import { buildAccessory } from './accessories';
@@ -20,6 +22,7 @@ import { PoseMuscleFlex } from '../poseMuscleFlex';
 import { AnatomicalShapeMorphs } from '../anatomicalMorphs';
 import { InternalAnatomyRig } from '../internalAnatomy';
 import { buildAnatomicalBrows } from '../anatomicalBrows';
+import { buildEyelashes } from '../eyelashes';
 import { GarmentWindRig, DEFAULT_WIND_ENV, type WindEnvironment } from '../garmentWind';
 import type { AnatomicalShapeControls, SoftTissueBiomechanics } from '../../character/humanPhysiology';
 import { GARMENT_BY_ID, ACCESSORY_BY_ID, type OutfitSelection } from './catalog';
@@ -374,6 +377,8 @@ export class AvatarDresser {
     // its own geometry: clones of one avatar share geometry, and dressing rewrites the index (hidden skin) and colours
     this.body.geometry = this.body.geometry.clone();
     this.fullIndex = (this.body.geometry.getIndex() as THREE.BufferAttribute).clone();
+    seatTongue(this.body.geometry, REGION.teeth, REGION.tongue);
+    this.body.geometry.userData.wholeIndex = this.fullIndex.array;      // the skin's shape is worked out over all of it, also what clothes hide
     // the likeness slot: a face fitted to a reference photo, as one more relative blend shape (expressions stack on it)
     const g = this.body.geometry, n = g.getAttribute('position').count;
     g.morphAttributes.position ??= [];
@@ -573,9 +578,23 @@ export class AvatarDresser {
   }
 
   apply(sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): void {
+    const steps = this.applySteps(sel, skin, sliders, sculpt);
+    while (!steps.next().done);
+  }
+
+  /** the same, a garment at a time: `rest` is awaited between the steps once `budgetMs` is spent, so a game that is running keeps its frames (in one go it is 1-3 s of
+   *  its thread). The body is half dressed meanwhile: keep it out of sight. */
+  async applyPaced(rest: () => Promise<void>, budgetMs: number, sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): Promise<void> {
+    const steps = this.applySteps(sel, skin, sliders, sculpt);
+    for (let from = performance.now(); !steps.next().done;) if (performance.now() - from >= budgetMs) { await rest(); from = performance.now(); }
+  }
+
+  private *applySteps(sel: OutfitSelection, skin: string, sliders: Record<string, number>, sculpt?: Record<string, number>): Generator<void, void> {
     this.clear();
+    restNormals(this.body);
     const map = this.map = buildBodyMap(this.body);
     this.seatEyesAnatomically(map);
+    yield;
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
     const opaqueMasks: Uint8Array[] = [];
@@ -584,14 +603,14 @@ export class AvatarDresser {
     const recordSlot = (slot: import('./garments').Slot, mesh: THREE.SkinnedMesh) => {
       (wornBySlot[slot] ??= []).push(mesh);
     };
-    const wearItem = (item: { fabric: import('./fabrics').FabricSpec }, t: import('./garments').GarmentTemplate) => {
-      const mesh = buildGarment(map, t, item.fabric, this.staticShape);
+    const wearItem = function* (this: AvatarDresser, item: { fabric: import('./fabrics').FabricSpec }, t: import('./garments').GarmentTemplate): Generator<void, void> {
+      const mesh = yield* garmentSteps(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
       recordSlot(t.slot, mesh);
       const m = mesh.userData.mask as Uint8Array;
       if (m) opaqueMasks.push(m);
     };
-    const wear = (id: string | undefined, slotKey?: 'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands') => {
+    const wear = function* (this: AvatarDresser, id: string | undefined, slotKey?: 'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands'): Generator<void, void> {
       if (!id) return;
       const item = GARMENT_BY_ID.get(id);
       const t = item && TEMPLATES[item.template];
@@ -606,7 +625,7 @@ export class AvatarDresser {
             ...(ov.pattern ? { pattern: ov.pattern } : {}),
           }
         : item.fabric;
-      const mesh = t.slot === 'feet' ? buildShoes(map, t, fabric) : buildGarment(map, t, fabric, this.staticShape);
+      const mesh = t.slot === 'feet' ? buildShoes(map, t, fabric) : yield* garmentSteps(map, t, fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
       if (mesh instanceof THREE.SkinnedMesh) recordSlot(t.slot, mesh);
       if (t.id !== 'sandal' && t.id !== 'heel' && t.id !== 'loafer' && t.id !== 'sportsBra') {
@@ -615,10 +634,11 @@ export class AvatarDresser {
       }
     };
     // modesty: plain underwear under any outfit that leaves it bare (the skin textures are real skin)
-    if (!sel.full && !sel.bottom) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.briefs);
-    if (!sel.full && !sel.top && (sliders.sex ?? 0.5) < 0.5) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.bra);
-    if (sel.full) wear(sel.full, 'full'); else { wear(sel.top, 'top'); wear(sel.bottom, 'bottom'); }
-    wear(sel.outer, 'outer'); wear(sel.feet, 'feet'); wear(sel.hands, 'hands');
+    if (!sel.full && !sel.bottom) yield* wearItem.call(this, { fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.briefs);
+    if (!sel.full && !sel.top && (sliders.sex ?? 0.5) < 0.5) yield* wearItem.call(this, { fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.bra);
+    yield;
+    if (sel.full) yield* wear.call(this, sel.full, 'full'); else { yield* wear.call(this, sel.top, 'top'); yield; yield* wear.call(this, sel.bottom, 'bottom'); }
+    yield; yield* wear.call(this, sel.outer, 'outer'); yield; yield* wear.call(this, sel.feet, 'feet'); yield; yield* wear.call(this, sel.hands, 'hands'); yield;
 
     // Cull inner garment triangles completely hidden underneath outer layers (e.g. dress shirt
     // sleeves/torso under a blazer, or tucked shirt hem inside trousers) so tight arm/torso IK
@@ -684,17 +704,20 @@ export class AvatarDresser {
       for (const bm of bottomMeshes) cullGarmentUnder(bm, coverBot);
     }
 
+    yield;
     // Hide body skin ONLY deep inside a SINGLE opaque garment's 2-ring eroded interior (never across
     // cross-garment boundaries, sleeve cuffs, armholes, lapels, or necklines!). Eliminates all missing
     // arm/body chunks & seam holes completely while preventing inner skin pokethrough.
+    const gloves = wornBySlot.hands?.[0]?.userData.mask as Uint8Array | undefined;      // a hand is hidden by a glove, and by nothing else
     const opaqueInteriors = opaqueMasks.map((m) => {
       const im = erodeCover(m, 2);
+      let overNeck = 0; for (let i = 0; i < map.count; i++) if (m[i] && map.region[i] === REGION.neck) overNeck++;      // closed over the neck, its shoulders have no edge near: hide the skin there too
       for (let i = 0; i < map.count; i++) {
         const r = map.region[i];
         if (
           r === REGION.neck || r === REGION.skin || r === REGION.scalp
-          || r === REGION.hand || r === REGION.nails
-          || (r === REGION.torso && map.torsoH[i] >= 0.90)
+          || ((r === REGION.hand || r === REGION.nails) && m !== gloves)
+          || (r === REGION.torso && map.torsoH[i] >= 0.90 && overNeck < 20)
         ) {
           im[i] = 0;
         }
@@ -702,6 +725,13 @@ export class AvatarDresser {
       return im;
     });
     void hide;
+    // the foot inside a closed shoe is not drawn (toes came through the front of every boot as he walked)
+    const shoe = GARMENT_BY_ID.get(sel.feet ?? ''), kind_ = shoe ? TEMPLATES[shoe.template] : undefined;
+    if (kind_ && !/^(loafer|heel|sandal)$/.test(kind_.id)) {
+      const inShoe = new Uint8Array(map.count);
+      for (let i = 0; i < map.count; i++) { const r = map.region[i], ankle = map.joints[map.pos[i * 3] > 0 ? 'leftFoot' : 'rightFoot']; if ((r === REGION.foot || (r === REGION.nails && map.legT[i] > 0.9)) && map.pos[i * 3 + 1] < ankle.y - (kind_.cut.shaft !== undefined ? 0.01 : 0.03)) inShoe[i] = 1; }
+      opaqueInteriors.push(inShoe);
+    }
     const idx = this.fullIndex.array;
     const keep: number[] = [];
     for (let k = 0; k < idx.length; k += 3) {
@@ -717,6 +747,7 @@ export class AvatarDresser {
     this.body.geometry.setIndex(keep);
 
     // head: hair (flattened under hats / gone under a helmet), beard, brows, gear
+    yield;
     const gear = sel.gear.map((g) => ACCESSORY_BY_ID.get(g)).filter((g): g is NonNullable<typeof g> => !!g);
     const hat = gear.find((g) => g.slot === 'head');
     const style = HAIR_STYLES.find((h) => h.id === sel.hair) ?? HAIR_STYLES[0];
@@ -727,11 +758,13 @@ export class AvatarDresser {
       const painted = this.paintedHair === style.id;                       // the scalp's hair is in the head's own picture
       const kind = argillaHandles(style);
       const argilla = (!painted || style.overPhoto || !!style.ponytail || !!style.bun) && kind ? buildArgillaHair(map, style, sel.hairColor, sel.hairProfile, painted) : null;
+      yield;
       const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
       const plan = headRefineOf(this.body.geometry);
       if (shape && plan) spreadToAppended(plan, (v) => shape.get(v), (x, y) => (x + y) / 2, (v, x) => { if (!shape.has(v)) shape.set(v, x); });
       const skipShell = painted || (kind === 'cards' && !!argilla);
       const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined, bun: undefined } : style, sel.hairColor, skipShell ? null : shape, skipShell);
+      yield;
       if (argilla) {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
         // Hanging locks, ponytails, locs and braids rig onto smooth 20-chain dual-blended spring chains
@@ -757,6 +790,7 @@ export class AvatarDresser {
       if (hat) for (const c of hair.children) if (c.name === 'hair:shell' || c.name === 'hair:bun') c.visible = false;
       parent.add(hair); this.items.push(hair);
     }
+    yield;
     const beard = buildBeard(map, BEARD_STYLES.find((b) => b.id === sel.beard) ?? BEARD_STYLES[0], sel.hairColor);
     parent.add(beard); this.items.push(beard);
     // Eye-socket-anchored anatomical eyebrows (golden-ratio glabella alignment directly over each eye!)
@@ -764,11 +798,15 @@ export class AvatarDresser {
     const brows = buildAnatomicalBrows(map, browStyle, sel.hairColor, this.eyes, sliders.sex ?? 0.5);
     parent.add(brows); this.items.push(brows);
     void buildBrows;
-    const lashes = this.paintedHair ? null : buildLashes(map);     // a photographed head has its lashes in its picture
+    yield;
+    // single hairs on the lid's own edge (the older strip of painted lashes is a speckled band close up: only for a body whose lids have no edge to find)
+    const lashes = buildEyelashes(map, sel.hairColor, sliders.sex ?? 0.5) ?? (this.paintedHair ? null : buildLashes(map));
     if (lashes) { parent.add(lashes); this.items.push(lashes); }
+    yield;
     const tearLine = buildTearLine(map);
     if (tearLine) { parent.add(tearLine); this.items.push(tearLine); }
-    for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
+    for (const g of gear) { yield; const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
+    yield;
 
     // Re-apply any multi-view projected garment textures cleanly onto the newly cut garment meshes
     if (Object.keys(this.projectedGarmentMaps).length) {
@@ -785,17 +823,20 @@ export class AvatarDresser {
       for (const m of meshes) gw.attach(m, map, slot, pat);
     }
     this.garmentWind = gw;
-
+    yield;
     this.paintSkin(map, skin);
+    yield;
     // Collect body + tight garments cut from body so BOTH SoftBody jiggle & PoseMuscleFlex deform harmoniously!
     const bodyAndGarments: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
     for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) bodyAndGarments.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
     if (this.enableSoftBody) {
       try { this.soft = new SoftBody(map, bodyAndGarments, sliders, sculpt); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
     }
+    yield;
     if (this.enableMuscleFlex) {
       try { this.muscles = new PoseMuscleFlex(map, bodyAndGarments, sliders, sculpt); } catch (e) { console.warn('[wardrobe] pose muscle flex unavailable:', e); }
     }
+    yield;
     try {
       this.anatomical = new AnatomicalShapeMorphs(map, bodyAndGarments, this.anatomicalShapes);
     } catch (e) {
@@ -807,6 +848,7 @@ export class AvatarDresser {
     if (this.xrayAmount > 0.02) {
       this.setXRayCutaway(this.xrayAmount);
     }
+    yield;
     const caps = this.capsules(map, sliders, sculpt);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);
     const cloth: ClothSimSpec[] = [];
@@ -815,6 +857,10 @@ export class AvatarDresser {
       try { this.cloth = new ClothSim(this.scene, cloth, [...caps, ...this.legCapsules(map, sliders, sculpt)]); }
       catch (e) { console.warn('[wardrobe] cloth sim unavailable:', e); }
     }
+    // last, once nothing more is built on the plain body: skin and clothes are lit by the shape they have
+    yield;
+    const lit: THREE.Mesh[] = [this.body]; for (const list of Object.values(wornBySlot)) lit.push(...list);
+    for (const m of lit) { yield* wearNormalSteps(m); yield; }
   }
 
   /** hips and thighs, scaled dynamically to this body type (petite -> curvy -> heavyweight), for skirts */

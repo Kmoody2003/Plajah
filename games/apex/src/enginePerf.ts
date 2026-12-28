@@ -297,6 +297,10 @@ export class SpatialCuller {
   /** where each instanced mesh was found last time: indexing runs again whenever a district lands, and measuring 100,000 instances anew held a frame 0.3 s */
   private found = new WeakMap<THREE.Object3D, { version: number; count: number; x: number; z: number; at: THREE.Sphere }>();
 
+  private readonly mine = new WeakSet<THREE.Object3D>();
+  /** this culler shows and hides it */
+  has(o: THREE.Object3D): boolean { return this.mine.has(o); }
+
   indexGroups(groups: THREE.Object3D[]): void {
     this.entries.length = 0;
     this.buckets.length = 0;
@@ -320,10 +324,14 @@ export class SpatialCuller {
       root.updateMatrixWorld(true);
       root.traverse((obj) => {
         const m = obj as THREE.Mesh;
-        if (!m.isMesh || !m.geometry || (m as unknown as { isBatchedMesh?: boolean }).isBatchedMesh) return;
+        const batch = (m as unknown as { isBatchedMesh?: boolean }).isBatchedMesh ? m as unknown as THREE.BatchedMesh : null;
+        if (!m.isMesh || !m.geometry || (batch && typeof m.userData?.maxDist !== 'number')) return;      // a batch that says how far it shows is held to it; others look after themselves
         if (m.userData?.noCull) return;                                       // large flat surfaces (a venue's track, a marsh's water) that must stay drawn at any distance
         const isInst = (m as unknown as THREE.InstancedMesh).isInstancedMesh === true;
-        if (isInst) {
+        if (batch) {
+          if (!batch.boundingSphere) batch.computeBoundingSphere();
+          sphere.copy(batch.boundingSphere!).applyMatrix4(batch.matrixWorld);      // its geometry is a shelf of shapes, not where they stand
+        } else if (isInst) {
           if (isDynamicTree(m)) return;
           const im = m as unknown as THREE.InstancedMesh;
           if (!im.count) return;
@@ -364,7 +372,7 @@ export class SpatialCuller {
           baseCastShadow: m.castShadow,
           maxDist: typeof m.userData?.maxDist === 'number' ? m.userData.maxDist : Infinity,
         };
-        this.entries.push(entry);
+        this.entries.push(entry); this.mine.add(m);
         // an object much bigger than a chunk (a 13 km scenic road, a long bridge) is not bucketed by its centre: from 2.6 km off its centre the whole
         // chunk went dark, so the road vanished under the car. Big objects get the per-object distance + frustum test every frame instead.
         if (entry.radius > this.chunkSize * 2) { this.big.push(entry); return; }
@@ -510,6 +518,17 @@ export async function runWithConcurrency<T>(
 }
 
 /**
+ * The distances a tile's levels start at, given how far its corners are from its centre. Distances are measured to the CENTRE, so a tile must keep its
+ * full detail until the camera is well outside its corners: on Quest 3S the tiles are 2,880 m wide (corners 2,036 m out) and went coarse at 1,200 m, so on
+ * two stretches of the Ironport lap the coarse ground stood through the road and buried the barriers (up to 1.27 m). `margin` keeps the join out of the near view.
+ */
+export function terrainLodDistances(wanted: readonly number[], cornerDist: number, margin = 300, hysteresis = 0.1): number[] {
+  const out = [...wanted], floor = (cornerDist + margin) / (1 - hysteresis);       // three comes back to the finer level only at distance x (1 - hysteresis)
+  for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], i === 1 ? floor : out[i - 1] + 600);
+  return out;
+}
+
+/**
  * Terrain with level of detail: the height grid is cut into tiles of `tileVerts` cells; each tile keeps ONE vertex buffer (plus a skirt ring) and gets
  * one index buffer per level (every vertex, every 2nd, 4th, 8th), chosen by THREE.LOD from the camera distance. A skirt hangs `skirt` metres below every
  * tile edge, so where two neighbours sit at different levels the T-junction gaps show the skirt (terrain-coloured) instead of the sky. Distant terrain
@@ -547,6 +566,7 @@ export function populateTerrainLOD(
     ring.forEach(([i, j], r) => { const dst = tw * th + r; put(dst, (y0 + j) * nx + x0 + i, skirt); skirtOf.set(j * tw + i, dst); });
     const aPos = new THREE.BufferAttribute(tPos, 3), aNor = new THREE.BufferAttribute(tNor, 3), aUv = new THREE.BufferAttribute(tUv, 2);
     const lod = new THREE.LOD(); lod.position.set(cx, cy, cz); lod.updateMatrix(); lod.matrixAutoUpdate = false;
+    const dist = terrainLodDistances(lodDist, Math.hypot(pos[(y0 * nx + x1) * 3] - pos[(y0 * nx + x0) * 3], pos[(y1 * nx + x0) * 3 + 2] - pos[(y0 * nx + x0) * 3 + 2]) / 2);
     // Topology only depends on tile dimensions and stride. All levels share the same vertices.
     let bounds: THREE.Box3 | undefined, sphere: THREE.Sphere | undefined;
     steps.forEach((s, li) => {
@@ -583,7 +603,7 @@ export function populateTerrainLOD(
         sphere = geo.boundingSphere!;
       }
       const mesh = new THREE.Mesh(geo, material); mesh.receiveShadow = true; mesh.castShadow = false; mesh.matrixAutoUpdate = false;
-      lod.addLevel(mesh, lodDist[li], 0.1);
+      lod.addLevel(mesh, dist[li], 0.1);
     });
     target.add(lod);
   }

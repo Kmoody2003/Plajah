@@ -170,9 +170,9 @@ import { fsQuery as gamerFsQuery } from './services/firebaseAdminRest';
 import { driveRouter, liveDriveDeps } from './routes/drive';
 import { planRouter } from './routes/plan';
 import { driveTransfersRouter } from './routes/driveTransfers';
-import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, type HostedVideoRecord } from './routes/bunnyStream';
-import { bunnyStreamConfig, type BunnyStreamConfig } from './services/bunnyStream/core';
-import { createVideo as bunnyCreateVideo, getVideo as bunnyGetVideo, tusUploadAuth as bunnyTusUploadAuth, verifyWebhook as verifyBunnyWebhook, type BunnyVideo } from './services/bunnyStream/server';
+import { createBunnyStreamRouter, bunnyWebhookHandler, finishedDocPatch, finishedLockerPatch, type HostedVideoRecord } from './routes/bunnyStream';
+import { bunnyPrivateConfig, bunnyStreamConfig, type BunnyStreamConfig } from './services/bunnyStream/core';
+import { deleteVideoIfPresent as bunnyDeleteVideo, signedPlayback as bunnySignedPlayback, createVideo as bunnyCreateVideo, getVideo as bunnyGetVideo, tusUploadAuth as bunnyTusUploadAuth, verifyWebhook as verifyBunnyWebhook, type BunnyVideo } from './services/bunnyStream/server';
 import { createGenCloudRouter, onPackCheckoutCompleted, onPackChargeRefunded, type PackWebhookDeps } from './routes/genCloud';
 import { createMakeRouter } from './routes/make';
 import { adaptersFromEnv as genCloudAdapters } from './services/genCloud/providers';
@@ -17008,6 +17008,7 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   // BUNNY_STREAM_ENABLED=1 + BUNNY_STREAM_* are set: /provider answers 'mux', the rest 503 bunny_off.
   {
     const cfg = () => bunnyStreamConfig(process.env);
+    const privateCfg = () => bunnyPrivateConfig(process.env); // personal locker films: own library, signed links
     const store = {
       get: async (guid: string) => (await fsGet(`hostedVideos/${guid}`)) as HostedVideoRecord | null,
       set: (guid: string, rec: HostedVideoRecord) => fsSet(`hostedVideos/${guid}`, rec as any),
@@ -17016,14 +17017,31 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     const api = { createVideo: bunnyCreateVideo, getVideo: bunnyGetVideo, tusUploadAuth: bunnyTusUploadAuth };
     // Finish `videos` docs still waiting on this upload (muxUploadId = "bunny:<guid>"), so a closed tab
     // can't leave a video stuck in "processing". Album tracks/episodes are nested and finish client-side.
-    const onReady = async (c: BunnyStreamConfig, guid: string, v: BunnyVideo) => {
+    const onReady = async (c: BunnyStreamConfig, guid: string, v: BunnyVideo, rec: HostedVideoRecord) => {
       for (const row of await gamerFsQuery('videos', [{ field: 'muxUploadId', value: `bunny:${guid}` }], 10)) {
         await fsPatch(`videos/${row.id}`, finishedDocPatch(c.cdnHost, guid, row.data, v));
       }
+      for (const row of await gamerFsQuery('personal_videos', [{ field: 'muxUploadId', value: `bunny:${guid}` }], 10)) {
+        if (row.data.ownerId === rec.ownerUid) await fsPatch(`personal_videos/${row.id}`, finishedLockerPatch(c.cdnHost, guid, rec.library === 'private', row.data, v));
+      }
     };
-    app.post('/api/bunny/webhook', express.raw({ type: '*/*', limit: '64kb' }), bunnyWebhookHandler({ config: cfg, store, api, verify: verifyBunnyWebhook, onReady }));
+    const locker = {
+      getDoc: (id: string) => fsGetStrict(`personal_videos/${id}`),
+      getHosted: async (guid: string) => (await fsGetStrict(`hostedVideos/${guid}`)) as HostedVideoRecord | null,
+      usedElsewhere: async (guid: string, videoId: string, uid: string) => {
+        const refs = [{ field: 'bunnyVideoId', value: guid }, { field: 'muxUploadId', value: `bunny:${guid}` }];
+        const rows = await Promise.all([
+          ...refs.map(f => fsQueryStrict('videos', [f], 5)),
+          ...[...refs, { field: 'privateVideoId', value: guid }].map(async f => (await fsQueryStrict('personal_videos', [f], 5)).filter(x => x.id !== videoId)),
+        ]);
+        return rows.flat().some(x => x.data.ownerId === uid);
+      },
+      deleteDoc: (id: string) => fsDelete(`personal_videos/${id}`),
+      deleteVideo: (c: BunnyStreamConfig, guid: string) => bunnyDeleteVideo(c, guid),
+    };
+    app.post('/api/bunny/webhook', express.raw({ type: '*/*', limit: '64kb' }), bunnyWebhookHandler({ config: cfg, privateConfig: privateCfg, store, api, verify: verifyBunnyWebhook, onReady }));
     app.use('/api/video-host', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }), createBunnyStreamRouter({
-      config: cfg, store, api, isAdmin: isPlatformAdminReq,
+      config: cfg, privateConfig: privateCfg, sign: bunnySignedPlayback, locker, store, api, isAdmin: isPlatformAdminReq,
       uploadGuards: [authMiddleware, requireCapability('canUpload')],
       readGuards: [authMiddleware],
     }));

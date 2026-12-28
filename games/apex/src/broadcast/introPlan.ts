@@ -21,6 +21,8 @@ export interface IntroTiming {
   cloudHoldCapSec: number;
   /** nominal length of each flexible beat */
   open: number; track: number; lineup: number; hero: number; filler: number;
+  /** with a course film (courseFilm.ts): open and track play over it, then beats of this length until the live shots are set, at most `scenicCapSec` into the show */
+  scenic?: number; scenicCapSec?: number;
 }
 
 export const DEFAULT_TIMING: IntroTiming = {
@@ -45,6 +47,8 @@ export interface IntroState {
   beatU: number;
   /** filler shots shown so far: picks the next filler angle */
   fillerIndex: number;
+  /** film beats after the course's own, so far: picks the next line */
+  scenicIndex: number;
   /** total seconds since the intro began */
   elapsed: number;
   /** true on the frame a new beat starts */
@@ -57,21 +61,25 @@ const FLEX: IntroBeat[] = ['open', 'track', 'lineup', 'hero'];
 export class IntroTimeline {
   private s: IntroState;
   private flexI = 0;
+  private filmed = 0;
   constructor(private tm: IntroTiming = DEFAULT_TIMING, readonly skippable = false) {
-    this.s = { phase: 'flex', beat: 'open', beatT: 0, beatDur: tm.open, beatU: 0, fillerIndex: 0, elapsed: 0, changed: true, skipped: false };
+    this.s = { phase: 'flex', beat: 'open', beatT: 0, beatDur: tm.open, beatU: 0, fillerIndex: 0, scenicIndex: 0, elapsed: 0, changed: true, skipped: false };
   }
   get state(): Readonly<IntroState> { return this.s; }
 
   private dur(b: IntroBeat): number {
     const t = this.tm;
     return b === 'open' ? t.open : b === 'track' ? t.track : b === 'lineup' ? t.lineup : b === 'hero' ? t.hero : b === 'filler' ? t.filler
-      : b === 'garage' ? t.garageSec : b === 'sky' ? t.skySec : t.cloudMinSec;
+      : b === 'scenic' ? t.scenic ?? 5 : b === 'garage' ? t.garageSec : b === 'sky' ? t.skySec : t.cloudMinSec;
   }
   private go(b: IntroBeat, phase: IntroPhase = this.s.phase): void {
     if (b === 'filler' && this.s.beat === 'filler') this.s.fillerIndex++;
+    if (b === 'scenic' && this.s.beat === 'scenic') this.s.scenicIndex++;
     this.s.beat = b; this.s.phase = phase; this.s.beatT = 0; this.s.beatDur = this.dur(b); this.s.beatU = 0; this.s.changed = true;
   }
 
+  /** no film after all */
+  noFilm(): void { this.tm = { ...this.tm, scenic: undefined }; }
   /** skip to the hand-off; ignored unless skippable, and once the hand-off has started */
   skip(): boolean {
     if (!this.skippable || this.s.phase !== 'flex') return false;
@@ -80,7 +88,8 @@ export class IntroTimeline {
     return true;
   }
 
-  step(dt: number, ready: boolean): Readonly<IntroState> {
+  /** `set`: the live shots can be filmed; only a show with a course film waits for it */
+  step(dt: number, ready: boolean, set = true): Readonly<IntroState> {
     const s = this.s, tm = this.tm;
     s.changed = false;
     if (s.phase === 'done') return s;
@@ -88,10 +97,12 @@ export class IntroTimeline {
     s.beatU = Math.min(1, s.beatT / Math.max(1e-6, s.beatDur));
     if (s.phase === 'flex') {
       const shotOver = s.beatT >= s.beatDur;
-      if (s.elapsed >= tm.capSec) { this.go('garage', 'handoff'); return s; }
+      if (tm.scenic && s.beat === 'scenic') this.filmed += dt;
+      if (s.elapsed - this.filmed >= tm.capSec) { this.go('garage', 'handoff'); return s; }
       const storyDone = this.flexI >= FLEX.length - 1 && (this.flexI >= FLEX.length || shotOver);   // past the hero shot, or at its end
       if (ready && s.elapsed >= tm.minSec && storyDone && (shotOver || s.beatT >= tm.minShotSec)) { this.go('garage', 'handoff'); return s; }
       if (shotOver) {
+        if (tm.scenic && !set && (s.beat === 'track' || s.beat === 'scenic') && s.elapsed < (tm.scenicCapSec ?? 40)) { this.go('scenic'); return s; }
         this.flexI++;
         this.go(this.flexI < FLEX.length ? FLEX[this.flexI] : 'filler');
       }

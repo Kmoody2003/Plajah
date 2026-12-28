@@ -2,7 +2,7 @@
 // Checked against bunny.net/docs 2026-11-24 (create/get/delete/upload video, TUS uploads, webhooks).
 
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { isBunnyGuid, type BunnyStreamConfig } from './core';
+import { isBunnyGuid, type BunnyPrivateConfig, type BunnyStreamConfig } from './core';
 
 type Fetch = typeof fetch;
 const API = 'https://video.bunnycdn.com';
@@ -46,6 +46,29 @@ export async function getVideo(cfg: BunnyStreamConfig, guid: string, f?: Fetch):
 export async function deleteVideo(cfg: BunnyStreamConfig, guid: string, f?: Fetch): Promise<void> {
   if (!isBunnyGuid(guid)) throw new Error('bad Bunny video id');
   await call(cfg, 'DELETE', `/videos/${guid}`, undefined, f);
+}
+
+/** deleteVideo, but a video Bunny no longer has counts as deleted, so a retry can finish. */
+export async function deleteVideoIfPresent(cfg: BunnyStreamConfig, guid: string, f?: Fetch): Promise<void> {
+  try { await deleteVideo(cfg, guid, f); } catch (e: any) { if (!/HTTP 404\b/.test(String(e?.message))) throw e; }
+}
+
+/** Long enough for a long film with pauses; the player asks for a fresh link if one runs out. */
+export const PRIVATE_LINK_TTL_SEC = 12 * 3600;
+
+export interface SignedPlayback { hlsUrl: string; thumbnailUrl: string; expiresAt: number }
+
+/** Links to ONE private film that stop working at `expiresAt` (ms).
+ *  Bunny advanced token, as in BunnyWay/BunnyCDN.TokenAuthentication nodejs/token.js (read 2026-12-27):
+ *    "HS256-" + base64url(HMAC-SHA256(key, token_path + expires + "token_path=" + token_path))
+ *  The token sits in the path, so the playlist's relative segment requests carry it too. */
+export function signedPlayback(cfg: BunnyPrivateConfig, guid: string, ttlSec = PRIVATE_LINK_TTL_SEC, nowSec = Math.floor(Date.now() / 1000)): SignedPlayback {
+  if (!isBunnyGuid(guid)) throw new Error('bad Bunny video id');
+  const dir = `/${guid}/`;
+  const expires = nowSec + ttlSec;
+  const token = `HS256-${createHmac('sha256', cfg.tokenKey).update(`${dir}${expires}token_path=${dir}`).digest('base64url')}`;
+  const root = `https://${cfg.cdnHost}/bcdn_token=${token}&token_path=${encodeURIComponent(dir)}&expires=${expires}${dir}`;
+  return { hlsUrl: `${root}playlist.m3u8`, thumbnailUrl: `${root}thumbnail.jpg`, expiresAt: expires * 1000 };
 }
 
 /** Server-side upload of a whole file into an existing video (migration path: master → Bunny). */

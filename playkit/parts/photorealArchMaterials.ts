@@ -29,6 +29,7 @@ import {
   float,
   floor,
   fract,
+  length,
   max,
   min,
   mix,
@@ -47,6 +48,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { frameUniform as uniform } from '../render/frameUniform';
+import { ACROSS, acrossStreetTsl, facingLitTsl } from '../render/acrossStreet';
 import type { PartMaterial } from './materials';
 import type { DesignedLight } from './designedLight';
 
@@ -387,7 +389,9 @@ export function sampleWall(set: WallSet, a: THREE.Texture, n: THREE.Texture, m: 
   const pick: N = fract(sin(vec2(dot(unit, vec2(127.1, 311.7)), dot(unit, vec2(269.5, 183.3)))).mul(43758.5453));
   const cells: N = vec2(nx, ny / 2), suv: N = wuv.add(floor(pick.mul(cells)).div(cells));   // whole units across, pairs of courses up: the bond still fits
   const gx: N = dFdx(wuv), gy: N = dFdy(wuv), nr: N = (texture(n, suv) as N).grad(gx, gy);
-  return { rgb: (texture(a, suv) as N).grad(gx, gy).rgb, rough: nr.z, xy: nr.xy.mul(2.0).sub(1.0) };
+  // each block its own shade of the stone; gone before a block is a pixel wide
+  const tone: N = ACROSS ? pick.x.sub(0.5).mul(0.13).mul(float(1).sub(smoothstep(0.2, 0.6, max(length(gx), length(gy)).mul(nx)))).add(1) : float(1);
+  return { rgb: (texture(a, suv) as N).grad(gx, gy).rgb.mul(tone), rough: nr.z, xy: nr.xy.mul(2.0).sub(1.0) };
 }
 
 /** The drawn wall for one of the city's shared photo sets ('red-brick', 'limestone', ...), or null where the photo is the better surface. */
@@ -1052,7 +1056,7 @@ export interface PhotorealAtmosphereState {
 const WEBGPU_GLASS_SKY = uniform(0.75);
 const WEBGPU_GLASS_NIGHT = uniform(0.0);
 const WEBGPU_GLASS_SUN = uniform(new THREE.Vector3(-0.62, 0.52, 0.58).normalize());
-const WEBGPU_GLASS_SUN_COL = uniform(new THREE.Color(1.0, 0.95, 0.86));
+export const WEBGPU_GLASS_SUN_COL = uniform(new THREE.Color(1.0, 0.95, 0.86));
 const WEBGPU_ARCH_WET = uniform(0.0);
 const WEBGPU_ARCH_OVERCAST = uniform(0.0);
 
@@ -1065,7 +1069,7 @@ const STREET_BOUNCE = !(typeof location !== 'undefined' && /[?&]bounce=0/.test(l
 export function streetBounceTsl(): N {
   const day: N = WEBGPU_GLASS_SUN.y.clamp(0, 1).mul(float(1.0).sub(WEBGPU_GLASS_NIGHT)).mul(float(1.0).sub(WEBGPU_ARCH_OVERCAST.mul(0.75)));
   const low: N = mix(float(0.42), float(1.0), positionWorld.y.max(0.0).mul(-1 / 32).exp());
-  return color(0xfff0dc).mul(WEBGPU_GLASS_SUN_COL).mul(float(1.0).sub(normalWorldGeometry.y).clamp(0, 2)).mul(low).mul(day).mul(STREET_BOUNCE ? 0.26 : 0);
+  return color(0xfff0dc).mul(WEBGPU_GLASS_SUN_COL).mul(float(1.0).sub(normalWorldGeometry.y).clamp(0, 2)).mul(low).mul(day).mul(facingLitTsl(normalWorldGeometry, WEBGPU_GLASS_SUN)).mul(STREET_BOUNCE ? (ACROSS ? 0.42 : 0.26) : 0);
 }
 
 export function updatePhotorealWebGPUAtmosphere(nightK: number, sun?: THREE.DirectionalLight, atm?: PhotorealAtmosphereState): void {
@@ -1300,7 +1304,9 @@ export function createPhotorealWebGPUArchMaterial(
     const canyonDay: N = mix(color(0x5c5f61), color(0x9c968c), smoothstep(float(-0.35), float(0.08), Rv.y));
     const canyonRefl: N = mix(canyonDay, mix(color(0x0a0c0f), color(0x201d1a), smoothstep(float(-0.35), float(0.08), Rv.y)), max(WEBGPU_GLASS_NIGHT, WEBGPU_ARCH_OVERCAST.mul(0.45)));
     const canyonVis: N = mix(float(0.28), float(0.88), smoothstep(float(3.0), float(38.0), p.y));
-    const refl: N = mix(canyonRefl, skyWx, smoothstep(mix(float(0.14), float(-0.02), canyonVis), mix(float(0.36), float(0.12), canyonVis), Rv.y));
+    const reflFar: N = mix(canyonRefl, skyWx, smoothstep(mix(float(0.14), float(-0.02), canyonVis), mix(float(0.36), float(0.12), canyonVis), Rv.y));
+    const opposite: N = ACROSS ? acrossStreetTsl(p, Rv, gN, camDistG, WEBGPU_GLASS_SUN, WEBGPU_GLASS_SUN_COL, WEBGPU_GLASS_NIGHT, WEBGPU_ARCH_OVERCAST).toVar() : vec4(0, 0, 0, 0);
+    const refl: N = mix(reflFar, opposite.rgb, opposite.a);
 
     const rawGlass0: N = baseTex.rgb.mul(uTint);
     const rawGlassBase: N = lum ? lum.glass.mul(dot(rawGlass0, vec3(0.299, 0.587, 0.114)).mul(1.5)) : rawGlass0;
@@ -1310,7 +1316,7 @@ export function createPhotorealWebGPUArchMaterial(
     const jamb: N = float(1.0).sub(smoothstep(float(0.448), float(0.498), edge).mul(float(1.0).sub(smoothstep(float(70.0), float(165.0), camDistG))).mul(verticalWallG).mul(0.68));
     const slabBand: N = mix(float(1.0), smoothstep(float(0.0), float(0.05), bayF.y).mul(float(1.0).sub(smoothstep(float(0.93), float(1.0), bayF.y))), verticalWallG.mul(float(1.0).sub(isGroundG.mul(0.4))));
     const sheenTint: N = mix(uReflTint, color(0x8a939e), WEBGPU_ARCH_OVERCAST.mul(0.60));
-    const glassDay: N = mix(roomCol.mul(mix(color(0xffffff), uReflTint, float(0.22))), refl.mul(sheenTint), fres.mul(mix(float(0.58), float(0.92), canyonVis)).clamp(0.06, 0.78));
+    const glassDay: N = mix(roomCol.mul(mix(color(0xffffff), uReflTint, float(0.22))), refl.mul(sheenTint), fres.mul(mix(float(0.58), float(0.92), canyonVis)).clamp(opposite.a.mul(0.24).add(0.06), 0.78));
     const sheetW: N = mix(float(0.28), float(0.06), isGroundG);
     const tintSheet: N = glassBase.mul(sheetW).add(glassDay.mul(float(1.0).sub(sheetW.mul(0.45))));
     mat.colorNode = mix(glassBase.mul(0.90), mix(glassBase.mul(0.30), tintSheet, slabBand), verticalWallG).mul(jamb);

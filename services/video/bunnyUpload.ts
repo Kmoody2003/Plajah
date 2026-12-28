@@ -10,7 +10,8 @@ import type { TusUploadAuth } from '../bunnyStream/server';
 export interface BunnyUploadTicket {
   videoId: string;
   tus: TusUploadAuth;
-  playback: { hlsUrl: string; thumbnailUrl: string; previewUrl: string };
+  /** Absent for the private library: those films only ever play through a signed link. */
+  playback?: { hlsUrl: string; thumbnailUrl: string; previewUrl: string };
 }
 
 export interface BunnyVideoStatus {
@@ -25,30 +26,31 @@ export interface BunnyVideoStatus {
   thumbnailUrl?: string;
   previewUrl?: string;
   mp4Url?: string;
+  library?: 'private';
 }
 
 type TokenFn = () => Promise<string>;
 
-let providerCache: { provider: 'bunny' | 'mux'; cdnHost?: string; at: number } | null = null;
+let providerCache: { provider: 'bunny' | 'mux'; cdnHost?: string; privateReady?: boolean; at: number } | null = null;
 
 /** Which host new uploads should go to. Cached for a minute; any failure means Mux (today's default). */
-export async function videoUploadProvider(): Promise<{ provider: 'bunny' | 'mux'; cdnHost?: string }> {
+export async function videoUploadProvider(): Promise<{ provider: 'bunny' | 'mux'; cdnHost?: string; privateReady?: boolean }> {
   if (providerCache && Date.now() - providerCache.at < 60_000) return providerCache;
   try {
     const r = await fetch('/api/video-host/provider');
     const j = r.ok ? await r.json() : null;
-    providerCache = { provider: j?.provider === 'bunny' && j.cdnHost ? 'bunny' : 'mux', cdnHost: j?.cdnHost, at: Date.now() };
+    providerCache = { provider: j?.provider === 'bunny' && j.cdnHost ? 'bunny' : 'mux', cdnHost: j?.cdnHost, privateReady: j?.privateReady === true, at: Date.now() };
   } catch {
     providerCache = { provider: 'mux', at: Date.now() };
   }
   return providerCache;
 }
 
-export async function createBunnyUpload(token: TokenFn, title: string, trace?: string): Promise<BunnyUploadTicket> {
+export async function createBunnyUpload(token: TokenFn, title: string, trace?: string, isPrivate = false): Promise<BunnyUploadTicket> {
   const r = await fetch('/api/video-host/bunny/uploads', {
     method: 'POST',
     headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: title.slice(0, 200), trace: (trace || '').slice(0, 255) }),
+    body: JSON.stringify({ title: title.slice(0, 200), trace: (trace || '').slice(0, 255), ...(isPrivate ? { private: true } : {}) }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Could not start the upload'), { hostUnavailable: r.status === 503 });
@@ -107,6 +109,20 @@ export async function uploadToBunny(file: File, ticket: BunnyUploadTicket, onPro
     resume: () => upload.start(),
     abort: () => upload.abort(true),
   };
+}
+
+/** A signed link to a private film (its owner only). null = no longer there, or not theirs. */
+export async function getPrivatePlayback(token: TokenFn, videoId: string): Promise<{ hlsUrl: string; expiresAt: number } | null> {
+  const r = await fetch(`/api/video-host/bunny/videos/${encodeURIComponent(videoId)}/play`, { headers: { Authorization: `Bearer ${await token()}` } });
+  return r.ok ? r.json() : null;
+}
+
+/** Removes a locker film: hosted copy, then record. Throws with the server's reason; nothing is lost on failure. */
+export async function deleteLockerVideo(token: TokenFn, videoId: string): Promise<{ hosted: string }> {
+  const r = await fetch(`/api/video-host/locker/${encodeURIComponent(videoId)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${await token()}` } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error && !/_off$/.test(j.error) ? j.error : 'Could not remove this film. Try again.');
+  return j;
 }
 
 export async function getBunnyVideoStatus(token: TokenFn, videoId: string): Promise<BunnyVideoStatus | null> {

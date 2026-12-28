@@ -205,13 +205,15 @@ export class WeatherRig {
           void main(){ vec4 mvPosition = modelViewMatrix * vec4(position,1.0); float d = -mvPosition.z;
           vA = aAlpha * smoothstep(8.0,24.0,d) * (1.0 - smoothstep(75.0,125.0,d)); vR = aRot;
           gl_PointSize = clamp(aSize * 460.0 / max(d,1.0), 4.0, 260.0); gl_Position = projectionMatrix * mvPosition;
-          #include <fog_vertex> }`,
+          #include <fog_vertex>
+          }`,
         fragmentShader: `uniform vec3 uCol; uniform sampler2D uPlume; varying float vA; varying float vR;
           #include <fog_pars_fragment>
           void main(){ vec2 c=gl_PointCoord-0.5; float cs=cos(vR),sn=sin(vR);
           vec4 pl=texture2D(uPlume, vec2(c.x*cs-c.y*sn, c.x*sn+c.y*cs)+0.5);
           float a=pl.a*vA; if(a<0.004) discard; gl_FragColor=vec4(uCol*pl.r,a);
-          #include <fog_fragment> }`,
+          #include <fog_fragment>
+          }`,
       });
       this.mistTintU = mMat.uniforms.uCol;
       const mp = new THREE.Points(mg, mMat);

@@ -9,7 +9,9 @@
  * and specular finish it. Works on WebGL and WebGPU (plain MeshPhysicalMaterial).
  */
 import * as THREE from 'three';
+import { evenForehead } from './foreheadEven';
 import { faceDetail } from './faceDetail';
+import { faceFade } from './faceFade';
 import { REGION, type BodyMap } from './wardrobe/bodyMap';
 import { headRefineOf } from './headRefine';
 import { spreadToAppended } from '../head/refineBody';
@@ -22,7 +24,8 @@ export function skinTextureName(sliders: Record<string, number>, tone: string | 
   let anc = a >= b && a >= c ? 'african' : b >= c ? 'asian' : 'caucasian';
   // blends left even: the closest texture to the chosen tone (less tinting = more of the photograph survives)
   if (Math.max(a, b, c) - Math.min(a, b, c) < 0.08 && tone) {
-    const l = new THREE.Color(tone).getHSL({ h: 0, s: 0, l: 0 }).l;
+    // (as the eye sees it: in linear light a mid brown is 0.19, and got the darkest photograph pulled up three times over, blotches and all)
+    const l = new THREE.Color(tone).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l;
     anc = l < 0.36 ? 'african' : l < 0.62 ? 'asian' : 'caucasian';
   }
   const band = age < 36 ? 'young' : age < 58 ? 'middleage' : 'old';
@@ -234,7 +237,12 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
         }
         g.putImageData(full, 0, 0);
       }
-      g.drawImage(im, u0 * N, v0 * N, (u1 - u0) * N, (v1 - v0) * N);
+      let face: CanvasImageSource = im;
+      if (!head.paintedScalp) {                                        // the photographed hair is not worn: neither is its shadow
+        const own = document.createElement('canvas'); own.width = im.width; own.height = im.height; const go = own.getContext('2d', { willReadFrequently: true })!;
+        go.drawImage(im, 0, 0); const all = go.getImageData(0, 0, im.width, im.height); evenForehead(all.data, im.width, im.height, head.rect); go.putImageData(all, 0, 0); face = own;
+      }
+      g.drawImage(face, u0 * N, v0 * N, (u1 - u0) * N, (v1 - v0) * N);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8;
       // how much of the head picture is at each place (512² over the whole UV square), for the vertex colours
@@ -271,7 +279,7 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
  * at the molars, and a wet surface.
  */
 const TOOTH_MM = { upper: [8.6, 6.6, 7.6, 7.0, 6.8, 10.2, 9.6], lower: [5.4, 5.9, 6.9, 7.0, 7.2, 11.0, 10.4] };
-function toothCoords(map: BodyMap): Float32Array | null {
+function toothCoords(map: BodyMap, uv?: { getX(i: number): number; getY(i: number): number }): Float32Array | null {
   const out = new Float32Array(map.count * 3), ids: number[] = [];
   for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.teeth) ids.push(i);
   if (!ids.length) return null;
@@ -299,8 +307,13 @@ function toothCoords(map: BodyMap): Float32Array | null {
       out[i * 3 + 2] = upper ? 1 : 2;
     }
   });
-  // the tongue rests behind and below the lower teeth (the kit's lies on top of them): marked for the shader to seat
-  for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.tongue) out[i * 3 + 2] = 3;
+  // the tongue (3; seated by mouthSeat.ts) and the lining of the mouth (4: its own island in the picture, bottom right), with how many mm each point lies behind the lips
+  let lips = -Infinity, low = Infinity; for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.lips) { lips = Math.max(lips, map.pos[i * 3 + 2]); low = Math.min(low, map.pos[i * 3 + 1]); }
+  for (let i = 0; i < map.count; i++) {
+    const r = map.region[i], tongue = r === REGION.tongue;
+    if (!tongue && (!uv || r === REGION.teeth || r === REGION.hand || r === REGION.lips || uv.getX(i) < 0.745 || uv.getY(i) < 0.845 || map.pos[i * 3 + 1] < low - 0.08)) continue;
+    out[i * 3] = Math.max(0, lips - map.pos[i * 3 + 2]) * 1000; out[i * 3 + 1] = 0; out[i * 3 + 2] = tongue ? 3 : 4;
+  }
   return out;
 }
 /**
@@ -321,7 +334,7 @@ function faceCoords(map: BodyMap): { face: Float32Array; mm: [number, number] } 
   for (let i = 0; i < map.count; i++) {
     const x = map.pos[i * 3], y = map.pos[i * 3 + 1], r = map.region[i];
     face[i * 3] = (x - midX) / half; face[i * 3 + 1] = (y - eyeY) / tall;
-    face[i * 3 + 2] = y > h.chinY - 0.01 && Math.abs(x - midX) < half * 4 && map.pos[i * 3 + 2] > h.centre.z - 0.02 && r !== REGION.teeth && r !== REGION.tongue ? 1 : 0;
+    face[i * 3 + 2] = Math.abs(x - midX) < half * 4 && r !== REGION.teeth && r !== REGION.tongue ? faceFade(y - h.chinY, map.pos[i * 3 + 2] - h.centre.z) : 0;
   }
   return { face, mm: [half * 1000, tall * 1000] };
 }
@@ -451,8 +464,7 @@ varying vec3 vBodyPos;`).replace('#include <begin_vertex>', `#include <begin_ver
 vTooth = tooth;
 vFace = face;
 vThin = thin;
-vBodyPos = position;
-if (tooth.z > 2.5) transformed += vec3(0.0, -0.006, -0.012);`);
+vBodyPos = position;`);
     const lights = THREE.ShaderChunk.lights_physical_pars_fragment;
     if (lights.includes(DIRECT_DIFFUSE)) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', lights.replace(DIRECT_DIFFUSE, DIRECT_DIFFUSE + SCATTER_LIGHT));
     else console.warn('[skin] this three.js lights the skin differently: no light under the skin');
@@ -478,7 +490,7 @@ uniform vec2 uFaceMm;
 float wrLine(float d, float w) { float q = d / w; return exp(-q * q); }
 // how deep the skin is creased here, in metres
 float wrinkleDepth() {
-  float on = smoothstep(0.9, 1.0, vFace.z);
+  float on = vFace.z;
   if (on <= 0.0) return 0.0;
   float x = vFace.x, y = vFace.y, ax = abs(x), side = step(0.0, x), d = 0.0;
   // forehead: four lines that wander a little
@@ -499,7 +511,7 @@ float wrinkleDepth() {
 float wrDepth = wrinkleDepth();
 diffuseColor.rgb *= 1.0 - min(0.3, wrDepth * 420.0);              // a crease holds a little shade
 if (vTooth.z < 0.5) {                                              // skin: full-body blood flow, cardiac pulse & dermal vascularity
-  float bx = abs(vFace.x), by = vFace.y, bon = smoothstep(0.9, 1.0, vFace.z), bside = step(0.0, vFace.x);
+  float bx = abs(vFace.x), by = vFace.y, bon = vFace.z, bside = step(0.0, vFace.x);
   float bcheek = exp(-(pow((bx - 1.25) / 0.7, 2.0) + pow((by + 0.5) / 0.45, 2.0)));
   float bnose = exp(-(pow(bx / 0.45, 2.0) + pow((by + 0.45) / 0.3, 2.0)));
   float bbrow = exp(-(pow(bx / 0.5, 2.0) + pow((by - 0.3) / 0.25, 2.0)));
@@ -554,7 +566,7 @@ if (vTooth.z > 0.5) {
   roughnessFactor = vTooth.z > 2.5 ? 0.34 : 0.2;
 } else {
   // MetaHuman facial zone roughness (1:1 parity with WebGPU livingSkin.ts): oilier T-zone & nose, moist lips, matte cheeks
-  float ron = smoothstep(0.9, 1.0, vFace.z);
+  float ron = vFace.z;
   float rax = abs(vFace.x), ry = vFace.y;
   float rNose = exp(-(pow(rax / 0.42, 2.0) + pow((ry + 0.45) / 0.50, 2.0)));
   float rBrow = exp(-(pow(rax / 1.30, 2.0) + pow((ry - 0.80) / 0.45, 2.0)));
@@ -573,7 +585,7 @@ if (vTooth.z > 0.5) {
   vec2 patchUv = (vMapUv-uFaceRect.xy)/max(uFaceRect.zw-uFaceRect.xy,vec2(0.00001));
   vec2 faceSlope = (texture2D(uFaceDetail, patchUv).rg * 255.0 - 128.0) / 127.0;
   vec2 edge = min(patchUv, 1.0-patchUv);
-  float faceWeight = smoothstep(0.0,0.04,min(edge.x,edge.y)) * smoothstep(0.90,1.0,vFace.z);
+  float faceWeight = smoothstep(0.0,0.04,min(edge.x,edge.y)) * vFace.z;
   normal = normalize(normal + (tbn * vec3(faceSlope,0.0)) * faceWeight * 0.30);
 #endif
 {                                                // the crease as a dent in the surface
@@ -673,7 +685,7 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   if (tint && plan) spreadToAppended(plan, (v) => tint.get(v), (x, y): [number, number, number] => [(x[0] + y[0]) / 2, (x[1] + y[1]) / 2, (x[2] + y[2]) / 2], (v, x) => { if (!tint.has(v)) tint.set(v, x); });
   if (tint) for (const [vi, m] of tint) if (vi < map.count) { col[vi * 3] *= m[0]; col[vi * 3 + 1] *= m[1]; col[vi * 3 + 2] *= m[2]; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const tooth = toothCoords(map);
+  const tooth = toothCoords(map, g.getAttribute('uv') as THREE.BufferAttribute | undefined);
   const fc = faceCoords(map);
   g.setAttribute('tooth', new THREE.BufferAttribute(tooth ?? new Float32Array(map.count * 3), 3));
   g.setAttribute('face', new THREE.BufferAttribute(fc.face, 3));

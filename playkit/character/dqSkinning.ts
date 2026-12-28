@@ -12,7 +12,7 @@
  * Morph targets still apply first, in bind space. Uniform model scale is carried through; non-uniform isn't.
  */
 import * as THREE from 'three/webgpu';
-import { float, vec3, vec4, select, dot, cross, max, sqrt, length, morphReference, subBuild, positionLocal, normalLocal, tangentLocal, positionPrevious, nodeObject } from 'three/tsl';
+import { float, vec3, vec4, select, dot, cross, max, sqrt, length, morphReference, subBuild, positionLocal, normalLocal, tangentLocal, positionPrevious, nodeObject, materialNormal, normalize, positionView } from 'three/tsl';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -106,6 +106,9 @@ export function asNodeMaterial(m: THREE.Material): THREE.Material {
   const C = NODE_CLASS[m.type]; if (!C) return m;
   const nm = new C() as unknown as Record<string, unknown>;
   for (const key in m) nm[key] = (m as unknown as Record<string, unknown>)[key];
+  // three's sheen divides nothing by nothing where a surface faces away from both the eye and the light, and draws it black: a black edge down the back of a
+  // sleeve (2026-12-27). Cloth that is seen is turned just far enough to face the eye
+  if (m.type === 'MeshPhysicalMaterial' && (m as THREE.MeshPhysicalMaterial).sheen > 0 && !nm.normalNode) { const own = nodeObject(materialNormal as never) as any, V = normalize(positionView.negate()) as any; nm.normalNode = normalize(own.add(V.mul(max(float(0.05).sub(dot(own, V)), 0.0)))); }      // eslint-disable-line @typescript-eslint/no-explicit-any
   converted.set(m, nm as unknown as THREE.Material);
   return nm as unknown as THREE.Material;
 }

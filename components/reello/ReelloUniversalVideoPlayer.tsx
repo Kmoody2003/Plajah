@@ -12,15 +12,17 @@ import { Video, Album } from '../../types';
 import { WindowsPickedFile } from '../../services/windowsBridgeService';
 import { listHqComments, addHqComment, type OrgAsset } from '../../services/hqCollaboration';
 import { db, listenToVideoComments, postVideoComment, createPost } from '../../services/backendService';
+import { getResumePosition, recordOpened, recordProgress, type WatchEntry } from '../../services/watchHistoryService';
+import { SAVE_EVERY_MS, isRealPosition, resumeTarget } from '../../services/watchPosition';
 import { doc } from 'firebase/firestore';
 import { onSnapshot } from '../../services/safeSnapshot';
 import { getArchiveItemFiles, getBestVideoUrl } from '../../services/archiveContentService';
 import { getSelfHostedFilm, hydrateSelfHostedFilmsFromServer, registerSelfHostedFilm } from '../../services/selfHostedFilms';
 import { ARCHIVE_FILM_ITEMS } from '../../services/filmIngestSources';
-import { hlsTuning, capLevelsToPanel } from '../../services/hlsTuning';
-import ShareButton from '../ShareButton';
 import { useHeldFilmsOpen } from '../../services/heldFilmGate';
 import { isHeldRecord } from '../../data/heldFilms';
+import { hlsTuning, capLevelsToPanel } from '../../services/hlsTuning';
+import ShareButton from '../ShareButton';
 import CommentSection from '../CommentSection';
 import { buildShareUrl } from '../../services/deepLinkService';
 import { LensPicker, LensVideoOverlay } from '../LensVideoOverlay';
@@ -84,6 +86,8 @@ export interface ReelloUniversalVideoPlayerProps {
   currentUser?: any;
   /** Callback to close the player overlay */
   onClose?: () => void;
+  /** The source was refused. Return true when a fresh one is on its way (an expired private link). */
+  onSourceExpired?: () => boolean;
   /** Callback when navigating to an external link or related item */
   onNavigateToRelated?: (item: any) => void;
   /** Videos to play after this one (autoplay next). */
@@ -169,6 +173,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
   context = initialFile ? 'LOCAL' : album ? 'TALEO' : 'REELLO',
   currentUser,
   onClose,
+  onSourceExpired,
   onNavigateToRelated,
   upNext,
 }) => {
@@ -197,6 +202,20 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
   useEffect(() => {
     if (initialFile) setCurrentFile(initialFile);
   }, [initialFile]);
+
+  // ── Watch position: saved from the real <video>, restored when the same title opens again ──
+  type Watched = Omit<WatchEntry, 'updatedAt' | 'completed' | 'positionSec' | 'durationSec' | 'positionUnknown'>;
+  const watchingRef = useRef<Watched | null>(null);   // the title on screen now (set below, once it is known)
+  const loadedRef = useRef<Watched | null>(null);     // the title whose bytes the <video> holds
+  const lastSaveRef = useRef(0);
+  const sourceExpiredRef = useRef(onSourceExpired);
+  sourceExpiredRef.current = onSourceExpired;
+  const savePosition = useCallback((el: HTMLVideoElement | null) => {
+    const title = loadedRef.current;
+    if (!el || !title || !isRealPosition(el.currentTime, el.duration)) return;
+    lastSaveRef.current = Date.now();
+    recordProgress({ ...title, positionSec: el.currentTime, durationSec: el.duration }).catch(() => {});
+  }, []);
 
   const [resolvedServerMuxId, setResolvedServerMuxId] = useState<string>('');
   const [resolvedServerUrl, setResolvedServerUrl] = useState<string>('');
@@ -449,6 +468,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
   }, []);
 
   const effectiveMuxPlaybackId = useMemo(() => {
+    if (isHeldRecord(album) || isHeldRecord(currentVideo)) return ''; // only ever on Mux, which is gone
     return (
       resolvedServerMuxId ||
       initialMuxId ||
@@ -468,7 +488,6 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
     if (bunnySrc) return bunnySrc;
     if (effectiveMuxPlaybackId) {
       return `https://stream.mux.com/${effectiveMuxPlaybackId}.m3u8`;
-    if (isHeldRecord(album) || isHeldRecord(currentVideo)) return ''; // only ever on Mux, which is gone
     }
     if (resolvedServerUrl && !isEmbedOnlyUrl(resolvedServerUrl)) {
       return resolvedServerUrl;
@@ -598,6 +617,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
 
             hls.on(Hls.Events.ERROR, (_: any, data: any) => {
               if (data.fatal) {
+                if (data.response?.code === 403 && sourceExpiredRef.current?.()) return;
                 console.warn('[UniversalVideoPlayer] HLS fatal error', data);
                 if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
                 else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
@@ -636,6 +656,8 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
 
     return () => {
       isCancelled = true;
+      savePosition(el); // closing, or changing title: keep where this one got to
+      loadedRef.current = null;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -843,6 +865,21 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
 
   // The video actually on screen (the playlist can advance past the one we were opened with).
   const activeVideo = playlist[playlistIndex]?.video ?? currentVideo;
+  // Files on this device and Asset HQ reviews are not watch history.
+  const watchedId = !currentFile && context !== 'ASSET_HQ' ? activeVideo?.id || album?.id : undefined;
+  watchingRef.current = watchedId ? {
+    id: watchedId,
+    kind: context === 'TALEO' ? 'TALEO' : 'VIDEO',
+    title: activeVideo?.title || album?.title,
+    thumbnailUrl: activeVideo?.thumbnailUrl || (activeVideo as any)?.coverImageUrl || album?.coverImage || undefined,
+    ownerName: activeVideo?.artist || album?.artist || undefined,
+    seriesId: activeVideo?.tvMetadata?.seriesTitle,
+    worldId: activeVideo?.worldId,
+    genre: activeVideo?.genre || album?.genre,
+    category: activeVideo?.category,
+    creatorId: activeVideo?.ownerId || album?.ownerId,
+    tags: activeVideo?.tags,
+  } : null;
   // what Colorize needs to look the film's colour script up (archive identifier first: story intel is keyed by it)
   const lensFilm = useMemo(() => {
     const id = cleanArchiveId || activeVideo?.id || currentVideo?.id;
@@ -850,6 +887,10 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
   }, [cleanArchiveId, activeVideo, currentVideo?.id, activeTitle, album]);
   const canLens = !!playUrl;   // any real <video>: cross-origin MP4s switch to the proxy when a lens is picked
   const showEmbedIframe = (useEmbedFallback || (!resolvedUrl && !!activeEmbedUrl)) && !!activeEmbedUrl;
+  // An embed never tells us the position, so it is listed as opened and nothing is made up.
+  useEffect(() => {
+    if (showEmbedIframe && watchingRef.current) recordOpened(watchingRef.current).catch(() => {});
+  }, [showEmbedIframe, watchedId]);
 
   // Watch party (synchronized viewing): the host broadcasts, followers are slaved to the host.
   const [activePartyId, setActivePartyId] = useState<string | null>(initialPartyId ?? null);
@@ -1008,7 +1049,8 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
   }, [activePartyId, party.isFollower, party.playback?.seq, party.playback?.isPlaying, party.playback?.positionSec]);
 
   const startWatchParty = async () => {
-    if (!activeVideo) return;
+    // A party record is readable by anyone with its link and carries the film's address: never a locker film.
+    if (!activeVideo || activeVideo.isPersonalMedia) return;
     try {
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
@@ -1091,7 +1133,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
             playsInline
             style={activeLook !== 'none' ? { filter: LOOK_FILTERS[activeLook].filter } : undefined}
             onPlay={() => { setIsPlaying(true); setIsBuffering(false); setShowUpNext(false); }}
-            onPause={() => setIsPlaying(false)}
+            onPause={() => { setIsPlaying(false); savePosition(videoRef.current); }}
             onTimeUpdate={() => {
               const el = videoRef.current;
               if (!el) return;
@@ -1100,10 +1142,17 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
                 lastTimeUpdateRef.current = t;
                 setCurrentTime(t);
               }
+              if (Date.now() - lastSaveRef.current >= SAVE_EVERY_MS) savePosition(el);
             }}
             onLoadedMetadata={() => {
               setIsBuffering(false);
-              if (videoRef.current) setDuration(videoRef.current.duration);
+              const el = videoRef.current;
+              if (!el) return;
+              setDuration(el.duration);
+              loadedRef.current = watchingRef.current;
+              // In a party the host decides the position.
+              const from = loadedRef.current && !activePartyId ? resumeTarget(getResumePosition(loadedRef.current.id), el.duration) : 0;
+              if (from > 0) { el.currentTime = from; setCurrentTime(from); }
             }}
             onWaiting={() => setIsBuffering(true)}
             onPlaying={() => setIsBuffering(false)}
@@ -1118,6 +1167,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
               }
             }}
             onEnded={() => {
+              savePosition(videoRef.current); // at the end: marks it watched
               if (repeatMode === 'one') {
                 if (videoRef.current) {
                   videoRef.current.currentTime = 0;
@@ -1225,7 +1275,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
               </button>
             )}
             {/* Platform share (copy / social / Post to Plajah / Show Mode). Online videos only: local files are private. */}
-            {activeVideo && (activeContext === 'REELLO' || activeContext === 'TALEO') && (
+            {activeVideo && !activeVideo.isPersonalMedia && (activeContext === 'REELLO' || activeContext === 'TALEO') && (
               <ShareButton
                 title={activeVideo.title || activeTitle}
                 text={`Check out ${activeVideo.title || activeTitle} on Plajah`}
@@ -1323,7 +1373,7 @@ const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
                   ))}
                 </div>
 
-                {!activePartyId && activeVideo && (activeContext === 'REELLO' || activeContext === 'TALEO') && (
+                {!activePartyId && activeVideo && !activeVideo.isPersonalMedia && (activeContext === 'REELLO' || activeContext === 'TALEO') && (
                   <button
                     onClick={() => currentUser ? startWatchParty() : alert('Sign in to host a watch party.')}
                     title="Watch Party" aria-label="Watch Party"

@@ -101,14 +101,14 @@ export interface PJCity {
 }
 
 export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight },
-  ctx: { shared: AnyObj; gi?: AnyObj | null }, opts: { anisotropy: number; workers?: boolean; keepArrays?: boolean }): PJCity {
+  ctx: { shared: AnyObj; gi?: AnyObj | null }, opts: { anisotropy: number; workers?: boolean; keepArrays?: boolean; /** detail chosen cluster by cluster on the card (playkit/world/pjworld/strata.ts); needs the workers */ strata?: boolean }): PJCity {
   const renderer = new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: opts.anisotropy, objects: 32768 }), city = renderer;
   let pool: PJBuildPool | null = null;
   if (opts.workers !== false) try { pool = new PJBuildPool(); } catch (e) { console.warn('pjcity: no build workers, clustering on the game thread', e); }
   // the streets have a renderer of their own: they are shown and hidden apart from the buildings, and have a distance limit of their own (cityCurbs.ts curbReach)
   const ground = new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 8, objects: 1024, materials: 8 }), groundHost = hostPJWorld(rendererIn, ground, lights);
   groundHost.object.name = 'pjworld-streets';
-  const small = (vertices: number): PJWorldRenderer => new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 1, objects: 8192, materials: 64, arena: { vertices, triangles: vertices, clusters: Math.ceil(vertices / 40) } });
+  const small = (vertices: number): PJWorldRenderer => new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 1, objects: 8192, materials: 192, arena: { vertices, triangles: vertices, clusters: Math.ceil(vertices / 40) } });
   const props = small(600_000), propsHost = hostPJWorld(rendererIn, props, lights), paint = small(60_000), paintHost = hostPJWorld(rendererIn, paint, lights);
   propsHost.object.name = 'pjworld-props'; paintHost.object.name = 'pjworld-paint';
   // paint goes over the ground without writing depth, so it must come after everything it lies on: three draws its ground paint after its opaque
@@ -175,15 +175,15 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
     const mat = x.material as AnyObj, g = x.geometry as THREE.BufferGeometry | undefined, pos = g?.getAttribute('position') as AnyObj | undefined;
     if (!mat || Array.isArray(mat) || !pos || pos.isInterleavedBufferAttribute || !(pos.array instanceof Float32Array) || mat.transparent || mat.alphaTest || mat.vertexColors) return null;
     if (x.isLineSegments) return mat.type === 'LineBasicMaterial' ? 'line' : null;
-    if (!x.isMesh || x.isSkinnedMesh || x.isBatchedMesh || x.instanceColor || x.morphTargetInfluences || mat.type !== 'MeshStandardMaterial' || mat.side !== THREE.FrontSide || mat.flatShading || mat.envMapIntensity !== 1) return null;
+    if (!x.isMesh || x.isSkinnedMesh || x.isBatchedMesh || x.morphTargetInfluences || mat.type !== 'MeshStandardMaterial' || mat.side !== THREE.FrontSide || mat.flatShading || mat.envMapIntensity !== 1) return null;
     if (NO_MAPS.some((k) => mat[k]) || !(g!.getAttribute('normal')?.array instanceof Float32Array)) return null;
     if (!mat.polygonOffset && mat.depthWrite && !x.renderOrder) return 'plain';
     return mat.polygonOffset && !mat.depthWrite && x.renderOrder === GROUND_PAINT_ORDER && mat.polygonOffsetFactor === -4 && mat.polygonOffsetUnits === -4 ? 'paint' : null;
   };
-  const propMaterial = (mat: AnyObj, kind: 'plain' | 'paint' | 'line'): PJMaterial => {
-    const id = mat.uuid + ':' + kind; let m = propMats.get(id);
+  const propMaterial = (mat: AnyObj, kind: 'plain' | 'paint' | 'line', tinted = false): PJMaterial => {
+    const id = mat.uuid + ':' + kind + (tinted ? ':tinted' : ''); let m = propMats.get(id);
     if (!m) {
-      m = base(id, kind, lin(mat.color), { cityHeight: false }); m.roughness = mat.roughness ?? 1; m.metalness = mat.metalness ?? 0;
+      m = base(id, kind, lin(mat.color), { cityHeight: false, vertexColors: tinted }); m.roughness = mat.roughness ?? 1; m.metalness = mat.metalness ?? 0;
       if (mat.emissive) m.emissive = lin(mat.emissive).map((v) => v * (mat.emissiveIntensity ?? 1)) as [number, number, number];
       propMats.set(id, m);
     }
@@ -192,7 +192,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   const sequence = (n: number): Uint32Array => { const a = new Uint32Array(n); for (let i = 0; i < n; i++) a[i] = i; return a; };
   const takeProp = (o: THREE.Object3D): boolean => {
     const x = o as AnyObj, kind = propKind(x); if (!kind) return false;
-    const g = x.geometry as THREE.BufferGeometry, m = propMaterial(x.material, kind), into = kind === 'paint' ? paint : props, name = `prop-${serial++}`;
+    const g = x.geometry as THREE.BufferGeometry, tint = x.isInstancedMesh ? x.instanceColor?.array as Float32Array | undefined : undefined, m = propMaterial(x.material, kind, !!tint), into = kind === 'paint' ? paint : props, name = `prop-${serial++}`;
     const P = g.getAttribute('position').array as Float32Array, idx = (): Uint32Array => (g.index ? Uint32Array.from(g.index.array as ArrayLike<number>) : sequence(P.length / 3));
     // where it is and how far it shows, as the game's culler works them out (enginePerf.ts): the bounding sphere, at least 2 m, and userData.maxDist
     if (x.isInstancedMesh) { if (!x.count) return false; x.computeBoundingSphere(); sph.copy(x.boundingSphere); } else { if (!g.boundingSphere) g.computeBoundingSphere(); sph.copy(g.boundingSphere!); }
@@ -211,10 +211,10 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
       const key = g.uuid, N = g.getAttribute('normal').array as Float32Array, geoOf = (): PJSourceGeo => ({ key, positions: P, normals: N, indices: idx() });
       start = () => {
         const placements: PJPlacement[] = [];
-        if (x.isInstancedMesh) for (let i = 0; i < x.count; i++) { x.getMatrixAt(i, m4); placements.push({ key, matrix: new Float32Array(m4.premultiply(o.matrixWorld).elements) }); }
+        if (x.isInstancedMesh) for (let i = 0; i < x.count; i++) { x.getMatrixAt(i, m4); placements.push({ key, matrix: new Float32Array(m4.premultiply(o.matrixWorld).elements), color: tint?.slice(i * 3, i * 3 + 3) }); }
         else placements.push({ key, matrix: world });
-        const spec: PJMergeSpec = { object: 'prop', level: 0, material: m.id, castShadow: kind === 'plain' && !!x.castShadow, maxDist: Number.isFinite(far) ? far : 0, colors: false, placements };
-        return watch(pool ? pool.buildMerged(name, spec, [m], geoOf) : Promise.resolve().then(() => buildPJWorld(name, [mergePlacements(spec, geoOf)], [m])), into);
+        const spec: PJMergeSpec = { object: 'prop', level: 0, material: m.id, castShadow: kind === 'plain' && !!x.castShadow, maxDist: Number.isFinite(far) ? far : 0, colors: !!tint, placements };
+        return watch(pool ? pool.buildMerged(name, spec, [m], geoOf, !!opts.strata && kind === 'plain') : Promise.resolve().then(() => buildPJWorld(name, [mergePlacements(spec, geoOf)], [m])), into);
       };
     }
     propList.push({ x: sph.center.x, y: sph.center.y, z: sph.center.z, r: Math.max(2, sph.radius), maxDist: kind === 'line' ? Infinity : far, start, drop: null, gap: 0 });
@@ -266,7 +266,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
       const drop = (): void => { dropped = true; stats.released++; if (page) { stats.triangles -= page.triangles; stats.clusters -= page.clusters; renderer.removePage(page); page = null; } };
       if (pool) {
         // the arrays go to a worker (the merged geometry is thrown away by the caller either way); the piece appears when it comes back
-        void pool.build(`city-${serial++}`, [part], [m]).then((w) => { if (!landed(w)) { stats.lost++; console.warn('pjcity: no room for a piece'); } }, (e) => { stats.lost++; console.warn('pjcity: piece lost', e); });
+        void pool.build(`city-${serial++}`, [part], [m], !!opts.strata && !look.ground).then((w) => { if (!landed(w)) { stats.lost++; console.warn('pjcity: no room for a piece'); } }, (e) => { stats.lost++; console.warn('pjcity: piece lost', e); });
         stats.taken++; return drop;
       }
       try { if (!landed(buildPJWorld(`city-${serial++}`, [part], [m]))) { stats.refused++; return null; } } catch (e) { console.warn('pjcity: piece refused', e); stats.refused++; return null; }

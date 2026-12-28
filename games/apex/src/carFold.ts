@@ -11,6 +11,7 @@
 // A replay swaps every LOD's best level for the full build (ShotDetail) and puts these back after; dents go to the real panels and are copied over.
 import * as THREE from 'three';
 import type { CarRig } from './car';
+import { NodeSkeleton, rigidSkin, type RigidPart } from '../../../playkit/render/rigidSkin';
 
 export interface WheelNodes { spin: THREE.Object3D; steer: THREE.Object3D; discMat: THREE.Material }
 type Surf = THREE.MeshPhysicalMaterial;
@@ -74,13 +75,14 @@ const lookKey = (mat: THREE.Material): string => {
 interface Shell { mesh: THREE.Mesh; src: THREE.Mesh[]; m: THREE.Matrix4[]; used: number[][] }
 
 /** `meshes` as one mesh per material (and flags), in `frame`'s space */
-function joinMeshes(meshes: THREE.Mesh[], frame: THREE.Object3D): Shell[] {
+function* joinMeshes(meshes: THREE.Mesh[], frame: THREE.Object3D): Generator<void, Shell[]> {
   const inv = new THREE.Matrix4().copy(frame.matrixWorld).invert(), groups = new Map<string, THREE.Mesh[]>(), out: Shell[] = [];
   for (const m of meshes) {
     const k = [lookKey(m.material as THREE.Material), m.castShadow, m.receiveShadow, m.renderOrder, m.frustumCulled, !!m.userData.lining, !!m.userData.cabinLiner, attrsOf(m.geometry)].join('|');
     const g = groups.get(k); if (g) g.push(m); else groups.set(k, [m]);
   }
   for (const src of groups.values()) {
+    yield;
     const m = src.map((x) => new THREE.Matrix4().multiplyMatrices(inv, x.matrixWorld));
     const j = joinGeometries(src.map((x, i) => ({ geo: x.geometry, m: m[i] })));
     if (!j) continue;
@@ -102,7 +104,9 @@ export class PanelFold {
   private constructor(private shells: Shell[], private pivots: THREE.Object3D[]) {}
 
   /** null when the car has no panels to join, or its LODs do not line up. Every panel must be shut. */
-  static create(car: THREE.Group): PanelFold | null {
+  static create(car: THREE.Group): PanelFold | null { const it = PanelFold.steps(car); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+  /** the same a material at a time, for a car made while something plays (all of it at once was 100 ms and more a car) */
+  static *steps(car: THREE.Group): Generator<void, PanelFold | null> {
     const body = car.children.find((o) => (o as THREE.LOD).isLOD && /-body$/.test(o.name)) as THREE.LOD | undefined;
     const pivots = car.children.filter((o) => o.name.startsWith('pivot-'));
     if (!body) return null;
@@ -110,13 +114,13 @@ export class PanelFold {
     if (lods.some((l) => l.levels.length !== body.levels.length)) return null;
     car.updateMatrixWorld(true);
     const shells: Shell[] = [];
-    body.levels.forEach((lv, i) => {
+    for (const [i, lv] of body.levels.entries()) {
       const src: THREE.Mesh[] = [];
       for (const root of [lv.object, ...lods.map((l) => l.levels[i].object)]) root.traverse((o) => { if (plainMesh(o) && o.visible) src.push(o); });
-      const made = joinMeshes(src, lv.object);
+      const made = yield* joinMeshes(src, lv.object);
       lv.object.add(...made.map((s) => s.mesh)); shells.push(...made);
-    });
-    const cards = joinMeshes(pivots.flatMap((p) => p.children.filter((c) => plainMesh(c) && c.visible)) as THREE.Mesh[], car);
+    }
+    const cards = yield* joinMeshes(pivots.flatMap((p) => p.children.filter((c) => plainMesh(c) && c.visible)) as THREE.Mesh[], car);
     if (cards.length) { car.add(...cards.map((s) => s.mesh)); shells.push(...cards); }
     const f = new PanelFold(shells, pivots);
     f.show(true);
@@ -211,6 +215,93 @@ export function foldWheels(wheels: WheelNodes[], mat: THREE.Material): void {
   }
 }
 
+/** a wheel's plain metals on WebGL, each vertex carrying its own finish (the WebGPU one is createWheelMetalTslMaterial) */
+function wheelMetalGl(coated: boolean): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, vertexColors: true, roughness: 1, metalness: 1, clearcoat: coated ? 1 : 0 });
+  mat.name = 'wheel-metal';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 surf; varying vec4 vSurf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vSurf;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurf.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.y;')
+      .replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment.replace('material.clearcoat = clearcoat;', 'material.clearcoat = vSurf.z;').replace('material.clearcoatRoughness = clearcoatRoughness;', 'material.clearcoatRoughness = vSurf.w;'));
+  };
+  mat.customProgramCacheKey = () => 'wheel-metal-gl-v1';
+  return mat;
+}
+
+/** the four brake discs in one draw: the same material, each wheel with its own heat */
+function discGl(src: THREE.MeshPhysicalMaterial, heat: THREE.Color[]): THREE.MeshPhysicalMaterial {
+  const mat = src.clone();
+  mat.emissive.setRGB(1, 1, 1); mat.emissiveIntensity = 1;                 // (a black glow would leave the heat picture out of the shader)
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDiscHeat = { value: heat };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uDiscHeat[4]; attribute float wheelNo; varying vec3 vDiscHeat;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDiscHeat = uDiscHeat[int(wheelNo + 0.5)];');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vDiscHeat;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vDiscHeat;\n#include <emissivemap_fragment>');
+  };
+  mat.customProgramCacheKey = () => 'wheel-discs-gl-v1';
+  return mat;
+}
+
+/**
+ * WebGL (phones, headsets): all four wheels of a car in about four draws, where they were 28: plain metals, tyres, discs and the spin blur each become one
+ * mesh whose vertices follow the wheel they belong to (playkit/render/rigidSkin.ts). Wheels still spin, steer, ride up and glow one by one. Once a rig, before its
+ * `update` is handed on. Returns the meshes left on the wheels, 0 when all of them joined.
+ */
+export function joinWheels(rig: CarRig): number {
+  const wheels = rig.wheelNodes, car = rig.group;
+  if (!FOLD || !wheels || wheels.length !== 4 || car.userData.wheelsInOne) return -1;
+  car.userData.wheelsInOne = true;                                         // (not wheelsJoined: the panels are still to be folded)
+  car.updateMatrixWorld(true);
+  const nodes = wheels.flatMap((w) => [w.spin, w.steer]), skeleton = new NodeSkeleton(nodes, car), box = new THREE.Box3(), inv = new THREE.Matrix4(), v = new THREE.Vector3();
+  const groups = new Map<string, { part: RigidPart; mesh: THREE.Mesh; wheel: number }[]>();
+  let left = 0;
+  wheels.forEach((w, wheel) => { for (const node of [w.spin, w.steer]) {
+    inv.copy(node.matrixWorld).invert();
+    const walk = (o: THREE.Object3D): void => { for (const c of o.children) {
+      if (c === w.spin) continue;
+      const m = c as THREE.Mesh, s = m.material as Surf;
+      if (!m.isMesh) { walk(c); continue; }
+      if (!plainMesh(c) || m.userData.keep || !m.geometry.getAttribute('normal') || s.vertexColors || (s.onBeforeCompile !== NO_PATCH) || (!m.visible && m.name !== 'spin-blur')) { left++; walk(c); continue; }
+      const metal: boolean = plainMetal(c, w.discMat), kind = s === w.discMat && s.emissiveMap ? 'disc' : metal ? 'metal' : ['look', s.type, s.name, s.map?.uuid, s.roughnessMap?.uuid, s.normalMap?.uuid, s.color?.getHex(), s.roughness, s.metalness, s.side, s.transparent, m.renderOrder].join();
+      const at = groups.get(kind), it = { part: { geometry: m.geometry, node, toNode: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld) }, mesh: m, wheel };
+      if (at) at.push(it); else groups.set(kind, [it]);
+    } };
+    walk(node);
+  } });
+  const toCar = new THREE.Matrix4().copy(car.matrixWorld).invert();
+  for (const g of groups.values()) for (const { mesh } of g) { mesh.geometry.computeBoundingBox(); box.union(mesh.geometry.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toCar, mesh.matrixWorld))); }
+  const reach = box.getBoundingSphere(new THREE.Sphere()); reach.radius += 0.4;                    // steered, ridden up
+  const heat = wheels.map(() => new THREE.Color(0, 0, 0)); let glows = false; const follow: { mesh: THREE.Mesh; src: THREE.Mesh }[] = [];
+  for (const [kind, g] of groups) {
+    if (g.length < 2) { left += g.length; continue; }
+    const parts = g.map(({ part, mesh, wheel }) => {
+      const s = mesh.material as Surf, from = part.geometry, n = from.getAttribute('position').count, geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', from.getAttribute('position')); geo.setAttribute('normal', from.getAttribute('normal')); geo.setIndex(from.index);
+      if (kind === 'metal') {
+        const col = new Float32Array(n * 3), surf = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) { s.color.toArray(col, i * 3); surf.set([s.roughness, s.metalness, s.clearcoat, s.clearcoatRoughness], i * 4); }
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('surf', new THREE.BufferAttribute(surf, 4));
+      } else geo.setAttribute('uv', from.getAttribute('uv') ?? new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      if (kind === 'disc') geo.setAttribute('wheelNo', new THREE.BufferAttribute(new Float32Array(n).fill(wheel), 1));
+      return { ...part, geometry: geo };
+    });
+    const first = g[0].mesh, mat = first.material as Surf;
+    if (kind === 'disc') glows = true;
+    const joined = rigidSkin(parts, skeleton, kind === 'metal' ? wheelMetalGl(g.some((x) => (x.mesh.material as Surf).clearcoat > 0)) : kind === 'disc' ? discGl(mat, heat) : mat, reach);
+    joined.name = 'wheels-joined'; joined.castShadow = g.some((x) => x.mesh.castShadow); joined.receiveShadow = g.some((x) => x.mesh.receiveShadow); joined.renderOrder = first.renderOrder;
+    if (first.name === 'spin-blur') { follow.push({ mesh: joined, src: first }); joined.visible = first.visible; }
+    for (const { mesh } of g) mesh.removeFromParent();
+    car.add(joined);
+  }
+  const update = rig.update;
+  rig.update = (...a: Parameters<CarRig['update']>) => {
+    update(...a);
+    for (const f of follow) f.mesh.visible = f.src.visible;
+    if (glows) wheels.forEach((w, i) => { const m = w.discMat as THREE.MeshPhysicalMaterial; heat[i].copy(m.emissive).multiplyScalar(m.emissiveIntensity); });
+  };
+  return left;
+}
+
 const FOLD = typeof location === 'undefined' || !location.search.includes('carfold=0');
 /** an opponent's rig, once, with its panels shut. Its panels keep working (rig.panels). `wheelMat`: null leaves the wheels as they are (WebGL) */
 export function foldOpponent(rig: CarRig, wheelMat: (() => THREE.Material) | null): PanelFold | null {
@@ -219,16 +310,26 @@ export function foldOpponent(rig: CarRig, wheelMat: (() => THREE.Material) | nul
   if (rig.wheelNodes && wheelMat) foldWheels(rig.wheelNodes, wheelMat());
   return foldRigPanels(rig);
 }
+/** the same in small steps, `breathe` between them */
+export async function foldOpponentPaced(rig: CarRig, wheelMat: (() => THREE.Material) | null, breathe: () => Promise<void> | undefined): Promise<PanelFold | null> {
+  if (!FOLD || rig.group.userData.wheelsJoined) return null;
+  rig.group.userData.wheelsJoined = true;
+  if (rig.wheelNodes && wheelMat) { const mat = wheelMat(); for (const w of rig.wheelNodes) { await breathe(); foldWheels([w], mat); } }
+  if (rig.group.userData.panelFold) return null;
+  const it = PanelFold.steps(rig.group); let r = it.next();
+  while (!r.done) { await breathe(); r = it.next(); }
+  return foldRigPanels(rig, r.value);
+}
 
 /** the joined panels of a car, or of the rig inside a holder group */
 export const panelFoldOf = (car: THREE.Object3D): PanelFold | undefined =>
   (car.userData.panelFold ?? car.children.find((c) => c.userData.panelFold)?.userData.panelFold) as PanelFold | undefined;
 
 /** any rig's panels, once (the player's too, off the high tier): group.userData.panelFold */
-export function foldRigPanels(rig: CarRig): PanelFold | null {
+export function foldRigPanels(rig: CarRig, made?: PanelFold | null): PanelFold | null {
   const car = rig.group;
   if (!FOLD || car.userData.panelFold) return null;
-  const fold = PanelFold.create(car), panels = rig.panels, update = rig.update;
+  const fold = made !== undefined ? made : PanelFold.create(car), panels = rig.panels, update = rig.update;
   if (!fold) return null;
   Object.defineProperty(car.userData, 'panelFold', { value: fold, enumerable: false });       // (userData is copied as JSON by clone())
   if (panels) {

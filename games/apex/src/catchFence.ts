@@ -3,7 +3,29 @@ import { DetailBatch } from './detailBatch';
 
 export interface FencePoint { x: number; y: number; z: number }
 /** Reference: Catch_fencing_prop_sheet_render_cd1f83b0.jpg. Dimensions in metres. */
+const standing: { group: THREE.Group; runs: FencePoint[][]; cut: string }[] = [];
+/** No fence through a pit lane: the runs in front of the stands follow the barrier, and a pit road laid later takes the barrier's place there (Ironport's lane had one down its
+ *  middle, between the reporter and her camera). `inLane` null puts them back whole. */
+export function openFences(inLane: ((x: number, z: number) => boolean) | null): number {
+  let changed = 0;
+  for (const f of standing) {
+    const keep: FencePoint[][] = [];
+    for (const run of f.runs) { let r: FencePoint[] = []; for (const p of run) if (inLane?.(p.x, p.z)) { if (r.length > 1) keep.push(r); r = []; } else r.push(p); if (r.length > 1) keep.push(r); }
+    const cut = keep.map((r) => `${r[0].x.toFixed(1)},${r.length}`).join(';');
+    if (cut === f.cut) continue;
+    f.cut = cut; changed++;
+    for (const o of [...f.group.children]) { f.group.remove(o); o.traverse((q) => (q as THREE.Mesh).geometry?.dispose()); }
+    if (keep.length) for (const o of [...fenceParts(keep).children]) f.group.add(o);
+    f.group.updateMatrixWorld(true);
+  }
+  return changed;
+}
 export function catchFence(runs: FencePoint[][]): THREE.Group {
+  const group = fenceParts(runs);
+  standing.push({ group, runs, cut: runs.map((r) => `${r[0]?.x.toFixed(1)},${r.length}`).join(';') });
+  return group;
+}
+function fenceParts(runs: FencePoint[][]): THREE.Group {
   const kit = new DetailBatch('Ironport bolted catch fencing');
   const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
   const bases: THREE.Matrix4[] = [];

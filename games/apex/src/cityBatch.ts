@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ChunkPages, type ChunkPiece } from '../../../playkit/render/chunkPages';
 import { freeAfterUpload } from '../../../playkit/render/freeUploaded';
+import { SurfaceArrayBatches } from '../../../playkit/render/surfaceArrayBatch';
 
 /** `cityHeight` = metres above the building base + seed * CITY_SEED_STEP, seed an integer in [0, CITY_SEED_LEVELS).
  *  Heights must stay inside +-CITY_SEED_STEP / 2. Mirrored in tsl/apexMaterialsTsl.ts (cityLevel). */
@@ -51,11 +52,17 @@ export class CityBatches {
   private batches: Batch[] = [];
   viewDist = Infinity;
   shadowDist = Infinity;
-  get drawCalls(): number { return this.batches.length; }
-  get instances(): number { return this.batches.reduce((s, b) => s + b.ids.length, 0); }
+  /** how many times its own radius a building shows from (see SurfaceArrayBatches.sizeReach) */
+  sizeReach = 14;
+  /** phones and headsets: materials that differ only in their pictures share draws (playkit/render/surfaceArrayBatch.ts); what cannot join is batched per material below */
+  private readonly arrays: SurfaceArrayBatches | null;
+  get drawCalls(): number { return this.batches.length + (this.arrays?.drawCalls ?? 0); }
+  get instances(): number { return this.batches.reduce((s, b) => s + b.ids.length, 0) + (this.arrays?.instances ?? 0); }
 
-  constructor(parts: CityPart[] = []) {
+  constructor(parts: CityPart[] = [], shareSurfaces = false) {
     this.group.name = 'city-batched';
+    this.arrays = shareSurfaces ? new SurfaceArrayBatches({ normalise: (g) => normalise(g, false) }) : null;
+    if (this.arrays) this.group.add(this.arrays.group);
     if (parts.length) this.appendParts(parts);
   }
 
@@ -127,6 +134,16 @@ export class CityBatches {
    */
   async appendPartsSliced(parts: CityPart[], msBudget = 6): Promise<void> {
     if (!parts.length) return;
+    if (this.arrays) {
+      let from = performance.now();
+      const shown = parts.filter((p) => { const m = p.material as THREE.MeshStandardMaterial; return m.visible && !(m.transparent && m.opacity <= 0.01) && m.colorWrite; });
+      parts = await this.arrays.append(shown, async () => {
+        if (performance.now() - from < msBudget) return;
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        from = performance.now();
+      });
+      if (!parts.length) return;
+    }
     const buckets = new Map<string, CityPart[]>();
     for (const p of parts) {
       if (!p.transforms.length) continue;
@@ -152,6 +169,7 @@ export class CityBatches {
   /** hide what is too small for its distance (and too far to cast a shadow worth having); `slice` of `slices` of the instances are rechecked per call */
   update(cam: THREE.Vector3, slice = 0, slices = 1): void {
     const vd = this.viewDist, sd = this.shadowDist;
+    if (this.arrays) { this.arrays.viewDist = vd; this.arrays.shadowDist = sd; this.arrays.sizeReach = this.sizeReach; this.arrays.update(cam); }
     for (const b of this.batches) {
       const s = b.spheres, n = b.ids.length, bMax = b.maxDist;
       const effVd = Math.min(vd, bMax);
@@ -161,7 +179,7 @@ export class CityBatches {
           const dx = s[i * 4] - cam.x, dz = s[i * 4 + 2] - cam.z, r = s[i * 4 + 3];
           const dy = Math.max(0, Math.abs(s[i * 4 + 1] - cam.y) - r);
           const dd = Math.sqrt(dx * dx + dz * dz + dy * dy) - r;
-          const lim = Number.isFinite(bMax) ? Math.min(effVd, bMax) : Math.min(effVd, Math.max(185, r * 14));
+          const lim = Number.isFinite(bMax) ? Math.min(effVd, bMax) : Math.min(effVd, Math.max(185, r * this.sizeReach));
           on = dd < lim || (b.mesh.castShadow && dd < sd) ? 1 : 0;
         }
         if (on !== b.vis[i]) { b.vis[i] = on; b.mesh.setVisibleAt(b.ids[i], on === 1); }
@@ -169,7 +187,9 @@ export class CityBatches {
     }
   }
 
-  dispose(): void { for (const b of this.batches) b.mesh.dispose(); this.group.clear(); this.batches = []; }
+  /** the graphics context was lost and is back */
+  restore(): void { this.arrays?.restore(); }
+  dispose(): void { this.arrays?.dispose(); for (const b of this.batches) b.mesh.dispose(); this.group.clear(); this.batches = []; }
 }
 
 interface Entry { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }

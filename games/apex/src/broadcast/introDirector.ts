@@ -7,7 +7,9 @@ import { buildGarage, type GarageBuilding } from '../garageBuilding';
 import { GARAGE_D, type Home } from '../garage/sites';
 import { DEFAULT_TIMING, IntroTimeline, introSeen, lineupSec, markIntroSeen, type IntroState } from './introPlan';
 import { introLines, type IntroBeat, type IntroFacts, type IntroHost, type IntroLine } from './introScript';
-import { ANCHOR_CLIPS, AnchorVoice, RaceDayAnchor, clipCaption, type AnchorClipId } from './anchor';
+import { AnchorVoice, RaceDayAnchor, clipInfo, type AnchorClipId } from './anchor';
+import { freshest, lineCaption, markRheaSaid, rheaFor, rheaSaid, sayingSec, type RheaBeat } from './rheaLines';
+import type { CarCue } from '../carSchematics';
 
 export interface IntroGridCar { name: string; car: string; isPlayer: boolean; pos: THREE.Vector3; yaw: number }
 
@@ -27,6 +29,10 @@ export interface IntroDeps {
   /** what the show's own shots film is in: the player's car, the grid's real cars and the city round the start. The show holds on its
    *  opening frame until then (with the anchor built), at most PREP_CAP_SEC, so no shot cuts to a half-loaded grid or a floating mic */
   showReady?(): boolean;
+  /** the show opens on a course film (courseFilm.ts); `earlier`: it was filmed in another light than the race's */
+  film?: { earlier: boolean };
+  /** the live shots can be filmed now: until then a show with a film stays on it */
+  set?(): boolean;
   /** say the lines aloud (the Settings host-voice switch) */
   voice(): boolean;
   duck?(on: boolean): void;
@@ -36,6 +42,8 @@ export interface IntroDeps {
   entry?: { pos: THREE.Vector3; look: THREE.Vector3; fov: number };
   /** the player's bay on the circuit's pit road (its door, and the way the door faces): the garage shot is there; without one a garage is built beside the grid */
   pitBay?: { door: THREE.Vector3; yaw: number } | null;
+  /** how far along the car in this grid place is, 0..1, while it is still being drawn and built (carSchematics.ts); null once it is a car */
+  building?(place: number): number | null;
   seed?: number;
   store?: Pick<Storage, 'getItem' | 'setItem'> | null;
   /** the circuit's id: the recorded anchor lines that name a circuit play only there */
@@ -140,8 +148,9 @@ export class BroadcastIntro {
   private prepT = 0;
   private prepFrom = 0;
   private voice: AnchorVoice | null = null;
-  private clips: Partial<Record<IntroBeat, AnchorClipId>> = {};
-  private fillerClips: AnchorClipId[] = [];
+  private clips: Partial<Record<IntroBeat, string>> = {};
+  private scenicClips: string[] = [];
+  private fillerClips: string[] = [];
   private anchorOpen = false;
   /** the camera's focus distance while it is on the anchor (region.ts softens the background with it); null on the other shots */
   focus: number | null = null;
@@ -150,7 +159,7 @@ export class BroadcastIntro {
     this.seed = d.seed ?? Math.floor(Math.random() * 1000);
     const skippable = introSeen(d.facts.format, d.store ?? null);
     this.lines = introLines(d.facts, d.host, this.seed);
-    const timing = { ...DEFAULT_TIMING, lineup: lineupSec(d.grid.length) };
+    const timing = { ...DEFAULT_TIMING, lineup: lineupSec(d.grid.length), ...(d.film ? { open: 5.4, track: 5, scenic: 5 } : {}) };
     if (d.facts.format === 'circuit' && d.audio) this.planAnchor(timing);
     this.timeline = new IntroTimeline(timing, skippable);
     this.route = new RouteLine(d.route.length >= 2 ? d.route : [{ x: 0, z: 0 }, { x: 0, z: 1 }]);
@@ -183,7 +192,7 @@ export class BroadcastIntro {
       skip: div('position:absolute;right:3vw;bottom:calc(7.5vh + 22px);font:700 12px Outfit,sans-serif;letter-spacing:.2em;color:rgba(255,255,255,.75);padding:8px 14px;border-radius:999px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.2);display:none'),
     };
     this.ui.bug.innerHTML = news
-      ? `<span style="display:inline-flex;align-items:center;gap:7px;padding:5px 10px;background:${accent};border-radius:3px"><i style="width:8px;height:8px;border-radius:50%;background:#fff;animation:apexIntroBlink 1.2s infinite"></i>LIVE</span><span>${escHtml(d.host.station)}</span>`
+      ? `<span style="display:inline-flex;align-items:center;gap:7px;padding:5px 10px;background:${accent};border-radius:3px"><i style="width:8px;height:8px;border-radius:50%;background:#fff;animation:apexIntroBlink 1.2s infinite"></i>LIVE</span><span>${escHtml(d.host.station)}</span>${d.film?.earlier ? '<span data-earlier style="padding:4px 9px;border-radius:3px;background:rgba(8,10,18,.66);letter-spacing:.16em;font-size:11px">EARLIER TODAY</span>' : ''}`
       : `<span style="padding:5px 12px;border-radius:999px;background:${accent};box-shadow:0 0 18px ${accent}">ON AIR</span><span>${escHtml(d.host.station)}</span><span style="display:inline-flex;gap:3px;align-items:flex-end;height:16px">${[0, 1, 2, 3, 4].map((i) => `<i style="width:3px;height:100%;background:${accent2};transform-origin:bottom;animation:apexIntroEq ${0.5 + i * 0.13}s ${i * 0.07}s infinite alternate"></i>`).join('')}</span>`;
     this.ui.strap.innerHTML = `<span style="font:800 clamp(18px,1.6vw,26px) Outfit,sans-serif;letter-spacing:.04em">${escHtml(d.host.name)}</span><span style="font:600 11px Outfit,sans-serif;letter-spacing:.24em;color:${accent2};text-transform:uppercase">${escHtml(d.host.role)}</span>`;
     this.ui.skip.textContent = 'SKIP  ▸  ENTER / Ⓐ';
@@ -219,24 +228,33 @@ export class BroadcastIntro {
   private planAnchor(tm: typeof DEFAULT_TIMING): void {
     const f = this.d.facts, cliff = this.d.circuitId === 'great_lakes_cliff_raceway', s = this.seed;
     const name = f.player.name, num = f.player.carNumber;
-    const pick = <T>(xs: T[], k: number): T => xs[(((s + k) % xs.length) + xs.length) % xs.length];
-    const c = this.clips;
-    if (cliff) { c.open = pick<AnchorClipId>(['open-a', 'open-b'], 0); c.track = pick<AnchorClipId>(['track-a', 'track-b'], 1); }
-    c.lineup = f.player.slot > 1 ? pick<AnchorClipId>(['lineup-a', 'lineup-b'], 2) : 'lineup-a';
-    c.hero = f.player.slot <= 2 ? 'hero-c' : f.player.slot > Math.ceil(f.grid.length / 2) ? 'hero-b' : 'hero-a';
-    c.garage = 'pitlane';
-    c.sky = 'signoff';
-    const wet = /rain|storm|wet|snow|fog/i.test(f.weather ?? '');
-    // one per filler shot (introDirector.filler: 0 crane over the grid, 1 the anchor to camera, 2 trackside)
-    this.fillerClips = ['filler-a', 'filler-c', wet ? 'filler-a' : 'filler-b'];
-    for (const b of ['open', 'track', 'lineup', 'hero', 'garage'] as const) {
-      const id = c[b];
-      if (id) this.lines[b] = [{ beat: b, caption: clipCaption(id, name, num), spoken: ANCHOR_CLIPS[id].text }];
+    const c = this.clips, wet = /rain|storm|wet|snow|fog/i.test(f.weather ?? ''), store = this.d.store ?? null, said = rheaSaid(store);
+    let r = Math.abs(s) * 7919 + 13; const random = (): number => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
+    const bikes = /moto|supercross/i.test(this.d.circuitId ?? ''), length = new Map<string, number>();
+    // What she says at each moment: every line that is true of this race (rheaLines.ts, and the pilot recordings), the ones not heard lately first. Her own voice comes
+    // before a silent caption: a line without a recording is used where there is no recorded one, or where the device voice speaks for her.
+    const choose = (beat: RheaBeat, pilot: AnchorClipId[], n = 1): { id: string; text: string }[] => {
+      const all = [...pilot.map((id) => ({ id: id as string, text: clipInfo(id)!.text })), ...(bikes ? [] : rheaFor(beat, f))], voiced = all.filter((l) => clipInfo(l.id)), pool = this.d.voice() || !voiced.length ? all : voiced;
+      const got = freshest(pool, n, said, random); for (const l of got) length.set(l.id, clipInfo(l.id)?.sec ?? sayingSec(l.text)); return got;
+    };
+    const line = (beat: IntroBeat, l: { text: string }): IntroLine => ({ beat, caption: lineCaption(l.text, name, num), spoken: l.text });
+    const slot = f.player.slot;
+    const pilots: Record<'open' | 'track' | 'lineup' | 'hero' | 'garage' | 'sky', AnchorClipId[]> = {
+      open: cliff ? ['open-a', 'open-b'] : [], track: cliff ? ['track-a', 'track-b'] : [], lineup: slot > 1 ? ['lineup-a', 'lineup-b'] : ['lineup-a'],
+      hero: [slot <= 2 ? 'hero-c' : slot > Math.ceil(f.grid.length / 2) ? 'hero-b' : 'hero-a'], garage: ['pitlane'], sky: ['signoff'],
+    };
+    for (const b of ['open', 'track', 'lineup', 'hero', 'garage', 'sky'] as const) {
+      const [l, ...more] = choose(b, pilots[b], b === 'track' && this.d.film ? 7 : 1); if (!l) continue;
+      if (more.length) { this.scenicClips = more.map((m) => m.id); this.lines.scenic = more.map((m) => line('scenic', m)); }      // more about the course, while the film runs on
+      c[b] = l.id; if (b !== 'sky') this.lines[b] = [line(b, l)];
     }
-    this.lines.filler = this.fillerClips.map((id) => ({ beat: 'filler' as const, caption: clipCaption(id, name, num), spoken: ANCHOR_CLIPS[id].text }));
+    // one per filler shot (introDirector.filler: 0 crane over the grid, 1 the anchor to camera, 2 trackside)
+    const fill = choose('filler', wet ? ['filler-a', 'filler-c'] : ['filler-a', 'filler-c', 'filler-b'], 9);
+    this.fillerClips = fill.map((l) => l.id); this.lines.filler = fill.map((l) => line('filler', l));
+    markRheaSaid([...Object.values(c), ...this.fillerClips.slice(0, 2)], store);
     // every clip plays to its end on its own shot
-    const sec = (id?: AnchorClipId): number => (id ? ANCHOR_CLIPS[id].sec : 0);
-    this.anchorOpen = !!c.open;
+    const sec = (id?: string): number => (id ? length.get(id) ?? 0 : 0);
+    this.anchorOpen = !this.d.film && !!c.open && !!clipInfo(c.open);
     if (c.open) tm.open = Math.max(tm.open, OPEN_CUT + 0.15 + sec(c.open) + 0.45);
     if (c.track) tm.track = Math.max(tm.track, sec(c.track) + 0.7);
     tm.lineup = Math.max(tm.lineup, sec(c.lineup) + 0.8);
@@ -245,7 +263,8 @@ export class BroadcastIntro {
     tm.garageSec = PIT_LEAD + sec(c.garage) + PIT_TAIL + CRANE_SEC;
     tm.capSec = Math.max(tm.capSec, tm.open + tm.track + tm.lineup + tm.hero + 2);
     this.voice = new AnchorVoice(() => this.d.audio?.() ?? null);
-    void this.voice.load([...Object.values(c), ...this.fillerClips] as AnchorClipId[]);
+    if (tm.scenic) tm.scenic = Math.max(tm.scenic, ...this.scenicClips.map((id) => sec(id) + 0.6));
+    void this.voice.load([...Object.values(c), ...this.fillerClips, ...this.scenicClips]);
   }
 
   /**
@@ -253,7 +272,7 @@ export class BroadcastIntro {
    * camera looks past her over the wall to the track and the grid. Without a pit road: between the intro's garage and the grid.
    */
   private placeAnchor(): void {
-    if ((window as unknown as { __apexAnchorOff?: boolean }).__apexAnchorOff) return;   // debug: the show without her on set (her lines still play)
+    if (RaceDayAnchor.voiceOnly || (window as unknown as { __apexAnchorOff?: boolean }).__apexAnchorOff) return;   // debug: the show without her on set (her lines still play)
     const front = this.atPit ? 0 : GARAGE_D / 2, along = this.atPit ? 8.6 : 7;
     const at = this.garageWorld(4, 0, front + along);
     at.y = this.atPit ? this.garageAt.y : this.d.groundH(at.x, at.z);
@@ -469,14 +488,14 @@ export class BroadcastIntro {
   private lineFor(st: IntroState): IntroLine | null {
     const ls = this.lines[st.beat];
     if (!ls.length) return null;
-    return ls[st.beat === 'filler' ? st.fillerIndex % ls.length : 0];
+    return ls[st.beat === 'scenic' ? st.scenicIndex % ls.length : st.beat === 'filler' ? st.fillerIndex % ls.length : 0];
   }
 
   /** the beat's recorded clip, at its moment in the shot; device speech (the Settings switch) for lines without a recording */
   private speak(st: IntroState): void {
-    const key = `${st.beat}:${st.fillerIndex}`;
-    const clip = st.beat === 'filler' ? (this.voice ? this.fillerClips[st.fillerIndex % 3] : undefined) : this.clips[st.beat];
-    if (!clip || !this.voice) { this.say(this.lineFor(st), key); return; }
+    const key = `${st.beat}:${st.beat === 'scenic' ? st.scenicIndex : st.fillerIndex}`;
+    const clip = st.beat === 'scenic' ? this.scenicClips[st.scenicIndex % Math.max(1, this.scenicClips.length)] : st.beat === 'filler' ? (this.voice ? this.fillerClips[st.fillerIndex % this.fillerClips.length] : undefined) : this.clips[st.beat];
+    if (!clip || !this.voice || !clipInfo(clip)) { this.say(this.lineFor(st), key); return; }
     if (this.spokenFor === key) return;
     const at = st.beat === 'open' ? OPEN_CUT + 0.15 : st.beat === 'garage' ? PIT_LEAD : st.beat === 'sky' ? 0.1 : 0.3;
     if (st.beatT < at) return;
@@ -499,10 +518,11 @@ export class BroadcastIntro {
   private graphics(st: IntroState, current: string): void {
     const f = this.d.facts, acc2 = this.d.facts.format === 'circuit' ? '#ffd166' : '#7ff7ff';
     const flex = st.phase === 'flex';
+    const early = this.d.film?.earlier ? this.ui.bug.querySelector<HTMLElement>('[data-earlier]') : null; if (early && !this.onFilm) early.remove();
     const line = this.lineFor(st);
     this.show(this.ui.caption, !!line && (flex || st.beat === 'garage'), line ? escHtml(line.caption) : '');
     this.show(this.ui.strap, st.beat === 'open' || st.beat === 'garage');
-    const card = st.beat === 'track'
+    const card = st.beat === 'track' || (st.beat === 'scenic' && st.scenicIndex === 0 && st.beatT < 3)
       ? `<div style="font:700 11px Outfit,sans-serif;letter-spacing:.3em;color:${acc2}">${escHtml(f.tag)}</div><div style="font:800 clamp(30px,3.4vw,54px) Outfit,sans-serif;line-height:1.02;margin:6px 0 10px">${escHtml(f.circuit)}</div>${f.facts.map((l) => `<div style="font:500 14px Inter,sans-serif;color:rgba(255,255,255,.82);margin:3px 0">${escHtml(l)}</div>`).join('')}<div style="font:700 12px Outfit,sans-serif;letter-spacing:.2em;margin-top:10px">${f.laps} ${f.laps === 1 ? 'LAP' : 'LAPS'}${f.weather ? ' · ' + escHtml(f.weather.toUpperCase()) : ''}</div>`
       : st.beat === 'hero'
         ? `<div style="font:700 11px Outfit,sans-serif;letter-spacing:.3em;color:${acc2}">YOUR DRIVER · CAR ${f.player.carNumber}</div><div style="font:800 clamp(34px,4vw,64px) Outfit,sans-serif;line-height:1;margin:6px 0 8px">${escHtml(f.player.name)}</div><div style="font:600 16px Inter,sans-serif;color:rgba(255,255,255,.85)">${escHtml(f.player.car)}</div><div style="font:700 12px Outfit,sans-serif;letter-spacing:.2em;margin-top:8px">STARTING P${f.player.slot} OF ${f.grid.length}</div>`
@@ -512,7 +532,8 @@ export class BroadcastIntro {
     if (lineupOn) {
       const rows = f.grid.map((g, i) => {
         const on = g.name === current, me = g.isPlayer;
-        return `<div style="display:flex;gap:10px;align-items:center;padding:5px 10px;border-radius:4px;background:${on ? 'rgba(255,255,255,.16)' : 'transparent'};${me ? `color:${acc2};` : ''}font:${on ? 700 : 500} 13px Inter,sans-serif"><b style="width:26px;font:800 13px Outfit,sans-serif;color:${me ? acc2 : 'rgba(255,255,255,.6)'}">P${i + 1}</b><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(g.name)}</span><span style="font:500 11px Inter,sans-serif;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%">${escHtml(g.car)}</span></div>`;
+        const made = this.d.building?.(i) ?? null, bar = made === null ? '' : `<i style="flex:none;width:44px;height:3px;border-radius:2px;background:linear-gradient(90deg,#7fd4ff ${Math.round(made * 8) * 12.5}%,rgba(127,212,255,.2) 0);box-shadow:0 0 8px rgba(89,198,255,.7)"></i>`;
+        return bar && `<div style="display:flex;gap:10px;align-items:center;padding:5px 10px;border-radius:4px;background:${on ? 'rgba(89,198,255,.2)' : 'transparent'};color:#a9e0ff;font:${on ? 700 : 500} 13px Inter,sans-serif"><b style="width:26px;font:800 13px Outfit,sans-serif">P${i + 1}</b><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(g.name)}</span>${bar}</div>` || `<div style="display:flex;gap:10px;align-items:center;padding:5px 10px;border-radius:4px;background:${on ? 'rgba(255,255,255,.16)' : 'transparent'};${me ? `color:${acc2};` : ''}font:${on ? 700 : 500} 13px Inter,sans-serif"><b style="width:26px;font:800 13px Outfit,sans-serif;color:${me ? acc2 : 'rgba(255,255,255,.6)'}">P${i + 1}</b><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(g.name)}</span><span style="font:500 11px Inter,sans-serif;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%">${escHtml(g.car)}</span></div>`;
       }).join('');
       this.show(this.ui.board, true, `<div style="padding:12px 10px;border-radius:8px;background:rgba(8,10,18,.72);backdrop-filter:blur(10px);border-top:3px solid var(--acc)"><div style="font:800 12px Outfit,sans-serif;letter-spacing:.28em;padding:0 10px 8px">STARTING GRID</div>${rows}</div>`);
     } else this.show(this.ui.board, false);
@@ -532,6 +553,40 @@ export class BroadcastIntro {
     this.padWas = down;
   }
 
+  // ---------- behind the titles (raceTitles.ts) ----------
+  /** the shots the show will use, stood for in turn while the titles cover the picture: what each needs (shaders, pictures, streamed buildings) is asked for then, not on air */
+  static readonly REHEARSALS = 8;
+  rehearse(k: number): void {
+    const n = k % BroadcastIntro.REHEARSALS;
+    if (n === 0) this.aerial(0, true, this.player.yaw + Math.PI * 1.15, 1.12);
+    else if (n === 1) { if (!this.anchorShot('open', 0, true, 0)) this.lineup(0.02, true); }
+    else if (n === 2) this.trackDolly(0.1, true, 60, 260, 1, 4.5);
+    else if (n === 3) this.trackDolly(0.8, true, 60, 260, 1, 4.5);
+    else if (n === 4) this.lineup(0.15, true);
+    else if (n === 5) this.lineup(0.6, true);
+    else if (n === 6) this.hero(0.4, true);
+    else this.garageShot('garage', 0.2, true);
+    this.focus = null; this.lookInit = false;
+    this.d.camera.updateMatrixWorld();
+  }
+  /** the show is on its course film, not on the game's own picture */
+  get onFilm(): boolean { const b = this.timeline.state.beat; return !!this.d.film && this.prepT < 0 && (b === 'open' || b === 'track' || b === 'scenic'); }
+  /** the film never arrived: the show opens live, as on a course that has none */
+  withoutFilm(): void { this.d.film = undefined; this.timeline.noFilm(); }
+  /** the anchor is on her mark, or will not be needed */
+  get setReady(): boolean { return !this.anchor || this.anchor.ready || this.anchor.failed; }
+  /** the titles are lifting: the clock starts now */
+  goLive(): void { this.prepT = -1; }
+
+  /** when a grid car is drawn in light and when it becomes the real thing: as the camera comes to it, so the building is what the shot is about */
+  carCue(at: THREE.Vector3, isPlayer: boolean): CarCue {
+    const st = this.timeline.state, c = this.d.camera.position, d = Math.hypot(c.x - at.x, c.z - at.z);
+    if (st.beat === 'open' || st.beat === 'track' || st.beat === 'scenic') return { draw: false, reveal: false };
+    if (st.beat === 'lineup') return { draw: d < 25 || st.beatU > 0.85, reveal: !isPlayer && (d < 11.5 || st.beatU > 0.95) };
+    if (st.beat === 'hero') return { draw: true, reveal: st.beatT > 0.35 };
+    return { draw: true, reveal: true };
+  }
+
   /** one frame: moves the camera and the graphics. Returns the fly-in's start pose on the frame the intro hands off, else null. */
   update(dt: number, presentationDt = dt): IntroHandoff | null {
     if (!this.active) return null;
@@ -547,13 +602,14 @@ export class BroadcastIntro {
       if ((this.d.showReady?.() ?? true) && anchorIn || waited >= PREP_CAP_SEC) { console.info('[apex intro] on air after', waited.toFixed(1), 's', { anchor: anchorIn, scene: this.d.showReady?.() ?? true }); this.prepT = -1; }
       else this.prepT += Math.max(dt, 1e-3);
     }
-    const st = this.timeline.step(this.prepT >= 0 ? 0 : presentationDt, this.d.ready());
+    const st = this.timeline.step(this.prepT >= 0 ? 0 : presentationDt, this.d.ready(), this.d.set?.() ?? true);
     const cut = st.changed;
     this.garage?.update(dt);
     if (cut && st.beat === 'garage') this.garage?.setDoor(true);
     let current = '';
     this.focus = null;
-    switch (st.beat) {
+    if (this.onFilm) { /* the film is the picture: the camera stands for the live shots to come (region.ts) */ }
+    else switch (st.beat) {
       case 'open':
         // the welcome is to camera: the briefing camera's orbit, then a cut to the anchor (once she is built)
         if (!(this.anchorOpen && st.beatT >= OPEN_CUT && this.anchorShot('open', (st.beatT - OPEN_CUT) / Math.max(0.1, st.beatDur - OPEN_CUT), this.anchorCut('open', st), st.elapsed)))

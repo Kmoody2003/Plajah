@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { warmAaaHairAtlas } from '../../../../playkit/avatar/wardrobe/hairEngine';
-import { ownFrame } from '../carLoadFast';
+import { figureRank, ownFrame as inLine, personFrame } from '../carLoadFast';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AVATAR_STORAGE_KEY, DEFAULT_AVATAR, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
@@ -88,11 +88,12 @@ function loadTemplate() {
 
 /** A fresh, independently posable copy of the player's avatar (null if the body can't be loaded). */
 export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
+  const rank = figureRank(), figureFrame = (): Promise<void> => inLine(rank);                   // seen last (in the car, on the grid): after that car and the first rivals
   const t = await loadTemplate();
   if (!t) return null;
-  await warmAaaHairAtlas(ownFrame);                                              // the player may be driving by now: the hair's texture first, in slices, then the figure
-  await ownFrame();
-  return build(t.scene, t.config, t.bones, false);
+  await warmAaaHairAtlas(figureFrame);                                              // the player may be driving by now: the hair's texture first, in slices, then the figure
+  await figureFrame();
+  return build(t.scene, t.config, t.bones, false, figureFrame);
 }
 
 /**
@@ -102,10 +103,11 @@ export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
 export async function createAvatarFrom(config: AvatarConfig): Promise<PlayerAvatar | null> {
   const t = await loadTemplate();
   if (!t) return null;
-  return build(t.scene, config, t.bones, true);
+  await warmAaaHairAtlas(personFrame);                                              // (1.2 s in one go on the track's page otherwise)
+  return build(t.scene, config, t.bones, true, personFrame);
 }
 
-function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | null, own: boolean): PlayerAvatar {
+async function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | null, own: boolean, ownFrame: () => Promise<void>): Promise<PlayerAvatar> {
   const scene = cloneSkinned(template) as THREE.Group;
   const meshes: THREE.Mesh[] = [];
   const skin = own ? skinFor(config) : null;
@@ -129,15 +131,25 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
     dresser.hairShape = look?.hairShape ?? null;
     const activeHead = config.head ?? look?.head ?? null;
     dresser.paintedHair = (look?.head && look.head.paintedScalp !== false) ? look.outfit.hair : null;
-    dresser.apply(config.outfit, config.skin, config.sliders, config.sculpt);
+    await ownFrame();
+    await dresser.applyPaced(ownFrame, 10, config.outfit, config.skin, config.sliders, config.sculpt);
+    await ownFrame();
     if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, activeHead).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
     // Apply body sliders & sculpt morphs to freshly built garments, folded lapels, and piping too
+    await ownFrame();
     applyBodyShape(meshes, config.sliders, config.sculpt);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match (and an own copy gets its first one)
   { const eyes: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && isEye(o)) eyes.push(o as THREE.Mesh); });
     applyEyeLook(eyes, { iris: config.iris, sclera: config.head?.sclera ?? look?.head?.sclera }); }
+  // Bounds for everything that carries face or body shapes: three works them out by going through every point of every shape (2-4 s of the game thread for one figure).
+  // A figure is never larger than this, sat, stood or with an arm up.
+  scene.traverse((o) => {
+    const m = o as THREE.SkinnedMesh; if (!m.isMesh || !Object.keys(m.geometry.morphAttributes).length) return;
+    m.geometry.boundingSphere ??= new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.6);
+    if (m.isSkinnedMesh) m.boundingSphere ??= new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.6);
+  });
   const root = new THREE.Group();
   root.name = own ? `avatar:${config.name}` : 'playerAvatar';
   root.add(scene);
@@ -224,8 +236,20 @@ function bakeStaticMorphs(m: THREE.Mesh): void {
   m.morphTargetInfluences = ni;
 }
 
-interface Seated { av: PlayerAvatar; sx: number; due?: number; first?: boolean }
+interface Seated { av: PlayerAvatar; sx: number; due?: number; first?: boolean; put?: THREE.Object3D[] | null }
 const seated = new WeakMap<THREE.Object3D, Seated>();
+
+/** what cannot be made out through a rear window: the layers of hair and beard over the first, eyes, brows, lashes, collars, soles, the watch */
+const FINE = /^(hair:shell:(?!1$)\d+|beard:(?!1$)\d+|eye.*|brow.*|lash.*|collar.*|sole:.*|watch.*|teeth.*|tongue.*)$/i;
+/** Seen from behind the car the figure was 49 draws, a twelfth of a headset's frame. `far` leaves the fine parts out; false puts back exactly what was taken. */
+export function figureFar(st: { av: { root: THREE.Object3D }; put?: THREE.Object3D[] | null }, far: boolean): void {
+  if (far === !!st.put) return;
+  if (!far) { for (const o of st.put!) o.visible = true; st.put = null; return; }
+  const put: THREE.Object3D[] = [];
+  st.av.root.traverse((o) => { if (o.visible && FINE.test(o.name)) put.push(o); });
+  for (const o of put) o.visible = false;
+  st.put = put;
+}
 
 function seat(driverGroup: THREE.Object3D): Seated | null {
   const ud = driverGroup.userData as { avatar?: 'loading' | 'seated' | 'failed' };
@@ -283,10 +307,12 @@ function pose(driverGroup: THREE.Object3D, st: Seated, wheel: THREE.Object3D | n
  * every frame: hands on the cockpit's wheel when one is given, head folded away in the first-person Driver view.
  * Returns whether the driver group should be shown (always, once the avatar sits there; the stand-in only outside the
  * Driver view). `every` (seconds) poses less often: behind the glass of a chase view, 15 times a second looks the same and costs a quarter.
+ * `lean` (phones, headsets) also leaves the figure's fine parts out there.
  */
-export function updatePlayerDriver(driverGroup: THREE.Object3D, firstPerson: boolean, wheel?: THREE.Object3D | null, dt = 1 / 60, every = 0): boolean {
+export function updatePlayerDriver(driverGroup: THREE.Object3D, firstPerson: boolean, wheel?: THREE.Object3D | null, dt = 1 / 60, every = 0, lean = false): boolean {
   const st = seat(driverGroup);
   if (!st) return !firstPerson;
+  figureFar(st, lean && every > 0);
   st.due = (st.due ?? 0) + dt;
   if (st.due < every && st.first === firstPerson) return true;
   pose(driverGroup, st, wheel, firstPerson);

@@ -12,6 +12,7 @@ import { addPonytail, type Ponytail } from './hair';
 import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/character/forgeRig';
 import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
 import { addFaceCoords, livingSkinMaterial } from '../../../../playkit/character/livingSkin';
+import { livingFigure } from '../../../../playkit/character/livingCast';
 import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
 import { reachTwoBone, hiltPoint } from './hiltGrip';
 import type { GuardPose } from '../moves';
@@ -313,6 +314,7 @@ const WEB_PACKED = new Set([
 /** The model in use as the hero keeps its full-size maps on every tier (the camera lives at Haru's shoulder);
  *  prefetchHero/loadJack register it before its parse. Sota's samurai.glb is the old Haru and an NPC now. */
 const HERO_URLS = new Set<string>();
+const LIVING = new URLSearchParams(location.search).get('living') !== '0';
 /**
  * On the 1k texture tier (browsers, integrated GPUs) every other figure's maps are cut to 1024 px as the model loads:
  * the cast arrive with 2048² colour/normal/roughness sets, ~21 of them in the village, ~440 MB of GPU memory with
@@ -362,6 +364,8 @@ export function loadGLB(url: string) {
         }
         // the rig cast: 18-40 skinned pieces a figure become a handful (mergeRig.ts); the hero keeps his muscle shapes
         try { const r = mergeRig(g.scene, HERO_URLS.has(url)); if (r) console.info(`[eraclash3d] ${url.slice(url.lastIndexOf('/') + 1)}: ${r.before} pieces → ${r.after}`); } catch (e) { console.warn('[eraclash3d] merge', url, e); }
+        // and its skin, eyes and hair the living ones, on shaders the whole cast shares (?living=0: as exported)
+        if (LIVING) try { let rig = false; g.scene.traverse((o) => { rig ||= !!o.userData?.plajahRig; }); if (rig) livingFigure(g.scene); } catch (e) { console.warn('[eraclash3d] living', url, e); }
         snapshotRest(g.scene); return g;
       }));
   }

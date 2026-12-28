@@ -184,7 +184,7 @@ export function mountApexWebGpuSkyAndWater(
   const texCache = new Map<string, THREE.Texture>();
 
   const sky = createApexSkyTslMaterial();
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(18000, 48, 32), sky.material);
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 32) /* well inside the far plane: sky.ts */, sky.material);
   skyMesh.renderOrder = -1000;
   skyMesh.frustumCulled = false;
   scene.add(skyMesh);

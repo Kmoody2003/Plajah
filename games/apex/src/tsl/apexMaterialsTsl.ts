@@ -27,7 +27,8 @@ import {
 import { frameUniform as uniform, frameUniformArray as uniformArray } from '../../../../playkit/render/frameUniform';
 import { LAMP_SLOTS } from '../nightLamps';
 import { apexNight } from '../nightLight';
-import { sampleWall, streetBounceTsl, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
+import { ACROSS, acrossStreetTsl } from '../../../../playkit/render/acrossStreet';
+import { sampleWall, streetBounceTsl, WEBGPU_GLASS_SUN_COL, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
 import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
@@ -95,6 +96,8 @@ export interface ApexTslSharedUniforms {
   uLampCol: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   uLampN: any;
+  /** what the cars have left on the roads (roadMemory.ts), read by every road surface made after it is set; none on phones */
+  memory?: import('../roadMemory').RoadMemory;
 }
 
 export function createApexTslSharedUniforms(): ApexTslSharedUniforms {
@@ -540,7 +543,8 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const behind = col.mul(vec3(0.42, 0.46, 0.52));
     // low in the street canyon a pane mirrors the buildings opposite, not open sky
     const canyonRefl = mix(float(0.32), float(0.5), smoothstep(3.0, 40.0, levelY));
-    col = mix(col, mix(behind, skyP.mul(canyonRefl), clamp(fresP.mul(1.6).add(0.22), 0.0, 0.92)), paintedGlass.mul(0.9));
+    const oppP = ACROSS ? acrossStreetTsl(positionWorld, reflect(rdP, gNp), gNp, positionView.length(), opts.shared.uSunDir, WEBGPU_GLASS_SUN_COL, opts.shared.uNight, opts.shared.uOvercast).toVar() : vec4(0, 0, 0, 0);
+    col = mix(col, mix(behind, mix(skyP.mul(canyonRefl), oppP.rgb, oppP.a), clamp(fresP.mul(1.6).add(0.22), 0.0, 0.92)), paintedGlass.mul(0.9));
     // 0.06 made the real sun's highlight a pinpoint that jumped window to window as the car moved (every pane seemed to flash); a slightly
     // softer pane spreads it into one sheen that drifts across the building, like real office glass
     rough = mix(rough, float(0.16), paintedGlass);
@@ -792,7 +796,8 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
 
   const glassCanyonAO = mix(float(0.62), float(1.0), smoothstep(float(0.0), float(18.0), levelY));
   const faceSunScale = mix(float(0.56), float(1.08), smoothstep(float(-0.22), float(0.68), dot(gN, normalize(opts.shared.uSunDir))));
-  const glassCol = mix(roomCol, reflSky.mul(faceSunScale), clamp(fres.mul(0.84), 0.10, 0.84)).mul(glassCanyonAO);
+  const opp = ACROSS ? acrossStreetTsl(positionWorld, reflect(rdW, warpN), gN, positionView.length(), opts.shared.uSunDir, WEBGPU_GLASS_SUN_COL, opts.shared.uNight, opts.shared.uOvercast).toVar() : vec4(0, 0, 0, 0);
+  const glassCol = mix(roomCol, mix(reflSky.mul(faceSunScale), opp.rgb.mul(tintVec), opp.a), clamp(fres.mul(0.84), opp.a.mul(0.20).add(0.10), 0.84)).mul(mix(glassCanyonAO, float(1), opp.a.mul(0.6)));
   const spandCol = mix(vec3(0.042, 0.056, 0.082).mul(tintVec), reflSky.mul(0.42), clamp(fres.mul(0.54), 0.14, 0.48)).mul(glassCanyonAO);
   const aluCol = vec3(0.068, 0.078, 0.096).mul(glassCanyonAO);
   // A recessed edge darkens near the gasket, with reflected room light on its inner lip.
@@ -939,6 +944,10 @@ export function createApexUsRoadTslMaterial(opts: {
   let sArm: any = null, sGrit: any = float(0.0), sMark: any = float(0.0), sSeam: any = float(0.0), dryCol: any = dryCol0;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let sUv: any = null;
+  // what the cars have left here: x rubber, y water swept off, z dirt carried on; let go with distance, where its texels are under a pixel
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mem: any = opts.shared.memory && !APEX_ASPHALT_OLD
+    ? opts.shared.memory.ground.at(positionWorld.xz).mul(opts.shared.memory.shown).mul(float(1.0).sub(smoothstep(float(140.0), float(320.0), length(positionView)))) : null;
   if (S) {
     const tileA = S.tile ?? 3.2;
     sUv = positionWorld.xz.div(tileA);
@@ -978,6 +987,7 @@ export function createApexUsRoadTslMaterial(opts: {
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let finalCol: any;
+  if (mem) dryCol = mix(dryCol.mul(float(1.0).sub(mem.x.mul(0.68))), vec3(0.085, 0.062, 0.042).mul(float(0.7).add(grain.mul(0.6))), mem.z.mul(0.72));
   if (APEX_ASPHALT_OLD) {
     finalCol = dryCol.mul(float(1.0).sub(wetAmt.mul(0.28)).sub(puddleMask.mul(0.24)));
     const dryRough = mix(mix(mix(float(0.78), float(0.92), grain), float(0.48), wheelTrack.mul(0.82)), float(0.34), crack.mul(0.85));
@@ -998,16 +1008,20 @@ export function createApexUsRoadTslMaterial(opts: {
       : asphaltNormalMap ? tslTexture(asphaltNormalMap, positionWorld.xz.div(2.8)).rgb.mul(2.0).sub(1.0) : vec3(0.0, 0.0, 1.0);
     const nNear = float(1.0).sub(smoothstep(float(60.0), float(220.0), camDist));
     const w = opts.shared.uWet;
-    const damp = smoothstep(float(0.0), float(0.4), w);
+    // the line the tyres have swept dries first. It takes the water's looks away in proportion: put through the wetness instead, the film's steep
+    // threshold cut its soft edge out like a stencil (2026-12-27). The stones break the edge up where it is half dry
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const swept: any = mem ? clamp(smoothstep(0.04, 1.0, mem.y).add(grain.sub(0.5).mul(0.7).add(macro.sub(0.5).mul(0.5)).mul(mem.y.mul(float(1.0).sub(mem.y)).mul(4.0))), 0.0, 1.0) : float(0.0);
+    const damp = smoothstep(float(0.0), float(0.4), w).mul(float(1.0).sub(swept.mul(0.6)));
     const film = smoothstep(float(0.35), float(0.95), w);
     // the film fills the hollows first: low macro patches, between the stones, the rutted wheel tracks
     const hollow = macro.mul(0.5).add(float(1.0).sub(grain).mul(0.3)).add(wheelTrack.mul(0.2));
     const fT = float(1.0).sub(film.mul(1.15));
-    const cover = smoothstep(fT.sub(0.18), fT.add(0.18), hollow).mul(smoothstep(float(0.0), float(0.15), film));
+    const cover = smoothstep(fT.sub(0.18), fT.add(0.18), hollow).mul(smoothstep(float(0.0), float(0.15), film)).mul(float(1.0).sub(swept.mul(0.94)));
     // standing water: the physics' puddles, pooling a little sooner in the ruts and against the kerb, the rim broken by the stones
     const kerbSide = float(1.0).sub(smoothstep(float(0.0), float(0.1), edgeDist));
     const pBias = wheelTrack.mul(0.035).add(kerbSide.mul(0.04)).add(grain.sub(0.5).mul(0.05)).add(nTex.x.mul(0.03));
-    const pud = tslPuddle(positionWorld.xz, opts.shared.uPool, pBias).mul(float(1.0).sub(smoothstep(float(600.0), float(1400.0), camDist)));
+    const pud = tslPuddle(positionWorld.xz, mem ? opts.shared.uPool.mul(float(1.0).sub(mem.y.mul(0.5))) : opts.shared.uPool, pBias).mul(float(1.0).sub(smoothstep(float(600.0), float(1400.0), camDist)));
     const mirror = smoothstep(float(0.25), float(0.65), pud);
     // porous asphalt darkens by about a third soaked; the sealed paint barely; deep water darker still
     finalCol = dryCol.mul(mix(mix(float(1.0), float(0.64), damp), mix(float(1.0), float(0.9), damp), paint)).mul(mix(float(1.0), float(0.62), mirror));
@@ -1015,7 +1029,8 @@ export function createApexUsRoadTslMaterial(opts: {
     const dryR = mix(mix(mix(mix(float(0.80), float(0.92), grain), float(0.66), wheelTrack.mul(0.8)), float(0.72), patch), float(0.46), crack.mul(0.85));
     // the scan's own roughness (0.6-0.95) carries the aggregate; grit is matte, rubber a little polished, the sealed joint glossy
     const dryRS = S ? mix(mix(mix(mix(dryR, mix(float(0.62), float(0.97), sArm.g), 0.6), float(0.96), sGrit.mul(0.8)), float(0.6), sMark), float(0.44), sSeam) : dryR;
-    const dampR = mix(dryRS, float(0.58), paint).mul(float(1.0).sub(damp.mul(0.12)));
+    const dryRM = mem ? mix(mix(dryRS, float(0.62), mem.x.mul(0.6)), float(0.95), mem.z.mul(0.8)) : dryRS;    // rubber fills the stone and polishes; mud is matt
+    const dampR = mix(dryRM, float(0.58), paint).mul(float(1.0).sub(damp.mul(0.12)));
     const filmR = mix(float(0.16).add(grain.mul(0.12)), float(0.2), paint);
     const rWet = mix(dampR, filmR, cover);
     // the micro-normal: softened under the film (it fills the pores), flat in standing water, half on the paint

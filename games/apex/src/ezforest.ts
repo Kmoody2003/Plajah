@@ -256,9 +256,7 @@ export class EzTreeField {
     const variants = makeVariants();
     this.group.userData.heroCounts = [0,0,0];
     if (!variants.length) throw new Error('no tree variants');
-    for (const p of pts) {
-      this.grid.add({ x: p[0], z: p[1], conifer: !!p[2], k: p[3], s: p[4] ?? 1, leaf: p[5] });
-    }
+    this.add(pts);
     const sway = (m: THREE.Material, key: string): void => {
       m.onBeforeCompile = (sh) => {
         sh.uniforms.uTime = this.uTime; sh.uniforms.uWind = this.uWind; sh.uniforms.uCam = this.uCam;
@@ -391,6 +389,8 @@ export class EzTreeField {
       const meshes: THREE.InstancedMesh[] = [];
       const mkim = (g: THREE.BufferGeometry, m: THREE.Material, castShadow: boolean, maxCount: number, out: THREE.InstancedMesh[]): THREE.InstancedMesh => {
         const im = new THREE.InstancedMesh(g, m, maxCount);
+        // every planted tree is tinted: with the colours there from the start the shader is chosen once, so a warm-up behind the loading picture builds the right one
+        im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxCount * 3).fill(1), 3);
         im.count = 0; im.visible = false; im.frustumCulled = false;
         im.castShadow = castShadow; im.receiveShadow = true;
         im.userData.dynamicInstanced = true;
@@ -478,11 +478,17 @@ export class EzTreeField {
     if (impostorRingEnabled()) {
       ringWanted = true;
       ringOuterR = impostorRingRadius();
-      this.ringCap = Math.min(RING_CAP, Math.max(256, pts.length));
+      this.ringCap = pts.length ? Math.min(RING_CAP, Math.max(256, pts.length)) : RING_CAP;
       const ready = impostorRingAssets();
       if (ready) this.buildRing(ready);
       else void loadImpostorRingAssets().then((a) => { if (a && !this.ring && liveFields.has(this)) this.buildRing(a); });
     }
+  }
+
+  /** more trees for this field (a cell of a compiled level); the next refresh draws them */
+  add(pts: number[][]): void {
+    for (const p of pts) this.grid.add({ x: p[0], z: p[1], conifer: !!p[2], k: p[3], s: p[4] ?? 1, leaf: p[5] });
+    if (pts.length) this.last.set(1e9, 1e9);
   }
 
   private buildRing(a: RingAssets): void {

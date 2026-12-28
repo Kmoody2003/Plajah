@@ -26,9 +26,39 @@
  * at +1), y in eye-to-mouth heights from the eye line (the mouth at −1), z = 1 on the face's front, 0 elsewhere.
  */
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, pow, sqrt, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, texture, uv, materialColor, vertexColor, normalLocal, normalView, positionView, positionGeometry, cameraPosition, modelViewMatrix, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
+import { Fn, If, attribute, materialNormal, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, pow, sqrt, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, texture, uv, materialColor, vertexColor, normalLocal, normalView, positionView, positionGeometry, cameraPosition, modelViewMatrix, faceDirection, cameraProjectionMatrix, normalViewGeometry, screenSize, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
+
+import { lightAsSkin, skinLightAmount } from './skinLight';
+import { clearDome, relightDome } from './eyeOptics';
+import { faceFade } from '../avatar/faceFade';
+import { hairLightAmount, lightAsHair } from './hairLight';
 
 type N = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** What one drawn piece brings to a shader the whole cast shares (`object.userData.living`: plain numbers, so a cloned figure keeps its own). */
+export interface LivingPart {
+  /** metres in one unit of the piece's own points */ metre?: number;
+  /** the face's half eye distance and eye-to-mouth height, mm */ mm?: [number, number];
+  /** the six creases and the blood now, written by faceDriver.ts */ wrinkle?: number[]; blood?: number;
+  /** an eye: its turn from rest (x y z w), and its ball: radius, dome's centre, iris' depth, mm */ gaze?: number[]; ball?: [number, number, number];
+  /** hair: the colour of light gone through once, and in and back (sRGB hex) */ once?: number; twice?: number;
+}
+const relights = new WeakMap<THREE.Material, { was: unknown; relight(m: THREE.MeshPhysicalNodeMaterial): void }>();
+/**
+ * `source`'s pictures and numbers on `like`'s shader (made with perObject): the same nodes, so three builds the shader once for all of them. The result clones the
+ * same way: a foe with a material of its own costs no build.
+ */
+export function sharingShader(like: THREE.MeshPhysicalNodeMaterial, source: THREE.Material): THREE.MeshPhysicalNodeMaterial {
+  const mat = new (like.constructor as new () => THREE.MeshPhysicalNodeMaterial)(), to = mat as unknown as Record<string, unknown>, from = source as unknown as Record<string, unknown>, nodes = like as unknown as Record<string, unknown>;
+  for (const k of LOOKS) { const v = from[k]; if (v === undefined || !(k in mat)) continue; const c = to[k] as { isColor?: boolean; isVector2?: boolean; copy?(v: unknown): void } | null; if (c?.isColor || c?.isVector2) c.copy!(v); else to[k] = v; }
+  for (const k in nodes) if (/Node$/.test(k)) to[k] = nodes[k];
+  mat.name = source.name; mat.vertexColors = like.vertexColors; mat.userData = { shared: true };
+  relights.get(like)?.relight(mat); relightDome.get(like)?.(mat);
+  mat.clone = function (this: THREE.MeshPhysicalNodeMaterial) { return sharingShader(like, this); } as never;
+  return mat;
+}
+const LOOKS = ['color', 'map', 'normalMap', 'normalScale', 'roughness', 'metalness', 'specularIntensity', 'specularColor', 'ior', 'clearcoat', 'clearcoatRoughness', 'sheen', 'sheenRoughness', 'sheenColor', 'envMapIntensity', 'emissive',
+  'emissiveIntensity', 'side', 'transparent', 'opacity', 'alphaTest', 'alphaToCoverage', 'depthWrite', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'fog'];
 
 /** MediaPipe face mesh indices used to place the face. */
 const LM = { eyeLOut: 263, eyeLIn: 362, eyeROut: 33, eyeRIn: 133, lipUp: 13, lipDown: 14, chin: 152, sideL: 454, sideR: 234 };
@@ -45,7 +75,7 @@ export function addFaceCoords(geometry: THREE.BufferGeometry, landmarks: ArrayLi
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     out[i * 3] = (x - midX) / half; out[i * 3 + 1] = (y - eyeY) / tall;
-    out[i * 3 + 2] = y > chinY - 0.01 && Math.abs(x - midX) < half * 4 && z > centreZ - 0.02 ? 1 : 0;
+    out[i * 3 + 2] = Math.abs(x - midX) < half * 4 ? faceFade(y - chinY, z - centreZ) : 0;
   }
   geometry.setAttribute('faceCoord', new THREE.BufferAttribute(out, 3));
   return [half * 1000, tall * 1000];
@@ -75,35 +105,55 @@ export function livingSkinOnBody(body: THREE.Mesh): THREE.MeshSSSNodeMaterial | 
  * Applies gaze-coupled socket/upper-lid ambient occlusion, wet corneal meniscus sheen, and iris
  * caustic light bounce so eyes match MetaHuman clarity identically on WebGPU & WebGL.
  */
-export function livingEyeMaterial(source: THREE.Material): THREE.MeshPhysicalNodeMaterial {
+export function livingEyeMaterial(source: THREE.Material, mesh?: THREE.Mesh, perObject = false): THREE.MeshPhysicalNodeMaterial {
   const mat = new THREE.MeshPhysicalNodeMaterial();
   for (const key in source) (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
   (mat as unknown as { type: string }).type = 'MeshPhysicalNodeMaterial';
   const gaze = uniform(new THREE.Vector4(0, 0, 0, 1)) as N;
+  if (perObject) gaze.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { const q = (object.userData.living as LivingPart | undefined)?.gaze; if (q) gaze.value.fromArray(q); });
   mat.userData = { ...source.userData, gaze, livingEye: true };
+  // a drawn eye (playkit/avatar/eyeMaterial.ts) is seen through its cornea (eyeOptics.ts)
+  const map = (source as THREE.MeshPhysicalMaterial).map, picture: N = mesh && (perObject || mesh.geometry.userData.eyeMapped) && map ? clearDome(mat, mesh, map, perObject) : null;
   mat.colorNode = Fn(() => {
-    const base: N = materialColor;
+    const base: N = picture ?? materialColor;
     const n: N = normalize(normalLocal);
     const qv: N = gaze.xyz;
     const qw: N = gaze.w;
     const rotated: N = normalize(n.add(cross(qv, cross(qv, n).add(n.mul(qw))).mul(2.0)));
-    const lid: N = float(1.0).sub(smoothstep(0.10, 0.58, rotated.y).mul(0.36));
-    const corner: N = float(1.0).sub(smoothstep(0.38, 0.80, abs(rotated.x)).mul(0.28));
+    const lid: N = float(1.0).sub(smoothstep(0.02, 0.36, rotated.y).mul(0.55));                  // the upper lid and its lashes shade the top third of the ball
+    const corner: N = float(1.0).sub(smoothstep(0.32, 0.80, abs(rotated.x)).mul(0.42));
     const under: N = float(1.0).sub(smoothstep(0.26, 0.62, rotated.y.negate()).mul(0.16));
     // Concave iris caustic warmth: subtle bright scatter on the lower iris rim opposite overhead key light
     const irisZone: N = smoothstep(0.84, 0.96, n.z);
     const caustic: N = irisZone.mul(smoothstep(0.05, -0.32, n.y)).mul(0.18);
     // Wet tear meniscus along lower eyelid contact line
-    const meniscus: N = smoothstep(-0.36, -0.19, rotated.y).mul(smoothstep(-0.04, -0.19, rotated.y)).mul(0.11);
-    const rgb: N = base.rgb.mul(lid).mul(corner).mul(under).mul(float(1.0).add(caustic)).add(vec3(0.95, 0.96, 1.0).mul(meniscus));
+    const meniscus: N = smoothstep(-0.42, -0.36, rotated.y).mul(smoothstep(-0.31, -0.36, rotated.y)).mul(0.05);      // a hair's width at the lid: wider and higher it lay over the iris as a grey band
+    const white: N = smoothstep(0.3, 0.62, base.g);                                // the white of an eye is not white: a warm grey, a little darker than teeth
+    const rgb: N = base.rgb.mul(mix(vec3(1.0), mix(vec3(0.7, 0.665, 0.645), vec3(0.62, 0.47, 0.44), smoothstep(0.36, 0.78, abs(rotated.x))), white)).mul(lid).mul(corner).mul(under).mul(float(1.0).add(caustic)).add(vec3(0.95, 0.96, 1.0).mul(meniscus));
     return vec4(rgb, base.a);
   })();
   mat.roughness = 0.08;
-  mat.clearcoat = 1.0;
+  mat.clearcoat = 0.55;                                                        // one wet surface, not two: with both at full the sky lay over the pupil as grey (2026-12-27)
   mat.clearcoatRoughness = 0.025;
-  mat.specularIntensity = 0.95;
+  mat.specularIntensity = 0.12;
+  mat.envMapIntensity = 0.5;                                                     // brow, lashes and cheeks stand between the eye and half the sky
   mat.needsUpdate = true;
   return mat;
+}
+
+/**
+ * One point for the whole ball's shadow, `out` metres in front of the eye. Per pixel, the lid's shadow on a ball this small is a staircase; with none at all the sun lit the
+ * eyes of a face in the shade and they glowed (2026-12-27). A ball is in the shade its face is in, all of it at once.
+ */
+export function eyeShadePoint(m: THREE.Mesh, into: THREE.Vector3, out = 0.045): THREE.Vector3 {
+  const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
+  g.boundingBox!.getCenter(into); into.z += out;
+  const s = m as THREE.SkinnedMesh, si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight');
+  if (!s.isSkinnedMesh || !s.skeleton || !si || !sw) return into.applyMatrix4(m.matrixWorld);
+  let k = 0; for (let i = 1; i < 4; i++) if (sw.getComponent(0, i) > sw.getComponent(0, k)) k = i;
+  const b = si.getComponent(0, k);
+  into.applyMatrix4(s.bindMatrix).applyMatrix4(s.skeleton.boneInverses[b]).applyMatrix4(s.skeleton.bones[b].matrixWorld);
+  return into.applyMatrix4(s.bindMatrixInverse).applyMatrix4(m.matrixWorld);
 }
 
 /** Upgrade all `Eye*` meshes under `root` to WebGPU node eye materials with dynamic lid AO & wet sheen. */
@@ -114,9 +164,11 @@ export function livingEyesOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMa
     if (!m.isMesh || !/^Eye/.test(m.name + (m.parent?.name ?? ''))) return;
     const src = m.material as THREE.Material | undefined;
     if (!src || (src.userData as { livingEye?: boolean }).livingEye) return;
-    const mat = livingEyeMaterial(src);
+    const mat = livingEyeMaterial(src, m);
+    const at = new THREE.Vector3();
+    (mat as unknown as { receivedShadowPositionNode: N }).receivedShadowPositionNode = (uniform(at) as N).onObjectUpdate(() => eyeShadePoint(m, at));
     m.material = mat;
-    m.receiveShadow = false;
+    m.receiveShadow = true;
     created.push(mat);
   });
   return created;
@@ -127,7 +179,7 @@ export function livingEyesOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMa
  * (`playkit/avatar/wardrobe/hairEngine.ts`) so Apex WebGPU renders identical glossy R + TRT + TT
  * backlit anisotropic hair cards without relying on WebGL `onBeforeCompile`.
  */
-export function livingHairMaterial(source: THREE.Material): THREE.MeshPhysicalNodeMaterial {
+export function livingHairMaterial(source: THREE.Material, against = true, perObject = false): THREE.MeshPhysicalNodeMaterial {
   const mat = new THREE.MeshPhysicalNodeMaterial();
   for (const key in source) {
     if (key === 'onBeforeCompile' || key === 'customProgramCacheKey') continue;
@@ -145,6 +197,10 @@ export function livingHairMaterial(source: THREE.Material): THREE.MeshPhysicalNo
   const ttCol = ud.hairTtColor?.value ?? new THREE.Color(0x6e4830);
   const uTrt = uniform(trtCol) as N;
   const uTt = uniform(ttCol) as N;
+  if (perObject) {
+    uTrt.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { const c = (object.userData.living as LivingPart | undefined)?.twice; if (c !== undefined) trtCol.setHex(c); });
+    uTt.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { const c = (object.userData.living as LivingPart | undefined)?.once; if (c !== undefined) ttCol.setHex(c); });
+  }
   mat.userData = { ...source.userData, livingHair: true };
 
   const hUv: N = uv();
@@ -212,16 +268,41 @@ export function livingHairMaterial(source: THREE.Material): THREE.MeshPhysicalNo
     return vec3(1.0, 0.97, 0.93).mul(specR)
       .add(uTrt.mul(specTRT.add(multiScatter)))
       .add(uTt.mul(specTT.add(rim)))
-      .mul(tipMask).mul(aoScale);
+      .mul(tipMask).mul(aoScale).mul(float(1).sub(hairLightAmount));               // the fixed lights, for comparing: hairLight.ts uses the scene's own
   })();
+  // the sky on the scales: at the WebGL look's quarter strength near-black hair got next to nothing from it and the crown went to pure black
+  mat.envMapIntensity = 0.8; mat.specularIntensity = 0.45;
+  // Two faults made the crown pure black whatever the light (2026-12-27). A strand card's triangles run the other way round from its normals
+  // (hairEngine: side = tangent x facing), so three, which turns a two-sided surface's normal by its winding, lit hair from inside the head.
+  // And its WebGPU sheen divides by nothing where the light and the eye are both behind that normal; `body` in hairLight.ts does sheen's work here.
+  // The hair's own normals point out of the head whichever way a card is wound, so three's turning is undone (turned twice is not turned at all).
+  // A strand on the far side of a curl then points away from the eye, and such a surface mirrors the whole sky (blue hair, 2026-12-27): it is turned just far
+  // enough to be seen, which leaves the light on it where it was.
+  if (against) mat.normalNode = Fn(() => { const own: N = (materialNormal as N).mul(faceDirection as N).toVar(), V: N = normalize(positionView.negate()); return normalize(own.add(V.mul(max(float(0.3).sub(dot(own, V)), 0.0)))); })();
+  mat.sheen = 0;
+  const relight = (m: THREE.MeshPhysicalNodeMaterial): void => lightAsHair(m, { prop: propSample, once: uTt, twice: uTrt }); if (perObject) relights.set(mat, { was: mat.setupLightingModel, relight }); relight(mat);
   void cameraPosition;
   mat.needsUpdate = true;
   return mat;
 }
 
+/** true where a mesh's triangles run the other way round from its normals (a few dozen of them asked) */
+export function woundAgainst(g: THREE.BufferGeometry): boolean {
+  const P = g.getAttribute('position'), Nn = g.getAttribute('normal'), I = g.index, n = (I ? I.count : P.count) / 3, a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(); if (!Nn) return false;
+  let vote = 0;
+  for (let t = 0, step = Math.max(1, Math.floor(n / 60)); t < n; t += step) {
+    const [i, j, k] = [0, 1, 2].map((q) => (I ? I.getX(t * 3 + q) : t * 3 + q));
+    a.fromBufferAttribute(P, i); b.fromBufferAttribute(P, j).sub(a); c.fromBufferAttribute(P, k).sub(a); vote += Math.sign(b.cross(c).dot(a.fromBufferAttribute(Nn, i)));
+  }
+  return vote < 0;
+}
+
 /** Upgrade all AAA hair card meshes (`userData.isAaaHair`) under `root` to WebGPU Dual-Scattering Marschner node materials. */
 export function livingHairOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMaterial[] {
   const created: THREE.MeshPhysicalNodeMaterial[] = [];
+  // short crops: single hairs in one mesh, for the stack of fur layers other renderers get
+  const crops: THREE.Object3D[] = []; root.traverse((o) => { if (o.userData.livingCrop) crops.push(o); });
+  for (const fur of crops) { const crop = (fur.userData.livingCrop as () => THREE.Object3D)(); fur.userData.livingCrop = undefined; fur.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } }); fur.clear(); for (const m of [...crop.children]) fur.add(m); }
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
@@ -238,7 +319,7 @@ export function livingHairOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMa
  * A node material for a face: the given material's look (every property copied, as three's own conversion does)
  * as a MeshSSSNodeMaterial, with the wrinkles, blood and thin flesh added. The geometry must carry `faceCoord`.
  */
-export function livingSkinMaterial(source: THREE.Material, faceMm: [number, number], opts: { teeth?: boolean } = {}): THREE.MeshSSSNodeMaterial {
+export function livingSkinMaterial(source: THREE.Material, faceMm: [number, number], opts: { teeth?: boolean; perObject?: boolean } = {}): THREE.MeshSSSNodeMaterial {
   const mat = new THREE.MeshSSSNodeMaterial();
   for (const key in source) {
     if (key === 'onBeforeCompile' || key === 'customProgramCacheKey') continue;
@@ -251,14 +332,24 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
   const wrinkle = uniformArray([0, 0, 0, 0, 0, 0], 'float') as N;
   const blood = uniform(0) as N;
   const mm = uniform(new THREE.Vector2(faceMm[0], faceMm[1])) as N;
+  // one shader for a whole cast: what is each figure's own is read from the figure as it is drawn (livingCast.ts)
+  const own = (object: THREE.Object3D): LivingPart | undefined => object.userData.living as LivingPart | undefined;
+  const upper = uniform(new THREE.Vector3()) as N, lower = uniform(new THREE.Vector3()) as N, metre = uniform(1) as N;
+  if (opts.perObject) {
+    upper.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { const w = own(object)?.wrinkle; if (w) upper.value.set(w[0], w[1], w[2]); else upper.value.set(0, 0, 0); });
+    lower.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { const w = own(object)?.wrinkle; if (w) lower.value.set(w[3], w[4], w[5]); else lower.value.set(0, 0, 0); });
+    blood.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { blood.value = own(object)?.blood ?? 0; });
+    metre.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { metre.value = own(object)?.metre ?? 1; });
+    mm.onObjectUpdate(({ object }: { object: THREE.Object3D }) => { const v = own(object)?.mm; if (v) mm.value.set(v[0], v[1]); });
+  }
   mat.userData = { ...source.userData, wrinkle: { get value() { return wrinkle.array; } }, blood, livingSkin: true };
 
   const fc: N = attribute('faceCoord', 'vec3');
-  const W = (i: number): N => wrinkle.element(i);
+  const W = (i: number): N => (opts.perObject ? [upper.x, upper.y, upper.z, lower.x, lower.y, lower.z][i] : wrinkle.element(i));
 
   /** how deep the skin is creased here, in metres */
   const depth: N = Fn(() => {
-    const on: N = smoothstep(0.9, 1.0, fc.z);
+    const on: N = clamp(fc.z, 0.0, 1.0);
     const x: N = fc.x, y: N = fc.y, ax: N = abs(x), side: N = step(0.0, x);
     // forehead: four lines that wander a little
     const fy: N = y.add(sin(x.mul(3.1).add(y.mul(5.0))).mul(0.03));
@@ -281,7 +372,7 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
   const g2 = (u: N, s: number): N => u.div(s).mul(u.div(s));
   /** where on the face: [pores' size and depth 0…1, base roughness] */
   const region: N = Fn(() => {
-    const on: N = smoothstep(0.9, 1.0, fc.z), x: N = fc.x, ax: N = abs(x), y: N = fc.y;
+    const on: N = clamp(fc.z, 0.0, 1.0), x: N = fc.x, ax: N = abs(x), y: N = fc.y;
     const nose: N = exp(g2(ax, 0.42).add(g2(y.add(0.45), 0.5)).negate());
     const cheek: N = exp(g2(ax.sub(1.15), 0.55).add(g2(y.add(0.45), 0.5)).negate());
     const brow: N = exp(g2(ax, 1.3).add(g2(y.sub(0.8), 0.45)).negate());
@@ -295,16 +386,23 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
   })().toVar();
 
   // the fine relief, in metres: pores (cells ~0.5 mm across, dents up to ~20 µm) and a finer grain
-  const P: N = positionGeometry;
+  const P: N = opts.perObject ? positionGeometry.mul(metre) : positionGeometry;           // (a packed file keeps its points in a unit of its own)
   const PORE = 1900.0, GRAIN = 5200.0;
-  const fine: N = clamp(length(fwidth(P)).mul(PORE), 0.0, 4.0);
+  // how much skin one pixel covers, from the distance and the slope. (Measured by the change from pixel to pixel it is one number per triangle, and beside each
+  // other one triangle had pores and the next had none: a saw's edge of light on the forehead, there or gone with every step of the camera, 2026-12-27.)
+  const pixel: N = positionView.z.negate().mul(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y)), slope: N = clamp(abs(dot(normalViewGeometry, normalize(positionView))), 0.25, 1.0);
+  const fine: N = clamp(pixel.div(slope).mul(1.35).mul(PORE), 0.0, 4.0);
   const show: N = smoothstep(1.3, 0.55, fine).toVar();           // fades before it would shimmer (fine ≈ 2 px per pore cell)
   const micro: N = Fn(() => {
-    const f1: N = mx_worley_noise_float(P.mul(PORE), 0.9);
-    const size: N = region.x;
-    const pore: N = smoothstep(float(0.12).add(size.mul(0.2)), 0.02, f1).mul(size).mul(0.00002);
-    const grain: N = mx_noise_float(P.mul(GRAIN)).mul(0.000004).add(mx_noise_float(P.mul(GRAIN * 0.37)).mul(0.000006));
-    return pore.add(grain).mul(show);
+    const out: N = float(0).toVar();
+    If(show.greaterThan(0.004), () => {                            // most of the time nobody is close enough to see a pore: three noises not made
+      const f1: N = mx_worley_noise_float(P.mul(PORE), 0.9);
+      const size: N = region.x;
+      const pore: N = smoothstep(float(0.12).add(size.mul(0.2)), 0.02, f1).mul(size).mul(0.00002);
+      const grain: N = mx_noise_float(P.mul(GRAIN)).mul(0.000004).add(mx_noise_float(P.mul(GRAIN * 0.37)).mul(0.000006));
+      out.assign(pore.add(grain).mul(show));
+    });
+    return out;
   })().toVar();
 
   // teeth and tongue (a contract body's mouth pieces): 0 elsewhere
@@ -329,19 +427,27 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     c = c.mul(float(1).sub(gap.mul(0.6))).mul(float(0.88).add(round.mul(0.12)));
     c = mix(c, col('#b25a63').mul(float(0.8).add(round.mul(0.2))), gum);
     c = c.mul(mix(float(1), float(0.35), smoothstep(12.0, 42.0, ts)));        // the arch runs back into the mouth's dark
-    return mix(c, col('#8a3f48').mul(0.3), isTongue);                          // the tongue, in the mouth's shade
+    c = c.mul(0.74);                                                            // behind the lips, not in front of them
+    // the tongue and the mouth's lining: wet flesh that loses the light with every millimetre behind the lips
+    const dark: N = exp(max(ts.sub(12.0), 0.0).div(17.0).negate()).mul(0.6).add(0.03);
+    return mix(c, mix(col('#a8525a'), col('#8c4044'), step(3.5, tz.z)).mul(dark), isTongue);
   })().toVar() : vec3(0, 0, 0);
 
   // Subtle oral cavity bounce light on teeth (0.05 prevents dark shadow crush without glowing bright white through parted lips!)
   if (opts.teeth) mat.emissiveNode = teethRgb.mul(isTooth.mul(float(1).sub(isTongue)).mul(0.05));
-  mat.roughnessNode = mix(clamp(region.y.add(float(1).sub(show).mul(0.06)).add(micro.mul(1500.0)), 0.25, 0.85), mix(float(0.2), float(0.34), isTongue), isTooth);
+  mat.roughnessNode = mix(clamp(region.y.add(skinLightAmount.mul(0.03)).add(float(1).sub(show).mul(0.06)).add(micro.mul(1500.0)), 0.25, 0.85), mix(float(0.2), float(0.34), isTongue), isTooth);
 
+  // inside the mouth there is no sky to mirror: wet as it is, it shone blue-grey
+  if (opts.teeth) {
+    const inside: N = exp(max(abs(tz.x).sub(12.0), 0.0).div(17.0).negate()).mul(0.3), shut: N = mix(mix(float(1), float(0.55), isTooth), inside, isTongue);
+    mat.aoNode = shut; mat.specularIntensityNode = float(mat.specularIntensity).mul(shut); mat.clearcoatNode = float(mat.clearcoat).mul(shut); mat.sheenNode = vec3(mat.sheenColor.r, mat.sheenColor.g, mat.sheenColor.b).mul(mat.sheen).mul(float(1).sub(isTooth));
+  }
   // colour: a crease holds a little shade; the blood under the skin
   mat.colorNode = Fn(() => {
     const base: N = materialColor;
     const skinBase: N = useVertCol ? base.rgb.mul(vertexColor().rgb) : base.rgb;
     let rgb: N = skinBase.mul(float(1).sub(min(0.3, depth.add(micro.mul(float(1).sub(isTooth)).mul(6.0)).mul(420.0))));
-    const bx: N = abs(fc.x), by: N = fc.y, on: N = smoothstep(0.9, 1.0, fc.z), side: N = step(0.0, fc.x);
+    const bx: N = abs(fc.x), by: N = fc.y, on: N = clamp(fc.z, 0.0, 1.0), side: N = step(0.0, fc.x);
     const g = (u: N, s: number): N => u.div(s).mul(u.div(s));
     const cheek: N = exp(g(bx.sub(1.25), 0.7).add(g(by.add(0.5), 0.45)).negate());
     const nose: N = exp(g(bx, 0.45).add(g(by.add(0.45), 0.3)).negate());
@@ -361,14 +467,19 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     const sx: N = positionView.dFdx(), sy: N = positionView.dFdy();
     const h: N = depth.add(micro.mul(float(1).sub(isTooth))).negate(), bx: N = h.dFdx(), by: N = h.dFdy();
     const r1: N = cross(sy, n), r2: N = cross(n, sx);
-    const det: N = dot(sx, r1).mul(faceDirection as N);
-    return normalize(abs(det).mul(n).sub(sign(det).mul(r1.mul(bx).add(r2.mul(by)))));
+    const det: N = dot(sx, r1).mul(faceDirection as N), size: N = abs(det).add(1e-12);
+    // (a sliver seen edge-on has next to no size on screen, and its dent came out as a spike: no dent tips the skin further than this)
+    const dent: N = r1.mul(bx).add(r2.mul(by)).toVar(), held: N = dent.mul(min(float(1), size.mul(0.8).div(max(length(dent), 1e-20))));
+    const own: N = normalize(size.mul(n).sub(sign(det).mul(held))).toVar(), V: N = normalize(positionView.negate());
+    // Skin that is seen faces the eye, if only just. The smooth normal of a tight fold (under the upper lid) can point away from it, and where the sun is
+    // behind that normal too, three's sheen divides nothing by nothing: a black, speckled hole over the eye (2026-12-27)
+    return normalize(own.add(V.mul(max(float(0.05).sub(dot(own, V)), 0.0))));
   })();
 
   // thin flesh: ONLY the outer ear pinna and nose wings let subtle warm crimson-rose backlight through
   // (calibrated for high-intensity outdoor HDR sunlight ~4-6x so backlit ears never clip to yellow-white!)
   const thin: N = Fn(() => {
-    const on: N = smoothstep(0.9, 1.0, fc.z), ax: N = abs(fc.x), y: N = fc.y;
+    const on: N = clamp(fc.z, 0.0, 1.0), ax: N = abs(fc.x), y: N = fc.y;
     const ear: N = on.mul(smoothstep(2.15, 2.65, ax)).mul(smoothstep(-0.72, -0.34, y)).mul(smoothstep(0.06, -0.18, y));
     const wing: N = on.mul(exp(ax.sub(0.42).div(0.14).mul(ax.sub(0.42).div(0.14)).add(y.add(0.62).div(0.16).mul(y.add(0.62).div(0.16))).negate()));
     return clamp(ear.add(wing.mul(0.55)), 0.0, 1.0);
@@ -378,6 +489,14 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
   mat.thicknessPowerNode = float(3.8);
   mat.thicknessScaleNode = float(0.22);
   mat.thicknessAttenuationNode = float(0.25);
+  // how tightly the flesh turns (1/mm), for the light that wanders in it (skinLight.ts)
+  const curve: N = Fn(() => {
+    const on: N = clamp(fc.z, 0.0, 1.0), ax: N = abs(fc.x), y: N = fc.y;
+    const nose: N = exp(g2(ax, 0.3).add(g2(y.add(0.5), 0.3)).negate()), lips: N = exp(g2(ax, 0.62).add(g2(y.add(1.0), 0.17)).negate()), lids: N = exp(g2(ax.sub(1.0), 0.5).add(g2(y.sub(0.06), 0.16)).negate());
+    const ear: N = smoothstep(2.0, 2.4, ax);
+    return mix(float(1 / 30), clamp(float(1 / 60).add(nose.mul(1 / 11)).add(lips.mul(1 / 9)).add(lids.mul(1 / 12)).add(ear.mul(1 / 7)), 1 / 120, 1 / 4), on);
+  })();
+  const relight = (m: THREE.MeshPhysicalNodeMaterial): void => lightAsSkin(m, { curve, skin: float(1).sub(isTooth), down: clamp(fc.z, 0.0, 1.0) }); if (opts.perObject) relights.set(mat, { was: mat.setupLightingModel, relight }); relight(mat);
   mat.needsUpdate = true;
   return mat;
 }

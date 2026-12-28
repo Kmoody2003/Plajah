@@ -22,6 +22,13 @@ export interface InteriorPbrSet {
 export type InteriorTexKind = 'nappa' | 'quilted' | 'carbon' | 'walnut' | 'alcantara' | 'brushed' | 'carpet';
 
 const _cache = new Map<string, InteriorPbrSet>();
+/** a kind's three pictures, painted once however often it repeats (each repeat used to paint them again, ~60 ms) */
+const _painted = new Map<InteriorTexKind, [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement]>();
+/** paint them ahead, one a step: eleven sets in a row held the game 0.4 s when the first car's cabin was built */
+export async function warmInterior(rest: () => Promise<void>): Promise<void> {
+  if (typeof document === 'undefined') return;
+  for (const k of ['nappa', 'quilted', 'carbon', 'walnut', 'alcantara', 'brushed', 'carpet'] as const) if (!_painted.has(k)) { await rest(); paint(k); }
+}
 
 function hash2(x: number, y: number, seed: number): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
@@ -94,7 +101,14 @@ export function getInteriorPbrSet(kind: InteriorTexKind, repeatX = 2, repeatY = 
   const key = `${kind}:${repeatX}:${repeatY}`;
   const hit = _cache.get(key);
   if (hit) return hit;
+  const [a, n, r] = paint(kind);
+  const set: InteriorPbrSet = { map: finishTex(a, true, repeatX, repeatY), normalMap: finishTex(n, false, repeatX, repeatY), roughnessMap: finishTex(r, false, repeatX, repeatY) };
+  _cache.set(key, set);
+  return set;
+}
 
+function paint(kind: InteriorTexKind): [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement] {
+  const had = _painted.get(kind); if (had) return had;
   const S = 256;
   const [aCanvas, aCtx] = makeCanvas(S);
   const [rCanvas, rCtx] = makeCanvas(S);
@@ -203,11 +217,7 @@ export function getInteriorPbrSet(kind: InteriorTexKind, repeatX = 2, repeatY = 
   rCtx.putImageData(rImg, 0, 0);
   const nCanvas = buildNormalFromHeight(height, S, normalStrength);
 
-  const set: InteriorPbrSet = {
-    map: finishTex(aCanvas, true, repeatX, repeatY),
-    normalMap: finishTex(nCanvas, false, repeatX, repeatY),
-    roughnessMap: finishTex(rCanvas, false, repeatX, repeatY),
-  };
-  _cache.set(key, set);
-  return set;
+  const out: [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement] = [aCanvas, nCanvas, rCanvas];
+  _painted.set(kind, out);
+  return out;
 }

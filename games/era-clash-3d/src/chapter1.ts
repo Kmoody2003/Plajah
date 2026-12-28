@@ -1,4 +1,4 @@
-import { bakeArchitectureLight } from './core/architectureLight';
+import { bakeArchitectureLightPaced } from './core/architectureLight';
 // Chapter I, "Smoke Over the Valley" (The coastal villages): the shore where the wakō land, the village road
 // with its storehouses burning and the watchtower bell, then the climb to the hilltop of the Kyoto Dusk painting
 // (stage-japan.webp): the wooden platform, the five-storey pagoda and the cherry trees, with the painting itself
@@ -387,8 +387,8 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const earth = weatherBuilding(builtMaterial('shikkui', { tint: [0.47, 0.39, 0.3], rough: 1.25, bump: 1.6 }), 'plaster', { flake: 0.1, stain: 0.6 });
   // and their dark timber: weathered overlapping shitami-ita boards (tools/arch); sumi-black stays on kura and castle
   const shitami = weatherBuilding(builtMaterial('timber', { tint: [0.21, 0.165, 0.122] }), 'timber', { silver: 0.35, moss: 0.1 });
-  const village = buildVillage({
-    heightAt, roadX, mats: { wood, darkWood: shitami, plaster: earth, thatch, tile, boardRoof, kit },
+  const village = await buildVillage({
+    rest: yieldTick, heightAt, roadX, mats: { wood, darkWood: shitami, plaster: earth, thatch, tile, boardRoof, kit },
     z0: OTSU.wallZ + 3, z1: OTSU.townZ1, rows: [7.6, 15.8, 24.2], plaza: PLAZA, huddleZ: [OTSU.plaza.z, 8, 31],
     streets: [...MERCHANT_STREETS, ...hill.streets], keepOutRect: hill.keepOutRect,
     keepOut: (x, z, r) => (Math.abs(z - CANAL.z) < CANAL.half + 1.4 + r && x > CANAL.west - 3 && x < CANAL.east + 3)
@@ -633,9 +633,9 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   at(collide(pagoda), 26, 152);
   await yieldTick();
   // every kit part is in: merge them, then bake sky light and shade into the town, its relief and the temple together
-  kit.merge();
-  bakeArchitectureLight([village.group, otsu.group, hill.group, castleHill.group, canal.group, channel.group, river.group, kit.group, kit.relief],
-    [wood, darkWood, plaster, earth, shitami, stoneMat, tile, boardRoof, thatch, lacquer, quayMat, kitSurf.stone, kitSurf.quoin, kitSurf.board, kitSurf.ridge]);
+  kit.merge(); await yieldTick();
+  await bakeArchitectureLightPaced([village.group, otsu.group, hill.group, castleHill.group, canal.group, channel.group, river.group, kit.group, kit.relief],
+    [wood, darkWood, plaster, earth, shitami, stoneMat, tile, boardRoof, thatch, lacquer, quayMat, kitSurf.stone, kitSurf.quoin, kitSurf.board, kitSurf.ridge], yieldTick);
   kit.finish(); group.add(kit.group);
   joinTown([village.group, otsu.group, hill.group, castleHill.group, canal.group, channel.group, river.group, kit.group], group);
 

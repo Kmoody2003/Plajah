@@ -3,7 +3,12 @@ import * as THREE from 'three/webgpu';
 // Bake static sky visibility and a warm diffuse ground return into the merged
 // buildings. No extra render pass, shadow map, or per-frame ray queries.
 // Only the town's world-space batches qualify. Props and animated parts move.
-export function bakeArchitectureLight(groups: THREE.Group[], surfaces: THREE.Material[]) {
+export function bakeArchitectureLight(groups: THREE.Group[], surfaces: THREE.Material[]) { for (const _ of bakeSteps(groups, surfaces)); }
+/** the same bake a piece at a time, `rest` awaited once 12 ms are spent: the whole town at once held the opening for 1.2 s */
+export async function bakeArchitectureLightPaced(groups: THREE.Group[], surfaces: THREE.Material[], rest: () => Promise<void>): Promise<void> {
+  let from = performance.now(); for (const _ of bakeSteps(groups, surfaces)) if (performance.now() - from > 12) { await rest(); from = performance.now(); }
+}
+function* bakeSteps(groups: THREE.Group[], surfaces: THREE.Material[]): Generator<void, void> {
   const allowed = new Set(surfaces);
   const meshes: THREE.Mesh[] = [];
   const bounds = new THREE.Box3();
@@ -14,7 +19,7 @@ export function bakeArchitectureLight(groups: THREE.Group[], surfaces: THREE.Mat
     const g = m.geometry;
     if (!g.boundingBox) g.computeBoundingBox();
     bounds.union(g.boundingBox!);
-    meshes.push(m);
+    meshes.push(m); yield;
   }
   if (!meshes.length) return;
   const scale = 2, x0 = bounds.min.x - 4, z0 = bounds.min.z - 4;
@@ -25,6 +30,7 @@ export function bakeArchitectureLight(groups: THREE.Group[], surfaces: THREE.Mat
   for (const {geometry: g} of meshes) {
     const p = g.attributes.position, idx = g.index;
     for (let i = 0, n = idx?.count ?? p.count; i < n; i += 3) {
+      if (i % 6000 === 5997) yield;
       const a = idx ? idx.getX(i) : i, b = idx ? idx.getX(i+1) : i+1, c = idx ? idx.getX(i+2) : i+2;
       const x = (p.getX(a)-x0)*scale, z = (p.getZ(a)-z0)*scale;
       const u = (p.getX(b)-p.getX(a))*scale, v = (p.getZ(b)-p.getZ(a))*scale;
@@ -47,6 +53,7 @@ export function bakeArchitectureLight(groups: THREE.Group[], surfaces: THREE.Mat
     // WebGPU supports unorm8x4, not three packed bytes per vertex.
     const rgb = new Uint8Array(p.count * 4).fill(255);
     for (let i = 0; i < p.count; i++) {
+      if (i % 4000 === 3999) yield;
       const x = (p.getX(i)-x0)*scale, z = (p.getZ(i)-z0)*scale;
       const nx = n.getX(i), nz = n.getZ(i), ny = n.getY(i);
       let cover = 0;

@@ -43,6 +43,10 @@ A CPU profile of 15 s of racing (dev server, NVIDIA, ~6 fps) breaks down as foll
 
 **Conclusion:** the game is still assembling its world during the race. No GPU-side change gets to 60 fps until world construction, shader builds and first-draw uploads are out of the frame. That is the World Compiler's job.
 
+## One engine rule (Kenne, December 28)
+
+Playkit and the Plajah renderer power every version: browser, desktop app, Android, iOS and XR/VR headsets, from the same code. World blocks and the level loader are built once for all of them. Only texture sharpness, view distance, shadows and resolution differ per device. The loader takes its limits (memory, work per frame, reach) from the device, headsets included.
+
 ## World Compiler
 
 A build-time pass (`games/apex/tools/compileWorld.ts`, library in `playkit/world/compiler/`) runs the same builders Apex runs at boot, headless, and writes their output into PJPK cells. The runtime then loads ready geometry instead of generating it.

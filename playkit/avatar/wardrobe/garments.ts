@@ -4,6 +4,8 @@
  * keeps the body's skin weights and body-shape blend shapes, so it fits every body, follows every slider and moves
  * with every pose. Skirts and collars are extra geometry on top.
  */
+import { neckEdge, neckRing, sewBand, sewCollar, type Collar } from './edgeCollar';
+import { followAlong, letOut, openEdges, scraps, smoothAlong, spanAcross, weld } from './edgeTrim';
 import * as THREE from 'three';
 import { REGION, type BodyMap } from './bodyMap';
 import { fabricMaterial, type FabricSpec } from './fabrics';
@@ -37,6 +39,8 @@ export interface GarmentTemplate {
   cut: CutRule;
   /** how far the layer stands off the skin, metres */
   offset: number;
+  /** a boot whose shaft goes under the trouser leg: thin there, or it stands out through it */
+  shaftUnder?: boolean;
   /** extra geometry */
   skirt?: { length: number; flare: number; /** torsoH of the band it hangs from (default the cut's top) */ at?: number; /** down to the ankle bone (length ignored) */ toAnkle?: boolean; /** how far above the ankle the hem stops (m, default 0.015) */ hem?: number; /** ease around the legs (m, default 0.012) */ ease?: number };
   /** kimono sleeves (tamoto): the underside of the sleeve hangs this far below the arm, metres, a bag from shoulder to cuff */
@@ -117,7 +121,7 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   heel: { id: 'heel', slot: 'feet', offset: 0.006, cut: { feet: true }, sole: 0.012, soleColor: '#141414' },
   sandal: { id: 'sandal', slot: 'feet', offset: 0.004, cut: { feet: true }, sole: 0.02, soleColor: '#5a4632' },
   tabi: { id: 'tabi', slot: 'feet', offset: 0.0045, cut: { feet: true, shaft: 0.9 }, sole: 0.014, soleColor: '#c4ad80' },
-  raceBoot: { id: 'raceBoot', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.86 }, sole: 0.012, soleColor: '#1a1a1a' },
+  raceBoot: { id: 'raceBoot', slot: 'feet', offset: 0.009, shaftUnder: true, cut: { feet: true, shaft: 0.86 }, sole: 0.012, soleColor: '#1a1a1a' },
   gloves: { id: 'gloves', slot: 'hands', offset: 0.004, cut: { hands: true } },
 };
 
@@ -132,7 +136,7 @@ export function coverMask(map: BodyMap, cut: CutRule): Uint8Array {
     if ((r === REGION.torso || r === REGION.pelvis) && cut.torso) on = H[i] >= cut.torso[0] && H[i] <= cut.torso[1];
     else if (r === REGION.neck) on = !!cut.neck && H[i] <= 1.12;
     else if (r === REGION.upperArm || r === REGION.forearm) {
-      on = !!cut.arms && A[i] <= cut.arms;
+      on = (!!cut.arms && A[i] <= cut.arms) || (!!cut.hands && r === REGION.forearm && A[i] >= 0.9);      // a glove has a cuff, under the sleeve's end
       if (!on && cut.torso && r === REGION.upperArm && A[i] < 0.08) on = H[i] >= cut.torso[0] && H[i] <= cut.torso[1];   // the shoulder cap
     } else if (r === REGION.hand) on = !!cut.hands || (!!cut.arms && cut.arms >= 0.99 && A[i] <= 1.03);
     else if (r === REGION.thigh || r === REGION.shin) {
@@ -175,12 +179,21 @@ export function coverMask(map: BodyMap, cut: CutRule): Uint8Array {
 /** `staticShape`: the body's shape won't change after dressing (a cast avatar whose shape is baked), so the garment
  *  carries one blend shape, `body_static`, the body shapes in use now summed at their weights (weight 1). */
 export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec, staticShape = false): THREE.SkinnedMesh {
+  const s = garmentSteps(map, t, fabric, staticShape); let r = s.next(); while (!r.done) r = s.next(); return r.value;
+}
+/** the same garment a few milliseconds at a time (in one go a jacket held a running game for 0.8 s) */
+export function* garmentSteps(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec, staticShape = false): Generator<void, THREE.SkinnedMesh> {
   const body = map.body, g = body.geometry;
   const mask = coverMask(map, t.cut);
   const idx = map.index;
   const remap = new Int32Array(map.count).fill(-1);
   const keep: number[] = [];
   const tris: number[] = [];
+  const tailored = t.slot !== 'feet' && t.slot !== 'hands';
+  if (tailored) {                                          // a triangle or two cut off from the rest is no cloth: leave the skin there
+    const cut: number[] = []; for (let k = 0; k < idx.length; k += 3) if (mask[idx[k]] && mask[idx[k + 1]] && mask[idx[k + 2]]) cut.push(idx[k], idx[k + 1], idx[k + 2]);
+    const bit = scraps(cut, weld(map.pos, map.count)); for (let k = 0; k < bit.length; k++) if (bit[k]) mask[cut[k * 3]] = mask[cut[k * 3 + 1]] = mask[cut[k * 3 + 2]] = 0;
+  }
   for (let k = 0; k < idx.length; k += 3) {
     const a = idx[k], b = idx[k + 1], c = idx[k + 2];
     if (!(mask[a] && mask[b] && mask[c])) continue;
@@ -223,10 +236,16 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     }
     nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
   }
+  // open edges, points matched by where they lie on the body (seams shut)
+  const same = tailored ? weld(Float32Array.from({ length: n * 3 }, (_, i) => map.pos[keep[(i / 3) | 0] * 3 + i % 3]), n) : null, edges = same && openEdges(tris, same);
+  if (same && edges) smoothAlong(pos, edges, same);
+  // Cloth is one sheet across a texture seam. Its doubled points smoothed on their own drew apart (a presenter's jacket split 29 mm down the back):
+  // everything that smooths works on the first of each pair, and the others are put where it went
+  const sheet = same ? tris.map((j) => same[j]) : tris, shut = (f: Float32Array): void => { if (same) for (let j = 0; j < n; j++) { const s = same[j]; if (s !== j) { f[j * 3] = f[s * 3]; f[j * 3 + 1] = f[s * 3 + 1]; f[j * 3 + 2] = f[s * 3 + 2]; } } };
   if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
-  else {
+  else if (t.slot !== 'hands') {                                          // (a glove is skin-tight: draped as loose cloth its thumb shrank 6 mm into the hand)
     const flat = t.cinch ? pos.slice() : null;
-    drape(pos, tris, n, keep, map, P, N, t); hang(pos, tris, n, keep, map, P, t);
+    yield* drape(pos, sheet, n, keep, map, P, N, t); yield; hang(pos, sheet, n, keep, map, P, t); shut(pos); yield;
     if (flat && t.cinch) {
       const [lo, hi] = t.cinch;
       for (let j = 0; j < n; j++) {
@@ -261,6 +280,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     for (let j = 0; j < n; j++) for (let c = 0; c < src.itemSize; c++) out[j * src.itemSize + c] = src.array[keep[j] * src.itemSize + c];
     geo.setAttribute(name, new THREE.BufferAttribute(out, src.itemSize, src.normalized));
   }
+  if (same && edges) { const si = geo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined, sw = geo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined; if (si && sw && si.itemSize === 4) followAlong(si, sw, edges, same); }
   // body-shape blend shapes only (the face's are not needed on clothes)
   const dict = body.morphTargetDictionary ?? {};
   const names = Object.keys(dict).filter((k) => (k.startsWith('body_') || k.startsWith('sculpt_'))
@@ -270,12 +290,13 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   // Keep vertices adjacent to a torso↔limb seam (armholes & hip/thigh seams) unsmoothed so
   // blendshapes match seamlessly across armhole triangles without tearing or pinching the shoulders!
   const seamPin = new Uint8Array(n);
-  for (let k = 0; k < tris.length; k += 3) {
-    const a = tris[k], b = tris[k + 1], c = tris[k + 2];
+  for (let k = 0; k < sheet.length; k += 3) {
+    const a = sheet[k], b = sheet[k + 1], c = sheet[k + 2];
     const pa = partOf(map, keep[a]), pb = partOf(map, keep[b]), pc = partOf(map, keep[c]);
     if (pa !== pb || pb !== pc || pa !== pc) { seamPin[a] = seamPin[b] = seamPin[c] = 1; }
   }
-  const partNb = partNeighbours(map, tris, n, keep);
+  yield;
+  const partNb = partNeighbours(map, sheet, n, keep);
   // Expand seam pin 1 ring inward on torso so the transition from trunk smoothing to arms/legs is smooth
   const seamRing = Uint8Array.from(seamPin);
   for (let j = 0; j < n; j++) {
@@ -291,6 +312,9 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) out[j * 3 + c] = src.array[keep[j] * 3 + c];
     return out;
   });
+  // where the skin under each point goes for the body being dressed, before any smoothing
+  const under = new Float32Array(n * 3);
+  if (tailored) names.forEach((k, s) => { const w = body.morphTargetInfluences?.[dict[k]] ?? 0; if (w) for (let i = 0; i < under.length; i++) under[i] += shapes[s][i] * w; });
   // a static shape is worn as one blend shape, the weighted sum of the ones in use (at weight 1): the smoothing is
   // linear, so smoothing the sum once is the same as smoothing each and summing
   const wts = names.map((k) => body.morphTargetInfluences?.[dict[k]] ?? 0);
@@ -302,11 +326,49 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     wts.length = 0; wts.push(1);
   }
   // cloth over a shape doesn't follow its small detail either (the bust's nipples, the navel): relax the shapes too
-  if (torso) smoothFields(shapes, torso, 140);
+  // (a few shapes at a time: each is smoothed on its own, so the numbers are the same)
+  if (torso) for (let i = 0; i < shapes.length; i += 4) { yield; smoothFields(shapes.slice(i, i + 4), torso, 140); }
+  shapes.forEach(shut);
+  if (same && edges) for (const f of shapes) smoothAlong(f, edges, same);        // the body's shape moves an edge as evenly as the edge was cut
+  if (tailored) {
+    // Smoothing each shape for itself can sum to cloth inside the skin (a presenter's chest came through her shirt and jacket): held up against the
+    // body as it is now, whatever is too near is let out, and its neighbours with it, so the cloth stays smooth
+    const least = t.slot === 'outer' ? t.offset * 0.85 : t.offset * 0.5, out = new Float32Array(n), worn = new Float32Array(n * 3);
+    shapes.forEach((f, s) => { const w = wts[s]; if (w) for (let i = 0; i < worn.length; i++) worn[i] += f[i] * w; });
+    for (let j = 0; j < n; j++) {
+      const v = keep[j]; let d = 0; for (let c = 0; c < 3; c++) d += (pos[j * 3 + c] + worn[j * 3 + c] - (P.array[v * 3 + c] + under[j * 3 + c])) * nor[j * 3 + c];
+      out[j] = Math.max(0, Math.min(0.03, least - d));
+    }
+    letOut(out, tris, same!, 8, 3);
+    // (points doubled along a seam go out the same way, or the seam opens)
+    const way = new Float32Array(n * 3); for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) way[same![j] * 3 + c] += nor[j * 3 + c];
+    for (let j = 0; j < n; j++) if (out[j]) { const s = same![j] * 3, l = Math.hypot(way[s], way[s + 1], way[s + 2]) || 1; for (let c = 0; c < 3; c++) pos[j * 3 + c] += way[s + c] / l * out[j]; }
+    // a suit or a shirt spans the points of a chest (a driver's stood out 1 cm through his). Well inside the garment the skin is not drawn (dress.ts hides it two
+    // points in from any edge, and never at the shoulders), so there the cloth may lie a little under where a point of skin would be
+    if (t.slot === 'full' || t.slot === 'top') {
+      let deep = Uint8Array.from({ length: n }, (_, j) => (edges![same![j]] ? 0 : 1)); for (let r = 0; r < 4; r++) { const next = deep.slice(); for (let k = 0; k < sheet.length; k += 3) if (!(deep[sheet[k]] && deep[sheet[k + 1]] && deep[sheet[k + 2]])) next[sheet[k]] = next[sheet[k + 1]] = next[sheet[k + 2]] = 0; deep = next; }
+      const at = new Float32Array(n * 3), dir = new Float32Array(n * 3), slack = new Float32Array(n), move = new Uint8Array(n);
+      for (let j = 0; j < n; j++) {
+        const v = keep[j], s = same![j] * 3, l = Math.hypot(way[s], way[s + 1], way[s + 2]) || 1; let d = 0;
+        for (let c = 0; c < 3; c++) { dir[j * 3 + c] = way[s + c] / l; at[j * 3 + c] = pos[j * 3 + c] + worn[j * 3 + c]; d += (at[j * 3 + c] - P.array[v * 3 + c] - under[j * 3 + c]) * dir[j * 3 + c]; }
+        slack[j] = d - least + 0.014; move[j] = partOf(map, v) === 0 && !seamRing[j] && deep[same![j]] && map.torsoH[v] < 0.86 ? 1 : 0;
+      }
+      const go = spanAcross(at, dir, slack, move, tris, same!); for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) pos[j * 3 + c] += go[j * 3 + c];
+      // ...and is lit as the cloth it now is: with the skin's own normals the points were still drawn on it in light and shade
+      const lit = new Float32Array(n * 3);
+      for (let k = 0; k < tris.length; k += 3) {
+        const [a, b, c] = [tris[k] * 3, tris[k + 1] * 3, tris[k + 2] * 3], ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+        for (let q = 0; q < 3; q++) { const s = same![tris[k + q]] * 3; lit[s] += uy * vz - uz * vy; lit[s + 1] += uz * vx - ux * vz; lit[s + 2] += ux * vy - uy * vx; }
+      }
+      geo.userData.plainCloth = move;
+      for (let j = 0; j < n; j++) if (move[j]) { const s = same![j] * 3, l = Math.hypot(lit[s], lit[s + 1], lit[s + 2]); if (l > 0) for (let c = 0; c < 3; c++) nor[j * 3 + c] = lit[s + c] / l; }
+    }
+  }
+  yield;
   geo.morphAttributes.position = shapes.map((out) => new THREE.BufferAttribute(out, 3));
   geo.morphTargetsRelative = true;
   geo.setIndex(tris);
-  const mat = fabricMaterial(fabric);
+  const mat = fabricMaterial(fabric); yield;
   if (t.sole) { mat.vertexColors = true; mat.color.set(0xffffff); }
   const mesh = new THREE.SkinnedMesh(geo, mat);
   mesh.name = `garment:${t.id}`;
@@ -319,11 +381,16 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   // extras: skirt, collar, folded 3D notched blazer lapels + button, tailored lapel/front-edge piping trim
   if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
   if (t.collar === 'eri') { const c = buildEri(map, t, fabric); if (c) mesh.add(c); }
-  else if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
+  else if (t.collar) {
+    const J = map.joints.neck, loop = t.collar === 'blazer' && edges && same && J ? neckEdge(pos, edges, same, J) : null, ring = t.collar === 'turtle' && edges && same && J ? neckRing(pos, edges, same, J) : null;
+    const c = loop ? buildSewnCollar(map, geo, sewCollar(pos, nor, loop, J!), fabric, names, shapes, wts) : ring ? buildSewnCollar(map, geo, sewBand(pos, ring, J!), fabric, names, shapes, wts) : buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c);
+  }
+  yield;
   if (t.collar === 'blazer') {
     const lapels = buildBlazerLapels(map, geo, pos, nor, keep, tris, t, fabric, names, shapes, wts);
     if (lapels) { mesh.add(lapels); mesh.userData.hasTailoredLapels = true; }
   }
+  yield;
   if (fabric.trimColor && (t.cut.open || t.collar === 'blazer')) {
     const trim = buildLapelTrim(map, geo, pos, nor, keep, tris, t, fabric.trimColor, names, shapes, wts);
     if (trim) { mesh.add(trim); mesh.userData.hasLapelTrim = true; }
@@ -337,7 +404,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
  * back out to a minimum standoff. Fitted pieces (leggings, sports bras) barely relax; jackets and coats relax the most.
  * The relaxed shape is the rest pose; the body-shape blend shapes and skinning still apply on top.
  */
-function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map: BodyMap, P: THREE.BufferAttribute, N: THREE.BufferAttribute, t: GarmentTemplate): void {
+function* drape(pos: Float32Array, tris: number[], n: number, keep: number[], map: BodyMap, P: THREE.BufferAttribute, N: THREE.BufferAttribute, t: GarmentTemplate): Generator<void, void> {
   const loose = t.id === 'leggings' || t.id === 'sportsBra' || t.id === 'gloves' ? 2 : t.slot === 'outer' ? 14 : t.slot === 'full' ? 8 : 10;
   const nb = partNeighbours(map, tris, n, keep);
   // boundary vertices (hems, cuffs, necklines) keep their place: the opening must stay where the cut put it
@@ -368,8 +435,8 @@ function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map
     }
   };
   // the same reference for every layer (so layers stay in order); smoothing stays inside each body part
-  relax(ref, 100, false, true);
-  relax(rn, 50, false);
+  for (let k = 0; k < 10; k++) { yield; relax(ref, 10, false, true); }
+  for (let k = 0; k < 5; k++) { yield; relax(rn, 10, false); }
   // each layer keeps to its own band above the (smoothed) body, so layers never cross: base layers up to 1.3 cm,
   // outerwear from 1.4 cm out
   const outer = t.slot === 'outer';
@@ -377,6 +444,7 @@ function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map
   const maxOff = outer ? (t.collar === 'blazer' ? 0.036 : 0.05) : Math.min(0.0115, t.offset * 2.2);
   const iters = loose * 5, edgeIters = Math.ceil(loose / 3);
   for (let it = 0; it < iters; it++) {
+    if (it % 8 === 0) yield;
     relax(pos, 1, it < edgeIters);
     for (let j = 0; j < n; j++) {
       let nx = rn[j * 3], ny = rn[j * 3 + 1], nz = rn[j * 3 + 2]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
@@ -385,6 +453,7 @@ function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map
       if (want !== d) { const f = want - d; pos[j * 3] += nx * f; pos[j * 3 + 1] += ny * f; pos[j * 3 + 2] += nz * f; }
     }
   }
+  yield;
   // Stitch cross-part seam rings (armholes / shoulder caps / hip-thigh seams) gently across ALL triangle
   // neighbours so torso & sleeve sides meet smoothly with zero creases or tears!
   const allNb: number[][] = Array.from({ length: n }, () => []);
@@ -781,6 +850,18 @@ function buildSkirt(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE
   mesh.userData.cloth = { name: `skirt:${t.id}`, material: mat.name, cols: seg, rows: rows + 1, wrapU: true, points, pin, maxDist,
     drive: 2.5, stretch: 2e-6, bend: 4e-4, damping: 1.2, radius: 0.01 };
   return mesh;
+}
+
+/** the tailored collar: sewn to the jacket's edge, moved by the jacket's bones and body shapes (edgeCollar.ts) */
+function buildSewnCollar(map: BodyMap, garment: THREE.BufferGeometry, c: Collar, fabric: FabricSpec, names: string[], shapes: Float32Array[], wts: number[]): THREE.SkinnedMesh {
+  const geo = new THREE.BufferGeometry(), take = (src: ArrayLike<number>, size: number, out: Float32Array | Uint16Array) => { c.from.forEach((j, i) => { for (let k = 0; k < size; k++) out[i * size + k] = src[j * size + k]; }); return out; };
+  geo.setAttribute('position', new THREE.BufferAttribute(c.pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2)); geo.setIndex(c.tris); geo.computeVertexNormals();
+  const n = c.from.length, si = garment.getAttribute('skinIndex'), sw = garment.getAttribute('skinWeight');
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(take(si.array, 4, new Uint16Array(n * 4)), 4)); geo.setAttribute('skinWeight', new THREE.BufferAttribute(take(sw.array, 4, new Float32Array(n * 4)), 4));
+  geo.morphAttributes.position = shapes.map((f) => new THREE.BufferAttribute(take(f, 3, new Float32Array(n * 3)), 3)); geo.morphTargetsRelative = true;
+  const mat = fabricMaterial(fabric); mat.side = THREE.DoubleSide;
+  const m = new THREE.SkinnedMesh(geo, mat); m.name = 'collar:blazer'; m.morphTargetDictionary = Object.fromEntries(names.map((k, i) => [k, i])); m.morphTargetInfluences = [...wts];
+  m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.bind(map.body.skeleton, map.body.bindMatrix); return m;
 }
 
 function buildCollar(map: BodyMap, kind: NonNullable<GarmentTemplate['collar']>, fabric: FabricSpec, offset: number): THREE.SkinnedMesh | null {

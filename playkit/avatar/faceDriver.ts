@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { decodePerformance, rigPose, samplePerformance, type FaceSample, type Gaze, type Performance, type PerformanceData } from '../head/faceRig';
+import { FaceMuscles } from '../head/faceMuscles';
 
 interface EyeRig { bone: THREE.Bone; rest: THREE.Quaternion; bind: THREE.Quaternion; parentBind: THREE.Quaternion; pivot: THREE.Vector3; mesh: THREE.Mesh | null; moved: THREE.Vector3; expect: THREE.Vector3 }
 
@@ -33,6 +34,8 @@ export class FaceDriver {
   private eyes: EyeRig[] = [];
   private head: { bone: THREE.Bone; bind: THREE.Quaternion; inverse: THREE.Matrix4; base: THREE.Quaternion; set: THREE.Quaternion } | null = null;
   private want: Record<string, number> = {};
+  /** how the face gets from one expression to the next (faceMuscles.ts) */
+  readonly muscles = new FaceMuscles(1, Math.random() < 0.5 ? 1 : -1);
   private out: Record<string, number> = {};
   private applied = new Set<string>();
   private gaze: Gaze = { yaw: 0, pitch: 0 };
@@ -97,15 +100,8 @@ export class FaceDriver {
       Object.assign(this.want, this.sample.channels);
       headTurn = this.sample.head; gaze.yaw = this.sample.gaze.yaw; gaze.pitch = this.sample.gaze.pitch;
     } else {
-      // MetaHuman channel-tiered smoothing: blinks & speech visemes track crisply, emotional brow/cheek shapes ease naturally
-      const kFast = snap ? 1 : 1 - Math.exp(-dt * 24);
-      const kSlow = snap ? 1 : 1 - Math.exp(-dt * 9.5);
-      for (const n of new Set([...Object.keys(this.want), ...Object.keys(this.expression)])) {
-        const isFast = n.startsWith('eyeBlink') || n.startsWith('jaw') || n.startsWith('mouth');
-        const kCh = isFast ? kFast : kSlow;
-        const v = (this.want[n] ?? 0) + ((this.expression[n] ?? 0) - (this.want[n] ?? 0)) * kCh;
-        if (v > 0.002) this.want[n] = v; else delete this.want[n];
-      }
+      if (snap) { this.muscles.reset(); for (const n in this.want) delete this.want[n]; for (const n in this.expression) if (this.expression[n] > 0.002) this.want[n] = this.expression[n]; }
+      else this.muscles.step(this.want, this.expression, dt);
     }
     // the eyes hold a point in the world, as far as eyes turn
     if (this.lookAt && this.head && this.eyes.length) {
@@ -121,6 +117,7 @@ export class FaceDriver {
     }
     // MetaHuman physiological life: ballistic micro-saccades + gaze-shift reflex blinks + natural 11 ms lid asymmetry + quiet breath micro-life
     const ask: Record<string, number> = { ...this.want };
+    if (!playing && !snap && this.muscles.stick > 0.002) ask.mouthClose = Math.min(1, (ask.mouthClose ?? 0) + this.muscles.stick);
     if (this.life && !playing && !snap) {
       // Ballistic fixation saccades (triangle scan between viewer's left eye, right eye, and bridge + subtle fixation drift)
       if (this.clock > this.jumpAt) {
@@ -192,7 +189,9 @@ export class FaceDriver {
     const bloodWant = Math.min(1, Math.max(-1, 0.9 * anger * (1 - fear) - 0.85 * fear + this.exertion));
     this.flush += (bloodWant - this.flush) * (snap ? 1 : 1 - Math.exp(-dt * (Math.abs(bloodWant) > Math.abs(this.flush) ? 1.1 : 0.4)));
     for (const m of meshes) {
-      const wr = ((Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material | undefined)?.userData?.wrinkle?.value as number[] | undefined;
+      const live = m.userData.living as { wrinkle?: number[]; blood?: number } | undefined;                    // a cast on one shared shader keeps its own numbers (livingCast.ts)
+      if (live?.wrinkle) live.blood = this.flush;
+      const wr = live?.wrinkle ?? ((Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material | undefined)?.userData?.wrinkle?.value as number[] | undefined;
       if (!wr) continue;
       wr[0] = cl(Math.max(o('browInnerUp'), (o('browOuterUpLeft') + o('browOuterUpRight')) / 2));
       wr[1] = cl((o('browDownLeft') + o('browDownRight')) / 2);
@@ -209,6 +208,7 @@ export class FaceDriver {
     for (const e of this.eyes) {
       e.bone.quaternion.copy(e.rest).multiply(_q.copy(e.bind).invert()).multiply(turn).multiply(e.bind);
       const gz = (e.mesh?.material as THREE.Material | undefined)?.userData?.gaze?.value as THREE.Vector4 | undefined;   // the lids' shade stays with the socket (eyeMaterial)
+      const live = e.mesh?.userData.living as { gaze?: number[] } | undefined; if (live?.gaze) turn.toArray(live.gaze);
       if (typeof gz?.set === 'function') gz.set(turn.x, turn.y, turn.z, turn.w);   // a loaded GLB carries it as plain extras numbers, not the live uniform
       const base = e.bone.position.equals(e.expect) ? e.bone.position.sub(e.moved) : e.bone.position;   // someone re-fitted the skeleton: start from where they put it
       this.eyeOffset(e, _v); e.moved.copy(_v).sub(_v.applyQuaternion(turn));                 // o − Q·o: keeps the centre still
@@ -231,6 +231,9 @@ export class FaceDriver {
   get shown(): Readonly<Record<string, number>> { return this.out; }
 
   private setShape(meshes: THREE.Mesh[], name: string, v: number): void {
+    // shut means shut: on a fitted face the lids' shape stops a hair short, and a white line of eyeball showed in every blink
+    if (name === 'mouthClose') v = Math.min(1, v * 2);                       // the kit's shape closes half the gap the jaw opens: no M, B or P ever met
+    if (name.startsWith('eyeBlink')) v += 0.14 * Math.max(0, Math.min(1, (v - 0.7) / 0.3));
     for (const m of meshes) { const i = m.morphTargetDictionary?.[name]; if (i !== undefined && m.morphTargetInfluences) m.morphTargetInfluences[i] = v; }
   }
 

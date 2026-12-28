@@ -188,7 +188,7 @@ export class Sky {
       atmosphere?.patchCustom(this.mat, 'sky');
       domeMat = this.mat;
     }
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(18000, 48, 32), domeMat);
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 32) /* direction only, no depth: at 18000, on the camera's far plane, whole panels straight ahead were clipped away */, domeMat);
     this.dome.renderOrder = -1000;
     this.dome.frustumCulled = false;
     scene.add(this.dome);
@@ -373,7 +373,9 @@ export class Sky {
       u.uFog.value.copy(st.fog); u.uFogAmt.value = st.fogAmt; u.uMixOver.value = st.mixOver; u.uMixStorm.value = st.mixStorm; u.uDark.value = st.dark; u.uFlash.value = st.flash; u.uCity.value = st.city ?? 0;
     }
     // cirrus follows the camera sideways and drifts
-    this.cirrus.position.x = cam.position.x; this.cirrus.position.z = cam.position.z;
+    // the layer is 60 km wide and the camera sees 18-48 km: past its far plane the layer was cut off in a ruled line across the sky. Drawn smaller and nearer by the same factor it looks the same and fits.
+    const near = Math.min(1, 0.97 * ((cam as THREE.PerspectiveCamera).far ?? 80000) / Math.hypot(30000, 7200));
+    this.cirrus.scale.setScalar(near); this.cirrus.position.set(cam.position.x, cam.position.y + (7200 - cam.position.y) * near, cam.position.z);
     const cm = this.cirrus.material as THREE.MeshBasicMaterial;
     this.cirrusTex.offset.x += dt * 0.0006;
     const cOp = 0.30 * (1 - st.mixOver * 0.5) * (1 - st.night * 0.82);

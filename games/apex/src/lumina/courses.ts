@@ -6,6 +6,7 @@
 //   Lumina Night Street Circuit  ~4.9 km  the CBD grid, anticlockwise from the Esplanade seawall: Southgate, Jade, Lumen, Skyline, Harbour, Lantern, Pearl
 //   Lumina Bay Bridge Loop       ~8.5 km  Bayfront Drive west, south over the bridge (upper deck), the Corniche round Port Lumen, the Esplanade north
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ScenicRoad } from '../scenicRoads';
 import { smoothClosedPath } from '../circuitSmooth';
 import { buildJerseyBarrierRibbon, concreteBarrierMaterial } from '../industrialCircuit';
@@ -276,8 +277,10 @@ export function buildLuminaCourse(c: LuminaCourse, o: { ground?: (x: number, z: 
   // painted marks, just over the street (the streets' ribbons sit 0.18 m over their design height)
   const paint = (hex: number): THREE.Material => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   const white = paint(0xf2f2f2), black = paint(0x111111);
+  const marks = new Map<THREE.Material, THREE.BufferGeometry[]>();             // one mesh a colour: sixty single quads a course were 60 draws each, from anywhere on the map
   const quad = (x: number, y: number, z: number, w: number, l: number, yaw: number, m: THREE.Material): void => {
-    const q = new THREE.Mesh(new THREE.PlaneGeometry(w, l), m); q.rotation.order = 'YXZ'; q.rotation.y = yaw; q.rotation.x = -Math.PI / 2; q.position.set(x, y, z); kit.add(q);
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(w, l), m); q.rotation.order = 'YXZ'; q.rotation.y = yaw; q.rotation.x = -Math.PI / 2; q.position.set(x, y, z); q.updateMatrix();
+    (marks.get(m) ?? marks.set(m, []).get(m)!).push(q.geometry.applyMatrix4(q.matrix));
   };
   {
     // the start line: a chequered band across the road at the first point
@@ -297,6 +300,7 @@ export function buildLuminaCourse(c: LuminaCourse, o: { ground?: (x: number, z: 
       for (const e of [-1.3, 1.3]) quad(cx + gx * e - t.tx * 0.8, yy, cz + gz * e - t.tz * 0.8, 0.14, 1.6, yaw2, white);
     }
   }
+  for (const [m, l] of marks) { const q = new THREE.Mesh(mergeGeometries(l), m); q.name = 'course-marks'; kit.add(q); }
   group.traverse((q) => { q.userData.noCull = true; });
   return { id: c.id, group, event };
 }

@@ -26,10 +26,11 @@ struct View {
 };
 struct Cluster { sphere: vec4f, cone: vec4f, firstVertex: u32, firstTriangle: u32, triangleCount: u32, material: u32, object: u32, level: u32, flags: u32, far: f32 };
 struct Obj { sphere: vec4f, errors: vec3f, levels: u32 };
-struct Vertex { p: vec3f, n: u32, uv: vec2f, aux: f32, color: u32 };
+struct Vertex { a: u32, b: u32, color: u32, uv: u32, aux: f32 };          // format.ts: 18-bit positions, 9-bit octahedral normal, colour, uv, aux
 `;
 
 import { WGSL_NIGHT } from '../radiance/nightField';
+import { ACROSS, WGSL_ACROSS } from '../../render/acrossStreet';
 export const CULL_WGSL = /* wgsl */`${STRUCTS}
 struct Args { vertexCount: u32, instanceCount: u32, firstVertex: u32, firstInstance: u32 };
 @group(0) @binding(0) var<uniform> view: View;
@@ -45,10 +46,18 @@ fn levelOf(o: Obj) -> u32 {
   for (var l = i32(o.levels) - 1; l > 0; l--) { if (o.errors[l] * view.lod.x / d <= view.lod.y) { return u32(l); } }
   return 0u;
 }
+/** a Strata group is good enough for this view (strata.ts) */
+fn fineEnough(o: Obj) -> bool {
+  let d = select(max(distance(o.sphere.xyz, view.camera.xyz) - o.sphere.w, 1.0), 1.0, view.camera.w > 0.5);
+  return o.errors.x * view.lod.x / d <= view.lod.y;
+}
 fn isVisible(c: Cluster) -> bool {
   if (c.triangleCount == 0u) { return false; }                          // an empty slot
   let o = objects[c.object];
-  if (c.level != levelOf(o)) { return false; }
+  if ((c.flags & 2u) != 0u) {
+    if (fineEnough(o)) { return false; }                                 // something simpler will do here
+    if (c.level != 0xffffffffu && !fineEnough(objects[c.level])) { return false; }
+  } else if (c.level != levelOf(o)) { return false; }
   let shadow = view.lod.z > 0.5;
   if (shadow && (c.flags & 1u) == 0u) { return false; }
   // distance limits are measured from the player's eye in every view, and for the object as a whole, so a building never draws in part
@@ -94,8 +103,9 @@ override PER: u32 = 3u;   // corners per packed primitive: 3 for triangles, 2 fo
 @group(0) @binding(4) var<storage, read> visible: array<u32>;
 
 struct V2F { @invariant @builtin(position) clip: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f, @location(2) @interpolate(flat) material: u32, @location(3) uv: vec2f, @location(4) aux: f32, @location(5) color: vec3f };
-fn unoct(p: u32) -> vec3f {
-  let e = unpack2x16snorm(p); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0);
+fn power(flags: u32, at: u32) -> f32 { return bitcast<f32>(((flags >> at) & 255u) << 23u); }
+fn unoct9(p: u32) -> vec3f {
+  let e = max(vec2f(f32(i32(p << 23u) >> 23u), f32(i32(p << 14u) >> 23u)) / 255.0, vec2f(-1.0)); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0);
   n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0);
   return normalize(n);
 }
@@ -104,7 +114,9 @@ fn unoct(p: u32) -> vec3f {
   let t = vi / PER;
   if (t >= c.triangleCount) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); return o; }   // padding: a degenerate triangle past the far plane
   let v = vertices[c.firstVertex + ((triangles[c.firstTriangle + t] >> (8u * (vi % PER))) & 255u)];
-  o.clip = view.viewProj * vec4f(v.p, 1.0); o.world = v.p; o.normal = unoct(v.n); o.material = c.material; o.uv = v.uv; o.aux = v.aux; o.color = unpack4x8unorm(v.color).rgb;
+  let q = vec3i(vec3u(v.a & 0x3ffffu, (v.a >> 18u) | ((v.b & 15u) << 14u), (v.b >> 4u) & 0x3ffffu)) - 131072;
+  let p = c.sphere.xyz + vec3f(q) * power(c.flags, 8u);                 // both parts lie on one grid, so neighbours agree to the last bit
+  o.clip = view.viewProj * vec4f(p, 1.0); o.world = p; o.normal = unoct9((v.b >> 22u) | ((v.color >> 24u) << 10u)); o.material = c.material; o.uv = unpack2x16snorm(v.uv) * power(c.flags, 16u); o.aux = v.aux; o.color = unpack4x8unorm(v.color).rgb;
   return o;
 }`;
 
@@ -177,8 +189,9 @@ fn hash2(v: vec2f) -> f32 { return fract(sin(dot(v, vec2f(127.1, 311.7))) * 4375
 fn streetBounce(p: vec3f, n: vec3f) -> vec3f {
   let day = sat(scene.sunDir.y) * (1.0 - scene.look.x) * (1.0 - scene.look.z * 0.75);
   let low = mix(0.42, 1.0, exp(max(p.y, 0.0) * (-1.0 / 32.0)));
-  return ${C(0xfff0dc)} * scene.sunTint.rgb * clamp(1.0 - n.y, 0.0, 2.0) * low * day * 0.26;
+  return ${C(0xfff0dc)} * scene.sunTint.rgb * clamp(1.0 - n.y, 0.0, 2.0) * low * day * facingLit(n) * ${ACROSS ? "0.42" : "0.26"};
 }
+${WGSL_ACROSS}
 struct Surface { color: vec3f, emissive: vec3f, normal: vec3f, roughness: f32, metalness: f32, ao: f32 };
 struct Common { p: vec3f, n: vec3f, wall: f32, bHash: f32, bHash2: f32, night: f32, horiz: f32, uvWall: vec2f, uvAny: vec2f, metres: vec2f, wallT: vec3f, anyT: vec3f, anyB: vec3f, dist: f32 };
 fn common_(in: V2F, m: Material) -> Common {
@@ -209,7 +222,7 @@ fn opaqueSurface(c: Common, m: Material) -> Surface {
     let course = floor(uv.y * m.wall.z); let unit = vec2f(floor(uv.x * m.wall.y + fract(course * 0.5) * 2.0 * m.wall.w), course);
     let pick = fract(sin(vec2f(dot(unit, vec2f(127.1, 311.7)), dot(unit, vec2f(269.5, 183.3)))) * 43758.5453);
     let cells = vec2f(m.wall.y, m.wall.z / 2.0); let suv = uv + floor(pick * cells) / cells;
-    base = textureSampleGrad(texBase, samp, suv, lb, gx, gy).rgb; let nr = textureSampleGrad(texNormal, samp, suv, ln, gx, gy).rgb;
+    base = textureSampleGrad(texBase, samp, suv, lb, gx, gy).rgb * unitTone(pick.x, max(length(gx), length(gy)) * m.wall.y); let nr = textureSampleGrad(texNormal, samp, suv, ln, gx, gy).rgb;
     let xy = nr.xy * 2.0 - 1.0; rgh = nr.z; grimeT = textureSampleGrad(texRough, samp, guv, lr, hx, hy).rg;
     s.normal = normalize(c.anyT * xy.x + c.anyB * xy.y + c.n * sqrt(max(0.01, 1.0 - dot(xy, xy))));
   } else {
@@ -317,12 +330,13 @@ fn glassSurface(c: Common, m: Material) -> Surface {
   let sky = mix(clouds, mix(${C(0x6e7884)}, ${C(0x363e49)}, smoothstep(0.0, 0.62, R.y)), overcast);
   let street = smoothstep(-0.35, 0.08, R.y);
   let canyon = mix(mix(${C(0x5c5f61)}, ${C(0x9c968c)}, street), mix(${C(0x0a0c0f)}, ${C(0x201d1a)}, street), max(nightK, overcast * 0.45)); let cv = mix(0.28, 0.88, smoothstep(3.0, 38.0, p.y));
-  let refl = mix(canyon, sky, smoothstep(mix(0.14, -0.02, cv), mix(0.36, 0.12, cv), R.y));
+  let far4 = acrossStreet(p, R, gN, c.dist);
+  let refl = mix(mix(canyon, sky, smoothstep(mix(0.14, -0.02, cv), mix(0.36, 0.12, cv), R.y)), far4.rgb, far4.a);
   let rawGlass = baseTex * m.tint.rgb; let glassBase = mix(rawGlass, vec3f(dot(rawGlass, vec3f(0.299, 0.587, 0.114)) * 0.82), overcast * 0.70);
   let jamb = 1.0 - smoothstep(0.448, 0.498, abs(bayF.x - 0.5)) * (1.0 - smoothstep(70.0, 165.0, c.dist)) * vWall * 0.68;
   let slab = mix(1.0, smoothstep(0.0, 0.05, bayF.y) * (1.0 - smoothstep(0.93, 1.0, bayF.y)), vWall * (1.0 - ground * 0.4));
   let sheen = mix(m.reflectTint.rgb, ${C(0x8a939e)}, overcast * 0.60);
-  let day = mix(roomCol * mix(vec3f(1.0), m.reflectTint.rgb, 0.22), refl * sheen, clamp(fres * mix(0.58, 0.92, cv), 0.06, 0.78));
+  let day = mix(roomCol * mix(vec3f(1.0), m.reflectTint.rgb, 0.22), refl * sheen, clamp(fres * mix(0.58, 0.92, cv), 0.06 + far4.a * 0.24, 0.78));
   let sheetW = mix(0.28, 0.06, ground); let sheet = glassBase * sheetW + day * (1.0 - sheetW * 0.45);
   s.color = mix(glassBase * 0.90, mix(glassBase * 0.30, sheet, slab), vWall) * jamb;
   let glow = mix(boxShade * lamp * lampK * 0.90 + lamp * troffer * lampK * 0.75, lamp * lampK * slat * 0.40, inBlind) * slab * vWall * mix(0.08, 1.25, c.night) * jamb;
@@ -423,7 +437,7 @@ fn facadeSurface(in: V2F, c: Common, m: Material) -> Surface {
     let course = floor(wm.y * m.wall.z); let unit = vec2f(floor(wm.x * m.wall.y + fract(course * 0.5) * 2.0 * m.wall.w), course);
     let pick = fract(sin(vec2f(dot(unit, vec2f(127.1, 311.7)), dot(unit, vec2f(269.5, 183.3)))) * 43758.5453);
     let cells = vec2f(m.wall.y, m.wall.z / 2.0); let suv = wm + floor(pick * cells) / cells;
-    raw = textureSampleGrad(texWallA, samp, suv, u32(max(m.more.y, 0.0)), wx, wy).rgb * m.reflectTint.rgb;
+    raw = textureSampleGrad(texWallA, samp, suv, u32(max(m.more.y, 0.0)), wx, wy).rgb * m.reflectTint.rgb * unitTone(pick.x, max(length(wx), length(wy)) * m.wall.y);
     let nr = textureSampleGrad(texWallN, samp, suv, u32(max(m.more.z, 0.0)), wx, wy).rgb; let xy = nr.xy * 2.0 - 1.0; drawnRough = nr.z;
     N = normalize(worldT * xy.x + worldB * xy.y + nG * sqrt(max(0.01, 1.0 - dot(xy, xy))));
   } else {
@@ -483,8 +497,8 @@ fn facadeSurface(in: V2F, c: Common, m: Material) -> Surface {
     painted = wall * select(blue, max((1.0 - smoothstep(0.12, 0.26, rough)) * (1.0 - smoothstep(0.3, 0.5, metal)), blue * 0.8), hasOrm);
     let fres = 0.04 + pow(1.0 - sat(dot(nH, V)), 5.0) * 0.96;
     let behind = col * vec3f(0.42, 0.46, 0.52);
-    let canyonRefl = mix(0.32, 0.5, smoothstep(3.0, 40.0, levelY));
-    col = mix(col, mix(behind, citySky(reflect(-V, nH), p, 0.0) * canyonRefl, clamp(fres * 1.6 + 0.22, 0.0, 0.92)), painted * 0.9);
+    let canyonRefl = mix(0.32, 0.5, smoothstep(3.0, 40.0, levelY)); let far5 = acrossStreet(p, reflect(-V, nH), nH, c.dist);
+    col = mix(col, mix(behind, mix(citySky(reflect(-V, nH), p, 0.0) * canyonRefl, far5.rgb, far5.a), clamp(fres * 1.6 + 0.22, 0.0, 0.92)), painted * 0.9);
     rough = mix(rough, 0.16, painted); metal = mix(metal, 0.0, painted);
   }
   // warm street-level bounce on lower walls at night, and the player's headlights
@@ -559,7 +573,8 @@ fn cityGlassSurface(in: V2F, c: Common, m: Material) -> Surface {
   }
   let canyonAO = mix(0.62, 1.0, smoothstep(0.0, 18.0, levelY));
   let faceSun = mix(0.56, 1.08, smoothstep(-0.22, 0.68, dot(gN, normalize(scene.sunDir.xyz))));
-  let glassCol = mix(roomCol, reflSky * faceSun, clamp(fres * 0.84, 0.10, 0.84)) * canyonAO;
+  let far4 = acrossStreet(p, reflect(rdW, warpN), gN, c.dist); let refl = mix(reflSky * faceSun, far4.rgb * tint, far4.a);
+  let glassCol = mix(roomCol, refl, clamp(fres * 0.84, 0.10 + far4.a * 0.20, 0.84)) * mix(canyonAO, 1.0, far4.a * 0.6);
   let spandCol = mix(vec3f(0.042, 0.056, 0.082) * tint, reflSky * 0.42, clamp(fres * 0.54, 0.14, 0.48)) * canyonAO;
   // a recessed edge darkens near the gasket, with reflected room light on its inner lip
   let inset = min(ex - 0.032, min(f.y - 0.035, 0.955 - f.y));

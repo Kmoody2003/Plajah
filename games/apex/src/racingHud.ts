@@ -63,6 +63,8 @@ export class RacingHud {
   private turn = false;
   private sampleFrames = 0;
   private sampleStart = performance.now();
+  /** what the controls are, when they are not the keyboard's */
+  controls: (() => string) | null = null;
   constructor(readonly root: HTMLElement) {
     root.className = 'race-hud';
     root.style.cssText = 'position:fixed;inset:0;pointer-events:none;display:none;z-index:12;color:#f2f6f8';
@@ -133,7 +135,7 @@ export class RacingHud {
     this.status.dataset.severity = data.hydro > 0.3 || data.collision ? 'warning' : 'info';
     const lapHtml = data.lapHtml || `<span class="race-eyebrow">${this.routeName ? 'ON COURSE' : 'FREE ROAM'}</span>`;
     if (this.lap.innerHTML !== lapHtml) this.lap.innerHTML = lapHtml;
-    this.hint.textContent = data.touch ? '' : data.mode + '  ·  C CAMERA  ·  P REPLAY  ·  ESC EXIT';
+    this.hint.textContent = data.touch ? '' : this.controls?.() || data.mode + '  ·  C CAMERA  ·  P REPLAY  ·  ESC EXIT';
   }
   private drawMap(data: HudTelemetry): void {
     const c = this.map.getContext('2d')!, size = 210, cx = 105, cy = 128;
@@ -148,7 +150,9 @@ export class RacingHud {
       if (!route.length) return;
       c.beginPath(); let pen = false;
       // the maths of project(), written out: a pair per point was 7 MB of garbage a second at 30 Hz
-      for (let i = 0; i < route.length; i++) { const dx = route[i].x - data.x, dz = route[i].z - data.z, x = cx + (-dx * cs + dz * sn) * scale, y = cy - (dx * sn + dz * cs) * scale; if (Math.abs(x - cx) > 450 || Math.abs(y - cy) > 450) { pen = false; continue; } if (pen) c.lineTo(x, y); else c.moveTo(x, y); pen = true; }
+      // points under 2 px from the last one drawn are left out (the ends stay): the road net is far finer than the map
+      let lx = 1e9, ly = 1e9; const end = route.length - 1;
+      for (let i = 0; i <= end; i++) { const dx = route[i].x - data.x, dz = route[i].z - data.z, x = cx + (-dx * cs + dz * sn) * scale, y = cy - (dx * sn + dz * cs) * scale; if (Math.abs(x - cx) > 450 || Math.abs(y - cy) > 450) { pen = false; continue; } if (pen && i < end && Math.abs(x - lx) + Math.abs(y - ly) < 2) continue; if (pen) c.lineTo(x, y); else c.moveTo(x, y); pen = true; lx = x; ly = y; }
       c.strokeStyle = color; c.lineWidth = width; c.lineJoin = 'round'; c.lineCap = 'round'; c.stroke();
     };
     c.save(); c.beginPath(); c.rect(5, 5, 200, 200); c.clip();

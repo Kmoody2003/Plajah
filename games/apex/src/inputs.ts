@@ -142,6 +142,8 @@ export class DriveInput {
   /** press → first action, ms, for the last few presses (the menu probe reads it) */
   readonly pressLatency: number[] = [];
   private pad: Gamepad | null = null;
+  private virtualPadProvider: (() => Gamepad | null) | null = null;
+  private padFromVirtual = false;
   private lastPadId = '';
   // menu / UI focus & repeat timers
   private focusedEl: HTMLElement | null = null;
@@ -212,11 +214,20 @@ export class DriveInput {
     this.pollTimer = window.setInterval(() => this.pollPad(), 8);
   }
 
+  /** Register a live virtual Xbox-standard Gamepad provider (e.g. WebXR Quest Touch Plus controllers). */
+  setVirtualGamepadProvider(provider: (() => Gamepad | null) | null): void {
+    this.virtualPadProvider = provider;
+  }
+
   /** sample the pad: latch every new press; in a menu (or a panel over the drive) act on it now */
   private pollPad(): void {
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
     let pad: Gamepad | null = null;
     for (const p of pads) if (p && p.connected) { pad = p; if (p.buttons.some((b) => b.pressed)) break; }
+    if (!pad) {
+      const vp = this.virtualPadProvider?.() ?? null;
+      if (vp && vp.connected) pad = vp;
+    }
     if (!pad) return;
     const now = performance.now();
     let fresh = false, held = false;
@@ -493,8 +504,13 @@ export class DriveInput {
   resample(): DriveAxes {
     const ax = this.axes;
     if (!this.liveDriving || this.touchMode || !this.pad) return ax;
-    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-    const pad = pads[this.pad.index];
+    let pad: Gamepad | null = null;
+    if (this.padFromVirtual) {
+      pad = this.virtualPadProvider?.() ?? null;
+    } else {
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+      pad = pads[this.pad.index] ?? null;
+    }
     if (!pad || !pad.connected || pad.id !== this.pad.id) return ax;
     this.pad = pad;
     const { t, b } = this.pedalsOf(pad);
@@ -516,6 +532,7 @@ export class DriveInput {
   private liveDriving = false;
 
   private pickActiveGamepad(): Gamepad | null {
+    this.padFromVirtual = false;
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
     let firstStd: Gamepad | null = null;
     let firstAny: Gamepad | null = null;
@@ -526,6 +543,14 @@ export class DriveInput {
       // Prefer whichever connected controller has live input right now
       const moved = p.buttons.some((b) => b.pressed || b.value > 0.15) || p.axes.some((v) => Math.abs(v) > 0.25);
       if (moved) return p;
+    }
+    const vpad = this.virtualPadProvider?.() ?? null;
+    if (vpad && vpad.connected) {
+      const vMoved = vpad.buttons.some((b) => b.pressed || b.value > 0.12) || vpad.axes.some((v) => Math.abs(v) > 0.12);
+      if (vMoved || (!firstStd && !firstAny)) {
+        this.padFromVirtual = true;
+        return vpad;
+      }
     }
     return firstStd ?? firstAny;
   }
