@@ -31,6 +31,7 @@ import {
   emitShrapnelBurstToParticles,
   getMaterialRecord,
   initPhysicsWasmSync,
+  loadPlajahAudioWasmSync,
   MAT_ALUMINIUM,
   MAT_BRICK,
   MAT_CONCRETE,
@@ -38,6 +39,7 @@ import {
   MAT_OAK,
   MAT_STEEL,
   PARTICLE_COMPUTE_WGSL,
+  PhysicsModalAudioEngine,
   PhysicsNpuPredictor,
   plainFleshPoseShape,
   plainWallBreakPattern,
@@ -57,7 +59,10 @@ import {
   type MinimalGpuDevice,
 } from '../playkit/physics/core/index';
 import { MATERIAL_DEFS } from '../playkit/materials/texgen';
-import { renderParticleBurstOnSharedCore } from '../components/plajahPixels/engine/fx/physicsParticleBridge';
+import {
+  renderParticleBurstOnSharedCore,
+  SharedParticleFxController,
+} from '../components/plajahPixels/engine/fx/physicsParticleBridge';
 
 const wasmBytes = fs.readFileSync(new URL('../playkit/physics/core/plajah_physics.wasm', import.meta.url));
 assert.ok(initPhysicsWasmSync(wasmBytes), 'plajah_physics.wasm must load and match ABI version');
@@ -659,6 +664,124 @@ describe('Step 6 — NPU Micro-Models with Plain Fallback & Gain Gate', () => {
 
     const wallPred = npu.predictWallBreakPattern(sampleWall);
     assert.ok(wallPred.upperCollapseRisk > 0.65, `low heavy hit should predict high upper collapse risk, got ${wallPred.upperCollapseRisk}`);
+  });
+});
+
+describe('Step 3 Live Wiring — Real plajah_audio.wasm Modal/Spatial Synthesis & Pixels SharedParticleFxController', () => {
+  it('synthesizes real spatialized modal PCM in plajah_audio.wasm that opens when a wall collapses and pans with head rotation', () => {
+    const audioWasmBytes = fs.readFileSync(new URL('../services/melos/beats/engine/dsp/plajah_audio.wasm', import.meta.url));
+    const audioExports = loadPlajahAudioWasmSync(audioWasmBytes);
+    assert.ok(audioExports.pa_abi_version() >= 10, `expected modern plajah_audio.wasm ABI, got ${audioExports.pa_abi_version()}`);
+
+    const world = new WasmPhysicsWorld([0, -9.81, 0]);
+    const synth = new PhysicsModalAudioEngine(audioExports, { sampleRate: 48000, maxVoices: 6, layout: 'stereo' });
+    try {
+      world.addBody({ kind: 'static', position: [0, -0.5, 0], shape: { kind: 'box', halfExtents: [25, 0.5, 25] }, materialId: MAT_CONCRETE });
+      const wall = buildDestructibleWall(world, { origin: [0, 0, 0], cols: 5, rows: 4, blockSize: [1.0, 0.8, 0.35], materialId: MAT_BRICK });
+
+      const listener = { position: [0, 1.4, 5.0] as [number, number, number], forward: [0, 0, -1] as [number, number, number], up: [0, 1, 0] as [number, number, number] };
+      const strikeEvent: ContactEvent = {
+        bodyA: 0, bodyB: 1, matA: MAT_STEEL, matB: MAT_CONCRETE, kind: 'hit',
+        point: [0, 1.4, -3.5], normal: [0, 1, 0],
+        normalImpulse: 220, tangentImpulse: 10, relativeSpeed: 12, tangentSpeed: 0.5, energy: 950, penetration: 0.01,
+      };
+
+      const rmsOf = (ch: Float32Array) => {
+        let sum = 0;
+        for (let i = 0; i < ch.length; i++) {
+          assert.ok(Number.isFinite(ch[i]), 'synthesized audio sample must be finite');
+          sum += ch[i] * ch[i];
+        }
+        return Math.sqrt(sum / ch.length);
+      };
+
+      // 1. Behind intact brick wall -> muffled lower RMS
+      const frameBlocked = buildSoundFrameFromContacts(world, [strikeEvent], listener);
+      assert.ok(synth.triggerSoundFrame(frameBlocked, listener) >= 1);
+      const pcmBlocked = synth.renderBlock(2048);
+      const rmsBlocked = 0.5 * (rmsOf(pcmBlocked[0]) + rmsOf(pcmBlocked[1]));
+      assert.ok(rmsBlocked > 1e-4, `expected audible muffled PCM through wall, got rms=${rmsBlocked}`);
+
+      // 2. Smash the wall down and strike again -> direct line of sight opens real synthesized PCM loudness
+      world.applyDamageImpulse([0, 1.2, 0], 3.5, 95_000);
+      for (let i = 0; i < 65; i++) world.step(1 / 60);
+
+      const synthOpen = new PhysicsModalAudioEngine(audioExports, { sampleRate: 48000, maxVoices: 6, layout: 'stereo' });
+      try {
+        const frameOpen = buildSoundFrameFromContacts(world, [strikeEvent], listener);
+        assert.ok(synthOpen.triggerSoundFrame(frameOpen, listener) >= 1);
+        const pcmOpen = synthOpen.renderBlock(2048);
+        const rmsOpen = 0.5 * (rmsOf(pcmOpen[0]) + rmsOf(pcmOpen[1]));
+        assert.ok(rmsOpen > rmsBlocked * 1.4, `collapsing wall must open synthesized PCM: open=${rmsOpen} blocked=${rmsBlocked}`);
+
+        // 3. Head-tracked stereo panning: source at +X (right) when facing -Z -> Right ear louder;
+        //    turn head 180 deg to face +Z -> source is now on Left -> Left ear louder!
+        const rightStrike: ContactEvent = { ...strikeEvent, point: [4.0, 1.4, 5.0] };
+        const synthPan = new PhysicsModalAudioEngine(audioExports, { sampleRate: 48000, maxVoices: 4, layout: 'stereo' });
+        try {
+          const facingNegZ = { position: [0, 1.4, 5.0] as [number, number, number], forward: [0, 0, -1] as [number, number, number], up: [0, 1, 0] as [number, number, number] };
+          const facingPosZ = { position: [0, 1.4, 5.0] as [number, number, number], forward: [0, 0, 1] as [number, number, number], up: [0, 1, 0] as [number, number, number] };
+
+          synthPan.triggerSoundFrame(buildSoundFrameFromContacts(world, [rightStrike], facingNegZ, { tracePaths: false }), facingNegZ);
+          const panRight = synthPan.renderBlock(1024);
+          assert.ok(rmsOf(panRight[1]) > rmsOf(panRight[0]) * 1.3, `source to right should pan to R channel: L=${rmsOf(panRight[0])} R=${rmsOf(panRight[1])}`);
+
+          // Turn head 180° while the modal body is still ringing -> live spatial.rs re-pans to Left ear!
+          synthPan.setListenerPose(facingPosZ);
+          const panLeft = synthPan.renderBlock(1024);
+          assert.ok(rmsOf(panLeft[0]) > rmsOf(panLeft[1]) * 1.3, `turning head 180° must re-pan ringing body to L channel: L=${rmsOf(panLeft[0])} R=${rmsOf(panLeft[1])}`);
+
+          // 4. First-Order Ambisonics (4ch ACN/SN3D) + merged collapse rumble bus
+          synthPan.setLayout('ambisonicFoa');
+          assert.equal(synthPan.channelCount, 4);
+          const manyContacts: ContactEvent[] = Array.from({ length: 30 }, (_, i) => ({
+            ...strikeEvent,
+            bodyA: i,
+            bodyB: i + 1,
+            point: [(i % 5) - 2, 1.0, -2.0],
+            energy: 200 + i * 25,
+          }));
+          synthPan.triggerSoundFrame(buildSoundFrameFromContacts(world, manyContacts, facingNegZ, { maxVoices: 4, tracePaths: false }), facingNegZ);
+          const foaPcm = synthPan.renderBlock(1024);
+          assert.equal(foaPcm.length, 4);
+          assert.ok(rmsOf(foaPcm[0]) > 1e-3, 'FOA W channel must carry non-zero collapse + rumble audio');
+          let peak = 0;
+          for (const ch of foaPcm) for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]));
+          assert.ok(peak <= 1.0, `soft-clip limiter must keep dense collapse <= 1.0, got ${peak}`);
+        } finally {
+          synthPan.dispose();
+        }
+      } finally {
+        synthOpen.dispose();
+      }
+      assert.ok(wall.bodyIds.length === 20);
+    } finally {
+      synth.dispose();
+      world.dispose();
+    }
+  });
+
+  it('drives Pixels/Fabula SharedParticleFxController in Live Mode and deterministic Render Mode', () => {
+    const ctrlA = new SharedParticleFxController();
+    const ctrlB = new SharedParticleFxController();
+    const params = [0.5, 0.65, 0.9, 70, 1.2, 1.2, 2.5, 0.07]; // 'sparks' preset vector
+
+    // Render Mode: byte-identical RGBA frames across independent instances
+    const r1 = ctrlA.renderNodeRgba('node-burst-1', params, 320, 180, 0.45, { mode: 'render', seed: 777 });
+    const r2 = ctrlB.renderNodeRgba('node-burst-1', params, 320, 180, 0.45, { mode: 'render', seed: 777 });
+    assert.ok(r1.alive > 20, `expected >20 live particles in Render Mode, got ${r1.alive}`);
+    assert.equal(r1.hash, r2.hash, 'Render Mode frame hashes must match exactly');
+    assert.deepEqual(r1.rgba, r2.rgba, 'Render Mode RGBA pixel buffers must be byte-identical');
+
+    // Live Mode: continuous forward stepping advances cleanly and resets cleanly on backward scrub
+    const l1 = ctrlA.renderNodeRgba('node-live-1', params, 320, 180, 0.1, { mode: 'live', seed: 99 });
+    const l2 = ctrlA.renderNodeRgba('node-live-1', params, 320, 180, 0.15, { mode: 'live', seed: 99 });
+    const lScrub = ctrlA.renderNodeRgba('node-live-1', params, 320, 180, 0.1, { mode: 'live', seed: 99 });
+    assert.ok(l1.alive > 0 && l2.alive > 0 && lScrub.alive > 0);
+    assert.notEqual(l1.hash, l2.hash, 'Live Mode should evolve frame to frame');
+    assert.equal(l1.hash, lScrub.hash, 'Scrubbing backward in Live Mode should reset cleanly to matching frame');
+    ctrlA.reset();
+    ctrlB.reset();
   });
 });
 

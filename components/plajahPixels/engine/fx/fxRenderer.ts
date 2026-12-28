@@ -15,6 +15,7 @@
 import { GL, RenderTarget, createProgram, createFullscreenQuad, makeTarget } from '../core/glUtil';
 import { AudioTexture } from '../core/audioTexture';
 import { FxEffect, FX_HEADER, FX_MAIN, getEffect } from './effects';
+import { SharedParticleFxController } from './physicsParticleBridge';
 
 const VS = `#version 300 es
 layout(location=0) in vec2 aPos;
@@ -31,6 +32,12 @@ precision highp float; in vec2 vUv; out vec4 o;
 uniform sampler2D uIn, uFx, uMask; uniform float uMix; uniform int uMaskOn, uMaskInvert;
 void main(){ float m = uMix; if (uMaskOn == 1) { float k = texture(uMask, vUv).r; if (uMaskInvert == 1) k = 1.0 - k; m *= k; } o = mix(texture(uIn, vUv), texture(uFx, vUv), clamp(m, 0.0, 1.0)); }`;
 
+// Screen-blend shared physics particle layer over input clip (matches `phase3ParticleEffects.ts`).
+const SCREEN_FS = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o;
+uniform sampler2D uIn, uFx;
+void main(){ vec4 a = texture(uIn, vUv); vec4 b = texture(uFx, vUv); vec3 s = a.rgb + b.rgb - a.rgb * clamp(b.rgb, 0.0, 1.0); o = vec4(clamp(s, 0.0, 1.0), max(a.a, b.a)); }`;
+
 const P_NAMES = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7'];
 
 export interface FxContext { time: number; audio: AudioTexture; }
@@ -40,6 +47,12 @@ export interface FxRenderOptions {
   /** R-channel mask texture (1 = effect applies). */
   mask?: WebGLTexture | null;
   maskInvert?: boolean;
+  /** Shared physics particle execution mode for `particleburst` ('live' stateful vs 'render' deterministic export). */
+  particleMode?: 'live' | 'render';
+  /** Optional explicit PRNG seed for deterministic Render Mode particle exports. */
+  particleSeed?: number;
+  /** Set false to force the legacy closed-form GLSL fallback for `particleburst`. */
+  useSharedPhysicsParticles?: boolean;
 }
 
 interface History {
@@ -60,6 +73,8 @@ export class FxRenderer {
   private history = new Map<string, History>();
   private copyProg: WebGLProgram; private copyU: WebGLUniformLocation | null;
   private mixProg: WebGLProgram; private mixU: Record<string, WebGLUniformLocation | null> = {};
+  private screenProg: WebGLProgram; private screenU: Record<string, WebGLUniformLocation | null> = {};
+  private sharedParticles = new SharedParticleFxController();
 
   constructor(private gl: GL) {
     this.quad = createFullscreenQuad(gl);
@@ -67,6 +82,8 @@ export class FxRenderer {
     this.copyU = gl.getUniformLocation(this.copyProg, 'uTex');
     this.mixProg = createProgram(gl, VS, MIX_FS);
     for (const n of ['uIn', 'uFx', 'uMask', 'uMix', 'uMaskOn', 'uMaskInvert']) this.mixU[n] = gl.getUniformLocation(this.mixProg, n);
+    this.screenProg = createProgram(gl, VS, SCREEN_FS);
+    for (const n of ['uIn', 'uFx']) this.screenU[n] = gl.getUniformLocation(this.screenProg, n);
   }
 
   private program(effect: FxEffect, passId = 'main', glsl = effect.glsl) {
@@ -90,6 +107,7 @@ export class FxRenderer {
     const drop = (h: History) => { for (const t of h.out) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } for (const t of h.srcs) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } for (const pair of h.state) for (const t of pair) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } };
     if (nodeId) { const h = this.history.get(nodeId); if (h) { drop(h); this.history.delete(nodeId); } }
     else { this.history.forEach(drop); this.history.clear(); }
+    this.sharedParticles.reset(gl, nodeId);
   }
 
   /** Apply effect `fxId` (with param values) to `input`, into the pooled target for `nodeId`. */
@@ -97,6 +115,19 @@ export class FxRenderer {
     const gl = this.gl;
     const effect = getEffect(fxId);
     if (!effect) return input; // unknown effect → passthrough
+
+    // Step 3 Shared Particle Core: route `particleburst` onto `PlajahParticleSystem` (Live & Render modes).
+    if (fxId === 'particleburst' && opts?.useSharedPhysicsParticles !== false) {
+      const resolvedParams = effect.params.map((p, i) => params[i] ?? p.default);
+      const particleTex = this.sharedParticles.renderToTexture(gl, nodeId, resolvedParams, w, h, ctx.time, {
+        mode: opts?.particleMode ?? 'live',
+        seed: opts?.particleSeed,
+      });
+      let current = this.screenStage(`${nodeId}:particles`, input, particleTex, w, h);
+      const mix = opts?.mix ?? 1;
+      if (opts?.mask || mix < 0.999) current = this.mixStage(`${nodeId}:mix`, input, current, mix, opts?.mask || null, !!opts?.maskInvert, w, h);
+      return current;
+    }
     const passes = effect.passes?.length ? effect.passes : [{ id: 'main', glsl: effect.glsl }];
 
     // Temporal history: decide whether the previous frame is usable for this node. Persistent
@@ -191,6 +222,17 @@ export class FxRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
   }
 
+  private screenStage(targetId: string, input: WebGLTexture, fx: WebGLTexture, w: number, h: number): WebGLTexture {
+    const gl = this.gl;
+    const target = makeTarget(gl, w, h, this.pool.get(targetId)); this.pool.set(targetId, target);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo); gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND); gl.useProgram(this.screenProg); gl.bindVertexArray(this.quad);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, input); gl.uniform1i(this.screenU.uIn, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fx); gl.uniform1i(this.screenU.uFx, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+    return target.tex;
+  }
+
   private mixStage(targetId: string, input: WebGLTexture, fx: WebGLTexture, mix: number, mask: WebGLTexture | null, invert: boolean, w: number, h: number): WebGLTexture {
     const gl = this.gl;
     const target = makeTarget(gl, w, h, this.pool.get(targetId)); this.pool.set(targetId, target);
@@ -249,7 +291,7 @@ export class FxRenderer {
     this.progs.forEach(e => { if (e.p) gl.deleteProgram(e.p); });
     this.pool.forEach(t => { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); });
     this.resetHistory();
-    gl.deleteProgram(this.copyProg); gl.deleteProgram(this.mixProg);
+    gl.deleteProgram(this.copyProg); gl.deleteProgram(this.mixProg); gl.deleteProgram(this.screenProg);
     this.progs.clear(); this.pool.clear();
   }
 }

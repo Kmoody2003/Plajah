@@ -366,6 +366,64 @@ export class PlajahParticleSystem {
   }
 
   /**
+   * Rasterize the current particle population into an RGBA buffer using soft anti-aliased discs
+   * (orthographic camera covering [-5, 5] x [0, 6]). Used by both Live Mode and Render Mode video FX.
+   */
+  rasterizeFrame(
+    width: number,
+    height: number,
+    outRgba: Uint8ClampedArray,
+  ): { alive: number; hash: number } {
+    outRgba.fill(0);
+    let hash = 0;
+    for (let i = 0; i < this.maxParticles; i++) {
+      const o = i * PARTICLE_STRIDE_FLOATS;
+      const life = this.data[o + 3];
+      if (life <= 0) continue;
+      const maxLife = Math.max(1e-4, this.data[o + 7]);
+      const alpha = Math.min(1, Math.max(0, life / maxLife));
+      const u = (this.data[o] + 5) / 10;
+      const v = 1 - this.data[o + 1] / 6;
+      const cx = u * (width - 1);
+      const cy = v * (height - 1);
+      const px0 = Math.round(cx);
+      const py0 = Math.round(cy);
+      if (px0 < -6 || px0 >= width + 6 || py0 < -6 || py0 >= height + 6) continue;
+
+      const tint = this.data[o + 9] | 0;
+      const r = (tint >>> 16) & 255;
+      const g = (tint >>> 8) & 255;
+      const b = tint & 255;
+      const rad = Math.max(1, Math.min(5, Math.round(this.data[o + 8] * height * 0.08)));
+      const radSq = (rad + 0.5) * (rad + 0.5);
+
+      for (let dy = -rad; dy <= rad; dy++) {
+        const py = py0 + dy;
+        if (py < 0 || py >= height) continue;
+        for (let dx = -rad; dx <= rad; dx++) {
+          const px = px0 + dx;
+          if (px < 0 || px >= width) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > radSq) continue;
+          const falloff = 1 - Math.sqrt(d2) / (rad + 0.5);
+          const w = alpha * falloff;
+          const a = Math.round(w * 255);
+          if (a <= 0) continue;
+          const pIdx = (py * width + px) * 4;
+          outRgba[pIdx] = Math.min(255, outRgba[pIdx] + Math.round(r * w));
+          outRgba[pIdx + 1] = Math.min(255, outRgba[pIdx + 1] + Math.round(g * w));
+          outRgba[pIdx + 2] = Math.min(255, outRgba[pIdx + 2] + Math.round(b * w));
+          outRgba[pIdx + 3] = Math.min(255, outRgba[pIdx + 3] + a);
+          if (dx === 0 && dy === 0) {
+            hash = (Math.imul(hash, 31) + px * 73 + py * 179 + a) | 0;
+          }
+        }
+      }
+    }
+    return { alive: this.activeCount, hash };
+  }
+
+  /**
    * Video-effect bridge (for Fabula / Pixels export): render a deterministic seeded burst frame
    * at arbitrary `timeSec` using fixed substeps so every export produces byte-identical pixels.
    */
@@ -380,35 +438,7 @@ export class PlajahParticleSystem {
     this.reset(opts.seed);
     this.emit(spec);
     for (let s = 0; s < totalSteps; s++) this.step(dt);
-
-    const { width, height, outRgba } = opts;
-    outRgba.fill(0);
-    let hash = 0;
-    for (let i = 0; i < this.maxParticles; i++) {
-      const o = i * PARTICLE_STRIDE_FLOATS;
-      const life = this.data[o + 3];
-      if (life <= 0) continue;
-      const maxLife = Math.max(1e-4, this.data[o + 7]);
-      const alpha = Math.min(1, Math.max(0, life / maxLife));
-      // Orthographic camera covering [-5, 5] x [0, 6]
-      const u = (this.data[o] + 5) / 10;
-      const v = 1 - this.data[o + 1] / 6;
-      const px = Math.round(u * (width - 1));
-      const py = Math.round(v * (height - 1));
-      if (px < 0 || px >= width || py < 0 || py >= height) continue;
-      const tint = this.data[o + 9] | 0;
-      const r = (tint >>> 16) & 255;
-      const g = (tint >>> 8) & 255;
-      const b = tint & 255;
-      const a = Math.round(alpha * 255);
-      const pIdx = (py * width + px) * 4;
-      outRgba[pIdx] = Math.min(255, outRgba[pIdx] + Math.round(r * alpha));
-      outRgba[pIdx + 1] = Math.min(255, outRgba[pIdx + 1] + Math.round(g * alpha));
-      outRgba[pIdx + 2] = Math.min(255, outRgba[pIdx + 2] + Math.round(b * alpha));
-      outRgba[pIdx + 3] = Math.min(255, outRgba[pIdx + 3] + a);
-      hash = (Math.imul(hash, 31) + px * 73 + py * 179 + a) | 0;
-    }
-    return { alive: this.activeCount, hash };
+    return this.rasterizeFrame(opts.width, opts.height, opts.outRgba);
   }
 }
 
