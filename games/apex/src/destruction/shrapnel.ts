@@ -8,6 +8,8 @@
 
 import type { Body, WallFn } from './rigid';
 import { applyImpulse, fwd, left, pointVel } from './rigid';
+import { emitShrapnelBurstToParticles } from '../../../../playkit/physics/core/crush';
+import type { PlajahParticleSystem } from '../../../../playkit/physics/core/particles';
 
 export const Kind = { Flake: 0, Glass: 1, Bolt: 2, Trim: 3, Part: 4 } as const;
 export type Kind = (typeof Kind)[keyof typeof Kind];
@@ -32,6 +34,13 @@ export class Shrapnel {
   private tick = 0;
   /** collisions this step strong enough to make a sound, for the audio */
   clinks = 0;
+  /** optional shared GPU/CPU particle system receiving visual flakes/glass/bolts/trim while heavy `Part` panels stay on CPU */
+  gpuParticles: PlajahParticleSystem | null = null;
+  gpuParticlesSpawned = 0;
+
+  attachGpuParticles(system: PlajahParticleSystem | null): void {
+    this.gpuParticles = system;
+  }
   constructor(max = 256, seed = 7) {
     this.max = max; this.seed = seed;
     const f = (): Float32Array => new Float32Array(max);
@@ -82,6 +91,18 @@ export class Shrapnel {
       const mass = kind === Kind.Flake ? 0.05 + size * 2 : kind === Kind.Glass ? 0.01 : kind === Kind.Bolt ? 0.08 : 0.4 + size * 3;
       const color = kind === Kind.Flake ? paints[k & 1] : kind === Kind.Glass ? 0x9fb4c0 : kind === Kind.Bolt ? 0x6b6e72 : 0x1a1b1d;
       this.spawn({ kind, x: x + tx * 0.2, y: y + this.rnd() * 0.4, z: z + tz * 0.2, vx: cvx + (tx + nx * spread) * sp, vy: up, vz: cvz + (tz + nz * spread) * sp, size, mass, color });
+    }
+    if (this.gpuParticles && n > 0) {
+      const out = emitShrapnelBurstToParticles(this.gpuParticles, {
+        worldPoint: [x, y, z],
+        worldNormal: [nx, 0.35, nz],
+        impactSpeed: closing,
+        energyJ: closing * closing * 350 * budget,
+        paintRgb: paints[0],
+        glassHit: closing > 8,
+        trimHit: closing > 6,
+      });
+      this.gpuParticlesSpawned += out.gpuParticlesSpawned;
     }
     return n;
   }

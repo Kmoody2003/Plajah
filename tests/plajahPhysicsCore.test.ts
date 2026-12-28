@@ -63,6 +63,11 @@ import {
   renderParticleBurstOnSharedCore,
   SharedParticleFxController,
 } from '../components/plajahPixels/engine/fx/physicsParticleBridge';
+import { DestructionInstanceBatcher } from '../playkit/render/destructionInstancing';
+import { campbellCrush as apexCampbellCrush, crushPlane as apexCrushPlane } from '../games/apex/src/destruction/crush';
+import { Shrapnel as ApexShrapnel } from '../games/apex/src/destruction/shrapnel';
+import { createCoreApexVehicle, measurePerformance } from '../games/apex/src/vehicleDynamics';
+import { CARS } from '../games/apex/src/manufacturers';
 
 const wasmBytes = fs.readFileSync(new URL('../playkit/physics/core/plajah_physics.wasm', import.meta.url));
 assert.ok(initPhysicsWasmSync(wasmBytes), 'plajah_physics.wasm must load and match ABI version');
@@ -782,6 +787,87 @@ describe('Step 3 Live Wiring — Real plajah_audio.wasm Modal/Spatial Synthesis 
     assert.equal(l1.hash, lScrub.hash, 'Scrubbing backward in Live Mode should reset cleanly to matching frame');
     ctrlA.reset();
     ctrlB.reset();
+  });
+});
+
+describe('Step 2 & Step 4 Joint Integration — Instanced Destruction Batcher & Live Apex Bridge', () => {
+  it('draws a collapsing 3-story building in fixed per-material draw calls (0 added draws on collapse) and hides GPU debris handoffs', () => {
+    const world = new WasmPhysicsWorld([0, -9.81, 0]);
+    const batcher = new DestructionInstanceBatcher({ maxPerMaterial: 256 });
+    try {
+      world.addBody({ kind: 'static', position: [0, -0.5, 0], shape: { kind: 'box', halfExtents: [30, 0.5, 30] }, materialId: MAT_CONCRETE });
+      const bldg = buildDestructibleBuilding(world, { origin: [0, 0, 0], stories: 3, footprint: [4.5, 4.5], storyHeight: 3.0 });
+
+      for (const id of bldg.columnIds) batcher.registerPiece(id, MAT_STEEL, [0.3, 1.5, 0.3]);
+      for (const id of bldg.slabIds) batcher.registerPiece(id, MAT_CONCRETE, [2.25, 0.16, 2.25]);
+      for (const id of bldg.windowIds) batcher.registerPiece(id, MAT_GLASS, [2.0, 1.2, 0.008]);
+      for (const id of bldg.roofIds) batcher.registerPiece(id, MAT_OAK, [2.25, 0.16, 2.25]);
+
+      const s0 = batcher.syncFromPhysicsWorld(world);
+      assert.equal(s0.drawCalls, 4, `expected 4 material draw calls (steel, concrete, glass, oak), got ${s0.drawCalls}`);
+      assert.equal(s0.totalPieces, bldg.columnIds.length + bldg.slabIds.length + bldg.windowIds.length + bldg.roofIds.length);
+
+      // Snapshot top roof slab Y from the InstancedMesh matrix (column-major translation Y = index 13)
+      const concreteMesh = batcher.getMaterialBatch(MAT_CONCRETE)!;
+      const topSlot = bldg.slabIds.length - 1;
+      const roofY0 = (concreteMesh.instanceMatrix.array as Float32Array)[topSlot * 16 + 13];
+
+      world.setDebrisMassThreshold(1200);
+      // Cut the ground columns and collapse the building
+      world.applyDamageImpulse([0, 1.2, 0], 5.5, 240_000);
+      let handoffsTotal = 0;
+      const drainHandoffs = () => {
+        for (const h of world.getDebrisHandoffs()) {
+          batcher.removePiece(h.bodyId);
+          handoffsTotal++;
+        }
+      };
+      drainHandoffs();
+      for (let i = 0; i < 65; i++) {
+        world.step(1 / 60);
+        drainHandoffs();
+      }
+      const s1 = batcher.syncFromPhysicsWorld(world);
+      const roofY1 = (concreteMesh.instanceMatrix.array as Float32Array)[topSlot * 16 + 13];
+
+      assert.equal(s1.drawCalls, 4, 'building collapse must NOT add any draw calls');
+      assert.ok(roofY1 < roofY0 - 0.8, `instanced roof matrix must drop with collapse: ${roofY0} -> ${roofY1}`);
+      assert.ok(handoffsTotal > 0 && s1.hiddenPieces >= handoffsTotal, `glass debris handoffs must be hidden cleanly: handoffs=${handoffsTotal} hidden=${s1.hiddenPieces}`);
+    } finally {
+      batcher.dispose();
+      world.dispose();
+    }
+  });
+
+  it('runs Apex crush, GPU-mirrored shrapnel, and CARS.kestrel on the Rust/WASM physics core with intact Apex performance', () => {
+    // 1. Apex crushPlane + campbellCrush run through Rust/WASM SIMD (`plajah_physics.wasm` is live)
+    const d = apexCampbellCrush(45_000, 1.4, 'front');
+    assert.ok(d > 0.1 && d < 0.85, `Apex Campbell depth expected 0.1..0.85, got ${d}`);
+    const hood = new Float32Array([0, 0.5, 2.7, 0.2, 0.5, 2.7, -0.2, 0.5, 2.7, 0, 0.5, 1.2]);
+    const moved = apexCrushPlane(hood, { px: 0, py: 0.5, pz: 2.7, dx: 0, dy: 0, dz: -1, depth: 0.25, radius: 0.6, buckle: 0 });
+    assert.equal(moved, 3);
+    assert.equal(hood[11], Math.fround(1.2), 'deep vertex stays untouched');
+
+    // 2. Apex Shrapnel mirrors small shards into shared PlajahParticleSystem
+    const ps = new PlajahParticleSystem({ maxParticles: 1024, mode: 'render', seed: 11 });
+    const shrap = new ApexShrapnel(128, 7);
+    shrap.attachGpuParticles(ps);
+    const nCpu = shrap.burst(0, 0.8, 0, 1, 0, 0, 0, 14, [0xd02020, 0x2040d0]);
+    assert.ok(nCpu > 15 && shrap.gpuParticlesSpawned > 30, `expected GPU mirrored shards > 30, got ${shrap.gpuParticlesSpawned}`);
+
+    // 3. Apex CARS.kestrel runs on compiled Rust/WASM 360 Hz vehicle solver & Apex measurePerformance stays intact
+    const perfSim = measurePerformance(CARS.kestrel, 'simulation');
+    assert.ok(perfSim.zeroTo100 > 3 && perfSim.zeroTo100 < 5, `Apex Kestrel 0-100 preserved: ${perfSim.zeroTo100}s`);
+    const coreKestrel = createCoreApexVehicle(CARS.kestrel, { forceBackend: 'wasm' });
+    try {
+      for (let i = 0; i < 240; i++) {
+        coreKestrel.step({ dt: 1 / 60, throttle: 1, brake: 0, steer: 0, absOn: true, tcsOn: true });
+      }
+      const st = coreKestrel.readState();
+      assert.ok(st.speedU > 26 && st.gear >= 2, `WASM Kestrel 4.0s launch expected >26 m/s & gear>=2, got v=${st.speedU} gear=${st.gear}`);
+    } finally {
+      coreKestrel.dispose();
+    }
   });
 });
 

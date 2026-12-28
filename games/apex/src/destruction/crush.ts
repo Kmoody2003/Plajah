@@ -10,6 +10,16 @@
 // back to the plane (weighted by distance from the hit, across the face), with buckle ripples where it folds. What lies deeper is left alone, so
 // a nose shortens and flattens the way a crumple zone does while the cabin keeps its shape.
 
+// Powered by the shared Rust/WASM SIMD + TS Plajah Physics Core (`playkit/physics/core/crush`).
+
+import {
+  campbellCrush as coreCampbellCrush,
+  campbellEnergy as coreCampbellEnergy,
+  crushPlaneCore,
+  zoneOf as coreZoneOf,
+} from '../../../../playkit/physics/core/crush';
+import { MAT_STEEL } from '../../../../playkit/physics/core/materials';
+
 export type Zone = 'front' | 'rear' | 'left' | 'right';
 export const ZONES: Zone[] = ['front', 'rear', 'left', 'right'];
 
@@ -23,32 +33,22 @@ export const CAMPBELL: Record<Zone, { A: number; B: number; max: number }> = {
 
 /** crush depth (m) for energy E (J) over contact width w (m) */
 export function campbellCrush(E: number, w: number, zone: Zone): number {
-  if (!(E > 0)) return 0;
-  const { A, B, max } = CAMPBELL[zone];
-  const e = E / Math.max(0.3, w);
-  return Math.min(max, (-A + Math.sqrt(A * A + 2 * B * e)) / B);
+  return coreCampbellCrush(E, w, zone, MAT_STEEL);
 }
 
 /** the energy (J) that folds a zone by C metres over width w: the inverse of campbellCrush below the cap */
 export function campbellEnergy(C: number, w: number, zone: Zone): number {
-  const { A, B } = CAMPBELL[zone];
-  return (A * C + 0.5 * B * C * C) * Math.max(0.3, w);
+  return coreCampbellEnergy(C, w, zone, MAT_STEEL);
 }
 
 /** which face a hit lands on, from the car-frame direction toward the hit (x left, z nose): within ~51 degrees of the long axis is nose or tail */
 export function zoneOf(lx: number, lz: number): Zone {
-  if (Math.abs(lz) >= Math.abs(lx) * 0.8) return lz >= 0 ? 'front' : 'rear';
-  return lx >= 0 ? 'left' : 'right';
+  return coreZoneOf(lx, lz);
 }
 
 /** inward unit direction (car frame) of a zone's face */
 export function zoneDir(z: Zone): [number, number] {
   return z === 'front' ? [0, -1] : z === 'rear' ? [0, 1] : z === 'left' ? [-1, 0] : [1, 0];
-}
-
-function hash3(x: number, y: number, z: number): number {
-  const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
-  return s - Math.floor(s);
 }
 
 export interface CrushArgs {
@@ -71,30 +71,14 @@ export interface CrushArgs {
  * (vertices out there count as s < 0 and fold too).
  */
 export function crushPlane(pos: Float32Array, a: CrushArgs, outer = 0.25): number {
-  const R = a.radius, R2 = R * R, buckle = a.buckle ?? 0.22;
-  let moved = 0;
-  // a tangent pair across the face for the ripples
-  let ux = -a.dz, uy = 0, uz = a.dx;
-  if (Math.abs(ux) + Math.abs(uz) < 1e-6) { ux = 1; uy = 0; uz = 0; }
-  const uL = Math.hypot(ux, uy, uz); ux /= uL; uy /= uL; uz /= uL;
-  for (let o = 0; o < pos.length; o += 3) {
-    const rx = pos[o] - a.px, ry = pos[o + 1] - a.py, rz = pos[o + 2] - a.pz;
-    const s = rx * a.dx + ry * a.dy + rz * a.dz;
-    if (s < -outer || s > a.depth) continue;
-    const lx = rx - s * a.dx, ly = (ry - s * a.dy) * 1.3, lz = rz - s * a.dz;        // a little flatter than round: hits spread along the panel
-    const r2 = lx * lx + ly * ly + lz * lz;
-    if (r2 >= R2) continue;
-    const q = 1 - r2 / R2, D = a.depth * q * q;
-    if (s >= D - 1e-4) continue;                                                   // already on (or behind) the plane: float32 rounding leaves it a hair short
-    const push = D - s;
-    const n = hash3(pos[o] * 13.1, pos[o + 1] * 13.1, pos[o + 2] * 13.1) - 0.5;
-    const ripple = Math.sin(Math.sqrt(r2) * 26 + n * 2) * push * buckle;
-    pos[o] += a.dx * push + ux * ripple * 0.4;
-    pos[o + 1] += a.dy * push + ripple * 0.6 + n * push * buckle * 0.7;
-    pos[o + 2] += a.dz * push + uz * ripple * 0.4;
-    moved++;
-  }
-  return moved;
+  return crushPlaneCore(pos, {
+    point: [a.px, a.py, a.pz],
+    direction: [a.dx, a.dy, a.dz],
+    depth: a.depth,
+    radius: a.radius,
+    buckle: a.buckle ?? 0.22,
+    outer,
+  });
 }
 
 /** a box region in the model frame (x left, y up, z nose) */

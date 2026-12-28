@@ -15,6 +15,13 @@
 import { createCarState, stepCarPhysics, heldFilter, stepChassisVertical, surfaceFactors, type CarInput, type CarState } from './physics';
 import type { CarSpec, DynIdentity, RideIdentity, TyreCompound } from './manufacturers';
 import type { BoxCollider, SurfaceType } from './world';
+import {
+  ackermannAngles,
+  createFourWheelVehicle,
+  evalCombinedTyre,
+  type FourWheelVehicleLike,
+  type VehicleParams,
+} from '../../../playkit/physics/core/vehicle';
 
 export interface DynAssists {
   /** ABS: release a wheel's brake while it is past its peak slip */
@@ -522,21 +529,8 @@ export function stepCarDynamics(
     if (c.frontDrive > 0) axle(0, 1, Tin * c.frontDrive);
     if (c.frontDrive < 1) axle(2, 3, Tin * (1 - c.frontDrive));
 
-    // True Ackermann steering geometry for FL (0) and FR (1): the inside front wheel steers sharper than the outside wheel
-    // so both front tyres track concentric turning arcs (eliminates dead inside-tyre slip & outside-wheel scrub in tight corners!)
-    let deltaL = delta, deltaR = delta;
-    const absDelta = Math.abs(delta);
-    if (absDelta > 0.015) {
-      const turnR = c.L / Math.tan(absDelta);
-      const sgn = Math.sign(delta);
-      const ackIn = Math.atan(c.L / Math.max(0.8, turnR - halfT));
-      const ackOut = Math.atan(c.L / (turnR + halfT));
-      // Blend 85% pure Ackermann geometry (realistic modern sports-car rack)
-      const dIn = sgn * Math.min(0.72, absDelta + (ackIn - absDelta) * 0.85);
-      const dOut = sgn * (absDelta + (ackOut - absDelta) * 0.85);
-      deltaL = sgn > 0 ? dIn : dOut;
-      deltaR = sgn > 0 ? dOut : dIn;
-    }
+    // True Ackermann steering geometry (85% blend via shared Plajah Physics Core `ackermannAngles`)
+    const [deltaL, deltaR] = ackermannAngles(delta, c.L, halfT);
 
     let Ff = 0, Fl = 0, Mz = 0;
     const fzSum = Math.max(1, fz[0] + fz[1] + fz[2] + fz[3]);
@@ -560,38 +554,19 @@ export function stepCarDynamics(
       wh.alpha = Math.atan(wh.y / c.sigma);
       const denom = Math.max(Math.abs(Vx), 2.5);
       wh.kappa = (wh.w * c.R - Vx) / denom;
-      // combined slip, Magic Formula (slightly elliptical grip retention under simultaneous braking + steering, matching modern radial tyres)
-      // the handbrake breaks the rear tyres loose (locked rubber slides); in Arcade, power then keeps them turning loose until the driver lifts
+      // combined slip, Magic Formula via shared Plajah Physics Core `evalCombinedTyre` (exponent 2.8)
       const loose = i < 2 || Math.abs(u) < 6 ? 1 : input.handbrake ? 0.5 : d.drift ? 0.8 : 1;
-      const muE = c.mu * grip * loose * (i >= 2 ? c.rearGrip : bite) * surf.grip * Math.max(0.65, Math.min(1.16, 1 - c.loadSens * (wh.Fz / (i < 2 ? c.fz0F : c.fz0R) - 1)));
-      const D = muE * wh.Fz;
-      const sx = wh.kappa / c.kappaP, syN = wh.alpha / c.alphaP;
-      // Modern sports radial combined-slip envelope: preserve strong braking AND crisp steering bite together cleanly (exponent 2.8)
-      const sig = Math.pow(Math.pow(Math.abs(sx), 2.8) + Math.pow(Math.abs(syN), 2.8), 1 / 2.8);
-      let Fx = 0, Fy = 0, kSlope = 0;
-      if (sig > 1e-9 && D > 0) {
-        const s2 = sx * sx + syN * syN;
-        const C = (CX * sx * sx + c.cy * syN * syN) / Math.max(1e-12, s2);
-        const f = mfShape(C, sig);
-        // Combined-slip force projection: rubber at high slip angle keeps realistic braking traction (no 3x braking collapse while steering!)
-        const syLon = Math.min(1.05, Math.abs(syN));
-        const sxLat = Math.min(1.05, Math.abs(sx));
-        const sigLat = Math.hypot(sxLat * 0.60, syN);
-        const sigLon = Math.hypot(sx, syLon * 0.62);
-        Fx = (D * c.muX * f * sx) / Math.max(1e-9, sigLon);
-        Fy = (-D * f * syN) / Math.max(1e-9, sigLat);
-        // True longitudinal wheel-spin stiffness dFx/d(w*R) MUST stay accurate even when |alpha| > alphaP (sig > 1) and |sx| is small,
-        // otherwise undriven/coasting front tyres oscillate violently in sharp corners!
-        const baseKSlope = (D * c.muX * CX * Math.tan(Math.PI / (2 * CX))) / c.kappaP / denom;
-        const latKSlope = (D * c.muX * Math.max(0.25, f)) / (c.kappaP * Math.max(0.22, sigLon)) / denom;
-        kSlope = Math.abs(sx) < 1
-          ? Math.max(baseKSlope * (sig < 1 ? 1 - 0.78 * sig : 0.08), latKSlope * (1 - 0.85 * Math.abs(sx)))
-          : baseKSlope * 0.08;
-      } else if (D > 0) kSlope = (D * c.muX * CX * Math.tan(Math.PI / (2 * CX))) / c.kappaP / denom;
+      const muBase = c.mu * grip * loose * (i >= 2 ? c.rearGrip : bite) * surf.grip;
+      const tyreEval = evalCombinedTyre(
+        wh.kappa, wh.alpha, wh.Fz, i < 2 ? c.fz0F : c.fz0R,
+        muBase, c.muX, c.loadSens, c.kappaP, c.alphaP, c.cy, denom,
+      );
+      const Fx = tyreEval.fx, kSlope = tyreEval.kSlope;
+      let Fy = tyreEval.fy;
       const lowV = Math.max(0, 1 - Math.hypot(pu, pv) / 3);
       Fy -= lowV * wh.Fz * 0.6 * Vy;                                       // parking-speed damping of the tyre spring
-      wh.use = sig;
-      wh.slide = Math.min(1, Math.max(0, (sig - 0.9) / 1.4));
+      wh.use = tyreEval.gripUse;
+      wh.slide = tyreEval.slide;
       // wheel spin, implicit in the tyre force so a lock or a burnout is stable
       const Iw = c.Iw + (driveShare[i] > 0 ? (Ieng * driveShare[i]) : 0);
       const rr = c.crr * wh.Fz * c.R * Math.sign(wh.w);
@@ -867,4 +842,70 @@ export function aiLimits(spec: CarSpec, assists: DynAssists): { latAccel: number
   if (limitCache.size > 200) limitCache.clear();
   limitCache.set(key, r);
   return r;
+}
+
+/** Convert an Apex `CarSpec` into a Plajah Physics Core `VehicleParams` block for the Rust/WASM 360 Hz vehicle solver. */
+export function dynCarToCoreVehicleParams(spec: CarSpec): VehicleParams {
+  const c = dynCar(spec);
+  return {
+    massKg: c.m,
+    wheelbase: c.L,
+    cgFrontDist: c.a,
+    cgRearDist: c.b,
+    trackWidth: c.track,
+    cgHeight: c.h,
+    yawInertia: c.Iz,
+    wheelRadius: c.R,
+    wheelInertia: c.Iw,
+    mu: c.mu,
+    muX: c.muX,
+    rearGrip: c.rearGrip,
+    fz0Front: c.fz0F,
+    fz0Rear: c.fz0R,
+    alphaPeak: c.alphaP,
+    kappaPeak: c.kappaP,
+    relaxLength: c.sigma,
+    loadSens: c.loadSens,
+    cy: c.cy,
+    clA: c.ClA,
+    cdA: c.CdA,
+    aeroFront: c.aeroFront,
+    crr: c.crr,
+    frontDriveShare: c.frontDrive,
+    finalDrive: c.final,
+    drivetrainEff: c.eta,
+    idleRpm: c.idle,
+    redlineRpm: c.redline,
+    peakTorqueNm: c.peakT,
+    brakeTotalNm: c.brakeTotal,
+    brakeFrontBias: c.brakeFront,
+    handbrakeNm: c.handbrakeT,
+    engineInertia: c.engineI,
+    lsdPreload: c.lsdPreload,
+    lsdRamp: c.lsdRamp,
+    steerMax: c.steerMax,
+    isElectric: c.ev,
+    evTorque: c.evT,
+    evPowerW: c.evP,
+    sprungMass: c.ms,
+    pitchInertia: c.Ip,
+    rollInertia: c.Ir,
+    ksFront: c.ksF,
+    ksRear: c.ksR,
+    csFront: c.csF,
+    csRear: c.csR,
+    reboundRatio: c.rebound,
+    karbFront: c.karbF,
+    karbRear: c.karbR,
+    suspTravel: c.travel,
+    rollCentreH: c.hrc,
+    antiPitch: c.antiPitch,
+    gearRatios: [...c.ratios],
+    torqueCurve: [...c.curve],
+  };
+}
+
+/** Instantiate an Apex car directly on the Plajah Physics Core Rust/WASM (or TS fallback) 360 Hz vehicle solver. */
+export function createCoreApexVehicle(spec: CarSpec, opts?: { forceBackend?: 'wasm' | 'ts' }): FourWheelVehicleLike {
+  return createFourWheelVehicle(dynCarToCoreVehicleParams(spec), opts);
 }
