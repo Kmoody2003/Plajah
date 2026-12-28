@@ -29,12 +29,13 @@ pub struct Air {
     airing: Option<String>, taken_at: f64, last: f64, seen: (u64, f64), pub heals: u64, pub events: Vec<Value>, pub skip: fn(&str) -> bool, engine_tries: u32,
     /// Showing the right thing, and it moves. The player behind takes the front when this one is not.
     pub good: bool, /// Decoders that stopped answering. Their threads never come back, so a few mean: start a fresh process.
-    pub jams: u32, sounding: (u64, f64),
+    pub jams: u32, sounding: (u64, f64), /// How much louder or softer each file has to be, by its path.
+    pub levels: HashMap<String, f32>,
 }
 
 impl Air {
     pub fn new(screen: Screen, rd: Plan) -> Self {
-        Self { engine: None, screen, rd, tries: HashMap::new(), opened: HashMap::new(), airing: None, taken_at: 0.0, last: 0.0, seen: (0, 0.0), heals: 0, events: vec![], skip: |_| false, engine_tries: 0, good: false, jams: 0, sounding: (0, 0.0) }
+        Self { engine: None, screen, rd, tries: HashMap::new(), opened: HashMap::new(), airing: None, taken_at: 0.0, last: 0.0, seen: (0, 0.0), heals: 0, events: vec![], skip: |_| false, engine_tries: 0, good: false, jams: 0, sounding: (0, 0.0), levels: HashMap::new() }
     }
     /// A changed rundown. What is on air stays, as long as the new list still has it at this time.
     pub fn set(&mut self, rd: Plan) { self.rd = rd; self.note(json!({"ev": "rundown", "items": self.rd.items.len()})); }
@@ -68,7 +69,7 @@ impl Air {
     fn open(&mut self, p: &Play, t: f64, lead: f64, have: &[String]) {
         let id = self.id(&p.key); if have.contains(&id) { return; }
         let start = if p.free { 0.0 } else { p.base + (t + lead - p.from).max(0.0) };
-        if let Some(e) = &self.engine { e.load(&id, &p.path, p.free, start); self.opened.insert(id, (t, start)); }
+        if let Some(e) = &self.engine { e.load(&id, &p.path, p.free, start); if let Some(g) = self.levels.get(&p.path) { e.level(&id, *g); } self.opened.insert(id, (t, start)); }
     }
 
     /// Run often (every 20 ms or so) with UTC seconds and the same moment on the steady counter.

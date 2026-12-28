@@ -545,6 +545,7 @@ const TelehealthJoinPage = retryLazy(() => import('./components/clinic/Telehealt
 const ShowViewerPage = retryLazy(() => import('./components/photo/show/ShowViewerPage'));
 import { parseShowLink } from './services/slideshow/showPosts';
 const TelaSignPage = retryLazy(() => import('./components/tela/sign/TelaSignPage'));
+const OnCallPage = retryLazy(() => import('./components/broadcast/OnCallPage'));
 const TelaSharedViewer = retryLazy(() => import('./components/tela/share/TelaSharedViewer'));
 const AmboPartyEventReceiver = retryLazy(() => import('./components/scripture/AmboPartyEventReceiver'));
 import { registerEventDevice } from './services/ambo/amboPartyEventService';
@@ -893,6 +894,8 @@ const App: React.FC = () => {
         </Suspense>
       );
     }
+    // Alerts for whoever runs a channel: ?view=oncall&c=… from a notification or an invitation.
+    if (q.get('view') === 'oncall' && q.get('c')) return <Suspense fallback={<div className="fixed inset-0 bg-[#0d0c13]" />}><OnCallPage /></Suspense>;
     // A shared Tela document (?view=tela&doc=…&mode=view|edit): the streamlined viewer, or full Tela for editors.
     if (q.get('view') === 'tela' && q.get('doc')) {
       return (
@@ -3873,7 +3876,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 onForeground: (title, body) => {
                   window.dispatchEvent(new CustomEvent('PUSH_TOAST', { detail: { title, body } }));
                 },
-                onNavigate: (data) => { handleNotificationNavigate(data); },
+                onNavigate: (data) => { if (String(data.link || '').startsWith('/?view=oncall')) window.location.href = data.link; else handleNotificationNavigate(data); },
               });
             });
           } else {

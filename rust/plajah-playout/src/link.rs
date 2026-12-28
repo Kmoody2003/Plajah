@@ -42,7 +42,7 @@ pub fn run(dir: &Path, sh: &'static Shared, o: Settings) {
     let Some(l) = (o.port..o.port.saturating_add(20)).find_map(|p| TcpListener::bind(("127.0.0.1", p)).ok()) else { log(dir, "link", json!({"ev": "fault", "why": "no free port for the control room"})); std::process::exit(9) };
     let port = l.local_addr().map_or(0, |a| a.port());
     let _ = put(&dir.join("link.json"), json!({"port": port, "key": key}).to_string().as_bytes());
-    let rd = rundown(&dir.join("rundown.json")).or_else(|_| rundown(&dir.join("rundown.last-good.json"))).unwrap_or(Rundown { rate: (60, 1), begins: 0, repeat: false, filler: None, items: vec![] });
+    let rd = rundown(&dir.join("rundown.json")).or_else(|_| rundown(&dir.join("rundown.last-good.json"))).unwrap_or(Rundown { rate: (60, 1), begins: 0, repeat: false, filler: None, items: vec![], breaks: vec![] });
     let me = Arc::new(Link { dir: dir.into(), sh, name: o.name, hz: o.hz, at: o.at, key, origins: o.origins, desk: Mutex::new(Desk { plan: Arc::new(Plan::new(rd, &Edits::default())), edits: Edits::default(), undo: read(&dir.join("undo.json")).unwrap_or_default(), seen: (None, None), broken: None }), checks: Mutex::default(), pic: Shared::picture(&dir.to_string_lossy().to_lowercase()).ok(), busy: AtomicUsize::new(0), sound: o.sound, screen: o.screen });
     sh.set(LINK_BEAT, ticks()); log(dir, "link", json!({"ev": "link", "port": port}));
     { let m = me.clone(); std::thread::spawn(move || m.check_files()); }
@@ -52,7 +52,7 @@ pub fn run(dir: &Path, sh: &'static Shared, o: Settings) {
         let m = me.clone(); std::thread::spawn(move || { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let _ = m.serve(c); })); m.busy.fetch_sub(1, SeqCst); });
     }
 }
-fn random(b: &mut [u8]) { use windows::Win32::Security::Cryptography::*; unsafe { let _ = BCryptGenRandom(None, b, BCRYPT_USE_SYSTEM_PREFERRED_RNG); } }
+pub(crate) fn random(b: &mut [u8]) { use windows::Win32::Security::Cryptography::*; unsafe { let _ = BCryptGenRandom(None, b, BCRYPT_USE_SYSTEM_PREFERRED_RNG); } }
 
 impl Link {
     fn now(&self) -> i64 { (utc() * 1e3) as i64 }
@@ -154,7 +154,7 @@ impl Link {
         let showing = if on == 0 { "slate" } else if on == hash("fill") { "filler" } else if on == hash(&should.key()) { "item" } else { "changing" };
         let player = |k: usize| { let pid = sh.slot(k, PID).load(SeqCst); let still = tk.saturating_sub(sh.slot(k, BEAT).load(SeqCst)); json!({"up": pid != 0 && still < 1500, "ready": sh.slot(k, READY).load(SeqCst) == 1, "good": sh.slot(k, GOOD).load(SeqCst) == 1, "beat": still, "heals": sh.slot(k, HEALS).load(SeqCst)}) };
         let filler = p.filler.as_ref().map(|f| { let c = self.checks.lk(); match c.get(f) { Some(c) => c.why.unwrap_or("ok"), None => "waiting" } }).unwrap_or("none");
-        json!({"files": files, "now": t, "name": self.name, "rev": rev, "hz": self.hz, "showing": showing, "front": front, "screen": self.screen, "feed": self.feed(), "players": [player(first), player(first + 1)], "watchdog": sh.get(WATCHDOG) != 0, "restarts": sh.get(RESTARTS), "sound": self.sound, "peak": f32::from_bits(sh.slot(first + front, PEAK).load(SeqCst) as u32), "list": list, "edits": eds, "undo": undo, "settled": p.settled(p.frame_at(t * 1000)), "filler": filler, "broken": broken, "ends": p.items.last().filter(|_| !p.repeat).and_then(|_| { let s = p.slot(p.frame_at((t + 30 * 24 * H) * 1000)); (s.item.is_none()).then(|| ms(&p, s.from)).flatten() }), "log": self.tail()})
+        json!({"files": files, "now": t, "name": self.name, "rev": rev, "hz": self.hz, "showing": showing, "front": front, "screen": self.screen, "feed": self.feed(), "players": [player(first), player(first + 1)], "watchdog": sh.get(WATCHDOG) != 0, "restarts": sh.get(RESTARTS), "sound": self.sound, "peak": f32::from_bits(sh.slot(first + front, PEAK).load(SeqCst) as u32), "list": list, "edits": eds, "undo": undo, "settled": p.settled(p.frame_at(t * 1000)), "filler": filler, "broken": broken, "ends": p.items.last().filter(|_| !p.repeat).and_then(|_| { let s = p.slot(p.frame_at((t + 30 * 24 * H) * 1000)); (s.item.is_none()).then(|| ms(&p, s.from)).flatten() }), "bell": crate::bell::told(&self.dir), "log": self.tail()})
     }
     fn feeds(&self) -> Feed { read(&self.dir.join("outputs.json")).or_else(|_| read(&self.dir.join("outputs.last-good.json"))).unwrap_or_default() }
     /// The live feed: what was asked for, and what really happens. Stream keys stay here.
@@ -162,12 +162,31 @@ impl Link {
         let f = self.feeds(); let s: Value = read(&self.dir.join("sending.json")).unwrap_or_default(); let fresh = f.active() && self.now() - s["at"].as_i64().unwrap_or(0) < 5000; let sh = self.sh; let tk = ticks();
         let up = |k: usize| sh.slot(OUT + k, READY).load(SeqCst) == 1 && tk.saturating_sub(sh.slot(OUT + k, BEAT).load(SeqCst)) < 2500;
         let to: Vec<Value> = f.to.iter().map(|t| { let mut v = json!({"id": t.id, "name": t.name, "kind": t.kind, "url": t.url, "key": !t.key.is_empty(), "on": t.on, "check": t.check, "state": if t.on && f.on { "connecting" } else { "off" }}); if fresh { if let Some(x) = s["to"].as_array().and_then(|a| a.iter().find(|x| x["id"] == json!(t.id))) { for k in ["state", "since", "why", "kbps", "seen", "tries"] { v[k] = x[k].clone(); } } } v }).collect();
-        json!({"on": f.on, "height": f.size().1, "fps": f.fps, "kbps": f.kbps(), "spare": f.spare, "encoders": [up(0), up(1)], "blank": fresh && s["source"].is_null(), "behind_ms": s["behind_ms"], "to": to})
+        json!({"on": f.on, "height": f.size().1, "fps": f.fps, "kbps": f.kbps(), "spare": f.spare, "encoders": [up(0), up(1)], "blank": fresh && s["source"].is_null(), "behind_ms": s["behind_ms"], "to": to, "loud": f.loud, "captions": f.captions, "sizes": f.sizes, "computer": std::env::var("COMPUTERNAME").unwrap_or_default(),
+            "level": self.level(&s), "pack": f.pack.as_ref().map(|p| json!({"on": p.on, "to": p.to, "public": p.public, "key": !p.key.is_empty(), "now": self.word("packing.json").filter(|_| f.packs())})), "pair": f.pair.as_ref().map(|p| json!({"on": p.on, "spare": p.spare, "with": p.with, "key": !p.key.is_empty(), "now": self.word("pair.json").filter(|_| f.pairs())}))})
     }
+    /// What a helper last wrote about itself, if that was just now.
+    fn word(&self, name: &str) -> Option<Value> { read::<Value>(&self.dir.join(name)).ok().filter(|v| self.now() - v["at"].as_i64().unwrap_or(0) < 8000) }
+    /// How loud the channel has been over this hour (LKFS).
+    fn level(&self, s: &Value) -> Option<f64> { let k = s["source"].as_u64().filter(|k| *k < 2)? as usize; let v = f32::from_bits(self.sh.slot(OUT + k, LOUD_HOUR).load(SeqCst) as u32) as f64; (v < -3.0 && v > -70.0).then(|| (v * 10.0).round() / 10.0) }
     /// Change the feed. Anything left out stays as it is; a stream key is only ever written, never read back.
     fn set_feed(&self, v: Value) -> Result<(), (u16, String)> {
         let bad = |s: &str| (400u16, s.to_string()); let _one = self.desk.lk(); let mut f = self.feeds(); let was = f.clone(); let who = v["by"].as_str().unwrap_or("").chars().take(60).collect::<String>();
         if let Some(x) = v["on"].as_bool() { f.on = x; } if let Some(x) = v["spare"].as_bool() { f.spare = x; } if let Some(x) = v["height"].as_u64() { f.height = x as u32; } if let Some(x) = v["fps"].as_u64() { f.fps = if x > 30 { 60 } else { 30 }; } if let Some(x) = v["kbps"].as_u64() { f.kbps = (x as u32).clamp(500, 40_000); }
+        if let Some(x) = v.get("loud") { f.loud = x.as_f64().map(|x| x.clamp(-40.0, -10.0)); } if let Some(x) = v["captions"].as_bool() { f.captions = x; }
+        if let Some(a) = v["sizes"].as_array() { f.sizes = a.iter().filter_map(|x| Some((x[0].as_u64()?.clamp(200, 2160) as u32, x[1].as_u64()?.clamp(150, 20_000) as u32))).take(4).collect(); }
+        let word = |p: &Value, k: &str| p[k].as_str().map(|s| s.trim().chars().take(2000).collect::<String>()); let shut = |k: &str| lock(k).ok_or((500u16, "Windows could not store that key.".to_string()));
+        if let Some(p) = v.get("pack") {
+            let mut x = f.pack.take().unwrap_or_default(); let to = word(p, "to").unwrap_or(x.to.clone()); if to != x.to { x.key.clear(); } x.to = to; if let Some(u) = word(p, "public") { x.public = u; } if let Some(b) = p["on"].as_bool() { x.on = b; }
+            match word(p, "key") { Some(k) if !k.is_empty() => x.key = shut(&k)?, Some(_) => x.key.clear(), None => {} } let u = x.to.to_ascii_lowercase();
+            let fine = u.is_empty() || u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost") || Path::new(&x.to).is_absolute(); if !fine { return Err(bad("The pieces go to a folder on this computer or network, or to an https address.")); }
+            if !x.public.is_empty() && !x.public.starts_with("https://") && !x.public.starts_with("http://127.0.0.1") { return Err(bad("TV platforms only fetch from an https address.")); } f.pack = Some(x);
+        }
+        if let Some(p) = v.get("pair") { if p.is_null() { f.pair = None; } else {
+            let mut x = f.pair.take().unwrap_or_default(); if let Some(b) = p["spare"].as_bool() { x.spare = b; } if let Some(b) = p["on"].as_bool() { x.on = b; } if let Some(w) = word(p, "with") { x.with = w; } if let Some(n) = p["port"].as_u64() { x.port = n as u16; }
+            if let Some(k) = word(p, "key").filter(|k| !k.is_empty()) { if k.len() < 16 { return Err(bad("That pairing code is not complete.")); } x.key = shut(&k)?; } if x.on && x.key.is_empty() { return Err(bad("Put in the pairing code first.")); } if x.on && x.spare && x.with.is_empty() { return Err(bad("Put in the name of the main computer.")); } f.pair = Some(x);
+        } }
+        if v["hand"] == true { if !f.pair.as_ref().is_some_and(|p| p.on && p.spare) || self.sh.get(HOLD) == 1 { return Err(bad("The main computer is on air already.")); } if self.word("pair.json").is_none_or(|w| w["other"] != true) { return Err(bad("The main computer does not answer, so it cannot take the channel back yet.")); } self.sh.set(HAND, 1); }
         if let Some(id) = v["remove"].as_str() { f.to.retain(|t| t.id != id); }
         if let Some(p) = v.get("place") {
             let word = |k: &str| p[k].as_str().map(|s| s.trim().chars().take(2000).collect::<String>()); let id = word("id").filter(|s| !s.is_empty()).unwrap_or_else(|| { let mut b = [0u8; 6]; random(&mut b); b.iter().map(|x| format!("{x:02x}")).collect() });
@@ -218,7 +237,7 @@ impl Link {
                 let me = format!("op{rev}-{id}");
                 // Right now: only the first breaks in, the others follow it.
                 let (after, now) = if a.now && n > 0 { (lead.clone(), false) } else { (a.after.clone(), a.now) }; lead.get_or_insert(me.clone());
-                add(at, Act::Insert { item: Item { id: me, title: name, path: m.path, start: 0, frames, at: None }, after, now });
+                add(at, Act::Insert { item: Item { id: me, title: name, path: m.path, start: 0, frames, at: None, ad: None, captions: None }, after, now });
                 }
                 if a.media.len() > 1 { title = format!("{title} and {} more", a.media.len() - 1); }
             }
@@ -290,12 +309,23 @@ impl Link {
                 let id = &p[7..]; let t = self.checks.lk().iter().find(|(k, c)| c.thumb.is_some() && format!("{:016x}", hash(k)) == id).and_then(|(_, c)| c.thumb.clone());
                 match t { Some(t) => self.send(&mut c, 200, &origin, "image/bmp", &t), None => self.send(&mut c, 404, &origin, "application/json", b"{}") }
             }
+            // One day (UTC) of what went out, as it was written down.
+            ("GET", p) if p.starts_with("/asrun/") => {
+                let d = &p[7..]; let good = d.len() == 10 && d.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+                if !good { return self.send(&mut c, 404, &origin, "application/json", b"{}"); }
+                let v = std::fs::read(self.dir.join("asrun").join(format!("{d}.jsonl"))).unwrap_or_default(); self.send(&mut c, 200, &origin, "text/plain; charset=utf-8", &v)
+            }
             // Bring these in from storage, whether or not they are in the schedule.
             ("POST", "/fetch") => {
                 let len: usize = h("content-length").parse().unwrap_or(0).min(65_536); let mut body = b[end + 4..].to_vec(); while body.len() < len { let n = c.read(&mut k)?; if n == 0 { return Ok(()); } body.extend(&k[..n]); }
                 let ids: Vec<String> = serde_json::from_slice::<Ask>(&body).map(|a| a.media).unwrap_or_default(); let lib = self.media(); let _one = self.desk.lk(); let f = self.dir.join("asked.json");
                 let mut all: HashMap<String, i64> = read(&f).unwrap_or_default(); all.retain(|_, at| *at > self.now() - 24 * H); let n = all.len(); all.extend(ids.into_iter().filter(|i| lib.get(i).is_some_and(|m| m.stored())).take(200).map(|i| (i, self.now())));
                 let ok = all.len() > n && put(&f, json!(all).to_string().as_bytes()).is_ok(); drop(_one); self.send(&mut c, if ok { 200 } else { 400 }, &origin, "application/json", if ok { b"{}" } else { b"{\"error\":\"There is nothing to bring in, or it is on its way already.\"}" })
+            }
+            // Alerts on phones.
+            ("POST", "/bell") => {
+                let len: usize = h("content-length").parse().unwrap_or(0).min(65_536); let mut body = b[end + 4..].to_vec(); while body.len() < len { let n = c.read(&mut k)?; if n == 0 { return Ok(()); } body.extend(&k[..n]); }
+                match serde_json::from_slice::<Value>(&body).map_err(|_| (400, "The playout server could not read that request.".to_string())).and_then(|v| crate::bell::set(&self.dir, &v)) { Ok(()) => self.send(&mut c, 200, &origin, "application/json", b"{}"), Err((n, e)) => self.send(&mut c, n, &origin, "application/json", json!({"error": e}).to_string().as_bytes()) }
             }
             ("POST", "/feed") => {
                 let len: usize = h("content-length").parse().unwrap_or(0).min(65_536); let mut body = b[end + 4..].to_vec(); while body.len() < len { let n = c.read(&mut k)?; if n == 0 { return Ok(()); } body.extend(&k[..n]); }

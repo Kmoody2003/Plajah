@@ -15,8 +15,14 @@ export interface Files {
 }
 /** The live feed: two encoders in step, and everywhere it goes. A key is only ever told as set or not. */
 export interface Place { id: string; name: string; kind: 'plajah' | 'address'; url: string; key: boolean; on: boolean; check?: string | null; state?: 'connecting' | 'on' | 'waiting' | 'off' | null; why?: string | null; since?: number | null; kbps?: number | null; seen?: boolean | null; tries?: number | null }
-export interface Feed { on: boolean; height: number; fps: number; kbps: number; spare: boolean; /** Working or not. */ encoders: boolean[]; blank: boolean; behind_ms: number; to: Place[] }
-export interface FeedChange { on?: boolean; spare?: boolean; height?: number; fps?: number; kbps?: number; remove?: string; place?: { id?: string; name?: string; kind?: 'plajah' | 'address'; url?: string; key?: string; check?: string; on?: boolean }; by?: string }
+export interface Feed { on: boolean; height: number; fps: number; kbps: number; spare: boolean; /** Working or not. */ encoders: boolean[]; blank: boolean; behind_ms: number; to: Place[];
+  /** How loud everything is played (LKFS), or null: as it comes. `level`: how loud it has been this hour. */
+  loud?: number | null; level?: number | null; captions?: boolean; sizes?: Array<[number, number]>; computer?: string; pack?: Pack | null; pair?: Pair | null }
+/** The channel in short pieces, the way TV platforms fetch it. */
+export interface Pack { on: boolean; to: string; public: string; key: boolean; now?: { at: number; held?: boolean; ok?: boolean; why?: string; since?: number; pieces?: number; away?: boolean; waiting?: number; break?: string | null; guide?: boolean; sizes?: Array<{ height: number; kbps: number; peak: number; gaps: number }> } | null }
+/** Two computers with the same channel. */
+export interface Pair { on: boolean; spare: boolean; with: string; key: boolean; now?: { at: number; on: boolean; other: boolean; good?: boolean | null; ready?: boolean; why?: string } | null }
+export interface FeedChange { on?: boolean; spare?: boolean; height?: number; fps?: number; kbps?: number; remove?: string; place?: { id?: string; name?: string; kind?: 'plajah' | 'address'; url?: string; key?: string; check?: string; on?: boolean }; loud?: number | null; captions?: boolean; sizes?: Array<[number, number]>; pack?: { on?: boolean; to?: string; public?: string; key?: string }; pair?: { on?: boolean; spare?: boolean; with?: string; key?: string } | null; hand?: boolean; by?: string }
 export interface Entry {
   key: string; since: number | null; from: number | null; to: number | null; late: number;
   id?: string; title?: string; start?: number; check?: Check; short?: number; thumb?: string | null;
@@ -24,7 +30,7 @@ export interface Entry {
 }
 export interface Player { up: boolean; ready: boolean; good: boolean; beat: number; heals: number }
 export interface LogLine { utc_ms: number; by: string; ev: string; [k: string]: any }
-export interface State {
+export interface State { bell?: import('./watchClient').BellState | null;
   now: number; name: string; rev: number; hz: number; showing: 'item' | 'filler' | 'slate' | 'changing'; front: number;
   players: [Player, Player]; watchdog: boolean; restarts: number; sound: boolean; peak: number; list: Entry[];
   edits: Array<{ id: string; at: number; do: string; until?: number | null }>; undo: { do: string; title: string; at: number } | null;
@@ -39,11 +45,13 @@ export interface Command { do: 'go' | 'insert' | 'drop' | 'hold' | 'release' | '
 
 export class Desk {
   constructor(private url: string, private key: string) {}
-  private async ask(path: string, body?: unknown): Promise<Response> {
-    const r = await fetch(this.url + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${this.key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000), cache: 'no-store' });
+  private async ask(path: string, body?: unknown, wait = 5000): Promise<Response> {
+    const r = await fetch(this.url + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${this.key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(wait), cache: 'no-store' });
     if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `The playout server answered ${r.status}.`);
     return r;
   }
+  /** Alerts on phones: on with a key from Plajah, or off. */
+  bell = async (v: { on: false } | { url: string; owner: string; key: string }): Promise<void> => { await this.ask('/bell', v, 45_000); };
   state = async (): Promise<State> => (await this.ask('/state')).json();
   media = async (): Promise<MediaItem[]> => (await this.ask('/media')).json();
   /** What it would do. Nothing is changed. */
@@ -55,6 +63,8 @@ export class Desk {
   feed = async (c: FeedChange): Promise<void> => { await this.ask('/feed', c); };
   /** 480 x 270 pixels of what is really going out, or null while there is none. */
   async picture(): Promise<Uint8ClampedArray<ArrayBuffer> | null> { const r = await this.ask('/picture'); return r.status === 200 ? new Uint8ClampedArray(await r.arrayBuffer()) : null; }
+  /** The log of one UTC day, line by line; nothing was written: no lines. */
+  async asrun(day: string): Promise<string[]> { const r = await this.ask(`/asrun/${day}`); if (r.status !== 200) throw new Error('The playout server could not give out its log.'); return (await r.text()).split('\n').filter(Boolean); }
   private thumbs = new Map<string, Promise<string>>();
   thumb(id: string): Promise<string> {
     let p = this.thumbs.get(id);
@@ -133,12 +143,17 @@ export function needs(s: State, ps: Programme[] = programmes(s.list)): Need[] {
     else if (late) out.push({ key: `late-${x.id}`, level: 'act', due, title: x.airs <= s.now ? `${name} is still arriving` : `${name} arrives too late`, text: `It is ready at about ${clock(x.ready)}. Filler covers until then.`, ...(p ? { fix: 'replace' as const, about: p } : {}) });
   }
   const d = s.feed;
-  if (d?.on && d.to.some((t) => t.on)) {
+  if (d?.on && (d.to.some((t) => t.on) || d.pack?.on)) {
     const up = d.encoders.filter(Boolean).length, want = d.spare ? 2 : 1;
     if (d.blank || !up) out.push({ key: 'feed', level: 'now', due: s.now, title: 'The live feed shows plain blue', text: 'The server is bringing the encoders back by itself.' });
     else if (up < want) out.push({ key: 'encoder', level: 'watch', due: null, title: 'One encoder is restarting', text: 'The other one carries the feed. Nobody sees a difference.' });
     for (const t of d.to) if (t.on && (t.state === 'waiting' || t.state === 'connecting' && (t.tries ?? 0) > 2)) { const key = /key/.test(t.why ?? ''); out.push({ key: `line-${t.id}`, level: 'act', due: null, title: `${t.name} is not getting the channel`, text: `${t.why ? `${t.why[0].toUpperCase()}${t.why.slice(1)}. ` : ''}${key ? 'Put in the right key.' : 'The server keeps trying.'}` }); }
       else if (t.on && t.state === 'on' && t.seen === false) out.push({ key: `line-${t.id}`, level: 'act', due: null, title: `Viewers of ${t.name} are not getting the channel`, text: 'It is being sent, but it does not come out at the other end. The server connects again by itself.' });
+  }
+  const k = d?.on && d.pack?.on ? d.pack.now : null; if (k && !k.held && k.ok === false) out.push({ key: 'pack', level: 'act', due: null, title: 'TV platforms are not getting the channel', text: `${k.why ? `${k.why[0].toUpperCase()}${k.why.slice(1)}. ` : ''}The server keeps trying.` });
+  const m = d?.on && d.pair?.on ? d.pair : null; if (m?.now) {
+    if (m.spare && m.now.on) out.push({ key: 'machine', level: 'act', due: null, title: 'The spare computer is on air', text: m.now.other ? 'The main one is back. Hand the channel back when it suits you.' : 'The main one does not answer.' });
+    else if (!m.now.other) out.push({ key: 'machine', level: m.now.on || !m.spare ? 'act' : 'now', due: null, title: m.spare ? 'The main computer does not answer' : 'The spare computer does not answer', text: m.spare ? m.now.why === 'the two machines do not have the same key' ? 'The two computers have different pairing codes.' : 'This one takes over if viewers lose the channel.' : 'The channel is on air, but nothing would take over from this computer.' });
   }
   if (s.ends != null && s.ends - s.now < 3 * 3_600_000 && !ps.some((p) => p.kind === 'held')) out.push({ key: 'ends', level: 'act', due: s.ends, title: 'The schedule runs out', text: `Nothing is planned after ${clock(s.ends)}.` });
   const rank = { now: 0, act: 1, watch: 2 };
@@ -155,6 +170,21 @@ export function headline(s: State, ps = programmes(s.list), ns = needs(s, ps)): 
   return left ? { tone: 'good', text: 'Nothing needs you', sub: `Still checking ${left} coming ${left === 1 ? 'programme' : 'programmes'}.` } : { tone: 'good', text: 'Nothing needs you', sub: `Every file for the next ${span(Math.min(until, s.now + 14 * 3_600_000) - s.now)} has been opened and plays.` };
 }
 
+/** The pictures TV platforms ask for beside the big one: height and kbit/s. */
+export const ladder = (height: number): Array<[number, number]> => ([[720, 2800], [480, 1200], [360, 700], [216, 300]] as Array<[number, number]>).filter((x) => x[0] < height);
+/** A code for two computers to know each other by. Made here, shown once. */
+export const pairingCode = (): string => [...crypto.getRandomValues(new Uint8Array(20))].map((b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('').replace(/(.{5})(?=.)/g, '$1-');
+/** What a TV platform would find if it looked now. */
+export function platformChecks(f: Feed): Array<{ id: string; tone: 'good' | 'act' | 'off'; name: string; text: string }> {
+  const p = f.pack, n = p?.now; if (!p?.on || !f.on) return []; const l = f.level, out: ReturnType<typeof platformChecks> = []; const up = !!n && !n.held && n.ok !== false && (n.pieces ?? 0) > 2; const gaps = (n?.sizes ?? []).reduce((a, x) => a + x.gaps, 0);
+  out.push({ id: 'pieces', tone: up && !gaps ? 'good' : n?.held ? 'off' : 'act', name: 'Pictures', text: n?.held ? 'The other computer sends them' : !up ? n?.why ? `${n.why[0].toUpperCase()}${n.why.slice(1)}` : 'Getting ready' : gaps ? 'Some pieces are missing' : `${n!.sizes!.length} sizes, ${n!.sizes!.map((x) => `${x.height}p`).join(', ')}` });
+  out.push({ id: 'address', tone: p.public ? 'good' : 'act', name: 'Address', text: p.public || 'Say where platforms fetch it' });
+  out.push(f.loud == null ? { id: 'loud', tone: 'act', name: 'Loudness', text: 'As it comes. Platforms ask for one level.' } : { id: 'loud', tone: l == null || Math.abs(l - f.loud) <= 2 ? 'good' : 'act', name: 'Loudness', text: l == null ? `Set to ${f.loud}, still measuring` : `${l.toFixed(1)} this hour, set to ${f.loud}` });
+  out.push({ id: 'captions', tone: f.captions === false ? 'act' : 'good', name: 'Captions', text: f.captions === false ? 'Off' : 'Sent for every film that has a subtitle file' });
+  out.push({ id: 'ads', tone: 'good', name: 'Ad breaks', text: n?.break ? 'In a break now' : 'Marked to the exact picture' });
+  out.push({ id: 'guide', tone: n?.guide ? 'good' : 'act', name: 'Guide', text: n?.guide ? 'Two weeks, kept up to date' : 'Not there yet' });
+  return out;
+}
 /** One place the feed goes, in a few words. */
 export function placeText(t: Place, feedOn: boolean, now: number): { tone: 'good' | 'act' | 'off'; text: string } {
   if (!t.on || !feedOn) return { tone: 'off', text: 'Off' };
@@ -207,6 +237,7 @@ export function logText(l: LogLine): { tone: 'air' | 'hand' | 'fault' | 'quiet';
     case 'on': return l.key ? { tone: 'air', text: String(l.key).startsWith('fill') ? 'Filler on air' : `${l.title ?? 'An item'} on air` } : { tone: 'fault', text: 'Slate on air' };
     case 'operator': return { tone: 'hand', text: l.do === 'feed' ? `${l.who ? `${l.who}: ` : ''}${l.title === 'new settings' ? 'New settings for the live feed' : l.title === 'nowhere' ? 'Stopped the live feed' : `The live feed goes to ${l.title}`}` : `${l.who ? `${l.who}: ` : ''}${DID[l.do] ?? l.do}${l.title && l.do !== 'release' && l.do !== 'rejoin' ? ` ${l.title}` : ''}` };
     case 'line': return l.on ? { tone: 'air', text: `${l.name} is getting the channel` } : { tone: 'fault', text: `${l.name}: ${l.why}` };
+    case 'machine': return l.on ? { tone: l.spare ? 'fault' : 'air', text: l.spare ? `The spare computer took over: ${l.why}` : 'This computer is on air' } : { tone: 'quiet', text: l.spare ? 'The main computer has the channel again' : 'The other computer is on air' };
     case 'swap': return { tone: 'quiet', text: 'The live feed changed encoder' };
     case 'feed': return { tone: 'air', text: 'The live feed has its picture back' };
     case 'handover': return { tone: 'fault', text: 'The second player took over' };

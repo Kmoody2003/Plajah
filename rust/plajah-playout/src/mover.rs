@@ -29,9 +29,11 @@ impl Sum {
 }
 impl Drop for Sum { fn drop(&mut self) { unsafe { let _ = BCryptDestroyHash(self.0); } } }
 
+/// Of a whole file. Empty: it could not be read.
+pub(crate) fn sum_of(p: &Path) -> String { use std::io::Read; let (Ok(mut f), Some(s)) = (std::fs::File::open(p), Sum::new()) else { return String::new() }; let mut b = vec![0u8; 1 << 16]; loop { match f.read(&mut b) { Ok(0) => return s.done(), Ok(n) => s.add(&b[..n]), Err(_) => return String::new() } } }
 fn ms() -> i64 { (utc() * 1e3) as i64 }
 fn beside(p: &Path, end: &str) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(end); s.into() }
-fn free(p: &Path) -> Option<u64> { let mut n = 0u64; unsafe { GetDiskFreeSpaceExW(&HSTRING::from(p), Some(&mut n), None, None) }.ok()?; Some(n) }
+pub(crate) fn free(p: &Path) -> Option<u64> { let mut n = 0u64; unsafe { GetDiskFreeSpaceExW(&HSTRING::from(p), Some(&mut n), None, None) }.ok()?; Some(n) }
 fn plain(p: &str) -> String { p.trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase() }
 
 pub struct Mover { dir: PathBuf, sh: &'static Shared, disk: HashMap<String, Kept>, misses: HashMap<String, Miss>, infos: HashMap<String, (i64, Result<Info, String>)>, rate: f64, wrote: String, /// What the copy under way has added so far.
@@ -73,7 +75,7 @@ impl Mover {
         let raw: HashMap<String, Value> = read(&self.dir.join("media.json"))?; let links: HashMap<String, String> = read(&self.dir.join("links.json")).unwrap_or_default(); let mut media: HashMap<String, Media> = raw.into_iter().filter_map(|(k, v)| serde_json::from_value(v).ok().map(|m| (k, m))).collect();
         // links.json: addresses that only work for some hours, made afresh by whoever writes the schedule.
         for (id, l) in links { if let Some(m) = media.get_mut(&id) { m.from = Some(l); } }
-        let empty = || Rundown { rate: (60, 1), begins: 0, repeat: false, filler: None, items: vec![] };
+        let empty = || Rundown { rate: (60, 1), begins: 0, repeat: false, filler: None, items: vec![], breaks: vec![] };
         let rd = rundown(&self.dir.join("rundown.json")).or_else(|_| rundown(&self.dir.join("rundown.last-good.json"))).unwrap_or_else(|_| empty());
         let plan = plan(rd, &edits(&self.dir).unwrap_or_default()).0;
         let coming: Coming = read(&self.dir.join("coming.json")).unwrap_or_default(); let read_at = std::fs::metadata(self.dir.join("coming.json")).and_then(|m| m.modified()).ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);

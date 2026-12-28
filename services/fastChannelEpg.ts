@@ -22,6 +22,16 @@ export function buildProgramGuide(schedule: Parameters<typeof scheduleGrid>[0], 
   }));
 }
 
+/** The guide TV platforms want: every minute covered, adverts and short pieces between films part of what they are in, and a film cut up by breaks listed once. */
+export function buildPlatformGuide(schedule: Parameters<typeof scheduleGrid>[0], fromMs: number, hoursAhead = 14 * 24): EpgProgramme[] {
+  const out: EpgProgramme[] = []; const until = fromMs + hoursAhead * 3_600_000;
+  for (const { slot, startMs, stopMs } of scheduleGrid(schedule, fromMs, until)) {
+    const last = out[out.length - 1]; const small = slot && (slot.type === 'AD_BREAK' || slot.type === 'BUMPER'); const title = !slot ? 'To be announced' : resolveSlotMedia(slot).title; const start = last ? last.stop : fromMs;
+    if (last && (small || title === last.title && startMs - last.stop < 1000)) last.stop = stopMs; else if (small) out.push({ start, stop: stopMs, title: '' }); else if (last && !last.title) { last.title = title; last.stop = stopMs; } else out.push({ start, stop: stopMs, title });
+  }
+  return out.filter((p) => p.title && p.stop > p.start);
+}
+
 /** What's on now + next, from the same guide. */
 export function nowAndNext(schedule: Parameters<typeof scheduleGrid>[0], atMs = Date.now()): { now?: EpgProgramme; next?: EpgProgramme } {
   const g = buildProgramGuide(schedule, atMs, 25);

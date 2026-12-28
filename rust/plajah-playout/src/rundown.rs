@@ -12,7 +12,14 @@ pub struct Item {
     pub frames: i64,
     /// Fixed start, UTC milliseconds. Cuts the item before it short, or leaves a gap that filler covers.
     #[serde(default)] pub at: Option<i64>,
+    /// The ad break it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub ad: Option<String>,
+    /// Its subtitle file. None: one with the film's own name beside it, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub captions: Option<String>,
 }
+/// Time planned for adverts, filled or not.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Break { pub id: String, pub at: i64, pub frames: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Rundown {
     /// Frames per second as a fraction: 60000/1001 is 59.94.
@@ -22,6 +29,7 @@ pub struct Rundown {
     #[serde(default)] pub repeat: bool,
     #[serde(default)] pub filler: Option<String>,
     pub items: Vec<Item>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub breaks: Vec<Break>,
 }
 
 /// One stretch of air. `item` None is a gap.
@@ -91,8 +99,8 @@ impl Wall {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn it(id: &str, frames: i64, at: Option<i64>) -> Item { Item { id: id.into(), title: String::new(), path: String::new(), start: 0, frames, at } }
-    fn rd(items: Vec<Item>, repeat: bool) -> Rundown { Rundown { rate: (60000, 1001), begins: 1_800_000_000_000, repeat, filler: None, items } }
+    fn it(id: &str, frames: i64, at: Option<i64>) -> Item { Item { id: id.into(), title: String::new(), path: String::new(), start: 0, frames, at, ad: None, captions: None } }
+    fn rd(items: Vec<Item>, repeat: bool) -> Rundown { Rundown { rate: (60000, 1001), begins: 1_800_000_000_000, repeat, filler: None, items, breaks: vec![] } }
     #[test] fn every_frame_of_a_year_has_one_owner_and_an_exact_time() {
         let r = rd(vec![it("a", 1799, None), it("b", 3601, None)], true);
         let year = 365 * 86400 * 60000 / 1001;

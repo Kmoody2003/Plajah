@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastChannelSchedule, FastChannelSlot } from '../types';
 import { buildRundown } from '../services/fast/playoutRundown';
+import { buildPlatformGuide } from '../services/fastChannelEpg';
 import { playoutPosition, resolveSlotMedia } from '../services/fastChannelTimeline';
 
 const v = (id: string, sec: number, o: Partial<FastChannelSlot> = {}): FastChannelSlot => ({ id, type: 'VIDEO', order: 0, videoUrl: `https://x/${id}.mp4`, videoTitle: id, videoDurationSeconds: sec, ...o });
@@ -38,6 +39,16 @@ test('writing the list again later does not rename or move anything still in it'
   const a = make(from).rundown, b = make(from + 47 * 60_000).rundown, last = a.items[a.items.length - 1].at;
   const key = (r: typeof a) => r.items.filter((i) => i.at > from + 48 * 60_000 && i.at < last).map((i) => `${i.id}@${i.at}/${i.frames}`);
   assert.equal(a.begins, b.begins); assert.deepEqual(key(a), key(b));
+});
+
+test('every ad break is told to the server, with the spots that belong to it', () => {
+  const r = make(from).rundown; assert.ok(r.breaks!.length > 5);
+  for (const b of r.breaks!) { assert.equal(b.id, 'ad1'); assert.ok(Math.abs(b.frames * 1001 / 60000 - 90) < 0.05 || b === r.breaks![0]); }
+  const spots = r.items.filter((i) => i.ad); assert.equal(spots.length, r.items.filter((i) => i.id.startsWith('ad1/')).length); assert.ok(r.items.every((i) => !!i.ad === i.id.startsWith('ad1/')));
+});
+test('the guide for TV platforms covers every minute of two weeks and lists no adverts', () => {
+  const g = buildPlatformGuide(sched, from); assert.equal(g[0].start, from); assert.ok(g[g.length - 1].stop >= from + 14 * 86_400_000 - 1000);
+  for (let i = 1; i < g.length; i++) assert.equal(g[i].start, g[i - 1].stop); assert.ok(g.every((p) => p.title && p.title !== 'Ad Break')); assert.ok(g.some((p) => p.title === 'film-a' && p.stop - p.start === 1590_000));
 });
 
 const exe = process.env.PLAYOUT_SERVER || '';

@@ -1,4 +1,4 @@
-.rr-note { padding: 8px 14px; border-radius: 12px; background: var(--pj-glass-2); font-size: 13px; justify-self: start; }
+
 .rr-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 16px; border-radius: 9999px; border: 1px solid var(--pj-border-strong); background: var(--pj-glass-2); font: 700 13px/1 var(--font-label) !important; cursor: pointer; white-space: nowrap; }
 .rr-hot { background: var(--pj-orange); color: #1a0d00 !important; border-color: transparent; min-height: 42px; }
 .rr-hero { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(320px, 1fr); gap: 22px; }
@@ -21,3 +21,25 @@
 .rr-studio { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; } .rr-studio button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; padding: 16px 18px; text-align: left; border-radius: 24px; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); background: color-mix(in srgb, var(--c) 10%, transparent); cursor: pointer; }
 .rr-studio strong { display: block; font: 800 16px/1.2 var(--font-display); letter-spacing: -.01em; } .rr-studio span { display: block; margin-top: 4px; font-size: 13px; } .rr-studio em { display: block; margin-top: 8px; font: 700 12px/1.2 var(--font-label); }
 @container (max-width: 1020px) { .rr-studio { grid-template-columns: 1fr 1fr; } } @container (max-width: 640px) { .rr-studio { grid-template-columns: 1fr; } }
+/* ---- the real thing */
+.rr-air h2 { text-wrap: balance; } .rr-air .cr-live[data-s="late"] { background: var(--pj-warning); } .rr-air .cr-meter span { transition: clip-path 200ms linear; }
+.rr-idle { align-self: center; font: 800 24px/1.2 var(--font-display); }
+.rr-mic:disabled { opacity: .6; cursor: default; } .rr-mid small { font-size: 13px; } .rr-key { padding-top: 4px; }
+.rr-hours { display: flex; gap: 6px; overflow-x: auto; max-width: 100%; padding: 2px; scrollbar-width: none; } .rr-hours button { flex: none; }
+.rr-seg { height: 132px; touch-action: none; } .rr-seg .rr-b { cursor: ew-resize; } .rr-seg > div { overflow: hidden; border-radius: 10px; background: var(--pj-glass-2); } .rr-seg .rr-wave { min-height: 0; } .rr-seg u { pointer-events: none; min-width: 2px; }
+.rr-slide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 22px; padding: 0 20px 18px; } .rr-slide label, .rr-field { display: grid; gap: 6px; font-size: 13px; } .rr-slide input, .rr-field input[type=range] { width: 100%; accent-color: var(--pj-orange); min-height: 28px; }
+.rr .rr-row > div { min-width: 0; } .rr .rr-row h3 { overflow-wrap: anywhere; } .rr-side { display: flex; align-items: center; gap: 4px; }
+.rr-carts button { min-height: 62px; align-content: space-between; } .rr-carts strong { overflow-wrap: anywhere; } .rr-none { padding: 0 20px; font-size: 13.5px; }
+.rr-lib { display: grid; gap: 2px; } .rr-lib > div { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--pj-border); } .rr-lib strong { display: block; font: 700 15px/1.25 var(--font-display); overflow-wrap: anywhere; } .rr-lib span { font-size: 13px; }
+.rr-edit { position: relative; height: 96px; border-radius: 14px; background: var(--pj-glass-2); overflow: hidden; cursor: crosshair; } .rr-edit .rr-wave { min-height: 0; } .rr-edit i { position: absolute; top: 0; bottom: 0; width: 2px; pointer-events: none; }
+.rr-rec { display: grid; justify-items: center; gap: 14px; padding: 26px 18px; border-radius: 24px; background: var(--pj-glass-2); text-align: center; } .rr-rec > strong { font: 900 54px/1 var(--font-display); letter-spacing: -.04em; } .rr-rec > button { width: 92px; height: 92px; border-radius: 50%; border: 0; background: var(--pj-orange); color: #1a0d00 !important; display: grid; place-items: center; cursor: pointer; } .rr-rec > button[data-on="1"] { background: #FF2BD6; } .rr-rec .cr-gauge { width: 100%; }
+.rr-want { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--pj-border); } .rr-want > div:nth-child(2) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .rr-want input, .rr-want select { min-height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--pj-border-strong); background: var(--pj-glass-2); color: var(--text-primary); font: inherit; max-width: 150px; } .rr-want input[type=number] { width: 74px; } .rr-want option { color: #111; background: #fff; }
+.rr-week { display: grid; grid-template-columns: 44px repeat(7, minmax(0, 1fr)); gap: 2px; font-size: 12px; user-select: none; touch-action: none; } .rr-week button { height: 20px; border: 0; border-radius: 4px; cursor: pointer; padding: 0; } .rr-week span { display: grid; align-items: center; }
+.rr-lines { display: grid; gap: 14px; } .rr-lines h3 { font: 800 16px/1.2 var(--font-display); } .rr-lines fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; min-width: 0; } .rr-lines legend { font: 700 13px/1.2 var(--font-label); padding: 0 0 8px; }
+.rr-check { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 14px; cursor: pointer; } .rr-check input { width: 18px; height: 18px; accent-color: var(--pj-orange); flex: none; } .rr-check span { overflow-wrap: anywhere; }
+.rr-drop { border: 1.5px dashed var(--pj-border-strong); border-radius: 18px; padding: 18px; display: grid; justify-items: center; gap: 10px; text-align: center; } .rr-drop[data-over="1"] { border-color: var(--pj-orange); background: color-mix(in srgb, var(--pj-orange) 10%, transparent); }
+@container (max-width: 640px) { .rr-slide { grid-template-columns: 1fr; } .rr-carts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rr .cr-top { flex-wrap: wrap; } .rr .rr-side .rr-far { display: none; } }
+.rr .rr-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; white-space: nowrap; flex: none; }
+.rr .rr-btn svg { flex: none; }
+.rr .rr-mid svg { width: 15px; height: 15px; } .rr .rr-wave, .rr .rr-wave * { stroke: none !important; }
+@container (max-width: 640px) { .rr .cr-side { justify-items: start; } .rr .cr-top { align-items: flex-start; justify-content: space-between; gap: 12px; } }

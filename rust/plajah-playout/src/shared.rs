@@ -15,8 +15,15 @@ pub const EDITS: usize = 12; pub const LINK: usize = 13; pub const LINK_BEAT: us
 pub const MOVER: usize = 100; pub const MOVER_BEAT: usize = 101;
 /// The live feed: its encoders have the slots after the players', and whoever sends it out has these. SOURCE: which encoder is being sent.
 pub const OUT: usize = 2; pub const SENDER: usize = 110; pub const SENDER_BEAT: usize = 111; pub const SOURCE: usize = 112;
+/// Whoever makes the pieces for TV platforms, whoever listens how loud everything is, and whoever talks to the other machine.
+pub const PACKER: usize = 113; pub const PACKER_BEAT: usize = 114; pub const EAR: usize = 115; pub const EAR_BEAT: usize = 116; pub const PAIR: usize = 117; pub const PAIR_BEAT: usize = 118;
+/// The other machine is on air: this one is ready, and sends nothing.
+pub const HOLD: usize = 119; /// Somebody wants the main machine back on air.
+pub const HAND: usize = 120; /// Whoever tells Plajah how this machine is.
+pub const BELL: usize = 121; pub const BELL_BEAT: usize = 122;
 pub const PID: usize = 0; pub const BEAT: usize = 1; pub const PULSE: usize = 2; pub const WINDOW: usize = 3; pub const HEALS: usize = 4; pub const ITEM: usize = 5; pub const READY: usize = 6; pub const FAULT: usize = 7; pub const GOOD: usize = 8; /// Loudest sample lately, as f32 bits.
-pub const PEAK: usize = 9;
+pub const PEAK: usize = 9; /// How loud it is to a person, as f32 bits: the last three seconds, and the last hour or so.
+pub const LOUD: usize = 10; pub const LOUD_HOUR: usize = 11;
 /// The small copy: 480 x 270, four bytes a pixel.
 pub const PIC_W: u32 = 480; pub const PIC_H: u32 = 270; const PIC: usize = (PIC_W * PIC_H * 4) as usize; const PIC_HEAD: usize = 4;
 impl Shared {

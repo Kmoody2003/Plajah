@@ -101,6 +101,7 @@ import { createMusicDownloadRouter } from './routes/musicDownload';
 import { createFastVoteRouter } from './routes/fastVote';
 import { createFastLiveFeedRouter } from './routes/fastLiveFeed';
 import { createFastAdsRouter } from './routes/fastAds';
+import { createFastWatchRouter, twilioText } from './routes/fastWatch';
 import { firestoreAdStore } from './services/fast/adStore';
 import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
 import { createMuseumRouter } from './routes/museum';
@@ -7442,6 +7443,15 @@ async function startServer() {
   const fastAds = createFastAdsRouter({ authMiddleware, limiter: apiLimiter, isAdmin: isPlatformAdminReq, store: firestoreAdStore(firestoreAuthHeaders), schedule: scheduleFor, keyOk: fastLiveFeed.keyOk, billing: (id) => firestoreGetDeep('billingInvoices', id), origin: signOrigin,
     sign: createSignOffice({ store: signStore, secret: () => process.env.TELA_SIGN_SECRET || '', origin: signOrigin }), mail: async (to, m, reply) => sendViaResend(to, (await import('./services/notify/emailNotifyCore')).renderEmail(m), undefined, undefined, reply) });
   app.use(fastAds.router);
+  // Phone alerts for whoever runs a channel: its machines check in every half minute, and this finds a person.
+  const fastWatch = createFastWatchRouter({ authMiddleware, limiter: apiLimiter, isAdmin: isPlatformAdminReq, store: firestoreAdStore(firestoreAuthHeaders), text: twilioText(),
+    who: async (uid) => { const [u, p] = await Promise.all([firestoreGetDeep('users', uid), firestoreGetDeep(`users/${uid}/private`, 'profile')]); return u ? { name: String(u.displayName || u.artistName || 'Somebody').slice(0, 80), email: p?.email || u.email || undefined } : null; },
+    push: async (uid, m) => { const [u, p] = await Promise.all([firestoreGetDeep('users', uid), firestoreGetDeep(`users/${uid}/private`, 'profile')]); const t = deviceTokens(u, p).slice(0, 20); return t.length > 0 && (await sendFcmMulticast(t, { ...m, channelId: 'system', data: { type: 'ON_CALL' } })).sent > 0; },
+    mail: async (to, m) => sendViaResend(to, (await import('./services/notify/emailNotifyCore')).renderEmail({ subject: m.title, heading: m.title, lines: [m.body], ctaLabel: "Look, or say you've got it", ctaUrl: `${signOrigin()}${m.link}`, footerNote: 'You get this because you put yourself on the alert list of this channel.' })) });
+  app.use(fastWatch.router);
+  // Every minute: POST /api/cron/fast-watch   header x-cron-key: <CRON_SECRET|ADMIN_SEED_KEY>. It keeps the clock going when every machine is silent.
+  app.post('/api/cron/fast-watch', express.json({ limit: '4kb' }), async (req: any, res: any) => { const key = req.headers['x-cron-key']; if (!secretsEqual(key, process.env.ADMIN_SEED_KEY) && !secretsEqual(key, process.env.CRON_SECRET)) return res.status(401).json({ error: 'Unauthorized' }); try { res.json({ channels: await fastWatch.sweep() }); } catch (e: any) { console.error('[watch] sweep failed:', e?.message || e); res.status(500).json({ error: 'sweep failed' }); } });
+  if (process.env.NODE_ENV === 'production') setInterval(() => void fastWatch.sweep().catch((e: any) => console.error('[watch] sweep failed:', e?.message || e)), 30_000).unref?.();
 
   // GET /api/fast/lineup.m3u8 — standards M3U channel lineup (companion to epg.xml; tvg-id matches).
   app.get('/api/fast/lineup.m3u8', async (req, res) => {

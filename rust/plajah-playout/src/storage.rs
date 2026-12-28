@@ -50,7 +50,8 @@ impl Web {
         let tag = named("ETag").or_else(|| named("Last-Modified")).unwrap_or_default(); Ok((Web { r, _c: k, _s: s }, Info { size, tag }))
     } }
     /// Send a request and wait for the beginning of the answer.
-    unsafe fn call(url: &str, header: &str) -> Result<(H, H, H, u32), String> {
+    unsafe fn call(url: &str, header: &str) -> Result<(H, H, H, u32), String> { Self::ask(url, w!("GET"), header, &[]) }
+    unsafe fn ask(url: &str, how: PCWSTR, header: &str, body: &[u8]) -> Result<(H, H, H, u32), String> {
         let e = |_| "storage cannot be reached".to_string(); let ok = |p: *mut core::ffi::c_void| if p.is_null() { Err("storage cannot be reached".to_string()) } else { Ok(H(p)) };
         let u: Vec<u16> = url.encode_utf16().collect(); let (mut host, mut path, mut extra) = ([0u16; 256], vec![0u16; 4096], vec![0u16; 8192]);
         let mut c = URL_COMPONENTS { dwStructSize: std::mem::size_of::<URL_COMPONENTS>() as u32, lpszHostName: windows::core::PWSTR(host.as_mut_ptr()), dwHostNameLength: 256, lpszUrlPath: windows::core::PWSTR(path.as_mut_ptr()), dwUrlPathLength: 4096, lpszExtraInfo: windows::core::PWSTR(extra.as_mut_ptr()), dwExtraInfoLength: 8192, ..Default::default() };
@@ -58,8 +59,8 @@ impl Web {
         let what: Vec<u16> = path[..c.dwUrlPathLength as usize].iter().chain(&extra[..c.dwExtraInfoLength as usize]).copied().chain([0]).collect();
         let s = ok(WinHttpOpen(w!("PlajahPlayout/1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?; let _ = WinHttpSetTimeouts(s.0, 10_000, 10_000, 20_000, 30_000);
         let k = ok(WinHttpConnect(s.0, PCWSTR(host.as_ptr()), c.nPort, 0))?;
-        let r = ok(WinHttpOpenRequest(k.0, w!("GET"), PCWSTR(what.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), if c.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) }))?;
-        let header: Vec<u16> = header.encode_utf16().collect(); WinHttpSendRequest(r.0, if header.is_empty() { None } else { Some(&header) }, None, 0, 0, 0).map_err(e)?; WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(e)?;
+        let r = ok(WinHttpOpenRequest(k.0, how, PCWSTR(what.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), if c.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) }))?;
+        let header: Vec<u16> = header.encode_utf16().collect(); WinHttpSendRequest(r.0, if header.is_empty() { None } else { Some(&header) }, if body.is_empty() { None } else { Some(body.as_ptr() as _) }, body.len() as u32, body.len() as u32, 0).map_err(e)?; WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(e)?;
         let code = Self::head(&r, WINHTTP_QUERY_STATUS_CODE, PCWSTR::null()).and_then(|x| x.parse().ok()).unwrap_or(0); Ok((s, k, r, code))
     }
     unsafe fn head(r: &H, q: u32, name: PCWSTR) -> Option<String> { let mut b = vec![0u16; 1024]; let mut n = 2048u32; WinHttpQueryHeaders(r.0, q, name, Some(b.as_mut_ptr() as _), &mut n, std::ptr::null_mut()).ok().map(|_| String::from_utf16_lossy(&b[..n as usize / 2]).trim_end_matches('\0').to_string()) }
@@ -71,6 +72,9 @@ pub fn fetch(url: &str, header: &str) -> Result<(u32, String), String> {
     let (s, k, r, code) = unsafe { Web::call(url, header) }?; let mut w = Web { r, _c: k, _s: s }; let mut all = vec![]; let mut b = [0u8; 8192];
     while all.len() < 262_144 { let n = w.read(&mut b)?; if n == 0 { break; } all.extend(&b[..n]); } Ok((code, String::from_utf8_lossy(&all).into_owned()))
 }
+
+/// Put a file somewhere on the web. The code it answers.
+pub fn upload(url: &str, how: &str, header: &str, body: &[u8]) -> Result<u32, String> { unsafe { Web::ask(url, PCWSTR(HSTRING::from(how).as_ptr()), header, body) }.map(|x| x.3) }
 
 /// Plain FTP, reading only. The name and password come from Windows' own password store (Credential Manager, a
 /// generic credential called "Plajah playout ftp <server>"), so they never sit in the channel's folder.

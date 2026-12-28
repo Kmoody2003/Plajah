@@ -17,6 +17,7 @@ import type { FastChannelSchedule } from '../../types';
 import { buildRundown, comingAirings, keepAired, type Rundown } from '../../services/fast/playoutRundown';
 import { notForEverybody } from '../../services/fast/publicFeed';
 import { Ads, type AdGap } from './ads';
+import { buildPlatformGuide, buildXmltv } from '../../services/fastChannelEpg';
 import { presignUrl } from '../../services/objectStore/sigv4';
 
 const [who, dir, ...rest] = process.argv.slice(2);
@@ -64,7 +65,7 @@ async function membersOnly(s: FastChannelSchedule): Promise<Set<string>> {
   return new Set(ids.filter((id) => !was[id]?.ok));
 }
 /** The live feed is on, and sent somewhere. */
-const toEverybody = () => { try { const o = json(join(dir, 'outputs.json')); return !!o.on && (o.to ?? []).some((t: any) => t.on); } catch { return false; } };
+const toEverybody = () => { try { const o = json(join(dir, 'outputs.json')); return !!o.on && (!!o.pack?.on || (o.to ?? []).some((t: any) => t.on)); } catch { return false; } };
 
 const ads = new Ads(dir, put);
 async function once(): Promise<void> {
@@ -90,6 +91,8 @@ async function once(): Promise<void> {
     if (!put('coming.json', c)) { const now = new Date(); utimesSync(join(dir, 'coming.json'), now, now); }
   }
   const changed = put('rundown.json', JSON.stringify(rundown));
+  // The guide for TV platforms, two weeks of it: the server puts it beside the channel (pack.rs).
+  const name = existsSync(join(dir, 'output.json')) ? json(join(dir, 'output.json')).name : ''; const id = `plajah.${existsSync(who) ? s.userId || 'channel' : who}`; put('guide.xml', buildXmltv([{ channel: { id, name: name || 'Plajah' }, programmes: buildPlatformGuide(s, from) }]));
   put('alarms.json', JSON.stringify(due, null, 1));
   if (changed) console.log(`${rundown.items.length} items; ${due.length} holes ahead`, due.slice(0, 3).map((g) => `${new Date(g.atMs).toISOString().slice(11, 19)} ${g.title}: ${g.why}`));
 }

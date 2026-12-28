@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, ChevronLeft, ChevronRight, Check, Clock, HeartHandshake, Library, ListChecks, Minus, Music2, Pin, Plus, Radio, RefreshCw, Shuffle, SlidersHorizontal, Sparkles, Trash2, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Check, Clock, CopyPlus, FileInput, HeartHandshake, ListOrdered, Library, ListChecks, Minus, Music2, Pin, Plus, Radio, RefreshCw, Shuffle, SlidersHorizontal, Sparkles, Trash2, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { FastChannelSchedule } from '../../types';
 import { Button, IconButton, Input } from '../ui';
 import { zonedDateKey } from '../../services/fast/voteSchedule';
@@ -10,6 +10,10 @@ import {
   type Airing, type Block, type Day, type Film, type FilmRule, type Filled, type Hole, type Part, type Rules, type Trouble,
 } from '../../services/fast/weekPlan';
 import { Chip, Over, Sheet } from './Sheet';
+import ListSheet from './ListSheet';
+import ReuseSheet from './ReuseSheet';
+import SeriesSheet from './SeriesSheet';
+import { cast, lay, type Mould } from '../../services/fast/series';
 import './controlRoom.css';
 import './weekPlanner.css';
 
@@ -21,7 +25,8 @@ import './weekPlanner.css';
  */
 
 /** Private to the station: rules can hold what was paid for, so they do not belong in the public schedule. */
-export interface PlannerMemory { rules?: Rules; draft?: Record<string, Day>; /** What aired, by date: [film, second]. */ aired?: Record<string, Array<[string, number]>> }
+type Air = [string, number, (1 | 2)?, string?];
+export interface PlannerMemory { rules?: Rules; draft?: Record<string, Day>; /** What aired, by date: [film, second]. */ aired?: Record<string, Air[]>; /** Days and weeks to use again. */ moulds?: Mould[]; /** Which film a name in somebody else's list means; '': none of ours. */ names?: Record<string, string> }
 export interface PlannerStore { load: () => Promise<PlannerMemory | null>; save: (m: PlannerMemory) => Promise<void> }
 interface Props {
   schedule: FastChannelSchedule; films: Film[]; store: PlannerStore; name?: string;
@@ -52,7 +57,7 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
   const [draft, setDraft] = useState<Record<string, Day>>({}); const [past, setPast] = useState<Array<{ draft: Record<string, Day>; what: string }>>([]);
   const [aired, setAired] = useState<NonNullable<PlannerMemory['aired']>>({}); const [ready, setReady] = useState(false);
   const [picked, setPicked] = useState<Picked | null>(null); const [gap, setGap] = useState<{ date: string; hole: Hole } | null>(null);
-  const [sheet, setSheet] = useState<'rules' | 'publish' | 'fill' | 'library' | 'look' | null>(null);
+  const [sheet, setSheet] = useState<'rules' | 'publish' | 'fill' | 'library' | 'look' | 'lists' | 'series' | 'reuse' | null>(null); const [moulds, setMoulds] = useState<Mould[]>([]); const [names, setNames] = useState<Record<string, string>>({});
   const [idea, setIdea] = useState<{ before: Record<string, Day>; dates: string[]; redo: boolean; n: number; got: Filled } | null>(null); const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState(1); const [q, setQ] = useState(''); const [drag, setDrag] = useState<Drag | null>(null); const [say, setSay] = useState<{ text: string; bad?: boolean } | null>(null);
   const [narrow, setNarrow] = useState(false); const root = useRef<HTMLDivElement>(null); const board = useRef<HTMLDivElement>(null); const px = ZOOMS[zoom];
@@ -66,9 +71,9 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
   const begun = useCallback((date: string, b: { start: number }) => date < today || (date === today && b.start <= nowSec), [today, nowSec]);
 
   // What was planned once stays known: yesterday's plan is what aired, even after the schedule changes.
-  useEffect(() => { let on = true; store.load().catch(() => null).then((m) => { if (!on) return; if (m?.rules) setRules({ ...RULES, ...m.rules }); if (m?.draft) setDraft(Object.fromEntries(Object.entries(m.draft as Record<string, Day>).filter(([d]) => d >= today))); const a = { ...(m?.aired ?? {}) }; const last = Object.keys(a).sort().pop(); for (let d = last && last > addDays(today, -30) ? addDays(last, 1) : addDays(today, -14); d < today; d = addDays(d, 1)) a[d] = live(d).blocks.filter((b) => b.id && b.kind === 'show').map((b) => [b.id!, b.start]); for (const d of Object.keys(a)) if (d < addDays(today, -400)) delete a[d]; setAired(a); setReady(true); }); return () => { on = false; }; }, [store]); // eslint-disable-line react-hooks/exhaustive-deps
-  const keep = useRef<PlannerMemory>({}); keep.current = { rules, draft: idea ? idea.before : draft, aired };
-  useEffect(() => { if (!ready) return; const t = setTimeout(() => store.save(keep.current).catch(() => setSay({ text: 'Your draft could not be kept. Publish it before you close this page.', bad: true })), 900); return () => clearTimeout(t); }, [rules, draft, aired, ready, store, idea]);
+  useEffect(() => { let on = true; store.load().catch(() => null).then((m) => { if (!on) return; if (m?.rules) setRules({ ...RULES, ...m.rules }); if (m?.names) setNames(m.names); if (m?.moulds) setMoulds(m.moulds); if (m?.draft) setDraft(Object.fromEntries(Object.entries(m.draft as Record<string, Day>).filter(([d]) => d >= today))); const a = { ...(m?.aired ?? {}) }; const last = Object.keys(a).sort().pop(); for (let d = last && last > addDays(today, -30) ? addDays(last, 1) : addDays(today, -14); d < today; d = addDays(d, 1)) a[d] = live(d).blocks.filter((b) => b.id && b.kind === 'show').map((b) => (b.series ? [b.id!, b.start, b.run, b.series] : [b.id!, b.start])); for (const d of Object.keys(a)) if (d < addDays(today, -400)) delete a[d]; setAired(a); setReady(true); }); return () => { on = false; }; }, [store]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keep = useRef<PlannerMemory>({}); keep.current = { rules, draft: idea ? idea.before : draft, aired, names, moulds };
+  useEffect(() => { if (!ready) return; const t = setTimeout(() => store.save(keep.current).catch(() => setSay({ text: 'Your draft could not be kept. Publish it before you close this page.', bad: true })), 900); return () => clearTimeout(t); }, [rules, draft, aired, names, moulds, ready, store, idea]);
 
   // Films the schedule plays count as the library's too, so that a channel without one can still be planned.
   const films = useMemo(() => {
@@ -78,7 +83,7 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
   }, [library, schedule]);
   const allTags = useMemo(() => [...new Set(films.flatMap((f) => tagsOf(f, rules)))].sort(), [films, rules]);
   /** Every airing these dates have to live with: what aired, what is planned, and later days somebody planned on purpose. */
-  const around = useCallback((not: string[]): Airing[] => { const out: Airing[] = []; for (const [d, l] of Object.entries(aired)) if (d < today && !not.includes(d)) for (const [id, sec] of l) out.push({ id, at: Date.parse(`${d}T00:00:00Z`) / 1000 + sec }); const first = not[0] < today ? not[0] : today; for (let d = today, n = 0; n < 60; d = addDays(d, 1), n++) if (!not.includes(d) && (draft[d] || schedule.dateSlots?.[d] || d < (first > today ? first : not[0]))) out.push(...airingsOf([day(d)])); return out; }, [aired, today, draft, day, schedule]);
+  const around = useCallback((not: string[]): Airing[] => { const out: Airing[] = []; for (const [d, l] of Object.entries(aired)) if (d < today && !not.includes(d)) for (const [id, sec, run, series] of l) out.push({ id, at: Date.parse(`${d}T00:00:00Z`) / 1000 + sec, ...(series ? { run, series } : {}) }); const first = not[0] < today ? not[0] : today; for (let d = today, n = 0; n < 60; d = addDays(d, 1), n++) if (!not.includes(d) && (draft[d] || schedule.dateSlots?.[d] || d < (first > today ? first : not[0]))) out.push(...airingsOf([day(d)])); return out; }, [aired, today, draft, day, schedule]);
   const found = useMemo(() => check(week.filter((d) => d.date >= today), rules, films, around(dates)).filter((t) => { const b = t.key && day(t.date).blocks.find((x) => x.key === t.key); return b ? !begun(t.date, b) : !t.hole || !(t.date === today && t.hole.start + t.hole.sec <= nowSec); }), [week, rules, films, around, dates, today, nowSec, day, begun]);
   /** On a channel of one kind, "two of a kind" is the channel, not a fault: said once in the rules, not at every show. */
   const oneKind = found.filter((t) => t.kind === 'alike').length > week.filter((d) => d.date >= today).reduce((n, d) => n + d.blocks.filter((b) => b.kind === 'show').length, 0) * 0.4;
@@ -105,12 +110,17 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
     const before = again && idea ? idea.before : draft; const get = (d: string) => before[d] ?? live(d); const list = (again && idea ? idea.dates : narrow ? [dates[one]] : dates).filter((d) => d >= today); if (!list.length) return;
     setBusy(true); setSheet(null); setPicked(null); setGap(null);
     try {
-      const n = again && idea ? idea.n + 1 : 0; const got = await fillSoftly(list.map(get), { films, rules, redo, other: around(list), now: { date: today, sec: earliest(today) }, seed: `${list[0]}:${n}` });
-      if (!got.added && !redo) { setSay({ text: films.length ? 'Nothing in your library fits what is empty by your rules.' : 'There are no films in your library yet.', bad: true }); return; }
+      const n = again && idea ? idea.n + 1 : 0; const eps = lay(list.map(get), { films, rules, adsFor, other: around(list), now: { date: today, sec: earliest(today) }, clear: redo });
+      const got = await fillSoftly(eps.days, { films, rules, redo, other: around(list), now: { date: today, sec: earliest(today) }, seed: `${list[0]}:${n}` }); got.added += eps.added; got.short ||= eps.notes[0] ?? '';
+      if (!got.added && !redo) { setSay({ text: eps.notes[0] ?? (films.length ? 'Nothing in your library fits what is empty by your rules.' : 'There are no films in your library yet.'), bad: true }); return; }
       if (!again) setPast((p) => [...p.slice(-60), { draft, what: redo ? 'a new plan' : 'filled the empty time' }]);
       setDraft({ ...before, ...Object.fromEntries(got.days.map((d) => [d.date, { ...d, from: 'date' as const }])) }); setIdea({ before, dates: list, redo, n, got });
     } finally { setBusy(false); }
   };
+
+  const now = { date: today, sec: earliest(today) };
+  const episodes = (id: string) => { const r = lay(dates.filter((d) => d >= today).map(day), { films, rules, adsFor, other: around(dates), now, clear: true, only: id }); const s = rules.series?.find((x) => x.id === id)?.name ?? 'It'; if (r.added) { set({ ...draft, ...Object.fromEntries(r.days.filter((d) => d.blocks.some((b) => b.series === id)).map((d) => [d.date, { ...d, from: 'date' as const }])) }, s); setSheet(null); setPicked(null); setGap(null); } setSay({ text: [r.added ? `${plural(r.added, 'episode')} of ${s} ${r.added === 1 ? 'is' : 'are'} in your draft.` : r.notes.length ? '' : `${s} is already in this week.`, ...r.notes.slice(0, 2)].filter(Boolean).join(' '), bad: !r.added && !!r.notes.length }); };
+  const again = (m: Mould, to: string[]) => { const list = [...to].sort(); const c = cast(m, list, { films, adsFor, day, now }); const r = lay(c.days, { films, rules, adsFor, other: around(list), now, clear: true }); set({ ...draft, ...Object.fromEntries(r.days.map((d) => [d.date, { ...d, from: 'date' as const }])) }, 'a copy'); setSheet(null); setPicked(null); setGap(null); setFrom(list[0]); setOne(0); setSay({ text: [`${plural(r.days.length, 'day')} ${r.days.length === 1 ? 'is' : 'are'} in your draft.`, c.missing ? `${plural(c.missing, 'show')} left out: not in your library any more.` : '', ...r.notes.slice(0, 1)].filter(Boolean).join(' ') }); };
 
   const send = async (how: 'dates' | 'weekly') => {
     const list = changed.map((d) => draft[d]); setBusy(true);
@@ -157,7 +167,7 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
         <header className="cr-top">
           <div><span className="cr-eyebrow">Schedule</span><h1>{name || 'Your channel'}</h1></div>
           <div className="wk-nav"><IconButton variant="secondary" aria-label="Seven days back" onClick={() => setFrom(addDays(from, -7))}><ChevronLeft /></IconButton><strong>{range}</strong><IconButton variant="secondary" aria-label="Seven days on" onClick={() => setFrom(addDays(from, 7))}><ChevronRight /></IconButton>
-            {from !== today && <Button size="sm" variant="ghost" onClick={() => { setFrom(today); setOne(0); }}>Today</Button>}</div>
+            {from !== today && <Button size="sm" variant="ghost" onClick={() => { setFrom(today); setOne(0); }}>Today</Button>}<IconButton variant="secondary" aria-label="Use it again: copy a day or a week, or keep a template" title="Copy and templates" onClick={() => setSheet('reuse')}><CopyPlus /></IconButton><IconButton variant="secondary" aria-label="Lists: bring one in, or take this week along" title="Lists" onClick={() => setSheet('lists')}><FileInput /></IconButton></div>
         </header>
 
         <section className="cr-say" data-t={act.length ? 'act' : undefined} aria-live="polite">
@@ -166,6 +176,7 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
             <p className="cr-soft">{act.length > 1 ? `And ${plural(act.length - 1, 'more thing')} to put right.` : act.length ? 'Nothing goes on air like this until you publish.' : free > 3600 ? 'Plajah FM plays where nothing is planned.' : look.length ? `${plural(look.length, 'small thing')} worth a look.` : planned.length ? 'Every show starts on time.' : 'Go to a later week to plan.'}</p></div>
           {first ? <Button variant="secondary" onClick={() => (act.length > 1 ? setSheet('look') : goTo(first))}>Show me</Button> : look.length > 0 && <Button variant="secondary" onClick={() => setSheet('look')}>Show me</Button>}
           <Button variant="secondary" icon={<SlidersHorizontal />} onClick={() => setSheet('rules')}>Rules</Button>
+          <Button variant="secondary" icon={<ListOrdered />} onClick={() => setSheet('series')}>Series</Button>
           <Button variant="primary" icon={<Sparkles />} loading={busy && !sheet} disabled={!planned.length} onClick={() => setSheet('fill')}>{narrow ? 'Fill it' : 'Fill the week'}</Button>
         </section>
 
@@ -204,6 +215,10 @@ const WeekPlanner: React.FC<Props> = ({ schedule, films: library, store, name, o
         <Button variant="ghost" icon={<SlidersHorizontal />} onClick={() => setSheet('rules')}>Change the rules</Button></Sheet>}
       {sheet === 'look' && <Sheet title="Worth a look" sub="Press one to go there." onClose={() => setSheet(null)}>{dates.filter((d) => troubles.some((t) => t.date === d)).map((d) => <section key={d} className="wk-diff"><h3>{longDate(d)}</h3>{troubles.filter((t) => t.date === d).map((t, i) => <button key={i} className={t.level === 'act' ? 'cr-warn' : undefined} onClick={() => { setSheet(null); goTo(t); }}>{t.text}<ArrowRight size={16} /></button>)}</section>)}</Sheet>}
       {sheet === 'rules' && <RulesSheet oneKind={oneKind} rules={rules} tags={allTags} films={films} onChange={setRules} onClose={() => setSheet(null)} />}
+      {sheet === 'series' && <SeriesSheet rules={rules} films={films} airings={around([])} now={{ date: today, sec: nowSec }} onChange={setRules} onLay={episodes} onClose={() => setSheet(null)} />}
+      {sheet === 'reuse' && <ReuseSheet week={week} moulds={moulds} today={today} onKeep={setMoulds} onCast={again} onClose={() => setSheet(null)} />}
+      {sheet === 'lists' && <ListSheet films={films} rules={rules} names={names} today={today} from={from < today ? today : from} earliest={earliest(today)} name={name || 'Channel'} week={week} day={day} adsFor={adsFor} onClose={() => setSheet(null)}
+        onBring={(d, known) => { setNames({ ...names, ...known }); set({ ...draft, ...Object.fromEntries(d.days.map((x) => [x.date, x])) }, 'a list'); setSheet(null); setPicked(null); setGap(null); if (d.first) { setFrom(d.first); setOne(0); } setSay({ text: `${plural(d.shows, 'show')} from the list ${d.shows === 1 ? 'is' : 'are'} in your draft.` }); }} />}
       {sheet === 'publish' && <PublishSheet before={changed.map(live)} after={changed.map((d) => draft[d])} troubles={check(changed.map((d) => draft[d]), rules, films, around(changed)).filter((t) => t.level === 'act')} now={{ date: today, sec: nowSec }} busy={busy} onClose={() => setSheet(null)} onSend={send} />}
       {drag && createPortal(<div className="cr wk-over"><div className="wk-ghost" style={{ transform: `translate(${drag.x + 14}px, ${drag.y + 10}px)` }}><strong>{drag.block.title}</strong><span>{drag.at ? `${DAYS[weekdayOf(drag.at.date)]}, ${at12(drag.at.sec)}` : 'Not here'}</span></div></div>, document.body)}
       {say && <Over><div className="cr-toast wk-toast" data-ok={say.bad ? undefined : '1'} role="status">{say.text}</div></Over>}
@@ -269,6 +284,7 @@ const FilmRules: React.FC<{ r: FilmRule; film: Film; tags: string[]; rules: Rule
     <fieldset><legend>Kind</legend><div className="cr-chips">{[...new Set([...mine, ...tags])].slice(0, 16).map((t) => <Chip key={t} on={mine.includes(t)} onClick={() => flip(t)}>{t}</Chip>)}</div><form onSubmit={(e) => { e.preventDefault(); const t = fresh.trim().toLowerCase(); if (t && !mine.includes(t)) flip(t); setFresh(''); }}><input aria-label="A new kind" placeholder="Add a kind, then Enter" value={fresh} onChange={(e) => setFresh(e.target.value)} /></form></fieldset>
     <label>May air from<input type="date" value={r.first ?? ''} onChange={(e) => onChange({ ...r, first: some(e.target.value) })} /></label><label>May air until<input type="date" value={r.last ?? ''} onChange={(e) => onChange({ ...r, last: some(e.target.value) })} /></label>
     <label>Airings allowed<input type="number" min={0} placeholder="No limit" value={r.runs ?? ''} onChange={(e) => onChange({ ...r, runs: e.target.value === '' ? undefined : Math.max(0, Math.round(Number(e.target.value))) })} /></label>
+    <label>House number<input value={r.house ?? ''} maxLength={60} placeholder="As other systems call it" onChange={(e) => onChange({ ...r, house: some(e.target.value) })} /></label>
     <label className="wk-switch"><input type="checkbox" checked={r.from != null} onChange={(e) => onChange({ ...r, from: e.target.checked ? 22 * 3600 : undefined, to: e.target.checked ? 5 * 3600 : undefined })} /><span><b>Only at certain hours</b></span></label>
     {r.from != null && <><label>From<input type="time" value={hhmmss(r.from).slice(0, 5)} onChange={(e) => onChange({ ...r, from: secOf(e.target.value) })} /></label><label>Until<input type="time" value={hhmmss(r.to ?? 0).slice(0, 5)} onChange={(e) => onChange({ ...r, to: secOf(e.target.value) })} /></label></>}
     <label className="wk-switch"><input type="checkbox" checked={!!r.adFree || !!film.adFree} disabled={!!film.adFree} onChange={(e) => onChange({ ...r, adFree: e.target.checked || undefined })} /><span><b>No breaks in this film</b><small className="cr-soft">From the next time it is put in.</small></span></label>
@@ -299,7 +315,7 @@ const PublishSheet: React.FC<{ before: Day[]; after: Day[]; troubles: Trouble[];
   return <Sheet title="Check and publish" sub={[n('new') && `${n('new')} new`, n('moved') && `${n('moved')} moved`, n('gone') && `${n('gone')} taken out`].filter(Boolean).join(', ')} onClose={onClose} foot={<Button variant="primary" fullWidth loading={busy} disabled={how === 'weekly' && twice} onClick={() => onSend(how)}>{how === 'dates' ? `Publish ${plural(after.length, 'day')}` : 'Publish for every week'}</Button>}>
     {cuts && <p className="wk-note" data-t="now">This changes what is on air right now: {a?.title ?? 'the filler'} stops for {b?.title ?? 'filler'}.</p>}
     {troubles.length > 0 && <div className="wk-note"><strong>{plural(troubles.length, 'thing')} would go wrong</strong><ul>{troubles.slice(0, 6).map((t, i) => <li key={i}>{DAYS[weekdayOf(t.date)]}: {t.text}</li>)}</ul></div>}
-    <fieldset><legend>Where it goes</legend><div className="cr-chips"><Chip on={how === 'dates'} onClick={() => setHow('dates')}>Only these dates</Chip><Chip on={how === 'weekly'} onClick={() => setHow('weekly')}>Every week from now on</Chip></div><p className="cr-soft">{how === 'dates' ? 'After these days the channel goes back to its usual week.' : twice ? 'Your draft holds the same weekday twice, so it cannot be the plan for every week.' : `Every ${after.map((d) => DAYS[weekdayOf(d.date)]).join(', ')} will look like this.`}</p></fieldset>
+    <fieldset><legend>Where it goes</legend><div className="cr-chips"><Chip on={how === 'dates'} onClick={() => setHow('dates')}>Only these dates</Chip><Chip on={how === 'weekly'} onClick={() => setHow('weekly')}>Every week from now on</Chip></div><p className="cr-soft">{how === 'dates' ? 'After these days the channel goes back to its usual week.' : twice ? 'Your draft holds the same weekday twice, so it cannot be the plan for every week.' : `Every ${after.map((d) => DAYS[weekdayOf(d.date)]).join(', ')} will look like this.`}</p>{how === 'weekly' && after.some((d) => d.blocks.some((b) => b.series)) && <p className="cr-warn">Your draft has series in it. Every week would air the same episodes, so publish these dates only.</p>}</fieldset>
     {after.map((d) => <section key={d.date} className="wk-diff"><h3>{longDate(d.date)}</h3>{list.filter((c) => c.date === d.date).map((c, i) => <p key={i} data-k={c.kind}><b>{c.kind === 'new' ? '+' : c.kind === 'gone' ? '−' : '↕'}</b><span>{c.title}</span><em>{c.kind === 'moved' ? `${at12(c.was!)} to ${at12(c.start)}` : at12(c.start)}</em></p>)}</section>)}
   </Sheet>;
 };

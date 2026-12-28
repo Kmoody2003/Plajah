@@ -1,0 +1,47 @@
+// skimmer — what the control room knows about the recorder that watches what viewers and listeners really get
+// (rust/plajah-playout, skim/). It judges; this file talks to it and says it in plain words.
+export type Trouble = 'gone' | 'black' | 'frozen' | 'silent' | 'other' | 'picture' | 'sound' | 'captions';
+export interface SkimPlace { id: string; name: string; own: boolean; sound: boolean; on: boolean; url: string; now: { ok: boolean; why: string; behind: number | null; level: number | null; caps: boolean; since: number | null; alarms: Array<{ what: Trouble; at: number; text: string }> } | null }
+export interface SkimState { bell?: import('./watchClient').BellState | null; now: number; name: string; judged: number | null; waiting: number; full: boolean; places: SkimPlace[]; logs: string[]; paths: Array<[string, string]>; keep: number; proof: number; black: number; frozen: number; silent: number; other: number; behind: number; free: number | null }
+export type Result = 'whole' | 'part' | 'missing' | 'unknown';
+export interface Proof { key: string; ad: string; title: string; by: string; sent: number; place: string; name: string; own: boolean; result: Result; why: string; at: number | null; behind: number; secs: number | null; heard: number | null; shown: number | null; lost: number | null; marks: string | null; clip: { day: string; file: string; stills: number; sha256: string } | null }
+export interface SkimEvent { utc_ms: number; ev: 'alarm' | 'fine' | 'moved' | 'broke' | 'advert' | 'fault'; name?: string; what?: Trouble; text?: string; secs?: number; from?: number; to?: number; why?: string; title?: string; result?: Result; own?: boolean }
+export type Tone = 'good' | 'act' | 'now';
+
+export class SkimDesk {
+  constructor(private url: string, private key: string) {}
+  private async ask(path: string, body?: unknown, wait = 6000): Promise<Response> { const r = await fetch(this.url + path, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${this.key}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(wait) }); if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `The skimmer answered ${r.status}.`); return r; }
+  /** Alerts on phones: on with a key from Plajah, or off. */
+  bell = async (v: { on: false } | { url: string; owner: string; key: string }): Promise<void> => { await this.ask('/bell', v, 45_000); };
+  state = async (): Promise<SkimState> => (await this.ask('/state')).json();
+  events = async (from: number, to: number): Promise<SkimEvent[]> => (await this.ask(`/events?from=${Math.round(from)}&to=${Math.round(to)}`, undefined, 20_000)).json();
+  proof = async (from: number, to: number): Promise<Proof[]> => (await this.ask(`/proof?from=${Math.round(from)}&to=${Math.round(to)}`, undefined, 30_000)).json();
+  still = async (id: string): Promise<Blob> => (await this.ask(`/still/${id}`)).blob();
+  file = async (day: string, name: string): Promise<Blob> => (await this.ask(`/proof/${day}/${name}`, undefined, 60_000)).blob();
+  moment = async (id: string, at: number): Promise<{ file: string; into: number; from: number }> => (await this.ask(`/moment/${id}?at=${Math.round(at)}`)).json();
+  rec = async (id: string, file: string): Promise<Blob> => (await this.ask(`/rec/${id}/${file}`, undefined, 60_000)).blob();
+  place = async (v: { id?: string; name?: string; url?: string; own?: boolean; sound?: boolean; on?: boolean; remove?: string }): Promise<void> => { await this.ask('/place', v); };
+  settings = async (v: Partial<Pick<SkimState, 'name' | 'logs' | 'paths' | 'keep' | 'proof' | 'black' | 'frozen' | 'silent' | 'other' | 'behind'>>): Promise<void> => { await this.ask('/settings', v); };
+}
+export const behindText = (ms: number | null): string => ms == null ? '' : Math.abs(ms) < 500 ? 'in step with us' : ms < 120_000 ? `${(ms / 1000).toFixed(1)} s behind us` : `${Math.round(ms / 60_000)} minutes behind us`;
+/** One line for a place. The worst comes first. */
+export const placeSays = (p: SkimPlace, anyOwn: boolean): { tone: Tone | 'off'; text: string } => {
+  if (!p.on) return { tone: 'off', text: 'Not recording' }; if (!p.now) return { tone: 'off', text: 'Starting' }; const order: Trouble[] = ['gone', 'black', 'other', 'silent', 'frozen', 'picture', 'sound', 'captions']; const a = [...p.now.alarms].sort((x, y) => order.indexOf(x.what) - order.indexOf(y.what))[0];
+  if (a) return { tone: a.what === 'captions' ? 'act' : 'now', text: a.what === 'gone' && p.now.why ? `Nothing comes from it: ${p.now.why}` : a.text }; if (!p.now.ok) return { tone: 'off', text: 'Starting' }; if (p.own) return { tone: 'good', text: 'What we send' };
+  return p.now.behind == null ? { tone: 'off', text: anyOwn ? 'Recording. Not matched with ours yet.' : 'Recording. Add our own output to compare.' } : { tone: 'good', text: `Our programme, ${behindText(p.now.behind)}` };
+};
+export const resultText = (p: Proof): { tone: Tone | 'off'; text: string } => {
+  const n = (p.secs ?? 0) - (p.lost ?? 0); if (p.result === 'whole') return { tone: 'good', text: 'Came through whole' }; if (p.result === 'missing') return { tone: 'now', text: 'It was not there' }; if (p.result === 'unknown') return { tone: 'off', text: p.why ? p.why[0].toUpperCase() + p.why.slice(1) : 'The recording has gaps, so this cannot be said' };
+  const bad = (x: number | null) => x != null && x < n * 0.93; const both = p.marks ? [...p.marks].filter((c) => c === '1').length : 0; if (bad(p.shown) && !bad(p.heard)) return { tone: 'now', text: `Seen for ${p.shown} of ${n} s, heard all the way` }; if (bad(p.heard) && !bad(p.shown)) return { tone: 'now', text: `Heard for ${p.heard} of ${n} s, seen all the way` }; return { tone: 'now', text: `Only ${both} of ${n} s came through` };
+};
+export interface AdProof { ad: string; title: string; by: string; sent: number; places: Proof[] }
+/** One advert with what every place made of it: ours first. */
+export const byAdvert = (v: Proof[]): AdProof[] => { const m = new Map<string, AdProof>(); for (const p of v) { let a = m.get(p.ad); if (!a) m.set(p.ad, a = { ad: p.ad, title: p.title, by: p.by, sent: p.sent, places: [] }); a.places.push(p); } for (const a of m.values()) a.places.sort((x, y) => Number(y.own) - Number(x.own) || x.name.localeCompare(y.name)); return [...m.values()].sort((a, b) => b.sent - a.sent); };
+export const skimHeadline = (s: SkimState): { tone: Tone; title: string; text: string } => {
+  const on = s.places.filter((p) => p.on); const own = on.some((p) => p.own); if (s.judged && s.now - s.judged > 200_000) return { tone: 'act', title: 'The skimmer has stopped comparing', text: 'It still records, and starts comparing again by itself.' }; const bad = on.map((p) => ({ p, x: placeSays(p, own) })).filter((x) => x.x.tone === 'now' || x.x.tone === 'act');
+  if (bad.length) return { tone: bad.some((b) => b.x.tone === 'now') ? 'now' : 'act', title: bad.length === 1 ? `${bad[0].p.name}: ${bad[0].x.text}` : `Trouble in ${bad.length} places`, text: bad.length === 1 ? bad[0].p.own ? 'This is our own output.' : 'Ours is fine. Call them, and send them the recording.' : bad.map((b) => `${b.p.name}: ${b.x.text}`).join('. ') };
+  if (s.full) return { tone: 'act', title: 'The disk is nearly full', text: 'The oldest recordings are being removed to make room. Proof of adverts is kept.' }; if (!on.length) return { tone: 'act', title: 'Nothing is recorded yet', text: 'Add our own output first, then what each carrier sends to its viewers.' }; if (!own) return { tone: 'act', title: 'Add our own output', text: 'Without it there is nothing to compare the carriers with.' };
+  const n = on.length - 1; return { tone: 'good', title: n ? n === 1 ? 'Viewers get what we send' : `Viewers get what we send in all ${n} places` : 'Our own output is recorded', text: n ? 'Everything is recorded and compared, second by second.' : 'Add what a carrier sends to its viewers.' };
+};
+export const eventText = (e: SkimEvent): { tone: 'fault' | 'quiet' | 'hand'; text: string } => { const n = e.name ? `${e.name}: ` : ''; const low = (t = '') => t; switch (e.ev) { case 'alarm': return { tone: 'fault', text: n + low(e.text) }; case 'fine': return { tone: 'quiet', text: `${n}well again after ${e.secs} s (${(e.text ?? '').toLowerCase()})` }; case 'moved': return { tone: 'hand', text: `${n}now ${behindText(e.to ?? null)}, it was ${behindText(e.from ?? null)}` }; case 'advert': return { tone: e.result === 'unknown' ? 'quiet' : 'fault', text: `${n}${e.title} ${e.result === 'missing' ? 'was not there' : e.result === 'part' ? 'did not come through whole' : 'could not be judged'}` }; default: return { tone: 'quiet', text: n + (e.why ?? '') }; } };
+export const proofCsv = (v: Proof[]): string => { const q = (x: unknown) => { let s = String(x ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; }; const t = (x: number | null) => x == null ? '' : new Date(x).toLocaleString('sv-SE'); return [['Advert', 'Advertiser', 'Sent', 'Place', 'Received', 'Seconds behind', 'Result', 'Length', 'Seconds heard', 'Seconds seen', 'Clip', 'SHA-256 of the clip'], ...v.map((p) => [p.title, p.by, t(p.sent), p.name, t(p.at), (p.behind / 1000).toFixed(1).replace(/^-/, 'minus '), resultText(p).text, p.secs, p.heard, p.shown, p.clip?.file, p.clip?.sha256])].map((r) => r.map(q).join(',')).join('\r\n') + '\r\n'; };

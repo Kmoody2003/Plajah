@@ -10,7 +10,8 @@ const EDGE: u64 = 4 << 20;
 const HEAD: usize = 1024;
 /// Bytes written so far. Which run of the encoder. How it encodes. Where each group of pictures starts.
 const AT: usize = 0; pub const RUN: usize = 1; pub const CONFIG: usize = 2; const GROUPS: usize = 16;
-pub const PICTURE: u8 = 0; pub const SOUND: u8 = 1;
+pub const PICTURE: u8 = 0; pub const SOUND: u8 = 1; /// The first of the smaller sizes, the others follow.
+pub const SMALL: u8 = 2;
 /// This picture can be started from. The channel was showing what it should.
 pub const KEY: u8 = 1; pub const FINE: u8 = 2;
 pub struct Packet { pub kind: u8, pub flags: u8, pub n: i64, pub data: Vec<u8> }

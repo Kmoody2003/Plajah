@@ -9,7 +9,7 @@ import { DAY_SEC, daySlotsOn, sanitizeScheduleForPlayout, slotDurationSec } from
 import { addDays, seededRandom, segmentStarts, weekdayOf } from './voteSchedule';
 
 export { DAY_SEC, addDays, weekdayOf };
-export type PlanSlot = FastChannelSlot & { voteRoundId?: string; voteSlotId?: string; videoStartSec?: number; commercialFree?: boolean; planStart?: number; planFill?: boolean };
+export type PlanSlot = FastChannelSlot & { voteRoundId?: string; voteSlotId?: string; videoStartSec?: number; commercialFree?: boolean; planStart?: number; planFill?: boolean; /** The series this is an episode of, and whether it is its first run (1) or a repeat (2). */ planSeries?: string; planRun?: 1 | 2 };
 export interface Film { id: string; title: string; sec: number; url: string; thumb?: string; tags: string[]; adFree?: boolean; publicDomain?: boolean; replay?: boolean; /** Its length is a guess. */ unsure?: boolean }
 export interface Ads { breakSec: number; everySec: number }
 
@@ -24,6 +24,8 @@ export interface Block {
   fixed?: 'vote' | 'live';
   /** The same list going round again, on a channel that loops. */
   again?: boolean;
+  /** An episode of this series; run 2 is a repeat. */
+  series?: string; run?: 1 | 2;
   /** Put here by the rules, and why. */
   why?: string;
   slots: PlanSlot[];
@@ -44,7 +46,7 @@ function finish(b: Block): Block {
 /** A list of slots as blocks. Breaks and idents belong to the show before them, so they travel with it. */
 export function blocksOf(slots: PlanSlot[], date: string): Block[] {
   const out: Block[] = []; let t = 0, cur: Block | null = null;
-  const open = (s: PlanSlot, kind: Block['kind'], title: string, extra: Partial<Block> = {}) => { cur = { key: `${date}|${out.length}|${s.id}`, kind, title, start: t, sec: 0, film: 0, breaks: 0, slots: [], ...(s.planStart != null && t >= s.planStart && t - s.planStart < 4 * 3600 ? { pin: s.planStart } : {}), ...extra }; out.push(cur); };
+  const open = (s: PlanSlot, kind: Block['kind'], title: string, extra: Partial<Block> = {}) => { cur = { key: `${date}|${out.length}|${s.id}`, kind, title, start: t, sec: 0, film: 0, breaks: 0, slots: [], ...(s.planStart != null && t >= s.planStart && t - s.planStart < 4 * 3600 ? { pin: s.planStart } : {}), ...(s.planSeries ? { series: s.planSeries, run: s.planRun ?? 1 } : {}), ...extra }; out.push(cur); };
   for (const s of slots) {
     const c = cur as Block | null, last = c?.slots[c.slots.length - 1];
     if (isFill(s)) cur = null;
@@ -139,14 +141,16 @@ export function slotsOf(day: Day): PlanSlot[] {
 
 // ---- rules
 export interface Part { id: string; name: string; days: number[]; from: number; to: number; /** Only films with one of these. Empty: anything. */ tags: string[]; minSec?: number; maxSec?: number }
-export interface FilmRule { tags?: string[]; /** First and last date it may air. */ first?: string; last?: string; /** Airings bought, counted from `first`. */ runs?: number; /** Only between these times. */ from?: number; to?: number; never?: boolean; adFree?: boolean }
-export interface Rules { /** Hours before a film returns. */ restHours: number; /** Not two of a kind in a row. */ vary: boolean; /** Films begin on these minutes: 0 for back to back. */ round: number; ads: Ads; parts: Part[]; films: Record<string, FilmRule> }
+export interface FilmRule { tags?: string[]; /** First and last date it may air. */ first?: string; last?: string; /** Airings bought, counted from `first`. */ runs?: number; /** Only between these times. */ from?: number; to?: number; never?: boolean; adFree?: boolean; /** What it is called in other playout systems. */ house?: string }
+export interface Rules { /** Hours before a film returns. */ restHours: number; /** Not two of a kind in a row. */ vary: boolean; /** Films begin on these minutes: 0 for back to back. */ round: number; ads: Ads; parts: Part[]; films: Record<string, FilmRule>; series?: Series[] }
+/** Films that belong together and air in order. */
+export interface Series { id: string; name: string; /** Its films, first episode first. */ eps: string[]; /** Weekdays it airs on. */ days: number[]; at: number; /** Episodes each time. */ count: number; end: 'stop' | 'loop'; /** Its films air nowhere else. */ only: boolean; /** Again so many days later, at this time. */ rerun?: { after: number; at: number }; /** Somebody said which episode comes next, at this moment. */ next?: { ep: string; since: number } }
 export const RULES: Rules = { restHours: 72, vary: true, round: 0, ads: { breakSec: 60, everySec: 1500 }, parts: [], films: {} };
 
-export interface Airing { id: string; at: number }
+export interface Airing { id: string; at: number; series?: string; run?: 1 | 2 }
 /** Seconds since a fixed day, for comparing across dates. */
 export const abs = (date: string, sec: number) => Date.parse(`${date}T00:00:00Z`) / 1000 + sec;
-export const airingsOf = (days: Day[]): Airing[] => days.flatMap((d) => d.blocks.filter((b) => b.id && b.kind === 'show').map((b) => ({ id: b.id!, at: abs(d.date, b.start) })));
+export const airingsOf = (days: Day[]): Airing[] => days.flatMap((d) => d.blocks.filter((b) => b.id && b.kind === 'show').map((b) => ({ id: b.id!, at: abs(d.date, b.start), ...(b.series ? { series: b.series, run: b.run } : {}) })));
 const within = (t: number, from: number, to: number) => (from <= to ? t >= from && t < to : t >= from || t < to);
 export function partAt(parts: Part[], wd: number, t: number): Part | undefined { return parts.find((p) => (p.days.includes(wd) && within(t, p.from, p.to) && (p.from <= p.to || t >= p.from)) || (p.from > p.to && t < p.to && p.days.includes((wd + 6) % 7))); }
 export const tagsOf = (f: Film | undefined, r: Rules) => (f ? r.films[f.id]?.tags ?? f.tags : []).map((t) => t.toLowerCase());
@@ -166,7 +170,7 @@ export function forbids(f: { id: string; sec?: number }, rules: Rules, date: str
 }
 
 // ---- what is wrong
-export interface Trouble { date: string; key?: string; /** act: will go wrong on air, or breaks a hard rule. look: worth knowing. */ level: 'act' | 'look'; kind: 'late' | 'midnight' | 'hole' | 'rule' | 'soon' | 'alike' | 'length'; text: string; hole?: Hole }
+export interface Trouble { date: string; key?: string; /** act: will go wrong on air, or breaks a hard rule. look: worth knowing. */ level: 'act' | 'look'; kind: 'late' | 'midnight' | 'hole' | 'rule' | 'soon' | 'alike' | 'length' | 'order'; text: string; hole?: Hole }
 export function check(days: Day[], rules: Rules, films: Film[], other: Airing[] = []): Trouble[] {
   const out: Trouble[] = []; const lib = new Map(films.map((f) => [f.id, f])); const all = [...other, ...airingsOf(days)].sort((a, b) => a.at - b.at);
   const plays = new Map<string, number[]>(); for (const a of all) plays.set(a.id, [...(plays.get(a.id) ?? []), a.at]);
@@ -178,8 +182,9 @@ export function check(days: Day[], rules: Rules, films: Film[], other: Airing[] 
       if (b.kind === 'show' && !b.fixed && b.id) {
         const f = lib.get(b.id), now = abs(d.date, b.start), list = plays.get(b.id) ?? []; const first = rules.films[b.id]?.first; const since = first ? abs(first, 0) : -Infinity;
         const no = forbids({ id: b.id }, rules, d.date, b.start, list.filter((x) => x < now && x >= since).length); if (no) out.push({ date: d.date, key: b.key, level: 'act', kind: 'rule', text: `${b.title} ${no}.` });
-        const last = list.filter((x) => x < now).pop(); if (rules.restHours && last != null && now - last < rules.restHours * 3600 && !b.again) out.push({ date: d.date, key: b.key, level: 'look', kind: 'soon', text: `${b.title} returns after ${ago(now - last)}.` });
-        if (rules.vary && before?.kind === 'show' && before.id && before.id !== b.id) { const mine = tagsOf(f, rules), same = tagsOf(lib.get(before.id), rules).find((x) => mine.includes(x)); if (same) out.push({ date: d.date, key: b.key, level: 'look', kind: 'alike', text: `${before.title} and ${b.title} are both ${same}, one after the other.` }); }
+        const last = list.filter((x) => x < now).pop(); if (rules.restHours && last != null && now - last < rules.restHours * 3600 && !b.again && b.run !== 2) out.push({ date: d.date, key: b.key, level: 'look', kind: 'soon', text: `${b.title} returns after ${ago(now - last)}.` });
+        if (rules.vary && before?.kind === 'show' && before.id && before.id !== b.id && !(b.series && b.series === before.series)) { const mine = tagsOf(f, rules), same = tagsOf(lib.get(before.id), rules).find((x) => mine.includes(x)); if (same) out.push({ date: d.date, key: b.key, level: 'look', kind: 'alike', text: `${before.title} and ${b.title} are both ${same}, one after the other.` }); }
+        const s = b.run === 1 ? rules.series?.find((x) => x.id === b.series) : undefined; if (s) { const n = nextUp(s, now, all), i = s.eps.indexOf(b.id); if (i >= 0 && n !== i) out.push({ date: d.date, key: b.key, level: 'look', kind: 'order', text: n < 0 ? `${s.name} is over, but ${b.title} airs again.` : `${b.title} is episode ${i + 1} of ${s.name}. Episode ${n + 1} should come first.` }); }
         if (f?.unsure) out.push({ date: d.date, key: b.key, level: 'look', kind: 'length', text: `The length of ${b.title} is not known yet, so times after it may be off.` });
       }
       before = b; t = b.start + b.sec;
@@ -187,6 +192,12 @@ export function check(days: Day[], rules: Rules, films: Film[], other: Airing[] 
     for (const h of holes(d.blocks, 300)) out.push({ date: d.date, level: 'look', kind: 'hole', hole: h, text: `Nothing is planned for ${ago(h.sec)} from ${at12(h.start)}. Plajah FM plays.` });
   }
   return out;
+}
+
+/** Which episode comes at this moment, counted from 0, by what aired before it; -1: the series is over. */
+export function nextUp(s: Series, at: number, airings: Airing[]): number {
+  let l: Airing | undefined; for (const a of airings) if (a.series === s.id && a.run === 1 && a.at < at && (!l || a.at > l.at) && s.eps.includes(a.id)) l = a;
+  if (s.next && at >= s.next.since && (!l || l.at < s.next.since)) return Math.max(0, s.eps.indexOf(s.next.ep)); const n = l ? s.eps.indexOf(l.id) + 1 : 0; return n < s.eps.length ? n : s.end === 'loop' && s.eps.length ? 0 : -1;
 }
 
 // ---- filling it
@@ -217,7 +228,7 @@ function* filling(days: Day[], o: FillOptions): Generator<void, Filled> {
   const rnd = seededRandom(o.seed ?? 'plan'); const whim = new Map(o.films.map((f) => [f.id, rnd() * 8])); const { rules } = o; const tags = new Map(o.films.map((f) => [f.id, tagsOf(f, rules)]));
   const started = (d: string) => (!o.now || d > o.now.date ? 0 : d < o.now.date ? DAY_SEC : o.now.sec);
   const keep = (d: Day) => d.blocks.filter((b) => !o.redo || b.fixed || b.pin != null || b.kind !== 'show' || b.start < started(d.date));
-  const plan = [...days].sort((a, b) => (a.date < b.date ? -1 : 1)).map((d) => ({ ...d, blocks: keep(d) })); const films = o.films.filter((f) => f.sec >= 60 && f.url);
+  const plan = [...days].sort((a, b) => (a.date < b.date ? -1 : 1)).map((d) => ({ ...d, blocks: keep(d) })); const own = new Set(rules.series?.flatMap((s) => (s.only ? s.eps : [])) ?? []); const films = o.films.filter((f) => f.sec >= 60 && f.url && !own.has(f.id));
   const plays = new Map<string, number[]>(); const note = (a: Airing) => { const l = plays.get(a.id); if (l) l.push(a.at); else plays.set(a.id, [a.at]); }; [...o.other, ...airingsOf(plan)].forEach(note);
   let added = 0, early = 0, empty = 0; const cost = new Map(films.map((f) => { const b = showOf(f, rules.films[f.id]?.adFree ? { breakSec: 0, everySec: 0 } : rules.ads, 'x', 0); return [f.id, b.sec]; }));
   const usable = films.filter((f) => !plan.every((d) => forbids(f, { ...rules, films: { ...rules.films, [f.id]: { ...rules.films[f.id], from: undefined, to: undefined, runs: undefined } } }, d.date, 0, 0)));

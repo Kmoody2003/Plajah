@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check as Tick, FastForward, Hand, ListPlus, Play, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import { Button, IconButton, Input } from '../ui';
 import { Desk, clock, count, effectText, fillFor, firstId, gb, headline, lastId, logText, needs, programmes, span, type Command, type Effect, type Files, type MediaItem, type Need, type Programme, type State } from '../../services/playout/controlRoom';
+import AsRun from './AsRun';
 import LiveFeed from './LiveFeed';
+import Delivery from './Delivery';
+import { AlertCard } from './OnCall';
+import type { WatchApi } from '../../services/playout/watchClient';
 import './controlRoom.css';
 
 /**
@@ -57,9 +61,9 @@ const Stock: React.FC<{ f: Files; now: number }> = ({ f, now }) => {
     </div>);
 };
 
-const ControlRoom: React.FC<{ url: string; pairing: string; who?: string }> = ({ url, pairing, who }) => {
+const ControlRoom: React.FC<{ url: string; pairing: string; who?: string; watch?: WatchApi }> = ({ url, pairing, who, watch }) => {
   const desk = useMemo(() => new Desk(url, pairing), [url, pairing]);
-  const [s, setS] = useState<State | null>(null); const [lost, setLost] = useState<string | null>(null);
+  const [aired, setAired] = useState(false); const [s, setS] = useState<State | null>(null); const [lost, setLost] = useState<string | null>(null);
   const [media, setMedia] = useState<MediaItem[]>([]); const [say, setSay] = useState<Record<string, string>>({});
   const [putting, setPutting] = useState<Putting | null>(null); const [armed, setArmed] = useState<{ at: number; text: string } | null>(null);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [, beat] = useState(0); const [picked, setPicked] = useState('');
@@ -206,12 +210,14 @@ const ControlRoom: React.FC<{ url: string; pairing: string; who?: string }> = ({
                 </div>
               </div>); })}
           </div>
-          <div className="cr-stack">{s.feed && <LiveFeed desk={desk} feed={s.feed} now={now} who={who} onDone={pull} />}
+          <div className="cr-stack">{s.feed && <LiveFeed desk={desk} feed={s.feed} now={now} who={who} onDone={pull} />}{s.feed && <Delivery desk={desk} feed={s.feed} who={who} onDone={pull} />}
           {s.files && !s.files.broken && s.files.disk && <Stock f={s.files} now={now} />}
-          <div className="cr-panel"><div className="cr-head"><h2>What happened</h2></div>
+          {watch && <AlertCard api={watch} bell={s.bell} kind="tv" name={s.name} onBell={desk.bell} />}
+          <div className="cr-panel"><div className="cr-head"><h2>What happened</h2><Button size="sm" variant="ghost" onClick={() => setAired(true)}>What aired</Button></div>
             <ul className="cr-log">{lines.map(({ l, t }, i) => <li key={`${l.utc_ms}-${i}`}><span className="cr-soft cr-num">{clock(l.utc_ms)}</span><i data-t={t!.tone} /><span>{t!.text}</span></li>)}</ul></div></div>
         </section>
       </div>
+      {aired && <AsRun desk={desk} name={s.name} onClose={() => setAired(false)} />}
       {putting && <Insert desk={desk} media={media} at={putting} ps={ps} canNow={!putting.hole || putting.hole === on} onClose={() => setPutting(null)} onPut={async (c) => { if (await run(c)) setPutting(null); }} busy={busy} />}
       {error && <div className="cr-toast" role="alert">{error}</div>}
     </div>

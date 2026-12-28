@@ -4,6 +4,9 @@
 //!   plajah-playout-server link <folder>     the control room's end (the watchdog starts it)
 //!   plajah-playout-server files <folder>    keeps the playout disk stocked, when there is a storage.json (the watchdog starts it)
 //!   plajah-playout-server feed <folder> <0|1>, send <folder>    the live feed's encoders and whoever sends it, when outputs.json asks for one (the watchdog starts them)
+//!   plajah-playout-server pack|ear|pair <folder>    pieces for TV platforms, how loud every film is, the other machine (the watchdog starts them)
+//!   plajah-playout-server skim <folder>     record what viewers really receive, and judge it (skimmer.json)
+//!   plajah-playout-server radio <folder>    keep the radio station in this folder on air (station.json)
 //!   plajah-playout-server when <folder> <utc ms>...    what the rundown puts on air at these times
 //! The folder holds output.json (where it shows), rundown.json (what it shows; edited while on air) and asrun/.
 //!
@@ -15,10 +18,10 @@
 #[cfg(windows)] fn main() { app::main() }
 #[cfg(windows)]
 mod app {
-    use plajah_playout::{air::{Air, Screen}, engine::now, feed::Feed, folder::*, link, out, send, rundown::{Rundown, Wall}, shared::*};
+    use plajah_playout::{air::{Air, Screen}, engine::now, feed::Feed, folder::*, link, measure, out, pack, pair, proc::*, send, rundown::{Rundown, Wall}, shared::*};
     use serde::Deserialize;
     use serde_json::json;
-    use std::{io::Write, os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command, sync::{atomic::{AtomicU64, Ordering::SeqCst}, OnceLock}, time::Duration};
+    use std::{io::Write, path::{Path, PathBuf}, sync::{atomic::{AtomicU64, Ordering::SeqCst}, OnceLock}, time::Duration};
     use windows::{core::{w, HSTRING}, Win32::{Foundation::*, System::{Diagnostics::Debug::*, ErrorReporting::*, LibraryLoader::GetModuleHandleW, Power::*, Threading::*}, UI::{HiDpi::*, WindowsAndMessaging::*}}};
 
     #[derive(Deserialize)]
@@ -43,6 +46,8 @@ mod app {
         let (Some(cmd), Some(dir)) = (a.get(1), a.get(2)) else { std::process::exit(2) };
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
         let Ok(s) = Shared::open(&dir.to_string_lossy().to_lowercase()) else { std::process::exit(2) }; let sh = SH.get_or_init(|| s);
+        // Windows' own long way of writing a path is not understood by its media reader.
+        let dir = if cmd.starts_with("radio") || cmd.starts_with("skim") { let s = dir.to_string_lossy(); match (s.strip_prefix(r"\\?\UNC\"), s.strip_prefix(r"\\?\")) { (Some(u), _) => PathBuf::from(format!(r"\\{u}")), (_, Some(p)) => PathBuf::from(p), _ => dir.clone() } } else { dir };
         match cmd.as_str() {
             "run" => watchdog(&dir, sh),
             "player" => player(&dir, sh, if a.get(3).is_some_and(|x| x == "1") { 1 } else { 0 }),
@@ -50,10 +55,19 @@ mod app {
                 if cmd == "send" { send::run(&dir, sh, o.lab) } else { out::run(&dir, sh, if a.get(3).is_some_and(|x| x == "1") { 1 } else { 0 }, out::Where { at: (o.x + o.w as i32 / 2, o.y + o.h as i32 / 2), alone: !o.screen, lab: o.lab, skip: poisoned }) } }
             "link" => { let Ok(o) = read::<Output>(&dir.join("output.json")) else { std::process::exit(4) }; unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
                 link::run(&dir, sh, link::Settings { port: o.link, name: o.name, hz: o.hz, at: (o.x + o.w as i32 / 2, o.y + o.h as i32 / 2), origins: o.origins, sound: o.sound.is_some() || !o.screen, screen: o.screen }) }
+            "bell" | "pack" | "ear" | "pair" => { unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); SetUnhandledExceptionFilter(Some(leave)); } match cmd.as_str() { "bell" => plajah_playout::bell::run(&dir, sh), "pack" => pack::run(&dir, sh), "ear" => measure::run(&dir, sh), _ => pair::run(&dir, sh) } }
+            // The skimmer: records what viewers really get. "skim" keeps it going, the others are its parts.
+            "skim" => plajah_playout::skim::keep(&dir, sh),
+            "skim-take" | "skim-judge" | "skim-desk" => { unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); SetUnhandledExceptionFilter(Some(leave)); let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
+                { let d = dir.clone(); std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(3)); if !alive(sh.get(WATCHDOG)) && sh.get(STOP) == 0 { let _ = spawn(&d, &["skim"]); } }); }
+                use plajah_playout::skim; match cmd.as_str() { "skim-take" => skim::take::run(&dir, sh, a.get(3).map_or("", |x| x), a.get(4).and_then(|x| x.parse().ok()).unwrap_or(0).min(skim::MOST - 1)), "skim-judge" => skim::judge::run(&dir, sh), _ => skim::desk::run(&dir, sh) } }
+            // A radio station: "radio" keeps it on air, the others are its parts.
+            "radio" => radio(&dir, sh),
+            "radio-play" | "radio-cast" | "radio-ear" | "radio-desk" => { unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); SetUnhandledExceptionFilter(Some(leave)); let _ = WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP | WER_FAULT_REPORTING_FLAG_QUEUE | WER_FAULT_REPORTING(WER_FAULT_REPORTING_NO_UI as _)); } use plajah_playout::radio; match cmd.as_str() { "radio-play" => radio::player::run(&dir, sh, a.get(3).is_some_and(|x| x == "1") as usize), "radio-cast" => radio::cast::run(&dir, sh), "radio-ear" => radio::library::run(&dir, sh), _ => radio::desk::run(&dir, sh) } }
             "files" => { unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); } plajah_playout::mover::run(&dir, sh) }
             "stop" => sh.set(STOP, 1),
             // break <folder> <0|1|front> <fault>
-            "break" => if read::<Output>(&dir.join("output.json")).is_ok_and(|o| o.lab) { let k = match a.get(3).map(|x| x.as_str()) { Some("feed") => OUT + (sh.get(SOURCE) as usize & 1), Some(x) => x.parse().unwrap_or(sh.get(FRONT) as usize) & 3, None => sh.get(FRONT) as usize & 1 }; sh.slot(k, FAULT).store(a.get(4).and_then(|x| x.parse().ok()).unwrap_or(0), SeqCst) },
+            "break" => if read::<Output>(&dir.join("output.json")).is_ok_and(|o| o.lab) || dir.join("station.json").exists() && plajah_playout::radio::folder::Station::load(&dir).lab { let k = match a.get(3).map(|x| x.as_str()) { Some("feed") => OUT + (sh.get(SOURCE) as usize & 1), Some(x) => x.parse().unwrap_or(sh.get(FRONT) as usize) & 3, None => sh.get(FRONT) as usize & 1 }; sh.slot(k, FAULT).store(a.get(4).and_then(|x| x.parse().ok()).unwrap_or(0), SeqCst) },
             "when" => match rundown(&dir.join("rundown.json")).map(|r| plan(r, &edits(&dir).unwrap_or_default()).0) {
                 Ok(r) => for t in a[3..].iter().filter_map(|x| x.parse::<i64>().ok()) { let f = r.frame_at(t * 1000); let s = r.at(f); let _ = writeln!(std::io::stdout(), "{}", json!({"at": t, "id": s.item.as_ref().map(|i| &i.id), "path": s.item.as_ref().map(|i| &i.path), "file_frame": s.item.as_ref().map(|i| i.start + f - s.from)})); },
                 Err(e) => { let _ = writeln!(std::io::stdout(), "{}", json!({"error": e})); std::process::exit(3) }
@@ -63,15 +77,6 @@ mod app {
             _ => std::process::exit(2),
         }
     }
-    fn spawn(dir: &Path, args: &[&str]) -> Option<u32> { Command::new(std::env::current_exe().ok()?).arg(args[0]).arg(dir).args(&args[1..]).creation_flags(0x0800_0000).spawn().ok().map(|c| c.id()) }
-    fn alive(pid: u64) -> bool { if pid == 0 { return false; } unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid as u32).is_ok_and(|h| { let r = WaitForSingleObject(h, 0) == WAIT_TIMEOUT; let _ = CloseHandle(h); r }) } }
-    /// Only ever a player this channel started: the id comes from our own block of memory, and its name is checked.
-    fn end(pid: u64) { unsafe { if let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) {
-        let mut b = [0u16; 1024]; let mut n = 1024; let me = std::env::current_exe().ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_lowercase())).unwrap_or_default();
-        if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(b.as_mut_ptr()), &mut n).is_ok() && String::from_utf16_lossy(&b[..n as usize]).to_lowercase().ends_with(&me) { let _ = TerminateProcess(h, 9); }
-        let _ = CloseHandle(h);
-    } } }
-
     /// A player we can ask how it ended: only a held handle still knows after it is gone.
     struct Held { pid: u64, h: HANDLE }
     impl Held {
@@ -79,15 +84,36 @@ mod app {
         /// It broke by itself: a Windows fault code, or our own "player panicked".
         fn crashed(&self) -> (bool, u32) { let mut c = 0u32; let ok = unsafe { GetExitCodeProcess(self.h, &mut c).is_ok() }; (ok && (c >= 0x8000_0000 || c == 7), c) }
     }
+    /// The radio station's watchdog. Two players, and three helpers that nothing on air waits for.
+    fn radio(dir: &Path, sh: &'static Shared) {
+        let _one = unsafe { let m = CreateMutexW(None, true, &HSTRING::from(format!("Local\\PlajahPlayoutWatch-{:016x}", hash(&dir.to_string_lossy().to_lowercase())))); if GetLastError() == ERROR_ALREADY_EXISTS { return; } m };
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); } sh.set(STOP, 0); sh.set(WATCHDOG, std::process::id() as u64); log(dir, "watchdog", json!({"ev": "watchdog"})); let (mut born, mut quick, mut wait) = ([ticks(); 2], [0u32; 2], [0u64; 2]); let mut held = std::array::from_fn::<_, 2, _>(|_| Held { pid: 0, h: HANDLE::default() }); let mut last: Option<(u64, u64)> = None; let mut help = [0u64; 3]; let mut bell = 0;
+        loop {
+            if sh.get(STOP) == 1 { std::thread::sleep(Duration::from_millis(1200)); for p in [sh.slot(0, PID).load(SeqCst), sh.slot(1, PID).load(SeqCst), sh.get(SENDER), sh.get(EAR), sh.get(LINK)] { if alive(p) { end(p); } } sh.set(WATCHDOG, 0); log(dir, "watchdog", json!({"ev": "stopped"})); return; }
+            for k in 0..2 {
+                let pid = sh.slot(k, PID).load(SeqCst); let t = ticks(); let ready = sh.slot(k, READY).load(SeqCst) == 1; if pid != 0 { held[k].hold(pid); } let mut up = alive(pid);
+                if up { let still = t.saturating_sub(sh.slot(k, BEAT).load(SeqCst)); if still > if ready { 1000 } else { 15_000 } { log(dir, "watchdog", json!({"ev": "fault", "player": k, "why": "stopped answering", "for_ms": still})); end(pid); up = false; } else if t - born[k] > 60_000 { quick[k] = 0; } } if up { continue; }
+                if pid != 0 { let o = 1 - k; if sh.get(FRONT) as usize & 1 == k && sh.slot(o, READY).load(SeqCst) == 1 && alive(sh.slot(o, PID).load(SeqCst)) { sh.set(FRONT, o as u64); } let item = sh.slot(k, ITEM).load(SeqCst); for f in [PID, READY, GOOD] { sh.slot(k, f).store(0, SeqCst); } let (broke, code) = held[k].crashed(); log(dir, "watchdog", json!({"ev": "fault", "player": k, "why": "player gone", "code": format!("{code:#x}"), "front": sh.get(FRONT)}));
+                    if broke && item != 0 { if last.is_some_and(|(i, at)| i == item && t - at < 10_000) && !{ POISON }.any(|p| sh.get(p) == item) { if let Some(p) = POISON.into_iter().find(|&p| sh.get(p) == 0) { sh.set(p, item); log(dir, "watchdog", json!({"ev": "skip", "why": "this piece brought down two players"})); } } last = Some((item, t)); } quick[k] = if t - born[k] < 20_000 { quick[k] + 1 } else { 0 }; wait[k] = t + [0, 0, 1000, 2000, 5000][quick[k].min(4) as usize]; sh.at(RESTARTS).fetch_add(1, SeqCst); }
+                if t < wait[k] { continue; } born[k] = t; sh.slot(k, BEAT).store(t, SeqCst); sh.slot(k, FAULT).store(0, SeqCst); match spawn(dir, &["radio-play", &k.to_string()]) { Some(p) => sh.slot(k, PID).store(p as u64, SeqCst), None => wait[k] = t + 1000 }
+            }
+            for (i, (cmd, pid, beat, most, what)) in [("radio-cast", SENDER, SENDER_BEAT, 3000, "sending the station on"), ("radio-desk", LINK, LINK_BEAT, 15_000, "the desk"), ("radio-ear", EAR, EAR_BEAT, 60_000, "listening to the library")].into_iter().enumerate() {
+                if ticks() < help[i] { continue; } help[i] = ticks() + 250; let p = sh.get(pid); let mut up = alive(p); if up && ticks().saturating_sub(sh.get(beat)) > most { end(p); up = false; log(dir, "watchdog", json!({"ev": "fault", "why": format!("{what} got stuck, starting it again")})); } if !up { if p != 0 { log(dir, "watchdog", json!({"ev": "fault", "why": format!("{what} stopped, starting it again")})); } sh.set(beat, ticks()); if let Some(p) = spawn(dir, &[cmd]) { sh.set(pid, p as u64); } help[i] = ticks() + 1500; }
+            }
+            plajah_playout::bell::keep(dir, sh, &mut bell); std::thread::sleep(Duration::from_millis(25));
+        }
+    }
     fn watchdog(dir: &Path, sh: &'static Shared) {
         // One per channel, however it was started.
         let _one = unsafe { let m = CreateMutexW(None, true, &HSTRING::from(format!("Local\\PlajahPlayoutWatch-{:016x}", hash(&dir.to_string_lossy().to_lowercase())))); if GetLastError() == ERROR_ALREADY_EXISTS { return; } m };
         sh.set(STOP, 0); sh.set(WATCHDOG, std::process::id() as u64); log(dir, "watchdog", json!({"ev": "watchdog"}));
         let (mut born, mut quick, mut wait) = ([ticks(); 4], [0u32; 4], [0u64; 4]); let mut last: Option<(u64, u64)> = None; let mut held = std::array::from_fn::<_, 4, _>(|_| Held { pid: 0, h: HANDLE::default() });
         let screen = read::<Output>(&dir.join("output.json")).map_or(true, |o| o.screen); let (mut feed, mut feed_seen, mut feed_look, mut send_wait) = (Feed::default(), None, 0u64, 0u64);
-        let door = read::<Output>(&dir.join("output.json")).map_or(0, |o| o.link); let (mut link_wait, mut files_wait) = (0u64, 0u64);
+        let door = read::<Output>(&dir.join("output.json")).map_or(0, |o| o.link); let (mut link_wait, mut files_wait) = (0u64, 0u64); let mut help_wait = [0u64; 3]; let mut bell = 0;
+        // With a second machine: nothing is sent until the two have spoken.
+        if !read::<Feed>(&dir.join("outputs.json")).is_ok_and(|f| f.pairs()) { sh.set(HOLD, 0); } else if !alive(sh.get(PAIR)) { sh.set(HOLD, 1); }
         loop {
-            if sh.get(STOP) == 1 { std::thread::sleep(Duration::from_millis(1500)); for k in 0..4 { let p = sh.slot(k, PID).load(SeqCst); if alive(p) { end(p); } } let p = sh.get(SENDER); if alive(p) { end(p); } sh.set(WATCHDOG, 0); log(dir, "watchdog", json!({"ev": "stopped"})); return; }
+            if sh.get(STOP) == 1 { std::thread::sleep(Duration::from_millis(1500)); for k in 0..4 { let p = sh.slot(k, PID).load(SeqCst); if alive(p) { end(p); } } for k in [SENDER, PACKER, EAR, PAIR] { let p = sh.get(k); if alive(p) { end(p); } } sh.set(WATCHDOG, 0); log(dir, "watchdog", json!({"ev": "stopped"})); return; }
             // The live feed's settings. A different picture means different encoders; a different place is the sender's own business.
             if ticks() >= feed_look { feed_look = ticks() + 500; let f = dir.join("outputs.json"); let st = std::fs::metadata(&f).and_then(|m| m.modified()).ok(); if st != feed_seen { if let Ok(x) = read::<Feed>(&f).or_else(|e| if feed_seen.is_none() { read(&dir.join("outputs.last-good.json")) } else { Err(e) }) { if x.config() != feed.config() { for k in OUT..OUT + 2 { let p = sh.slot(k, PID).load(SeqCst); if alive(p) { end(p); } sh.slot(k, PID).store(0, SeqCst); sh.slot(k, READY).store(0, SeqCst); } } feed_seen = st; feed = x; } else if st.is_none() { feed_seen = None; feed = Feed::default(); } } }
             let wanted = [screen, screen, feed.active(), feed.active() && feed.spare];
@@ -124,6 +150,12 @@ mod app {
                 let mut up = alive(p); if up && ticks().saturating_sub(sh.get(SENDER_BEAT)) > 5000 { end(p); up = false; log(dir, "watchdog", json!({"ev": "fault", "why": "the live feed's sender got stuck, starting it again"})); }
                 if !up { sh.set(SENDER_BEAT, ticks()); if let Some(p) = spawn(dir, &["send"]) { sh.set(SENDER, p as u64); } send_wait = ticks() + 1000; }
             } } else if p != 0 { if !alive(p) || ticks().saturating_sub(sh.get(SENDER_BEAT)) > 5000 { end(p); sh.set(SENDER, 0); let _ = std::fs::remove_file(dir.join("sending.json")); } }
+            // Those who help the live feed. None of them can stop it: the worst one of them can do is be started again.
+            for (i, (cmd, pid, beat, on, most, what)) in [("pair", PAIR, PAIR_BEAT, feed.pairs(), 15_000, "the link to the other machine"), ("pack", PACKER, PACKER_BEAT, feed.packs(), 6000, "making pieces for TV platforms"), ("ear", EAR, EAR_BEAT, feed.active() && feed.loud.is_some(), 60_000, "listening to the films")].into_iter().enumerate() {
+                if ticks() < help_wait[i] { continue; } help_wait[i] = ticks() + 500; let p = sh.get(pid); let mut up = alive(p); if up && ticks().saturating_sub(sh.get(beat)) > most { end(p); up = false; if on { log(dir, "watchdog", json!({"ev": "fault", "why": format!("{what} got stuck, starting it again")})); } }
+                if on && !up { sh.set(beat, ticks()); if let Some(p) = spawn(dir, &[cmd]) { sh.set(pid, p as u64); } help_wait[i] = ticks() + 1500; } if !on { if cmd == "pair" { sh.set(HOLD, 0); } if p != 0 { if up { end(p); } sh.set(pid, 0); let _ = std::fs::remove_file(dir.join(match cmd { "pair" => "pair.json", "pack" => "packing.json", _ => "listen.now" })); } }
+            }
+            plajah_playout::bell::keep(dir, sh, &mut bell);
             // The control room's end of things. Never more than a convenience: players first.
             if door != 0 && ticks() >= link_wait {
                 link_wait = ticks() + 1000; let p = sh.get(LINK); let mut up = alive(p);
@@ -167,7 +199,7 @@ mod app {
         let good = |p: &Path| rundown(p);
         let mut seen = stamp();
         // A damaged list at start: use the last one that worked, and if there is none, filler and slate still go out.
-        let rd = good(&file).or_else(|e| { log(dir, &who, json!({"ev": "fault", "why": format!("rundown: {e}")})); good(&copy) }).unwrap_or(Rundown { rate: (60, 1), begins: 0, repeat: false, filler: None, items: vec![] });
+        let rd = good(&file).or_else(|e| { log(dir, &who, json!({"ev": "fault", "why": format!("rundown: {e}")})); good(&copy) }).unwrap_or(Rundown { rate: (60, 1), begins: 0, repeat: false, filler: None, items: vec![], breaks: vec![] });
         // Damaged changes at start: the rundown runs as planned, and the log says so.
         let mut ed = edits(dir).unwrap_or_else(|e| { log(dir, &who, json!({"ev": "fault", "why": format!("operator changes could not be read: {e}")})); Default::default() }); let mut turn = sh.get(EDITS); let mut rd = rd;
         let picture = Shared::picture(&dir.to_string_lossy().to_lowercase()).ok(); let (mut peak, mut heard) = (0f32, ticks());

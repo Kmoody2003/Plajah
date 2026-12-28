@@ -223,16 +223,21 @@ export function orderTrouble(o: Order, book: Book): string | null {
  * `days` are the log files in order; time between files counts as watched, as the server writes until it is stopped.
  */
 export function airFrom(days: string[][]): Air {
-  type E = { utc_ms: number; by: string; ev: string; key?: string; front?: boolean | number; why?: string; player?: number; for_ms?: number }; const all: E[] = [];
+  const parts = new Map<string, Array<[number, number]>>(); const aired: Air['aired'] = {}; const cover = seenOnAir(days, (key, a, z, what) => { const m = /\/ad-([0-9a-z]+)@/.exec(key); if (!m || what.still) return; const l = parts.get(m[1]) ?? []; l.push([a, z]); parts.set(m[1], l); });
+  // Pieces that touch or lie over each other are one showing.
+  for (const [id, l] of parts) { l.sort((a, b) => a[0] - b[0]); let sum = 0, z = 0; for (const [a, b] of l) { const f = Math.max(a, z); if (b > f) sum += b - f; z = Math.max(z, b); } aired[id] = [l[0][0], Math.round(sum / 100) / 10]; }
+  return { cover, aired };
+}
+/** Walks the log and tells every piece of time in which something was on air, adverts or not. `still`: on when the log ends. Returns the time it covers. */
+export function seenOnAir(days: string[][], add: (key: string, from: number, to: number, what: { title?: string | null; path?: string | null; still?: boolean }) => void): Air['cover'] {
+  type E = { utc_ms: number; by: string; ev: string; title?: string | null; path?: string | null; key?: string; front?: boolean | number; why?: string; player?: number; for_ms?: number }; const all: E[] = [];
   for (const f of days) for (const l of f) { try { const e = JSON.parse(l); if (e?.utc_ms) all.push(e); } catch { /* a line cut short by a power cut */ } }
-  if (!all.length) return { cover: [], aired: {} }; all.sort((a, b) => a.utc_ms - b.utc_ms);
+  if (!all.length) return []; all.sort((a, b) => a.utc_ms - b.utc_ms);
   const cover: Air['cover'] = [[all[0].utc_ms, all[all.length - 1].utc_ms]]; const seat = (e: E) => String(e.by).split(':')[0]; const isPlayer = (s: string) => /^player\d/.test(s);
   // Without a screen the encoders of the live feed are the channel.
   const screens = all.some((e) => isPlayer(seat(e))); const counts = (s: string) => (screens ? isPlayer(s) : /^feed\d/.test(s));
-  const aired: Air['aired'] = {}; const on = new Map<string, { key: string; from: number; by: string }>(); let front: string | null = null, since = 0, stood = 0;
-  const parts = new Map<string, Array<[number, number]>>();
-  const add = (key: string, a: number, z: number) => { const m = /\/ad-([0-9a-z]+)@/.exec(key); if (!m || z <= a) return; const l = parts.get(m[1]) ?? []; l.push([a, z]); parts.set(m[1], l); };
-  const close = (s: string, z: number) => { const x = on.get(s); if (x && (!screens || s === front)) add(x.key, Math.max(x.from, screens ? since : 0), stood ? Math.min(z, stood) : z); };
+  const on = new Map<string, { key: string; from: number; by: string; title?: string | null; path?: string | null }>(); let front: string | null = null, since = 0, stood = 0;
+  const close = (s: string, z: number, still = false) => { const x = on.get(s); if (!x || screens && s !== front) return; const a = Math.max(x.from, screens ? since : 0), b = stood ? Math.min(z, stood) : z; if (b > a) add(x.key, a, b, { title: x.title, path: x.path, still }); };
   const lead = (s: string | null, t: number) => { if (s === front) return; if (front) close(front, t); front = s; since = t; stood = 0; };
   for (const e of all) {
     const s = seat(e), t = e.utc_ms;
@@ -246,10 +251,9 @@ export function airFrom(days: string[][]): Air {
     if (e.ev === 'handover') { const quiet = /went quiet/.test(e.why ?? ''); if (quiet && front && front !== s && !stood) stood = t - 250; lead(quiet ? s : [...on.keys()].find((k) => k !== s) ?? null, t); continue; }
     if (e.front === true) lead(s, t);
     if (e.ev === 'fault' && s === front && /no new picture/.test(e.why ?? '')) { if (!stood) stood = t - 500; continue; }
-    if (e.ev === 'on' && e.key) { if (x && x.key !== e.key) close(s, t); if (!x || x.key !== e.key || x.by !== e.by) on.set(s, { key: e.key, from: t, by: e.by }); if (s === front) stood = 0; }
+    if (e.ev === 'on' && e.key) { if (x && x.key !== e.key) close(s, t); if (!x || x.key !== e.key || x.by !== e.by) on.set(s, { key: e.key, from: t, by: e.by, title: e.title, path: e.path }); if (s === front) stood = 0; }
     if (e.ev === 'off') { close(s, t); on.delete(s); if (s === front) stood = 0; }
   }
-  // Pieces that touch or lie over each other are one showing.
-  for (const [id, l] of parts) { l.sort((a, b) => a[0] - b[0]); let sum = 0, z = 0; for (const [a, b] of l) { const f = Math.max(a, z); if (b > f) sum += b - f; z = Math.max(z, b); } aired[id] = [l[0][0], Math.round(sum / 100) / 10]; }
-  return { cover, aired };
+  for (const k of on.keys()) close(k, all[all.length - 1].utc_ms, true);
+  return cover;
 }

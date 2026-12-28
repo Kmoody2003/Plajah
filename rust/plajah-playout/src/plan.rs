@@ -211,8 +211,8 @@ impl Work<'_> {
 mod tests {
     use super::*;
     const T0: i64 = 1_800_000_000_000;
-    fn it(id: &str, secs: i64, at: Option<i64>) -> Item { Item { id: id.into(), title: String::new(), path: id.into(), start: 0, frames: secs * 50, at: at.map(|s| T0 + s * 1000) } }
-    fn rd(items: Vec<Item>, repeat: bool) -> Rundown { Rundown { rate: (50, 1), begins: T0, repeat, filler: None, items } }
+    fn it(id: &str, secs: i64, at: Option<i64>) -> Item { Item { id: id.into(), title: String::new(), path: id.into(), start: 0, frames: secs * 50, at: at.map(|s| T0 + s * 1000), ad: None, captions: None } }
+    fn rd(items: Vec<Item>, repeat: bool) -> Rundown { Rundown { rate: (50, 1), begins: T0, repeat, filler: None, items, breaks: vec![] } }
     /// a 0-100, 20 s hole, b 120-220, c 220-320, 30 s hole, d 350-450, e 450-550
     fn day() -> Rundown { rd(vec![it("a", 100, Some(0)), it("b", 100, Some(120)), it("c", 100, Some(220)), it("d", 100, Some(350)), it("e", 100, Some(450))], false) }
     fn ed(at: i64, act: Act) -> Edit { Edit { id: format!("e{at}"), at: T0 + at * 1000, by: String::new(), act } }

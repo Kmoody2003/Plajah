@@ -49,12 +49,28 @@ key in `PLAJAH_CHANNEL_KEY`. Viewers' own players show the same spots, but prove
 affidavit from their own Plajah account or a link. The text is kept word for word, with who, when and a fingerprint anyone
 can check. An order changed after signing says so. Voiding the invoice or stopping the order ends an open request.
 `fastAdSigns` keeps which envelope belongs to what. The server needs `TELA_SIGN_SECRET` and `RESEND_API_KEY`. No notary.
-Not there yet: spots sold by audience size, combined orders over several stations, commission for salespeople,
-and lists from other traffic systems.
+Not there yet: spots sold by audience size, combined orders over several stations, commission for salespeople.
+
+**Delivery to TV platforms** (`cue.rs`, `ts.rs`, `cc.rs`, `loud.rs`, `measure.rs`, `tape.rs`, `pack.rs`, screen `Delivery.tsx`;
+2026-12-28): 6 s pieces in several sizes, SCTE-35 break messages on the exact picture, CEA-608 captions, loudness to
+a target (a film is lifted 12 dB at most), a programme guide beside it. Killing the packer twice and an encoder once in
+two minutes left no gap and no decoding error. Not tried: a real delivery address, Apple's, Samsung's or Amazon's checks.
+Samsung's and Amazon's own papers come only from them.
+
+**A second machine** (`pair.rs`): the spare takes over after 8 s of silence and never hands back by itself. Tried with two
+servers on one computer, not on two.
+
+**Radio** (`src/radio/`, `components/broadcast/RadioRoom.tsx`; 2026-12-28): clocks, rotation and separation, segues, carts,
+voice tracks, processing, streams, silence and emergency list, now-playing, reports. Not tried: a real microphone, live
+inputs, a real Icecast server, an RDS encoder, a long run. Not there: phone callers, MP3 streams, SHOUTcast.
+
+**Skimmer** (`src/skim/`, `SkimmerRoom.tsx`) and **phone alerts** (`src/bell.rs`, `services/playout/watchCore.ts`,
+`routes/fastWatch.ts`, `OnCall.tsx`; 2026-12-28): see section 7. Not tried: real carrier feeds; real push, text and email.
+
+**Lists, series, templates** (2026-12-28): see sections 2 and 7.
 
 **Needed before anyone relies on it:** the 72-hour run (step 2), starting with Windows, watch folders and full checks
-of new files (step 3), output to anything other than a screen (NDI, SRT, SDI), loudness, a second machine,
-and a computer of its own. The RTX A4000 PC is not that
+of new files (step 3), SDI and NDI outputs, a try with two real computers, and a computer of its own. The RTX A4000 PC is not that
 computer: it only runs a video wall from Stage, and is where the Stage outputs get tested.
 
 **Known gaps**
@@ -130,10 +146,15 @@ the Live TV page itself was not.
 
 ### The scheduler: what is missing (asked 2026-12-27)
 
-**Items 1, 2, 3, 4, 8 and 10 are built (2026-12-27), not released.** `components/broadcast/WeekPlanner.tsx` (the week),
+**All ten items are built (1, 2, 3, 4, 7, 8, 10 on 2026-12-27; 5, 6, 9 on 2026-12-28), not released.** `components/broadcast/WeekPlanner.tsx` (the week),
 `services/fast/weekPlan.ts` (timing, rules, filling), `services/fast/weekPlanStore.ts` (rules, draft and history, owner only).
 It is the "Week" view on the channel page; the old list stays as "Day list". Tried on a copy of the horror channel, not yet
-signed in on a real one. Apps older than this ignore single-date plans and play the usual week. Still open: 5, 6, 7 and 9.
+signed in on a real one. Apps older than this ignore single-date plans and play the usual week.
+
+Series (`services/fast/series.ts`, `SeriesSheet.tsx`): the next episode follows from what aired; a repeat is marked as one,
+so it never moves the series on. The marks travel in the slots (`planSeries`, `planRun`). A series cannot be published as
+"every week", because that would air the same episodes for ever; the screen says so. Templates and copies
+(`ReuseSheet.tsx`) keep each show's length, so nothing after it moves, and take the next episodes.
 
 Today it is one long list per day (`PlayoutScheduler`), a loop that starts at midnight, with a list for each weekday.
 
@@ -237,7 +258,13 @@ ready underneath it. Order: send to station, clips, decks, then live projects.
 
 ## 7. Coming from another system, watching the air, and calling somebody
 
-### Bringing in lists from PlayBox and other systems [new]
+### Bringing in lists from PlayBox and other systems [part]
+
+**Built 2026-12-28, not released** (`services/fast/listFile.ts`, `ListSheet.tsx`, `aired.ts`, `AsRun.tsx`): BXF, CSV and other
+tables, plain text, XML, JSON and M3U in; BXF, CSV and M3U out; what really aired as CSV from the control room. Names nobody
+knows are asked once and remembered. Our BXF is read back by our own reader only: it has not been checked against the
+official schema or another system. Still open: a PlayBox sample, as-run as BXF, Excel files (save as CSV first), music logs.
+
 
 - One importer turns any outside list into our rundown and shows what it understood, and what it did not, before
   anything goes to air. File names are matched to the library by name and length; whatever is not found is listed.
@@ -249,7 +276,7 @@ ready underneath it. Order: send to station, clips, decks, then live projects.
   this needs a sample list from a real station before it can be promised.
 - Radio: music logs from the scheduling programs stations already use, also from samples.
 
-### The skimmer: recording what people really receive [new]
+### The skimmer: recording what people really receive [built 2026-12-28, not tried on a real carrier]
 
 A recorder of its own, in Rust, best on another machine than the playout server, so a fault there cannot hide
 itself. It records small video or sound all day from up to three places:
@@ -268,7 +295,7 @@ What it does with them:
   on the affidavit, and it catches a carrier covering our advert with its own.
 - Keeps everything for a set number of days, and proof of adverts for as long as the station's lawyer says.
 
-### Alerts to the operator's phone [new]
+### Alerts to the operator's phone [built 2026-12-28, not released]
 
 - The server already detects: a hole coming up, a film missing, broken or late, a player restarted, no sound, no
   touch with the control room. The skimmer adds what went wrong after us.

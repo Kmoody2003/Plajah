@@ -29,9 +29,14 @@ impl Track {
         });
         t
     }
+    /// One that is given its sound instead of reading it, for as long as somebody listens. A couple of seconds stay.
+    pub fn fed() -> Arc<Self> { Arc::new(Self { r: Mutex::new(Ring { end: true, ..Default::default() }), cv: Condvar::new(), stop: AtomicBool::new(false) }) }
+    pub fn feed(&self, at: i64, b: &[[f32; 2]]) { let mut g = self.r.lk(); if at != g.at + g.buf.len() as i64 { g.buf.clear(); g.at = at; } g.buf.extend(b); let n = g.buf.len().saturating_sub(KEEP * 2); if n > 0 { g.buf.drain(..n); g.at += n as i64; } }
     pub fn seek(&self, t: f64) { let mut g = self.r.lk(); g.seek = Some(t); g.end = false; g.buf.clear(); self.cv.notify_all(); }
     pub fn close(&self) { self.stop.store(true, Relaxed); self.cv.notify_all(); }
     pub fn error(&self) -> Option<String> { self.r.lk().error.clone() }
+    /// It has something to give, or never will.
+    pub fn ready(&self) -> bool { let g = self.r.lk(); g.buf.len() > 9600 || g.end || g.error.is_some() }
     pub fn seconds_ready(&self) -> f64 { self.r.lk().buf.len() as f64 / RATE }
 }
 

@@ -31,6 +31,8 @@ self.addEventListener('notificationclick', function(event) {
   const url = event.notification.data && event.notification.data.link
     ? event.notification.data.link
     : '/';
+  // An alert opens its own page: focusing whatever was open would hide what is wrong.
+  if (url.indexOf('view=oncall') >= 0) { event.waitUntil(clients.openWindow(url)); return; }
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(windowClients) {
       for (var i = 0; i < windowClients.length; i++) {

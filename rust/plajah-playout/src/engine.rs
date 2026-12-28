@@ -53,7 +53,8 @@ pub struct Stats {
     pub worst: [f64; 4], pub buffered: usize,
 }
 
-pub struct Deck { pub id: String, pub clip: Clip, pub clock: MediaClock, pub cue: bool, /// Since when it has had no next picture (0 = it has).
+pub struct Deck { pub id: String, pub clip: Clip, pub clock: MediaClock, pub cue: bool, /// How loud its sound is played.
+    pub level: f32, pub path: String, /// Since when it has had no next picture (0 = it has).
     pub starved_at: f64 }
 struct Takes { id: Option<String>, at: f64, secs: f64 }
 struct Fade { from: Option<Deck>, start: f64, secs: f64 }
@@ -84,7 +85,7 @@ impl Board {
     /// The clips to be heard at `t`, and how loud.
     fn heard(&self, t: f64) -> Vec<Want> {
         let k = self.fade.as_ref().map_or(1.0, |f| ((t - f.start) / f.secs).clamp(0.0, 1.0)) as f32 * std::f32::consts::FRAC_PI_2;
-        let on = |d: &Deck, g: f32| d.clip.sound.as_ref().map(|a| Want { track: a.clone(), pos: d.clock.at(t), rate: d.clock.rate, gain: if d.clock.playing && !d.cue && d.clock.at(t) >= 0.0 { g } else { 0.0 } });
+        let on = |d: &Deck, g: f32| d.clip.sound.as_ref().map(|a| Want { track: a.clone(), pos: d.clock.at(t), rate: d.clock.rate, gain: if d.clock.playing && !d.cue && d.clock.at(t) >= 0.0 { g * d.level } else { 0.0 } });
         [self.air.as_ref().and_then(|d| on(d, k.sin())), self.fade.as_ref().and_then(|f| f.from.as_ref()).and_then(|d| on(d, k.cos()))].into_iter().flatten().collect()
     }
 }
@@ -180,10 +181,14 @@ impl Engine {
     /// Open a clip and hold it on its first picture, off air.
     pub fn load(&self, id: &str, path: &str, looping: bool, start: f64) {
         let clip = Clip::open(self.gpu.clone(), path.into(), self.w, self.h, looping, start, self.meter.on.load(Ordering::Relaxed));
-        let deck = Deck { id: id.into(), clip, clock: MediaClock::new(start), cue: true, starved_at: 0.0 };
+        let deck = Deck { id: id.into(), clip, clock: MediaClock::new(start), cue: true, level: 1.0, path: path.into(), starved_at: 0.0 };
         let old = { let mut b = self.board.lk(); let i = b.decks.iter().position(|d| d.id == id); let o = i.map(|i| b.decks.remove(i)); b.decks.push(deck); o };
         retire(old);
     }
+    /// How loud a clip that is not on air yet will be.
+    pub fn level(&self, id: &str, v: f32) { if let Some(d) = self.board.lk().decks.iter_mut().find(|d| d.id == id) { d.level = v; } }
+    /// It became known how loud a film is while it was already on. Get there so slowly that nobody notices.
+    pub fn lean(&self, all: &std::collections::HashMap<String, f32>, step: f32) { let mut b = self.board.lk(); let b = &mut *b; for d in b.decks.iter_mut().chain(b.air.as_mut()) { if let Some(g) = all.get(&d.path) { d.level = g.clamp(d.level / step, d.level * step); } } }
     /// Put a loaded clip on air (None = black), dissolving over `secs`.
     pub fn take(&self, id: Option<&str>, secs: f64, play: bool) -> bool {
         let mut b = self.board.lk(); let t = b.t();

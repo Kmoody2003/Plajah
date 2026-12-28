@@ -14,9 +14,9 @@ pub struct Au { pub n: i64, pub key: bool, pub data: Vec<u8> }
 const POOL: usize = 12;
 struct Nv12 { vctx: ID3D11VideoContext1, vproc: ID3D11VideoProcessor, venum: ID3D11VideoProcessorEnumerator, vdev: ID3D11VideoDevice, pool: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>, at: usize }
 impl Nv12 {
-    unsafe fn new(gpu: &Gpu, w: u32, h: u32) -> Result<Self> {
+    unsafe fn new(gpu: &Gpu, (iw, ih): (u32, u32), w: u32, h: u32) -> Result<Self> {
         let vdev: ID3D11VideoDevice = gpu.device.cast()?; let r = DXGI_RATIONAL { Numerator: 60, Denominator: 1 };
-        let venum = vdev.CreateVideoProcessorEnumerator(&D3D11_VIDEO_PROCESSOR_CONTENT_DESC { InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, InputFrameRate: r, InputWidth: w, InputHeight: h, OutputFrameRate: r, OutputWidth: w, OutputHeight: h, Usage: D3D11_VIDEO_USAGE_OPTIMAL_QUALITY })?;
+        let venum = vdev.CreateVideoProcessorEnumerator(&D3D11_VIDEO_PROCESSOR_CONTENT_DESC { InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, InputFrameRate: r, InputWidth: iw, InputHeight: ih, OutputFrameRate: r, OutputWidth: w, OutputHeight: h, Usage: D3D11_VIDEO_USAGE_OPTIMAL_QUALITY })?;
         let vproc = vdev.CreateVideoProcessor(&venum, 0)?; let vctx: ID3D11VideoContext1 = gpu.ctx.cast()?;
         vctx.VideoProcessorSetStreamFrameFormat(&vproc, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE); vctx.VideoProcessorSetStreamAutoProcessingMode(&vproc, 0, BOOL(0));
         vctx.VideoProcessorSetStreamColorSpace1(&vproc, 0, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709); vctx.VideoProcessorSetOutputColorSpace1(&vproc, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
@@ -39,7 +39,8 @@ impl Nv12 {
 pub struct Video { mft: IMFTransform, api: ICodecAPI, events: Option<IMFMediaEventGenerator>, conv: Nv12, ctx: ID3D11DeviceContext, stage: Option<ID3D11Texture2D>, inside: VecDeque<i64>, need: u32, head: Vec<u8>, first: Option<i64>, rate: (i64, i64), size: (u32, u32), _mgr: IMFDXGIDeviceManager, pub name: String }
 fn pair(a: u32, b: u32) -> u64 { (a as u64) << 32 | b as u64 }
 impl Video {
-    pub unsafe fn new(gpu: &Gpu, w: u32, h: u32, rate: (i64, i64), kbps: u32, gop: i64) -> Result<Self> {
+    /// `from`: how big the pictures are that will be handed over.
+    pub unsafe fn new(gpu: &Gpu, from: (u32, u32), (w, h): (u32, u32), rate: (i64, i64), kbps: u32, gop: i64) -> Result<Self> {
         MFStartup(MF_VERSION, MFSTARTUP_LITE)?; let mut last = windows::core::Error::from_hresult(E_FAIL);
         let luid: LUID = gpu.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.AdapterLuid; let bytes = std::slice::from_raw_parts(&luid as *const _ as *const u8, 8);
         let mut a = None; MFCreateAttributes(&mut a, 1)?; let a = a.unwrap(); a.SetBlob(&MFT_ENUM_ADAPTER_LUID, bytes)?;
@@ -52,13 +53,13 @@ impl Video {
             let found: Vec<IMFActivate> = std::slice::from_raw_parts_mut(list, n as usize).iter_mut().filter_map(|x| x.take()).collect(); CoTaskMemFree(Some(list as _));
             for f in found {
                 let mut p = windows::core::PWSTR::null(); let mut l = 0; let name = if f.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut p, &mut l).is_ok() { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s } else { String::new() };
-                match f.ActivateObject::<IMFTransform>().and_then(|m| Self::with(m, gpu, w, h, rate, kbps, gop, hard, name)) { Ok(v) => return Ok(v), Err(e) => { last = e; let _ = f.ShutdownObject(); } }
+                match f.ActivateObject::<IMFTransform>().and_then(|m| Self::with(m, gpu, from, w, h, rate, kbps, gop, hard, name)) { Ok(v) => return Ok(v), Err(e) => { last = e; let _ = f.ShutdownObject(); } }
             }
         }
         Err(last)
     }
     #[allow(clippy::too_many_arguments)]
-    unsafe fn with(mft: IMFTransform, gpu: &Gpu, w: u32, h: u32, rate: (i64, i64), kbps: u32, gop: i64, hard: bool, name: String) -> Result<Self> {
+    unsafe fn with(mft: IMFTransform, gpu: &Gpu, from: (u32, u32), w: u32, h: u32, rate: (i64, i64), kbps: u32, gop: i64, hard: bool, name: String) -> Result<Self> {
         let at = mft.GetAttributes()?; let wait = at.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) == 1; if wait { at.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?; }
         let (mut token, mut mgr) = (0, None); MFCreateDXGIDeviceManager(&mut token, &mut mgr)?; let mgr = mgr.unwrap(); mgr.ResetDevice(&gpu.device, token)?;
         if hard { mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, mgr.as_raw() as usize)?; }
@@ -80,7 +81,7 @@ impl Video {
         let events = if wait { Some(mft.cast()?) } else { None };
         let stage = if hard { None } else { let d = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_NV12, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_STAGING, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..Default::default() }; let mut t = None; gpu.device.CreateTexture2D(&d, None, Some(&mut t))?; t };
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?; mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-        let mut me = Self { mft, api, events, conv: Nv12::new(gpu, w, h)?, ctx: gpu.ctx.clone(), stage, inside: VecDeque::new(), need: 0, head: vec![], first: None, rate, size: (w, h), _mgr: mgr, name }; me.headers(); Ok(me)
+        let mut me = Self { mft, api, events, conv: Nv12::new(gpu, from, w, h)?, ctx: gpu.ctx.clone(), stage, inside: VecDeque::new(), need: 0, head: vec![], first: None, rate, size: (w, h), _mgr: mgr, name }; me.headers(); Ok(me)
     }
     unsafe fn headers(&mut self) { if let Ok(t) = self.mft.GetOutputCurrentType(0) { if let Ok(n) = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) { let mut b = vec![0u8; n as usize]; if t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut b, None).is_ok() { self.head = b; } } } }
     /// Hand over a picture. Anything that is finished is added to `out`.
