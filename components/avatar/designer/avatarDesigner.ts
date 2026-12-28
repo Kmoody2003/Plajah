@@ -68,6 +68,8 @@ import {
   type CharacterQualityBudget,
   type CharacterQualityMode,
 } from '../../../playkit/character/characterQualityTier';
+import { applyFacialMicroDetail } from '../../../playkit/character/facialMicroDetail';
+import { runMultiCharacterBenchmark } from '../../../playkit/character/gameCharacterDirector';
 import {
   ANATOMICAL_BODY_PROFILES,
   BRA_TYPES,
@@ -138,6 +140,7 @@ let latestQualityBudget: CharacterQualityBudget = qualityGovernor.evaluate(2.5);
 const physicsBridge = new CharacterPhysicsBridge({ biomechanics: humanComp.softTissue, enableHair: true, enableCloth: true });
 let latestPhysicsTelemetry: CharacterPhysicsTelemetry = physicsBridge.getTelemetry();
 let latestActingFrame: ActingDirectorFrame | null = null;
+let latestWrinkles: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
 let inCaptureRender = false;
 let lastHudTickMs = 0;
 const _gazeTarget = new THREE.Vector3();
@@ -483,7 +486,18 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
         });
       }
       if (emoFrame) {
-        poser.turn('chest', _AX, emoFrame.bodyActing.leanForwardRad * 0.65);
+        poser.applyEmotionalPosture({
+          gestureStyle: emoFrame.bodyActing.gestureStyle,
+          valence: emoFrame.vad.valence,
+          arousal: emoFrame.vad.arousal,
+          dominance: emoFrame.vad.dominance,
+          shoulderTension: emoFrame.bodyActing.shoulderTension,
+          leanForwardRad: emoFrame.bodyActing.leanForwardRad,
+          gestureIntensity: emoFrame.bodyActing.gestureIntensity,
+          breathDepth: emoFrame.bodyActing.breathDepth,
+          preBreathAmount: latestActingFrame?.preBreathAmount ?? 0,
+        }, mClock, 1.0);
+        poser.expressiveHandPose(emoFrame.bodyActing.gestureStyle, emoFrame.bodyActing.gestureIntensity, mClock);
         poser.turn('neck', _AY, emoFrame.headPose.yaw * 0.35);
         poser.turn('head', _AY, emoFrame.headPose.yaw * 0.65);
         poser.turn('head', _AX, emoFrame.headPose.pitch);
@@ -541,7 +555,19 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
       poser!.speechGesture({ t: mClock, level: Math.max(talkLevel, 0.35), talk: 1, side: 'left', intensity: 0.70 });
     });
   }
-  if (emoFrame && motion === 'walk') {
+  if (emoFrame && (motion === 'walk' || motion === 'run')) {
+    poser.applyEmotionalPosture({
+      gestureStyle: emoFrame.bodyActing.gestureStyle,
+      valence: emoFrame.vad.valence,
+      arousal: emoFrame.vad.arousal,
+      dominance: emoFrame.vad.dominance,
+      shoulderTension: emoFrame.bodyActing.shoulderTension,
+      leanForwardRad: emoFrame.bodyActing.leanForwardRad,
+      gestureIntensity: emoFrame.bodyActing.gestureIntensity,
+      breathDepth: emoFrame.bodyActing.breathDepth,
+      preBreathAmount: latestActingFrame?.preBreathAmount ?? 0,
+    }, mClock, motion === 'run' ? 0.40 : 0.68);
+    if (motion === 'walk') poser.expressiveHandPose(emoFrame.bodyActing.gestureStyle, emoFrame.bodyActing.gestureIntensity * 0.85, mClock);
     poser.turn('head', _AY, emoFrame.headPose.yaw * 0.55);
     poser.turn('head', _AX, emoFrame.headPose.pitch * 0.75);
     poser.turn('head', _AZ, emoFrame.headPose.roll * 0.75);
@@ -1947,7 +1973,16 @@ function frame() {
     } else {
       face.lookAt = camera.position;
     }
-    if (qualityGovernor.shouldRunStep(budget.faceUpdateStride)) face.update(dt * budget.faceUpdateStride, noBlink);
+    if (qualityGovernor.shouldRunStep(budget.faceUpdateStride)) {
+      face.update(dt * budget.faceUpdateStride, noBlink);
+      latestWrinkles = applyFacialMicroDetail(skinMat, merged, {
+        age: state.sliders.age,
+        qualityWeight: holisticDoc.face.livingSkin.wrinkles ? budget.wrinkleDetailWeight : 0,
+        intensity: holisticTabs.physWrinkleAmp,
+        cutsceneOpticsWeight: budget.cinematicLightWeight,
+        moisture: holisticTabs.physSweat,
+      });
+    }
     updateEyeOpticsLive(eyeMeshes, budget.pupilDilationEnabled && actingFrame ? actingFrame.pupilScale : 1.0, budget.eyeOpticsWeight);
   }
   // Drive full-body blood flow, cardiac pulse, sweat sheen, subcutaneous veins, SSS & beating 3D internal organs
@@ -2004,6 +2039,12 @@ function frame() {
       gaitPhase: mPhase,
       locomotionAmp: motion === 'run' ? 1.0 : motion === 'walk' ? 0.55 : motion === 'jump' ? 0.85 : 0.0,
     });
+    if (dresser?.soft) {
+      dresser.soft.externalDriven = holisticTabs.wasmDirectSoftBody;
+      if (holisticTabs.wasmDirectSoftBody) {
+        dresser.soft.applyExternalDisplacements(latestPhysicsTelemetry.fleshDisplacements);
+      }
+    }
     if (dresser?.muscles && holisticTabs.physAutoLocomotion && latestPhysicsTelemetry.npuFleshEnabled) {
       const npuFlex = Math.max(0, (latestPhysicsTelemetry.predictedMuscles.bicepBulge + latestPhysicsTelemetry.predictedMuscles.quadBulge) * 0.5 - 0.25) * 0.45;
       dresser.muscles.manualFlex = Math.min(1, Math.max(holisticTabs.physManualFlex, npuFlex));
@@ -2429,6 +2470,7 @@ const holisticTabs = new HolisticTabsController({
     budget: latestQualityBudget,
     physics: latestPhysicsTelemetry,
     acting: latestActingFrame,
+    wrinkles: latestWrinkles,
   }),
   onChange: () => renderPanel(),
   triggerSpeakingPulse: (seconds) => { speakingUntil = performance.now() * 0.001 + seconds; },
@@ -2452,4 +2494,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

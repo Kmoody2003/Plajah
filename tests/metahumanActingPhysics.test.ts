@@ -18,6 +18,19 @@ import {
   MetaHumanActingDirector,
 } from '../playkit/character/actingDirector';
 import { computeHumanBodyComposition, DEFAULT_ANATOMICAL_SHAPES } from '../playkit/character/humanPhysiology';
+import {
+  applyFacialMicroDetail,
+  computeDynamicWrinkleWeights,
+  neutralizeProjectedMouthSmile,
+} from '../playkit/character/facialMicroDetail';
+import {
+  createApexBroadcastDirector,
+  createEraClashCombatDirector,
+  runMultiCharacterBenchmark,
+} from '../playkit/character/gameCharacterDirector';
+import { RealtimeAudioActingEngine } from '../playkit/character/realtimeAudioActing';
+import { ContractPoser, type EmotionalGestureStyle } from '../playkit/avatar/avatarPoser';
+import * as THREE from 'three';
 
 const WASM_PATH = path.resolve(process.cwd(), 'playkit/physics/core/plajah_physics.wasm');
 
@@ -252,5 +265,148 @@ describe('MetaHumanActingDirector (Real-Time Subtext, <180ms Micro-Leaks, Gaze &
         }
       }
     }
+  });
+});
+
+describe('Pillar 1: Dynamic Expression Wrinkles & Projected Mouth Expression Neutralizer', () => {
+  it('computes 6-zone dynamic wrinkles scaled by age & quality tier and neutralizes baked smile teeth', () => {
+    const young = computeDynamicWrinkleWeights(
+      { browInnerUp: 0.85, browDownLeft: 0.7, browDownRight: 0.7, cheekSquintLeft: 0.6, mouthSmileLeft: 0.8 },
+      { age: 25, qualityWeight: 1.0 },
+    );
+    const elder = computeDynamicWrinkleWeights({}, { age: 72, qualityWeight: 1.0 });
+    const crowd = computeDynamicWrinkleWeights({ browInnerUp: 1.0, mouthSmileLeft: 1.0 }, { age: 40, qualityWeight: 0.0 });
+    assert.ok(young[0] > 0.45, 'Brow raise drives forehead wrinkles');
+    assert.ok(young[1] > 0.60, 'Brow down drives glabella frown folds');
+    assert.ok(young[2] > 0.35 && young[4] > 0.45, 'Smile/squint drive crow feet & nasolabial folds');
+    assert.ok(elder[0] > 0.15 && elder[4] > 0.20, 'Mature age baseline adds natural resting creases');
+    assert.deepEqual(crowd, [0, 0, 0, 0, 0, 0], 'Distant crowd zeroes wrinkle cost cleanly');
+
+    const mockMat = { userData: { wrinkle: { value: [0, 0, 0, 0, 0, 0] } }, clearcoat: 0, clearcoatRoughness: 0.5 } as unknown as THREE.MeshPhysicalMaterial;
+    applyFacialMicroDetail(mockMat, { browInnerUp: 0.9 }, { qualityWeight: 1.0, cutsceneOpticsWeight: 1.0, moisture: 0.4 });
+    assert.ok((mockMat.userData.wrinkle.value as number[])[0] > 0.5);
+    assert.ok(mockMat.clearcoat > 0.15, 'Cutscene optics boosts dermal moisture clearcoat');
+
+    // Synthetic 64x64 face patch with a bright white baked teeth strip inside mouth box
+    const W = 64, H = 64;
+    const buf = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      buf[i * 4] = 178; buf[i * 4 + 1] = 132; buf[i * 4 + 2] = 110; buf[i * 4 + 3] = 255;
+    }
+    // Draw reddish lip rim + bright white baked teeth center
+    for (let y = 26; y <= 38; y++) {
+      for (let x = 18; x <= 46; x++) {
+        const o = (y * W + x) * 4;
+        const isTeeth = y >= 30 && y <= 34 && x >= 24 && x <= 40;
+        buf[o] = isTeeth ? 245 : 168;
+        buf[o + 1] = isTeeth ? 244 : 102;
+        buf[o + 2] = isTeeth ? 242 : 98;
+      }
+    }
+    const res = neutralizeProjectedMouthSmile(buf, W, H, { x0: 18, y0: 26, x1: 46, y1: 38 }, [178, 132, 110], 0.85);
+    assert.ok(res.detectedTeethPixels >= 40, 'Must detect baked white smile teeth');
+    assert.ok(res.modifiedPixels >= 40, 'Must harmonize baked white teeth pixels into natural lip tones');
+    const centerO = (32 * W + 32) * 4;
+    assert.ok(buf[centerO] < 195, `Baked bright teeth pixel should soften to closed-lip tone (got R=${buf[centerO]})`);
+
+    // Closed neutral mouth without white teeth must stay untouched
+    const closedBuf = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      closedBuf[i * 4] = 172; closedBuf[i * 4 + 1] = 112; closedBuf[i * 4 + 2] = 104; closedBuf[i * 4 + 3] = 255;
+    }
+    const closedRes = neutralizeProjectedMouthSmile(closedBuf, W, H, { x0: 18, y0: 26, x1: 46, y1: 38 }, [178, 132, 110], 0.85);
+    assert.equal(closedRes.modifiedPixels, 0, 'Closed neutral lips must remain completely untouched');
+  });
+});
+
+describe('Pillar 2 & 5: GameCharacterDirector (Apex & Era Clash) + Multi-NPC Stress Benchmark', () => {
+  it('orchestrates Apex broadcast Cutscene Ultra, Era Clash 12-NPC crowd LODs, WebGPU optics sync & 1/10/25/40 benchmark', () => {
+    const apex = createApexBroadcastDirector();
+    apex.onBroadcastClipStart('hero-b');
+    const webgpuUniforms = { skinLightAmount: { value: 0 }, eyeOpticsAmount: { value: 0 }, hairLightAmount: { value: 0 } };
+    const aSum = apex.director.stepAll(1 / 60, [0, 1.6, 1.4], { webgpuUniforms });
+    assert.equal(aSum.mode, 'cutscene');
+    assert.equal(aSum.cutsceneHeroId, 'rhea');
+    assert.equal(webgpuUniforms.skinLightAmount.value, 1.0);
+    assert.equal(webgpuUniforms.eyeOpticsAmount.value, 1.0);
+    assert.equal(webgpuUniforms.hairLightAmount.value, 1.0);
+    assert.ok(apex.rhea.lastActing && apex.rhea.lastActing.preBreathAmount > 0, 'Broadcast clip cue triggers pre-phonation breath');
+    apex.director.dispose();
+
+    const era = createEraClashCombatDirector(12);
+    const eSum = era.director.stepAll(1 / 60, [0, 1.6, 3.0], { webgpuUniforms });
+    assert.equal(eSum.totalCharacters, 13);
+    assert.equal(eSum.mode, 'in_game');
+    assert.ok(eSum.physicsLodCounts.reduced + eSum.physicsLodCounts.frozen > 0, 'Distant battle NPCs must shed physics LOD');
+    era.director.enterCutscene('hero-fighter');
+    const cSum = era.director.stepAll(1 / 60, [0, 1.6, 2.0], { webgpuUniforms });
+    assert.equal(cSum.cutsceneHeroId, 'hero-fighter');
+    assert.equal(cSum.lodCounts.cutscene_ultra, 1, 'Only promoted cutscene hero runs Cutscene Ultra while background NPCs stay throttled');
+    era.director.exitCutscene();
+    assert.equal(era.director.governor.getMode(), 'in_game');
+    era.director.dispose();
+
+    const bench = runMultiCharacterBenchmark({ counts: [10, 25, 40], framesPerScenario: 10 });
+    assert.equal(bench.rows.length, 4);
+    for (const row of bench.rows) {
+      assert.ok(Number.isFinite(row.avgFrameCpuMs) && row.avgFrameCpuMs < 16.0, `Row ${row.characterCount} must fit 60 FPS frame budget (got ${row.avgFrameCpuMs}ms)`);
+    }
+  });
+});
+
+describe('Pillar 3 & 4: Full-Body Emotional Posture/Hands & Real-Time Audio Formant Acting', () => {
+  it('applies emotional posture and expressive hand poses on a skeleton and drives formant + sticky mouthClose lip sync', () => {
+    const root = new THREE.Group();
+    const boneNames = [
+      'hips', 'spine', 'chest', 'upperChest', 'neck', 'head',
+      'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand',
+      'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand',
+      'leftThumbProximal', 'rightThumbProximal',
+      'leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal',
+      'leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal',
+      'leftRingProximal', 'leftRingIntermediate', 'leftRingDistal',
+      'leftLittleProximal', 'leftLittleIntermediate', 'leftLittleDistal',
+      'rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal',
+      'rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal',
+      'rightRingProximal', 'rightRingIntermediate', 'rightRingDistal',
+      'rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal',
+    ];
+    for (const n of boneNames) {
+      const b = new THREE.Bone();
+      b.name = n;
+      root.add(b);
+    }
+    const poser = new ContractPoser(root);
+    const styles: EmotionalGestureStyle[] = ['calm_poised', 'open_expansive', 'emphatic_drive', 'guarded_inward', 'playful_rhythmic', 'sharp_command'];
+    for (const st of styles) {
+      poser.begin();
+      poser.applyEmotionalPosture({
+        gestureStyle: st, valence: st === 'guarded_inward' ? -0.6 : 0.6, arousal: 0.7, dominance: st === 'sharp_command' ? 0.9 : 0.4,
+        shoulderTension: 0.6, leanForwardRad: 0.05, gestureIntensity: 0.85, breathDepth: 0.6, preBreathAmount: 0.4,
+      }, 1.2, 1.0);
+      poser.expressiveHandPose(st, 0.9, 1.2);
+      const chest = root.getObjectByName('chest')!;
+      assert.ok(Number.isFinite(chest.quaternion.x) && Number.isFinite(chest.quaternion.w));
+    }
+
+    // Real-time 4-band formant & bilabial closure acting test
+    const audioEng = new RealtimeAudioActingEngine();
+    const director = new MetaHumanActingDirector();
+    // Simulate 0.5s silence then strong vowel onset
+    audioEng.fromFormants({ level: 0, open: 0, round: 0, spread: 0, fric: 0 }, 0.5, director);
+    const onset = audioEng.fromFormants({ level: 0.72, open: 0.85, round: 0.2, spread: 0.35, fric: 0.15 }, 0.03, director);
+    assert.equal(onset.triggeredPreBreath, true, 'Fresh phrase onset after >= 0.4s silence must trigger pre-phonation breath');
+    assert.ok((onset.arkit.jawOpen ?? 0) > 0.25, 'Strong F1 open vowel must open jaw');
+
+    // Simulate sharp bilabial closure dip (high round energy vs low open on rapid transition)
+    const bilab = audioEng.fromFormants({ level: 0.14, open: 0.06, round: 0.62, spread: 0.05, fric: 0.02 }, 0.03, director);
+    assert.ok(bilab.bilabialClosure > 0.35, `Bilabial dip must trigger sticky lip closure (got ${bilab.bilabialClosure})`);
+    assert.ok((bilab.arkit.mouthClose ?? 0) > 0.25, 'Bilabial dip must drive mouthClose for FaceMuscles');
+
+    // Frequency-bin path (Web Audio AnalyserNode parity)
+    const bins = new Uint8Array(256);
+    for (let i = 6; i < 16; i++) bins[i] = 220; // F1 vowel peak around 600–1100 Hz
+    const binFrame = audioEng.processFrequencyBins(bins, 48000, 1 / 60, director);
+    assert.ok(binFrame.voiceEnergy > 0.15 && (binFrame.arkit.jawOpen ?? 0) > 0.1);
   });
 });

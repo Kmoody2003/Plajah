@@ -192,6 +192,8 @@ export class SoftBody {
   private acc = 0;
   /** extra stiffness for a calm idle (0 = full jiggle) */
   calm = 0;
+  /** When true, `update()` skips duplicate JS spring integration because Rust WASM SIMD (`CharacterPhysicsBridge`) drives the morphs directly. */
+  externalDriven = false;
 
   /**
    * @param meshes the body (source = itself) and garments cut from it (source = their body vertex per vertex)
@@ -390,9 +392,45 @@ export class SoftBody {
     }
   }
 
+  /**
+   * Apply externally solved Rust WASM SIMD viscoelastic displacements (`FLESH_REGION_NAMES` order:
+   * `chestL, chestR, belly, gluteL, gluteR, thighL, thighR, calfL, calfR`) directly onto body &
+   * tight-garment morph targets without running redundant JS spring substeps!
+   */
+  applyExternalDisplacements(displacements: Float32Array): number {
+    if (!this.regions.length || displacements.length < 27) return 0;
+    const NAME_TO_WASM_IDX: Record<string, number> = {
+      chestL: 0, chestR: 1, belly: 2,
+      gluteL: 3, gluteR: 4,
+      leftThigh: 5, rightThigh: 6,
+      leftCalf: 7, rightCalf: 8,
+    };
+    let applied = 0;
+    for (const r of this.regions) {
+      const wi = NAME_TO_WASM_IDX[r.def.name];
+      if (wi === undefined) continue;
+      const o = wi * 3;
+      const dx = displacements[o], dy = displacements[o + 1], dz = displacements[o + 2];
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)) continue;
+      r.x.set(dx, dy, dz);
+      if (r.x.length() > r.max) r.x.setLength(r.max);
+      r.bone.updateWorldMatrix(true, false);
+      r.bone.matrixWorld.decompose(_v, _q, _s);
+      r.local.copy(r.x).applyQuaternion(_q.invert());
+      for (const [mesh, first] of r.morph) {
+        const inf = mesh.morphTargetInfluences!;
+        inf[first] = r.local.x;
+        inf[first + 1] = r.local.y;
+        inf[first + 2] = r.local.z;
+      }
+      applied++;
+    }
+    return applied;
+  }
+
   /** step the springs; call once a frame after the pose is set (bone world matrices current) */
   update(dt: number): void {
-    if (!this.regions.length) return;
+    if (!this.regions.length || this.externalDriven) return;
     for (const r of this.regions) {
       r.bone.updateWorldMatrix(true, false);
       _a.copy(r.anchorLocal).applyMatrix4(r.bone.matrixWorld);

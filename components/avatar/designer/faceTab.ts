@@ -27,6 +27,7 @@ import {
 import { probeHolisticRuntimes, runOpenVinoMoge } from '../../../services/characterRigger/pipelineClient';
 import type { SheetPanel } from '../../../services/characterRigger/sheetAnalyzer';
 import type { Role } from './context';
+import { neutralizeProjectedMouthSmile } from '../../../playkit/character/facialMicroDetail';
 
 export interface ProjectedHeadResult {
   headSkin: HeadSkin;
@@ -1237,6 +1238,33 @@ export class FaceTools {
         } else {
           colData.data[o + 3] = 0;
         }
+      }
+    }
+    // Neutralize baked white open-smile teeth inside the projected lip slit so 3D expressions animate cleanly
+    {
+      let mMinU = 1, mMaxU = 0, mMinV = 1, mMaxV = 0, mCnt = 0;
+      for (let i = 0; i < map.count; i++) {
+        if (map.region[i] !== REGION.lips) continue;
+        const u = uvAttr.getX(i), v = uvAttr.getY(i);
+        if (u < u0 || u > u1 || v < v0 || v > v1) continue;
+        if (u < mMinU) mMinU = u; if (u > mMaxU) mMaxU = u;
+        if (v < mMinV) mMinV = v; if (v > mMaxV) mMaxV = v;
+        mCnt++;
+      }
+      if (mCnt >= 6 && mMaxU > mMinU && mMaxV > mMinV) {
+        neutralizeProjectedMouthSmile(
+          colData.data,
+          SIZE,
+          SIZE,
+          {
+            x0: ((mMinU - u0) / Math.max(1e-5, u1 - u0)) * SIZE,
+            x1: ((mMaxU - u0) / Math.max(1e-5, u1 - u0)) * SIZE,
+            y0: ((mMinV - v0) / Math.max(1e-5, v1 - v0)) * SIZE,
+            y1: ((mMaxV - v0) / Math.max(1e-5, v1 - v0)) * SIZE,
+          },
+          [gr, gg, gb],
+          0.84,
+        );
       }
     }
     cg.putImageData(colData, 0, 0);

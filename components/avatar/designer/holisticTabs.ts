@@ -108,6 +108,10 @@ import type {
   CharacterQualityBudget,
   CharacterQualityMode,
 } from '../../../playkit/character/characterQualityTier';
+import {
+  runMultiCharacterBenchmark,
+  type MultiCharacterBenchmarkReport,
+} from '../../../playkit/character/gameCharacterDirector';
 
 export interface LocalEngineProbe {
   npuOnline: boolean;
@@ -192,6 +196,7 @@ export interface HolisticTabsHost {
     budget: CharacterQualityBudget;
     physics: CharacterPhysicsTelemetry | null;
     acting: ActingDirectorFrame | null;
+    wrinkles?: readonly number[];
   };
   toast(msg: string): void;
   onChange(): void;
@@ -334,6 +339,9 @@ export class HolisticTabsController {
   physVeins = 0.15;
   physSss = 1.0;
   physXRay = 0;
+  physWrinkleAmp = 1.15;
+  wasmDirectSoftBody = true;
+  lastBenchmark: MultiCharacterBenchmarkReport | null = null;
   private chatDraft = '';
   private captureThumb: string | null = null;
 
@@ -857,6 +865,7 @@ export class HolisticTabsController {
         </div>
         <div class="ad-chips" style="margin-top:8px">
           <button class="ad-chip" data-h-duplex-toggle aria-pressed="${this.duplexState !== 'idle'}">${this.duplexState === 'idle' ? 'Start Live Duplex' : 'Stop Live Duplex'}</button>
+          ${chip('data-h-mic-mirror="1"', this.voiceSession.micMirrorMode ? 'Mic Formant Mirror: ON' : 'Live Mic → Face Lip-Sync', this.voiceSession.micMirrorMode)}
           ${this.duplexState === 'speaking' ? '<button class="ad-chip" data-h-duplex-barge>Interrupt (Barge-In)</button>' : ''}
         </div>
         <div class="ad-field-row" style="margin-top:8px">
@@ -946,6 +955,7 @@ export class HolisticTabsController {
       ${sliderRow('Sweat & Athletic Sheen', 'data-h-phys="sweat"', 0, 1, 0.02, this.physSweat, `${Math.round(this.physSweat * 100)}%`)}
       ${sliderRow('Subcutaneous Vascularity (Veins)', 'data-h-phys="veins"', 0, 1, 0.02, this.physVeins, `${Math.round(this.physVeins * 100)}%`)}
       ${sliderRow('Subsurface Flesh SSS', 'data-h-phys="sss"', 0, 1.6, 0.05, this.physSss, `${Math.round(this.physSss * 100)}%`)}
+      ${sliderRow('Dynamic Facial Wrinkles', 'data-h-phys="wrinkleAmp"', 0, 1.8, 0.05, this.physWrinkleAmp, `${Math.round(this.physWrinkleAmp * 100)}%`)}
       ${sliderRow('Pose Muscle Flex Preview', 'data-h-phys="manualFlex"', 0, 1, 0.02, this.physManualFlex, `${Math.round(this.physManualFlex * 100)}%`)}
       ${sliderRow('Muscle Flex Amplitude', 'data-h-phys="muscleStrength"', 0, 1.5, 0.05, this.physMuscleStrength, `${Math.round(this.physMuscleStrength * 100)}%`)}
     `;
@@ -979,10 +989,17 @@ export class HolisticTabsController {
           <div class="ad-metric"><span>NPU / MLP Flesh Model</span><b>${esc(phy?.npuBackend ?? 'cpu-mlp')} · ${phy?.npuFleshEnabled ? 'GATED ON' : 'Fallback'} · ${esc(phy?.npuGainSummary ?? '')}</b></div>
           ${phy ? `<div class="ad-metric"><span>Predicted Coupled Muscles</span><b>Bi ${Math.round(phy.predictedMuscles.bicepBulge * 100)}% · Quad ${Math.round(phy.predictedMuscles.quadBulge * 100)}% · Glute ${Math.round(phy.predictedMuscles.gluteTension * 100)}% · Core ${Math.round(phy.predictedMuscles.abdominalBrace * 100)}%</b></div>` : ''}
           <div class="ad-metric"><span>Optics &amp; Shading Budget</span><b>SSS ${Math.round(bud.skinSssWeight * 100)}% · Eye ${Math.round(bud.eyeOpticsWeight * 100)}% · Hair ${Math.round(bud.hairScatterWeight * 100)}% · CinLight ${Math.round(bud.cinematicLightWeight * 100)}%</b></div>
+          ${rt?.wrinkles ? `<div class="ad-metric"><span>Dynamic Wrinkles (6-Zone)</span><b>Brow ${Math.round((rt.wrinkles[0] ?? 0) * 100)}% · Frown ${Math.round((rt.wrinkles[1] ?? 0) * 100)}% · Crow ${Math.round(Math.max(rt.wrinkles[2] ?? 0, rt.wrinkles[3] ?? 0) * 100)}% · Fold ${Math.round(Math.max(rt.wrinkles[4] ?? 0, rt.wrinkles[5] ?? 0) * 100)}%</b></div>` : ''}
         </div>
         <div class="ad-chips" style="margin-top:8px">
+          ${chip('data-h-wasm-deform="1"', this.wasmDirectSoftBody ? 'WASM Direct Mesh Deform: ON' : 'WASM Direct Mesh Deform: OFF', this.wasmDirectSoftBody)}
           <button class="ad-chip" data-h-phys-shockwave>Pulse Heel-Strike Shockwave</button>
-        </div>` : ''}
+          <button class="ad-chip" data-h-run-bench>Benchmark 1/10/25/40 NPCs</button>
+        </div>
+        ${this.lastBenchmark ? `<div class="ad-card-stack" style="margin-top:8px">
+          <div class="ad-note"><b>Multi-NPC Stress Profile (${esc(this.lastBenchmark.backend.toUpperCase())}):</b> ${esc(this.lastBenchmark.summary)}</div>
+          ${this.lastBenchmark.rows.map((r) => `<div class="ad-metric"><span>${r.mode === 'cutscene' ? 'Cutscene Hero (1)' : `In-Game Crowd (${r.characterCount})`}</span><b>${r.avgFrameCpuMs.toFixed(2)} ms (${r.perCharUs.toFixed(0)} µs/char · ~${r.projectedMaxFps} FPS · ${r.physicsLodCounts.full}F/${r.physicsLodCounts.reduced}R/${r.physicsLodCounts.frozen}Z)</b></div>`).join('')}
+        </div>` : ''}` : ''}
         ${this.doctorPanel()}
         <div class="ad-eyebrow">Active Stage Medium</div>
         <div class="ad-chips">
@@ -1111,6 +1128,25 @@ export class HolisticTabsController {
     if(ds.hPhysShockwave !== undefined){
       this.host.triggerPhysicsShockwave?.();
       this.host.toast('Injected ground-reaction shockwave into WASM/TS viscoelastic flesh chain.');
+      this.host.onChange();
+      return true;
+    }
+    if(ds.hWasmDeform !== undefined){
+      this.wasmDirectSoftBody = !this.wasmDirectSoftBody;
+      this.host.toast(this.wasmDirectSoftBody ? 'Rust WASM SIMD now directly deforms 3D body & tight garment soft-tissue morphs.' : 'Switched back to JS fallback spring deformer.');
+      this.host.onChange();
+      return true;
+    }
+    if(ds.hRunBench !== undefined){
+      this.lastBenchmark = runMultiCharacterBenchmark({ counts: [10, 25, 40], framesPerScenario: 18 });
+      this.host.toast(`Benchmark complete: ${this.lastBenchmark.summary}`);
+      this.host.onChange();
+      return true;
+    }
+    if(ds.hMicMirror !== undefined){
+      this.voiceSession.micMirrorMode = !this.voiceSession.micMirrorMode;
+      if (this.voiceSession.micMirrorMode && this.duplexState === 'idle') void this.voiceSession.start();
+      this.host.toast(this.voiceSession.micMirrorMode ? 'Live Mic → 4-Band Formant Lip-Sync & Sticky-Lip Mirror ON.' : 'Live Mic Formant Mirror OFF.');
       this.host.onChange();
       return true;
     }
@@ -1851,6 +1887,7 @@ export class HolisticTabsController {
       else if (k === 'sweat') this.physSweat = v;
       else if (k === 'veins') this.physVeins = v;
       else if (k === 'sss') this.physSss = v;
+      else if (k === 'wrinkleAmp') this.physWrinkleAmp = v;
       else if (k === 'manualFlex') this.physManualFlex = v;
       else if (k === 'muscleStrength') this.physMuscleStrength = v;
       else if (k === 'xray') {

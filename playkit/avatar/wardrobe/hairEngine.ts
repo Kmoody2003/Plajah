@@ -2475,6 +2475,35 @@ export function generateAaaHairGuides(
         bankTwist: sideSign * 0.14,
       });
     }
+    // Dense Part-Line Root Seam Closer: tightly overlapping root-crossing locks right along `partAz`
+    // eliminating the bright center-part scalp wedge in tight close-ups while keeping a natural 1–2mm scalp part!
+    for (let k = 0; k < 22; k++) {
+      const frac = (k + 0.5) / 22;
+      const sideSign = k % 2 === 0 ? 1 : -1;
+      const aStart = partAz - sideSign * (0.022 + rand() * 0.014);
+      const eStart = 0.34 + frac * 1.06;
+      const aEnd = partAz + sideSign * (0.28 + frac * 0.42 + rand() * 0.08);
+      const eEnd = clamp(eStart - 0.14 - frac * 0.12, -0.18, Math.PI * 0.47);
+      const points: V3[] = [], facing: V3[] = [];
+      for (let i = 0; i <= 6; i++) {
+        const t = i / 6;
+        const s = t * t * (3 - 2 * t);
+        const lift = i === 0 ? -0.0014 : (0.0008 + Math.sin(t * Math.PI) * 0.0036 + t * 0.0022);
+        const hit = onSkull(aStart + (aEnd - aStart) * s, eStart + (eEnd - eStart) * s, lift);
+        points.push(hit.p);
+        facing.push(hit.n);
+      }
+      coreGuides.push({
+        points,
+        facing,
+        width: 0.022 + rand() * 0.006,
+        arch: 0.10,
+        column: k % 2, // Tier 1 dense root fill bridging the parting line
+        toneJitter: 0.82 + rand() * 0.14,
+        rootAo: 0.48,
+        tipTaper: 0.22,
+      });
+    }
     // Feathered forehead & part transition wisps so parted crown never shows a hard front scalp seam
     for (let k = 0; k < 18; k++) {
       const u = ((k + 0.5) / 18) * 2 - 1;
@@ -2819,7 +2848,7 @@ export function buildSoftScalpUnderCap(map: BodyMap, color: string): THREE.Skinn
     pos[j * 3 + 1] = py + (ny / nl) * lift;
     pos[j * 3 + 2] = pz + (nz / nl) * lift;
 
-    const frontAtten = pz > H.centre.z + 0.035 ? smoothstep(0.12, 0.58, rNorm) : smoothstep(0.02, 0.45, rNorm);
+    const frontAtten = pz > H.centre.z + 0.035 ? smoothstep(0.06, 0.38, rNorm) : smoothstep(0.02, 0.36, rNorm);
     col[j * 4] = base.r;
     col[j * 4 + 1] = base.g;
     col[j * 4 + 2] = base.b;

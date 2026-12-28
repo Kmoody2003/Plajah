@@ -35,6 +35,25 @@ export interface SpeechGestureState {
   /** Overall gesture amplitude multiplier (default 1.0). */
   intensity?: number;
 }
+export type EmotionalGestureStyle =
+  | 'calm_poised'
+  | 'open_expansive'
+  | 'emphatic_drive'
+  | 'guarded_inward'
+  | 'playful_rhythmic'
+  | 'sharp_command';
+
+export interface EmotionalBodyDirective {
+  gestureStyle: EmotionalGestureStyle;
+  valence: number;
+  arousal: number;
+  dominance: number;
+  shoulderTension: number;
+  leanForwardRad: number;
+  gestureIntensity: number;
+  breathDepth: number;
+  preBreathAmount?: number;
+}
 export interface SeatTargets {
   /** where the pelvis sits, and the wrist / ankle targets, all in the avatar's parent frame (e.g. the car's driver group) */
   pelvis: THREE.Vector3; handL: THREE.Vector3; handR: THREE.Vector3; footL: THREE.Vector3; footR: THREE.Vector3;
@@ -592,6 +611,83 @@ export class ContractPoser {
 
     // Natural hand articulation: relaxed soft fingers in walk, compact athletic grip in run
     this.relaxHands(w.run ? 0.62 : 0.28);
+  }
+
+  /**
+   * Shape whole-body emotional posture (spine, sternum, clavicles, shoulders, neck, breath lift)
+   * seamlessly on top of `idle()`, `walk()`, or `run()`.
+   * @param locomotionScale `1.0` in idle, `0.65` in walk, `0.40` in run so gait stability stays rock-solid.
+   */
+  applyEmotionalPosture(dir: EmotionalBodyDirective, t: number, locomotionScale = 1.0): void {
+    const k = Math.max(0, Math.min(1.2, locomotionScale)) * (0.55 + 0.45 * Math.max(0, Math.min(1, dir.gestureIntensity)));
+    if (k <= 0.01) return;
+
+    const dom = Math.max(0, Math.min(1, dir.dominance));
+    const aro = Math.max(0, Math.min(1, dir.arousal));
+    const val = Math.max(-1, Math.min(1, dir.valence));
+    const tens = Math.max(0, Math.min(1, dir.shoulderTension));
+    const preBreath = Math.max(0, Math.min(1, dir.preBreathAmount ?? 0));
+
+    // Dominant / confident opens chest & lifts sternum; vulnerable / guarded softens and curls slightly inward
+    const isGuarded = dir.gestureStyle === 'guarded_inward' || (val < -0.35 && dom < 0.45);
+    const isCommand = dir.gestureStyle === 'sharp_command' || dir.gestureStyle === 'emphatic_drive';
+    const isPlayful = dir.gestureStyle === 'playful_rhythmic' || dir.gestureStyle === 'open_expansive';
+
+    const spineLean = (dir.leanForwardRad + (isGuarded ? 0.045 : isCommand ? 0.035 : -0.018 * dom)) * k;
+    const chestOpen = (isGuarded ? 0.055 : -0.042 * dom - preBreath * 0.038) * k;
+    const shoulderLift = (tens * 0.072 + preBreath * 0.048 - (isGuarded ? 0.015 : 0)) * k;
+    const shoulderRoll = (isGuarded ? 0.075 : -0.045 * dom) * k;
+    const rhythmicSway = isPlayful ? Math.sin(t * 1.9) * 0.028 * k : Math.sin(t * 0.9) * 0.010 * aro * k;
+
+    this.turn('spine', X, spineLean * 0.55);
+    this.turn('chest', X, spineLean * 0.45 + chestOpen);
+    this.turn('upperChest', X, -preBreath * 0.032 * k);
+    this.turn('chest', Z, rhythmicSway);
+    this.turn('neck', X, isGuarded ? 0.042 * k : -0.018 * dom * k - preBreath * 0.020 * k);
+
+    for (const [side, sgn] of [['left', 1], ['right', -1]] as const) {
+      this.turn(`${side}Shoulder`, Z, sgn * shoulderLift);
+      this.turn(`${side}Shoulder`, Y, -sgn * shoulderRoll);
+      // Slight expressive elbow readiness on sharp command / alert arousal
+      if (isCommand && locomotionScale > 0.7) {
+        this.turn(`${side}UpperArm`, Z, sgn * 0.045 * k);
+      }
+    }
+  }
+
+  /**
+   * Articulated expressive finger & hand acting poses tailored to each emotional gesture archetype.
+   */
+  expressiveHandPose(style: EmotionalGestureStyle, intensity: number, t: number): void {
+    const amp = Math.max(0, Math.min(1, intensity));
+    if (amp <= 0.02) return;
+
+    const wave = Math.sin(t * 2.2) * 0.05 * amp;
+    // Per-finger target curl [Index, Middle, Ring, Little, Thumb]
+    const profile: readonly [number, number, number, number, number] =
+      style === 'open_expansive' ? [0.14, 0.18, 0.24, 0.30, 0.12]
+        : style === 'sharp_command' ? [0.10, 0.52, 0.64, 0.72, 0.42]
+          : style === 'guarded_inward' ? [0.54, 0.62, 0.70, 0.76, 0.46]
+            : style === 'emphatic_drive' ? [0.34, 0.44, 0.52, 0.58, 0.38]
+              : style === 'playful_rhythmic' ? [0.18 + wave, 0.26 - wave, 0.36 + wave, 0.46, 0.22]
+                : [0.24, 0.30, 0.36, 0.42, 0.24];
+
+    for (const [side, sgn] of [['left', 1], ['right', -1]] as const) {
+      const hand = this.bones.get(`${side}Hand`);
+      if (!hand) continue;
+      hand.updateWorldMatrix(true, false);
+      const axis = Z.clone().applyQuaternion(this.rootQuat(hand, _q)).normalize();
+      const fingers = ['Index', 'Middle', 'Ring', 'Little'] as const;
+      for (let fi = 0; fi < fingers.length; fi++) {
+        const curl = profile[fi] * (0.45 + 0.55 * amp);
+        for (const [seg, sm] of [['Proximal', 0.76], ['Intermediate', 0.94], ['Distal', 0.66]] as const) {
+          this.resetBone(`${side}${fingers[fi]}${seg}`);
+          this.turn(`${side}${fingers[fi]}${seg}`, axis, -sgn * curl * sm);
+        }
+      }
+      this.resetBone(`${side}ThumbProximal`);
+      this.turn(`${side}ThumbProximal`, axis, -sgn * profile[4] * (0.45 + 0.55 * amp) * 0.55);
+    }
   }
 
   /**

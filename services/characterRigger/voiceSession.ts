@@ -18,6 +18,7 @@ import {
   type PlajahCharacterDoc,
 } from '../../playkit/character/holisticRig';
 import { rigPose } from '../../playkit/head/faceRig';
+import { RealtimeAudioActingEngine, type RealtimeSpeechActingFrame } from '../../playkit/character/realtimeAudioActing';
 import { releaseRtxSlot } from './pipelineClient';
 
 export type DuplexSessionState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'interrupted';
@@ -45,6 +46,7 @@ export interface DuplexTurn {
 export interface VoiceSessionCallbacks {
   onState?: (state: DuplexSessionState, detail?: string) => void;
   onFaceFrame?: (arkitChannels: Record<string, number>) => void;
+  onSpeechActing?: (frame: RealtimeSpeechActingFrame) => void;
   onTranscript?: (turn: DuplexTurn) => void;
 }
 
@@ -72,6 +74,8 @@ export function audioEnergyToArkitChannels(
   const raw: Record<string, number> = {};
   if (rms > 0.02) {
     raw.jawOpen = clamp01(low * (0.55 + emo * 0.35));
+    // Sticky bilabial lip closure cue on softer consonant transitions for FaceMuscles realism
+    raw.mouthClose = rms < 0.24 ? clamp01((0.24 - rms) * 2.2) : 0;
     raw.mouthFunnel = clamp01(high * 0.52);
     raw.mouthPucker = clamp01(high * 0.38 * (1 - mid * 0.5));
     raw.mouthStretchLeft = clamp01(mid * 0.32);
@@ -143,6 +147,9 @@ export class HolisticVoiceSession {
   private speechId=0;
   private recognition: any = null;
   private active = false;
+  readonly audioActing = new RealtimeAudioActingEngine();
+  /** When true, live mic audio streams 4-band formant visemes + sticky bilabial closure directly onto the 3D face. */
+  micMirrorMode = false;
 
   constructor(
     private readonly getDoc: () => PlajahCharacterDoc,
@@ -368,6 +375,8 @@ export class HolisticVoiceSession {
   private pollMicLoop() {
     if (!this.active || !this.analyser) return;
     const buf = new Float32Array(this.analyser.fftSize);
+    const freqBuf = new Uint8Array(this.analyser.frequencyBinCount);
+    const sampleRate = this.audioCtx?.sampleRate ?? 48000;
     let last = performance.now();
     const step = () => {
       if (!this.active || !this.analyser) return;
@@ -379,6 +388,12 @@ export class HolisticVoiceSession {
       for (let i = 0; i < buf.length; i++) sq += buf[i] * buf[i];
       const rms = Math.sqrt(sq / buf.length);
       this.feedMicVad(rms, dtMs);
+      if (this.micMirrorMode && this.state !== 'speaking') {
+        this.analyser.getByteFrequencyData(freqBuf);
+        const speechFrame = this.audioActing.processFrequencyBins(freqBuf, sampleRate, Math.max(0.008, dtMs * 0.001));
+        this.callbacks.onFaceFrame?.(speechFrame.arkit);
+        this.callbacks.onSpeechActing?.(speechFrame);
+      }
       this.rafId = requestAnimationFrame(step);
     };
     this.rafId = requestAnimationFrame(step);
