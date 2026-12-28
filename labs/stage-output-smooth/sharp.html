@@ -1,0 +1,31 @@
+<!doctype html><html><body style="margin:0;background:#000"><script type="module">
+// Visualizer sharpness and pace on one big display. ?gpu=<card name to pretend>  &w= &h= &secs=
+const q = new URLSearchParams(location.search);
+if (q.get('gpu')) window.__PLAJAH_HW_PROFILE__ = { gpuName: q.get('gpu') };
+const { LayerRenderer } = await import('/services/ambo/layerRenderer.ts');
+const { allowSharpVisuals, renderBudgetStats } = await import('/services/ambo/renderBudget.ts');
+const { sharedVisualStats } = await import('/services/ambo/sharedVisualSource.ts');
+const W = +(q.get('w') || 3840), H = +(q.get('h') || 2160);
+allowSharpVisuals(q.get('sharp') !== '0');
+const c = document.createElement('canvas'); c.width = W; c.height = H; c.style.width = '100vw'; document.body.appendChild(c);
+const r = new LayerRenderer(c, { w: W, h: H }); r.setOptions({ role: 'program' }); r.start();
+const raf = []; const f = t => { raf.push(t); requestAnimationFrame(f); }; requestAnimationFrame(f);
+const wait = ms => new Promise(x => setTimeout(x, ms));
+/** Mean step between neighbouring pixels in the middle of the picture: soft pictures score low. */
+function detail() {
+  const n = 512, k = document.createElement('canvas'); k.width = k.height = n; const x = k.getContext('2d');
+  x.drawImage(c, (W - n) / 2, (H - n) / 2, n, n, 0, 0, n, n); const d = x.getImageData(0, 0, n, n).data; let s = 0;
+  for (let i = 0; i < d.length - 4; i += 4) s += Math.abs(d[i] - d[i + 4]) + Math.abs(d[i + 1] - d[i + 5]) + Math.abs(d[i + 2] - d[i + 6]);
+  return +(s / (n * n)).toFixed(2);
+}
+window.look = async (mode, secs) => {
+  r.setStack({ background: { content: { kind: 'GENERATOR', mode, params: {} }, since: 1 } });
+  const sizes = []; raf.length = 0; const t0 = performance.now(); let from = 0;
+  while (performance.now() - t0 < secs * 1000) { await wait(100); const g = sharedVisualStats().find(s => s.key.includes('|' + mode + '|')); const v = g ? `${g.w}x${g.h}` : '-'; if (sizes.at(-1)?.[1] !== v) sizes.push([Math.round(performance.now() - t0), v]); }
+  const last = raf.filter(t => t > raf.at(-1) - 2000), gaps = last.slice(1).map((t, i) => t - last[i]);
+  const det = await new Promise(x => requestAnimationFrame(() => setTimeout(() => x(detail()))));
+  if (q.get('crop')) { const k = document.createElement('canvas'); k.width = k.height = 900; k.getContext('2d').drawImage(c, (W - 900) / 2, (H - 900) / 2, 900, 900, 0, 0, 900, 900); window.crop = k.toDataURL('image/png'); }
+  return { mode, fps: +(1000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length)).toFixed(1), late: gaps.filter(g => g > 25).length, sizes: sizes.map(s => s.join('ms ')).join(' > '), tier: renderBudgetStats().tier, vsync: +renderBudgetStats().vsyncMs.toFixed(1), detail: det };
+};
+window.ready = true;
+</script></body></html>

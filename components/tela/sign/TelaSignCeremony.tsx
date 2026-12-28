@@ -168,10 +168,12 @@ export function TelaSignCeremony({ envelope, signerId, pages, onChange, onClose,
         </div>
       ) : (
         <div className="mt-5 space-y-5">
+          {env.body && <details className="rounded-2xl border border-white/10 bg-white/[0.03] p-4"><summary className="cursor-pointer text-[13px] font-bold">Read it in larger text</summary><p className="mt-3 whitespace-pre-line text-[15px] leading-relaxed text-white/85">{env.body.text.replace(/\f/g, '\n\n')}</p></details>}
+          {pages.length > 2 && mine.some((f) => f.type === 'signature') && <button onClick={() => document.getElementById(`sign-page-${mine.find((f) => f.type === 'signature')!.page}`)?.scrollIntoView({ block: 'end', behavior: 'smooth' })} className="min-h-11 px-4 py-2.5 rounded-xl bg-white/[0.07] text-[13px] font-bold">{pages.length} pages. Go to where you sign</button>}
           {pages.map((content, i) => {
             const pageNo = i + 1;
             return (
-              <div key={pageNo} className="relative mx-auto w-full max-w-[680px] aspect-[8.5/11] rounded-lg bg-white text-[#1d1b26] shadow-2xl overflow-hidden">
+              <div key={pageNo} id={`sign-page-${pageNo}`} className="scroll-mb-24 relative mx-auto w-full max-w-[680px] aspect-[8.5/11] rounded-lg bg-white text-[#1d1b26] shadow-2xl overflow-hidden">
                 <div className="absolute inset-0 p-[7%] text-[clamp(9px,1.7vw,14px)] leading-relaxed">{content}</div>
                 {env.fields.filter((f) => f.page === pageNo).map((f) => {
                   const ownField = f.signerId === signerId;

@@ -17,7 +17,7 @@
 // only valid until the frame is presented, so a picture is never reused across frames.
 
 import type { LayerSource } from './layerSources';
-import { visualizerTier } from './renderBudget';
+import { onShedSharpness, sharpestVizStep, visualizerTier, VIZ_EDGES } from './renderBudget';
 
 type VizContent = { kind: 'GENERATOR' | 'SHADER'; [k: string]: any };
 type Make = (content: any, w: number, h: number) => LayerSource;
@@ -48,7 +48,7 @@ function fitInst(g: Group, i: Inst) {
   const w = Math.max(2, Math.round(g.w * k)), h = Math.max(2, Math.round(g.h * k));
   if (w === i.appliedW && h === i.appliedH) return;
   i.appliedW = w; i.appliedH = h;
-  try { i.src.resize?.(w, h); } catch { /* */ }
+  try { (i.src as { resize?(w: number, h: number, maxEdge?: number): void }).resize?.(w, h, VIZ_EDGES[VIZ_EDGES.length - 1]); } catch { /* */ }
 }
 
 function holdCopy(i: Inst, img: CanvasImageSource): CanvasImageSource {
@@ -75,8 +75,31 @@ interface Group {
 const groups = new Map<string, Group>();
 /** An instance no wrapper has drawn with for this long is freed (unless it is the group's last). */
 const IDLE_MS = 3000;
-/** Same cap as scaleVisualizerSize in layerSources. */
-const VIZ_MAX_EDGE = 1280;
+/** Looks that missed frames at a sharper size in this window, and the step they hold now. */
+const held = new Map<string, number>();
+const stepOf = (g: Group) => Math.min(sharpestVizStep(), held.get(g.key) ?? VIZ_EDGES.length - 1);
+/** Too many missed frames: every look on air that is above the basic size comes down one step. */
+onShedSharpness(() => {
+  let any = false;
+  for (const g of groups.values()) {
+    const s = stepOf(g);
+    // Already no bigger than the step below: coming down would change nothing.
+    if (s === 0 || Math.max(g.w, g.h) <= VIZ_EDGES[0]) continue;
+    let to = s - 1; while (to > 0 && Math.max(g.w, g.h) <= VIZ_EDGES[to]) to--;
+    held.set(g.key, to); fitGroup(g); any = true;
+  }
+  return any;
+});
+/** The group renders at the largest size any of its monitors asked for (Program's, normally), up to its step. */
+function fitGroup(g: Group) {
+  let w = 2, h = 2;
+  for (const s of g.wrappers) { const r = s.wants(); w = Math.max(w, r.w); h = Math.max(h, r.h); }
+  const k = Math.min(1, VIZ_EDGES[stepOf(g)] / Math.max(w, h));
+  w = Math.max(2, Math.round(w * k)); h = Math.max(2, Math.round(h * k));
+  if (w === g.w && h === g.h) return;
+  g.w = w; g.h = h;
+  for (const i of g.insts) fitInst(g, i);
+}
 
 function frameTick(): number {
   const t = typeof document !== 'undefined' ? (document as any).timeline?.currentTime : null;
@@ -127,11 +150,11 @@ export class SharedVisualSource implements LayerSource {
     const key = baseKey(this.content, this.reqW, this.reqH);
     let g = groups.get(key);
     if (!g) {
-      g = { key, insts: [], wrappers: new Set(), make: this.make, w: this.reqW, h: this.reqH };
+      g = { key, insts: [], wrappers: new Set(), make: this.make, w: 0, h: 0 };
       groups.set(key, g);
     }
     g.wrappers.add(this);
-    this.growGroup(g);
+    fitGroup(g);
     return g;
   }
 
@@ -147,14 +170,7 @@ export class SharedVisualSource implements LayerSource {
     }
   }
 
-  /** The group renders at the largest size any of its monitors asked for (Program's, normally). */
-  private growGroup(g: Group) {
-    let w = 2, h = 2;
-    for (const s of g.wrappers) { w = Math.max(w, s.reqW); h = Math.max(h, s.reqH); }
-    if (w === g.w && h === g.h) return;
-    g.w = w; g.h = h;
-    for (const i of g.insts) fitInst(g, i);
-  }
+  wants() { return { w: this.reqW, h: this.reqH }; }
 
   private claim(tick: number, pkey: string, eager = false): Inst {
     const g = this.group;
@@ -238,9 +254,8 @@ export class SharedVisualSource implements LayerSource {
   }
 
   resize(w: number, h: number) {
-    // The renderer passes its output size; visualizers cap their long edge like createSource does.
-    const k = Math.min(1, VIZ_MAX_EDGE / Math.max(w, h, 1));
-    const nw = Math.max(2, Math.round(w * k)), nh = Math.max(2, Math.round(h * k));
+    // The renderer passes its output size; the group holds the long edge to what this window may use.
+    const nw = Math.max(2, Math.round(w)), nh = Math.max(2, Math.round(h));
     if (nw === this.reqW && nh === this.reqH) return;
     const before = baseKey(this.content, this.reqW, this.reqH);
     this.reqW = nw; this.reqH = nh;
@@ -249,7 +264,7 @@ export class SharedVisualSource implements LayerSource {
       this.group = this.join();
       this.claim(frameTick(), paramsKey(this.content), true);
     } else {
-      this.growGroup(this.group);
+      fitGroup(this.group);
     }
   }
 

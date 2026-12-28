@@ -1,9 +1,9 @@
 // Plajah FAST — EPG + feed generation (pure, no Firebase). Turns a channel's looping slot schedule
 // into wall-clock programming and emits the industry formats platform guides ingest: XMLTV (the
-// EPG) and MRSS (the content feed). Deterministic across viewers: the loop is anchored to epoch, so
-// "what's on now" is computed from the clock, not from any single viewer's playback position.
+// EPG) and MRSS (the content feed). The times come from scheduleGrid, the same rules the player follows.
 
-export interface EpgSlot { title: string; desc?: string; durationSec?: number; }
+import { resolveSlotMedia, scheduleGrid } from './fastChannelTimeline';
+
 export interface EpgProgramme { start: number; stop: number; title: string; desc?: string; }
 export interface EpgChannel {
   id: string;          // stable guide id, e.g. plajah.<ownerId>
@@ -14,46 +14,19 @@ export interface EpgChannel {
 }
 export interface MrssItem { id: string; title: string; description?: string; url: string; thumbnailUrl?: string; durationSec?: number; }
 
-const DEFAULT_SLOT_SEC = 30 * 60;   // fallback when a slot carries no duration
-// Floor of 1s (not 60): the caller passes EXACT per-slot seconds computed by the shared
-// slotDurationSec (services/fastChannelTimeline), so the guide loop must total the same seconds as
-// the player's loop — otherwise short bumpers/ads would be rounded up here and the guide's "now"
-// would drift away from what actually plays.
-const slotDur = (s: EpgSlot) => Math.max(1, Math.round(s.durationSec || DEFAULT_SLOT_SEC));
-
-/**
- * Deterministic looping guide. Anchored to epoch 0 so every viewer/guide computes the same
- * programme boundaries for a given wall-clock. Returns every programme overlapping
- * [fromMs, fromMs + hoursAhead·1h].
- */
-export function buildProgramGuide(slots: EpgSlot[], fromMs: number, hoursAhead = 24): EpgProgramme[] {
-  const clean = (slots || []).filter(s => s && s.title);
-  const total = clean.reduce((a, s) => a + slotDur(s), 0);
-  if (!clean.length || total <= 0) return [];
-  const untilMs = fromMs + hoursAhead * 3_600_000;
-  const fromSec = Math.floor(fromMs / 1000);
-  let t = fromSec - (fromSec % total);   // start of the loop iteration containing `from`
-  const out: EpgProgramme[] = [];
-  let guard = 0;
-  while (t * 1000 < untilMs && guard < 20_000) {
-    for (const s of clean) {
-      const d = slotDur(s);
-      const startMs = t * 1000, stopMs = (t + d) * 1000;
-      if (stopMs > fromMs && startMs < untilMs) out.push({ start: startMs, stop: stopMs, title: s.title, desc: s.desc });
-      t += d;
-      if (t * 1000 >= untilMs) break;
-    }
-    guard++;
-  }
-  return out;
+/** A channel's guide from its schedule. Titles only; the times are the player's (services/fastChannelTimeline). */
+export function buildProgramGuide(schedule: Parameters<typeof scheduleGrid>[0], fromMs: number, hoursAhead = 24): EpgProgramme[] {
+  return scheduleGrid(schedule, fromMs, fromMs + hoursAhead * 3_600_000).map(({ slot, startMs, stopMs }) => ({
+    start: startMs, stop: stopMs,
+    title: !slot ? 'Schedule resumes at midnight' : slot.type === 'AD_BREAK' ? 'Ad Break' : resolveSlotMedia(slot).title,
+  }));
 }
 
-/** What's on now + next, from the same deterministic guide. */
-export function nowAndNext(slots: EpgSlot[], atMs = Date.now()): { now?: EpgProgramme; next?: EpgProgramme } {
-  const g = buildProgramGuide(slots, atMs - 6 * 3_600_000, 12);
+/** What's on now + next, from the same guide. */
+export function nowAndNext(schedule: Parameters<typeof scheduleGrid>[0], atMs = Date.now()): { now?: EpgProgramme; next?: EpgProgramme } {
+  const g = buildProgramGuide(schedule, atMs, 25);
   const now = g.find(p => atMs >= p.start && atMs < p.stop);
-  const next = g.find(p => p.start >= (now?.stop ?? atMs));
-  return { now, next };
+  return { now, next: g.find(p => p.start >= (now?.stop ?? atMs)) };
 }
 
 const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

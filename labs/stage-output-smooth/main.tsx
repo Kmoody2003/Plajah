@@ -28,7 +28,7 @@ else {
   (window as any).smooth = {
     open(isolated: boolean) { return !!window.open(`${location.pathname}?amboOut=out_program${location.search.replace('?', '&')}`, 'ambo_x', 'popup=yes,width=1280,height=720,left=300,top=120' + (isolated ? ',noopener' : '')) || isolated; },
     cue(s: LiveStack) { preview.setStack(s); router.cue?.([s]); },
-    take(s: LiveStack) { cur = s; const t = Date.now(); program.beginTransition({ kind: 'Cut', durationSec: 0 }); program.setStack(s); router.send(s, {}, { seq: ++seq, kind: 'Cut', durationSec: 0 }); return t; },
+    take(s: LiveStack, sec = 0) { cur = s; const t = Date.now(), tr = { kind: sec ? 'Cross Dissolve' : 'Cut', durationSec: sec }; program.beginTransition(tr); program.setStack(s); router.send(s, {}, { seq: ++seq, ...tr }); return t; },
     /** Main-thread work the studio UI does while it is being operated. */
     jank(ms: number, every: number) { clearInterval(jank); if (ms) jank = setInterval(() => { const a = performance.now(); while (performance.now() - a < ms); }, every); },
   };

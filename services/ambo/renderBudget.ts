@@ -176,6 +176,33 @@ export const VISUALIZER_TIERS: readonly RenderTier[] = [
 ];
 export function visualizerTier(): RenderTier { return VISUALIZER_TIERS[tier]; }
 
+/**
+ * How many pixels wide (or high) a look may render at its best. Everything was held to 1280, which is soft on a
+ * video wall. An output window on a strong card goes further, never more than the output has.
+ * A look that cannot hold the frame rate comes down one step and stays there (sharedVisualSource remembers it),
+ * instead of climbing again and stuttering on air to find out.
+ */
+export const VIZ_EDGES = [1280, 1920, 2560] as const;
+let sharpWindow = false;
+/** Output windows only: the operator's screen must leave the card to the wall. */
+export function allowSharpVisuals(on: boolean): void { sharpWindow = on; }
+/** The best step this window may use: 0 = 1280. */
+export function sharpestVizStep(): number {
+  if (!sharpWindow || mode === 'balanced' || mode === 'performance') return 0;
+  return vizStepForGpu(gpuRendererName());
+}
+/** Known strong cards only. An unknown one keeps 1280, as before. */
+export function vizStepForGpu(name: string): number {
+  const n = name.toLowerCase();
+  if (isLowFillGpu(name)) return 0;
+  if (/rtx\s*a[4-6]\d00\b|quadro\s*rtx\s*[4-8]000|rtx\s*[4-6]\d00\s*(sff\s*)?ada|rtx\s*pro\s*[4-6]\d00|rtx\s*(30[789]0|40[6789]0|50[6789]0)/.test(n)) return 2;
+  if (/rtx\s*a[23]\d00\b|rtx\s*[23]\d00\s*ada|quadro\s*rtx\s*3000|quadro\s*p[4-6]000|rtx\s*(20[678]0|30[56]0|4050|5050)/.test(n)) return 1;
+  return 0;
+}
+/** Asked first when frames are missed: true when a look came down a step, so the whole show need not. */
+let shedSharpness: (() => boolean) | null = null;
+export function onShedSharpness(fn: (() => boolean) | null): void { shedSharpness = fn; }
+
 /** Scene resolution scale for split-capable procedural looks (1 = full). */
 export function proceduralScale(): number { return RENDER_TIERS[tier].scale; }
 
@@ -310,6 +337,7 @@ export function reportFrame(now = performance.now()) {
   if (struggling) {
     underSince = 0;
     if (!overSince) overSince = now;
+    if (now - overSince > 500 && shedSharpness?.()) { overSince = 0; ema = vsyncMs * 1.15; missRate = 0; return; }
     if (now - overSince > 900 && tier < RENDER_TIERS.length - 1) {
       // Fell straight back after climbing: that tier is out of reach for now — wait longer next time.
       if (lastClimbAt && now - lastClimbAt < 5000) climbWaitMs = Math.min(120000, climbWaitMs * 2);
@@ -329,5 +357,5 @@ export function __resetRenderBudget(t = 0) {
   gateTs = -1; gateCount = 0; gateDraw = true;
   tier = t; ema = vsyncMs = 1000 / 60; lastAt = overSince = underSince = lastClimbAt = warmFrames = ignoreSpikesUntil = 0;
   warmSamples = []; missRate = 0;
-  climbWaitMs = 8000; mode = 'auto';
+  climbWaitMs = 8000; mode = 'auto'; sharpWindow = false;
 }

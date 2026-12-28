@@ -9,7 +9,7 @@ import React, { useMemo, useState } from 'react';
 import { CalendarClock, Check, HeartHandshake, Plus, Trash2, Vote } from 'lucide-react';
 import type { FastChannelSchedule, Video } from '../../types';
 import {
-  adPlanFor, clampCutoff, insertVoteGroup, removeVoteGroup, reservedSecFor, secToHHMM, voteGroup,
+  adPlanFor, clampCutoff, insertVoteGroup, removeVoteGroup, reservedSecFor, secToHHMM, voteGroup, weekdayOf,
   type CreatorVoteSlot, type VoteAwareSlot, type VoteOption,
 } from '../../services/fast/voteSchedule';
 import { viewerTimeZone } from '../../services/platformClock';
@@ -86,9 +86,12 @@ export const FanVoteSlotsEditor: React.FC<{
       if (!usesLoop(d)) weeklySlots[d] = insertVoteGroup(weeklySlots[d], cfg, reserved, plan);
       else if (cfg.days.length < 7) weeklySlots[d] = insertVoteGroup(loop, cfg, reserved, plan);
     }
+    // Dates planned on their own carry it too, on the days it runs.
+    const dateSlots: Record<string, VoteAwareSlot[]> = { ...((schedule.dateSlots as any) || {}) };
+    for (const k of Object.keys(dateSlots)) if (cfg.days.includes(weekdayOf(k))) dateSlots[k] = insertVoteGroup(dateSlots[k], cfg, reserved, plan);
     setBusy(true);
     try {
-      await onSave({ ...schedule, slots: loop, weeklySlots, midnightAnchored: true, hasVoteSlots: true, voteSlots: [...slots, cfg] } as any);
+      await onSave({ ...schedule, slots: loop, weeklySlots, ...(schedule.dateSlots ? { dateSlots } : {}), midnightAnchored: true, hasVoteSlots: true, voteSlots: [...slots, cfg] } as any);
       setAdding(false); setPicked([]); setGoal('');
     } catch (e: any) {
       setError(e?.message || 'Could not save');
@@ -99,10 +102,11 @@ export const FanVoteSlotsEditor: React.FC<{
     if (!schedule) return;
     const weeklySlots: Record<number, VoteAwareSlot[]> = {};
     for (const [k, v] of Object.entries(schedule.weeklySlots || {})) weeklySlots[Number(k)] = removeVoteGroup(v as VoteAwareSlot[], id);
+    const dateSlots = schedule.dateSlots && Object.fromEntries(Object.entries(schedule.dateSlots).map(([k, v]) => [k, removeVoteGroup(v as VoteAwareSlot[], id)]));
     const rest = slots.filter(s => s.id !== id);
     setBusy(true);
     try {
-      await onSave({ ...schedule, slots: removeVoteGroup((schedule.slots || []) as VoteAwareSlot[], id), weeklySlots, hasVoteSlots: rest.length > 0, voteSlots: rest } as any);
+      await onSave({ ...schedule, slots: removeVoteGroup((schedule.slots || []) as VoteAwareSlot[], id), weeklySlots, ...(dateSlots ? { dateSlots } : {}), hasVoteSlots: rest.length > 0, voteSlots: rest } as any);
     } finally { setBusy(false); }
   };
 

@@ -39,6 +39,8 @@ export interface BreakPlanInput {
   hasUpNext: boolean;
   /** A spot that must air if it fits (the network ad, see services/ads/networkAds). Placed before the rest. */
   reservedSpot?: BreakCandidate | null;
+  /** What the station sold in this break (services/fast/adSales). First of all, in this order, whatever else has to give way. */
+  sold?: BreakCandidate[];
   rng?: () => number;
 }
 
@@ -58,6 +60,13 @@ export function upNextLength(totalSec: number): number {
   return totalSec <= 15 ? Math.min(5, Math.max(3, Math.floor(totalSec * 0.35))) : Math.min(MAX_UPNEXT_SEC, Math.max(5, Math.floor(totalSec * 0.18)));
 }
 
+/** The same numbers for the same break on every screen, so every viewer sees the same spots in the same order. */
+export function breakRng(key: string): () => number {
+  let a = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) a = Math.imul(a ^ key.charCodeAt(i), 0x01000193) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
 export function planBreak(input: BreakPlanInput): BreakSeg[] {
   const rng = input.rng || Math.random;
   const start = Math.max(0, input.startSec || 0);
@@ -71,6 +80,10 @@ export function planBreak(input: BreakPlanInput): BreakSeg[] {
     if (durSec <= EPS) return;
     segs.push({ id: `s${n++}`, kind, startSec: 0, durSec, ...extra });
   };
+
+  // Sold spots come first of everything. One that no longer fits is left out whole.
+  const sold: BreakCandidate[] = [];
+  for (const s of input.sold || []) if (s.durSec > 0.5 && s.durSec <= span + EPS) { sold.push(s); span -= s.durSec; }
 
   // Idents bracket the break; they are only taken when the break stays comfortably longer than them.
   const open = input.openIdent && input.openIdent.durSec + MIN_FM_SEC + 2 <= span ? input.openIdent : null;
@@ -113,7 +126,7 @@ export function planBreak(input: BreakPlanInput): BreakSeg[] {
   const leftover = Math.max(0, room - spotsSec);
   let head = reserve;
   let tail = 0;
-  if (best.length || reserved) {
+  if (best.length || reserved || sold.length) {
     if (leftover > SPLIT_ABOVE_SEC) { tail = round3(leftover / 2); head += leftover - tail; }
     else if (leftover >= MIN_TAIL_SEC + 1) { tail = leftover; }
     else head += leftover;
@@ -125,6 +138,7 @@ export function planBreak(input: BreakPlanInput): BreakSeg[] {
   // Head: the up-next card, then plain Plajah FM for any remainder. Audio runs straight through both.
   if (upNext > 0 && head > upNext + EPS) { push('upnext', upNext); push('fm', head - upNext); }
   else push(upNext > 0 ? 'upnext' : 'fm', head);
+  for (const s of sold) push('spot', s.durSec, { url: s.url, title: s.title });
   if (reserved) push('spot', reserved.durSec, { url: reserved.url, title: reserved.title });
   for (const c of best) push(kind, c.durSec, { url: c.url, title: c.title });
   if (tail > EPS) push(input.hasUpNext && tail >= MIN_TAIL_SEC ? 'upnext' : 'fm', tail);

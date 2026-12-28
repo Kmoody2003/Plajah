@@ -15,7 +15,7 @@ import { FluxMusicSampler } from '../fabula/fluxMusic';
 import { SILENT_AUDIO } from '../fabula/fluxNode';
 import { amboAudio } from './amboAudioEngine';
 import { bus as audioBus } from './audioBus';
-import { attachVideo, getVideoSyncRole, hasMaster as hasVideoMaster } from './videoSync';
+import { attachVideo, BEFORE_SEEK, getVideoSyncRole, hasMaster as hasVideoMaster } from './videoSync';
 import type { LayerContent } from './showModel';
 import { lyricClockPos } from './showModel';
 import { lyricStyleById, renderLyricFrame } from './lyricStyles';
@@ -40,6 +40,7 @@ import {
 
 import { FabulaGraphicSource, FabulaCgLiveSource } from './fabulaCgSource';
 import { SharedVisualSource } from './sharedVisualSource';
+import { hasNativePlayout, nativePath, takeNativeClip, warmNativeClip, type NativeClip } from './nativePlayout';
 import { takeWarmVideo, warmImage, warmVideos, type WarmImage } from './mediaWarm';
 import { parseVideoFields } from './slideTemplates/videoSlide';
 import type { LayerSlot, LiveStack } from './showModel';
@@ -486,8 +487,12 @@ export class VideoSource implements LayerSource {
   private hls: { destroy(): void } | null = null;
   private detachSync: () => void = () => {};
 
-  constructor(content: Extract<LayerContent, { kind: 'VIDEO' }>, audioEnabled = false) {
-    const warm = audioEnabled || getVideoSyncRole() === 'follower' ? takeWarmVideo(content.src) : null; // Program's, never a monitor's
+  /** Set when the Windows engine plays this clip under the page: there is nothing here to draw. */
+  readonly clip: NativeClip | null;
+
+  constructor(content: Extract<LayerContent, { kind: 'VIDEO' }>, audioEnabled = false, native = false) {
+    this.clip = native ? takeNativeClip(content.src, content.inSec) : null;
+    const warm = this.clip ? this.clip as unknown as HTMLVideoElement : audioEnabled || getVideoSyncRole() === 'follower' ? takeWarmVideo(content.src) : null; // Program's, never a monitor's
     const v: HTMLVideoElement = warm ?? (typeof document !== 'undefined'
       ? document.createElement('video')
       : ({ crossOrigin: '', playsInline: true, loop: true, muted: true, volume: 0, src: '', currentTime: 0, readyState: 0, videoWidth: 1920, videoHeight: 1080, play: () => Promise.resolve(), pause: () => {}, load: () => {} } as any));
@@ -526,6 +531,7 @@ export class VideoSource implements LayerSource {
     }
 
     this.el = v;
+    if (!this.clip) v.addEventListener?.(BEFORE_SEEK, this.hold);
   }
 
   /** Mux / Reello streams are HLS: Chromium has no native HLS, so attach hls.js there. */
@@ -544,12 +550,31 @@ export class VideoSource implements LayerSource {
     }).catch(() => { v.src = src; });
   }
 
-  frame() { return this.el.readyState >= 2 ? this.el : null; }
+  /** The last picture before a seek or a loop: a seeking video draws nothing, which showed as black. */
+  private held: HTMLCanvasElement | null = null;
+  private hold = () => {
+    const v = this.el;
+    if (v.readyState < 2 || !v.videoWidth || typeof document === 'undefined') return;
+    const c = this.held ?? (this.held = document.createElement('canvas'));
+    if (c.width !== v.videoWidth || c.height !== v.videoHeight) { c.width = v.videoWidth; c.height = v.videoHeight; }
+    try { c.getContext('2d')?.drawImage(v, 0, 0); } catch { /* keep the one before */ }
+  };
+
+  frame() {
+    const v = this.el;
+    if (this.clip) return null;
+    if (v.readyState < 2) return this.held;
+    // The browser wraps a looping clip with a seek of its own, and does not say so beforehand.
+    if (v.loop && v.duration - v.currentTime < 0.12) this.hold();
+    return v;
+  }
   size() { return this.el.videoWidth ? { w: this.el.videoWidth, h: this.el.videoHeight } : null; }
   ready() { return this.el.readyState >= 2; }
   failed() { return !!this.el.error; }
   dispose() {
     this.disposed = true;
+    this.el.removeEventListener?.(BEFORE_SEEK, this.hold);
+    this.held = null;
     this.detachSync();
     try { this.hls?.destroy(); this.hls = null; } catch { /* */ }
     try { this.el.pause(); this.el.removeAttribute?.('src'); this.el.load(); } catch { /* */ }
@@ -910,7 +935,7 @@ export class GeneratorSource implements LayerSource {
   private fluxScene = '';
   private fluxMusic = new FluxMusicSampler();
   private glKey = '';
-  private flux: { render: (spec: any, w: number, h: number, t: number, a?: any) => HTMLCanvasElement | null; status: () => string } | null = null;
+  private flux: { render: (spec: any, w: number, h: number, t: number, a?: any, sizeK?: number) => HTMLCanvasElement | null; status: () => string } | null = null;
   private milk: any = null;
   private typo: TypoScriptureBackground | null = null;
   private fluxDrawn = false;
@@ -1086,6 +1111,7 @@ export class GeneratorSource implements LayerSource {
         const name = mode.slice(MILKDROP_PREFIX.length);
         drv.setPreset(name ? name : 0, 0);
         this.milk = drv;
+        try { (drv as any).setSize?.(this.w, this.h); } catch { /* the output may have changed size while it loaded */ }
         this.path = 'milkdrop';
         return;
       }
@@ -1096,7 +1122,7 @@ export class GeneratorSource implements LayerSource {
         this.ctx2d = this.canvas.getContext('2d');
         this.typoText = this.resolveTypoWords();
         this.typoCheckAt = performance.now();
-        this.typo = new TypoScriptureBackground(this.w, this.h, key, this.typoText);
+        this.typo = new TypoScriptureBackground(this.w, this.h, key, this.typoText, 2560);
         this.typo.analyser = this.analyserNode;
         this.path = 'typo';
         return;
@@ -1206,7 +1232,7 @@ export class GeneratorSource implements LayerSource {
           fluxAudio = this.fluxMusic.sample(rawFreq.subarray(0, nb), t, (an.context?.sampleRate || 48000) * nb / Math.max(1, an.frequencyBinCount));
         }
         const fp = this.content.params ?? {};
-        const src = this.flux.render({ scene: this.fluxScene, morph: numParam(fp, 'morph', 1) >= 0.5, director: numParam(fp, 'director', 1) >= 0.5 } as any, this.w, this.h, t, fluxAudio);
+        const src = this.flux.render({ scene: this.fluxScene, morph: numParam(fp, 'morph', 1) >= 0.5, director: numParam(fp, 'director', 1) >= 0.5 } as any, this.w, this.h, t, fluxAudio, Math.max(1, Math.max(this.w, this.h) / 1280));
         if (src) {
           this.fluxDrawn = true;
           // Zero-copy direct return: skips an extra full-frame 1280x720 GPU->2D->GPU copy every frame!
@@ -1270,8 +1296,8 @@ export class GeneratorSource implements LayerSource {
     if (this.path === 'flux') return this.fluxDrawn;
     return true;
   }
-  resize(fw: number, fh: number) {
-    const { w, h } = scaleVisualizerSize(fw, fh);
+  resize(fw: number, fh: number, maxEdge?: number) {
+    const { w, h } = scaleVisualizerSize(fw, fh, maxEdge);
     if (w === this.w && h === this.h) return;
     this.w = w;
     this.h = h;
@@ -1280,7 +1306,7 @@ export class GeneratorSource implements LayerSource {
       this.canvas.height = h;
     }
     try { this.milk?.setSize?.(w, h); } catch { /* */ }
-    try { (this.typo as any)?.resize?.(w, h); } catch { /* */ }
+    try { this.typo?.resize(w, h); } catch { /* */ }
   }
   dispose() {
     this.disposed = true;
@@ -1467,8 +1493,8 @@ export class ShaderSource implements LayerSource {
     if (this.path === 'shadertoy' && !this.compiled) this.compiled = !!this.renderer?.warm(this.content.src);
     return this.path !== 'pending' && (this.path !== 'shadertoy' || this.compiled);
   }
-  resize(fw: number, fh: number) {
-    const { w, h } = scaleVisualizerSize(fw, fh);
+  resize(fw: number, fh: number, maxEdge?: number) {
+    const { w, h } = scaleVisualizerSize(fw, fh, maxEdge);
     if (w === this.w && h === this.h) return;
     this.w = w;
     this.h = h;
@@ -1748,6 +1774,7 @@ export function createSource(
   frame: { w: number; h: number },
   timers?: Record<string, number>,
   audioEnabled = false,
+  native = false,
 ): LayerSource | null {
   switch (content.kind) {
     // Gated so only one window in the building actually makes noise.
@@ -1757,18 +1784,16 @@ export function createSource(
     case 'TELA_TEMPLATE': return createTelaTemplateSource(content, frame.w, frame.h, audioEnabled);
     case 'SCRIPTURE': return new ScriptureSource(content, frame.w, frame.h);
     case 'IMAGE': return new ImageSource(content.src);
-    case 'VIDEO': return new VideoSource(content, audioEnabled);
+    case 'VIDEO': return new VideoSource(content, audioEnabled, native);
     case 'LIVE': return new LiveSource(content);
     case 'LOTTIE': return new LottieSource(content, frame.w, frame.h);
     // One GPU instance per look per window: Program, Preview and every multiview tile share it
     // (see sharedVisualSource) instead of each rendering the same look again.
     case 'GENERATOR': {
-      const viz = scaleVisualizerSize(frame.w, frame.h);
-      return new SharedVisualSource(content, viz.w, viz.h, (c, w, h) => new GeneratorSource(c, w, h));
+      return new SharedVisualSource(content, frame.w, frame.h, (c, w, h) => new GeneratorSource(c, w, h));
     }
     case 'SHADER': {
-      const viz = scaleVisualizerSize(frame.w, frame.h);
-      return new SharedVisualSource(content, viz.w, viz.h, (c, w, h) => new ShaderSource(c, w, h));
+      return new SharedVisualSource(content, frame.w, frame.h, (c, w, h) => new ShaderSource(c, w, h));
     }
     case 'FABULA_GRAPHIC': return new FabulaGraphicSource(content, frame.w, frame.h);
     case 'FABULA_CG_LIVE': return new FabulaCgLiveSource(frame.w, frame.h);
@@ -1937,6 +1962,7 @@ export function prerollCue(stacks: LiveStack[], live: LiveStack, frame: { w: num
       if (!c || (on && canUpdateInPlace(on, c) && !(c.kind === 'TELA_TEMPLATE'))) continue;
       try {
         if (c.kind === 'IMAGE') warmImage(c.src);
+        else if (c.kind === 'VIDEO' && hasNativePlayout() && nativePath(c.src)) warmNativeClip(c.src, c.inSec);
         else if (c.kind === 'VIDEO') clips.push({ src: c.src, inSec: c.inSec });
         else if (c.kind === 'LOTTIE') { void import('@lottiefiles/dotlottie-web'); if (!warmedTemplates.has(c.src)) { warmedTemplates.add(c.src); void fetch(c.src).catch(() => {}); } }
         else if (c.kind === 'GENERATOR' || c.kind === 'SHADER') {

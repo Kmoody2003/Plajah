@@ -19,6 +19,8 @@ import { getSelfHostedFilm, hydrateSelfHostedFilmsFromServer, registerSelfHosted
 import { ARCHIVE_FILM_ITEMS } from '../../services/filmIngestSources';
 import { hlsTuning, capLevelsToPanel } from '../../services/hlsTuning';
 import ShareButton from '../ShareButton';
+import { useHeldFilmsOpen } from '../../services/heldFilmGate';
+import { isHeldRecord } from '../../data/heldFilms';
 import CommentSection from '../CommentSection';
 import { buildShareUrl } from '../../services/deepLinkService';
 import { LensPicker, LensVideoOverlay } from '../LensVideoOverlay';
@@ -138,7 +140,22 @@ function formatTimecode(seconds: number, fps = 24): string {
   return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${frames.toString().padStart(2, '0')}`;
 }
 
-export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
+/** A held film (data/heldFilms.ts) does not play for anyone who may not have it, wherever it was opened from. */
+export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = (props) => {
+  const heldOpen = useHeldFilmsOpen();
+  if (!heldOpen && (isHeldRecord(props.video) || isHeldRecord(props.album))) {
+    return (
+      <div className="flex h-full min-h-[60vh] flex-col items-center justify-center gap-4 bg-black p-8 text-center text-white" role="status">
+        <p className="text-sm font-black uppercase tracking-widest">Not available</p>
+        <p className="text-xs text-white/50">This film isn't available on your account right now.</p>
+        {props.onClose && <button type="button" onClick={() => props.onClose?.()} className="rounded-xl bg-white/10 px-5 py-2 text-[10px] font-black uppercase tracking-widest">Back</button>}
+      </div>
+    );
+  }
+  return <UniversalVideoPlayer {...props} />;
+};
+
+const UniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProps> = ({
   file: initialFile,
   folderFiles = [],
   video: initialVideo,
@@ -447,10 +464,11 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
       return resolvedProxyUrl || `/api/admin/film-ingest/proxy-stream/${encodeURIComponent(cleanArchiveId)}`;
     }
     // Bunny copy first (Mux is being retired); the Mux id stays as the fallback below.
-    const bunnySrc = bunnyStreamUrl(currentVideo as any) || bunnyStreamUrl(album?.tracks?.[0] as any);
+    const bunnySrc = bunnyStreamUrl(currentVideo as any) || bunnyStreamUrl(album?.tracks?.[0] as any) || bunnyStreamUrl({ muxPlaybackId: effectiveMuxPlaybackId });
     if (bunnySrc) return bunnySrc;
     if (effectiveMuxPlaybackId) {
       return `https://stream.mux.com/${effectiveMuxPlaybackId}.m3u8`;
+    if (isHeldRecord(album) || isHeldRecord(currentVideo)) return ''; // only ever on Mux, which is gone
     }
     if (resolvedServerUrl && !isEmbedOnlyUrl(resolvedServerUrl)) {
       return resolvedServerUrl;

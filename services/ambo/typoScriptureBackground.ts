@@ -32,8 +32,8 @@ export class TypoScriptureBackground {
   /** With no explicit analyser, follow the Ambo master (false = idle motion only). */
   followMaster = true;
 
-  constructor(w: number, h: number, private volumeKey: string, private text: string) {
-    const scale = Math.min(1, 1280 / Math.max(w, h));
+  constructor(w: number, h: number, private volumeKey: string, private text: string, private maxEdge = 1280) {
+    const scale = Math.min(1, this.maxEdge / Math.max(w, h));
     this.canvas = document.createElement('canvas');
     this.canvas.width = Math.max(2, Math.round(w * scale));
     this.canvas.height = Math.max(2, Math.round(h * scale));
@@ -56,6 +56,15 @@ export class TypoScriptureBackground {
       console.warn('[scripture] TYPO background unavailable', e);
       this.ok = false;
     }
+  }
+
+  /** New picture size, same running animation. */
+  resize(w: number, h: number) {
+    const k = Math.min(1, this.maxEdge / Math.max(w, h, 1));
+    const nw = Math.max(2, Math.round(w * k)), nh = Math.max(2, Math.round(h * k));
+    if (nw === this.canvas.width && nh === this.canvas.height) return;
+    if (this.renderer) this.renderer.setSize(nw, nh, false);
+    else { this.canvas.width = nw; this.canvas.height = nh; }
   }
 
   setText(text: string, first = false) {

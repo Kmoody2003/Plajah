@@ -9394,6 +9394,10 @@ export const saveFastChannelSchedule = async (schedule: FastChannelSchedule): Pr
 // ── RADIO station schedule ──────────────────────────────────────────────────
 // A radio station is the SAME linear-slot model as a FAST channel (reuses FastChannelSchedule /
 // FastChannelSlot / the shared timeline resolver) but its slots are AUDIO — music tracks, audio
+/** Follow a channel's schedule while it is being watched: a live cut-in is announced seconds before it airs. */
+export const watchFastChannelSchedule = (uid: string, cb: (s: FastChannelSchedule | null) => void): (() => void) =>
+  onSnapshot(doc(db, 'fast_channel_schedules', uid), (snap) => cb(snap.exists() ? (snap.data() as FastChannelSchedule) : null), () => {});
+
 // stingers/station-IDs, ad breaks, and scheduled LIVE audio (a Reello live stream, Live Talk room,
 // or podcast episode). Stored in its own collection so TV and Radio run side-by-side (never either/or).
 export const fetchRadioSchedule = async (uid: string): Promise<FastChannelSchedule | null> => {

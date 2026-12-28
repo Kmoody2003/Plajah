@@ -7,7 +7,7 @@
  * Returns a detach function. `onFatal` fires when playback can't continue (caller falls back to P2P).
  */
 export function liveHlsUrl(source: string): string {
-  return /^https:\/\//.test(source) ? source : `https://stream.mux.com/${source}.m3u8`;
+  return /^https?:\/\//.test(source) ? source : `https://stream.mux.com/${source}.m3u8`;
 }
 
 export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?: () => void): () => void {
@@ -15,7 +15,7 @@ export function attachLiveHls(video: HTMLVideoElement, source: string, onFatal?:
   // Plajah's own origin (Livewire → Bunny) serves standard 2 s fMP4 segments, NOT Mux LL-HLS. Sitting
   // 2 segments (~4 s) behind the edge with LL tuning stalled on every slow mobile segment = choppy.
   // Give the CDN path a real buffer: ~3 segments behind, catch up only past ~8.
-  const ownOrigin = /^https:\/\//.test(source);
+  const ownOrigin = /^https?:\/\//.test(source);
   let hls: any = null;
   let disposed = false;
   video.srcObject = null;

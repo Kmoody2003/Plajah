@@ -1,0 +1,17 @@
+<!doctype html><html><body><script type="module">
+// Does every look keep its brightness when drawn larger? same.compare(mode) draws one moment at 1280 and 2560.
+const { createSource, GeneratorSource } = await import('/services/ambo/layerSources.ts');
+const { VisualizerMode, MODE_TO_FLUX_SCENE } = await import('/components/plajahPixels/types.ts');
+const N = 160, M = 90, k = document.createElement('canvas'); k.width = N; k.height = M; const x = k.getContext('2d', { willReadFrequently: true });
+const raf = () => new Promise(r => requestAnimationFrame(r));
+function stats(img) { x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, N, M); const d = x.getImageData(0, 0, N, M).data; let s = 0, q = 0; for (let i = 0; i < d.length; i += 4) { const l = .2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]; s += l; q += l * l; } const n = N * M; return [s / n, Math.sqrt(q / n - (s / n) ** 2)]; }
+async function one(mode, w, h) {
+  const s = new GeneratorSource({ kind: 'GENERATOR', mode, params: { audioSource: 'none', director: 0 } }, w, h); let r = null; const t0 = performance.now();
+  while (performance.now() - t0 < 6000 && !s.ready()) { s.frame(5); await raf(); }
+  if (s.ready() && s.renderPath !== 'fallback') { for (let i = 0; i < 45; i++) { s.frame(5 + i / 60); await raf(); } const im = s.frame(5.75); if (im) r = stats(im); }
+  const p = s.renderPath; s.dispose(); return [r, p];
+}
+window.modes = Object.values(VisualizerMode);
+window.compare = async (mode, twice) => { const [a, p] = await one(mode, 1280, 720), [b] = await (twice ? one(mode, 1280, 720) : one(mode, 2560, 1440)); return a && b ? { mode, p, a: a.map(v => +v.toFixed(1)), b: b.map(v => +v.toFixed(1)) } : { mode, p }; };
+window.ready = true;
+</script></body></html>

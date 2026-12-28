@@ -43,5 +43,10 @@ pathDefaults:
   recordDeleteAfter: 168h
 
 paths:
+  # Whole channels from the playout server (routes/fastLiveFeed.ts). They never end, so a recording would fill the disk.
+  # Rules are tried in alphabetical order: the bracket right after live/ puts this one before the next.
+  '~^live/(fast_[A-Za-z0-9_-]{1,123})/(src|1080p|720p|480p|360p|av1_1080p|av1_720p|audio)$':
+    source: publisher
+    record: no
   '~^live/[A-Za-z0-9_-]{6,128}/(src|1080p|720p|480p|360p|av1_1080p|av1_720p|audio)$':
     source: publisher

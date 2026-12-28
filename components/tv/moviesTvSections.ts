@@ -8,6 +8,8 @@ import { fetchAllFastChannels, fetchActiveLiveSources } from '../../services/bac
 import { getTvPublicAlbums, getTvVideos } from '../../services/tv/tvCatalogCache';
 import { getContinueWatching } from '../../services/watchHistoryService';
 import { fetchArchiveByAllGenres, type ArchiveVideo } from '../../services/archiveContentService';
+import { heldFilmsOpen } from '../../services/heldFilmGate';
+import { isHeldRecord } from '../../data/heldFilms';
 
 // The genres that ARE cinema (the inverse of what Reello keeps). Same list MoviesTVView uses.
 const TALEO_GENRES = ['Movie', 'Short Film', 'TV Series', 'Short', 'Teaser', 'Trailer', 'Feature Film'];
@@ -61,7 +63,7 @@ export async function loadPlatformRails(): Promise<TaleoRail[]> {
     getContinueWatching('TALEO').catch(() => [] as any[]),
   ]);
 
-  const videoAlbums = (albums as Album[]).filter(a => a.type === 'VIDEO');
+  const videoAlbums = (albums as Album[]).filter(a => a.type === 'VIDEO' && (heldFilmsOpen() || !isHeldRecord(a)));
   const cinema = (videos as Video[]).filter(isCinema);
   const movies = cinema.filter(v => v.subType === 'MOVIE' || v.genre === 'Movie' || v.genre === 'Feature Film' || v.genre === 'Short Film');
   const series = cinema.filter(v => v.subType === 'TV_SERIES' || v.genre === 'TV Series');

@@ -114,6 +114,69 @@ export function checkSeal(env: Envelope, signerId: string, origin: string): bool
   } catch { return false; }
 }
 
+// ── Moving an envelope forward ───────────────────────────────────────────────
+/** Load, apply expiry, run `op`, and save under a version claim. Retries a lost race a few times. */
+const mover = (storeP: Promise<SignStore>, now: () => number) => async function mutate(id: string, op: (env: Envelope) => Envelope | Promise<Envelope>): Promise<{ env?: Envelope; status?: number; error?: string }> {
+    const store = await storeP;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const loaded = await store.get(id);
+      if (!loaded) return { status: 404, error: 'Envelope not found.' };
+      let next: Envelope;
+      try {
+        next = await op(expireIfDue(loaded, now()));
+      } catch (e: any) {
+        // Expiry is a real state change even when the requested action is refused.
+        const expired = expireIfDue(loaded, now());
+        if (expired !== loaded && (await store.claim(id, loaded.audit.length)) === 'ok') await store.put(expired);
+        return { status: 409, error: String(e?.message || 'That action isn’t allowed right now.') };
+      }
+      if (next === loaded) return { env: loaded };
+      const c = await store.claim(id, loaded.audit.length);
+      if (c === 'ok') {
+        if (!(await store.put(next))) return { status: 503, error: 'Couldn’t save. Try again.' };
+        return { env: next };
+      }
+      if (c === 'error') return { status: 503, error: 'Couldn’t save. Try again.' };
+      await new Promise((ok) => setTimeout(ok, 40 * (attempt + 1)));
+    }
+    return { status: 409, error: 'Someone else just updated this envelope. Reload and try again.' };
+  };
+
+const signerUrl = (origin: string, secret: string, envelopeId: string, signerId: string) => `${origin.replace(/\/$/, '')}/?view=sign&env=${encodeURIComponent(envelopeId)}&s=${encodeURIComponent(signerId)}&t=${signerToken(secret, envelopeId, signerId)}`;
+
+// ── For other parts of the server ────────────────────────────────────────────
+export interface OfficeDraft { title: string; docType: string; /** Pages are parted by a form feed. */ text: string; message?: string; ref?: string; sender: Envelope['sender']; signers: Omit<Signer, 'status'>[]; fields: Field[]; expiresInDays?: number }
+/** Sends documents to sign on behalf of a feature that keeps them itself, such as a station's ad desk (routes/fastAds.ts). */
+export interface SignOffice {
+  /** False until the server has its secret for signing links. */
+  ready: () => boolean;
+  /** Throws what is wrong with it, in plain language. Nobody can sign it before it is sent. */
+  draft: (d: OfficeDraft) => Promise<Envelope>;
+  send: (id: string) => Promise<Envelope>;
+  link: (id: string, signerId: string) => string;
+  /** Null when there is none. Throws when it could not be read. */
+  read: (id: string) => Promise<Envelope | null>;
+  stop: (id: string, by: string, reason: string) => Promise<Envelope>;
+}
+export function createSignOffice(deps: Pick<TelaSignDeps, 'store' | 'secret' | 'origin' | 'now'>): SignOffice {
+  const storeP = Promise.resolve(deps.store), now = deps.now ?? (() => Date.now()), mutate = mover(storeP, now);
+  const done = (o: { env?: Envelope; error?: string }) => { if (!o.env) throw new Error(o.error || 'Tela Sign could not do that.'); return o.env; };
+  return {
+    ready: () => !!deps.secret(),
+    draft: async (d) => {
+      if (d.text.length > 200_000) throw new Error('The document is too long to sign online.');
+      const { text, ...rest } = d; const draft: DraftInput = { ...rest, id: `env_${nodeCrypto.randomBytes(10).toString('hex')}`, docHash: sha256Hex(text), pages: text.split('\f').length, body: { text }, now: now() };
+      const wrong = validateDraft(draft); if (wrong.length) throw new Error(wrong[0]);
+      const env = createEnvelope(draft), store = await storeP; if ((await store.claim(env.id, -1)) !== 'ok' || !(await store.put(env))) throw new Error('Couldn’t save. Try again.');
+      return env;
+    },
+    send: async (id) => done(await mutate(id, (e) => send(e, now()))),
+    link: (id, signerId) => signerUrl(deps.origin(), deps.secret(), id, signerId),
+    read: async (id) => { const e = await (await storeP).get(id); return e && expireIfDue(e, now()); },
+    stop: async (id, by, reason) => done(await mutate(id, (e) => voidEnvelope(e, by, reason, now()))),
+  };
+}
+
 // ── Router ───────────────────────────────────────────────────────────────────
 export interface TelaSignDeps {
   authMiddleware: any;
@@ -128,6 +191,8 @@ export interface TelaSignDeps {
   now?: () => number;
   /** Passkeys on Plajah accounts, for signers who seal with a fingerprint, face or Windows Hello. */
   passkeys?: PasskeyStore | Promise<PasskeyStore>;
+  /** Somebody signed or declined. The answer to the signer never waits for this. */
+  onMove?: (env: Envelope) => void | Promise<void>;
 }
 
 const SUPPORTED_AUTH = new Set(['email_link', 'plajah_account']);
@@ -156,35 +221,11 @@ export function createTelaSignRouter(deps: TelaSignDeps): Router {
   const storeP = Promise.resolve(deps.store);
 
   const ctx = (req: any) => ({ ip: String(req.ip || req.socket?.remoteAddress || '').slice(0, 64), userAgent: String(req.get?.('user-agent') || '').slice(0, 256) });
+  const moved = (env: Envelope) => { try { void Promise.resolve(deps.onMove?.(env)).catch((e) => console.error('[tela-sign] onMove', e?.message)); } catch (e: any) { console.error('[tela-sign] onMove', e?.message); } };
   const fail = (res: any, status: number, error: string) => res.status(status).json({ error });
   const noStore = (res: any) => res.setHeader('Cache-Control', 'private, no-store');
 
-  /** Load, apply expiry, run `op`, and save under a version claim. Retries a lost race a few times. */
-  async function mutate(id: string, op: (env: Envelope) => Envelope | Promise<Envelope>): Promise<{ env?: Envelope; status?: number; error?: string }> {
-    const store = await storeP;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const loaded = await store.get(id);
-      if (!loaded) return { status: 404, error: 'Envelope not found.' };
-      let next: Envelope;
-      try {
-        next = await op(expireIfDue(loaded, now()));
-      } catch (e: any) {
-        // Expiry is a real state change even when the requested action is refused.
-        const expired = expireIfDue(loaded, now());
-        if (expired !== loaded && (await store.claim(id, loaded.audit.length)) === 'ok') await store.put(expired);
-        return { status: 409, error: String(e?.message || 'That action isn’t allowed right now.') };
-      }
-      if (next === loaded) return { env: loaded };
-      const c = await store.claim(id, loaded.audit.length);
-      if (c === 'ok') {
-        if (!(await store.put(next))) return { status: 503, error: 'Couldn’t save. Try again.' };
-        return { env: next };
-      }
-      if (c === 'error') return { status: 503, error: 'Couldn’t save. Try again.' };
-      await new Promise((ok) => setTimeout(ok, 40 * (attempt + 1)));
-    }
-    return { status: 409, error: 'Someone else just updated this envelope. Reload and try again.' };
-  }
+  const mutate = mover(storeP, now);
 
   async function asSender(req: any, res: any): Promise<Envelope | null> {
     const env = await (await storeP).get(String(req.params.id));
@@ -274,7 +315,7 @@ export function createTelaSignRouter(deps: TelaSignDeps): Router {
     if (!out.env) return fail(res, out.status!, out.error!);
     const links = out.env.signers.filter((s) => s.role !== 'cc').map((s) => ({
       signerId: s.id, name: s.name, email: s.email,
-      url: `${deps.origin().replace(/\/$/, '')}/?view=sign&env=${encodeURIComponent(out.env!.id)}&s=${encodeURIComponent(s.id)}&t=${signerToken(secret, out.env!.id, s.id)}`,
+      url: signerUrl(deps.origin(), secret, out.env!.id, s.id),
     }));
     noStore(res);
     res.json({ envelope: out.env, links });
@@ -305,6 +346,7 @@ export function createTelaSignRouter(deps: TelaSignDeps): Router {
       const who = await asSigner(req, res, req.body); if (!who) return;
       const out = await mutate(who.env.id, (e) => op(e, who.signer.id, req));
       if (!out.env) return fail(res, out.status!, out.error!);
+      if (path === 'decline') moved(out.env);
       noStore(res); res.json(signerView(out.env, who.signer.id));
     });
 
@@ -346,7 +388,7 @@ export function createTelaSignRouter(deps: TelaSignDeps): Router {
     });
     if (!out.env) return fail(res, out.status!, out.error!);
     if (touched && deps.passkeys) await (await deps.passkeys).touch((touched as any).id, (touched as any).count, now());
-    noStore(res); res.json(signerView(out.env, who.signer.id));
+    noStore(res); res.json(signerView(out.env, who.signer.id)); moved(out.env);
   });
   signerAction('decline', (e, sid, req) => decline(e, sid, str(req.body?.reason, 1000), now()));
 

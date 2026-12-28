@@ -305,7 +305,9 @@ public sealed class PlajahStudioBridgeService
                 int w = outer.Width;
                 int h = outer.Height;
                 string ratio = CalculateAspectRatio(w, h);
-                string resLabel = FormatResolutionLabel(w, h, 60.0);
+                double hz = DisplayTiming.RefreshAt(outer.X + w / 2, outer.Y + h / 2);
+                if (hz <= 0) hz = 60.0;
+                string resLabel = FormatResolutionLabel(w, h, hz);
                 string friendly = da.IsPrimary
                     ? $"Display {i + 1} (Primary · {w}×{h})"
                     : $"Display {i + 1} (Audience/External · {w}×{h})";
@@ -321,7 +323,7 @@ public sealed class PlajahStudioBridgeService
                     Left: outer.X,
                     Top: outer.Y,
                     ScaleFactor: 1.0,
-                    RefreshRate: 60.0,
+                    RefreshRate: hz,
                     AspectRatio: ratio,
                     ResolutionLabel: resLabel
                 ));
@@ -343,6 +345,28 @@ public sealed class PlajahStudioBridgeService
         WebView2 WebView,
         int DisplayIndex
     );
+
+    /// <summary>Outputs whose clips play on Plajah's own engine. Everything else is in _outputWindows.</summary>
+    private readonly Dictionary<string, StagePlayoutWindow> _playoutWindows = new();
+
+    /// <summary>Open an output on the playout engine, or null when it cannot run here (use the ordinary window).</summary>
+    private async System.Threading.Tasks.Task<StagePlayoutWindow?> TryOpenPlayoutAsync(CoreWebView2Environment? env, string outputId, int displayIndex, string title, int targetWidth, int targetHeight)
+    {
+        if (env == null || !StagePlayoutWindow.Available || ResolveTargetDisplay(displayIndex) is not { } display) return null;
+        CloseOutputWindow(outputId);
+        var b = display.OuterBounds;
+        var win = await StagePlayoutWindow.CreateAsync(env, title, b.X, b.Y, targetWidth > 0 ? targetWidth : b.Width, targetHeight > 0 ? targetHeight : b.Height);
+        if (win == null) return null;
+        CloseOutputWindow(outputId); // one opened twice while the page was starting
+        _playoutWindows[outputId] = win;
+        win.Closed += () =>
+        {
+            if (!_playoutWindows.TryGetValue(outputId, out var cur) || !ReferenceEquals(cur, win)) return;
+            _playoutWindows.Remove(outputId);
+            try { OnOutputWindowClosed?.Invoke(outputId); } catch { }
+        };
+        return win;
+    }
 
     private readonly Dictionary<string, OutputWindowEntry> _outputWindows = new();
 
@@ -493,6 +517,14 @@ public sealed class PlajahStudioBridgeService
     {
         try
         {
+            if (await TryOpenPlayoutAsync(env, outputId, displayIndex, title, 0, 0) is { } playout)
+            {
+                await ConfigureOutputCoreAsync(outputId, playout.Core);
+                e.NewWindow = playout.Core;
+                e.Handled = true;
+                return true;
+            }
+
             var entry = CreateOutputWindowShell(outputId, displayIndex, title, 0, 0);
             if (entry == null) return false;
 
@@ -524,6 +556,44 @@ public sealed class PlajahStudioBridgeService
     /// </summary>
     public bool OpenOutputWindow(string outputId, int displayIndex, string feedHtml,
         string title = "Ambo Output", int targetWidth = 0, int targetHeight = 0)
+    {
+        try
+        {
+            // Only the Stage page knows how to drive the engine.
+            if (StagePlayoutWindow.Available && SharedEnvironment != null && feedHtml.Contains("amboOut=", StringComparison.OrdinalIgnoreCase)
+                && Uri.TryCreate(feedHtml, UriKind.Absolute, out var page) && page.Scheme is "https" or "http")
+            {
+                _ = OpenPlayoutOrOrdinaryAsync(outputId, displayIndex, feedHtml, title, targetWidth, targetHeight);
+                return true;
+            }
+            return OpenOrdinaryOutputWindow(outputId, displayIndex, feedHtml, title, targetWidth, targetHeight);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async System.Threading.Tasks.Task OpenPlayoutOrOrdinaryAsync(string outputId, int displayIndex, string feed, string title, int w, int h)
+    {
+        try
+        {
+            if (await TryOpenPlayoutAsync(SharedEnvironment, outputId, displayIndex, title, w, h) is { } win)
+            {
+                await ConfigureOutputCoreAsync(outputId, win.Core);
+                win.Core.Navigate(NormalizeLocalShellUrl(feed));
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[OutputWindow] playout: {ex.Message}");
+            CloseOutputWindow(outputId);
+        }
+        OpenOrdinaryOutputWindow(outputId, displayIndex, feed, title, w, h);
+    }
+
+    private bool OpenOrdinaryOutputWindow(string outputId, int displayIndex, string feedHtml, string title, int targetWidth, int targetHeight)
     {
         try
         {
@@ -574,6 +644,7 @@ public sealed class PlajahStudioBridgeService
     {
         try
         {
+            if (_playoutWindows.TryGetValue(outputId, out var playout)) playout.Dispose();
             if (_outputWindows.TryGetValue(outputId, out var entry))
             {
                 _outputWindows.Remove(outputId);
@@ -590,6 +661,7 @@ public sealed class PlajahStudioBridgeService
     {
         try
         {
+            foreach (var win in _playoutWindows.Values.ToList()) win.Dispose();
             foreach (var entry in _outputWindows.Values.ToList())
             {
                 try { entry.NativeWindow.Close(); }
@@ -601,13 +673,13 @@ public sealed class PlajahStudioBridgeService
     }
 
     /// <summary>Get the list of currently open output window IDs.</summary>
-    public List<string> GetOpenOutputIds() => _outputWindows.Keys.ToList();
+    public List<string> GetOpenOutputIds() => _outputWindows.Keys.Concat(_playoutWindows.Keys).ToList();
 
     /// <summary>Check if a specific output window is open.</summary>
-    public bool IsOutputWindowOpen(string outputId) => _outputWindows.ContainsKey(outputId);
+    public bool IsOutputWindowOpen(string outputId) => _outputWindows.ContainsKey(outputId) || _playoutWindows.ContainsKey(outputId);
 
     /// <summary>Get count of open output windows.</summary>
-    public int OutputWindowCount => _outputWindows.Count;
+    public int OutputWindowCount => _outputWindows.Count + _playoutWindows.Count;
 
     // ── Backward Compatibility ────────────────────────────────────────────────
     // Keep the old single-window API working by delegating to the new system.

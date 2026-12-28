@@ -18,8 +18,8 @@ import fs from 'fs/promises';
 import { Readable } from 'stream';
 import { readFileSync, existsSync } from 'fs';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { buildProgramGuide, buildXmltv, buildMrss, nowAndNext, type EpgSlot, type EpgChannel, type MrssItem } from './services/fastChannelEpg';
-import { slotDurationSec } from './services/fastChannelTimeline';
+import { buildProgramGuide, buildXmltv, buildMrss, nowAndNext, type EpgChannel, type MrssItem } from './services/fastChannelEpg';
+import { playoutSlots } from './services/fastChannelTimeline';
 import { resolveLine as resolveInventoryLine, planDecrement as planDecrementInventory, variantStockSeed as variantStockSeedInventory, isTracked as isTrackedInventory, isSafeVariantId as isSafeVariantIdInventory } from './services/inventoryCore';
 import { computeTax, parseTaxSettings, normalizeTaxClass, type TaxSettings } from './services/taxCore';
 import { shouldPushChatMessage } from './services/chat/chatCore';
@@ -99,10 +99,13 @@ import { createPodRouter, fulfillPodOrderFromStripe } from './routes/pod';
 import { createBookVaultRouter } from './routes/bookVault';
 import { createMusicDownloadRouter } from './routes/musicDownload';
 import { createFastVoteRouter } from './routes/fastVote';
+import { createFastLiveFeedRouter } from './routes/fastLiveFeed';
+import { createFastAdsRouter } from './routes/fastAds';
+import { firestoreAdStore } from './services/fast/adStore';
 import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
 import { createMuseumRouter } from './routes/museum';
 import { createTerraLawRouter } from './routes/terraLaw';
-import { createTelaSignRouter, firestoreSignStore } from './routes/telaSign';
+import { createSignOffice, createTelaSignRouter, firestoreSignStore } from './routes/telaSign';
 import { createPasskeyRouter, firestorePasskeyStore } from './routes/passkeys';
 import { createDataCommonsRouter } from './routes/dataCommons';
 import { createMusicLawRouter } from './routes/musicLaw';
@@ -7348,18 +7351,8 @@ async function startServer() {
       .filter((c: any) => c && c.ownerId)
       .map((c: any) => ({ id: `plajah.${c.ownerId}`, name: c.name || 'Channel', number: c.number, category: c.category, logoUrl: c.logoUrl }));
   };
-  const slotsFor = async (ownerId: string): Promise<EpgSlot[]> => {
-    const sched: any = await firestoreRead('fast_channel_schedules', ownerId);
-    // A schedule can hold an empty slot (a removed item); one of those must not take the whole guide down.
-    const slots: any[] = Array.isArray(sched?.slots) ? sched.slots.filter(Boolean) : [];
-    return slots
-      .map(s => ({
-        title: s.videoTitle || s.bumperTitle || (s.type === 'AD_BREAK' ? 'Ad Break' : s.type === 'LIVE_INTERRUPT' ? 'Live' : 'Program'),
-        // EXACT seconds via the shared resolver, so the guide's wall-clock matches the player's.
-        durationSec: slotDurationSec(s),
-      }))
-      .filter(s => s.title);
-  };
+  // Read whole: the short way of reading drops everything inside a slot, and with it every programme and break.
+  const scheduleFor = async (ownerId: string): Promise<any> => firestoreGetDeep('fast_channel_schedules', ownerId);
 
   // GET /api/fast/lineup.json — the channel lineup (number/name/category/logo).
   app.get('/api/fast/lineup.json', async (_req, res) => {
@@ -7377,7 +7370,7 @@ async function startServer() {
       const from = Date.now();
       const entries = await Promise.all(channels.map(async (channel) => {
         const ownerId = channel.id.replace(/^plajah\./, '');
-        const programmes = buildProgramGuide(await slotsFor(ownerId), from, 24);
+        const programmes = buildProgramGuide(await scheduleFor(ownerId), from, 24);
         return { channel, programmes };
       }));
       res.set('Access-Control-Allow-Origin', '*');
@@ -7409,14 +7402,14 @@ async function startServer() {
     } catch (e: any) { res.status(500).type('application/xml').send(`<!-- mrss error: ${e.message} -->`); }
   });
 
-  // GET /api/fast/:ownerId/now.json — deterministic "on now + next" for one channel, from the same
-  // epoch-anchored loop the player and the XMLTV guide use. Handy for a guide UI or a poster overlay.
+  // GET /api/fast/:ownerId/now.json — deterministic "on now + next" for one channel, by the same
+  // rules the player and the XMLTV guide use. Handy for a guide UI or a poster overlay.
   app.get('/api/fast/:ownerId/now.json', async (req, res) => {
     try {
       const ownerId = String(req.params.ownerId);
       const meta: any = await firestoreRead('fast_channels', ownerId);
       if (!meta || meta.isPublished === false) return res.status(404).json({ error: 'channel not found' });
-      const { now, next } = nowAndNext(await slotsFor(ownerId), Date.now());
+      const { now, next } = nowAndNext(await scheduleFor(ownerId), Date.now());
       res.set('Access-Control-Allow-Origin', '*');
       res.set('Cache-Control', 'no-store');
       res.json({ channel: { id: `plajah.${ownerId}`, name: meta.name || 'Channel', number: meta.number, category: meta.category }, now: now || null, next: next || null });
@@ -7436,9 +7429,19 @@ async function startServer() {
     return text;
   };
   const rawSlotsFor = async (ownerId: string): Promise<any[]> => {
-    const sched: any = await firestoreRead('fast_channel_schedules', ownerId);
-    return Array.isArray(sched?.slots) ? sched.slots.filter(Boolean) : [];
+    // Today's list on the station's own clock, as the player picks it.
+    return playoutSlots(await scheduleFor(ownerId), Date.now());
   };
+
+  // A channel's own live feed from the playout server, through Plajah's live origin.
+  const fastLiveFeed = createFastLiveFeedRouter({ authMiddleware, limiter: apiLimiter, isAdmin: isPlatformAdminReq, read: (c, id) => firestoreGetDeep(c, id), patch: (c, id, f) => firestorePatchDeep(c, id, f), query: (c, f, n) => fsQueryDocs(c, f as any, n) });
+  app.use(fastLiveFeed.router);
+  // Its own advertising: orders, placing, proof and invoices. Playout servers use the same channel key.
+  // Orders and affidavits are signed with Tela Sign.
+  const signStore = firestoreSignStore(); const signOrigin = () => process.env.VITE_APP_URL || 'https://plajah.com';
+  const fastAds = createFastAdsRouter({ authMiddleware, limiter: apiLimiter, isAdmin: isPlatformAdminReq, store: firestoreAdStore(firestoreAuthHeaders), schedule: scheduleFor, keyOk: fastLiveFeed.keyOk, billing: (id) => firestoreGetDeep('billingInvoices', id), origin: signOrigin,
+    sign: createSignOffice({ store: signStore, secret: () => process.env.TELA_SIGN_SECRET || '', origin: signOrigin }), mail: async (to, m, reply) => sendViaResend(to, (await import('./services/notify/emailNotifyCore')).renderEmail(m), undefined, undefined, reply) });
+  app.use(fastAds.router);
 
   // GET /api/fast/lineup.m3u8 — standards M3U channel lineup (companion to epg.xml; tvg-id matches).
   app.get('/api/fast/lineup.m3u8', async (req, res) => {
@@ -7452,13 +7455,15 @@ async function startServer() {
     } catch (e: any) { res.status(500).send(`#EXTM3U\n# error: ${e.message}\n`); }
   });
 
-  // GET /api/fast/:ownerId/stream.m3u8 — the channel's linear HLS origin. Stitches the Mux content
-  // programmes into one rolling live playlist; falls back to a redirect to the current programme.
+  // GET /api/fast/:ownerId/stream.m3u8 — the channel's linear HLS origin: its live feed when it has one.
+  // Otherwise old Mux programmes are stitched into one rolling playlist, or the current one is redirected to.
   app.get('/api/fast/:ownerId/stream.m3u8', async (req, res) => {
     try {
       const ownerId = String(req.params.ownerId);
       const meta: any = await firestoreRead('fast_channels', ownerId);
       if (!meta || meta.isPublished === false) return res.status(404).type('application/x-mpegURL').send('#EXTM3U\n# channel not found\n');
+      const feed = await fastLiveFeed.feedOf(ownerId);
+      if (feed) return res.set('Access-Control-Allow-Origin', '*').set('Cache-Control', 'no-store').redirect(302, feed);
       const slots = await rawSlotsFor(ownerId);
       const now = Date.now();
       const playlist = await buildLinearMediaPlaylist({ slots: slots as any, atMs: now, fetchText: fetchPlaylistCached }).catch(() => null);
@@ -16606,7 +16611,7 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     origin: () => process.env.VITE_APP_URL || 'https://plajah.com',
   }));
   app.use(createTelaSignRouter({
-    authMiddleware, limiter: apiLimiter, store: firestoreSignStore(), passkeys: passkeyStore,
+    authMiddleware, limiter: apiLimiter, store: signStore, passkeys: passkeyStore, onMove: fastAds.onMove,
     optionalUid: async (req: any) => {
       const h = String(req.headers.authorization || '');
       return h.startsWith('Bearer ') ? ((await verifyFirebaseToken(h.slice(7)))?.uid ?? null) : null;

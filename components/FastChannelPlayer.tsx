@@ -3,9 +3,11 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Play, Pause, Volume2, VolumeX, SkipForward, SkipBack, Tv, X, Radio, Wifi } from 'lucide-react';
 import Hls from 'hls.js';
 import { UserProfile, FastChannelSchedule, FastChannelSlot } from '../types';
-import { fetchFastChannelVideos, fetchFastChannelSchedule, auth } from '../services/backendService';
+import { fetchFastChannelVideos, fetchFastChannelSchedule, watchFastChannelSchedule, auth } from '../services/backendService';
 import { checkMembership } from '../services/sanctuaryService';
-import { resolveSlotMedia, slotIsPlayable, slotsFromVideos, activeDaySlots, dayAnchoredPosition, linearPositionMidnight, isEmbedUrl, hasPlayableProgramme, sanitizeScheduleForPlayout, nextPlayableSlotIndex, isPlayableProgrammeSlot } from '../services/fastChannelTimeline';
+import { useLiveFeed } from '../services/fast/liveFeed';
+import { attachLiveHls } from '../services/liveHlsPlayback';
+import { resolveSlotMedia, slotIsPlayable, slotsFromVideos, activeDaySlots, dayAnchoredPosition, linearPositionMidnight, isEmbedUrl, hasPlayableProgramme, sanitizeScheduleForPlayout, nextPlayableSlotIndex, isPlayableProgrammeSlot, liveCutIn, localMidnightMs } from '../services/fastChannelTimeline';
 import { hlsTuning, capLevelsToPanel } from '../services/hlsTuning';
 import { now as clockNow } from '../services/platformClock';
 import AdBreakBumper from './tv/AdBreakBumper';
@@ -61,6 +63,9 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
   const [offAirResumeMs, setOffAirResumeMs] = useState<number | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const loadedRef = useRef('');       // the channel already on screen: a reload must not blank it
+  const slotsRef = useRef<FastChannelSlot[]>([]);
+  const breakStartRef = useRef(0);   // when the current slot began (station seconds), so every viewer gets the same break
   const joinOffsetRef = useRef(0);   // seconds to seek into the joined slot (consumed once)
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const interruptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -75,10 +80,18 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
   const hasLiveFeed = Boolean(profile.liveStreamConfig?.streamUrl && profile.liveStreamConfig?.isActive);
   const liveEmbedUrl = profile.liveStreamConfig?.streamUrl ? buildEmbedUrl(profile.liveStreamConfig.streamUrl) : '';
 
+  // The channel's own live feed, when it has one and it is healthy; otherwise the schedule plays on this device.
+  // Members see programmes the feed cannot carry, so a channel that has any keeps to the schedule for them.
+  const feedVideoRef = useRef<HTMLVideoElement>(null);
+  const [memberExtras, setMemberExtras] = useState(false);
+  const feed = useLiveFeed(memberExtras || isLoading ? undefined : profile.uid, () => feedVideoRef.current);
+  const feedOn = !!feed.url && activeView === 'FAST';
+
   const [scheduleVersion, setScheduleVersion] = useState(0);
   useEffect(() => {
     const load = async () => {
-      setIsLoading(true);
+      const first = loadedRef.current !== profile.uid;
+      if (first) setIsLoading(true);
       const me = auth.currentUser?.uid;
       const [vids, schedule, isMember] = await Promise.all([
         fetchFastChannelVideos(profile.uid),
@@ -122,6 +135,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
         }
         return s;
       });
+      setMemberExtras(isMember && built.some(s => !!s.videoId && exclusiveIds.has(s.videoId)));
       if (!isMember) built = built.filter(s => !(s.videoId && exclusiveIds.has(s.videoId)));
 
       // Sanitize the schedule for playout: collapses consecutive ad breaks, enforces duration floors,
@@ -140,58 +154,80 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
         if ('offAir' in pos && pos.offAir) {
           setOffAirResumeMs(Date.now() + pos.resumesInSec * 1000);
         } else {
-          joinOffsetRef.current = pos.offsetSec;
-          setCurrentIndex(pos.index);
+          setOffAirResumeMs(null);
+          const at = clockNow(), on = pos as { index: number; offsetSec: number };
+          // Reloaded while watching: the same programme in the same place just keeps playing.
+          setCurrentIndex(prev => {
+            const was = slotsRef.current[prev], next = built[on.index];
+            if (!first && prev === on.index && was?.id === next?.id && was?.videoUrl === next?.videoUrl) return prev;
+            joinOffsetRef.current = on.offsetSec;
+            breakStartRef.current = Math.floor(at / 1000) - on.offsetSec;
+            return on.index;
+          });
         }
+        slotsRef.current = built;
       } else if (profile.liveStreamConfig?.fastChannelUrl && !isEmbedUrl(profile.liveStreamConfig.fastChannelUrl)) {
         // FAST plays platform/stream media only — never a fragile YouTube/Twitch embed.
         setHasExternalUrl(true);
       }
+      loadedRef.current = profile.uid;
       setIsLoading(false);
     };
     load();
   }, [profile.uid, scheduleVersion]);
 
-  // A channel with Fan Vote slots changes on its own (the winner is written when voting closes):
-  // re-check every few minutes and reload when the schedule changed, so an early tune-in airs it.
+  // The broadcaster changed the schedule, or a vote filled a slot: take it at once. A cut to live is only
+  // that, and leaves the programme list alone.
   useEffect(() => {
-    if (!(channelSchedule as any)?.hasVoteSlots) return;
-    const seen = (channelSchedule as any).lastUpdated || 0;
-    const t = setInterval(async () => {
-      const fresh = await fetchFastChannelSchedule(profile.uid).catch(() => null);
-      if (fresh && ((fresh as any).lastUpdated || 0) !== seen) setScheduleVersion(v => v + 1);
-    }, 4 * 60_000);
+    const list = (s: any) => JSON.stringify([s?.slots, s?.weeklySlots, s?.midnightAnchored, s?.timezone]);
+    let seen: string | null = null;
+    return watchFastChannelSchedule(profile.uid, (fresh) => {
+      const now = list(fresh);
+      if (seen !== null && seen !== now) setScheduleVersion(v => v + 1);
+      seen = now;
+      setChannelSchedule(prev => (prev && fresh && JSON.stringify(prev.pendingLiveInterrupt) !== JSON.stringify(fresh.pendingLiveInterrupt) ? { ...prev, pendingLiveInterrupt: fresh.pendingLiveInterrupt } : prev));
+    });
+  }, [profile.uid]);
+
+  // Past the station's midnight another weekday's list may apply.
+  useEffect(() => {
+    if (!channelSchedule) return;
+    let day = localMidnightMs(clockNow(), channelSchedule.timezone);
+    const t = setInterval(() => {
+      const d = localMidnightMs(clockNow(), channelSchedule.timezone);
+      if (d !== day) { day = d; setScheduleVersion(v => v + 1); }
+    }, 1000);
     return () => clearInterval(t);
-  }, [channelSchedule, profile.uid]);
+  }, [channelSchedule]);
 
   // Ad-hoc scheduled live interrupt (pendingLiveInterrupt) — separate from LIVE_INTERRUPT slots in
-  // the schedule (those air inline as the loop reaches them). This is the "cut to live NOW" path.
+  // the schedule (those air inline as the loop reaches them). This is the "cut to live NOW" path, also for a
+  // viewer who tunes in while it is running.
   useEffect(() => {
-    if (!channelSchedule?.pendingLiveInterrupt || !hasLiveFeed) return;
-    const { scheduledAt, maxDurationSeconds, membersOnly } = channelSchedule.pendingLiveInterrupt;
-    if (membersOnly && !viewerIsMember) return;
-    const msUntil = scheduledAt - Date.now();
-    if (msUntil < 0) return;
-
-    interruptTimerRef.current = setTimeout(() => {
-      setActiveView('LIVE');
-      setLiveInterruptActive(true);
-      if (maxDurationSeconds) {
-        returnTimerRef.current = setTimeout(() => {
-          setActiveView('FAST');
-          setLiveInterruptActive(false);
-        }, maxDurationSeconds * 1000);
-      }
-    }, msUntil);
-
+    const cut = hasLiveFeed ? liveCutIn(channelSchedule, clockNow()) : null;
+    if (!cut || (cut.membersOnly && !viewerIsMember)) return;
+    const back = () => { setActiveView('FAST'); setLiveInterruptActive(false); };
+    interruptTimerRef.current = setTimeout(() => { setActiveView('LIVE'); setLiveInterruptActive(true); }, Math.max(0, cut.startMs - clockNow()));
+    returnTimerRef.current = setTimeout(back, cut.stopMs - clockNow());
     return () => {
       if (interruptTimerRef.current) clearTimeout(interruptTimerRef.current);
       if (returnTimerRef.current) clearTimeout(returnTimerRef.current);
+      if (clockNow() >= cut.startMs) back(); // called off, or changed: the next run cuts in again if it should
     };
-  }, [channelSchedule, hasLiveFeed, viewerIsMember]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(channelSchedule?.pendingLiveInterrupt), hasLiveFeed, viewerIsMember]);
 
   const currentSlot = slots[currentIndex];
-  const media = currentSlot ? resolveSlotMedia(currentSlot) : null;
+  // A programme whose file will not play is covered by Plajah FM until the next one is due. Jumping to another
+  // slot would leave the schedule, and with several dead files it jumps back and forth without end.
+  const [brokenAiring, setBrokenAiring] = useState('');
+  const airing = `${currentSlot?.id}|${breakStartRef.current}`;
+  const resolved = currentSlot ? resolveSlotMedia(currentSlot) : null;
+  const media = resolved && resolved.kind === 'MEDIA' && brokenAiring === airing ? { ...resolved, kind: 'FM' as const } : resolved;
+  const coverSlot = useCallback(() => {
+    joinOffsetRef.current = Math.max(0, Math.floor(clockNow() / 1000) - breakStartRef.current);
+    setBrokenAiring(`${currentSlot?.id}|${breakStartRef.current}`);
+  }, [currentSlot?.id]);
 
   // The next 3 real programmes after the current slot (skip ads/bumpers), for the coming-up-next bumper.
   const upNext: UpNextItem[] = (() => {
@@ -253,6 +289,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
       }
 
       joinOffsetRef.current = nextOffset;
+      breakStartRef.current = Math.floor(clockNow() / 1000) - nextOffset;
       return nextIndex;
     });
     setCurrentTime(0);
@@ -261,17 +298,39 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
   }, [slots, channelSchedule]);
 
   const goBack = useCallback(() => {
+    joinOffsetRef.current = 0; breakStartRef.current = Math.floor(clockNow() / 1000);
     setCurrentIndex(prev => (slots.length ? (prev - 1 + slots.length) % slots.length : 0));
     setCurrentTime(0);
     setDuration(0);
     setIsPaused(false);
   }, [slots.length]);
 
+  // Back from a live cut-in or the live tab: the channel has moved on meanwhile. Rejoin where it is now.
+  const wasLiveRef = useRef(false);
+  useEffect(() => {
+    if (activeView === 'LIVE' || feedOn) { wasLiveRef.current = true; return; }
+    if (!wasLiveRef.current || !slots.length) return;
+    wasLiveRef.current = false;
+    const at = clockNow(), tz = channelSchedule?.timezone;
+    const pos = channelSchedule?.midnightAnchored ? linearPositionMidnight(slots, at, tz) : dayAnchoredPosition(slots, at, tz);
+    if ('offAir' in pos && pos.offAir) { setOffAirResumeMs(Date.now() + pos.resumesInSec * 1000); return; }
+    const on = pos as { index: number; offsetSec: number };
+    joinOffsetRef.current = on.offsetSec;
+    breakStartRef.current = Math.floor(at / 1000) - on.offsetSec;
+    setCurrentIndex(on.index);
+  }, [activeView, feedOn, slots, channelSchedule]);
+
+  useEffect(() => {
+    const v = feedVideoRef.current;
+    if (!feedOn || !feed.url || !v) return;
+    return attachLiveHls(v, feed.url, feed.fail);
+  }, [feedOn, feed.url, feed.fail]);
+
   // Video setup for MEDIA slots. HLS (Mux master or a non-Mux .m3u8) → hls.js with the shared,
   // device-tuned config + per-panel rendition cap (adaptive/auto: startLevel -1, ABR picks up, never
   // decodes more pixels than the panel). Plain mp4 → the element plays it directly.
   useEffect(() => {
-    if (!media || media.kind !== 'MEDIA') return;
+    if (!media || media.kind !== 'MEDIA' || activeView === 'LIVE' || feedOn) return;
     const v = videoRef.current;
     if (!v) return;
     startedRef.current = false;
@@ -279,9 +338,9 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
     skipGuardRef.current = false;
 
     const clearWatch = () => { if (watchdogRef.current) { clearTimeout(watchdogRef.current); watchdogRef.current = null; } };
-    // Skip a dead slot ONCE — a broken/unreachable asset should never hold the channel on black.
-    const skipBroken = () => { if (skipGuardRef.current) return; skipGuardRef.current = true; clearWatch(); advance(); };
-    // Watchdog: if the asset hasn't started within 9s, it's almost certainly unplayable → skip.
+    // Cover a dead slot ONCE: a broken or unreachable asset should never hold the channel on black.
+    const skipBroken = () => { if (skipGuardRef.current) return; skipGuardRef.current = true; clearWatch(); coverSlot(); };
+    // Watchdog: if the asset hasn't started within 9s, it's almost certainly unplayable → cover it.
     clearWatch();
     watchdogRef.current = setTimeout(() => { if (!startedRef.current) skipBroken(); }, 9000);
     const onStarted = () => { startedRef.current = true; clearWatch(); };
@@ -326,25 +385,24 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
       v.removeEventListener('loadeddata', onStarted);
       if (hlsRef.current) { try { hlsRef.current.destroy(); } catch { /* */ } hlsRef.current = null; }
     };
-  }, [currentIndex, hlsSrc, mp4Src, advance]);
+  }, [currentIndex, hlsSrc, mp4Src, coverSlot, activeView, feedOn]);
 
   // Advance driver. MEDIA slots normally advance on the element's `ended` event, but a safety timer
   // guarantees the loop never stalls if `ended` never fires (HLS stall / decode error on a TV). AD
   // and LIVE slots have no media end event, so their timer IS the advance. All timers honor the join
   // offset so a mid-slot join only waits out the remaining time.
   useEffect(() => {
-    if (!media) return;
-    if (media.kind === 'MEDIA' && isPaused) return;  // a paused video shouldn't auto-advance
-    const off = joinOffsetRef.current || 0;
+    if (!media || activeView === 'LIVE') return;
+    if (!feedOn && media.kind === 'MEDIA' && isPaused) return;  // a paused video shouldn't auto-advance
+    // A break or live programme ends by the clock; it has no file of its own to be part way into.
+    const off = media.kind === 'MEDIA' ? (joinOffsetRef.current || 0) : Math.max(0, clockNow() / 1000 - breakStartRef.current);
     const remaining = Math.max(1, media.durationSec - off);
-    // For AD/LIVE the offset is consumed here (no metadata handler will); MEDIA consumes it on seek.
-    if (media.kind !== 'MEDIA') joinOffsetRef.current = 0;
     // AD advances primarily via the bumper's onComplete; this backup timer is tight (+1.5s) so the break
     // always ends promptly without schedule drift even if the bumper never fires. MEDIA gets +2s grace.
     const grace = media.kind === 'MEDIA' ? 2 : media.kind === 'AD' ? 1.5 : 0;
     const t = setTimeout(advance, (remaining + grace) * 1000);
     return () => clearTimeout(t);
-  }, [currentIndex, media?.kind, media?.durationSec, isPaused, advance]);
+  }, [currentIndex, media?.kind, media?.durationSec, isPaused, advance, activeView, feedOn]);
 
 
   const resetControlsTimer = useCallback(() => {
@@ -385,10 +443,10 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
   }, [onClose]);
 
   const togglePlayback = useCallback(() => {
-    const v = videoRef.current;
+    const v = feedOn ? feedVideoRef.current : videoRef.current;
     if (!v) return;
     isPaused ? v.play() : v.pause();
-  }, [isPaused]);
+  }, [isPaused, feedOn]);
 
   // Program guide entries — only the real content slots (skip bumpers/ads), each pointing at its slot.
   const contentEntries = slots
@@ -531,11 +589,16 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
       onClick={resetControlsTimer}
     >
       {/* Media layer — the current slot decides what renders. */}
-      {(media?.kind === 'AD' || media?.kind === 'FM') ? (
+      {feedOn ? (
+        <video key="feed" ref={feedVideoRef} className="w-full h-full object-contain" autoPlay muted={isMuted} playsInline
+          onPlay={() => setIsPaused(false)} onPause={() => setIsPaused(true)} onEnded={feed.fail} />
+      ) : (media?.kind === 'AD' || media?.kind === 'FM') ? (
         <AdBreakBumper
-          key={`ad-${currentIndex}`}
+          key={`ad-${currentIndex}-${breakStartRef.current}`}
           channelName={channelName}
-          durationSec={Math.max(3, (media.durationSec || 60) - (joinOffsetRef.current || 0))}
+          durationSec={Math.max(3, media.durationSec || 60)}
+          joinSec={joinOffsetRef.current || 0}
+          breakKey={`${profile.uid}|${currentSlot?.id}|${breakStartRef.current}`}
           upcoming={upNext}
           logoUrl={profile.photoURL || undefined}
           onComplete={advance}
@@ -577,7 +640,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
           onEnded={advance}
           onPlay={() => setIsPaused(false)}
           onPause={() => setIsPaused(true)}
-          onError={() => { if (!startedRef.current && !skipGuardRef.current) { skipGuardRef.current = true; advance(); } }}
+          onError={() => { if (!startedRef.current && !skipGuardRef.current) { skipGuardRef.current = true; coverSlot(); } }}
         />
       )}
 
@@ -730,7 +793,7 @@ const FastChannelPlayer: React.FC<FastChannelPlayerProps> = ({ profile, onClose 
                 return (
                   <button
                     key={slot.id}
-                    onClick={() => { joinOffsetRef.current = 0; setCurrentIndex(index); setShowEPG(false); }}
+                    onClick={() => { joinOffsetRef.current = 0; breakStartRef.current = Math.floor(clockNow() / 1000); setCurrentIndex(index); setShowEPG(false); }}
                     className={`w-full flex items-start gap-4 px-6 py-4 border-b border-white/5 transition-colors text-left ${
                       isCurrent ? 'bg-white/10' : 'hover:bg-white/5'
                     } ${isPast ? 'opacity-40' : ''}`}

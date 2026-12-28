@@ -5920,6 +5920,9 @@ export interface FastChannelSchedule {
    *  the next asset would cross midnight the channel shows a "Schedule resumes at midnight" card until
    *  00:00, then restarts. Off = the classic continuous epoch-anchored loop. */
   midnightAnchored?: boolean;
+  /** One date only ('YYYY-MM-DD' on the station's calendar): a holiday, a special, a planned week. Goes before
+   *  `weeklySlots`; past dates are dropped at the next publish (services/fast/weekPlan). */
+  dateSlots?: Record<string, FastChannelSlot[]>;
   /** 'tv' (default) or 'radio' — the same scheduler organizes both linear channels and radio stations. */
   stationKind?: 'tv' | 'radio';
   // Pending live interrupt

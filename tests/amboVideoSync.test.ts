@@ -244,4 +244,23 @@ describe('videoSync runtime', () => {
     await say({ pos: 5 }); assert.ok(Math.abs(v.currentTime - 5) < 0.5);   // a second move right after the first
     off(); studio.close(); ear.close(); _resetVideoSyncForTests();
   });
+  test('when a jump froze the picture, later drift is made up by speed unless it is hopeless', async () => {
+    _resetVideoSyncForTests(); setVideoSyncRole('follower');
+    const real = Date.now; let skip = 0; Date.now = () => real() + skip;
+    const studio = new BroadcastChannel(VIDEO_SYNC_CHANNEL), ear = new BroadcastChannel(VIDEO_SYNC_CHANNEL); let got: () => void = () => {};
+    for (const c of [studio, ear]) (c as any).unref?.();
+    ear.onmessage = e => { if (e.data?.type === 'VSYNC') got(); };
+    const say = (pos: number) => new Promise<void>(r => { got = () => setTimeout(r, 60); studio.postMessage({ type: 'VSYNC', at: Date.now(), items: [T({ key: 'k', anchorMs: Date.now(), pos })] }); });
+    const v = new FakeVideo(); v.paused = false; v.currentTime = 1;
+    const off = attachVideo(asEl(v), { key: 'k', master: false });
+    try {
+      await new Promise(r => setTimeout(r, 100));
+      await say(4); assert.ok(v.currentTime > 3.9);                     // first time out: jump
+      skip += 2500; v.dispatchEvent(new Event('seeked'));               // it took 2.5 s to land
+      skip += 6000; v.currentTime = 10;
+      await say(13); assert.equal(v.currentTime, 10); assert.ok(v.playbackRate > 1.1);
+      skip += 6000;
+      await say(40); assert.ok(v.currentTime > 39);                     // 30 s out: only a jump gets there
+    } finally { Date.now = real; off(); studio.close(); ear.close(); _resetVideoSyncForTests(); }
+  });
 });

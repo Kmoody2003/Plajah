@@ -4,7 +4,7 @@ import { cleanDescription } from '../../utils/description';
 import { Radio, Tv, Play, ChevronLeft, ChevronRight, FlaskConical, Clock } from 'lucide-react';
 import type { LiveFeed } from '../../types';
 import { fetchFastChannelSchedule, fetchFastChannelVideos, fetchVideoById, type FastChannelListing } from '../../services/backendService';
-import { activeDaySlots, dayAnchoredPosition, linearPositionMidnight, slotDurationSec, resolveSlotMedia, backfillScheduleDurations } from '../../services/fastChannelTimeline';
+import { scheduleGrid, resolveSlotMedia, backfillScheduleDurations } from '../../services/fastChannelTimeline';
 import { exactDurationSec } from '../../services/mediaTimebase';
 import { now as clockNow } from '../../services/platformClock';
 import { ACTIVE_SCIENCE_STREAMS } from '../scienceStreams';
@@ -113,35 +113,29 @@ const PlajahEpgGuide: React.FC<Props> = ({ feeds, fastChannels, onTune, onClose,
   // channels around the selection are fetched, SCHED_CONCURRENCY at a time, and rows fill in as
   // each lands. Scrolling the guide pulls in the next screenful.
   const schedCache = useRef<Map<string, any>>(new Map());
+  const vidsCache = useRef<Map<string, any[]>>(new Map());
   const inflight = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
   const [schedVersion, setSchedVersion] = useState(0);
 
-  const buildFastRow = useCallback((sched: any): Program[] => {
-    const slots = activeDaySlots(sched, windowStart);
-    if (!slots.length) return [];
-    // On the CHANNEL's clock, like playout — a viewer in another zone sees the same programme.
-    const pos = sched?.midnightAnchored ? linearPositionMidnight(slots, windowStart, sched?.timezone) : dayAnchoredPosition(slots, windowStart, sched?.timezone);
-    if ('offAir' in pos) return [];
-    let cursor = windowStart - pos.offsetSec * 1000;
-    let i = pos.index, guard = 0;
+  const buildFastRow = useCallback((sched: any, vids?: any[]): Program[] => {
     const out: Program[] = [];
-    while (cursor < windowEnd && guard < 240) {
-      const s = slots[i % slots.length];
-      const dur = slotDurationSec(s) * 1000;
+    // The same list the players run from: midnight changes and clean-up included.
+    for (const { slot: s, startMs, stopMs } of scheduleGrid(sched, windowStart, windowEnd, vids)) {
+      if (!s) continue; // off air until the station's midnight
       // FM blocks are real scheduled programming, so they get their own guide row like any show.
       const prev = out[out.length - 1];
       if ((s.type === 'VIDEO' || s.type === 'PUBLIC_DOMAIN') && s.videoId && prev?.videoId === s.videoId && (s as any).videoStartSec > 0) {
-        prev.endMs += dur; // next segment of the same programme (after a mid-roll break)
+        prev.endMs = stopMs; // next segment of the same programme (after a mid-roll break)
         prev.isNow = prev.startMs <= nowTick && nowTick < prev.endMs;
       } else if (s.type === 'VIDEO' || s.type === 'PUBLIC_DOMAIN' || s.type === 'LIVE_INTERRUPT' || s.type === 'FM_BLOCK') {
         const m = resolveSlotMedia(s);
-        out.push({ title: m.title, startMs: cursor, endMs: cursor + dur, isNow: cursor <= nowTick && nowTick < cursor + dur, videoId: s.videoId, thumbnail: m.thumbnail || (m.muxPlaybackId ? `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?width=480&time=5` : undefined), kind: s.type });
-      } else if (out.length) {
-        out[out.length - 1].endMs += dur; // roll ad/bumper into the previous programme so time stays continuous
+        out.push({ title: m.title, startMs, endMs: stopMs, isNow: startMs <= nowTick && nowTick < stopMs, videoId: s.videoId, thumbnail: m.thumbnail || (m.muxPlaybackId ? `https://image.mux.com/${m.muxPlaybackId}/thumbnail.jpg?width=480&time=5` : undefined), kind: s.type });
+      } else if (prev) {
+        prev.endMs = stopMs; // roll ad/bumper into the previous programme so time stays continuous
+        prev.isNow = prev.startMs <= nowTick && nowTick < prev.endMs;
       }
-      cursor += dur; i++; guard++;
     }
     return out;
   }, [windowStart, windowEnd, nowTick]);
@@ -158,6 +152,7 @@ const PlajahEpgGuide: React.FC<Props> = ({ feeds, fastChannels, onTune, onClose,
           ]);
           const durMap = new Map((vids as any[]).map(v => [v.id, Math.round(exactDurationSec(v))]));
           schedCache.current.set(ownerId, sch ? backfillScheduleDurations(sch, durMap) : null);
+          vidsCache.current.set(ownerId, vids as any[]);
         } finally {
           inflight.current.delete(ownerId);
           if (mountedRef.current) setSchedVersion(v => v + 1);
@@ -172,7 +167,7 @@ const PlajahEpgGuide: React.FC<Props> = ({ feeds, fastChannels, onTune, onClose,
     const next: Record<string, Program[]> = {};
     for (const ch of channels) {
       if (ch.kind === 'fast' && ch.ownerId) {
-        if (schedCache.current.has(ch.ownerId)) next[ch.id] = buildFastRow(schedCache.current.get(ch.ownerId));
+        if (schedCache.current.has(ch.ownerId)) next[ch.id] = schedCache.current.get(ch.ownerId) ? buildFastRow(schedCache.current.get(ch.ownerId), vidsCache.current.get(ch.ownerId)) : [];
       } else if (ch.kind === 'live') {
         next[ch.id] = [{ title: ch.feed?.title || 'Live now', startMs: windowStart, endMs: windowEnd + DAY_MS, isNow: true, kind: 'LIVE' }];
       } else {

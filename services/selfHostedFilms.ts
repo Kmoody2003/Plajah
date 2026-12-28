@@ -7,6 +7,7 @@
  */
 
 import { MUX_FILM_REGISTRY } from '../data/muxFilmRegistry';
+import { ownCopy } from './video/ownCopy';
 
 export interface SelfHostedFilmEntry {
   identifier: string;
@@ -15,22 +16,17 @@ export interface SelfHostedFilmEntry {
   muxAssetId?: string;
   subtitles?: Array<{ srclang: string; label: string; url: string }>;
   thumbnailUrl?: string;
-  sourceType: 'LOCAL_VAULT' | 'R2' | 'S3' | 'MUX';
+  sourceType: 'LOCAL_VAULT' | 'R2' | 'S3' | 'MUX' | 'BUNNY';
   isAvailable: boolean;
   sizeBytes?: number;
 }
 
-// In-memory or locally overridden self-hosted films map, seeded with the committed
-// Mux registry so every curated film resolves to HLS on first click (and on servers
-// with no film vault on disk).
+// In-memory or locally overridden self-hosted films map, seeded with our own copies so
+// they resolve to HLS on first click (and on servers with no film vault on disk).
+// Mux is gone: a film we hold no copy of plays from its original archive file instead.
 export const SELF_HOSTED_FILMS: Record<string, SelfHostedFilmEntry> = Object.fromEntries(
-  Object.entries(MUX_FILM_REGISTRY).map(([identifier, mux]) => [identifier, {
-    identifier,
-    videoUrl: `https://stream.mux.com/${mux.muxPlaybackId}.m3u8`,
-    muxPlaybackId: mux.muxPlaybackId,
-    muxAssetId: mux.muxAssetId,
-    sourceType: 'MUX' as const,
-    isAvailable: true,
+  Object.keys(MUX_FILM_REGISTRY).filter(identifier => ownCopy.byFilm(identifier)).map(identifier => [identifier, {
+    identifier, videoUrl: ownCopy.byFilm(identifier), sourceType: 'BUNNY' as const, isAvailable: true,
   }]),
 );
 
@@ -38,6 +34,10 @@ export const SELF_HOSTED_FILMS: Record<string, SelfHostedFilmEntry> = Object.fro
  * Register a downloaded or Mux-ingested film into the self-hosted registry
  */
 export function registerSelfHostedFilm(entry: SelfHostedFilmEntry) {
+  // An old Mux record must not replace our own copy.
+  const own = entry.sourceType === 'MUX' ? ownCopy.byFilm(entry.identifier) : '';
+  if (entry.sourceType === 'MUX' && !own) return; // Mux is gone: that address no longer plays
+  if (own) entry = { ...entry, videoUrl: own, muxPlaybackId: undefined, muxAssetId: undefined, sourceType: 'BUNNY' };
   const cleanId = entry.identifier.replace(/^public_domain_/, '');
   SELF_HOSTED_FILMS[entry.identifier] = entry;
   SELF_HOSTED_FILMS[cleanId] = { ...entry, identifier: cleanId };

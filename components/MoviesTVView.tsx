@@ -63,6 +63,8 @@ import {
 } from './taleo/ClassicCinemaDossier';
 import { getDirectorProfile, type ClassicDirectorProfile } from '../data/classicDirectors';
 import {
+import { isHeldRecord } from '../data/heldFilms';
+import { heldFilmsOpen } from '../services/heldFilmGate';
   getCharactersForFilm,
   getHalloweenStoryIntelBundle,
   type HalloweenCharacterWithActor,
@@ -2819,6 +2821,8 @@ const FilmClubsView: React.FC<{
 );
 
 // ── Stale-While-Revalidate Session Cache (eliminates remount skeleton flash & duplicate traffic) ──
+  /** Loaded for someone who keeps the held films (data/heldFilms.ts)? */
+  heldOpen: boolean;
 interface TaleoSessionSnapshot {
   movies: ArchiveVideo[];
   tvSeries: ArchiveVideo[];
@@ -2839,6 +2843,9 @@ let taleoSessionCache: TaleoSessionSnapshot | null = null;
 const TALEO_CACHE_TTL_MS = 5 * 60 * 1000;
 
 // ── MoviesTVView ───────────────────────────────────────────────────────────────
+  // App.tsx draws this page afresh when the answer changes; what was remembered for the other answer is dropped.
+  const heldOpen = heldFilmsOpen();
+  if (taleoSessionCache && taleoSessionCache.heldOpen !== heldOpen) taleoSessionCache = null;
 const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNavigate }) => {
   const [movies, setMovies] = useState<ArchiveVideo[]>(() => taleoSessionCache?.movies ?? [
     ...CURATED_HALLOWEEN_FILMS,
@@ -3049,7 +3056,7 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
         .filter(v => (v.genre && TALEO_GENRES.includes(v.genre)) || (v as any).subType === 'MOVIE' || (v as any).subType === 'TV_SERIES')
         .map(normalizePumpkinYear);
       nextPlatformVideos = cinemaVideos;
-      nextLocalContent = all.filter(a => a.type === 'VIDEO').map(normalizePumpkinYear);
+      nextLocalContent = all.filter(a => a.type === 'VIDEO' && (heldOpen || !isHeldRecord(a))).map(normalizePumpkinYear);
       nextUniverses = unis;
 
       setPlatformVideos(cinemaVideos);
@@ -3130,7 +3137,9 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
       setWorlds(publicWorlds);
       if (nextFeatured) setFeaturedItem(prev => prev ?? nextFeatured);
 
-      taleoSessionCache = {
+      // Loaded for someone who has since signed in or out: not theirs to remember.
+      if (heldOpen === heldFilmsOpen()) taleoSessionCache = {
+        heldOpen,
         movies: mergedMovies,
         tvSeries: mergedTv,
         genreCollections: allGenres,

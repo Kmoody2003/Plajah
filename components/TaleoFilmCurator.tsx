@@ -75,37 +75,38 @@ export const TaleoFilmCurator: React.FC<TaleoFilmCuratorProps> = ({
   const [userQuery, setUserQuery] = useState('');
   const [inquiryResponse, setInquiryResponse] = useState<string | null>(null);
 
-  // Double feature pairings
+  // Double feature pairings, by name: a held-back film (data/heldFilms.ts) can be missing from the lists.
+  const film = (id: string) => [...CURATED_EUROPEANA_FILMS, ...CURATED_KOFA_FILMS].find(f => f.identifier === id)!;
   const doubleFeatures: DoubleFeature[] = [
     {
       title: 'Architects of Class Anxiety & Dystopia',
       theme: 'Social Hierarchy, Domestic Enclosure & Industrialization',
       description: 'Pair Fritz Lang’s monumental class-stratified city with Kim Ki-young’s claustrophobic domestic masterwork.',
-      filmA: CURATED_EUROPEANA_FILMS[1], // Metropolis
-      filmB: CURATED_KOFA_FILMS[0],       // The Housemaid
+      filmA: film('europeana-metropolis-1927'),
+      filmB: film('kofa-the-housemaid-1960'),
     },
     {
       title: 'Post-War Wounds: Neo-Realism on the Edge',
       theme: 'Trauma, Urban Decay & Survival in the Ruins',
       description: 'Experience how post-war Seoul wrestled with destruction and modernization through raw street photography.',
-      filmA: CURATED_KOFA_FILMS[1],       // Aimless Bullet
-      filmB: CURATED_KOFA_FILMS[4],       // A Flower in Hell
+      filmA: film('kofa-aimless-bullet-1961'),
+      filmB: film('kofa-flower-in-hell-1958'),
     },
     {
       title: 'The Silent Screen Nightmare',
       theme: 'Weimar Shadowplay, Expressionist Sets & Gothic Dread',
       description: 'Witness the birth of cinematic horror: painted delirium in Caligari paired with Murnau’s naturalistic vampire terror.',
-      filmA: CURATED_EUROPEANA_FILMS[3], // The Cabinet of Dr. Caligari
-      filmB: CURATED_EUROPEANA_FILMS[2], // Nosferatu
+      filmA: film('europeana-caligari-1920'),
+      filmB: film('europeana-nosferatu-1922'),
     },
     {
       title: 'Visions of the New Century: 1902 to 1929',
       theme: 'From Glass-House Illusion to the Cinematic Eye',
       description: 'Trace the astonishing 27-year leap from Méliès’ theatrical trick film to Vertov’s revolutionary Soviet montage.',
-      filmA: CURATED_EUROPEANA_FILMS[0], // A Trip to the Moon
-      filmB: CURATED_EUROPEANA_FILMS[4], // Man with a Movie Camera
+      filmA: film('europeana-melies-moon-1902'),
+      filmB: film('europeana-man-movie-camera-1929'),
     },
-  ];
+  ].filter(p => p.filmA && p.filmB);
 
   const handleAskHistorian = (e: React.FormEvent) => {
     e.preventDefault();

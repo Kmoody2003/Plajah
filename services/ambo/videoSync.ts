@@ -107,7 +107,8 @@ function onWire(m: Wire) {
       const id = videoId('program', t.key);
       // The operator moved the clip (seek, restart): go there now, whatever the cooldown says. A loop
       // wrapping is not a move: the prediction wraps with it.
-      const before = latest.get(id)?.t;
+      // An old entry is an earlier run of the same clip, not where this one was a moment ago.
+      const was = latest.get(id), before = was && rx - was.rxAt < STALE_MS ? was.t : undefined;
       const moved = !!before && positionJumped({ ...before, loop: t.loop, duration: t.duration }, t.pos, t.anchorMs, MOVED_SEC);
       latest.set(id, { t, rxAt: rx });
       const set = followers.get(id);
@@ -250,11 +251,26 @@ export const hasMaster = (key: string) => (masters.get(videoId('program', key))?
 const STALE_MS = 2000;
 /** Rest between drift seeks, so one that lands late is trimmed by speed instead of seeked again. */
 const SEEK_COOLDOWN_MS = 5000;
+/** A jump that froze the picture this long is not repeated for drift: the clip catches up by speed... */
+const SLOW_SEEK_MS = 600;
+/** ...unless it is this far out, when speed alone would never get there. */
+const HOPELESS_SEC = 10;
 /** The studio's clip departing this far from its own timeline was moved by someone, not late. */
 const MOVED_SEC = 0.75;
 const LEAD_SEC = 0.05;
 const MAX_LEAD_MS = 2500;
 const MOVED_DRIFT = { ...DEFAULT_DRIFT, seekAt: 0.3 };
+
+/** Sent to an element just before it is seeked here: its last chance to be copied, as a seeking video draws nothing. */
+export const BEFORE_SEEK = 'ambo:beforeseek';
+function seekTo(el: HTMLVideoElement, sec: number) {
+  try { el.dispatchEvent(new Event(BEFORE_SEEK)); } catch { /* */ }
+  el.currentTime = sec;
+}
+
+let lastDrift = 0, driftSeeks = 0;
+/** This window's clip against the studio's, for the output readout. */
+export const followStats = () => ({ driftMs: Math.round(lastDrift * 1000), seeks: driftSeeks });
 
 function follow(el: HTMLVideoElement, t: VideoTransport, id: string, moved = false) {
   try {
@@ -268,31 +284,34 @@ function follow(el: HTMLVideoElement, t: VideoTransport, id: string, moved = fal
       // The studio's clip is loading. Wait for it if we are in front, but do not jump: a hiccup there
       // must not freeze the picture here.
       const ahead = signedDrift(el.currentTime, pred, t.loop, Number.isFinite(el.duration) ? el.duration : t.duration);
-      if (moved && el.readyState >= 1 && Math.abs(ahead) > 0.3) el.currentTime = pred;
+      if (moved && el.readyState >= 1 && Math.abs(ahead) > 0.3) seekTo(el, pred);
       if (ahead > 0.1 && !el.paused) el.pause();
       return;
     }
     if (!t.playing || t.ended) {
       if (!el.paused) el.pause();
-      if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - pred) > 0.04) el.currentTime = pred;
+      if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - pred) > 0.04) seekTo(el, pred);
       return;
     }
     if (el.paused) void el.play().catch(() => { /* autoplay */ });
     if (el.readyState < 1 || el.seeking) return;
     const dur = Number.isFinite(el.duration) ? el.duration : t.duration;
     const d = signedDrift(el.currentTime, pred, t.loop, dur);
+    lastDrift = -d;
     const dec = driftDecision(d, pred, t.rate, moved ? MOVED_DRIFT : DEFAULT_DRIFT);
     if (dec.action === 'seek') {
       const last = lastSeek.get(el) ?? 0;
-      if (n - last < SEEK_COOLDOWN_MS) {
-        // Just seeked: ride the max nudge while the decoder catches up.
+      const costly = !moved && (seekLatency.get(el) ?? 0) > SLOW_SEEK_MS && Math.abs(d) < HOPELESS_SEC;
+      if (costly || n - last < SEEK_COOLDOWN_MS) {
+        // Just seeked, or a seek here costs a visible freeze: ride the max nudge instead.
         const r = t.rate * (1 + (d > 0 ? -DEFAULT_DRIFT.maxNudge : DEFAULT_DRIFT.maxNudge));
         if (Math.abs(el.playbackRate - r) > 0.001) el.playbackRate = r;
         return;
       }
       lastSeek.set(el, n);
+      driftSeeks++;
       const lead = Math.min(MAX_LEAD_MS, Math.max(LEAD_SEC * 1000, seekLatency.get(el) ?? 0));
-      el.currentTime = predictedPosition(t, n + lead);
+      seekTo(el, predictedPosition(t, n + lead));
       el.playbackRate = t.rate;
       el.addEventListener('seeked', () => {
         const took = now() - n;
@@ -358,7 +377,7 @@ export function command(id: string, cmd: VideoCommand): boolean {
       if (els[0] === el) { el.volume = next.volume; el.muted = next.muted; const r = masters.get(id)?.[0]; if (r) { r.origVolume = next.volume; r.origMuted = next.muted; } }
     }
     if (cmd.type === 'seek' || cmd.type === 'skip' || cmd.type === 'restart' || cmd.type === 'play') {
-      if (Math.abs(el.currentTime - next.pos) > 0.01) el.currentTime = next.pos;
+      if (Math.abs(el.currentTime - next.pos) > 0.01) seekTo(el, next.pos);
     }
     if (cmd.type === 'play' || cmd.type === 'restart' || (cmd.type === 'toggle' && next.playing)) void el.play().catch(() => {});
     else if (cmd.type === 'pause' || (cmd.type === 'toggle' && !next.playing)) el.pause();

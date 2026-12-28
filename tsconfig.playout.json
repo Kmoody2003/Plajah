@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/fastChannelTimeline.ts",
+    "services/fastChannelEpg.ts",
+    "services/fastChannelHls.ts",
+    "services/fast/breakPlan.ts",
+    "services/fast/playoutRundown.ts",
+    "components/tv/AdBreakBumper.tsx",
+    "components/PlayoutScheduler.tsx",
+    "components/LiveTvPlus.tsx"
+  ]
+}

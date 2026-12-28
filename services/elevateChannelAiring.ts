@@ -41,7 +41,7 @@ export const MIN_SERVICE_AIRTIME_SEC = 5 * 60;
  * are ignored. Sorted by airtime, longest first.
  */
 export function airedProgramsInWindow(
-  schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'midnightAnchored' | 'timezone'> | null | undefined,
+  schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'dateSlots' | 'midnightAnchored' | 'timezone'> | null | undefined,
   windowStart: number,
   windowEnd: number,
   stepSec = 30,

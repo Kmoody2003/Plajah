@@ -11,13 +11,14 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import { ArrowLeft, Radio, Volume2, VolumeX, ExternalLink, Play, Tv, ChevronUp, ChevronDown, Aperture, Palette, Maximize2, Minimize2, Pencil, Check, X, Heart, ImagePlus, Settings2, Link2, Star } from 'lucide-react';
 import type { LiveFeed, UserProfile, FastChannelSchedule, FastChannelSlot } from '../types';
 import { ACTIVE_SCIENCE_STREAMS } from './scienceStreams';
-import { fetchChannelNumberRegistry, fetchFastChannelSchedule, fetchFastChannelVideos, setChannelSubName, setChannelSubLogo, uploadChannelLogo, fetchFastChannelMeta, type FastChannelListing } from '../services/backendService';
-import { slotDurationSec, resolveSlotMedia, activeDaySlots, dayAnchoredPosition, linearPositionMidnight, backfillScheduleDurations, backfillScheduleDurationsByUrl, unresolvedDurationUrls, FM_FILL_THRESHOLD_SEC, hasPlayableProgramme, sanitizeScheduleForPlayout, nextPlayableSlotIndex, isPlayableProgrammeSlot } from '../services/fastChannelTimeline';
+import { fetchChannelNumberRegistry, fetchFastChannelSchedule, watchFastChannelSchedule, fetchFastChannelVideos, setChannelSubName, setChannelSubLogo, uploadChannelLogo, fetchFastChannelMeta, type FastChannelListing } from '../services/backendService';
+import { playoutSlots, scheduleGrid, liveCutIn, slotDurationSec, resolveSlotMedia, activeDaySlots, dayAnchoredPosition, linearPositionMidnight, backfillScheduleDurations, backfillScheduleDurationsByUrl, unresolvedDurationUrls, FM_FILL_THRESHOLD_SEC, hasPlayableProgramme, sanitizeScheduleForPlayout, nextPlayableSlotIndex, isPlayableProgrammeSlot } from '../services/fastChannelTimeline';
 import { exactDurationSec } from '../services/mediaTimebase';
 import { probeDurations } from '../services/mediaProbe';
 import { now as clockNow, zonedDayIndex } from '../services/platformClock';
 import { ChannelVoteStrip, voteRoomFor } from './fast/ChannelVoteStrip';
 import AdBreakBumper from './tv/AdBreakBumper';
+import { useLiveFeed } from '../services/fast/liveFeed';
 import { stationIdentsFor, stationVignettesFor } from '../services/fast/stationIdents';
 import { promoSpotsForBreak } from '../services/promos/platformPromos';
 import ComingUpNextBumper, { type UpNextItem } from './tv/ComingUpNextBumper';
@@ -43,6 +44,7 @@ import { pulseGuideLine } from '../services/pulse/guideLine';
 import { PLAJAH_CHANNELS, findPlajahChannel, UNNUMBERED, guideSortKey, legacyMajors, plajahNumber, type NumberRegistry } from '../services/fast/channelNumbers';
 import { findSharedChannel, canManageChannel } from '../services/fast/channelSharing';
 import { isChannelFeed } from '../services/fast/guideLineup';
+import { isFeedLive } from '../services/liveFeedLiveness';
 import ShareButton from './ShareButton';
 import { LensPicker, LensVideoOverlay } from './LensVideoOverlay';
 import type { LensId } from '../services/lenses/lensEngine';
@@ -113,20 +115,10 @@ const slotTitle = (s: FastChannelSlot): string =>
 function computeEpg(schedule: FastChannelSchedule | null, now: number, count = 6): EpgProgram[] {
   // A schedule is user data: a null/non-object slot (or a non-array slots field) must never take
   // the whole guide down with it, so drop anything that isn't a slot before walking the loop.
-  const slots = (activeDaySlots(schedule, now) || []).filter((s): s is FastChannelSlot => !!s && typeof s === 'object');
-  if (!slots.length) return [];
-  // Same time-of-day anchor as playout so the guide's "now" matches what's actually on screen.
-  const { index, offsetSec } = dayAnchoredPosition(slots, now);
-  const out: EpgProgram[] = [];
-  let cursor = now - offsetSec * 1000;   // when the current slot began
-  let i = index;
-  for (let k = 0; k < count; k++) {
-    const s = slots[i % slots.length];
-    const dur = slotDurationSec(s) * 1000;
-    out.push({ title: slotTitle(s), thumb: s.videoThumbnail, startMs: cursor, endMs: cursor + dur, isNow: k === 0 });
-    cursor += dur; i++;
-  }
-  return out;
+  // Playout's own grid, so the guide's "now" is what is actually on screen.
+  return scheduleGrid(schedule, now, now + 86_400_000).slice(0, count).map((g, k) => ({
+    title: g.slot ? slotTitle(g.slot) : 'Schedule resumes at midnight', thumb: g.slot?.videoThumbnail, startMs: g.startMs, endMs: g.stopMs, isNow: k === 0,
+  }));
 }
 /** Bottom-guide card pitch: w-52 (208px) + gap-2 (8px). Spacers use it to stand in for unmounted cards. */
 const GUIDE_CARD_STRIDE = 216;
@@ -657,23 +649,18 @@ const LiveTvPlus: React.FC<{
 
   // Per-program EPG for the selected channel (fetched once per owner, cached, refreshed each 30s).
   const [epg, setEpg] = useState<EpgProgram[]>([]);
-  const [preemptUntil, setPreemptUntil] = useState<number | null>(null); // FAST channel being pre-empted → show viewer warning until this ms
   const schedCache = useRef<Map<string, FastChannelSchedule | null>>(new Map());
   const selForEpg = channels[index];
   useEffect(() => {
     let cancelled = false;
     const owner = selForEpg?.ownerId;
-    if (!owner) { setEpg([]); setPreemptUntil(null); return; }
+    if (!owner) { setEpg([]); return; }
     const build = (sched: FastChannelSchedule | null) => {
       if (cancelled) return;
       // The guide row is decoration over playback — a bad schedule shows an empty guide, not a crash.
       let programs: EpgProgram[] = [];
       try { programs = computeEpg(sched, clockNow()); } catch (e) { console.warn('[LiveTV] EPG build failed for', owner, e); }
       setEpg(programs);
-      // Live pre-emption: warn viewers from when the interrupt is pending until it airs + 30s after.
-      const pli = (sched as any)?.pendingLiveInterrupt;
-      const until = pli ? pli.scheduledAt + 30000 : 0;
-      setPreemptUntil(until && Date.now() < until ? until : null);
     };
     if (schedCache.current.has(owner)) { build(schedCache.current.get(owner)!); }
     else {
@@ -700,13 +687,6 @@ const LiveTvPlus: React.FC<{
     const t = setInterval(() => build(schedCache.current.get(owner) ?? null), 30000); // advance "Now"
     return () => { cancelled = true; clearInterval(t); };
   }, [selForEpg?.ownerId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Tick down the pre-emption warning (auto-hide 30s after the interrupt airs).
-  useEffect(() => {
-    if (!preemptUntil) return;
-    const t = setInterval(() => { if (Date.now() >= preemptUntil) setPreemptUntil(null); }, 1000);
-    return () => clearInterval(t);
-  }, [preemptUntil]);
 
   // Active channel identifier ref — pins user selection to the exact station across background lineup refreshes
   // First visit → channel 1 (index 0). Every later visit → the last channel this viewer watched:
@@ -1245,7 +1225,7 @@ const LiveTvPlus: React.FC<{
   // loop: once its window elapses the clock resolves to the next programme no matter what the player
   // did (the old index pointer could re-enter the ad and never escape — that was the looping bug).
   const [fastMedia, setFastMedia] = useState<{ url: string; offset: number; key: string } | null>(null);
-  const [fastAd, setFastAd] = useState<{ key: string; durationSec: number; upcoming: UpNextItem[]; announcePollId?: string } | null>(null);
+  const [fastAd, setFastAd] = useState<{ key: string; durationSec: number; joinSec?: number; breakKey?: string; upcoming: UpNextItem[]; announcePollId?: string } | null>(null);
   const [fastFiller, setFastFiller] = useState<{ key: string; upcoming: UpNextItem[] } | null>(null);
   // Viewer-side look: a lens (real-time canvas) and a LUT (colour grade). Local to this viewer only.
   const [lensId, setLensId] = useState<LensId>('none');
@@ -1265,10 +1245,15 @@ const LiveTvPlus: React.FC<{
   }, [identKey]);
   const channelVideoRef = useRef<HTMLVideoElement | null>(null);
   const fastSlotsRef = useRef<FastChannelSlot[]>([]);
+  const fastVidsRef = useRef<any[]>([]);
   const fastSchedRef = useRef<FastChannelSchedule | null>(null);
   const fastOwnerRef = useRef<string | undefined>(undefined);
   const fastTimerRef = useRef<any>(null);
   const syncRef = useRef<() => void>(() => {});
+  const liveFeed = useLiveFeed(playing?.kind === 'fast' ? playing.scheduleOwner : undefined, () => channelVideoRef.current);
+  const feedOnRef = useRef(false);
+  feedOnRef.current = !!liveFeed.url;
+  useEffect(() => { if (fastOwnerRef.current) syncRef.current(); }, [liveFeed.url]);
   const clearFastTimer = () => { if (fastTimerRef.current) { clearTimeout(fastTimerRef.current); fastTimerRef.current = null; } };
 
   const upNextFrom = (slots: FastChannelSlot[], idx: number): UpNextItem[] => {
@@ -1304,9 +1289,13 @@ const LiveTvPlus: React.FC<{
   const syncFast = useCallback(() => {
     try {
       clearFastTimer();
-      const slots = fastSlotsRef.current;
-      if (!slots || !slots.length) { setFastMedia(null); setFastAd(null); setFastFiller(null); return; }
-      const pos = clockPos(slots, clockNow());
+      // The channel's own live feed is on screen: the schedule waits, and is asked again when the feed goes.
+      if (feedOnRef.current) { setFastMedia(null); setFastAd(null); setFastFiller(null); return; }
+      const at = clockNow();
+      // Read the day's list each time: past the station's midnight it is another weekday's.
+      const slots = fastSlotsRef.current = playoutSlots(fastSchedRef.current, at, fastVidsRef.current);
+      if (!slots.length) { setFastMedia(null); setFastAd(null); setFastFiller(null); return; }
+      const pos = clockPos(slots, at);
       if (pos.offAir) {
         setFastMedia(null); setFastAd(null); setFastFiller(null);
         fastTimerRef.current = setTimeout(() => syncRef.current(), Math.max(1, Math.min(pos.resumesInSec, 300)) * 1000);
@@ -1315,7 +1304,8 @@ const LiveTvPlus: React.FC<{
       const idx = Math.max(0, Math.min(slots.length - 1, pos.index || 0));
       const s = slots[idx];
       if (!s) { setFastMedia(null); setFastAd(null); setFastFiller(null); return; }
-      const remaining = Math.max(1, slotDurationSec(s) - Math.max(0, pos.offsetSec || 0));
+      const on = scheduleGrid(fastSchedRef.current, at, at + 1, fastVidsRef.current)[0]; // ends early at midnight
+      const remaining = Math.max(1, on ? (on.stopMs - at) / 1000 : slotDurationSec(s) - Math.max(0, pos.offsetSec || 0));
       // THE boundary: this is what ends an ad break and returns the channel to programming, exactly on time.
       fastTimerRef.current = setTimeout(() => syncRef.current(), Math.max(100, remaining * 1000));
       const key = `${fastOwnerRef.current || 'fast'}_${idx}`;
@@ -1324,7 +1314,8 @@ const LiveTvPlus: React.FC<{
       // surface (FM audio + cover art + platform bumpers) for the window.
       if (m.isAd || m.kind === 'FM') {
         setFastMedia(null); setFastFiller(null);
-        setFastAd({ key, durationSec: Math.max(3, Math.round(remaining)), upcoming: upNextFrom(slots, idx), announcePollId: (s as any).announceRoundId });
+        const joinSec = Math.max(0, pos.offsetSec || 0);
+        setFastAd({ key, durationSec: Math.max(3, Math.round(joinSec + remaining)), joinSec, breakKey: `${fastOwnerRef.current}|${s.id}|${Math.floor(at / 1000) - joinSec}`, upcoming: upNextFrom(slots, idx), announcePollId: (s as any).announceRoundId });
         return;
       }
       setFastAd(null);
@@ -1383,13 +1374,13 @@ const LiveTvPlus: React.FC<{
     let cancelled = false;
     clearFastTimer();
     const owner = playing?.kind === 'fast' ? playing.scheduleOwner : undefined;
+    if (fastOwnerRef.current !== owner) fastVidsRef.current = [];
     fastOwnerRef.current = owner;
     if (!owner) { setFastMedia(null); setFastAd(null); setFastFiller(null); fastSlotsRef.current = []; return; }
     const start = (sched: FastChannelSchedule | null, vids: any[] = []) => {
       if (cancelled) return;
       fastSchedRef.current = sched;
-      const rawSlots = activeDaySlots(sched, clockNow());
-      fastSlotsRef.current = sanitizeScheduleForPlayout(rawSlots, vids);
+      if (vids.length) fastVidsRef.current = vids;
       syncFast();   // join at the current wall-clock position
     };
     if (schedCache.current.has(owner)) start(schedCache.current.get(owner)!);
@@ -1437,8 +1428,35 @@ const LiveTvPlus: React.FC<{
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [playing?.kind]);
 
+  // ── Live cut-in: the broadcaster leaves the schedule for a live show ──
+  // The schedule keeps its own time underneath, so the channel returns to whatever is due by then.
+  const cutOwner = playing?.kind === 'fast' ? playing.scheduleOwner : undefined;
+  const [cutSched, setCutSched] = useState<{ owner: string; sched: FastChannelSchedule | null } | null>(null);
+  useEffect(() => {
+    if (!cutOwner) return;
+    return watchFastChannelSchedule(cutOwner, sched => setCutSched({ owner: cutOwner, sched }));
+  }, [cutOwner]);
+  const cutWindow = cutSched && cutSched.owner === cutOwner ? liveCutIn(cutSched.sched, clockNow()) : null;
+  const [, setCutTick] = useState(0);
+  useEffect(() => {
+    if (!cutWindow) return;
+    const t = setInterval(() => setCutTick(n => n + 1), 500);
+    return () => clearInterval(t);
+  }, [!!cutWindow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cutFailed, setCutFailed] = useState('');
+  // Only a public, free show that is really live and can play here. Members' shows keep their own door.
+  const cutFeed = cutWindow && !cutWindow.membersOnly
+    ? (feeds || []).map(f => ({ f: f as any, url: (f as any).muxPlaybackId ? `https://stream.mux.com/${(f as any).muxPlaybackId}.m3u8` : String((f as any).url || '') }))
+      .find(({ f, url }) => f.ownerId === cutOwner && f.isPublic !== false && !f.price && !f.sanctuaryOnly && isFeedLive(f) && (isHlsUrl(url) || isEmbeddableUrl(url)) && cutFailed !== f.id)
+    : undefined;
+  const cutOn = !!cutFeed && clockNow() >= cutWindow!.startMs;
+  const cutSoon = !!cutFeed && !cutOn && cutWindow!.startMs - clockNow() < 10_000;
   // The channel actually handed to the player: FAST channels play their current scheduled slot.
-  const resolvedPlaying: TvChannel | null = playing && playing.kind === 'fast'
+  const resolvedPlaying: TvChannel | null = playing && cutOn && cutFeed
+    ? { ...playing, id: `cut_${cutFeed.f.id}`, kind: isHlsUrl(cutFeed.url) ? 'hls' : 'embed', playUrl: cutFeed.url, startOffset: undefined, isLive: true }
+    : playing && playing.kind === 'fast' && liveFeed.url
+    ? { ...playing, id: `feed_${playing.scheduleOwner}`, kind: 'hls', playUrl: liveFeed.url, startOffset: undefined }
+    : playing && playing.kind === 'fast'
     ? (fastMedia ? { ...playing, kind: 'hls', playUrl: fastMedia.url, startOffset: fastMedia.offset } : playing)
     : playing;
 
@@ -1613,9 +1631,9 @@ const LiveTvPlus: React.FC<{
         <>
         {/* Keyed per scheduled slot so a repeat of the same url still reloads the player. */}
         <div className="absolute inset-0" style={{ filter: lutId && getLutById(lutId) ? lutToCssFilter(getLutById(lutId)!) : undefined }}>
-        <ChannelPlayer key={fastMedia?.key || resolvedPlaying?.id || 'none'} channel={resolvedPlaying} muted={muted} onWatchWebrtc={(f) => onWatchWebrtc?.(f)} videoElRef={channelVideoRef}
-          onEnded={playing?.kind === 'fast' ? onFastMediaEnded : undefined}
-          onFail={playing?.kind === 'fast' ? onFastMediaEnded : undefined} />
+        <ChannelPlayer key={(cutOn ? resolvedPlaying?.id : fastMedia?.key || resolvedPlaying?.id) || 'none'} channel={resolvedPlaying} muted={muted} onWatchWebrtc={(f) => onWatchWebrtc?.(f)} videoElRef={channelVideoRef}
+          onEnded={cutOn ? () => setCutFailed(cutFeed!.f.id) : liveFeed.url ? liveFeed.fail : playing?.kind === 'fast' ? onFastMediaEnded : undefined}
+          onFail={cutOn ? () => setCutFailed(cutFeed!.f.id) : liveFeed.url ? liveFeed.fail : playing?.kind === 'fast' ? onFastMediaEnded : undefined} />
         {lensId !== 'none' && !fastAd && (
           <LensVideoOverlay key={fastMedia?.key || resolvedPlaying?.id || 'none'} videoRef={channelVideoRef} lens={lensId} fit="contain" onStatus={setLensStatus} />
         )}
@@ -1665,21 +1683,20 @@ const LiveTvPlus: React.FC<{
 
         {/* Ad break with no user ad → the Plajah "back shortly" bumper (Plajah FM + coming-up-next).
             onComplete re-syncs from the clock; the boundary timer is the real guarantee it ends. */}
-        {playing?.kind === 'fast' && fastAd && (
-          <AdBreakBumper key={fastAd.key} channelName={playing.name} durationSec={fastAd.durationSec} upcoming={fastAd.upcoming} accent={playing.accent} muted={muted} onComplete={() => syncRef.current()} identUrls={stationIdentsFor(playing.plajahId, fastAd.key)} pollRoom={voteRoomFor(playing) || undefined} announcePollId={fastAd.announcePollId} vignetteUrls={stationVignettesFor(playing.plajahId)} promoSpots={promoSpotsForBreak(playing)} />
+        {playing?.kind === 'fast' && !cutOn && fastAd && (
+          <AdBreakBumper key={fastAd.key} channelName={playing.name} durationSec={fastAd.durationSec} joinSec={fastAd.joinSec} breakKey={fastAd.breakKey} upcoming={fastAd.upcoming} accent={playing.accent} muted={muted} onComplete={() => syncRef.current()} identUrls={stationIdentsFor(playing.plajahId, fastAd.key)} pollRoom={voteRoomFor(playing) || undefined} announcePollId={fastAd.announcePollId} vignetteUrls={stationVignettesFor(playing.plajahId)} promoSpots={promoSpotsForBreak(playing)} />
         )}
 
         {/* Filler: the scheduled programme ended early or can't play — hold the branded up-next card
             for the rest of its window instead of black (the clock boundary moves us on, on time). */}
-        {playing?.kind === 'fast' && !fastAd && fastFiller && (
+        {playing?.kind === 'fast' && !cutOn && !fastAd && fastFiller && (
           <ComingUpNextBumper key={fastFiller.key} channelName={playing.name} items={fastFiller.upcoming} accent={playing.accent} />
         )}
         </>
         )}
 
-        {/* Live pre-emption warning — a FAST channel is being cut over to the broadcaster's live
-            stream. Shows until the interrupt airs and stays up for its first 30 seconds. */}
-        {preemptUntil && selected?.kind === 'fast' && (
+        {/* Shown for the last seconds before the picture really does change, never otherwise. */}
+        {cutSoon && (
           <div className="absolute inset-0 z-30 grid place-items-center bg-black/70 backdrop-blur-sm">
             <div className="text-center px-6 max-w-lg">
               <div className="inline-flex items-center gap-2 mb-4 px-3 py-1.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-[0.3em]">

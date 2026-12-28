@@ -10,6 +10,7 @@ import { SELF_HOSTED_FILMS, getSelfHostedFilm, registerSelfHostedFilm } from '..
 import { ARCHIVE_FILM_ITEMS, resolveArchiveFilm, resolveAnyArchiveItem, explainYoutubeError } from '../services/filmIngestSources';
 import { fsGet, fsGetStrict, fsSet, fsPatch } from '../services/firebaseAdminRest';
 import { getDirectorProfile } from '../data/classicDirectors';
+import { isHeldFilm } from '../data/heldFilms';
 import { getHalloweenStoryIntelBundle, getCharactersForFilm, getSyntheticAnalysisJob } from '../data/halloweenStoryIntel';
 import {
   CURATED_HALLOWEEN_FILMS,
@@ -1189,9 +1190,10 @@ export async function syncFilmToPlatformFirestore(
   try {
     const cleanId = film.identifier.replace(/^public_domain_/, '');
     const docId = `public_domain_${cleanId}`;
-    const muxPlaybackId = opts.muxPlaybackId || inMemoryStatuses[cleanId]?.muxPlaybackId || getSelfHostedFilm(cleanId)?.muxPlaybackId;
-    const muxAssetId = opts.muxAssetId || inMemoryStatuses[cleanId]?.muxAssetId || getSelfHostedFilm(cleanId)?.muxAssetId;
-    const hlsUrl = muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : undefined;
+    const own = getSelfHostedFilm(cleanId)?.sourceType === 'BUNNY' ? getSelfHostedFilm(cleanId)!.videoUrl : '';
+    const muxPlaybackId = own ? undefined : opts.muxPlaybackId || inMemoryStatuses[cleanId]?.muxPlaybackId || getSelfHostedFilm(cleanId)?.muxPlaybackId;
+    const muxAssetId = own ? undefined : opts.muxAssetId || inMemoryStatuses[cleanId]?.muxAssetId || getSelfHostedFilm(cleanId)?.muxAssetId;
+    const hlsUrl = own || (muxPlaybackId ? `https://stream.mux.com/${muxPlaybackId}.m3u8` : undefined);
     const proxyStreamUrl = `/api/admin/film-ingest/proxy-stream/${encodeURIComponent(cleanId)}`;
     const streamUrl =
       hlsUrl ||
@@ -1406,6 +1408,7 @@ export async function ingestFilmIntoMux(
 
   // 0. Already in the committed Mux registry (or registered this process) — never create a duplicate asset
   const registered = getSelfHostedFilm(cleanId);
+  if (registered?.sourceType === 'BUNNY') return null; // it streams from our own copy; Mux is not used for it
   if (registered?.muxPlaybackId) {
     return { muxAssetId: registered.muxAssetId, muxPlaybackId: registered.muxPlaybackId };
   }
@@ -2181,6 +2184,15 @@ export function createAdminFilmIngestRouter(deps?: {
     }
   });
 
+  // Held films (data/heldFilms.ts) are never handed out by these open routes. The app plays them for the people
+  // who keep them straight from the original archive file. A developer's own PC still previews the vault.
+  const refuseHeld = (id: unknown, res: any): boolean => {
+    if (process.env.NODE_ENV !== 'production' || !isHeldFilm(String(id || ''))) return false;
+    res.status(403).json({ error: 'This film is not available' });
+    return true;
+  };
+  router.param('identifier', (_req, res, next, id) => { if (!refuseHeld(id, res)) next(); });
+
   // GET /resolve/:identifier — Resolves best playback URL (Mux HLS > Local Vault > Verified Archive.org MP4)
   router.get('/resolve/:identifier', async (req, res) => {
     try {
@@ -2191,6 +2203,9 @@ export function createAdminFilmIngestRouter(deps?: {
       await syncVaultStatus(vaultDir);
 
       const selfHosted = getSelfHostedFilm(cleanId);
+      if (selfHosted?.sourceType === 'BUNNY') {
+        return res.json({ identifier: cleanId, streamSource: 'BUNNY', streamUrl: selfHosted.videoUrl, proxyStreamUrl: `/api/admin/film-ingest/proxy-stream/${encodeURIComponent(cleanId)}` });
+      }
       if (selfHosted?.muxPlaybackId) {
         return res.json({
           identifier: cleanId,
@@ -2242,6 +2257,7 @@ export function createAdminFilmIngestRouter(deps?: {
       const body = req.body || {};
       const rawId = body.identifier || body.archiveIdentifier || body.id;
       if (!rawId) return res.status(400).json({ error: 'identifier is required' });
+      if (refuseHeld(rawId, res)) return;
 
       const cleanId = String(rawId).replace(/^public_domain_/, '').trim();
       const film = ensureFilmCatalogEntry({
@@ -2266,8 +2282,9 @@ export function createAdminFilmIngestRouter(deps?: {
       await syncVaultStatus(vaultDir);
 
       const selfHosted = getSelfHostedFilm(cleanId);
-      let muxPlaybackId = selfHosted?.muxPlaybackId || inMemoryStatuses[cleanId]?.muxPlaybackId;
-      let muxAssetId = selfHosted?.muxAssetId || inMemoryStatuses[cleanId]?.muxAssetId;
+      const ours = selfHosted?.sourceType === 'BUNNY' ? selfHosted.videoUrl : '';
+      let muxPlaybackId = ours ? undefined : selfHosted?.muxPlaybackId || inMemoryStatuses[cleanId]?.muxPlaybackId;
+      let muxAssetId = ours ? undefined : selfHosted?.muxAssetId || inMemoryStatuses[cleanId]?.muxAssetId;
       let directMp4Url: string | undefined = film.directDownloadUrl;
 
       if (!directMp4Url && (ARCHIVE_FILM_ITEMS[cleanId] || film.archive === 'INTERNET_ARCHIVE')) {
@@ -2279,7 +2296,7 @@ export function createAdminFilmIngestRouter(deps?: {
       }
 
       const localVideoExists = fs.existsSync(path.join(vaultDir, cleanId, 'video.mp4'));
-      const streamUrl = muxPlaybackId
+      const streamUrl = ours ? ours : muxPlaybackId
         ? `https://stream.mux.com/${muxPlaybackId}.m3u8`
         : localVideoExists
         ? `/api/admin/film-ingest/stream/${encodeURIComponent(cleanId)}`

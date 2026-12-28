@@ -30,18 +30,19 @@
 
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import { bunnyStreamUrl, hostedStreamUrl } from '../services/video/playback';
 import { dbIdFor } from '../services/opsCollections';
 import { announceWinner } from '../services/fast/winnerAnnouncement';
 import {
-  addDays, adPlanFor, airingTimes, applyWinnerToDay, clampCutoff, countsToArray, daySeconds, decideWinner,
+  addDays, adPlanFor, airingTimes, applyWinnerToDay, clampCutoff, countsToArray, daySeconds, decideWinnerAmong,
   dropUndefined, hhmmToSec, layoutDay, pickBallot, replaceVoteGroup, reservedSecFor, scheduleRoundId, secToHHMM,
-  voteBlockSlots, voteGroup, weekdayOf, zonedDateKey, zonedWallTimeToMs,
+  voteBlockSlots, voteGroup, weekdayOf, withoutFilms, zonedDateKey, zonedWallTimeToMs,
   type AdPlan, type CreatorVoteSlot, type LivePoll, type VoteAwareSlot, type VoteOption,
 } from '../services/fast/voteSchedule';
 import {
   HORROR_CLASSICS_ADS, HORROR_CLASSICS_CHANNEL_ID, HORROR_CLASSICS_NAME,
   HORROR_CLASSICS_NIGHTLY_SLOT, HORROR_CLASSICS_PD_POOL, HORROR_CLASSICS_ROOM, HORROR_CLASSICS_TIMEZONE,
-  MIN_FEATURE_SEC, PUMPKIN_PATCH_ALBUM_ID, PUMPKIN_PATCH_BASE,
+  HORROR_CLASSICS_WITHDRAWN, MIN_FEATURE_SEC, PUMPKIN_PATCH_ALBUM_ID, PUMPKIN_PATCH_BASE,
 } from '../data/horrorClassicsChannel';
 
 const PROJECT = 'gen-lang-client-0665118474';
@@ -154,6 +155,14 @@ async function ensureCommunityPolls(deps: FastVoteDeps, now: number) {
   }
 }
 
+/** Films taken off the channel this vote is for: they cannot be voted for or win. */
+const NONE: ReadonlySet<string> = new Set();
+const withdrawnFrom = (poll: LivePoll): ReadonlySet<string> => poll.schedule?.channelId === HORROR_CLASSICS_CHANNEL_ID ? HORROR_CLASSICS_WITHDRAWN : NONE;
+const isWithdrawn = (poll: LivePoll, i: number) => withdrawnFrom(poll).has(poll.options[i]?.programme?.videoId ?? '');
+/** What voters see: a withdrawn choice stays in place (votes are counted by position) but says so. */
+const forVoters = (poll: LivePoll): LivePoll => poll.status !== 'OPEN' || !poll.options?.some((_, i) => isWithdrawn(poll, i)) ? poll
+  : { ...poll, options: poll.options.map((o, i) => (isWithdrawn(poll, i) ? { ...o, label: `${o.label} (no longer available)` } : o)) };
+
 async function readPoll(deps: FastVoteDeps, id: string): Promise<LivePoll | null> {
   const d = await deps.read('livePolls', id);
   return d ? ({ ...(d as any), id } as LivePoll) : null;
@@ -168,6 +177,7 @@ async function castVote(deps: FastVoteDeps, pollId: string, uid: string, choice:
   if (poll.status !== 'OPEN' || (poll.closesAtMs && now >= poll.closesAtMs)) return { ok: false, status: 409, error: 'Voting has closed' };
   if (poll.schedule && now < poll.schedule.opensAtMs) return { ok: false, status: 409, error: 'Voting has not opened yet' };
   if (!Number.isInteger(choice) || choice < 0 || choice >= poll.options.length) return { ok: false, status: 400, error: 'Invalid choice' };
+  if (isWithdrawn(poll, choice)) return { ok: false, status: 409, error: 'That film is no longer available. Please pick another.' };
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const votePath = `livePolls/${pollId}/votes/${uid}`;
@@ -293,7 +303,8 @@ async function lockBallot(deps: FastVoteDeps, poll: LivePoll, now: number, log: 
   const fresh = (await readPoll(deps, poll.id)) || poll;
   const counts = countsToArray(fresh.counts, fresh.options.length);
   const reached = fresh.options.map((_, i) => Number((fresh as any).reachedAt?.[String(i)]) || undefined);
-  const { winnerIdx, reason } = decideWinner(counts, reached, fresh.id);
+  const { winnerIdx, reason } = decideWinnerAmong(fresh.options, counts, reached, fresh.id, withdrawnFrom(fresh))
+    ?? decideWinnerAmong(fresh.options, counts, reached, fresh.id, NONE)!;
   await settleFunding(deps, fresh, log);
   await deps.patch('livePolls', fresh.id, { status: 'LOCKED', winnerIdx, winnerReason: reason, lockedAt: now });
   log.push(`${fresh.id}: locked → ${fresh.options[winnerIdx]?.label} (${reason}, ${counts.join('/')})`);
@@ -330,8 +341,8 @@ async function resolvePumpkinPatch(deps: FastVoteDeps): Promise<{ option: VoteOp
   const album = await deps.read('albums', PUMPKIN_PATCH_ALBUM_ID);
   if (!album) return { option: null, reason: 'album not found' };
   const t = Array.isArray(album.tracks) ? album.tracks[0] || {} : {};
-  const mux = t.muxPlaybackId || album.muxPlaybackId;
-  const url: string | undefined = mux ? `https://stream.mux.com/${mux}.m3u8` : (t.hlsUrl || t.videoUrl || t.url || album.videoUrl);
+  // Our own streaming copy first; the old Mux address only while there is none.
+  const url: string | undefined = bunnyStreamUrl(t) || bunnyStreamUrl(album as any) || t.hlsUrl || hostedStreamUrl(t) || hostedStreamUrl(album as any) || undefined;
   const dur = Number(t.durationSeconds ?? t.duration ?? album.durationSeconds ?? album.duration);
   if (!url) return { option: null, reason: 'no stream url on the album' };
   if (!(dur > 60)) return { option: null, reason: 'no running time on the album' };
@@ -367,8 +378,8 @@ const H_LAYOUT_VERSION = 3;
 
 function leadingOption(poll: LivePoll): VoteOption | undefined {
   const counts = countsToArray(poll.counts, poll.options.length);
-  const top = Math.max(0, ...counts);
-  return top ? poll.options[counts.indexOf(top)]?.programme : undefined;
+  const best = decideWinnerAmong(poll.options, counts, [], poll.id, withdrawnFrom(poll));
+  return best && best.reason !== 'NO_VOTES_RANDOM' ? poll.options[best.winnerIdx]?.programme : undefined;
 }
 
 async function tickHorrorClassics(deps: FastVoteDeps, now: number, log: string[], dryRun: boolean) {
@@ -400,6 +411,12 @@ async function tickHorrorClassics(deps: FastVoteDeps, now: number, log: string[]
     const wd = String(weekdayOf(dateKey));
     const roundId = scheduleRoundId(H_CH, H_SLOT.id, dateKey);
     const poll = ballots[dateKey] ?? null;
+    // A film taken off the channel leaves days already laid out too, today included.
+    if (Array.isArray(weeklySlots[wd]) && builtFor[wd] === dateKey && weeklySlots[wd].some(s => HORROR_CLASSICS_WITHDRAWN.has(s.videoId ?? ''))) {
+      const next = withoutFilms(weeklySlots[wd], HORROR_CLASSICS_WITHDRAWN, pool, H_ADS, dateKey);
+      if (daySeconds(next) === daySeconds(weeklySlots[wd])) { weeklySlots[wd] = next; changed = true; log.push(`${dateKey}: withdrawn films replaced`); }
+      else log.push(`${dateKey}: withdrawn films NOT replaced, the day's length would change`);
+    }
     // Days laid out before a break was guaranteed between programmes are re-laid (except the one on air).
     const layoutCurrent = i === 0 || existing?.layoutVersion === H_LAYOUT_VERSION;
     const alreadyBuilt = layoutCurrent && builtFor[wd] === dateKey && Array.isArray(weeklySlots[wd]) && weeklySlots[wd].length > 0;
@@ -408,7 +425,7 @@ async function tickHorrorClassics(deps: FastVoteDeps, now: number, log: string[]
     if (poll?.status === 'LOCKED' && poll.winnerIdx != null && alreadyBuilt) {
       const winner = poll.options[poll.winnerIdx]?.programme;
       const prog = weeklySlots[wd].find(s => s.voteRoundId === roundId && s.type === 'PUBLIC_DOMAIN');
-      if (winner && prog && (prog.votePending || prog.videoId !== winner.videoId)) {
+      if (winner && !HORROR_CLASSICS_WITHDRAWN.has(winner.videoId) && prog && (prog.votePending || prog.videoId !== winner.videoId)) {
         weeklySlots[wd] = applyWinnerToDay(weeklySlots[wd], roundId, winner, poll.schedule!.reservedSec, { fillPool: pool, ads: H_ADS, adFree: !!poll.funding?.unlocked });
         changed = true;
         log.push(`${dateKey}: winner written into the 9 PM block${poll.funding?.unlocked ? ' (commercial-free)' : ''}`);
@@ -418,7 +435,7 @@ async function tickHorrorClassics(deps: FastVoteDeps, now: number, log: string[]
     if (alreadyBuilt && (!poll || builtWithBallot)) continue;
     if (i === 0 && alreadyBuilt) continue; // never re-lay a day that is airing now
 
-    const choices = poll ? poll.options.map(o => o.programme!).filter(Boolean) : pickBallot(features, H_SLOT.optionCount, [], roundId);
+    const choices = poll ? poll.options.map(o => o.programme!).filter(p => p && !HORROR_CLASSICS_WITHDRAWN.has(p.videoId)) : pickBallot(features, H_SLOT.optionCount, [], roundId);
     const reservedSec = poll?.schedule?.reservedSec ?? reservedSecFor(choices, H_ADS);
     const airing = (poll && leadingOption(poll)) || choices[0];
     const day = layoutDay({
@@ -451,6 +468,8 @@ async function tickHorrorClassics(deps: FastVoteDeps, now: number, log: string[]
 /** Which array airs on a station date: that weekday's override if it has one, else the daily loop
  *  (the same choice playout makes in activeDaySlots). */
 function dayArrayFor(sched: Record<string, any>, dateKey: string): { path: string[]; day: VoteAwareSlot[] } {
+  const own = sched.dateSlots?.[dateKey];
+  if (Array.isArray(own) && own.length) return { path: ['dateSlots', dateKey], day: own };
   const wd = String(weekdayOf(dateKey));
   const perDay = sched.weeklySlots?.[wd];
   return Array.isArray(perDay) && perDay.length ? { path: ['weeklySlots', wd], day: perDay } : { path: ['slots'], day: sched.slots || [] };
@@ -573,7 +592,7 @@ export function createFastVoteRouter(deps: FastVoteDeps) {
       runFastVoteTick(deps).catch(e => console.error('[fast-vote] tick', e?.message || e));
     }
     const rows = await deps.query('livePolls', [{ field: 'roomId', op: 'EQUAL', value: room }, { field: 'active', op: 'EQUAL', value: true }], 30);
-    const polls = rows.map(r => ({ ...(r.data as any), id: r.id }) as LivePoll);
+    const polls = rows.map(r => forVoters({ ...(r.data as any), id: r.id } as LivePoll));
     const uid = await optionalUid(req);
     const myVotes: Record<string, number> = {};
     if (uid) {
@@ -594,7 +613,7 @@ export function createFastVoteRouter(deps: FastVoteDeps) {
     const r = await castVote(deps, id, req.uid, Number(req.body?.choice));
     if (r.ok === false) return res.status(r.status).json({ error: r.error });
     const poll = await readPoll(deps, id);
-    res.json({ ok: true, poll, myVote: Number(req.body?.choice) });
+    res.json({ ok: true, poll: poll && forVoters(poll), myVote: Number(req.body?.choice) });
   });
 
   // Pledge toward a slot's commercial-free goal. The card is only AUTHORISED here; it is charged

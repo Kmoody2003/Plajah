@@ -327,6 +327,8 @@ import RoleLensBar from './components/academia/RoleLensBar';
 import LearnBar, { LEARN_VIEW_TITLES } from './components/academia/LearnBar';
 import SupportLayer from './components/academia/support/SupportLayer';
 import { getRoleLens, onRoleLensChange, applyRoleLens, isPlatformAdmin, type LensRole } from './services/roleLens';
+import { heldFilmsProfile, watchHeldFilmAccess } from './services/heldFilmAccess';
+import { useHeldFilmsOpen } from './services/heldFilmGate';
 import PersonaSwitcherModal from './components/PersonaSwitcherModal';
 import {
   getActivePersonaKey,
@@ -1558,6 +1560,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Declared before first use (lensProfile's dependency array reads it during render).
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  // Films held back until their rights are settled: only admins and accounts from before (data/heldFilms.ts).
+  const heldFilmsShown = useHeldFilmsOpen();
+  useEffect(() => watchHeldFilmAccess(), []);
+  useEffect(() => heldFilmsProfile(userProfile), [userProfile]);
   // The profile the app behaves as — the active child overrides the logged-in parent.
   // Admin-only "experience as teacher / student / parent" lens: same account + real data, different role.
   const [roleLens, setRoleLensState] = useState<LensRole | null>(() => getRoleLens());
@@ -8701,11 +8707,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {view === 'MOVIES_TV' && getPlatformInfo().isTV && (
               <div style={tvSpineInset ? { paddingLeft: tvSpineInset, transition: 'padding-left 220ms ease' } : undefined}>
                 <Suspense fallback={null}>
-                  <MoviesTvView onBack={() => setView('DASHBOARD')} onSelectMovie={(m) => { setSelectedMovieItem(m); setView('MOVIE_UX'); }} />
+                  <MoviesTvView key={heldFilmsShown ? 'all' : 'open'} onBack={() => setView('DASHBOARD')} onSelectMovie={(m) => { setSelectedMovieItem(m); setView('MOVIE_UX'); }} />
                 </Suspense>
               </div>
             )}
-            {view === 'MOVIES_TV' && !getPlatformInfo().isTV && <MoviesTVView onBack={() => setView('DASHBOARD')} onSelectMovie={(m) => { setSelectedMovieItem(m); setView('MOVIE_UX'); }} onNavigate={(v) => setView(v as any)} />}
+            {view === 'MOVIES_TV' && !getPlatformInfo().isTV && <MoviesTVView key={heldFilmsShown ? 'all' : 'open'} onBack={() => setView('DASHBOARD')} onSelectMovie={(m) => { setSelectedMovieItem(m); setView('MOVIE_UX'); }} onNavigate={(v) => setView(v as any)} />}
             {view === 'GAMES' && getPlatformInfo().isTV && <Suspense fallback={<div className="fixed inset-0 bg-[#07010f] grid place-items-center text-orange-400 font-mono z-50">Loading games…</div>}><GamesTvView userProfile={userProfile} /></Suspense>}
             {view === 'GAMES' && !getPlatformInfo().isTV && <GamesView onBack={() => setView('DASHBOARD')} onSelectGame={handleSelectGame} onLaunchFse={() => setView('PLAJAH_FSE')} user={user} profile={effectiveProfile || userProfile} />}
             {view === 'PLAJAH_FSE' && (

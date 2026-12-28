@@ -13,7 +13,9 @@ import { auth } from '../../../services/firebase';
 import { TelaSignCeremony, type SignActions } from './TelaSignCeremony';
 import { readSignerLink, signerApi, viewAsEnvelope, SignApiError, type SignerView } from '../../../services/tela/sign/signClient';
 import { addPasskey, passkeysAvailable } from '../../../services/auth/passkeyClient';
-import type { Envelope } from '../../../services/tela/sign/signCore';
+import type { Envelope, SignatureMark } from '../../../services/tela/sign/signCore';
+import { SIGNED_CSS, signedHtml } from '../../../services/tela/sign/signedPaper';
+import { printHtml } from '../../crm/crmPrint';
 
 const CYAN = '#4FC3D6';
 const GREEN = '#3DD68C';
@@ -133,6 +135,14 @@ export default function TelaSignPage() {
 
 /** The document as pages. Text documents are laid out from their paragraphs; files arrive with step 2. */
 function documentPages(v: SignerView): React.ReactNode[] {
+  // The sender parted the pages: keep every line where it was put.
+  if (v.body?.text.includes('\f') || v.docType.startsWith('advertising')) return v.body!.text.split('\f').map((t, i, all) => (
+    <div key={i} className="h-full flex flex-col">
+      <div className="flex items-center justify-between gap-3 border-b border-black/10 pb-[2%]"><b>{v.sender.org || v.sender.name}</b><span className="text-black/50">{all.length > 1 ? `Page ${i + 1} of ${all.length}` : v.title}</span></div>
+      <p className="mt-[2.5%] whitespace-pre-line" style={{ lineHeight: 1.45 }}>{t}</p>
+      <p className="mt-auto text-black/35" style={{ fontSize: '0.7em' }}>Document {v.docHash.slice(0, 16)}… · Tela Sign</p>
+    </div>
+  ));
   const paras = (v.body?.text ?? '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   const pages: React.ReactNode[] = [];
   for (let i = 0; i < Math.max(1, v.pages); i++) {
@@ -160,7 +170,7 @@ function Done({ v }: { v: SignerView }) {
       </h1>
       <p className="mt-2 text-sm text-white/65">
         {declined ? `${v.sender.name} has been told, with your reason.` :
-          v.status === 'completed' ? 'You’ll get a copy of the signed document and its certificate.' :
+          v.status === 'completed' ? (v.body ? 'Your copy is below. This link keeps working.' : 'You’ll get a copy of the signed document and its certificate.') :
           v.status === 'sent' ? `Waiting on ${waiting.map((r) => r.name).join(', ') || 'the others'}. You’ll get a copy when everyone has signed.` : ''}
       </p>
       <ul className="mt-5 divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] text-[13px]">
@@ -175,10 +185,19 @@ function Done({ v }: { v: SignerView }) {
           <a href={`/api/tela/sign/verify/${v.finalHash}`} target="_blank" rel="noopener" className="mt-2 inline-block text-[12px] font-bold" style={{ color: CYAN }}>Check it now</a>
         </div>
       )}
+      {v.body && v.you.signedAt && (
+        <section className="mt-5 rounded-xl bg-white text-[#1d1b26] p-5 text-[14px] leading-relaxed" aria-label="The document you signed">
+          <p className="whitespace-pre-line">{v.body.text.replace(/\f/g, '\n\n')}</p>
+          <button onClick={() => printCopy(v)} className="mt-4 px-4 py-2.5 rounded-xl bg-[#1d1b26] text-white text-[13px] font-bold">Print or save it</button>
+        </section>
+      )}
       {v.you.signedAt && <p className="mt-4 text-[12px] text-white/45 flex items-center gap-1.5"><Fingerprint size={13} /> Signed {new Date(v.you.signedAt).toLocaleString()}</p>}
     </div>
   );
 }
+
+const printCopy = (v: SignerView) => printHtml(v.title, signedHtml({ text: v.body!.text, title: v.title, docHash: v.docHash, finalHash: v.finalHash, origin: window.location.origin,
+  marks: v.recipients.filter((r) => r.role !== 'cc').map((r) => ({ name: r.name, at: r.id === v.you.id ? v.you.signedAt : undefined, mark: v.fields.find((f) => f.signerId === r.id && f.type === 'signature')?.value as SignatureMark | undefined })) }), SIGNED_CSS);
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (

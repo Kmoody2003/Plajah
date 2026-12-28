@@ -586,3 +586,47 @@ export function secToHHMM(sec: number): string {
   const h = Math.floor(sec / 3600) % 24, m = Math.floor((sec % 3600) / 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
+
+/**
+ * A laid-out day with some films taken off it. Each airing is replaced by other programmes of exactly the same
+ * total length, so everything after it still starts on time. A vote block keeps its round, so a later winner can
+ * still be written into it.
+ */
+export function withoutFilms(day: readonly VoteAwareSlot[], gone: ReadonlySet<string>, pool: readonly VoteOption[], ads: AdPlan, seed: string): VoteAwareSlot[] {
+  const isGone = (s?: VoteAwareSlot) => s?.type === 'PUBLIC_DOMAIN' && !!s.videoId && gone.has(s.videoId);
+  const left = pool.filter(p => !gone.has(p.videoId));
+  if (!day.some(isGone) || !left.length) return day.slice();
+  const order = seededShuffle(left, seed), cursor = { i: 0 }, out: VoteAwareSlot[] = [];
+  for (let i = 0; i < day.length;) {
+    const round = day[i].voteRoundId;
+    let end = i + 1;
+    if (round) while (end < day.length && day[end].voteRoundId === round) end++;
+    else if (isGone(day[i])) {
+      // One airing: its parts and the breaks between them, up to the last part.
+      for (let k = i + 1; k < day.length && !day[k].voteRoundId && (day[k].videoId === day[i].videoId || day[k].type !== 'PUBLIC_DOMAIN'); k++) if (isGone(day[k])) end = k + 1;
+    }
+    const part = day.slice(i, end);
+    if (!part.some(isGone)) out.push(...part);
+    else {
+      const len = daySeconds(part), id = `off_${seed}_${i}`;
+      if (round) {
+        const pending = part.some(s => s.votePending);
+        const airing = order.find(p => airedSec(p, ads) + separatorSecFor(ads) <= len) ?? order[order.length - 1];
+        const block = airedSec(airing, ads) <= len ? voteBlockSlots(round, airing, len, pending, { fillPool: left, ads }) : [{ ...intermissionSlot(id, len), voteRoundId: round }];
+        const open = part.some(s => (s as any).ballotOpen);
+        // Nobody picked the replacement, so it must not say FAN PICK.
+        out.push(...block.map(s => ({ ...s, ...(pending ? {} : { bugLabel: undefined }), ...(open ? { ballotOpen: true } : {}) })));
+      } else out.push(...fillSpan(len, order, cursor, ads, id, 0));
+    }
+    i = end;
+  }
+  return out.map((s, i) => ({ ...s, order: i }));
+}
+
+/** The vote's result among the choices that may still air. Null when none of them may. */
+export function decideWinnerAmong(options: LivePoll['options'], counts: number[], reachedAt: Array<number | undefined>, seed: string, gone: ReadonlySet<string>) {
+  const ok = options.map((_, i) => i).filter(i => !gone.has(options[i].programme?.videoId ?? ''));
+  if (!ok.length) return null;
+  const r = decideWinner(ok.map(i => counts[i]), ok.map(i => reachedAt[i]), seed);
+  return { ...r, winnerIdx: ok[r.winnerIdx] };
+}

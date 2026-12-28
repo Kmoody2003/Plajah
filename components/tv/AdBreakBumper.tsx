@@ -6,7 +6,8 @@ import { Track, AdConfig } from '../../types';
 import { fetchRadioTracks, likeTrack, addToLibrary, fetchAdConfigs } from '../../services/backendService';
 import { fetchPlatformMedia } from '../../services/platformMediaService';
 import { getSatellitePosition } from '../../services/radioEngine';
-import { planBreak, segmentAt, fmGainAt, edgeDipAt, probeDuration, type BreakSeg, type BreakCandidate } from '../../services/fast/breakPlan';
+import { soldSpots } from '../../services/fast/adSalesClient';
+import { planBreak, breakRng, segmentAt, fmGainAt, edgeDipAt, probeDuration, type BreakSeg, type BreakCandidate } from '../../services/fast/breakPlan';
 import ComingUpNextBumper, { type UpNextItem } from './ComingUpNextBumper';
 import DonationModal from '../DonationModal';
 import PollSpot from './PollSpot';
@@ -34,10 +35,16 @@ const MAGENTA = '#D40055';
 
 /** How long we will wait for media durations before laying the break out (a silent black slate meanwhile). */
 const PROBE_DEADLINE_MS = 1200;
+const NOT_FOR_YOU = 'plajah:sold-spot-not-shown';
 
 interface Props {
   channelName: string;
+  /** The WHOLE break, however late this viewer joined it (see joinSec). */
   durationSec: number;
+  /** Seconds of the break already gone when this viewer arrived. */
+  joinSec?: number;
+  /** Names this break the same way for every viewer (channel, slot, start time), so all see the same spots. */
+  breakKey?: string;
   upcoming?: UpNextItem[];
   logoUrl?: string;
   accent?: string;
@@ -57,13 +64,13 @@ interface Props {
   promoSpots?: Array<{ url: string; title: string }>;
 }
 
-const shuffle = <T,>(a: T[]): T[] => {
+const shuffle = <T,>(a: T[], rng: () => number): T[] => {
   const o = [...a];
-  for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; }
+  for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; }
   return o;
 };
 
-const AdBreakBumper: React.FC<Props> = ({ channelName, durationSec, upcoming = [], logoUrl, accent = ORANGE, muted = false, onComplete, identUrls = [], pollRoom, announcePollId, vignetteUrls = [], promoSpots = [] }) => {
+const AdBreakBumper: React.FC<Props> = ({ channelName, durationSec, joinSec = 0, breakKey, upcoming = [], logoUrl, accent = ORANGE, muted = false, onComplete, identUrls = [], pollRoom, announcePollId, vignetteUrls = [], promoSpots = [] }) => {
   const [track, setTrack] = useState<Track | null>(null);
   const [ads, setAds] = useState<AdConfig[]>([]);
   const [plan, setPlan] = useState<BreakSeg[] | null>(null);
@@ -104,23 +111,28 @@ const AdBreakBumper: React.FC<Props> = ({ channelName, durationSec, upcoming = [
   // Load the Plajah FM song + every candidate spot, probe their real lengths, then lay the break out.
   useEffect(() => {
     let alive = true;
-    startRef.current = performance.now();
+    startRef.current = performance.now() - Math.max(0, Math.min(joinSec, totalSec - 1)) * 1000;
+    const rng = breakKey ? breakRng(breakKey) : Math.random;
     completedRef.current = false;
     (async () => {
-      const [tracks, adConfigs, platBumpers, platPromos, platAds, net] = await Promise.all([
+      const [tracks, adConfigs, platBumpers, platPromos, platAds, net, soldHere] = await Promise.all([
         fetchRadioTracks().catch(() => [] as Track[]),
         fetchAdConfigs().catch(() => [] as AdConfig[]),
         totalSec >= 12 ? fetchPlatformMedia('PLATFORM_BUMPER').catch(() => []) : Promise.resolve([]),
         totalSec >= 12 ? fetchPlatformMedia('CHANNEL_PROMO').catch(() => []) : Promise.resolve([]),
         totalSec >= 12 ? fetchPlatformMedia('PLATFORM_AD').catch(() => []) : Promise.resolve([]),
         fetchAdNetwork(),
+        // What the station itself sold in this break. Slow or gone: the break is filled as if nothing was.
+        breakKey ? soldSpots(breakKey) : Promise.resolve([]),
       ]);
       if (!alive) return;
       // Network ad (Google Ad Manager VAST): one reserved spot in breaks long enough, never for a
       // restricted viewer. If it doesn't fill, its time becomes Plajah FM (markFailed below).
-      const tag = currentAdAudience() === 'general' ? videoTagFor(net.config) : null;
-      const netSec = tag ? networkSpotSec(totalSec) : 0;
-      if (netSec) setVastTag(tag);
+      // The time is reserved for everybody, so a restricted viewer's other spots stay in step with the rest.
+      const anyTag = videoTagFor(net.config);
+      const tag = currentAdAudience() === 'general' ? anyTag : null;
+      const netSec = anyTag ? networkSpotSec(totalSec) : 0;
+      if (netSec && tag) setVastTag(tag);
       if (tracks.length) {
         const pos = getSatellitePosition(tracks);
         seekRef.current = pos.offsetSeconds;
@@ -130,9 +142,9 @@ const AdBreakBumper: React.FC<Props> = ({ channelName, durationSec, upcoming = [
       setAds(activeAds);
 
       // The channel's vignettes and Plajah's promos lead the rotation, alternating with platform media.
-      const pool = shuffle([...platBumpers, ...platPromos, ...platAds].filter(a => a.url).map(a => ({ url: a.url, title: a.title })));
-      const vig = shuffle(vignetteUrls).map((url, n) => ({ url, title: `Vignette ${n + 1}` }));
-      const promos = shuffle(promoSpots);
+      const pool = shuffle([...platBumpers, ...platPromos, ...platAds].filter(a => a.url).map(a => ({ url: a.url, title: a.title })).sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0)), rng);
+      const vig = shuffle(vignetteUrls, rng).map((url, n) => ({ url, title: `Vignette ${n + 1}` }));
+      const promos = shuffle(promoSpots, rng);
       const mixed: { url: string; title: string }[] = [];
       for (let k = 0; k < Math.max(vig.length, pool.length, promos.length); k++) {
         if (vig[k]) mixed.push(vig[k]);
@@ -153,17 +165,19 @@ const AdBreakBumper: React.FC<Props> = ({ channelName, durationSec, upcoming = [
       const cand = (m: { url: string; title: string }): BreakCandidate => ({ ...m, durSec: lengths.get(m.url) || 0 });
       const spots = mixed.map(cand).filter(c => c.durSec > 0);
       const idents = identUrls.slice(0, 2).map(u => cand({ url: u, title: 'Ident' })).filter(c => c.durSec > 0 && c.durSec <= 12);
-      const elapsed = (performance.now() - startRef.current) / 1000;
-      setPlan(planBreak({
-        totalSec,
-        startSec: Math.min(elapsed, Math.max(0, totalSec - 3)),
+      // Laid out from the top of the break, not from when this screen was ready: the clock then joins it part-way.
+      const laid = planBreak({
+        totalSec, rng,
         openIdent: idents[0] || null,
         closeIdent: idents[1] || idents[0] || null,
         spots,
         images: activeAds.map(a => ({ url: a.imageUrl as string, title: a.title, durSec: 0 })),
         hasUpNext,
+        // Children and restricted viewers get Plajah FM for the same seconds, so everybody stays in step.
+        sold: soldHere.map(s => ({ url: currentAdAudience() === 'general' ? s.url : NOT_FOR_YOU, title: s.title, durSec: s.sec })),
         reservedSpot: netSec ? { url: NETWORK_SPOT_URL, title: 'Sponsored', durSec: netSec } : null,
-      }));
+      });
+      setPlan(laid.map(s => (s.url === NOT_FOR_YOU || (!tag && s.url === NETWORK_SPOT_URL) ? { ...s, kind: 'fm' as const, url: undefined } : s)));
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,7 +234,8 @@ const AdBreakBumper: React.FC<Props> = ({ channelName, durationSec, upcoming = [
     if (!seg || (seg.kind !== 'spot' && seg.kind !== 'ident')) return;
     const v = videoRefs.current[seg.id];
     if (!v) return;
-    try { v.currentTime = 0; } catch { /* */ }
+    const into = (performance.now() - startRef.current) / 1000 - seg.startSec;
+    try { v.currentTime = into > 0.5 ? into : 0; } catch { /* */ }
     v.muted = muted;
     v.play().catch(() => {
       // Autoplay refused with sound → still play the picture rather than a black hole.

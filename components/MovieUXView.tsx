@@ -63,6 +63,8 @@ import { getSelfHostedFilm, hydrateSelfHostedFilmsFromServer, registerSelfHosted
 import { ARCHIVE_FILM_ITEMS } from '../services/filmIngestSources';
 import {
   DirectorSpotlightCard,
+import { useHeldFilmsOpen } from '../services/heldFilmGate';
+import { isHeldRecord } from '../data/heldFilms';
   CharactersAndActorsSection,
   findPlayableFilmById,
 } from './taleo/ClassicCinemaDossier';
@@ -1448,7 +1450,7 @@ const MovieUXViewInner: React.FC<MovieUXViewProps> = ({
 
     const cleanId = String((item as any).identifier || item.id || '').replace(/^public_domain_/, '');
     const selfHosted = getSelfHostedFilm(cleanId);
-    const effectiveMuxId =
+    const effectiveMuxId = selfHosted?.sourceType === 'BUNNY' || isHeldRecord(item) ? undefined : // our own copy beats any old Mux id
       resolvedMuxId ||
       selfHosted?.muxPlaybackId ||
       (item as any).muxPlaybackId ||
@@ -3489,3 +3491,14 @@ const MovieUXView: React.FC<MovieUXViewProps> = (props) => {
 };
 
 export default MovieUXView;
+  // Held back until its rights are settled (data/heldFilms.ts): any link, record or party can lead here.
+  const heldOpen = useHeldFilmsOpen();
+  if (!heldOpen && isHeldRecord(props.item)) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-8 text-center text-white" role="status">
+        <p className="text-sm font-black uppercase tracking-widest">Not available</p>
+        <p className="text-xs text-white/50">This film isn't available on your account right now.</p>
+        <button type="button" onClick={props.onBack} className="rounded-xl bg-white/10 px-5 py-2 text-[10px] font-black uppercase tracking-widest">Back</button>
+      </div>
+    );
+  }

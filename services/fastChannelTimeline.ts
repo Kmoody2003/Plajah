@@ -15,7 +15,8 @@
 import type { FastChannelSlot, FastChannelSchedule, AsRunEntry } from '../types';
 
 // platformClock is import-safe on the server too: nothing at module scope touches window/document.
-import { zonedMidnightMs, zonedDayIndex, now as clockNow } from './platformClock';
+import { ownCopy } from './video/ownCopy';
+import { zonedMidnightMs, zonedParts, now as clockNow } from './platformClock';
 
 export const DAY_SEC = 86400;
 
@@ -115,11 +116,18 @@ export function localMidnightMs(atMs: number, tz?: string): number {
 
 /** The slots that play on the weekday containing `atMs` — a per-day override if present, else the
  *  default "same every day" loop. Keeps the resolver a pure function of (schedule, time). */
-export function activeDaySlots(schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'timezone'> | null | undefined, atMs: number): FastChannelSlot[] {
+export function activeDaySlots(schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'dateSlots' | 'timezone'> | null | undefined, atMs: number): FastChannelSlot[] {
   if (!schedule) return [];
   // Weekday on the CHANNEL's clock — otherwise a viewer across the date line pulls the wrong day.
-  const day = zonedDayIndex(atMs, (schedule as any).timezone); // 0=Sun … 6=Sat
-  const perDay = schedule.weeklySlots?.[day];
+  const p = zonedParts(atMs, schedule.timezone);
+  return daySlotsOn(schedule, `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`, p.weekday);
+}
+
+/** The list for a station date ('YYYY-MM-DD') that falls on `weekday`: that date's own, else that weekday's, else every day's. */
+export function daySlotsOn(schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'dateSlots'>, date: string, weekday: number): FastChannelSlot[] {
+  const own = schedule.dateSlots?.[date];
+  if (own?.length) return own;
+  const perDay = schedule.weeklySlots?.[weekday];
   return perDay && perDay.length ? perDay : (schedule.slots || []);
 }
 
@@ -207,7 +215,7 @@ export function dayAnchoredPosition(slots: FastChannelSlot[], atMs: number, tz?:
  * channel uses the day-anchored loop. Returns the slots plus either {index, offsetSec} or {offAir}.
  */
 export function playoutPosition(
-  schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'midnightAnchored' | 'timezone'> | null | undefined,
+  schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'dateSlots' | 'midnightAnchored' | 'timezone'> | null | undefined,
   atMs: number,
 ): { slots: FastChannelSlot[]; offAir: false; index: number; offsetSec: number } | { slots: FastChannelSlot[]; offAir: true; resumesInSec: number } {
   const slots = activeDaySlots(schedule, atMs);
@@ -217,6 +225,73 @@ export function playoutPosition(
     return p.offAir ? { slots, offAir: true, resumesInSec: p.resumesInSec } : { slots, offAir: false, index: (p as any).index, offsetSec: (p as any).offsetSec };
   }
   return { slots, offAir: false, ...dayAnchoredPosition(slots, atMs, tz) };
+}
+
+/** One stretch of a channel's day. `slot` null = nothing scheduled until the station's midnight. */
+export interface GridEntry { slot: FastChannelSlot | null; startMs: number; stopMs: number }
+
+/** The slots a channel really plays on the day containing `atMs`: that weekday's list, made safe for playout. */
+export function playoutSlots(schedule: Parameters<typeof activeDaySlots>[0], atMs: number, fallbackVideos?: RawVideoish[]): FastChannelSlot[] {
+  return sanitizeScheduleForPlayout(activeDaySlots(schedule, atMs).filter((s) => !!s && typeof s === 'object'), fallbackVideos);
+}
+
+/**
+ * What airs between two times, by the player's own rules: the station's zone, each weekday's own list,
+ * and a fresh start at every midnight. Every guide (server XMLTV, now/next, the app's) reads THIS, so a
+ * guide cannot say something the screen does not do.
+ */
+export function scheduleGrid(
+  schedule: Pick<FastChannelSchedule, 'slots' | 'weeklySlots' | 'dateSlots' | 'midnightAnchored' | 'timezone'> | null | undefined,
+  fromMs: number, untilMs: number, fallbackVideos?: RawVideoish[],
+): GridEntry[] {
+  const out: GridEntry[] = [];
+  const tz = schedule?.timezone;
+  let from = localMidnightMs(fromMs, tz);
+  // On the day the clocks change, 3 pm stays 3 pm: `localMidnightMs` moves by an hour at the change, and the
+  // channel with it. So that day is two stretches, each counted from its own midnight.
+  for (let n = 0; from < untilMs && n < 800; n++) {
+    const day = localMidnightMs(from, tz);
+    let next = from + 27 * 3_600_000; // past the end of any day; narrowed to the moment the anchor changes
+    for (let lo = from; next - lo > 1000;) { const mid = Math.floor((lo + next) / 2000) * 1000; if (localMidnightMs(mid, tz) === day) lo = mid; else next = mid; }
+    const slots = playoutSlots(schedule, from, fallbackVideos);
+    const total = loopTotalSec(slots);
+    const put = (slot: FastChannelSlot | null, startMs: number, stopMs: number) => {
+      const stop = Math.min(stopMs, next), start = Math.max(startMs, from);
+      if (stop > fromMs && start < untilMs && stop > start) out.push({ slot, startMs: start, stopMs: stop });
+    };
+    if (slots.length && total > 0) {
+      let t = day;
+      if (schedule?.midnightAnchored) {
+        for (const s of slots) {
+          const d = slotDurationSec(s) * 1000;
+          if (t + d - day > DAY_SEC * 1000) break; // never cut a programme at midnight
+          put(s, t, t + d); t += d;
+        }
+        put(null, t, next);
+      } else {
+        t += Math.max(0, Math.floor((Math.max(from, fromMs) - day) / 1000 / total)) * total * 1000;
+        while (t < next && t < untilMs) for (const s of slots) { const d = slotDurationSec(s) * 1000; put(s, t, t + d); t += d; }
+      }
+    }
+    from = next;
+  }
+  return out;
+}
+
+export interface LiveCutIn { startMs: number; stopMs: number; membersOnly: boolean }
+/** The broadcaster's request to leave the schedule for a live show, while it is still ahead or running. */
+export function liveCutIn(schedule: Pick<FastChannelSchedule, 'pendingLiveInterrupt'> | null | undefined, atMs: number): LiveCutIn | null {
+  const p = schedule?.pendingLiveInterrupt;
+  const startMs = Number(p?.scheduledAt) || 0;
+  if (!p || !startMs) return null;
+  const stopMs = startMs + Math.max(1, Number(p.maxDurationSeconds) || DEFAULT_LIVE_SEC) * 1000;
+  return atMs < stopMs ? { startMs, stopMs, membersOnly: !!p.membersOnly } : null;
+}
+
+/** The same change to every list a schedule holds. */
+function eachList(sched: FastChannelSchedule, fix: (slots?: FastChannelSlot[]) => FastChannelSlot[]): FastChannelSchedule {
+  const all = (m?: Record<string, FastChannelSlot[]>): any => m && Object.fromEntries(Object.entries(m).map(([k, v]) => [k, fix(v)]));
+  return { ...sched, slots: fix(sched.slots), ...(sched.weeklySlots ? { weeklySlots: all(sched.weeklySlots) } : {}), ...(sched.dateSlots ? { dateSlots: all(sched.dateSlots) } : {}) };
 }
 
 /** Restore real per-asset durations on a schedule from an id→seconds map (the owner's video library).
@@ -238,10 +313,7 @@ export function backfillScheduleDurations(sched: FastChannelSchedule, durMap: Ma
     }
     return s;
   });
-  const wk = sched.weeklySlots
-    ? Object.fromEntries(Object.entries(sched.weeklySlots).map(([k, v]) => [k, fix(v as FastChannelSlot[])]))
-    : undefined;
-  return { ...sched, slots: fix(sched.slots), ...(wk ? { weeklySlots: wk as any } : {}) };
+  return eachList(sched, fix);
 }
 
 /** Repair placeholder programme lengths from URL→seconds probe results. This is the viewer-side
@@ -256,10 +328,7 @@ export function backfillScheduleDurationsByUrl(sched: FastChannelSchedule, durMa
     }
     return s;
   });
-  const wk = sched.weeklySlots
-    ? Object.fromEntries(Object.entries(sched.weeklySlots).map(([k, v]) => [k, fix(v as FastChannelSlot[])]))
-    : undefined;
-  return { ...sched, slots: fix(sched.slots), ...(wk ? { weeklySlots: wk as any } : {}) };
+  return eachList(sched, fix);
 }
 
 /** Unique media URLs whose stored length is still the known unknown-duration placeholder. */
@@ -272,6 +341,7 @@ export function unresolvedDurationUrls(sched: FastChannelSchedule): string[] {
   });
   scan(sched.slots);
   Object.values(sched.weeklySlots || {}).forEach(scan as any);
+  Object.values(sched.dateSlots || {}).forEach(scan as any);
   return [...urls];
 }
 
@@ -340,15 +410,17 @@ export function resolveSlotMedia(s?: FastChannelSlot | null): SlotMedia {
     return { kind: 'FM', isHls: false, title: s.videoTitle || 'Plajah FM', durationSec, isAd: false, isBumper: false, isPublicDomain: false };
   }
   if (s.type === 'LIVE_INTERRUPT') {
-    return { kind: 'LIVE', isHls: false, title: s.videoTitle || 'Live', durationSec, isAd: false, isBumper: false, isPublicDomain: false };
+    const url = s.liveSourceUrl || '';
+    const m = url.match(MUX_M3U8);
+    return { kind: 'LIVE', muxPlaybackId: m?.[1], url: m ? undefined : url || undefined, isHls: isHlsUrl(url), title: s.liveSourceTitle || s.videoTitle || 'Live', durationSec, isAd: false, isBumper: false, isPublicDomain: false };
   }
   if (s.type === 'BUMPER') {
-    const url = s.bumperUrl || '';
+    const url = ownCopy.address(s.bumperUrl || '');
     const m = url.match(MUX_M3U8);
     return { kind: 'MEDIA', muxPlaybackId: m?.[1], url: m ? undefined : url, isHls: isHlsUrl(url), title: s.bumperTitle || 'Bumper', durationSec, isAd: false, isBumper: true, isPublicDomain: false };
   }
   // VIDEO / PUBLIC_DOMAIN
-  const url = s.videoUrl || '';
+  const url = ownCopy.address(s.videoUrl || '');
   const m = url.match(MUX_M3U8);
   return {
     kind: 'MEDIA',
@@ -439,7 +511,8 @@ export function sanitizeScheduleForPlayout(
   }
 
   // Filter out any completely invalid/empty slots
-  list = list.filter(slotIsPlayable);
+  // Copies: merging two breaks below must not lengthen the caller's own list every time it is read.
+  list = list.filter(slotIsPlayable).map((s) => ({ ...s }));
 
   // Collapse consecutive ad breaks or consecutive filler blocks
   const collapsed: FastChannelSlot[] = [];

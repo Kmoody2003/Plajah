@@ -196,7 +196,7 @@ const PlayoutScheduler: React.FC<Props> = ({ schedule, onChange, videos, bumpers
     const blob = new Blob([csv], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `as-run_${DAY_LABELS[new Date(midnight).getDay()]}_${new Date(midnight).toISOString().slice(0, 10)}.csv`;
+    a.download = `air-plan_${DAY_LABELS[new Date(midnight).getDay()]}_${new Date(midnight).toISOString().slice(0, 10)}.csv`;
     a.click(); URL.revokeObjectURL(a.href);
   };
 
@@ -229,7 +229,7 @@ const PlayoutScheduler: React.FC<Props> = ({ schedule, onChange, videos, bumpers
           </div>
           <div className="flex items-center gap-2">
             <button onClick={() => setShowReport(v => !v)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-[9px] font-black uppercase tracking-widest hover:bg-white/10">
-              <FileText size={12} /> As-Run
+              <FileText size={12} /> Air plan
             </button>
             <button onClick={onSave} disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#6B0099] to-[#D40055] rounded-xl text-[9px] font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-40">
               {saving ? <RefreshCw size={12} className="animate-spin" /> : <Save size={12} />} Save
@@ -401,10 +401,10 @@ const PlayoutScheduler: React.FC<Props> = ({ schedule, onChange, videos, bumpers
         {showReport ? (
           <div className="p-4 rounded-2xl bg-black/30 border border-white/10">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-[10px] font-black uppercase tracking-widest text-white/60 flex items-center gap-2"><FileText size={13} /> As-Run Log</h3>
+              <h3 className="text-[10px] font-black uppercase tracking-widest text-white/60 flex items-center gap-2"><FileText size={13} /> Air plan</h3>
               <button onClick={exportCsv} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[8px] font-black uppercase tracking-widest hover:bg-white/10"><Download size={11} /> CSV</button>
             </div>
-            <p className="text-[8px] text-white/30 uppercase tracking-widest mb-3">{DAY_LABELS[new Date(midnight).getDay()]} · proof of what airs & when (esp. ads)</p>
+            <p className="text-[8px] text-white/30 uppercase tracking-widest mb-3">{DAY_LABELS[new Date(midnight).getDay()]} · what is due to air, not a record of what did</p>
             <div className="space-y-1 max-h-[70vh] overflow-y-auto">
               {asRun.map((e, k) => (
                 <div key={k} className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[9px] ${e.isAd ? 'bg-yellow-500/[0.06] border border-yellow-500/15' : e.type === 'OFF_AIR' ? 'bg-indigo-500/[0.06] border border-indigo-500/15' : 'bg-white/[0.02]'}`}>

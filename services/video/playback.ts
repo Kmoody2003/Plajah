@@ -6,6 +6,7 @@
 // Bunny records ALSO carry url = HLS playlist and thumbnailUrl, so players that only know `url`
 // keep working before they adopt this resolver.
 
+import { ownCopy } from './ownCopy';
 import { bunnyHlsUrl, bunnyPreviewUrl, bunnyThumbnailUrl, isBunnyGuid } from '../bunnyStream/core';
 
 export type VideoProvider = 'bunny' | 'mux' | 'direct';
@@ -37,12 +38,13 @@ const BUNNY_HOST = /^[a-z0-9.-]+$/i;
 export function resolvePlayback(v: HostedVideoFields | null | undefined): ResolvedPlayback | null {
   if (!v) return null;
   const ownPoster = v.thumbnailUrl || v.thumbnail || v.coverImageUrl || undefined;
-  if (isBunnyGuid(v.bunnyVideoId) && v.bunnyCdnHost && BUNNY_HOST.test(v.bunnyCdnHost)) {
+  const b = bunnyOf(v);
+  if (b) {
     return {
       provider: 'bunny', isHls: true,
-      src: bunnyHlsUrl(v.bunnyCdnHost, v.bunnyVideoId),
-      poster: ownPoster || bunnyThumbnailUrl(v.bunnyCdnHost, v.bunnyVideoId),
-      preview: bunnyPreviewUrl(v.bunnyCdnHost, v.bunnyVideoId),
+      src: bunnyHlsUrl(b.host, b.guid),
+      poster: ownPoster || bunnyThumbnailUrl(b.host, b.guid),
+      preview: bunnyPreviewUrl(b.host, b.guid),
     };
   }
   if (v.muxPlaybackId && MUX_ID.test(v.muxPlaybackId)) {
@@ -59,7 +61,9 @@ export function resolvePlayback(v: HostedVideoFields | null | undefined): Resolv
 }
 
 function bunnyOf(v: HostedVideoFields | null | undefined): { host: string; guid: string } | null {
-  if (!v || !isBunnyGuid(v.bunnyVideoId) || !v.bunnyCdnHost || !BUNNY_HOST.test(v.bunnyCdnHost)) return null;
+  if (!v) return null;
+  // Mux is no longer used: a film we hold plays from our own copy, whatever its record still says.
+  if (!isBunnyGuid(v.bunnyVideoId) || !v.bunnyCdnHost || !BUNNY_HOST.test(v.bunnyCdnHost)) return ownCopy.video(v);
   return { host: v.bunnyCdnHost, guid: v.bunnyVideoId };
 }
 

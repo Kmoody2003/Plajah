@@ -13,11 +13,13 @@ import {
 } from './speechArchiveData';
 import { getSelfHostedFilm, getProxyStreamUrl } from './selfHostedFilms';
 import { ARCHIVE_FILM_ITEMS, selectArchiveVideo } from './filmIngestSources';
+import { heldFilmsOpen, heldFilmsOpenWhenKnown, onHeldFilmsChange } from './heldFilmGate';
+import { isHeldFilm } from '../data/heldFilms';
 import { fetchPeerTubeShelves } from './peertubeService';
 import { type VerifiedAudioAlignment } from './vaultAccuracy';
 import { alignHistoricTranscriptToTiming } from './slaveTranscriptionService';
 import { resolveAudiobookCover } from '../data/classicBooks';
-import { getDirectorProfile, type ClassicDirectorProfile } from '../data/classicDirectors';
+import { CLASSIC_DIRECTORS, getDirectorProfile, type ClassicDirectorProfile } from '../data/classicDirectors';
 import {
   getHalloweenStoryIntelBundle,
   getCharactersForFilm,
@@ -4984,6 +4986,27 @@ export const ALL_CURATED_ARCHIVE_FILMS: ArchiveVideo[] = [
   ...CURATED_CLASSIC_DOCUMENTARIES,
 ];
 
+// Held films (data/heldFilms.ts) leave these lists, in place, for anyone who may not have them. Every page
+// draws from these same arrays, so none of them needs its own check.
+const wholeLists = [
+  CURATED_HALLOWEEN_FILMS, CURATED_EUROPEANA_FILMS, CURATED_KOFA_FILMS, CURATED_INTERNATIONAL_FILMS,
+  CURATED_US_CLASSIC_FILMS, CURATED_DIRECTOR_VAULT_FILMS, CURATED_ANIME_AND_ANIMATION_FILMS,
+  CURATED_PUBLIC_DOMAIN_TV_SERIES, CURATED_STUDIO_CLASSICS, CURATED_CLASSIC_DOCUMENTARIES,
+  ALL_CURATED_ARCHIVE_FILMS, ...HALLOWEEN_CURATED_SECTIONS.map(s => s.items),
+].map(list => ({ list, whole: [...list] }));
+const wholePairs = [...HALLOWEEN_DOUBLE_FEATURES];
+// Director biographies still name a held film among the works, without a way to play it.
+const heldWorks = CLASSIC_DIRECTORS.flatMap(d => d.filmography).filter(w => isHeldFilm(w.platformFilmId))
+  .map(work => ({ work, isOnPlatform: work.isOnPlatform, platformFilmId: work.platformFilmId }));
+const maySee = (f: ArchiveVideo) => heldFilmsOpen() || !isHeldFilm(f.identifier);
+function applyHeldFilms() {
+  for (const { work, ...on } of heldWorks) Object.assign(work, heldFilmsOpen() ? on : { isOnPlatform: false, platformFilmId: undefined });
+  for (const { list, whole } of wholeLists) list.splice(0, list.length, ...whole.filter(maySee));
+  HALLOWEEN_DOUBLE_FEATURES.splice(0, HALLOWEEN_DOUBLE_FEATURES.length, ...wholePairs.filter(p => p.films.every(maySee)));
+}
+applyHeldFilms();
+onHeldFilmsChange(applyHeldFilms);
+
 /**
  * Convert an ArchiveVideo into a rich Album-compatible object for MovieUXView and Taleo rails.
  * Preserves `identifier`, curator notes, metadata, and resolved stream URLs so deep links,
@@ -4991,8 +5014,9 @@ export const ALL_CURATED_ARCHIVE_FILMS: ArchiveVideo[] = [
  */
 export const archiveVideoToAlbum = (item: ArchiveVideo, resolvedVideoUrl?: string): any => {
   const selfHosted = getSelfHostedFilm(item.identifier);
-  const muxPlaybackId = selfHosted?.muxPlaybackId || item.muxPlaybackId;
-  const muxAssetId = selfHosted?.muxAssetId || item.muxAssetId;
+  const ours = selfHosted?.sourceType === 'BUNNY'; // our own copy beats any old Mux id
+  const muxPlaybackId = ours ? undefined : selfHosted?.muxPlaybackId || item.muxPlaybackId;
+  const muxAssetId = ours ? undefined : selfHosted?.muxAssetId || item.muxAssetId;
   const proxyStreamUrl = getProxyStreamUrl(item.identifier);
   const rawItemUrl = item.videoUrl || '';
   const isEmbedLink = /youtube\.com|youtu\.be|youtube-nocookie\.com|archive\.org\/embed\//i.test(rawItemUrl);
@@ -5634,6 +5658,7 @@ const viaProxy = (url: string) => `/api/proxy?url=${encodeURIComponent(url)}`;
 /** Fetch a single archive.org item as an ArchiveVideo — for deep-linked film shares. */
 export const fetchArchiveVideoById = async (identifier: string): Promise<ArchiveVideo | null> => {
   const cleanId = String(identifier || '').replace(/^public_domain_/, '');
+  if (isHeldFilm(cleanId) && !(await heldFilmsOpenWhenKnown())) return null;
   const selfHosted = getSelfHostedFilm(cleanId);
   const curatedMatch = ALL_CURATED_ARCHIVE_FILMS.find(
     f => f.identifier === cleanId || f.identifier === identifier || ARCHIVE_FILM_ITEMS[f.identifier] === cleanId
@@ -6496,7 +6521,8 @@ function dedupedCached<T>(key: string, ttlMs: number, fetcher: () => Promise<T>)
 }
 
 export const fetchArchiveVideos = async (query: string = 'collection:feature_films', limit: number = 30): Promise<ArchiveVideo[]> => {
-  const cacheKey = `archive-videos:v2:${query}:${limit}`;
+  // The answer differs by who is asking, so it is remembered apart.
+  const cacheKey = `archive-videos:v3:${heldFilmsOpen() ? 'all' : 'open'}:${query}:${limit}`;
   return dedupedCached(cacheKey, 1000 * 60 * 60, async () => {
     const params = new URLSearchParams({
       q: `${query} AND mediatype:movies AND format:"512Kb MPEG4"`,
@@ -6510,7 +6536,7 @@ export const fetchArchiveVideos = async (query: string = 'collection:feature_fil
     const response = await fetch(targetUrl, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error(`Archive HTTP ${response.status}`);
     const data = await response.json();
-    const docs = data?.response?.docs || [];
+    const docs = (data?.response?.docs || []).filter((d: any) => heldFilmsOpen() || !isHeldFilm(d.identifier));
 
     return docs.map((d: any) => {
       const subjects: string[] = Array.isArray(d.subject) ? d.subject : (d.subject ? [d.subject] : []);
@@ -6579,7 +6605,7 @@ export const ARCHIVE_GENRE_SOURCES: { genre: string; query: string }[] = [
 ];
 
 export const fetchArchiveByAllGenres = async (limitPerGenre = 12): Promise<GenreCollection[]> => {
-  return dedupedCached(`archive-all-genres:v5:${limitPerGenre}`, 1000 * 60 * 60, async () => {
+  return dedupedCached(`archive-all-genres:v6:${heldFilmsOpen() ? 'all' : 'open'}:${limitPerGenre}`, 1000 * 60 * 60, async () => {
     // Batch the 20 archive.org genre queries in chunks of 5 to prevent HTTP connection stampedes / 429s under heavy traffic
     const archiveResults: PromiseSettledResult<GenreCollection>[] = [];
     const batchSize = 5;

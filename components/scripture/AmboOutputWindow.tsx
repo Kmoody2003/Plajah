@@ -15,6 +15,7 @@ import {
   type AmboOutput, type OutputMessage,
 } from '../../services/ambo/outputRouter';
 import { LayerRenderer } from '../../services/ambo/layerRenderer';
+import { allowSharpVisuals } from '../../services/ambo/renderBudget';
 import { prerollCue, prerollImages, prewarmStageLooks, prewarmStageVisualizers } from '../../services/ambo/layerSources';
 import { installRemoteAmboAnalyser } from '../../services/ambo/amboAudioEngine';
 import { setVideoSyncRole } from '../../services/ambo/videoSync';
@@ -25,6 +26,9 @@ import {
 import { isNativeLiveInput } from '../../services/ambo/liveInputs';
 import { aspectLabel, busSize, copiesStudioCanvas, DISPLAY_SCALE_CSS, mirrorsProgram, sameAspect } from '../../services/ambo/busFormat';
 import { isWindowsApp } from '../../services/windowsBridgeService';
+import { OutputReadout } from './OutputReadout';
+import { hasNativePlayout } from '../../services/ambo/nativePlayout';
+import { nextDirectMode } from '../../services/ambo/directVideo';
 import type { LiveStack } from '../../services/ambo/showModel';
 import type { ProgramTake } from '../../services/ambo/outputRouter';
 
@@ -36,6 +40,9 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   setVideoSyncRole('follower');
   const id = outputId ?? outputIdFromUrl();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** Behind the canvas: a full-screen clip plays here itself instead of being copied into the canvas. */
+  const videoHostRef = useRef<HTMLDivElement>(null);
+  const [showReadout, setShowReadout] = useState(false);
   const rendererRef = useRef<LayerRenderer | null>(null);
   const rtcVideoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -128,6 +135,8 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
 
   const [detectedResolution, setDetectedResolution] = useState<{ w: number; h: number } | null>(null);
   const [showHud, setShowHud] = useState(true);
+  // A real output window (its own document) may draw looks above 1280 when the card is strong enough.
+  useState(() => allowSharpVisuals(!!outputId));
 
   // Auto-detect the live physical viewport size and resolution of the output window
   useEffect(() => {
@@ -170,6 +179,9 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       if (e.key === 'f' || e.key === 'F') {
         toggleFullscreen();
       }
+      if (e.key === 'i' || e.key === 'I') setShowReadout(v => !v);
+      // Compare both ways of playing a clip on this machine; the readout names the one in use.
+      if (e.key === 'd' || e.key === 'D') { nextDirectMode(); setShowReadout(true); }
     };
     const handleFsChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
@@ -185,6 +197,14 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   // Prioritize detected physical viewport resolution when auto-detect is active
   const { w: renderWidth, h: renderHeight } = busSize(output, detectedResolution);
   const fixedFormat = output?.autoDetectDisplay === false;
+  // The Windows engine fills the display, so it only serves an output that does too.
+  const engine = hasNativePlayout() && !fixedFormat && !output?.alpha;
+  useEffect(() => {
+    if (!engine) return;
+    const els = [document.documentElement, document.body, document.getElementById('root')].filter(Boolean) as HTMLElement[];
+    for (const e of els) e.style.setProperty('background', 'transparent', 'important');
+    return () => { for (const e of els) e.style.removeProperty('background'); };
+  }, [engine]);
 
   // Stage displays show a wall clock; it must tick even when nothing is cued.
   useEffect(() => {
@@ -244,7 +264,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
     const c = canvasRef.current;
     if (!c || !output) return;
     const r = new LayerRenderer(c, { w: renderWidth, h: renderHeight });
-    r.setOptions({ alpha: output.alpha, outputMask: output.mask, outputTransform: output.transform, fit: output.fit, timers });
+    r.setOptions({ alpha: output.alpha, outputMask: output.mask, outputTransform: output.transform, fit: output.fit, timers, videoHost: fixedFormat ? null : videoHostRef.current, native: engine });
     if (!blitFromStudio || !readOpenerProgramCanvas()) {
       r.start();
       prewarmStageLooks(renderWidth, renderHeight);
@@ -348,7 +368,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   useEffect(() => {
     const r = rendererRef.current;
     if (!r || !output) return;
-    r.setOptions({ timers, outputMask: output.mask, outputTransform: output.transform, fit: output.fit });
+    r.setOptions({ timers, outputMask: output.mask, outputTransform: output.transform, fit: output.fit, videoHost: fixedFormat ? null : videoHostRef.current, native: engine });
     if (mirroringDirectRef.current) return;
     if (take && shownTakeRef.current !== take.seq) {
       // Stage displays cut — confidence monitors should never lag the speaker.
@@ -356,7 +376,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       shownTakeRef.current = take.seq;
     }
     r.setStack(stackForOutput(stack, output));
-  }, [stack, output, timers, take]);
+  }, [stack, output, timers, take, fixedFormat]);
 
   if (!id) {
     return (
@@ -370,17 +390,20 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
 
   return (
     <div
-      style={{ ...shell, background: output?.alpha ? 'transparent' : '#000' }}
+      style={{ ...shell, background: output?.alpha || engine ? 'transparent' : '#000' }}
       onDoubleClick={toggleFullscreen}
       title="Double-click or press 'F' to toggle borderless fullscreen"
     >
+      <div ref={videoHostRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }} />
       <canvas
         ref={canvasRef}
         data-bus-source={blitFromStudio ? 'master' : 'own'}
         // Matching its display the canvas IS the screen's shape. Only a fixed format can differ,
         // and then its own scaling setting decides.
-        style={{ width: '100vw', height: '100dvh', objectFit: fixedFormat ? DISPLAY_SCALE_CSS[output?.displayScale ?? 'fit'] : 'fill', display: 'block' }}
+        style={{ width: '100vw', height: '100dvh', objectFit: fixedFormat ? DISPLAY_SCALE_CSS[output?.displayScale ?? 'fit'] : 'fill', display: 'block', position: 'relative' }}
       />
+
+      {showReadout && <OutputReadout renderer={() => rendererRef.current} copying={() => mirroringDirectRef.current} size={`${renderWidth}×${renderHeight}`} />}
 
       {/* Auto-detected display HUD badge */}
       {showHud && (

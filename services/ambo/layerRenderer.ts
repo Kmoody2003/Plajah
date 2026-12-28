@@ -19,6 +19,8 @@ import { getProgramEpochMs } from './programBus';
 import { beginVsync, heavyFrameDivisor, type RenderRole } from './renderBudget';
 import type { LayerContent } from './showModel';
 import { runAtFrame } from './frameClock';
+import { nativeEligible, nativeTake, type NativeClip } from './nativePlayout';
+import { DirectVideo, directPlacement, directSizeOk, directVideoSlot } from './directVideo';
 
 export interface RenderFrame { w: number; h: number; }
 
@@ -87,7 +89,19 @@ export interface RendererOptions {
    * multiview tile or editor canvas — its heavy layers run slower so Program gets the GPU first.
    */
   role?: RenderRole;
+  /**
+   * An element exactly behind the canvas, covering the same box. With it, a full-screen clip at the
+   * bottom of the stack plays there itself and the canvas draws only what is above (see directVideo).
+   */
+  videoHost?: HTMLElement | null;
+  /**
+   * The Windows engine lies under this page (see nativePlayout). The canvas is then see-through, and
+   * the engine always holds the bottom picture: a clip, or black.
+   */
+  native?: boolean;
 }
+
+const clipOf = (e: Entry | null | undefined): NativeClip | null => (e?.source as { clip?: NativeClip | null } | undefined)?.clip ?? null;
 
 /** A program take's transition. `cut` (or 0 s) switches instantly; every other named transition dissolves. */
 export interface TakeTransition {
@@ -122,6 +136,15 @@ export class LayerRenderer {
   /** rAF timestamp of the frame being drawn: transitions time from it, so a dissolve advances in
    *  exact vsync steps instead of wobbling with when the callback happened to run. */
   private frameTs = 0;
+  /** The clip mounted behind the canvas, and whether the canvas is open so it can be seen. */
+  private direct: { entry: Entry; video: DirectVideo; shown: boolean; at: { x: number; y: number; w: number; h: number } } | null = null;
+  /** Something above the clip blends with it, so this stack needs the clip on the canvas. */
+  private blendsWithVideo = false;
+  /** The clip the engine has on air, and whether the page above it is already empty. */
+  private onAir: NativeClip | null = null;
+  private bare = false;
+  /** When the page covered the engine's clip. */
+  private coveredAt = 0;
 
   constructor(private canvas: HTMLCanvasElement, private frame: RenderFrame = { w: 1920, h: 1080 }) {
     canvas.width = frame.w;
@@ -164,6 +187,7 @@ export class LayerRenderer {
     sctx.setTransform(1, 0, 0, 1, 0, 0);
     sctx.globalAlpha = 1;
     sctx.clearRect(0, 0, w, h);
+    this.flatten();
     try { sctx.drawImage(this.canvas, 0, 0, w, h); } catch { return; }
     // start = 0: the dissolve begins on the next frame drawn.
     this.outgoing = { canvas: snap, start: 0, ms: t!.durationSec * 1000, kind: t!.kind };
@@ -175,6 +199,7 @@ export class LayerRenderer {
    */
   setStack(stack: LiveStack): LayerSlot[] {
     const rebuilt: LayerSlot[] = [];
+    this.blendsWithVideo = false;
     const seen = new Set<LayerSlot>();
 
     for (const { slot, layer } of compositeOrder(stack)) {
@@ -183,7 +208,9 @@ export class LayerRenderer {
 
       const c: any = layer.content;
       const retake = c?.kind === 'TELA_TEMPLATE' && existing?.since !== undefined && existing.since !== layer.since && isMediaTemplate(c.templateId);
-      if (existing && !retake && canUpdateInPlace(existing.content, layer.content)) {
+      const native = !!this.opts.native && nativeEligible(slot, layer, stack, this.opts);
+      // A clip on the engine that now needs masking, blending or placing has to come onto the page.
+      if (existing && !retake && (native || !clipOf(existing)) && canUpdateInPlace(existing.content, layer.content)) {
         // Same source, new content — a repaint, not a restart.
         const s: any = existing.source;
         if (typeof s.update === 'function') s.update(layer.content);
@@ -194,7 +221,7 @@ export class LayerRenderer {
         continue;
       }
 
-      const source = createSource(layer.content, this.frame, this.opts.timers, this.opts.audioEnabled);
+      const source = createSource(layer.content, this.frame, this.opts.timers, this.opts.audioEnabled, native);
       const loading = !!source && LOADING_KINDS.has(layer.content.kind as string) && !safely(() => source.ready());
       const prev = this.release(existing, loading);
       if (source) {
@@ -221,6 +248,45 @@ export class LayerRenderer {
     return rebuilt;
   }
 
+  /** Draw a clip on the page after all: the engine could not open it, or something blends with it. */
+  private toPage(slot: LayerSlot, entry: Entry) {
+    const source = createSource(entry.content, this.frame, this.opts.timers, this.opts.audioEnabled);
+    if (!source) return;
+    const playing = clipOf(entry)?.error ? null : entry;
+    if (!playing) entry.source.dispose();
+    this.entries.set(slot, { source, content: entry.content, since: entry.since, layer: entry.layer, handover: { prev: playing, since: this.clock(), ms: 0, inAt: 0, outAt: 0 } });
+  }
+
+  /**
+   * Keep the engine on what the stack shows. Between two clips it dissolves by itself; between a clip
+   * and a page-drawn picture the page fades over it, so the clip simply stays until it is covered.
+   */
+  private driveEngine() {
+    if (!this.opts.native) return;
+    for (const [slot, e] of [...this.entries]) if (clipOf(e) && (this.blendsWithVideo || clipOf(e)!.error)) this.toPage(slot, e);
+    let next: NativeClip | null = null, held = false, covered = false;
+    for (const [slot, e] of this.entries) {
+      const c = clipOf(e), p = clipOf(e.handover?.prev);
+      if (c && e.source.ready()) next = c;
+      if (p && p === this.onAir) held = true;
+      if (!c && (slot === 'background' || slot === 'fill')) covered = true;
+    }
+    const secs = (this.outgoing ? this.outgoing.ms : this.takeMs) / 1000;
+    if (next) { this.coveredAt = 0; if (next !== this.onAir) { nativeTake(next, this.onAir ? secs : 0); this.onAir = next; } return; }
+    if (!this.onAir || held) return;
+    // Loading in its place: a clip that is still opening keeps the old one up.
+    if ([...this.entries.values()].some(e => clipOf(e) && e.handover && !e.handover.outAt)) return;
+    // The page's own picture takes a few refreshes to reach the screen: let go early and black shows between.
+    if (covered) {
+      if (this.outgoing) return;
+      if (!this.coveredAt) this.coveredAt = this.clock();
+      if (this.clock() - this.coveredAt < 300) return;
+    }
+    this.coveredAt = 0;
+    nativeTake(null, covered ? 0 : this.outgoing ? secs : 0);
+    this.onAir = null;
+  }
+
   /** This frame's vsync time while running (see frameTs), otherwise now. */
   private clock() { return this.running && this.frameTs ? this.frameTs : performance.now(); }
 
@@ -230,6 +296,7 @@ export class LayerRenderer {
    */
   private release(entry: Entry | undefined, hold: boolean): Entry | null {
     if (!entry) return null;
+    if (this.direct?.entry === entry) this.leaveDirect();
     const h = entry.handover;
     entry.handover = undefined;
     if (h?.prev) {
@@ -310,12 +377,74 @@ export class LayerRenderer {
   dispose() {
     this.stop();
     this.outgoing = null;
+    this.direct?.video.unmount();
+    this.direct = null;
+    if (this.onAir) { nativeTake(null, 0); this.onAir = null; }
     for (const e of this.entries.values()) { e.source.dispose(); e.handover?.prev?.source.dispose(); }
     this.entries.clear();
   }
 
+  /** Put the clip showing behind the canvas onto the canvas, so the canvas alone is the whole picture. */
+  private flatten() {
+    const d = this.direct, ctx = this.ctx;
+    if (!d?.shown || !ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'destination-over';
+    try { ctx.drawImage(d.video.el, d.at.x, d.at.y, d.at.w, d.at.h); } catch { /* no frame */ }
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, this.frame.w, this.frame.h);
+    ctx.restore();
+    this.canvas.style.visibility = '';
+    d.shown = false;
+  }
+
+  private leaveDirect() {
+    this.flatten();
+    this.direct?.video.unmount();
+    this.direct = null;
+  }
+
+  /** The entry whose clip is being shown behind the canvas this frame, or null to composite as usual. */
+  private directEntry(): Entry | null {
+    const host = this.opts.native ? null : this.opts.videoHost;
+    const pick = host && !this.blendsWithVideo ? directVideoSlot(this.stack, this.opts) : null;
+    const entry = pick ? this.entries.get(pick.slot) : undefined;
+    const el = (entry?.source as { el?: HTMLVideoElement } | undefined)?.el;
+    if (!host || !pick || !entry || entry.handover || !el) return null;
+    // On the page a clip keeps its last picture while it seeks, so once shown it stays shown.
+    if (!entry.source.ready() && !(this.direct?.entry === entry && this.direct.shown)) return null;
+    if (!directSizeOk(entry.source.size())) { if (this.direct?.entry === entry) this.leaveDirect(); return null; }
+    const at = directPlacement(entry.source.size(), this.frame, pick.slot, pick.layer, this.opts.fit);
+    if (!at) return null;
+    if (this.direct?.entry !== entry) { this.leaveDirect(); this.direct = { entry, video: new DirectVideo(el, host), shown: false, at }; }
+    const d = this.direct!;
+    d.at = at;
+    d.video.place(at, this.frame);
+    // Until the page has really shown the clip, the canvas keeps covering it.
+    return d.video.ready ? entry : null;
+  }
+
+  /** How the picture is getting out, for the output's readout. */
+  playout() {
+    let el: HTMLVideoElement | null = null;
+    for (const e of this.entries.values()) if (e.content.kind === 'VIDEO') { el = (e.source as { el?: HTMLVideoElement }).el ?? null; break; }
+    return { native: !!this.onAir, direct: !!this.direct?.shown, shownFrames: this.direct?.video.frames ?? 0, video: el };
+  }
+
   /** One frame. Exposed so an offline export can pump it deterministically. */
   drawFrame(timeSec: number) {
+    this.driveEngine();
+    const entry = this.directEntry();
+    const n = this.frameNo;
+    this.paint(timeSec, entry);
+    if (entry && this.blendsWithVideo) { this.frameNo = n; this.paint(timeSec, null); }
+    this.opts.onFrame?.(this.canvas);
+  }
+
+  /** Composite the stack. `behind` is a clip already on screen behind the canvas: leave it a clear view. */
+  private paint(timeSec: number, behind: Entry | null) {
     const ctx = this.ctx ?? (this.ctx = this.canvas.getContext('2d'));
     if (!ctx) return;
     const { w, h } = this.frame;
@@ -323,7 +452,21 @@ export class LayerRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    if (this.opts.alpha) ctx.clearRect(0, 0, w, h);
+    if (this.direct) {
+      this.direct.shown = !!behind;
+      // Nothing above the clip: take the canvas away altogether, so the display gets the video alone.
+      const bare = !!behind && !this.outgoing && !this.ghosts.length && this.entries.size === 1;
+      this.canvas.style.visibility = bare ? 'hidden' : '';
+      if (bare) { ctx.clearRect(0, 0, w, h); this.frameNo++; return; }
+    }
+    const native = !!this.opts.native;
+    if (native) {
+      // Only the clip is showing: empty the page once, then leave it be, so nothing here competes with it.
+      const only = !!this.onAir && !this.outgoing && !this.ghosts.length && this.entries.size === 1 && [...this.entries.values()].every(e => clipOf(e) === this.onAir && !e.handover);
+      if (only && this.bare) { this.frameNo++; return; }
+      this.bare = only;
+    }
+    if (this.opts.alpha || behind || native) ctx.clearRect(0, 0, w, h);
     else { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, w, h); }
 
     // Whole-output placement (scale / shift / rotate / flip / clip to a rect): the entire composite is
@@ -336,7 +479,7 @@ export class LayerRenderer {
     const clock = this.clock();
     for (const { slot, layer } of compositeOrder(this.stack)) {
       const entry = this.entries.get(slot);
-      if (!entry) continue;
+      if (!entry || entry === behind) continue;
       const h = entry.handover;
       if (!h) { this.drawEntry(ctx, entry, layer, slot, timeSec, 1, every, fresh); continue; }
 
@@ -351,7 +494,7 @@ export class LayerRenderer {
       if (h.prev) {
         // A background covers the frame, so the old one stays solid underneath: no dip to black in
         // the middle. Anything else (a prop, a picture in a corner) has to fade out as well.
-        const left = h.outAt ? 1 - ramp(h.outAt) : h.inAt && slot !== 'background' ? 1 - fadeIn : 1;
+        const left = h.outAt ? 1 - ramp(h.outAt) : h.inAt && (slot !== 'background' || clipOf(entry)) ? 1 - fadeIn : 1;
         if (left > 0 && fadeIn < 1) this.drawEntry(ctx, h.prev, h.prev.layer, slot, timeSec, left, every, fresh);
         else { h.prev.source.dispose(); h.prev = null; }
       }
@@ -375,7 +518,14 @@ export class LayerRenderer {
         const eased = smooth(p);
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalCompositeOperation = 'source-over';
+        if (native) {
+          // Both looks have clear areas with the engine's picture behind them, so mix the two by weight
+          // instead of laying one over the other.
+          ctx.globalCompositeOperation = 'destination-in';
+          ctx.fillStyle = `rgba(0,0,0,${eased})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+        ctx.globalCompositeOperation = native ? 'lighter' : 'source-over';
         ctx.globalAlpha = 1 - eased;
         ctx.drawImage(this.outgoing.canvas, 0, 0, w, h);
         ctx.restore();
@@ -387,8 +537,6 @@ export class LayerRenderer {
       applyMask(ctx, this.opts.outputMask, w, h);
       ctx.restore();
     }
-
-    this.opts.onFrame?.(this.canvas);
   }
 
   /** Draw one layer's current picture, faded by `fade`. */
@@ -423,7 +571,7 @@ export class LayerRenderer {
     if (parts) {
       for (const part of parts) {
         ctx.save();
-        if (part.blend) ctx.globalCompositeOperation = part.blend;
+        if (part.blend) { ctx.globalCompositeOperation = part.blend; if (part.blend !== 'source-over') this.blendsWithVideo = true; }
         ctx.globalAlpha = baseAlpha * (part.alpha ?? 1);
         this.drawFitted(ctx, part.img, natural, layer, slot, entry.content, timeSec);
         ctx.restore();
