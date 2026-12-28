@@ -180,7 +180,7 @@ export function anthropometricsToAnatomy(
     gluteProjection: r2(clamp((hipRatio - 0.59) * 4.4 + (isCurvy ? 0.24 : 0) + (isAthletic ? 0.26 : 0), -0.30, 0.92)),
     gluteLift: r2(clamp((isAthletic ? 0.58 : /pear|plush|chubby|plus/.test(bLow) ? -0.22 : 0.12) - ageSettle * 0.45, -0.60, 0.70)),
     hipFlare: r2(clamp((hipRatio - 0.59) * 4.6 + Math.max(0, 0.73 - whr) * 1.4, -0.35, 0.92)),
-    deltoidCap: r2(clamp(/broad-shouldered|athletic|muscular/.test(bLow) ? 0.42 : isPetiteLean ? -0.25 : 0.0, -0.38, 0.58)),
+    deltoidCap: r2(clamp(/broad-shouldered|muscular/.test(bLow) ? 0.38 : /athletic/.test(bLow) ? (isCurvy ? 0.14 : 0.30) : isPetiteLean ? -0.25 : 0.0, -0.38, 0.58)),
     visceralFat: r2(clamp((bmi - 23.5) * 0.052 + (/apple|chubby|plus-size/.test(bLow) ? 0.22 : 0) - (isAthletic ? 0.28 : 0), -0.45, 0.72)),
     limbBuild: r2(clamp((bmi - 23.0) * 0.048 + (isPetiteLean ? -0.26 : isAthletic ? 0.16 : 0), -0.64, 0.64)),
     chestSoftness: r2(clamp((bmi - 24) * 0.03 + ageSettle * 0.25 - (isAthletic ? 0.35 : 0), -0.45, 0.55)),

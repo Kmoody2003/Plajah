@@ -17,10 +17,16 @@ import {
   anthropometricsToRigShape,
 } from '../playkit/avatar/wardrobe/womanTemplates';
 import { SCULPT_BY_ID } from '../playkit/avatar/sculpt';
-import { computeHumanBodyComposition } from '../playkit/character/humanPhysiology';
+import {
+  DEFAULT_ANATOMICAL_SHAPES,
+  computeHumanBodyComposition,
+  resolveEffectiveAnatomicalShapes,
+} from '../playkit/character/humanPhysiology';
+import { RealisticTeethRig, getRealisticDentalTextures } from '../playkit/avatar/realisticTeeth';
 import { detectHairSheetGrid } from '../services/characterRigger/hairSheetExtractor';
 import type { RgbaBuffer } from '../services/characterRigger/pipelineClient';
-import { REGION } from '../playkit/avatar/wardrobe/bodyMap';
+import { REGION, buildBodyMap } from '../playkit/avatar/wardrobe/bodyMap';
+import { AnatomicalShapeMorphs } from '../playkit/avatar/anatomicalMorphs';
 import { AvatarDresser } from '../playkit/avatar/wardrobe/dress';
 import { applyBodyShape } from '../playkit/avatar/bodyKit';
 import { refineHead } from '../playkit/avatar/headRefine';
@@ -221,4 +227,122 @@ test('Tongue body_*/sculpt_* morph preservation guard eliminates vertical head p
     assert.ok(tongueMaxY < scalpMaxY - 0.12, `${tpl.code} tongue stays safely inside mouth (tongueMaxY=${tongueMaxY.toFixed(3)} << scalpMaxY=${scalpMaxY.toFixed(3)})`);
     assert.ok(tongueMaxY - tongueMinY < 0.04, `${tpl.code} tongue stays compact (span=${((tongueMaxY - tongueMinY) * 100).toFixed(1)}cm)`);
   }
+});
+
+test('RealisticTeethRig builds high-res sculpted 3D dentition, syncs jawOpen 1:1, and cleanly hides/restores raw flat body teeth', async () => {
+  const bodyPath = path.resolve(process.cwd(), 'public/games/apex/avatar/body.glb');
+  const buf = fs.readFileSync(bodyPath);
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const gltf: any = await new Promise((res, rej) => new GLTFLoader().parse(ab, '', res, rej));
+  const root = gltf.scene as THREE.Object3D;
+  root.traverse((o: any) => {
+    if (o.isSkinnedMesh && (o.geometry.getAttribute('_region') || o.geometry.getAttribute('_REGION'))) {
+      refineHead(o, 1);
+    }
+  });
+  const dresser = new AvatarDresser(root);
+  const body = dresser.body;
+
+  const tex = getRealisticDentalTextures();
+  assert.equal(tex.albedo.image.width, 1024);
+  assert.equal(tex.albedo.image.height, 512);
+  assert.equal(tex.normal.image.width, 1024);
+  assert.equal(tex.roughness.image.width, 1024);
+
+  const rig = RealisticTeethRig.build(body);
+  assert.ok(rig, 'RealisticTeethRig built from real body.glb');
+  const geo = rig!.mesh.geometry;
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const idx = geo.getIndex()!;
+  assert.ok(idx.count / 3 >= 2500, `High-res sculpted teeth have >= 2500 tris (got ${idx.count / 3})`);
+  for (let i = 0; i < pos.count * 3; i++) {
+    assert.ok(Number.isFinite(pos.array[i]), 'Teeth vertex finite');
+  }
+
+  // Verify jawOpen morph transfers cleanly: upper arch stays anchored, lower arch drops > 18 mm
+  const dict = rig!.mesh.morphTargetDictionary!;
+  assert.ok(dict.jawOpen !== undefined, 'jawOpen morph transferred');
+  assert.ok(dict.likeness !== undefined, 'likeness morph slot present');
+  const jawAttr = (geo.morphAttributes.position as THREE.BufferAttribute[])[dict.jawOpen];
+  const halfVerts = pos.count / 2;
+  let upperDrop = 0;
+  let lowerDrop = 0;
+  for (let i = 0; i < halfVerts; i++) upperDrop += jawAttr.getY(i) / halfVerts;
+  for (let i = halfVerts; i < pos.count; i++) lowerDrop += jawAttr.getY(i) / halfVerts;
+  assert.ok(Math.abs(upperDrop) < 0.004, `Upper arch stays anchored during jawOpen (${(upperDrop * 1000).toFixed(2)} mm)`);
+  assert.ok(lowerDrop < -0.018, `Lower mandible drops cleanly during jawOpen (${(lowerDrop * 1000).toFixed(2)} mm)`);
+
+  // Verify hideRawBodyTeeth drops all raw REGION.teeth tris and restoreRawBodyTeeth brings them back
+  const reg = (body.geometry.getAttribute('_region') ?? body.geometry.getAttribute('_REGION')) as THREE.BufferAttribute;
+  const countRawTeethTris = () => {
+    const bIdx = body.geometry.getIndex()!;
+    let cnt = 0;
+    for (let k = 0; k + 2 < bIdx.count; k += 3) {
+      if (
+        Math.round(reg.getX(bIdx.getX(k))) === REGION.teeth
+        && Math.round(reg.getX(bIdx.getX(k + 1))) === REGION.teeth
+        && Math.round(reg.getX(bIdx.getX(k + 2))) === REGION.teeth
+      ) cnt++;
+    }
+    return cnt;
+  };
+  const before = countRawTeethTris();
+  assert.ok(before >= 100, `Raw body has flat teeth triangles before hiding (${before})`);
+  rig!.hideRawBodyTeeth(body);
+  assert.equal(countRawTeethTris(), 0, 'All raw flat MakeHuman teeth triangles hidden');
+  rig!.restoreRawBodyTeeth(body);
+  assert.equal(countRawTeethTris(), before, 'All raw teeth triangles restored cleanly before setLikeness');
+  rig!.dispose();
+});
+
+test('Calibrated female chest anatomy (femContour + true h=0.635 breast dome) produces flattering contour on female body and stays 0 on male', async () => {
+  const femEff = resolveEffectiveAnatomicalShapes({ ...DEFAULT_ANATOMICAL_SHAPES }, 0.04, 'C', 'everyday');
+  const maleEff = resolveEffectiveAnatomicalShapes({ ...DEFAULT_ANATOMICAL_SHAPES }, 1.0, 'C', 'everyday');
+  assert.ok(femEff.femContour > 0.9, `Female auto femContour active (${femEff.femContour})`);
+  assert.equal(maleEff.femContour, 0, 'Male auto femContour strictly zero');
+
+  const bodyPath = path.resolve(process.cwd(), 'public/games/apex/avatar/body.glb');
+  const buf = fs.readFileSync(bodyPath);
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const gltf: any = await new Promise((res, rej) => new GLTFLoader().parse(ab, '', res, rej));
+  const root = gltf.scene as THREE.Object3D;
+  const dresser = new AvatarDresser(root);
+
+  const layla = WOMAN_TEMPLATE_BY_ID.get('tpl-ar-01-layla')!;
+  const shape = anthropometricsToRigShape(layla.metrics, layla.blend, layla.buildLabel);
+  const anat = anthropometricsToAnatomy(layla.metrics, layla.buildLabel);
+  applyBodyShape(dresser.morphMeshes() as any, shape.body, shape.sculpt);
+  const map = buildBodyMap(dresser.body);
+  const morphs = new AnatomicalShapeMorphs(map, [{ mesh: dresser.body, src: null }]);
+  const eff = resolveEffectiveAnatomicalShapes(anat.anatomy, shape.body.sex, anat.cupSize, anat.braType);
+  morphs.apply(eff);
+
+  const body = dresser.body;
+  const pos = body.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const ma = body.geometry.morphAttributes.position as THREE.BufferAttribute[];
+  const inf = body.morphTargetInfluences!;
+  const dict = body.morphTargetDictionary!;
+  assert.ok(dict.anat_femContour !== undefined, 'anat_femContour morph mounted on body');
+  assert.ok((inf[dict.anat_femContour] ?? 0) > 0.9, 'anat_femContour influence active on Layla');
+
+  // Measure actual front bust projection vs inframammary underbust on the morphed female torso
+  let bustPeakZ = -99;
+  let underBustZ = -99;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    for (let m = 0; m < inf.length; m++) {
+      const w = inf[m];
+      if (!w) continue;
+      x += ma[m].getX(i) * w;
+      y += ma[m].getY(i) * w;
+      z += ma[m].getZ(i) * w;
+    }
+    assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z), 'Morphed female vertex finite');
+    if (z > 0.04 && Math.abs(x) >= 0.05 && Math.abs(x) <= 0.105) {
+      if (y >= 1.15 && y <= 1.24 && z > bustPeakZ) bustPeakZ = z;
+      if (y >= 1.07 && y <= 1.12 && z > underBustZ) underBustZ = z;
+    }
+  }
+  const bustReliefMm = (bustPeakZ - underBustZ) * 1000;
+  assert.ok(bustReliefMm >= 22, `Flattering anatomical bust projection above IMF crease (got ${bustReliefMm.toFixed(1)} mm)`);
 });

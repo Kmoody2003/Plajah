@@ -21,6 +21,7 @@ import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
 import { applySkinTexture, updateLivingSkinPhysiology, type HeadSkin } from '../../../playkit/avatar/skinMaterial';
 import { applyEyeLook, updateEyeOpticsLive } from '../../../playkit/avatar/eyeMaterial';
 import { refineHead } from '../../../playkit/avatar/headRefine';
+import { RealisticTeethRig } from '../../../playkit/avatar/realisticTeeth';
 import { FaceDriver } from '../../../playkit/avatar/faceDriver';
 import { EMOTIONS, driveSpeechVisemes, fromFacs, type Performance } from '../../../playkit/head/faceRig';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
@@ -159,9 +160,9 @@ const SKIN_TONES = ['#f6dccb', '#eac3a6', '#dba987', '#c68a64', '#a86d4a', '#8d5
 const IRIS = ['#5a3a22', '#3b2414', '#6b5a2e', '#3d6b3a', '#3a5f7d', '#6f8fa8', '#4a4a4a', '#7a4b2a'];
 const EXPRESSIONS: Record<string, Record<string, number>> = {
   neutral: {},
-  smile: { mouthSmileLeft: 1, mouthSmileRight: 1, cheekSquintLeft: 0.5, cheekSquintRight: 0.5 },
-  grin: { mouthSmileLeft: 1, mouthSmileRight: 1, jawOpen: 0.25, mouthUpperUpLeft: 0.4, mouthUpperUpRight: 0.4 },
-  surprised: { eyeWideLeft: 1, eyeWideRight: 1, browInnerUp: 1, browOuterUpLeft: 0.8, browOuterUpRight: 0.8, jawOpen: 0.35 },
+  smile: { mouthSmileLeft: 0.58, mouthSmileRight: 0.58, cheekSquintLeft: 0.42, cheekSquintRight: 0.42, mouthDimpleLeft: 0.20, mouthDimpleRight: 0.20, mouthClose: 0.14 },
+  grin: { mouthSmileLeft: 0.72, mouthSmileRight: 0.72, cheekSquintLeft: 0.54, cheekSquintRight: 0.54, jawOpen: 0.19, mouthUpperUpLeft: 0.24, mouthUpperUpRight: 0.24, mouthLowerDownLeft: 0.14, mouthLowerDownRight: 0.14, mouthDimpleLeft: 0.20, mouthDimpleRight: 0.20 },
+  surprised: { eyeWideLeft: 0.72, eyeWideRight: 0.72, browInnerUp: 0.78, browOuterUpLeft: 0.65, browOuterUpRight: 0.65, jawOpen: 0.30, mouthFunnel: 0.22 },
   focused: { browDownLeft: 0.6, browDownRight: 0.6, eyeSquintLeft: 0.5, eyeSquintRight: 0.5, mouthPressLeft: 0.5, mouthPressRight: 0.5 },
   angry: { browDownLeft: 1, browDownRight: 1, noseSneerLeft: 0.6, noseSneerRight: 0.6, mouthFrownLeft: 0.5, mouthFrownRight: 0.5 },
   sad: { browInnerUp: 0.9, mouthFrownLeft: 0.8, mouthFrownRight: 0.8 },
@@ -366,6 +367,7 @@ let eyeMeshes: THREE.Mesh[] = [];
 let skinMat: THREE.MeshPhysicalMaterial | null = null;
 let shapeNames: string[] = [];
 let face: FaceDriver | null = null;
+let teethRig: RealisticTeethRig | null = null;
 /** the look's own solved expression clip, when it is playing */
 let perfLook = '';
 const perfCache = new Map<string, Promise<Performance | null>>();
@@ -613,6 +615,7 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
 
 function redress() {
   if (poser) poser.begin();
+  if (dresser) teethRig?.restoreRawBodyTeeth(dresser.body);
   dresser?.setLikeness(likenessNow());
   if (dresser) { const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null; dresser.paintedHair = (fl?.head && fl.head.paintedScalp !== false) ? fl.outfit.hair : null; }
   if (dresser) dresser.hairShape = pendingHair ?? null;                // legacy lookFits hairShape blobs disabled so AAA hair engine stays clean
@@ -623,12 +626,14 @@ function redress() {
   poser?.setBodyPosture(state.sliders, state.sculpt);
   poser?.recalibrateGround();
   dresser.apply(state.outfit, state.skin, state.sliders, state.sculpt);
+  teethRig?.hideRawBodyTeeth(dresser.body);
   applyIris();
   dresser.windEnv = { ...state.wind };
   syncBodyComposition();
   if (state.xrayCutaway > 0.02) dresser.setXRayCutaway(state.xrayCutaway);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
+  teethRig?.syncFromBody(dresser.body);
   if (motion === 'still' && poser) { poser.idle(mClock); sceneRoot.position.y = poser.groundOffsetY(); }
   if (holisticDoc.mediums.activePreview === '3d_splat' && splatStage && sceneRoot && !holisticDoc.mediums.splatRef) {
     sceneRoot.visible = true;
@@ -768,6 +773,11 @@ async function loadBody() {
       attr.needsUpdate = true;
     }
     g.dispose();
+  }
+  teethRig?.dispose();
+  teethRig = RealisticTeethRig.build(dresser.body);
+  if (teethRig) {
+    (dresser.body.parent ?? root).add(teethRig.mesh);
   }
   face = new FaceDriver(root, () => morphMeshes());
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
@@ -1074,6 +1084,7 @@ function renderPanel() {
     ph.innerHTML = '<h2>Face</h2><p>Your avatar\'s face is fully rigged — the same face drives meetings and streams.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Try an expression</div><div class="ad-chips">${Object.keys(EXPRESSIONS).map((e) =>
       chip(`data-expr="${e}"`, `${e[0].toUpperCase()}${e.slice(1)}`, state.expression === e && !perfLook)).join('')}</div>
+    ${(state.projectedHead || state.faceShape || state.faceLook) ? `<div class="ad-note" style="margin-top:8px;border-color:rgba(212,0,85,0.45)"><b>Projected photo face active.</b> Photos with open smiles bake teeth onto the face texture.<div class="ad-chips" style="margin-top:6px"><button type="button" class="ad-chip" data-clear-photo-face="1">Clear Photo Face (Reset Neutral)</button></div></div>` : ''}
     ${performanceOf() ? `<div class="ad-eyebrow">Their own performance</div><div class="ad-chips">${chip('data-perf="1"', perfLook ? 'Stop' : 'Play the expression clip', !!perfLook)}</div>
     <div class="ad-note">Solved from this person's expression clip against their own head: the same face rig, driven frame by frame.</div>` : ''}
     <div class="ad-eyebrow">Eyes</div><div class="ad-swatches">${IRIS.map((c) =>
@@ -1513,8 +1524,38 @@ app.addEventListener('click', (e) => {
     if (!on) state.outfit.gear.push(d.gear);
     outfitChanged();
   }
+  else if (d.clearPhotoFace !== undefined) {
+    state.projectedHead = null;
+    state.faceShape = null;
+    state.faceLook = '';
+    pendingLikeness = null;
+    state.expression = 'neutral';
+    perfLook = '';
+    face?.play(null);
+    holisticTabs.emotionEngineActive = false;
+    holisticTabs.activeTimelineId = '';
+    holisticTabs.actingDirector.stopScene();
+    liveFaceChannels = {};
+    if (state.outfit.brows === 'none') state.outfit.brows = 'natural';
+    faceTools.invalidate();
+    redress();
+    saveDraftLocal();
+    renderPanel();
+    toast('Cleared projected photo face and reset to neutral closed-lip expression.');
+  }
   else if (d.perf) void togglePerformance();
-  else if (d.expr) { state.expression = d.expr; if (perfLook) { perfLook = ''; face?.play(null); } renderPanel(); if (state.view === 'full') setView('face'); }
+  else if (d.expr) {
+    state.expression = d.expr;
+    if (perfLook) { perfLook = ''; face?.play(null); }
+    if (d.expr === 'neutral') {
+      holisticTabs.emotionEngineActive = false;
+      holisticTabs.activeTimelineId = '';
+      holisticTabs.actingDirector.stopScene();
+      liveFaceChannels = {};
+    }
+    renderPanel();
+    if (state.view === 'full') setView('face');
+  }
   else if (d.skin) { state.skin = d.skin; applySkin(); renderPanel(); }
   else if (d.iris) { state.iris = d.iris; applyIris(); renderPanel(); }
   else if (el.id === 'save') void save().then((ok) => toast(ok ? `Saved ${currentConfig().name}. Apex will use this character next time it loads.` : 'Saved to this device.'));
@@ -1771,19 +1812,40 @@ async function save(): Promise<boolean> {
   return serverOk;
 }
 
-function applyAvatarConfigToState(cfg: AvatarConfig) {
+function applyAvatarConfigToState(cfg: AvatarConfig): boolean {
   const lockedLook = (cfg.look && !canLoadLookId(cfg.look, ctx, LOOK_BY_ID.get(cfg.look)))
     || (cfg.faceLook && !canLoadLookId(cfg.faceLook, ctx, LOOK_BY_ID.get(cfg.faceLook)));
-  if (lockedLook) {
-    const fallback = LOOK_BY_ID.get('race-day-f') ?? LOOK_BY_ID.get('race-day')!;
+  const headTex = cfg.head?.tex ?? '';
+  const restrictedHeadTex = !ctx.plajahStudio && /(?:rhea|sayo|anchor|era-)/i.test(headTex);
+  const staleAnchorDraft = !ctx.plajahStudio && (
+    cfg.name === 'Human-Big cat hybrid'
+    || cfg.outfit?.outer === 'blazer-anchor'
+  );
+  if (lockedLook || restrictedHeadTex || staleAnchorDraft) {
+    const tpl = WOMAN_TEMPLATE_BY_ID.get('tpl-ar-01-layla');
+    const fallback = WOMAN_TEMPLATE_LOOKS.find((w) => w.id === 'tpl-ar-01-layla')
+      ?? LOOK_BY_ID.get('race-day-f')
+      ?? LOOK_BY_ID.get('race-day')!;
     state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...fallback.body };
-    state.skin = fallback.skin; state.iris = fallback.iris ?? '#5a3a22';
+    state.skin = fallback.skin; state.iris = fallback.iris ?? '#3c2518';
     state.preset = ''; state.look = fallback.id;
     state.outfit = { ...fallback.outfit, gear: [...fallback.outfit.gear] };
-    state.sculpt = {}; state.faceLook = ''; state.faceShape = null; state.projectedHead = null;
+    state.sculpt = sanitizeCatalogLookSculpt(fallback.sculpt, false, (k) => Boolean(SCULPT_BY_ID.get(k)?.face));
+    state.faceLook = ''; state.faceShape = null; state.projectedHead = null;
+    state.expression = 'neutral';
+    if (tpl) {
+      const anat = anthropometricsToAnatomy(tpl.metrics, tpl.buildLabel);
+      state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES, ...anat.anatomy };
+      state.cupSize = anat.cupSize;
+      state.braType = anat.braType;
+    } else {
+      state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES };
+      state.cupSize = 'C';
+      state.braType = 'everyday';
+    }
     const nameEl = $('name') as HTMLInputElement | null;
-    if (nameEl) nameEl.value = fallback.name;
-    return;
+    if (nameEl) nameEl.value = tpl ? tpl.name : fallback.name;
+    return true;
   }
   Object.assign(state.sliders, cfg.sliders);
   state.skin = cfg.skin;
@@ -1791,15 +1853,23 @@ function applyAvatarConfigToState(cfg: AvatarConfig) {
   state.preset = cfg.preset ?? '';
   state.look = cfg.look ?? '';
   state.outfit = { ...cfg.outfit, gear: [...cfg.outfit.gear] };
-  const lookMeta = cfg.look ? LOOK_BY_ID.get(cfg.look) : null;
+  const lookMeta = cfg.look ? (LOOK_BY_ID.get(cfg.look) ?? WOMAN_TEMPLATE_LOOKS.find((w) => w.id === cfg.look)) : null;
   state.sculpt = lookMeta && !lookMeta.head?.tex && !cfg.head
     ? sanitizeCatalogLookSculpt(cfg.sculpt, false, (k) => Boolean(SCULPT_BY_ID.get(k)?.face))
     : { ...(cfg.sculpt ?? {}) };
   state.faceLook = cfg.faceLook && lookHasVerifiedFaceFit(LOOK_BY_ID.get(cfg.faceLook)) ? cfg.faceLook : '';
   state.faceShape = cfg.faceShape ?? null;
   state.projectedHead = cfg.head ?? null;
+  const tpl = cfg.look ? WOMAN_TEMPLATE_BY_ID.get(cfg.look) : undefined;
+  if (tpl) {
+    const anat = anthropometricsToAnatomy(tpl.metrics, tpl.buildLabel);
+    state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES, ...anat.anatomy };
+    state.cupSize = anat.cupSize;
+    state.braType = anat.braType;
+  }
   const nameEl = $('name') as HTMLInputElement | null;
   if (nameEl) nameEl.value = cfg.name;
+  return false;
 }
 
 async function restoreFromDiskIfNeeded(hadLocal: boolean): Promise<boolean> {
@@ -1839,8 +1909,17 @@ function restore() {
     const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
     if (!raw) return false;
     const cfg = normaliseAvatar(JSON.parse(raw));
-    if (!rawHolistic) holisticDoc = fromAvatarConfig(cfg);
-    applyAvatarConfigToState(cfg);
+    const sanitized = applyAvatarConfigToState(cfg);
+    if (sanitized) {
+      const cleanCfg = currentConfig();
+      holisticDoc = fromAvatarConfig(cleanCfg);
+      try {
+        localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(cleanCfg));
+        localStorage.setItem(HOLISTIC_STORAGE_KEY, JSON.stringify(holisticDoc));
+      } catch { /* ignore quota */ }
+    } else if (!rawHolistic) {
+      holisticDoc = fromAvatarConfig(cfg);
+    }
     return true;
   } catch { return false; }
 }
@@ -2160,7 +2239,12 @@ const faceTools = new FaceTools({
   likeness: () => likenessNow(),
   commit: (l, deferRedress = false) => {
     state.faceShape = l; pendingLikeness = null;
-    dresser?.setLikeness(likenessNow());
+    if (dresser) {
+      teethRig?.restoreRawBodyTeeth(dresser.body);
+      dresser.setLikeness(likenessNow());
+      teethRig?.hideRawBodyTeeth(dresser.body);
+      teethRig?.syncFromBody(dresser.body);
+    }
     clearTimeout(faceRedress);
     if (!deferRedress) faceRedress = window.setTimeout(redress, 700);   // hair and brows refit to the new face
   },
@@ -2563,4 +2647,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, get teethRig() { return teethRig; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

@@ -94,10 +94,10 @@ export const BRA_TYPES: BraTypeSpec[] = [
     id: 'everyday',
     label: 'Everyday Underwire',
     summary: 'Classic T-shirt bra · rounded lift, smooth outer garment drape & 48% bounce control',
-    sizeDelta: 0.04,
-    shapeLiftDelta: 0.36,
-    spacingDelta: -0.10,
-    clothBridge: 0.72,
+    sizeDelta: 0.06,
+    shapeLiftDelta: 0.38,
+    spacingDelta: -0.14,
+    clothBridge: 0.52,
     amplitudeMult: 0.52,
     freqMult: 1.28,
     dampingMult: 1.28,
@@ -160,6 +160,8 @@ export interface AnatomicalShapeControls {
   bustFullness: number;
   /** Outer garment cleavage bridging (0 natural dip into sternum .. 1 smooth bra-supported span). */
   cleavageBridge: number;
+  /** Automatic baseline female chest & ribcage contour refinement (0 male .. 1 female; rounds MakeHuman cone tips). */
+  femContour: number;
   // Glute & Waist-to-Hip Ratio Morphology
   /** Posterior gluteus maximus projection (-1 flat .. 0 natural .. +1 full shelf projection). */
   gluteProjection: number;
@@ -186,6 +188,7 @@ export const DEFAULT_ANATOMICAL_SHAPES: AnatomicalShapeControls = {
   bustSpacing: 0,
   bustFullness: 0,
   cleavageBridge: 0.45,
+  femContour: 0,
   gluteProjection: 0,
   gluteLift: 0,
   hipFlare: 0,
@@ -210,8 +213,10 @@ export function resolveEffectiveAnatomicalShapes(
   const femWeight = clamp(1 - sex * 1.45, 0, 1);
   if (femWeight <= 0.05) {
     out.cleavageBridge = 0;
+    out.femContour = 0;
     return out;
   }
+  out.femContour = femWeight;
   const bra = braType ? BRA_TYPE_BY_ID[braType] : BRA_TYPE_BY_ID.everyday;
   const cup = cupSize ? CUP_SIZE_BY_ID[cupSize] : null;
   if (cup) {
