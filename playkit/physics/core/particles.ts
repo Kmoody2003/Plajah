@@ -58,18 +58,18 @@ struct SimParams {
   boxCount: u32,
   gravity: vec3<f32>,
   drag: f32,
-};
+}
 
 struct Particle {
   posLife: vec4<f32>,
   velMaxLife: vec4<f32>,
-  meta: vec4<f32>, // x=size, y=tint, z=flags (bit0=alive, bit1=sleeping), w=bounce
-};
+  props: vec4<f32>, // x=size, y=tint, z=flags (bit0=alive, bit1=sleeping), w=bounce
+}
 
 struct BoxCollider {
   bmin: vec4<f32>,
   bmax: vec4<f32>,
-};
+}
 
 @group(0) @binding(0) var<uniform> params: SimParams;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
@@ -86,12 +86,12 @@ fn step_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
   let newLife = life - params.dt;
   if (newLife <= 0.0) {
     p.posLife.w = 0.0;
-    p.meta.z = 0.0;
+    p.props.z = 0.0;
     particles[idx] = p;
     return;
   }
 
-  let flags = u32(p.meta.z);
+  let flags = u32(p.props.z);
   if ((flags & 2u) != 0u) {
     p.posLife.w = newLife;
     particles[idx] = p;
@@ -101,8 +101,8 @@ fn step_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dt = params.dt;
   var pos = p.posLife.xyz;
   var vel = p.velMaxLife.xyz;
-  let size = p.meta.x;
-  let bounce = p.meta.w;
+  let size = p.props.x;
+  let bounce = p.props.w;
 
   vel = vel + params.gravity * dt;
   vel = vel * (1.0 / (1.0 + params.drag * dt));
@@ -118,7 +118,7 @@ fn step_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (dot(vel, vel) < 0.04) {
       vel = vec3<f32>(0.0, 0.0, 0.0);
-      p.meta.z = 3.0; // alive + sleeping
+      p.props.z = 3.0; // alive + sleeping
     }
   }
 

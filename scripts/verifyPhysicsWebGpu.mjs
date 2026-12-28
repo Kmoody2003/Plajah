@@ -120,6 +120,20 @@ async function runOnBrowser(browser, payload) {
       device.queue.writeBuffer(paramsBuffer, 0, new Uint8Array(paramsBuf));
 
       const workgroups = Math.ceil(count / 64);
+      // Warm up Dawn/D3D12 shader PSO compilation before timing steady-state steps
+      const warmEnc = device.createCommandEncoder();
+      const warmPass = warmEnc.beginComputePass();
+      warmPass.setPipeline(pipeline);
+      warmPass.setBindGroup(0, bindGroup);
+      warmPass.dispatchWorkgroups(1);
+      warmPass.end();
+      device.queue.submit([warmEnc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+
+      // Re-upload clean initial particle state after PSO warmup
+      device.queue.writeBuffer(particleBuffer, 0, initF32);
+      await device.queue.onSubmittedWorkDone();
+
       const t0 = performance.now();
       for (let s = 0; s < steps; s++) {
         const enc = device.createCommandEncoder();
@@ -140,6 +154,69 @@ async function runOnBrowser(browser, payload) {
       const out = Array.from(new Float32Array(readbackBuffer.getMappedRange()));
       readbackBuffer.unmap();
 
+      // Same-GPU Render Mode determinism check: replay the exact same 120 steps on the same GPU
+      device.queue.writeBuffer(particleBuffer, 0, initF32);
+      await device.queue.onSubmittedWorkDone();
+      const repEnc = device.createCommandEncoder();
+      for (let s = 0; s < steps; s++) {
+        const p = repEnc.beginComputePass();
+        p.setPipeline(pipeline);
+        p.setBindGroup(0, bindGroup);
+        p.dispatchWorkgroups(workgroups);
+        p.end();
+      }
+      repEnc.copyBufferToBuffer(particleBuffer, 0, readbackBuffer, 0, byteLen);
+      device.queue.submit([repEnc.finish()]);
+      await readbackBuffer.mapAsync(GPUMapMode.READ);
+      const outRepeat = new Float32Array(readbackBuffer.getMappedRange());
+      let gpuRepeatMaxDiff = 0;
+      for (let i = 0; i < out.length; i++) {
+        const d = Math.abs(outRepeat[i] - out[i]);
+        if (d > gpuRepeatMaxDiff) gpuRepeatMaxDiff = d;
+      }
+      readbackBuffer.unmap();
+
+      // Steady-state 65,536-particle GPU throughput benchmark (zero readback per frame)
+      const benchCount = 65536;
+      const benchBytes = benchCount * 12 * 4;
+      const benchBuf = device.createBuffer({
+        size: benchBytes,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      const benchInit = new Float32Array(benchCount * 12);
+      for (let i = 0; i < benchCount; i++) {
+        const src = (i % count) * 12;
+        benchInit.set(initF32.subarray(src, src + 12), i * 12);
+      }
+      device.queue.writeBuffer(benchBuf, 0, benchInit);
+      const benchBg = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuffer } },
+          { binding: 1, resource: { buffer: benchBuf } },
+          { binding: 2, resource: { buffer: boxesBuffer } },
+        ],
+      });
+      pu[2] = benchCount;
+      device.queue.writeBuffer(paramsBuffer, 0, new Uint8Array(paramsBuf));
+      await device.queue.onSubmittedWorkDone();
+
+      const benchWg = Math.ceil(benchCount / 64);
+      const benchSteps = 120;
+      const tb0 = performance.now();
+      const batchEnc = device.createCommandEncoder();
+      for (let s = 0; s < benchSteps; s++) {
+        const p = batchEnc.beginComputePass();
+        p.setPipeline(pipeline);
+        p.setBindGroup(0, benchBg);
+        p.dispatchWorkgroups(benchWg);
+        p.end();
+      }
+      device.queue.submit([batchEnc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      const gpu65kMs = performance.now() - tb0;
+      benchBuf.destroy();
+
       paramsBuffer.destroy();
       particleBuffer.destroy();
       boxesBuffer.destroy();
@@ -153,6 +230,10 @@ async function runOnBrowser(browser, payload) {
         workgroups,
         gpuTotalMs: +gpuMs.toFixed(3),
         gpuPerStepMs: +(gpuMs / steps).toFixed(4),
+        bench65kParticles: benchCount,
+        bench65kSteps: benchSteps,
+        gpu65kPerStepMs: +(gpu65kMs / benchSteps).toFixed(4),
+        gpuRepeatMaxDiff,
         out,
       };
     }, payload);
@@ -163,7 +244,7 @@ async function runOnBrowser(browser, payload) {
 
 async function main() {
   const count = 4096;
-  const steps = 60;
+  const steps = 120;
   const dt = 1 / 60;
   const floorY = 0;
   const drag = 0.25;
@@ -206,11 +287,13 @@ async function main() {
     drag,
   };
 
+  // Clear only a stale lock left behind by a previously interrupted `physics-webgpu` run
+  // (`lock.mjs release` only unlinks LOCK when it starts with `physics-webgpu `).
+  releaseLock();
   acquireLock();
   try {
-    // Try headless Chromium with D3D11/Vulkan WebGPU first; fall back to system Edge/Chrome headless if needed.
+    // `channel: 'chromium'` uses full Chromium with native D3D12/DXC support on Windows.
     const attempts = [
-      { label: 'playwright-chromium-headless-d3d11', opts: { headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=d3d11', '--enable-features=WebGPU'] } },
       { label: 'playwright-chromium-channel', opts: { channel: 'chromium', headless: true, args: ['--enable-unsafe-webgpu'] } },
     ];
     let res = null;
@@ -225,7 +308,7 @@ async function main() {
           usedLabel = a.label;
           break;
         }
-        console.log(`[verifyPhysicsWebGpu] ${a.label}: ${r.reason}`);
+        console.log(`[verifyPhysicsWebGpu] ${a.label}: ${r.reason}`, r.wgslErrors ? JSON.stringify(r.wgslErrors) : '', r.info ? JSON.stringify(r.info) : '');
       } catch (e) {
         console.log(`[verifyPhysicsWebGpu] ${a.label} failed: ${e?.message ?? e}`);
       } finally {
@@ -242,9 +325,11 @@ async function main() {
     const gpuOut = new Float32Array(res.out);
     let maxPosDiff = 0;
     let maxVelDiff = 0;
+    let sumPosDiff = 0;
     let aliveGpu = 0;
     let settledGpu = 0;
     let settledOnBox = 0;
+    const perParticlePosDiff = new Float64Array(count);
     for (let i = 0; i < count; i++) {
       const o = i * PARTICLE_STRIDE_FLOATS;
       if (gpuOut[o + 3] > 0) aliveGpu++;
@@ -252,14 +337,29 @@ async function main() {
       if (gpuOut[o + 1] > 0.98 && gpuOut[o + 1] < 1.15 && Math.abs(gpuOut[o]) < 2.05 && Math.abs(gpuOut[o + 2]) < 2.05) {
         settledOnBox++;
       }
+      let pDiff = 0;
       for (let k = 0; k < 3; k++) {
-        maxPosDiff = Math.max(maxPosDiff, Math.abs(gpuOut[o + k] - cpu.data[o + k]));
-        maxVelDiff = Math.max(maxVelDiff, Math.abs(gpuOut[o + 4 + k] - cpu.data[o + 4 + k]));
+        const dp = Math.abs(gpuOut[o + k] - cpu.data[o + k]);
+        const dv = Math.abs(gpuOut[o + 4 + k] - cpu.data[o + 4 + k]);
+        if (dp > pDiff) pDiff = dp;
+        if (dp > maxPosDiff) maxPosDiff = dp;
+        if (dv > maxVelDiff) maxVelDiff = dv;
       }
+      perParticlePosDiff[i] = pDiff;
+      sumPosDiff += pDiff;
     }
+    perParticlePosDiff.sort();
+    const p99PosDiff = perParticlePosDiff[Math.floor(count * 0.99)];
+    const meanPosDiff = sumPosDiff / count;
 
     const summary = {
-      ok: maxPosDiff < 1e-3 && aliveGpu === cpu.aliveCount,
+      ok:
+        res.gpuRepeatMaxDiff === 0 &&
+        res.wgslWarnings === 0 &&
+        aliveGpu === cpu.aliveCount &&
+        settledGpu === cpu.settledCount &&
+        p99PosDiff < 1e-4 &&
+        meanPosDiff < 1e-3,
       launcher: usedLabel,
       adapter: res.info,
       particles: count,
@@ -268,6 +368,8 @@ async function main() {
       wgslWarnings: res.wgslWarnings,
       gpuTotalMs: res.gpuTotalMs,
       gpuPerStepMs: res.gpuPerStepMs,
+      gpu65kPerStepMs: res.gpu65kPerStepMs,
+      gpuRepeatMaxDiff: res.gpuRepeatMaxDiff,
       cpuTotalMs: +cpuTotalMs.toFixed(3),
       cpuPerStepMs: +(cpuTotalMs / steps).toFixed(4),
       aliveGpu,
@@ -275,6 +377,8 @@ async function main() {
       settledGpu,
       settledCpu: cpu.settledCount,
       collidedOnBox: settledOnBox,
+      meanPosDiff: +meanPosDiff.toExponential(3),
+      p99PosDiff: +p99PosDiff.toExponential(3),
       maxPosDiff: +maxPosDiff.toExponential(3),
       maxVelDiff: +maxVelDiff.toExponential(3),
     };

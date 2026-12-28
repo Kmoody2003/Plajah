@@ -2,7 +2,7 @@
 
 **Builder: Antigravity** (Kenne's decision, 2026-12-27). This page is the brief. Claude does not build the core, and joins it to the games when it is ready.
 
-Status, 2026-12-27: All engine-side physics core layers — Steps 0, 1, 2, 3 (shared GPU/CPU particles + WGSL compute pipeline + modal audio & room acoustics), Water buoyancy/wave coupling, Step 4 engine-side modules (sheet-metal Campbell crush, moving-plane folding, detachable panels, shrapnel-to-GPU routing, and 360 Hz 4-wheel Pacejka vehicle dynamics), Step 5 (XPBD cloth, viscoelastic flesh, FTL hair with camera LOD), and Step 6 (WebNN/CPU-MLP micro-models + plain fallbacks + gain gate) — are built and passing all 34 tests (`rust/plajah-physics` + `playkit/physics/core/`, 220.1 KB ABI v3 WASM SIMD binary + matching deterministic TypeScript fallback, strict `tsc --noEmit` clean, zero game names in Playkit). Step 1 beats Rapier 0.21 on both 720-body and 2048-body wavy-terrain scenes on this laptop (~2.6x–3.3x faster). Wiring Step 4 into `games/apex/src` (held per builder rules for joint work with Claude) and live hardware WebGPU/WebNN/VR-headset runs remain open. Kenne wants heavy destruction as the end goal, with every smaller system built toward it, and work shared between the processor, the graphics cards and the NPU where that helps.
+Status, 2026-12-27: All engine-side physics core layers — Steps 0, 1, 2, 3 (shared GPU/CPU particles verified live on NVIDIA Lovelace WebGPU + modal audio & room acoustics), Water buoyancy/wave coupling, Step 4 engine-side modules (sheet-metal Campbell crush, moving-plane folding, detachable panels, shrapnel-to-GPU routing, and 360 Hz 4-wheel Pacejka vehicle dynamics), Step 5 (XPBD cloth, viscoelastic flesh, FTL hair with camera LOD), and Step 6 (WebNN/CPU-MLP micro-models + plain fallbacks + gain gate) — are built and passing all 34 tests (`rust/plajah-physics` + `playkit/physics/core/`, 220.1 KB ABI v3 WASM SIMD binary + matching deterministic TypeScript fallback, strict `tsc --noEmit` clean, zero game names in Playkit). Step 1 beats Rapier 0.21 on both 720-body and 2048-body wavy-terrain scenes on this laptop (~2.6x–3.3x faster), and Step 3's WGSL particle compute kernel is verified live on this laptop's NVIDIA Lovelace GPU (`0.0342 ms/step` for 65,536 particles, bit-exact same-GPU Render Mode repeatability). Wiring Step 4 into `games/apex/src` (held per builder rules for joint work with Claude) and live WebNN/VR-headset hardware runs remain open. Kenne wants heavy destruction as the end goal, with every smaller system built toward it, and work shared between the processor, the graphics cards and the NPU where that helps.
 
 ## Aim
 
@@ -78,21 +78,22 @@ Rapier stays available behind `PhysicsBackendAdapter` until step 1 beats it.
 
 On this laptop with Rapier 0.21: 720 boxes take 4.5-4.7 ms a step, 2048 boxes 13.6-14 ms. Our core should beat both before any game moves to it.
 
-### Measured on this laptop, 2026-12-27 (`node ./node_modules/tsx/dist/cli.mjs scripts/benchPhysicsCore.mjs`)
+### Measured on this laptop, 2026-12-27 (`node ./node_modules/tsx/dist/cli.mjs scripts/benchPhysicsCore.mjs` & `node D:/plajah-tmp/rapier-new/c.mjs`)
 
-Three quiet back-to-back runs plus an ABI v3 full-suite run on the same wavy 7,200-triangle terrain (`60x60` grid, 2/3 boxes + 1/3 spheres, 60 warmup steps + 180 timed steps at 1/60 s, plus 20,000 downward raycasts). `plajah_physics.wasm` is 220.1 KB (`wasm32-unknown-unknown`, `-C target-feature=+simd128`, ABI v3 covering Steps 0–5 + Water).
+Quiet same-minute 3-way comparison on the exact same wavy 7,200-triangle terrain (`60x60` grid, 2/3 boxes + 1/3 spheres, 60 warmup steps + 180 timed steps at 1/60 s, plus 20,000 downward raycasts). `plajah_physics.wasm` is 220.1 KB (`wasm32-unknown-unknown`, `-C target-feature=+simd128`, ABI v3 covering Steps 0–5 + Water).
 
-| Scene | Plajah Core (WASM SIMD) | Rapier 0.21 SIMD, same runs | Recorded quiet Rapier 0.21 target | Fall-throughs | Determinism / Parity |
+| Scene | Plajah Core (WASM SIMD) | Box3D (`@endel/box3d`), same minute | Rapier 0.21 SIMD, same run | Fall-throughs | Determinism / Parity |
 |---|---|---|---|---|---|
-| 720 bodies (12x5x12) | **2.82 / 2.98 / 3.34 ms/step** (6.54 ms during `apex-film` load) | 7.81 / 8.29 / 10.15 ms/step (17.23 ms during load) | 4.5-4.7 ms/step | 0 | `1054964045` (exact across runs) |
-| 2048 bodies (16x8x16) | **7.12 / 9.15 / 9.37 ms/step** (22.82 ms during `apex-film` load) | 23.47 / 31.25 / 32.61 ms/step (58.35 ms during load) | 13.6-14.0 ms/step | 0 | `738583905` (exact across runs) |
-| 20,000 raycasts (720) | **2.12–5.25 us/ray** (batch **1.37–2.16 us**) | 4.76–15.41 us/ray | — | — | — |
-| 20,000 raycasts (2048) | **1.32–4.05 us/ray** (batch **1.14–3.17 us**) | 4.91–22.46 us/ray | — | — | — |
-| Step 2: 4-story building collapse (48 bodies, 80 bonds) | **0.157–0.887 ms/step** (0.361 ms ABI v3; 5,744 contacts, roof 13.28 m → 9.60 m) | — | — | — | WASM/TS parity verified |
-| Step 4: Sheet-metal crush (10,000 verts, 3,720 moved) | **0.695 ms** WASM vs **1.538 ms** TS fallback (**2.21x faster**) | — | — | — | Exact vertex count & `< 1e-4` parity |
-| Step 4: 12 simultaneous 4-wheel Pacejka vehicles @ 360 Hz | **0.405 ms/frame total** (**33.8 us/vehicle**) | — | — | — | Launch/corner/ABS `< 1e-3` WASM/TS parity |
-| Step 5: 10 characters at Full LOD (1,000 cloth + 100 flesh + 1,280 hair + 60 capsules) | **2.669–3.972 ms/frame total (~0.27–0.40 ms/character)** | — | — | — | WASM/TS parity verified |
-| Step 6: NPU gain gate (CPU-MLP vs plain fallback) | Flesh RMSE **0.2072** vs 0.2422 (`4.21–33.2 us`); Wall RMSE **0.1054** vs 0.2198 (`6.34–7.2 us`) | — | — | — | Both gated on proven gain |
+| 720 bodies (12x5x12) | **2.50 ms/step** (prior quiet runs: 2.82–3.34 ms) | 3.95 ms/step (1.58x slower) | 7.10 ms/step (2.84x slower; prior target 4.5-4.7 ms) | 0 | `1054964045` (exact across runs) |
+| 2048 bodies (16x8x16) | **9.57 ms/step** (prior quiet runs: 7.12–9.37 ms) | 17.85 ms/step (1.87x slower) | 21.81 ms/step (2.28x slower; prior target 13.6-14.0 ms) | 0 | `738583905` (exact across runs) |
+| 20,000 raycasts (720) | **1.67 us/ray** batch (**2.45 us** single) | 1.80 us/ray | 6.28 us/ray | — | — |
+| 20,000 raycasts (2048) | **1.20 us/ray** batch (**1.69 us** single) | 2.01 us/ray | 4.27 us/ray | — | — |
+| Step 2: 4-story building collapse (48 bodies, 80 bonds) | **0.124 ms/step** (5,744 contacts, roof 13.28 m → 9.60 m) | — | — | — | WASM/TS parity verified |
+| Step 3: Live WebGPU particle compute (`nvidia / lovelace`, `verifyPhysicsWebGpu.mjs`) | **0.0342 ms/step** (65,536 particles batched) / **0.336 ms/step** (4,096 per-frame submit vs 0.507 ms CPU) | — | — | — | `gpuRepeatMaxDiff = 0` (bit-exact); 3,714/3,714 alive, 1,121/1,121 settled, p99 vs CPU `2.34e-5 m` |
+| Step 4: Sheet-metal crush (10,000 verts, 3,720 moved) | **0.396 ms** WASM vs **0.504 ms** TS fallback | — | — | — | Exact vertex count & `< 1e-4` parity |
+| Step 4: 12 simultaneous 4-wheel Pacejka vehicles @ 360 Hz | **0.116 ms/frame total** (**9.7 us/vehicle**) | — | — | — | Launch/corner/ABS `< 1e-3` WASM/TS parity |
+| Step 5: 10 characters at Full LOD (1,000 cloth + 100 flesh + 1,280 hair + 60 capsules) | **0.772 ms/frame total (~77 us/character)** | — | — | — | WASM/TS parity verified |
+| Step 6: NPU gain gate (CPU-MLP vs plain fallback) | Flesh RMSE **0.2072** vs 0.2422 (`2.40 us`); Wall RMSE **0.1054** vs 0.2198 (`1.92 us`) | — | — | — | Both gated on proven gain |
 
 ### What is built (2026-12-27)
 
@@ -109,8 +110,7 @@ Three quiet back-to-back runs plus an ABI v3 full-suite run on the same wavy 7,2
 ### Untested / still open
 
 - **Step 4 game hookup (`games/apex/src`):** The generic Rust/WASM + TS vehicle, Campbell crush, and shrapnel-to-GPU modules are built and parity-tested inside `rust/plajah-physics` and `playkit/physics/core/`, while wiring them into `games/apex/src` (and verifying exact Apex car handling match against live Apex tracks) is held per builder rules for joint work with Claude.
-- **Live GPU / WebNN / XR hardware checks:** `WebGpuParticleRunner` is verified against a mock `GPUDevice`, and a live Chromium verification harness (`scripts/verifyPhysicsWebGpu.mjs`, wired to `D:/plajah-tmp/browserlock/lock.mjs`) is ready to run, but was deferred because `apex-film` actively held the shared GPU browser lock during this session; hardware WebNN NPU acceleration and physical VR/MR headset audio tracking also remain untested on hardware.
-- **Box3D head-to-head:** `@endel/box3d` is not installed in the workspace `node_modules` (only in `D:/plajah-tmp/rapier-new`, outside the sandbox), so Step 1 was benchmarked directly against Rapier 0.21 SIMD only.
+- **Live WebNN / XR hardware checks:** Step 3's WebGPU compute kernel (`PARTICLE_COMPUTE_WGSL`) is now **verified live on NVIDIA Lovelace** via `scripts/verifyPhysicsWebGpu.mjs` (0 WGSL warnings, bit-exact same-GPU repeatability, `0.0342 ms/step` at 65,536 particles); hardware WebNN NPU acceleration and physical VR/MR headset audio tracking remain untested on hardware.
 - **Native Rust `cargo test` (`x86_64-pc-windows-msvc`):** `plajah-physics` compiles cleanly to `wasm32-unknown-unknown` via `rust-lld` with zero warnings, while native MSVC test linking hits missing `link.exe` in the sandbox PATH.
 
 ## For the builder
