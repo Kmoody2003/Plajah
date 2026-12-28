@@ -157,6 +157,10 @@ button { font: inherit; color: inherit; }
 .ad-sheet-modal-meta { margin-left: auto; font-size: 12px; color: var(--ad-dim); }
 .ad-modal-close { width: 34px; height: 34px; border-radius: 999px; border: 1px solid var(--ad-line); background: rgba(255,255,255,0.05); cursor: pointer; font-size: 14px; color: var(--ad-text); }
 .ad-modal-close:hover { background: rgba(255,255,255,0.14); }
+.ad-hsp-rows { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ad-hsp-rows:empty { display: none; }
+.ad-hsp-row-pill { height: 28px; padding: 0 11px; font-size: 11.5px; border-color: rgba(0, 218, 243, 0.34); color: var(--ad-text); }
+.ad-hsp-row-pill[aria-pressed="true"] { border-color: #ff2a85; background: rgba(212, 0, 85, 0.24); color: #fff; }
 .ad-sheet-canvas-wrap { display: grid; place-items: center; overflow: auto; border-radius: 16px; border: 1px solid var(--ad-line); background: #09080c; padding: 10px; }
 .ad-sheet-canvas-wrap canvas { display: block; max-width: 100%; height: auto; cursor: crosshair; border-radius: 8px; }
 .ad-sheet-modal-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }

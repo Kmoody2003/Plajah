@@ -8,6 +8,7 @@
  */
 
 import { HAIR_STYLES } from '../../../playkit/avatar/wardrobe/hair';
+import { defaultProfileForStyle } from '../../../playkit/avatar/wardrobe/hairEngine';
 import {
   detectHairSheetGrid,
   extractHairFromReferenceCrop,
@@ -43,6 +44,7 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
         <div class="ad-sheet-modal-meta" id="ad-hsp-meta">Analyzing sheet grid…</div>
         <button type="button" class="ad-modal-close" id="ad-hsp-close" aria-label="Close">✕</button>
       </div>
+      <div class="ad-hsp-rows" id="ad-hsp-rows" aria-label="Detected hairstyle rows"></div>
       <div class="ad-sheet-canvas-wrap" id="ad-hsp-wrap">
         <canvas id="ad-hsp-canvas"></canvas>
       </div>
@@ -67,6 +69,7 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
 
   const canvas = backdrop.querySelector('#ad-hsp-canvas') as HTMLCanvasElement;
   const metaEl = backdrop.querySelector('#ad-hsp-meta') as HTMLElement;
+  const rowsEl = backdrop.querySelector('#ad-hsp-rows') as HTMLElement;
   const summaryEl = backdrop.querySelector('#ad-hsp-summary') as HTMLElement;
   const swatchEl = backdrop.querySelector('#ad-hsp-swatch') as HTMLElement;
   const styleSelect = backdrop.querySelector('#ad-hsp-style') as HTMLSelectElement;
@@ -79,10 +82,47 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
   let srcCanvas: HTMLCanvasElement | null = null;
   let grid: HairSheetGrid | null = null;
   let selectedRect: [number, number, number, number] | null = null; // normalized [x, y, w, h]
+  let selectedRow = -1;
   let hoveredCell = -1;
   let dragStart: [number, number] | null = null;
   let dragRect: [number, number, number, number] | null = null;
   let currentResult: ExtractedHairStyleResult | null = null;
+
+  const syncRowPills = () => {
+    rowsEl.querySelectorAll<HTMLButtonElement>('[data-row-idx]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(Number(btn.dataset.rowIdx) === selectedRow));
+    });
+  };
+
+  const renderRowPills = () => {
+    if (!grid || !grid.cells.length) { rowsEl.innerHTML = ''; return; }
+    const seen = new Map<number, HairSheetCell>();
+    for (const c of grid.cells) {
+      if (!seen.has(c.row)) seen.set(c.row, c);
+    }
+    rowsEl.innerHTML = [...seen.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([rowIdx, cell]) => {
+        const label = cell.label || `Style Row ${rowIdx + 1}`;
+        return `<button type="button" class="ad-chip ad-hsp-row-pill" data-row-idx="${rowIdx}" aria-pressed="${rowIdx === selectedRow}">${esc(label)}</button>`;
+      })
+      .join('');
+    rowsEl.querySelectorAll<HTMLButtonElement>('[data-row-idx]').forEach((btn) => {
+      const rIdx = Number(btn.dataset.rowIdx);
+      btn.addEventListener('click', () => {
+        const cell = grid?.cells.find((c) => c.row === rIdx);
+        if (cell) extractRect(cell.rectNorm, cell);
+      });
+      btn.addEventListener('dblclick', () => {
+        const cell = grid?.cells.find((c) => c.row === rIdx);
+        if (cell) extractRect(cell.rectNorm, cell);
+        if (currentResult) {
+          opts.onApply(currentResult, colorCheck.checked);
+          cleanup();
+        }
+      });
+    });
+  };
 
   const cleanup = () => {
     window.removeEventListener('keydown', onKeyDown);
@@ -96,6 +136,7 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
   const extractRect = (rectNorm: [number, number, number, number], cell?: HairSheetCell) => {
     if (!srcCanvas) return;
     selectedRect = rectNorm;
+    selectedRow = cell ? cell.row : -1;
     const sw = srcCanvas.width, sh = srcCanvas.height;
     const x = Math.max(0, Math.floor(rectNorm[0] * sw));
     const y = Math.max(0, Math.floor(rectNorm[1] * sh));
@@ -115,6 +156,7 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     swatchEl.style.background = res.hairColor;
     summaryEl.textContent = `Detected: ${res.summary}`;
     applyBtn.disabled = false;
+    syncRowPills();
     draw();
   };
 
@@ -122,11 +164,14 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     if (!currentResult) return;
     const chosen = HAIR_STYLES.find((h) => h.id === styleSelect.value);
     if (!chosen) return;
+    // Rebuild HairSheetProfile cleanly for the manually chosen archetype so length/wave/part never stick to the previous style!
+    const freshProf = defaultProfileForStyle(chosen, currentResult.hairColor);
     currentResult = {
       ...currentResult,
       hairStyleId: chosen.id,
       styleName: chosen.name,
-      summary: `${chosen.name} (length ${Math.round(currentResult.hairProfile.backLengthRatio * 100)}%, wave ${Math.round(currentResult.hairProfile.waveAmplitude * 100)}%, bangs ${Math.round(currentResult.hairProfile.bangsCoverage * 100)}%)`,
+      hairProfile: freshProf,
+      summary: `${chosen.name} (length ${Math.round(freshProf.backLengthRatio * 100)}%, wave ${Math.round(freshProf.waveAmplitude * 100)}%, bangs ${Math.round(freshProf.bangsCoverage * 100)}%)`,
     };
     summaryEl.textContent = `Selected: ${currentResult.summary}`;
   });
@@ -139,30 +184,25 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     ctx.clearRect(0, 0, cw, ch);
     ctx.drawImage(img, 0, 0, cw, ch);
 
-    // Draw detected grid cells + clean row style pills on curated multi-row sheets
+    // Draw clean non-obstructive grid outlines (style labels live in the dedicated pill bar above the sheet!)
     if (grid) {
-      const labeledRows = new Set<number>();
       grid.cells.forEach((cell, idx) => {
         const [rx, ry, rw, rh] = cell.rectNorm;
         const x = rx * cw, y = ry * ch, w = rw * cw, h = rh * ch;
         const isHover = idx === hoveredCell;
-        ctx.strokeStyle = isHover ? 'rgba(0, 218, 243, 0.92)' : 'rgba(255, 255, 255, 0.28)';
+        const inActiveRow = selectedRow >= 0 && cell.row === selectedRow;
+        ctx.strokeStyle = isHover
+          ? 'rgba(0, 218, 243, 0.92)'
+          : inActiveRow
+            ? 'rgba(255, 42, 133, 0.42)'
+            : 'rgba(255, 255, 255, 0.22)';
         ctx.lineWidth = isHover ? 2.5 : 1;
-        ctx.setLineDash(isHover ? [] : [5, 4]);
+        ctx.setLineDash(isHover || inActiveRow ? [] : [5, 4]);
         ctx.strokeRect(x + 1, y + 1, Math.max(2, w - 2), Math.max(2, h - 2));
         ctx.setLineDash([]);
         if (isHover) {
           ctx.fillStyle = 'rgba(0, 218, 243, 0.10)';
           ctx.fillRect(x, y, w, h);
-        }
-        if (cell.label && !labeledRows.has(cell.row)) {
-          labeledRows.add(cell.row);
-          ctx.font = '600 11px system-ui, -apple-system, sans-serif';
-          const tw = ctx.measureText(cell.label).width;
-          ctx.fillStyle = 'rgba(10, 12, 18, 0.84)';
-          ctx.fillRect(x + 4, y + 4, tw + 12, 19);
-          ctx.fillStyle = '#00daf3';
-          ctx.fillText(cell.label, x + 10, y + 17);
         }
       });
     }
@@ -190,9 +230,15 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
 
   const cellAt = (nx: number, ny: number): number => {
     if (!grid) return -1;
-    return grid.cells.findIndex((c) => {
+    const exact = grid.cells.findIndex((c) => {
       const [x, y, w, h] = c.rectNorm;
       return nx >= x && nx <= x + w && ny >= y && ny <= y + h;
+    });
+    if (exact >= 0) return exact;
+    // Clicking a row's title margin (left/right of the headshot columns) snaps cleanly to that row's front cell!
+    return grid.cells.findIndex((c) => {
+      const [, y, , h] = c.rectNorm;
+      return ny >= y && ny <= y + h;
     });
   };
 
@@ -240,6 +286,19 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     }
   });
 
+  canvas.addEventListener('dblclick', (ev) => {
+    const [nx, ny] = normPt(ev as unknown as PointerEvent);
+    const idx = cellAt(nx, ny);
+    if (idx >= 0 && grid) {
+      const cell = grid.cells[idx];
+      extractRect(cell.rectNorm, cell);
+    }
+    if (currentResult) {
+      opts.onApply(currentResult, colorCheck.checked);
+      cleanup();
+    }
+  });
+
   fullBtn.addEventListener('click', () => extractRect([0, 0, 1, 1]));
   applyBtn.addEventListener('click', () => {
     if (!currentResult) return;
@@ -270,7 +329,8 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     const fullRaw = wg.getImageData(0, 0, wc.width, wc.height);
     grid = detectHairSheetGrid({ width: wc.width, height: wc.height, data: fullRaw.data }, opts.sheetName);
     const uniqueRows = grid.curatedSheetId ? `${grid.rows} style row${grid.rows > 1 ? 's' : ''} (${grid.cols} angles)` : `${grid.cols} × ${grid.rows} cells detected`;
-    metaEl.textContent = `${uniqueRows} · click any cell or drag a custom box`;
+    metaEl.textContent = `${uniqueRows} · click a style pill, click any cell, or drag a box (double-click to apply)`;
+    renderRowPills();
     // Auto-select the first cell so Apply is ready immediately
     if (grid.cells.length) extractRect(grid.cells[0].rectNorm, grid.cells[0]);
     else extractRect([0, 0, 1, 1]);

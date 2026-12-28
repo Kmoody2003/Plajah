@@ -587,7 +587,6 @@ export function extractHairFromReferenceCrop(
 
   const styleObj = HAIR_STYLES.find((s) => s.id === hairStyleId) ?? HAIR_STYLES[0];
   const baseProf = defaultProfileForStyle(styleObj, hairHex);
-  const apexMm = round2(clamp(crownLiftM * 1000, 7.0, 22.0));
   const rootHex = rgbToHex(hairR * 0.80, hairG * 0.78, hairB * 0.78);
   const tipHex = rgbToHex(clamp(hairR * 1.16, 0, 255), clamp(hairG * 1.14, 0, 255), clamp(hairB * 1.10, 0, 255));
 
@@ -598,6 +597,7 @@ export function extractHairFromReferenceCrop(
   const finalCrownLift = ov.crownLiftM ?? crownLiftM;
   const finalPart = ov.partPosition ?? partPosition;
   const finalEar = ov.earExposed ?? (earExposed || hairStyleId === 'halfUpWaves' || hairStyleId === 'slickback' || hairStyleId === 'pompadour' || hairStyleId === 'mohawk');
+  const apexMm = round2(clamp(finalCrownLift * 1000, 7.0, 24.0));
 
   const hairProfile: HairSheetProfile = {
     ...baseProf,

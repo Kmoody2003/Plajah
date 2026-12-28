@@ -557,18 +557,24 @@ export async function extractHolisticCharacterFromPhoto(
   // Head-only captures cannot establish stature, girth, or wardrobe.
   const headOnly = allPanels.some(p => p.role === 'headFront') &&
     !allPanels.some(p => p.role === 'front' && !p.isHeadCloseUp);
-  if (detailed && !headOnly && measurement.depthProfile32 && measurement.viewsUsed.includes('front')
+  if (!headOnly && measurement.viewsUsed.includes('front')
       && !measurement.garmentReading.hasOuterLayer && !measurement.garmentReading.isDress) {
-    // Conservative residuals augment the main sculpt only with side-view evidence.
+    // Map measured body proportions directly into Plajah AnatomicalShapeControls on both fast & production captures!
     const s = analysis.inferredSculpt;
-    const bounded = (value:number) => Number.isFinite(value) ? clamp(value,-0.24,0.24) : 0;
+    const isFem = (nextDoc.anatomy.sliders.sex ?? 0.5) < 0.45;
+    const hasSide = Boolean(measurement.depthProfile32);
+    const lim = hasSide ? 0.55 : 0.36;
+    const bounded = (value: number) => (Number.isFinite(value) ? clamp(value, -lim, lim) : 0);
     nextDoc.anatomy.shapeControls = {
       ...nextDoc.anatomy.shapeControls,
-      hipFlare: bounded(s.hips*0.42),
-      gluteProjection: bounded(s.glutes*0.38),
-      limbBuild: bounded((s.thighs+s.calves)*0.25),
-      deltoidCap: bounded(s.shoulders*0.36),
-      pecMass: bounded(s.chest*0.35),
+      hipFlare: bounded((s.hips ?? 0) * 0.62),
+      gluteProjection: bounded((s.glutes ?? 0) * (hasSide ? 0.64 : 0.42)),
+      limbBuild: bounded(((s.thighs ?? 0) + (s.calves ?? 0)) * 0.32),
+      deltoidCap: bounded((s.shoulders ?? 0) * 0.48),
+      visceralFat: bounded((s.belly ?? 0) * 0.54),
+      ...(isFem
+        ? { bustSize: bounded((s.chest ?? 0) * 0.62) }
+        : { pecMass: bounded((s.chest ?? 0) * 0.54) }),
     };
   }
   if (headOnly) {

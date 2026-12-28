@@ -60,7 +60,7 @@ const readOnly = (route, dirs, allow) => ({
       }
       const dir = list.find((d) => fs.existsSync(`${d}/${rel}`));
       if (rel.includes('..') || !allow.test(rel) || !dir) { res.statusCode = 404; res.end(); return; }
-      res.setHeader('Content-Type', rel.endsWith('.json') ? 'application/json' : rel.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream');
+      res.setHeader('Content-Type', rel.endsWith('.json') ? 'application/json' : rel.endsWith('.jpg') ? 'image/jpeg' : rel.endsWith('.png') ? 'image/png' : 'application/octet-stream');
       res.end(fs.readFileSync(`${dir}/${rel}`));
     });
   },

@@ -9,6 +9,12 @@
  */
 
 import type { Look } from './catalog';
+import {
+  DEFAULT_ANATOMICAL_SHAPES,
+  type AnatomicalShapeControls,
+  type BraTypeId,
+  type CupSizeId,
+} from '../../character/humanPhysiology';
 
 export interface WomanAnthropometrics {
   heightCm: number;
@@ -63,7 +69,10 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
  * Convert real orthographic measurements (`heightCm`, `weightKg`, `bustCm`, `waistCm`, `hipsCm`, `age`)
- * into calibrated MakeHuman `sliders` + `sculpt` channels so every template matches her sheet proportions.
+ * into calibrated MakeHuman `sliders` + valid `SCULPT` channels so every template matches her sheet proportions.
+ *
+ * Height curve is measured directly on `public/games/apex/avatar/body.glb` (`sex = 0.04`):
+ *   h = 0.50 -> 160.16 cm | h < 0.50: 71.6 cm/unit | h > 0.50: 142.1 cm/unit.
  */
 export function anthropometricsToRigShape(
   m: WomanAnthropometrics,
@@ -74,13 +83,23 @@ export function anthropometricsToRigShape(
   const bmi = m.weightKg / Math.max(1.8, hM * hM);
   const bLow = buildLabel.toLowerCase();
 
-  // Height slider maps roughly 150 cm (0.08) -> 186 cm (0.94)
-  const height = r2(clamp((m.heightCm - 148) / 40, 0.08, 0.96));
-  // Mass slider tracks BMI cleanly (BMI 18 -> 0.16, BMI 24 -> 0.44, BMI 32 -> 0.78, BMI 38 -> 0.94)
+  // Exact MakeHuman body.glb stature inversion (accounts for blendA/B/C height offsets & adult rigAge >= 28 so
+  // 23–25y adults never trigger MakeHuman's child body_age_min shrink while landing within ±1 cm of real height!)
+  const rigAge = Math.max(28, m.age);
+  const bSum = Math.max(0.01, blend[0] + blend[1] + blend[2]);
+  const blendBase = (blend[0] * 172.08 + blend[1] * 144.68 + blend[2] * 162.11) / bSum;
+  const ageDelta = (rigAge - 28) * -0.039;
+  const baseH50 = blendBase + 0.04 * 13.9 + ageDelta;
+  const height = r2(
+    m.heightCm <= baseH50
+      ? clamp(0.50 - (baseH50 - m.heightCm) / 71.6, 0.24, 0.50)
+      : clamp(0.50 + (m.heightCm - baseH50) / 142.1, 0.50, 0.78),
+  );
+  // Mass slider tracks BMI cleanly (BMI 18 -> 0.14, BMI 24 -> 0.42, BMI 32 -> 0.78, BMI 38 -> 0.94)
   const mass = r2(clamp((bmi - 15.5) / 23.5, 0.14, 0.95));
   const isAthletic = /athletic|muscular|mesomorph|sturdy/.test(bLow);
   const isSoft = /soft|chubby|plush|plus|apple|pear/.test(bLow);
-  const muscle = r2(clamp(isAthletic ? 0.66 : isSoft ? 0.30 : 0.46, 0.22, 0.80));
+  const muscle = r2(clamp(isAthletic ? 0.68 : isSoft ? 0.30 : 0.46, 0.22, 0.82));
 
   // Normalize circumference ratios relative to height so tall statuesque vs short curvy sculpt accurately!
   const bustRel = (m.bustCm / m.heightCm - 0.56) * 5.2;
@@ -88,22 +107,24 @@ export function anthropometricsToRigShape(
   const hipsRel = (m.hipsCm / m.heightCm - 0.62) * 5.2;
   const waistHipDelta = (m.hipsCm - m.waistCm) / Math.max(60, m.hipsCm); // larger = curvier hourglass/pear
 
+  // Valid `SCULPT` channel IDs from `playkit/avatar/sculpt.ts`
   const sculpt: Record<string, number> = {
-    breastSize: r2(clamp(bustRel + (/large-bust|top-heavy|voluptuous/.test(bLow) ? 0.25 : 0), -0.55, 0.95)),
-    waistWidth: r2(clamp(waistRel, -0.55, 0.85)),
-    hipWidth: r2(clamp(hipsRel + (waistHipDelta > 0.30 ? 0.18 : 0), -0.45, 0.95)),
-    pelvisWidth: r2(clamp(hipsRel * 0.72, -0.35, 0.78)),
-    buttSize: r2(clamp(hipsRel * 0.85 + (/hourglass|pear|voluptuous|curvy/.test(bLow) ? 0.22 : 0), -0.35, 0.92)),
-    thighWidth: r2(clamp(hipsRel * 0.65 + (bmi - 23) * 0.04, -0.42, 0.85)),
-    bellySize: r2(clamp((waistRel - 0.08) * 0.75 + (/apple|chubby|plus-size/.test(bLow) ? 0.20 : 0), -0.30, 0.78)),
-    shoulderWidth: r2(clamp((/broad-shouldered|athletic|muscular/.test(bLow) ? 0.36 : /petite|slender|pear/.test(bLow) ? -0.18 : 0.05), -0.45, 0.62)),
-    upperArmSize: r2(clamp((bmi - 24) * 0.04 + (isAthletic ? 0.18 : 0), -0.35, 0.65)),
+    chest: r2(clamp(bustRel + (/large-bust|top-heavy|voluptuous/.test(bLow) ? 0.24 : 0), -0.55, 0.90)),
+    waist: r2(clamp(waistRel, -0.55, 0.85)),
+    hips: r2(clamp(hipsRel + (waistHipDelta > 0.28 ? 0.20 : 0), -0.45, 0.95)),
+    glutes: r2(clamp(hipsRel * 0.88 + (/hourglass|pear|voluptuous|curvy/.test(bLow) ? 0.24 : 0), -0.35, 0.92)),
+    thighs: r2(clamp(hipsRel * 0.68 + (bmi - 23) * 0.04, -0.42, 0.85)),
+    calves: r2(clamp((bmi - 23) * 0.03 + (isAthletic ? 0.20 : 0), -0.35, 0.55)),
+    belly: r2(clamp((waistRel - 0.08) * 0.72 + (/apple|chubby|plus-size/.test(bLow) ? 0.22 : 0), -0.30, 0.78)),
+    shoulders: r2(clamp((/broad-shouldered|athletic|muscular/.test(bLow) ? 0.34 : /petite|slender|pear/.test(bLow) ? -0.20 : 0.04), -0.45, 0.62)),
+    upperArms: r2(clamp((bmi - 24) * 0.04 + (isAthletic ? 0.18 : 0), -0.35, 0.65)),
+    vShape: r2(clamp(isAthletic ? 0.22 : /pear/.test(bLow) ? -0.22 : 0, -0.40, 0.45)),
   };
 
   return {
     body: {
       sex: 0.04,
-      age: m.age,
+      age: rigAge,
       height,
       mass,
       muscle,
@@ -114,6 +135,58 @@ export function anthropometricsToRigShape(
     },
     sculpt,
   };
+}
+
+/**
+ * Derive matched `AnatomicalShapeControls`, `CupSizeId`, and `BraTypeId` from measured studio anthropometrics
+ * so loading any Woman Character Template updates bust volume, glute projection, hip flare, limb build & physics.
+ */
+export function anthropometricsToAnatomy(
+  m: WomanAnthropometrics,
+  buildLabel: string,
+): { anatomy: AnatomicalShapeControls; cupSize: CupSizeId; braType: BraTypeId } {
+  const hM = m.heightCm / 100;
+  const bmi = m.weightKg / Math.max(1.8, hM * hM);
+  const bLow = buildLabel.toLowerCase();
+  const isAthletic = /athletic|muscular|mesomorph/.test(bLow) && !/curvy|pear|voluptuous|plus/.test(bLow);
+  const isCurvy = /hourglass|voluptuous|curvy|pear|plush|plus/.test(bLow);
+  const isPetiteLean = /slender|ectomorph|petite.*lean|compact lean/.test(bLow);
+
+  const bustRatio = m.bustCm / m.heightCm; // ~0.46 slender (Clara) -> 0.56 average -> 0.74 full/top-heavy (Sofia-R/Yelena-R)
+  const hipRatio = m.hipsCm / m.heightCm;  // ~0.50 slender -> 0.62 average -> 0.80 full pear/hourglass
+  const whr = m.waistCm / Math.max(60, m.hipsCm); // 0.58 dramatic hourglass -> 0.85 apple
+
+  const bustScore = (bustRatio - 0.56) * 5.6 + (/large-bust|top-heavy/.test(bLow) ? 0.30 : 0);
+  const cupSize: CupSizeId =
+    bustScore >= 0.92 ? 'G'
+      : bustScore >= 0.74 ? 'F'
+        : bustScore >= 0.58 ? 'E'
+          : bustScore >= 0.40 ? 'DD'
+            : bustScore >= 0.20 ? 'D'
+              : bustScore >= -0.04 ? 'C'
+                : bustScore >= -0.28 ? 'B'
+                  : bustScore >= -0.56 ? 'A'
+                    : 'AA';
+
+  const braType: BraTypeId = isAthletic ? 'sports' : m.age >= 52 ? 'bralette' : 'everyday';
+  const ageSettle = clamp((m.age - 30) / 36, 0, 1);
+
+  const anatomy: AnatomicalShapeControls = {
+    ...DEFAULT_ANATOMICAL_SHAPES,
+    bustSize: r2(clamp(bustScore, -0.58, 1.0)),
+    bustShape: r2(clamp((isAthletic ? 0.42 : 0.08) - ageSettle * 0.62 - Math.max(0, bustScore) * 0.24, -0.78, 0.65)),
+    bustSpacing: r2(clamp(isAthletic ? 0.16 : bustScore > 0.45 ? -0.18 : 0.0, -0.35, 0.35)),
+    bustFullness: r2(clamp(Math.max(0, bustScore) * 0.45 + ageSettle * 0.28 - (isAthletic ? 0.18 : 0), -0.35, 0.75)),
+    gluteProjection: r2(clamp((hipRatio - 0.59) * 4.4 + (isCurvy ? 0.24 : 0) + (isAthletic ? 0.26 : 0), -0.30, 0.92)),
+    gluteLift: r2(clamp((isAthletic ? 0.58 : /pear|plush|chubby|plus/.test(bLow) ? -0.22 : 0.12) - ageSettle * 0.45, -0.60, 0.70)),
+    hipFlare: r2(clamp((hipRatio - 0.59) * 4.6 + Math.max(0, 0.73 - whr) * 1.4, -0.35, 0.92)),
+    deltoidCap: r2(clamp(/broad-shouldered|athletic|muscular/.test(bLow) ? 0.42 : isPetiteLean ? -0.25 : 0.0, -0.38, 0.58)),
+    visceralFat: r2(clamp((bmi - 23.5) * 0.052 + (/apple|chubby|plus-size/.test(bLow) ? 0.22 : 0) - (isAthletic ? 0.28 : 0), -0.45, 0.72)),
+    limbBuild: r2(clamp((bmi - 23.0) * 0.048 + (isPetiteLean ? -0.26 : isAthletic ? 0.16 : 0), -0.64, 0.64)),
+    chestSoftness: r2(clamp((bmi - 24) * 0.03 + ageSettle * 0.25 - (isAthletic ? 0.35 : 0), -0.45, 0.55)),
+  };
+
+  return { anatomy, cupSize, braType };
 }
 
 export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
@@ -133,7 +206,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#3c2518',
     hairId: 'bun',
     hairColor: '#241b16',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_acting_out_emotional_monol…_eafbb45d.mp4',
       timbrePrompt: 'Warm, articulate mezzo-soprano with poised confident cadence and light Levantine resonance.',
@@ -158,7 +231,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#462b1b',
     hairId: 'bun',
     hairColor: '#2e2017',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_with_changing_emo…_0adb2567.mp4',
       timbrePrompt: 'Rich, warm alto with grounded empathy and expressive conversational phrasing.',
@@ -183,7 +256,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#3f2818',
     hairId: 'bun',
     hairColor: '#7c7a77',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_performing_character_audit…_13605073.mp4',
       timbrePrompt: 'Seasoned, textured contralto with calm authority, measured pauses, and warm gravitas.',
@@ -208,7 +281,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#251710',
     hairId: 'twa',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_displaying_emotional_range_c0dc1195.mp4',
       timbrePrompt: 'Crisp, resonant mezzo-alto with athletic energy, clear projection, and steady rhythm.',
@@ -233,7 +306,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#281911',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_with_varied_emotions_2878a116.mp4',
       timbrePrompt: 'Velvety, expressive mezzo with effortless emotional range from warm laughter to sharp focus.',
@@ -258,7 +331,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#2c1c14',
     hairId: 'twa',
     hairColor: '#7a7976',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_performing_emotional_audit…_65dc379a.mp4',
       timbrePrompt: 'Deep, dignified contralto with wise warmth, steady breath control, and commanding presence.',
@@ -283,7 +356,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#3b2416',
     hairId: 'bun',
     hairColor: '#241b16',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_expressing_emotions_in_studio_cc6f2818.mp4',
       timbrePrompt: 'Bright, musical mezzo-soprano with vibrant energy, smooth Brazilian warmth, and upbeat cadence.',
@@ -306,7 +379,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#3b2416',
     hairId: 'bun',
     hairColor: '#241b16',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_expressing_range_of_emotions_a4e05a1b.mp4',
       timbrePrompt: 'Lively, nimble mezzo-soprano with agile expressive inflections and playful warmth.',
@@ -331,7 +404,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#3e2718',
     hairId: 'bun',
     hairColor: '#281d16',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_during_audition_c0d1e238.mp4',
       timbrePrompt: 'Warm, expressive Latina mezzo with natural rhythmic emphasis and clear dramatic timing.',
@@ -354,7 +427,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#3e2718',
     hairId: 'bun',
     hairColor: '#281d16',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_emotional_auditio…_d40fe36c.mp4',
       timbrePrompt: 'Full-bodied, charismatic mezzo with heartfelt warmth and effortless comedic/dramatic shifts.',
@@ -379,7 +452,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#23160f',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_with_changing_emo…_82c927af.mp4',
       timbrePrompt: 'Commanding, silky rich alto with charismatic warmth and magnetic stage presence.',
@@ -402,7 +475,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#23160f',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_with_changing_emo…_91ce6dfc.mp4',
       timbrePrompt: 'Regal, deep-chested alto with bold dynamic projection and poise.',
@@ -427,7 +500,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#4b6c84',
     hairId: 'bun',
     hairColor: '#b79764',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_displaying_emotional_range…_155c22a2.mp4',
       timbrePrompt: 'Clear, cool-toned Nordic mezzo with crisp diction, calm confidence, and steady breath.',
@@ -450,7 +523,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#4b6c84',
     hairId: 'bun',
     hairColor: '#bda06d',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_displaying_emotional_range…_be184034.mp4',
       timbrePrompt: 'Strong, resonant Nordic alto with decisive athletic delivery and steady poise.',
@@ -475,7 +548,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#5c7274',
     hairId: 'bun',
     hairColor: '#8d7252',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_with_changing_emo…_e7740bea.mp4',
       timbrePrompt: 'Composed, subtly smoky Eastern European mezzo-alto with poised emotional control.',
@@ -498,7 +571,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#5c7274',
     hairId: 'bun',
     hairColor: '#8d7252',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_displaying_various_facial_…_85e62329.mp4',
       timbrePrompt: 'Warm, grounded Slavic alto with calm conversational clarity.',
@@ -523,7 +596,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#281b14',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_expressing_variou…_3659b789.mp4',
       timbrePrompt: 'Gentle, crystalline soprano-mezzo with crisp articulation and agile emotional shifts.',
@@ -546,7 +619,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#281b14',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_speaking_expressions_in_st…_b90063e7.mp4',
       timbrePrompt: 'Warm, bubbly soprano with cheerful cadence and expressive intimacy.',
@@ -569,7 +642,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#2a1a12',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_performing_facial_expressi…_217dbb4b.mp4',
       timbrePrompt: 'Melodic, expressive South Asian mezzo with warm intelligence and articulate phrasing.',
@@ -592,7 +665,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#261912',
     hairId: 'bun',
     hairColor: '#15110e',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_performing_facial_expressi…_82b660a5.mp4',
       timbrePrompt: 'Light, nimble bright soprano with quick expressive energy and clear precision.',
@@ -615,7 +688,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#281810',
     hairId: 'bun',
     hairColor: '#2c2725',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_performing_facial_expressi…_ba6a559e.mp4',
       timbrePrompt: 'Rich, maternal alto with steady warmth, measured elegance, and reassuring timbre.',
@@ -639,7 +712,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#5a7360',
     hairId: 'bun',
     hairColor: '#7a4a2a',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_performing_facial_expressi…_be997c22.mp4',
       timbrePrompt: 'Fresh, energetic mezzo-soprano with bright clarity, athletic pace, and playful candor.',
@@ -662,7 +735,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#637a84',
     hairId: 'bun',
     hairColor: '#c4c2be',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_displaying_various_facial_…_edb6a161.mp4',
       timbrePrompt: 'Warm, articulate mature alto with gentle cadence, refined warmth, and lived-in authority.',
@@ -685,7 +758,7 @@ export const WOMAN_CHARACTER_TEMPLATES: WomanCharacterTemplate[] = [
     irisHex: '#5e766b',
     hairId: 'bun',
     hairColor: '#3b2619',
-    outfit: { top: 'sweater-charcoal', bottom: 'shorts-charcoal' },
+    outfit: { top: 'tee-charcoal', bottom: 'shorts-run' },
     voice: {
       auditionClip: 'Woman_displaying_various_facial_…_f4fafd6b.mp4',
       timbrePrompt: 'Airy, composed young mezzo-soprano with subtle poise and thoughtful modern cadence.',

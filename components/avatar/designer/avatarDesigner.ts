@@ -24,6 +24,7 @@ import { refineHead } from '../../../playkit/avatar/headRefine';
 import { FaceDriver } from '../../../playkit/avatar/faceDriver';
 import { EMOTIONS, driveSpeechVisemes, fromFacs, type Performance } from '../../../playkit/head/faceRig';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
+import { REGION } from '../../../playkit/avatar/wardrobe/bodyMap';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
 import { SCULPT, SCULPT_BY_ID } from '../../../playkit/avatar/sculpt';
@@ -55,7 +56,7 @@ import {
   type PlajahCharacterDoc,
 } from '../../../playkit/character/holisticRig';
 import { GARMENTS, ACCESSORIES, LOOKS, GARMENT_BY_ID, ACCESSORY_BY_ID, LOOK_BY_ID, DEFAULT_OUTFIT, type Look, type OutfitSelection } from '../../../playkit/avatar/wardrobe/catalog';
-import { WOMAN_CHARACTER_TEMPLATES, WOMAN_TEMPLATE_LOOKS, WOMAN_TEMPLATE_BY_ID, type WomanCharacterTemplate } from '../../../playkit/avatar/wardrobe/womanTemplates';
+import { WOMAN_CHARACTER_TEMPLATES, WOMAN_TEMPLATE_LOOKS, WOMAN_TEMPLATE_BY_ID, anthropometricsToAnatomy, type WomanCharacterTemplate } from '../../../playkit/avatar/wardrobe/womanTemplates';
 import type { EmotionalPerformanceFrame } from '../../../playkit/character/emotionEngine';
 import type { ActingDirectorFrame } from '../../../playkit/character/actingDirector';
 import {
@@ -330,7 +331,19 @@ function setView(v: keyof typeof VIEWS, instant = false) {
   }
   const head = headHeight();
   const goal = { target: VIEWS[v].target.clone(), pos: VIEWS[v].pos.clone() };
-  if (v === 'face') { goal.target.y = head; goal.pos.y = head + 0.03; }
+  if (v === 'face') {
+    goal.target.y = head;
+    goal.pos.y = head + 0.03;
+  } else if (v === 'full') {
+    const totalH = Math.max(1.38, Math.min(2.35, head + 0.14));
+    const scale = totalH / 1.72;
+    goal.target.y = totalH * 0.52;
+    goal.pos.set(0.92 * scale, totalH * 0.72, 4.18 * scale);
+  } else if (v === 'driver') {
+    const scale = Math.max(0.84, Math.min(1.28, (head + 0.14) / 1.72));
+    goal.target.y = 1.30 * scale;
+    goal.pos.y = 1.35 * scale;
+  }
   if (instant) { controls.target.copy(goal.target); camera.position.copy(goal.pos); camGoal = null; } else camGoal = goal;
   document.querySelectorAll<HTMLButtonElement>('.ad-view').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
 }
@@ -712,7 +725,50 @@ async function loadBody() {
   boneDeltas = kit.bones ?? null;
   // the head one detail level up (playkit/head): before anything reads the body's vertices
   root.traverse((o: any) => { if (o.isSkinnedMesh && (o.geometry.getAttribute('_region') || o.geometry.getAttribute('_REGION'))) refineHead(o, 1); });
+  // Preserve body_* and sculpt_* morph deltas on tongue vertices across AvatarDresser init so stature/neck scaling
+  // moves the tongue 1:1 with the head (keeping ARKit expression seating intact while eliminating vertical tongue poles).
+  const tongueMorphSnap = new Map<THREE.SkinnedMesh, { verts: number[]; targets: Map<number, Float32Array> }>();
+  root.traverse((o: any) => {
+    if (!o.isSkinnedMesh) return;
+    const g = o.geometry as THREE.BufferGeometry;
+    const reg = (g.getAttribute('_region') ?? g.getAttribute('_REGION')) as THREE.BufferAttribute | undefined;
+    const dict = o.morphTargetDictionary as Record<string, number> | undefined;
+    const mPos = g.morphAttributes.position as THREE.BufferAttribute[] | undefined;
+    if (!reg || !dict || !mPos) return;
+    const verts: number[] = [];
+    for (let i = 0; i < reg.count; i++) if (Math.round(reg.getX(i)) === REGION.tongue) verts.push(i);
+    if (!verts.length) return;
+    const targets = new Map<number, Float32Array>();
+    for (const [name, idx] of Object.entries(dict)) {
+      if (!/^(body_|sculpt_)/.test(name)) continue;
+      const attr = mPos[idx];
+      if (!attr) continue;
+      const copy = new Float32Array(verts.length * 3);
+      for (let k = 0; k < verts.length; k++) {
+        const vi = verts[k];
+        copy[k * 3] = attr.getX(vi);
+        copy[k * 3 + 1] = attr.getY(vi);
+        copy[k * 3 + 2] = attr.getZ(vi);
+      }
+      targets.set(idx, copy);
+    }
+    if (targets.size) tongueMorphSnap.set(o, { verts, targets });
+  });
   dresser = new AvatarDresser(root);
+  for (const [mesh, snap] of tongueMorphSnap) {
+    const g = mesh.geometry as THREE.BufferGeometry;
+    const mPos = g.morphAttributes.position as THREE.BufferAttribute[] | undefined;
+    if (!mPos) continue;
+    for (const [idx, copy] of snap.targets) {
+      const attr = mPos[idx];
+      if (!attr) continue;
+      for (let k = 0; k < snap.verts.length; k++) {
+        attr.setXYZ(snap.verts[k], copy[k * 3], copy[k * 3 + 1], copy[k * 3 + 2]);
+      }
+      attr.needsUpdate = true;
+    }
+    g.dispose();
+  }
   face = new FaceDriver(root, () => morphMeshes());
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   redress();
@@ -725,7 +781,7 @@ async function loadBody() {
 // ── panels ────────────────────────────────────────────────────────────────────────────────────────────────────────
 let refs: string[] = [];
 const REF_GROUPS: Record<'hair' | 'outfit' | 'gear' | 'skin', RegExp> = {
-  hair: /hair|haircut|dread|braid|updo|bob|shag|lob|afro|ponytail|crew|beard/i,
+  hair: /hair|haircut|dread|braid|updo|bob|shag|\blob\b|afro|ponytail|crew/i,
   outfit: /tops|bottom|pants|trouser|outerwear|jacket|coat|footwear|formal|activewear|workwear|wardrobe/i,
   gear: /accessor|eyewear|jewel|bag|headwear/i,
   skin: /skin.*(texture|pbr|material)/i,
@@ -744,7 +800,7 @@ const nice = (f: string) => {
   return f.replace(/_[0-9a-f]{8}\.(jpg|png)$/i, '').replace(/…/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 };
 const sources = (t: 'hair' | 'outfit' | 'gear' | 'skin') => {
-  const list = refs.filter((f) => REF_GROUPS[t].test(f));
+  const list = refs.filter((f) => REF_GROUPS[t].test(f) && (t !== 'hair' || !/facial_hair|wardrobe|attire/i.test(f)));
   if (!list.length) return '';
   if (t === 'hair') {
     return `<div class="ad-eyebrow">Pick from · ${list.length} reference sheets</div>
@@ -1145,7 +1201,12 @@ function wearLook(id: string) {
   state.sculpt = sanitizeCatalogLookSculpt(l.sculpt, Boolean(l.head?.tex), (k) => Boolean(SCULPT_BY_ID.get(k)?.face));
   state.faceLook = lookHasVerifiedFaceFit(l) ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; state.projectedHead = null; faceTools.invalidate();
   const tpl = WOMAN_TEMPLATE_BY_ID.get(id);
+  state.anatProfile = '';
   if (tpl) {
+    const anat = anthropometricsToAnatomy(tpl.metrics, tpl.buildLabel);
+    state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES, ...anat.anatomy };
+    state.cupSize = anat.cupSize;
+    state.braType = anat.braType;
     const nameEl = $('name') as HTMLInputElement | null;
     if (nameEl) nameEl.value = tpl.name;
     holisticDoc.name = tpl.name;
@@ -1155,11 +1216,15 @@ function wearLook(id: string) {
     holisticDoc.voice.rate = tpl.voice.baseRate;
     holisticDoc.voice.voicePromptAudioRef = tpl.voice.auditionClip;
     holisticTabs.selectStudioVideoByFile(tpl.voice.auditionClip);
-    toast(`Loaded ${tpl.code} ${tpl.name} (${tpl.metrics.heightCm}cm, ${tpl.metrics.weightKg}kg · ${tpl.buildLabel}) + voice blueprint.`);
+    toast(`Loaded ${tpl.code} ${tpl.name} (${tpl.metrics.heightCm}cm, ${tpl.metrics.weightKg}kg · Cup ${anat.cupSize} · ${tpl.buildLabel}) + voice blueprint.`);
+  } else {
+    state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES };
+    state.cupSize = 'C';
+    state.braType = 'everyday';
   }
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
-  if (state.view === 'face') setView('face');
+  setView(state.view);
 }
 
 /** Crop the clean top-right neutral headshot box from a studio orthographic turnaround sheet for 1-click face fitting. */
@@ -1322,7 +1387,7 @@ app.addEventListener('click', (e) => {
       else if (prof.id === 'fem-pear') state.cupSize = 'B';
       if (!state.projectedHead && state.outfit.brows === 'none') state.outfit.brows = 'natural';
       applyBody();
-      if (state.view === 'face') setView('face');
+      setView(state.view);
       renderPanel();
       toast(`Applied ${prof.label} (${humanComp.heightCm}cm, ${humanComp.weightKg}kg, ${humanComp.bodyFatPct}% fat, WHR ${humanComp.waistToHipRatio}).`);
     }
@@ -1332,11 +1397,15 @@ app.addEventListener('click', (e) => {
   else if (d.preset) {
     const p = BODY_PRESETS.find((x) => x.id === d.preset)!;
     state.preset = p.id;
+    state.anatProfile = '';
+    state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES };
+    state.cupSize = 'C';
+    state.braType = 'everyday';
     state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...(p.sliders as Record<string, number>) };
     // Reset body sculpt channels and apply the archetype's sculpted anatomy while preserving custom face sculpts!
     for (const c of SCULPT) if (!c.face) delete state.sculpt[c.id];
     if (p.sculpt) Object.assign(state.sculpt, p.sculpt);
-    applyBody(); renderPanel();
+    applyBody(); setView(state.view); renderPanel();
   } else if (d.slot !== undefined) {
     const slot = d.slot as Slot, id = d.garment || undefined;
     state.outfit[slot] = id;

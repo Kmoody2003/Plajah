@@ -274,7 +274,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Voluptuous Full-Figured',
     group: 'Female',
     summary: 'Plus-size curvy endomorph · generous full bust, deep plush glutes & natural soft belly',
-    sliders: { sex: 0.03, age: 33, height: 0.46, mass: 0.78, muscle: 0.34, proportions: 0.50 },
+    sliders: { sex: 0.03, age: 33, height: 0.53, mass: 0.78, muscle: 0.34, proportions: 0.50 },
     sculpt: { shoulders: 0.05, chest: 0.55, waist: 0.18, hips: 0.68, glutes: 0.74, belly: 0.34, thighs: 0.56, upperArms: 0.34 },
     anatomy: { bustSize: 0.88, bustShape: -0.24, bustSpacing: -0.20, gluteProjection: 0.80, gluteLift: -0.15, hipFlare: 0.72, visceralFat: 0.45, limbBuild: 0.36 },
   },
@@ -283,7 +283,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Petite Stringy / Wiry',
     group: 'Female',
     summary: '154 cm ectomorph · slender limbs, delicate ribcage, narrow hips & low body fat',
-    sliders: { sex: 0.06, age: 23, height: 0.14, mass: 0.18, muscle: 0.38, proportions: 0.54 },
+    sliders: { sex: 0.06, age: 23, height: 0.42, mass: 0.18, muscle: 0.38, proportions: 0.54 },
     sculpt: { shoulders: -0.22, chest: -0.26, waist: -0.30, hips: -0.22, glutes: -0.14, upperArms: -0.32, thighs: -0.30, calves: -0.24 },
     anatomy: { bustSize: -0.42, bustShape: 0.20, gluteProjection: -0.12, hipFlare: -0.18, visceralFat: -0.38, limbBuild: -0.65 },
   },
@@ -292,7 +292,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Mature Natural (58y)',
     group: 'Female',
     summary: '58y realistic physiology · natural gravity-settled bust/tissue, softer waist & gentle poise',
-    sliders: { sex: 0.06, age: 58, height: 0.42, mass: 0.58, muscle: 0.30, proportions: 0.50 },
+    sliders: { sex: 0.06, age: 58, height: 0.51, mass: 0.58, muscle: 0.30, proportions: 0.50 },
     sculpt: { chest: 0.20, waist: 0.28, hips: 0.26, glutes: 0.18, belly: 0.36, upperArms: 0.14 },
     anatomy: { bustSize: 0.36, bustShape: -0.68, gluteProjection: 0.18, gluteLift: -0.52, hipFlare: 0.24, visceralFat: 0.42, limbBuild: -0.05 },
   },
@@ -303,7 +303,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Tall Stringy Ectomorph',
     group: 'Male',
     summary: '189 cm lean wiry runner · long narrow frame, low body fat, crisp tendons & veins',
-    sliders: { sex: 0.94, age: 26, height: 0.88, mass: 0.20, muscle: 0.46, proportions: 0.55 },
+    sliders: { sex: 0.94, age: 26, height: 0.64, mass: 0.20, muscle: 0.46, proportions: 0.55 },
     sculpt: { shoulders: -0.12, chest: -0.20, waist: -0.32, hips: -0.28, upperArms: -0.36, thighs: -0.32, calves: -0.22, belly: -0.38 },
     anatomy: { pecMass: -0.18, deltoidCap: -0.12, visceralFat: -0.52, limbBuild: -0.72 },
   },
@@ -312,7 +312,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Athletic Mesomorph',
     group: 'Male',
     summary: '181 cm V-taper · sculpted pectorals, capped delts, tight core & 56 BPM athlete heart',
-    sliders: { sex: 0.96, age: 29, height: 0.68, mass: 0.48, muscle: 0.80, proportions: 0.56 },
+    sliders: { sex: 0.96, age: 29, height: 0.56, mass: 0.48, muscle: 0.80, proportions: 0.56 },
     sculpt: { shoulders: 0.36, vShape: 0.48, chest: 0.30, waist: -0.24, hips: -0.12, upperArms: 0.34, thighs: 0.28, calves: 0.24, belly: -0.35 },
     anatomy: { pecMass: 0.52, deltoidCap: 0.56, gluteProjection: 0.26, gluteLift: 0.35, visceralFat: -0.45, limbBuild: 0.26 },
   },
@@ -321,7 +321,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Hypertrophy Power-Build',
     group: 'Male',
     summary: 'Massive muscle hypertrophy · thick pec shelf, huge delts/arms/quads & high vascularity',
-    sliders: { sex: 0.98, age: 32, height: 0.72, mass: 0.70, muscle: 0.96, proportions: 0.58 },
+    sliders: { sex: 0.98, age: 32, height: 0.58, mass: 0.70, muscle: 0.96, proportions: 0.58 },
     sculpt: { shoulders: 0.66, vShape: 0.62, chest: 0.62, neckWidth: 0.42, waist: -0.12, upperArms: 0.68, thighs: 0.56, calves: 0.48, glutes: 0.36, belly: -0.30 },
     anatomy: { pecMass: 0.92, deltoidCap: 0.90, gluteProjection: 0.40, gluteLift: 0.42, visceralFat: -0.35, limbBuild: 0.74 },
   },
@@ -330,7 +330,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Short Stocky Strongman',
     group: 'Male',
     summary: '165 cm compact power build · barrel chest, wide shoulders, thick limbs & heavy mass',
-    sliders: { sex: 0.95, age: 38, height: 0.22, mass: 0.72, muscle: 0.72, proportions: 0.50 },
+    sliders: { sex: 0.95, age: 38, height: 0.39, mass: 0.72, muscle: 0.72, proportions: 0.50 },
     sculpt: { shoulders: 0.48, chest: 0.46, neckWidth: 0.38, waist: 0.28, hips: 0.22, belly: 0.24, upperArms: 0.44, thighs: 0.42, calves: 0.38 },
     anatomy: { pecMass: 0.56, deltoidCap: 0.52, visceralFat: 0.34, limbBuild: 0.62 },
   },
@@ -339,7 +339,7 @@ export const ANATOMICAL_BODY_PROFILES: AnatomicalBodyProfile[] = [
     label: 'Heavy Endomorph (Soft Full)',
     group: 'Male',
     summary: 'Full-bodied adipose build · broad soft waist, visceral belly & realistic soft-tissue weight',
-    sliders: { sex: 0.92, age: 44, height: 0.58, mass: 0.88, muscle: 0.32, proportions: 0.48 },
+    sliders: { sex: 0.92, age: 44, height: 0.53, mass: 0.88, muscle: 0.32, proportions: 0.48 },
     sculpt: { shoulders: 0.18, chest: 0.42, neckWidth: 0.32, waist: 0.68, hips: 0.46, belly: 0.78, glutes: 0.36, thighs: 0.46, upperArms: 0.34 },
     anatomy: { pecMass: 0.20, bustSize: 0.22, bustShape: -0.60, visceralFat: 0.90, hipFlare: 0.26, limbBuild: 0.48 },
   },
@@ -438,8 +438,21 @@ export function computeHumanBodyComposition(
 
   const a = { ...DEFAULT_ANATOMICAL_SHAPES, ...anat };
 
-  // Real biological stature span: female 150..186 cm, male 158..198 cm
-  const heightCm = r1((150 + sex * 8) + hSlider * (36 + sex * 4));
+  // Exact MakeHuman body.glb stature curve (measured across sex, ancestry blendA/B/C, age, and height morphs)
+  const bA = clamp(sliders.blendA ?? 0.33, 0, 1);
+  const bB = clamp(sliders.blendB ?? 0.33, 0, 1);
+  const bC = clamp(sliders.blendC ?? 0.34, 0, 1);
+  const bSum = Math.max(0.01, bA + bB + bC);
+  const blendBase = (bA * 172.08 + bB * 144.68 + bC * 162.11) / bSum;
+  const ageDelta = age < 28 ? (age - 28) * 1.885 : (age - 28) * -0.039;
+  const baseH50 = blendBase + sex * 13.9 + ageDelta;
+  const heightCm = r1(clamp(
+    hSlider <= 0.5
+      ? baseH50 - (0.5 - hSlider) * 71.6
+      : baseH50 + (hSlider - 0.5) * 142.1,
+    122.0,
+    245.0,
+  ));
   const hM = heightCm / 100;
 
   // Biological BMI span (16.5 ectomorph stringy -> 38.5 heavy endomorph/powerlifter)
