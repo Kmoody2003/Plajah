@@ -13,6 +13,8 @@ import {
 import { fetchWiki, type MuseumFigure } from '../MuseumHall';
 import YouTubeEmbed from './YouTubeEmbed';
 import AssetActions from '../AssetActions';
+import { WritingsList } from '../museion/home/PioneerReader';
+import { writingsOf } from '../../data/museion/pioneerWritings';
 import { auth } from '../../services/backendService';
 import { postFinding, subscribeFindings, findingDisplayText } from '../../services/labsFindings';
 import type { Post } from '../../types';
@@ -101,6 +103,13 @@ const FigureDetail: React.FC<Props> = ({ figure, accent, disciplineLabel, discip
             Full article on Wikipedia <ExternalLink size={11} />
           </a>
         </Section>
+
+        {/* Their own writings, readable here */}
+        {writingsOf(figure.wikiSlug).length ? (
+          <Section icon={BookOpen} kicker="In their own words" title="Read their writings" accent={accent}>
+            <WritingsList wikiSlug={figure.wikiSlug} author={figure.name} currentUser={currentUser} />
+          </Section>
+        ) : null}
 
         {/* Signature works */}
         {figure.works?.length ? (

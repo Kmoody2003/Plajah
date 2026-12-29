@@ -1,11 +1,8 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
-  FlaskConical, Atom, BookOpen, GraduationCap, MessageCircle,
-  TrendingUp, Newspaper, Globe, Microscope, Calculator,
-  Cpu, Leaf, Star, ChevronRight, Search, Users, Brain,
-  Binary, Dna, Network, Gauge, Telescope, ExternalLink, Radio,
-  Landmark, Building2, Amphora, Swords,
+  BookOpen, GraduationCap, MessageCircle, TrendingUp, Newspaper, Globe, Microscope, Calculator, Star, ChevronRight, Search, Users, ExternalLink,
 } from 'lucide-react';
 import { UserProfile, AppView } from '../types';
 import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
@@ -21,8 +18,15 @@ import LabsCitationManager from './LabsCitationManager';
 import LabsFormulaEditor from './LabsFormulaEditor';
 import LabsGrantTracker from './LabsGrantTracker';
 import LabsTeamSpaces from './LabsTeamSpaces';
+const IntegrityDesk = React.lazy(() => import('./museion/research/IntegrityDesk'));
+const PeerReview = React.lazy(() => import('./museion/research/PeerReview'));
 import type { LabsDisciplineId } from '../services/labsApiService';
 import { SCIENCE_DISCIPLINES } from '../data/scienceDisciplines';
+import { FIELD } from '../data/museion/fields';
+import { MuseionHome } from './museion/home/MuseionHome';
+import type { MuseumFigure } from './MuseumHall';
+const FigureDetail = React.lazy(() => import('./labs/FigureDetail'));
+const Workspace = React.lazy(() => import('./museion/workspace/Workspace'));
 
 // Plajah brand gradient — the platform aesthetic.
 const BRAND = 'linear-gradient(115deg,#8a2be0 0%,#B4008C 40%,#D40055 64%,#FF8C00 100%)';
@@ -61,29 +65,10 @@ interface PlajahLabsViewProps {
   onDisciplineConsumed?: () => void;
 }
 
-const DISCIPLINES = [
-  { id: 'physics',     label: 'Physics',          icon: Atom,        color: '#00B4D8', desc: 'Quantum to cosmic' },
-  { id: 'chemistry',   label: 'Chemistry',         icon: FlaskConical,color: '#06D6A0', desc: 'Molecules & reactions' },
-  { id: 'biology',     label: 'Biology',           icon: Dna,         color: '#40C057', desc: 'Life & organisms' },
-  { id: 'cs',          label: 'Computer Science',  icon: Binary,      color: '#748FFC', desc: 'Code & algorithms' },
-  { id: 'engineering', label: 'Engineering',       icon: Cpu,         color: '#FFA94D', desc: 'Systems & design' },
-  { id: 'mathematics', label: 'Mathematics',       icon: Calculator,  color: '#F06595', desc: 'Numbers & proofs' },
-  { id: 'neuroscience',label: 'Neuroscience',      icon: Brain,       color: '#DA77F2', desc: 'Brain & cognition' },
-  { id: 'earth',       label: 'Earth Science',     icon: Globe,       color: '#4CAF50', desc: 'Geology & climate' },
-  { id: 'astronomy',   label: 'Astronomy',         icon: Telescope,   color: '#9775FA', desc: 'Stars & galaxies' },
-  { id: 'data',        label: 'Data Science',      icon: TrendingUp,  color: '#63E6BE', desc: 'ML & analytics' },
-  { id: 'environment', label: 'Environment',       icon: Leaf,        color: '#8BCE89', desc: 'Ecology & climate' },
-  { id: 'networks',    label: 'Networks',          icon: Network,     color: '#74C0FC', desc: 'Systems & protocols' },
-  { id: 'history',     label: 'World History',     icon: Landmark,    color: '#E8590C', desc: 'Civilizations & eras' },
-  { id: 'architecture',label: 'Architecture',      icon: Building2,   color: '#B08968', desc: 'The built environment' },
-  { id: 'archaeology', label: 'Archaeology',       icon: Amphora,     color: '#D4A017', desc: 'Sites, artifacts & digs' },
-  { id: 'combat',      label: 'Combat Atlas',      icon: Swords,      color: '#C24D2C', desc: 'Martial arts heritage museum' },
-];
-
 const PLATFORM_CONNECTIONS = [
   { id: 'BOOKS' as AppView,      icon: BookOpen,      label: 'Science Bookshelf',   desc: 'Textbooks, papers & journals',    color: '#D2691E' },
   { id: 'CLASSROOMS' as AppView, icon: GraduationCap, label: 'Plajah Academia',     desc: 'Expert-led courses & tutorials',  color: '#1DB954' },
-  { id: 'DISCUSSION' as AppView, icon: MessageCircle, label: 'Academic Forums',     desc: 'Peer review & open discussion',   color: '#748FFC' },
+  { id: 'DISCUSSION' as AppView, icon: MessageCircle, label: 'Academic Forums',     desc: 'Questions & open discussion',     color: '#748FFC' },
   { id: 'ARTICLES' as AppView,   icon: Newspaper,     label: 'Research Articles',   desc: 'Papers, preprints & discoveries', color: '#00B4D8' },
 ];
 
@@ -117,37 +102,23 @@ const TOOLS = [
 // Build Labs: STEM Track lessons that run in Plajah Build (data/stem), loaded with the section, not the hub.
 const MuseionBuildLabs = React.lazy(() => import('./stem/MuseionBuildLabs'));
 
-const DISC_ID_MAP: Record<string, LabsDisciplineId> = {
-  astronomy: 'astronomy', physics: 'physics', chemistry: 'chemistry',
-  biology: 'biology', cs: 'cs', engineering: 'engineering',
-  mathematics: 'mathematics', neuroscience: 'neuroscience', earth: 'earth',
-  data: 'data', environment: 'environment', medicine: 'medicine',
-  networks: 'networks', archaeology: 'archaeology', linguistics: 'linguistics',
-  history: 'history', architecture: 'architecture', combat: 'combat',
-};
-
 const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate, initialDiscipline, onDisciplineConsumed }) => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeDisc, setActiveDisc] = useState<string | null>(null);
   const [activeLivesCat, setActiveLivesCat] = useState<ScienceCategory | 'ALL'>('ALL');
   const [fullScreenStream, setFullScreenStream] = useState<ScienceStream | null>(null);
 
-  // Real counts from the data — honest numbers beat invented ones for a place scientists trust.
-  const sci = Object.values(SCIENCE_DISCIPLINES);
-  const stats = [
-    { label: 'Disciplines',     value: `${DISCIPLINES.length}` },
-    { label: 'Pioneers',        value: `${sci.reduce((n, d) => n + d.figures.length, 0)}+` },
-    { label: 'Live Experiments', value: `${new Set(sci.flatMap(d => d.simulators || [])).size}` },
-    { label: 'Curated Videos',  value: `${sci.reduce((n, d) => n + (d.videos?.length || 0), 0)}+` },
-  ];
   const [openDiscipline, setOpenDiscipline] = useState<LabsDisciplineId | null>(null);
 
   // A Learn chip deep-linked us straight into a discipline studio.
   React.useEffect(() => {
     if (initialDiscipline) { setOpenDiscipline(initialDiscipline as LabsDisciplineId); onDisciplineConsumed?.(); }
   }, [initialDiscipline]); // eslint-disable-line react-hooks/exhaustive-deps
-  type LabsTool = 'notebook' | 'citations' | 'formula' | 'grants' | 'teams' | null;
+  type LabsTool = 'notebook' | 'citations' | 'formula' | 'grants' | 'teams' | 'integrity' | 'review' | null;
   const [openTool, setOpenTool] = useState<LabsTool>(null);
+  const [refsToCheck, setRefsToCheck] = useState('');
+  const [deskOver, setDeskOver] = useState(false);
+  const memberUid = currentUser?.uid;
+  const [openFigure, setOpenFigure] = useState<{ figure: MuseumFigure; field: string } | null>(null);
+  const [openResearch, setOpenResearch] = useState<{ project?: string; people?: boolean } | null>(null);
 
   // History, Architecture & Archaeology get their own rich, bespoke studios
   if (openDiscipline === 'architecture') {
@@ -201,7 +172,22 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
 
   // Lab tool views
   if (openTool === 'notebook')  return <LabsNotebook currentUser={currentUser} context="labs" storageKeyOverride={`labsNotebook_${currentUser?.uid ?? 'guest'}`} onBack={() => setOpenTool(null)} />;
-  if (openTool === 'citations') return <LabsCitationManager currentUser={currentUser} onBack={() => setOpenTool(null)} />;
+  if (openTool === 'citations') return <LabsCitationManager currentUser={currentUser} onBack={() => setOpenTool(null)} onCheck={refs => { setRefsToCheck(refs); setOpenTool('integrity'); }} />;
+  // Peer Review stays mounted under the Integrity Desk, so checking references never loses a half-written submission.
+  if (openTool === 'integrity' || openTool === 'review') {
+    const close = () => { setRefsToCheck(''); setDeskOver(false); setOpenTool(null); };
+    return (
+      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm" style={{ color: 'var(--on-surface-variant)' }}>Loading…</div>}>
+        {openTool === 'review' && <div hidden={deskOver}><PeerReview uid={memberUid} onBack={close} onCheck={() => setDeskOver(true)} /></div>}
+        {(openTool === 'integrity' || deskOver) && <IntegrityDesk signedIn={!!memberUid} initialReferences={refsToCheck} onBack={deskOver ? () => setDeskOver(false) : close} />}
+      </React.Suspense>
+    );
+  }
+  if (openResearch) return (
+    <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm" style={{ color: 'var(--on-surface-variant)' }}>Loading…</div>}>
+      <Workspace uid={memberUid} start={openResearch} onBack={() => setOpenResearch(null)} onTool={setOpenTool} />
+    </React.Suspense>
+  );
   if (openTool === 'formula')   return <LabsFormulaEditor currentUser={currentUser} onBack={() => setOpenTool(null)} />;
   if (openTool === 'grants')    return <LabsGrantTracker currentUser={currentUser} onBack={() => setOpenTool(null)} />;
   if (openTool === 'teams')     return <LabsTeamSpaces currentUser={currentUser} onBack={() => setOpenTool(null)} />;
@@ -211,69 +197,13 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
       {/* Frosted backdrop, fixed to the viewport so it has no hard rectangular edge. */}
       <div aria-hidden className="fixed inset-0 -z-10 pointer-events-none bg-black/40 backdrop-blur-2xl" />
 
-      {/* ── Hero ─────────────────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-[-60px] left-[10%] w-[500px] h-[500px] bg-[#00B4D8]/10 rounded-full blur-[120px]" />
-          <div className="absolute bottom-[-80px] right-[5%] w-[400px] h-[400px] bg-[#0077B6]/10 rounded-full blur-[100px]" />
-        </div>
-
-        <div className="relative px-6 pt-10 pb-8 max-w-7xl mx-auto">
-          <motion.div
-            initial={{ opacity: 0, y: -12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#00B4D8]/10 border border-[#00B4D8]/25 mb-6"
-          >
-            <FlaskConical size={11} className="text-[#00B4D8]" />
-            <span className={`${TYPE.labelSm} text-[#00B4D8]`}>Plajah Musecion</span>
-            <span className={`px-1.5 py-0.5 bg-[#00B4D8]/20 rounded-full ${TYPE.labelSm} text-[#00B4D8]`}>Living Museum</span>
-          </motion.div>
-
-          <motion.h1
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.07 }}
-            style={{ fontSize: 'clamp(2.75rem, 11vw, 7rem)' }}
-            className="font-black uppercase tracking-tighter leading-[0.85] mb-5"
-          >
-            <span className="text-white">Plajah</span>{' '}
-            <span className="bg-clip-text text-transparent" style={{ backgroundImage: BRAND }}>Musecion</span>
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.13 }}
-            className="type-body-lg text-white/60 max-w-2xl mb-8"
-          >
-            The most beautiful place online for scientists, enthusiasts and academics to learn,
-            experiment and discover together — live experiments, deep dives into the evidence, and
-            a social layer where every finding sparks the next conversation.
-          </motion.p>
-
-          {/* Quick stats — real counts from the library */}
-          <div className="flex flex-wrap gap-8 mb-8">
-            {stats.map(s => (
-              <div key={s.label}>
-                <p className="text-3xl sm:text-4xl font-black tabular-nums bg-clip-text text-transparent" style={{ backgroundImage: BRAND }}>{s.value}</p>
-                <p className="text-[9px] font-black uppercase tracking-[0.25em] text-white/40 mt-1">{s.label}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* Search bar */}
-          <div className="relative max-w-xl">
-            <Search size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/25" />
-            <input
-              type="text"
-              placeholder="Search research, papers, courses, disciplines…"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 bg-white/5 border border-white/10 rounded-2xl text-sm text-white placeholder-white/20 focus:outline-none focus:border-[#00B4D8]/35 transition-colors"
-            />
-          </div>
-        </div>
-      </div>
+      <MuseionHome currentUser={currentUser} onNavigate={onNavigate} onOpenStudio={id => setOpenDiscipline(id as LabsDisciplineId)}
+        onFigure={(figure, field) => setOpenFigure({ figure, field })} onResearch={o => setOpenResearch(o ?? {})} onTool={setOpenTool} />
+      {/* Over the page, so closing a profile returns you to where you were. */}
+      {openFigure && createPortal(
+        <div className="mu-reader" role="dialog" aria-modal="true" aria-label={openFigure.figure.name} style={{ display: 'block', overflowY: 'auto' }}>
+          <React.Suspense fallback={null}><FigureDetail figure={openFigure.figure} accent={FIELD[openFigure.field].color} disciplineLabel={FIELD[openFigure.field].label} disciplineId={openFigure.field} onBack={() => setOpenFigure(null)} currentUser={currentUser} /></React.Suspense>
+        </div>, document.body)}
 
       {/* ── Connected Resources ──────────────────────────────────────────── */}
       <div className="px-6 py-8 max-w-7xl mx-auto">
@@ -417,36 +347,6 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
           </div>
         </div>
       )}
-
-      {/* ── Disciplines grid ─────────────────────────────────────────────── */}
-      <div className="px-6 py-8 max-w-7xl mx-auto">
-        <SectionHeader kicker="15 fields, each a full studio" title="Explore Disciplines" />
-        <AdaptiveGrid phone={2} tablet={4} desktop={6} gap="0.5rem">
-          {DISCIPLINES.map(disc => {
-            const Icon = disc.icon;
-            const isActive = activeDisc === disc.id;
-            const mappedId = DISC_ID_MAP[disc.id];
-            return (
-              <button
-                key={disc.id}
-                onClick={() => mappedId ? setOpenDiscipline(mappedId) : setActiveDisc(isActive ? null : disc.id)}
-                className="group p-3.5 rounded-xl text-center border transition-all duration-200 hover:scale-[1.03]"
-                style={{
-                  backgroundColor: isActive ? `${disc.color}1f` : 'rgba(255,255,255,0.05)',
-                  borderColor: isActive ? `${disc.color}55` : 'rgba(255,255,255,0.1)',
-                }}
-              >
-                <Icon size={22} className="mx-auto mb-2" style={{ color: disc.color }} />
-                <p className="text-[11px] font-black uppercase tracking-wide text-white leading-tight">{disc.label}</p>
-                <p className="text-[10px] text-white/45 mt-1 hidden sm:block leading-tight">{disc.desc}</p>
-                {mappedId && (
-                  <p className="text-[9px] font-black uppercase tracking-widest mt-1.5 hidden sm:block bg-clip-text text-transparent" style={{ backgroundImage: BRAND }}>Explore →</p>
-                )}
-              </button>
-            );
-          })}
-        </AdaptiveGrid>
-      </div>
 
       {/* ── Labs Toolkit ─────────────────────────────────────────────────── */}
       <div className="px-6 py-8 max-w-7xl mx-auto">

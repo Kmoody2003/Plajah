@@ -20,6 +20,7 @@ import TelaImage from './TelaImage';
 import TelaNotes from './TelaNotes';
 import TelaChart from './TelaChart';
 import TelaMedia from './TelaMedia';
+import TelaCompute from './compute/TelaCompute';
 import FigureBlock from '../learn/lesson/FigureBlock';
 import { auth } from '../../services/firebase';
 
@@ -171,6 +172,7 @@ export function renderDevice(device: TelaDevice, ctx: RenderDeviceCtx, readOnly 
   if (device.type === 'NOTES') {
     return <TelaNotes key={device.id} device={device} readOnly={readOnly} onChange={patch => dispatchOp({ type: 'UPDATE_NOTES_DEVICE', deviceId: device.id, patch })}/>;
   }
+  if (device.type === 'COMPUTE') return <TelaCompute key={device.id} device={device} readOnly={readOnly} sheet={formulaContext.resolveGrid} onChange={(patch, coalesce) => dispatchOp({ type: 'UPDATE_COMPUTE_DEVICE', deviceId: device.id, patch, coalesce })}/>;
   if (device.type === 'FIGURE') return <FigureBlock key={device.id} f={device.figure} />;
   if (device.type === 'MEDIA') return <TelaMedia key={device.id} device={device} readOnly={readOnly}/>;
   // Grid: the full workbook UI (canvas grid, formula bar, sheet tabs, toolbar). Live-doc overlays keep

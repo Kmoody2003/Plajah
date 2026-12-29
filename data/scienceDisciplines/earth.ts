@@ -19,7 +19,7 @@ const DATA: ScienceDisciplineData = {
   openStaxSubject: 'earth-science',
   arXivCategory: 'physics.geo-ph',
   arXivQuery: 'geology seismic tectonic climate',
-  simulators: [],
+  simulators: ['earthquake'],
 
   figureHalls: [
     { id: 'geology', label: 'Geology & Deep Time', blurb: 'The naturalists who read the rocks, established that Earth is ancient, and founded the study of strata and fossils.' },

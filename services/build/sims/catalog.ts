@@ -1,0 +1,36 @@
+// The live simulations: what each is, what you can turn, and what it assumes. No engine code, so menus stay light.
+import type { BuildLaunch } from '../launch';
+export type SimId = 'bridge' | 'tower' | 'circuit' | 'fabric' | 'brakes';
+export interface Control { id: string; label: string; min?: number; max?: number; step?: number; unit?: string; /** a list to pick from, or a switch when it is ['no','yes'] */ options?: [string, string][]; start: number | string; /** needs the model made again */ remake?: boolean }
+export interface SimInfo { id: SimId; title: string; line: string; controls: Control[]; /** a button that starts something */ action?: string; /** what the picture exaggerates */ drawn?: string; assumes: string[]; checked: string; build: { label: string; launch: BuildLaunch }; code: string }
+export const SIM_INFO: Record<SimId, SimInfo> = {
+  bridge: { id: 'bridge', title: 'Load a bridge', line: 'Drive a lorry across a steel bridge. Every beam is solved as it moves.',
+    controls: [{ id: 'load', label: 'Lorry', min: 5, max: 160, step: 5, unit: ' t', start: 40 }, { id: 'speed', label: 'Speed', min: 5, max: 120, step: 5, unit: ' km/h', start: 40 }, { id: 'span', label: 'Length', min: 24, max: 84, step: 6, unit: ' m', start: 48, remake: true }, { id: 'size', label: 'Beam size', min: 140, max: 420, step: 20, unit: ' mm', start: 260, remake: true }],
+    drawn: 'Bending is drawn 60 times larger than it is.', assumes: ['Steel springs back and never bends for good, so past 100% the real bridge would do worse than shown.', 'The lorry is a moving weight: its springs and the bumps in the road are left out.', 'Joints are welded and stiff. Bolts, tiredness from years of traffic and wind are left out.'],
+    checked: 'The solver is tested against textbook answers for a cantilever, a beam on two supports, a truss, natural rhythm and buckling.', build: { label: 'Open in Build', launch: { room: 'cad', prompt: 'A 48 metre steel truss road bridge, 7 metres wide and 6 metres high, with 8 panels' } }, code: "simulate('bridge', span=48, load=40)" },
+  tower: { id: 'tower', title: 'Shake a tower', line: 'Find the rhythm a building can’t stand, then add bracing.',
+    controls: [{ id: 'quake', label: 'Shaking', min: 0.01, max: 0.4, step: 0.01, unit: ' g', start: 0.06 }, { id: 'rhythm', label: 'Shakes a second', min: 0.1, max: 3, step: 0.02, unit: '', start: 0.48 }, { id: 'wind', label: 'Wind', min: 0, max: 70, step: 1, unit: ' m/s', start: 0 }, { id: 'storeys', label: 'Storeys', min: 4, max: 20, step: 1, unit: '', start: 14, remake: true }, { id: 'braced', label: 'Bracing', options: [['no', 'None'], ['yes', 'Crossed']], start: 'no', remake: true }],
+    action: 'Shake it', drawn: 'Movement is drawn 3 times larger than it is.', assumes: ['The shaking is made for teaching. It is not a recording of a real earthquake.', 'The steel never bends for good and the ground is solid rock.', 'Walls, stairs and lifts, which stiffen a real building, are left out.'],
+    checked: 'Its natural rhythm and movement come from the same solver, tested against textbook answers.', build: { label: 'Open in Build', launch: { room: 'cad', prompt: 'A 14 storey steel frame tower, 9 by 9 metres, 3.6 metres a storey' } }, code: "simulate('tower', storeys=14, quake=0.06)" },
+  circuit: { id: 'circuit', title: 'See inside a circuit', line: 'A real blinking-light circuit, with the current you can’t normally see.',
+    controls: [{ id: 'r2', label: 'Resistor R2', min: 10, max: 150, step: 1, unit: ' kΩ', start: 68, remake: true }, { id: 'c1', label: 'Capacitor C1', options: [['4.7u', '4.7 µF'], ['10u', '10 µF'], ['22u', '22 µF']], start: '10u', remake: true }, { id: 'slow', label: 'Time', options: [['1', 'Real speed'], ['4', '4 times slower']], start: '1' }],
+    drawn: 'Dots show the direction and strength of the current. Real electrons are far smaller and slower.', assumes: ['The timer chip is a working model of a 555, not every transistor in it.', 'Parts have exactly the value printed on them. Real ones differ by a few percent.', 'The wires have no resistance.'],
+    checked: 'The blink rate is measured from the simulation and shown beside the 555 data-sheet formula.', build: { label: 'Open in Build', launch: { room: 'elec', prompt: '555 LED blinker' } }, code: "simulate('circuit', r2=68)" },
+  fabric: { id: 'fabric', title: 'Drop a cloth', line: 'Real fabrics over the same table. See why silk flows and felt stands.',
+    controls: [{ id: 'fabric', label: 'Fabric', options: [['silk', 'Silk'], ['jersey', 'Cotton jersey'], ['poplin', 'Cotton poplin'], ['linen', 'Linen'], ['wool', 'Wool'], ['denim', 'Denim'], ['leather', 'Leather'], ['felt', 'Felt']], start: 'silk', remake: true }, { id: 'size', label: 'Cloth size', min: 600, max: 900, step: 20, unit: ' mm', start: 760, remake: true }],
+    action: 'Drop it again', assumes: ['Weight, stretch and stiffness come from Build’s fabric table.', 'The cloth is a mesh with a point every 24 mm, so folds smaller than that are missing.', 'Air is a simple slowing force.'],
+    checked: 'The tests check that heavier, stiffer fabrics stand out further. The overhang figure is ours, not the laboratory drape test.', build: { label: 'Open in Build', launch: { room: 'sew', template: 'throw' } }, code: "simulate('fabric', fabric='silk')" },
+  brakes: { id: 'brakes', title: 'Overheat a brake', line: 'Ten hard stops down a mountain. Watch the disc glow and the grip fade.',
+    controls: [{ id: 'state', label: 'Condition', options: [['', 'Good brakes'], ['glazed_pads', 'Worn-smooth pads'], ['contaminated_fluid', 'Old brake fluid'], ['stuck_slide_pin', 'Stuck slide pin']], start: '', remake: true }, { id: 'fast', label: 'Time', options: [['1', 'Real speed'], ['4', '4 times faster']], start: '1' }],
+    assumes: ['A 1,450 kg car slowing from 120 to 25 km/h, ten times, starting with warm brakes.', 'Heat reaches the brake fluid about three times faster than in a real car, so that it shows within two minutes.', 'Sizes and heat values are typical, not those of one real car.'],
+    checked: 'This one is for understanding, not for design. The numbers are illustrative.', build: { label: 'Open in Build', launch: { room: 'cad', prompt: 'A vented brake disc, 300 mm across, with a five-bolt hat' } }, code: "simulate('brakes')" },
+};
+export const SIM_IDS = Object.keys(SIM_INFO) as SimId[];
+/** Which fields each belongs to. */
+export const SIM_FIELDS: Record<string, SimId[]> = { engineering: ['bridge', 'tower', 'brakes', 'circuit', 'fabric'], architecture: ['bridge', 'tower'], earth: ['tower'], physics: ['circuit', 'tower', 'fabric', 'bridge'], cs: ['circuit'], networks: ['circuit'], mathematics: ['bridge'] };
+export type Settings = Record<string, number | string>;
+export const startSettings = (id: SimId, given: Record<string, number | string | boolean> = {}): Settings => Object.fromEntries(SIM_INFO[id].controls.map(c => {
+  const v = given[c.id]; if (v === undefined) return [c.id, c.start];
+  if (c.options) { const s = v === true || (v === 1 && c.options[1]?.[0] === 'yes') ? 'yes' : String(v).toLowerCase(); return [c.id, c.options.some(o => o[0] === s) ? s : c.start]; }
+  const n = Number(v); return [c.id, Number.isFinite(n) ? Math.min(c.max!, Math.max(c.min!, n)) : c.start];
+}));

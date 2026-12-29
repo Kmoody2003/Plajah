@@ -3,7 +3,7 @@
 // is never "Writer page" in one place and "Document" in another.
 
 import React from 'react';
-import { BarChart3, BookHeart, BookOpen, Database, Feather, FileText, FormInput, Grid3X3, Image as ImageIcon, Monitor, Music2, Shapes } from 'lucide-react';
+import { BarChart3, BookHeart, BookOpen, Database, Feather, FileText, FormInput, Grid3X3, Image as ImageIcon, Monitor, Music2, Shapes, Sigma } from 'lucide-react';
 
 export interface PageTypeHandlers {
   document: () => void;
@@ -15,6 +15,7 @@ export interface PageTypeHandlers {
   image: () => void;
   comic: () => void;
   chart: () => void;
+  compute: () => void;
   screen: () => void;
   lyrics: () => void;
   poetry: () => void;
@@ -33,6 +34,7 @@ export function pageTypes(h: PageTypeHandlers, size = 15): PageType[] {
     t('image', 'Image', 'Photo editing with layers.', <ImageIcon size={size} />, 'var(--pj-cyan,#00DAF3)', 'Layers', true),
     t('comic', 'Comic page', 'Panels, balloons and captions.', <BookOpen size={size} />, '#D0BCFF', '6.625×10.25″', true),
     t('chart', 'Chart', 'Data visualization in 2D or 3D.', <BarChart3 size={size} />, 'var(--pj-orange,#FF8C00)'),
+    t('compute', 'Compute', 'Live maths, charts and simulations, MATLAB-style.', <Sigma size={size} />, 'var(--pj-cyan,#00DAF3)'),
     t('form', 'Form', 'An interactive form that fills a database.', <FormInput size={size} />, 'var(--pj-magenta,#D40055)'),
     t('notes', 'Notes and journal', 'A stack of note cards or entries.', <BookHeart size={size} />, 'var(--pj-cyan,#00DAF3)'),
     t('lyrics', 'Lyrics', 'A document set up for songwriting.', <Music2 size={size} />, 'var(--pj-orange,#FF8C00)'),

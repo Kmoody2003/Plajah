@@ -8766,10 +8766,18 @@ export interface TelaFigureDevice {
   after?: number;
 }
 
+/** Live maths inside a document: code cells with their answers, charts and simulations (services/compute). */
+export interface TelaComputeCell { id: string; kind: 'CODE' | 'NOTE'; text: string; /** what it gave when last run, so a page reads and prints without running */ out?: import('./services/compute/run').Output[] }
+export interface TelaComputeDevice {
+  id: string; type: 'COMPUTE'; name?: string; width: number; height: number; cells: TelaComputeCell[]; ranAt?: number;
+  /** A Museion research project whose live readings the cells can use with data('name'). */
+  project?: { id: string; title: string };
+}
+
 export type TelaDevice =
   | TelaFigureDevice
   | TelaWriterDevice | TelaGridDevice | TelaBaseDevice | TelaFormDevice
-  | TelaVectorDevice | TelaImageDevice | TelaChartDevice | TelaNotesDevice | TelaMediaDevice;
+  | TelaVectorDevice | TelaImageDevice | TelaChartDevice | TelaNotesDevice | TelaMediaDevice | TelaComputeDevice;
 
 // ── The binding graph — typed, directional links between devices (P1) ─────────
 // A binding is `source device · selector → target device · role`. Edits flow

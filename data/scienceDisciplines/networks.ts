@@ -17,7 +17,7 @@ const DATA: ScienceDisciplineData = {
     'Computer networking is the science of moving information reliably between machines that share nothing but a wire or a radio wave. From packet switching and TCP/IP to routing, DNS and the modern Internet, learn the layered architecture, the pioneers who built it, and the mathematics of throughput, delay and congestion.',
   arXivCategory: 'cs.NI',
   arXivQuery: 'network protocol distributed system',
-  simulators: [],
+  simulators: ['network-queue'],
 
   figureHalls: [
     { id: 'origins', label: 'Origins', blurb: 'The theorists and builders of packet switching and the first wide-area networks.' },

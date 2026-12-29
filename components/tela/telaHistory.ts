@@ -49,6 +49,7 @@ export function coalesceKey(op: TelaOp): string | null {
     case 'EDIT_VECTOR_DEVICE': return op.coalesce ? `vedit:${op.deviceId}:${op.coalesce}` : null;
     case 'UPDATE_IMAGE_LAYER': return `img:${op.deviceId}:${op.layerId}:${Object.keys(op.patch).sort().join(',')}`;
     case 'UPDATE_IMAGE_GROUP': return `grp:${op.deviceId}:${op.groupId}:${Object.keys(op.patch).sort().join(',')}`;
+    case 'UPDATE_COMPUTE_DEVICE': return op.coalesce ? `compute:${op.deviceId}:${op.coalesce}` : null;
     case 'UPDATE_CHART_DEVICE': return `chart:${op.deviceId}:${Object.keys(op.patch).sort().join(',')}`;
     case 'UPDATE_FORM_DEVICE': return `form:${op.deviceId}:${Object.keys(op.patch).sort().join(',')}`;
     case 'UPDATE_BASE_FIELD': return `field:${op.deviceId}:${op.fieldId}`;

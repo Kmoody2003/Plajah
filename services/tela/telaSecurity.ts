@@ -162,7 +162,7 @@ function walk(value: unknown, key: string, inBlock: boolean, ctx: WalkCtx): unkn
   return out ?? value;
 }
 
-const DEVICE_WORD: Record<string, string> = { WRITER: 'Text', GRID: 'Sheet', BASE: 'Table', FORM: 'Form', VECTOR: 'Drawing', IMAGE: 'Image', CHART: 'Chart', NOTES: 'Notes', MEDIA: 'Media', FIGURE: 'Figure' };
+const DEVICE_WORD: Record<string, string> = { WRITER: 'Text', GRID: 'Sheet', BASE: 'Table', FORM: 'Form', VECTOR: 'Drawing', IMAGE: 'Image', CHART: 'Chart', NOTES: 'Notes', COMPUTE: 'Compute', MEDIA: 'Media', FIGURE: 'Figure' };
 
 /** The document with every dangerous part removed, and what was removed. Same object when it was clean. */
 export function cleanTelaDoc<T>(doc: T): { doc: T; threats: TelaThreat[] } {

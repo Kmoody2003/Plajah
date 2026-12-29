@@ -105,6 +105,7 @@ import { createFastWatchRouter, twilioText } from './routes/fastWatch';
 import { firestoreAdStore } from './services/fast/adStore';
 import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
 import { createMuseumRouter } from './routes/museum';
+import { createMuseionRouter } from './routes/museion';
 import { createTerraLawRouter } from './routes/terraLaw';
 import { createSignOffice, createTelaSignRouter, firestoreSignStore } from './routes/telaSign';
 import { createPasskeyRouter, firestorePasskeyStore } from './routes/passkeys';
@@ -16610,6 +16611,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   fastVotePledgeHook = fastVote.onPledgeCheckoutCompleted;
   app.use(fastVote.router);
   app.use(createMuseumRouter({ limiter: apiLimiter }));
+  // Museion peer review, replications and sealed files. Server-only collections: no Firestore rule grants them.
+  app.use(createMuseionRouter({ limiter: apiLimiter, admin: [authMiddleware, requireVerifiedAdmin] }));
   // Terra Law Library: live MCL search (1 req/s gate) + eCFR, and the ingested unofficial copy in data/terraLaw/*
   app.use(createTerraLawRouter({ limiter: apiLimiter }));
   // Tela Sign: the server is the only writer of envelopes and audit trails — routes/telaSign.ts

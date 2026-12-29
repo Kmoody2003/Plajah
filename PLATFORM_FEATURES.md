@@ -55,6 +55,16 @@ The only social platform with a dedicated science layer across 15 disciplines:
 
 **Muse AI (ANTHROPIC_API_KEY required):** Plain-language translation of scientific posts for any audience, `@Muse` question answering in comment threads, cross-discipline connection discovery
 
+**Integrity Desk:** Checks references against Crossref, DataCite and DOI records, recalculates statistics, looks for generated or copied data, and seals files. See `docs/MUSEION_RESEARCH_INTEGRITY.md`.
+
+**Research projects:** Plan, tasks, lab log, team, live data from instruments or public feeds, figures anyone on the project can make again, and a record timestamped in Bitcoin. See `docs/MUSEION_PROJECTS.md`.
+
+**Compute:** Live maths in Tutto documents and in Museion, with 169 ready-made formulas across all 16 fields, a dating toolset (radiocarbon calibration, layers in order, tree rings, luminescence, argon, uranium, calendars) and Plajah Build simulations in 3D. See `docs/COMPUTE.md`.
+
+**Pioneers' writings:** Original works by scientists in 16 fields, read inside Plajah.
+
+**Peer Review:** Open submissions, signed or unsigned reviews, replications, author-first questions, versions and a linked history.
+
 **Science post types:** Hypothesis, Observation, Established Finding, Replication, Peer Review, Extension, Null Result, Dataset, Preprint
 
 ---

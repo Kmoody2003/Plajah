@@ -84,6 +84,7 @@ import { importDocumentFile, exportDocument, EXPORT_FORMATS, isDocumentFile, DOC
 import { splitDocumentIntoPages, joinPagesIntoDocument, rasterizeSvg } from './import/documentPages';
 import { liftGraphics, graphicsLayerDevice, type LiftedGraphic } from './import/graphicsLayer';
 import LayerTreePanel, { ImageLayerTree } from './layers/LayerTreePanel';
+import { makeCompute } from '../../services/compute/block';
 import { PageTypeMenu, pageTypes, type PageTypeHandlers } from './shell/pageTypes';
 import ExportDialog, { type ExportActions } from './shell/ExportDialog';
 import { GenerateMenu, PdfOpenChoice, ShareMenu } from './shell/ShellMenus';
@@ -2979,6 +2980,11 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     addFrame('SCREEN', 'FREE', chart, chart.name, { size:{ w:chart.width, h:chart.height } });
   };
 
+  const addComputeFrame = () => {
+    const block = makeCompute(uid('dev'));
+    addFrame('SCREEN', 'FREE', block, 'Compute', { size: { w: block.width, h: block.height } });
+  };
+
   const createHomeDocument = async (kind: TelaHomeDocumentKind) => {
     const cur = docRef.current; if (cur) await saveTelaDoc(cur);
     const next = makeNewDoc(auth.currentUser?.uid || 'local');
@@ -3061,6 +3067,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       [/\b(song|lyric)/, 'Added a songwriting page.', addSongwritingPage],
       [/\b(poem|poetry|verse)/, 'Added a poetry page.', addPoetryPage],
       [/\b(spreadsheet|budget|sheet|invoice|ledger)/, 'Added a spreadsheet.', addGridSheet],
+      [/\b(compute|matlab|equations?|simulat\w+|solve)\b/, 'Added a Compute block. Pick an example to start.', addComputeFrame],
       [/\b(chart|graph|data vi[sz])/, 'Added a chart.', addChartFrame],
       [/\b(database|inventory|roster|table of)/, 'Added a database table.', addBaseTable],
       [/\b(form|survey|sign.?up|questionnaire|rsvp)/, 'Added a form people can fill in.', addFormFrame],
@@ -4327,7 +4334,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   // One list of page types for every "new page" menu (components/tela/shell/pageTypes).
   const pageTypeHandlers: PageTypeHandlers = {
     document: addWriterPage, spreadsheet: addGridSheet, database: addBaseTable, form: addFormFrame, notes: () => addNotesFrame(false),
-    design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame,
+    design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame, compute: addComputeFrame,
     screen: addScreenFrame, lyrics: addSongwritingPage, poetry: addPoetryPage,
   };
   const exportActions: ExportActions = {

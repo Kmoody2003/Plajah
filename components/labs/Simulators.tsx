@@ -439,6 +439,72 @@ const Beam: React.FC<{ accent: string }> = ({ accent }) => {
   </Shell>;
 };
 
+// ── Earthquake: distance from the gap between the two waves ─────────────────────────
+const Quake: React.FC<{ accent: string }> = ({ accent }) => {
+  const [km, setKm] = useState(120), [size, setSize] = useState(5);
+  const p = km / 6, sWave = km / 3.5, gap = sWave - p; // typical crust speeds, km/s
+  const ref = useCanvas((ctx, w, h) => {
+    grid(ctx, w, h);
+    const span = 120, amp = Math.min(h * 0.44, 7 * Math.pow(1.75, size - 3) * (60 / (km + 40)) * 4);
+    ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.beginPath();
+    for (let x = 0; x <= w; x++) {
+      const t = (x / w) * span;
+      const wave = (from: number, a: number, f: number, fade: number) => (t < from ? 0 : a * Math.sin((t - from) * f) * Math.sin((t - from) * f * 0.37 + 1) * Math.exp(-(t - from) / fade));
+      const y = h / 2 - wave(p, amp * 0.3, 7, 9) - wave(sWave, amp, 3.4, 15);
+      x ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '600 13px Inter, sans-serif';
+    ([['First wave', p, 22], ['Second wave', sWave, 42]] as const).forEach(([label, t, y]) => { const x = (t / span) * w; ctx.fillRect(x, y - 10, 1, h - y); ctx.fillText(label, Math.min(x + 6, w - 90), y); });
+  }, [km, size, accent], false);
+  return <Shell title="Read an Earthquake" blurb="Two waves leave an earthquake together but travel at different speeds. The gap between them tells you how far away it was." accent={accent}
+    controls={<>
+      <Slider label="Distance" value={km} min={10} max={400} step={5} unit="km" accent={accent} onChange={setKm} />
+      <Slider label="Magnitude" value={size} min={3} max={8} step={0.1} accent={accent} onChange={setSize} />
+      <div className="text-[13px] text-white/70 space-y-0.5 pt-1"><p>Gap between waves: <b>{gap.toFixed(1)} s</b></p><p>Warning before the strong shaking: <b>{gap.toFixed(0)} s</b></p></div>
+    </>}><canvas ref={ref} className="w-full rounded-lg" role="img" aria-label={`Seismograph trace: ${gap.toFixed(1)} seconds between the first and second wave`} /></Shell>;
+};
+
+// ── Network queue: why links slow down before they are full (M/M/1) ─────────────────
+const Queue: React.FC<{ accent: string }> = ({ accent }) => {
+  const [load, setLoad] = useState(60), rho = load / 100, wait = 1 / (1 - rho), waiting = (rho * rho) / (1 - rho);
+  const ref = useCanvas((ctx, w, h) => {
+    grid(ctx, w, h);
+    const X = (r: number) => 16 + r * (w - 32), Y = (v: number) => h - 24 - Math.min(1, (v - 1) / 24) * (h - 48);
+    ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (let r = 0; r <= 0.985; r += 0.005) r ? ctx.lineTo(X(r), Y(1 / (1 - r))) : ctx.moveTo(X(r), Y(1));
+    ctx.stroke();
+    ctx.fillStyle = '#0a0a0f'; ctx.beginPath(); ctx.arc(X(rho), Y(wait), 9, 0, 7); ctx.fill();
+    ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(X(rho), Y(wait), 6, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '500 12px Inter, sans-serif'; ctx.fillText('Delay', 16, 18); ctx.fillText('Link full', w - 68, h - 7);
+  }, [load, accent], false);
+  return <Shell title="Fill a Link" blurb="Packets arrive at random and wait their turn. Watch the delay climb long before the link is full." accent={accent}
+    controls={<>
+      <Slider label="Traffic" value={load} min={0} max={98} unit="% of capacity" accent={accent} onChange={setLoad} />
+      <div className="text-[13px] text-white/70 space-y-0.5 pt-1"><p>Delay: <b>{wait.toFixed(1)}×</b> an empty link</p><p>Packets waiting, on average: <b>{waiting.toFixed(1)}</b></p></div>
+    </>}><canvas ref={ref} className="w-full rounded-lg" role="img" aria-label={`Delay is ${wait.toFixed(1)} times an empty link at ${load} percent traffic`} /></Shell>;
+};
+
+// ── Radiocarbon: how much is left tells you how old ─────────────────────────────────
+const Carbon: React.FC<{ accent: string }> = ({ accent }) => {
+  const [left, setLeft] = useState(50), age = -5730 * Math.log2(left / 100);
+  const ref = useCanvas((ctx, w, h) => {
+    grid(ctx, w, h);
+    const X = (y: number) => 16 + (y / 50000) * (w - 32), Y = (f: number) => h - 22 - f * (h - 44);
+    ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (let y = 0; y <= 50000; y += 250) y ? ctx.lineTo(X(y), Y(2 ** (-y / 5730))) : ctx.moveTo(X(0), Y(1));
+    ctx.stroke();
+    ctx.fillStyle = '#0a0a0f'; ctx.beginPath(); ctx.arc(X(age), Y(left / 100), 9, 0, 7); ctx.fill();
+    ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(X(age), Y(left / 100), 6, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '500 12px Inter, sans-serif'; ctx.fillText('Carbon-14 left', 24, 18); ctx.fillText('50,000 years', w - 88, h - 6);
+  }, [left, accent], false);
+  return <Shell title="Date a Find" blurb="Living things take in carbon-14. When they die it halves about every 5,730 years, so what is left works like a clock." accent={accent}
+    controls={<>
+      <Slider label="Carbon-14 left" value={left} min={0.3} max={100} step={0.1} unit="%" accent={accent} onChange={setLeft} />
+      <div className="text-[13px] text-white/70 space-y-0.5 pt-1"><p>About <b>{(Math.round(age / 10) * 10).toLocaleString()} years</b> old</p><p>Real labs then adjust this, because carbon-14 in the air has varied.</p></div>
+    </>}><canvas ref={ref} className="w-full rounded-lg" role="img" aria-label={`${left} percent left means about ${Math.round(age)} years old`} /></Shell>;
+};
+
 // ── Registry ────────────────────────────────────────────────────────────────────
 export interface SimEntry { label: string; Component: React.FC<{ accent: string }>; }
 export const SIMULATORS: Record<string, SimEntry> = {
@@ -457,6 +523,9 @@ export const SIMULATORS: Record<string, SimEntry> = {
   'orbit':            { label: 'Orbital Mechanics', Component: Orbit },
   'neuron':           { label: 'Spiking Neuron', Component: Neuron },
   'beam':             { label: 'Beam Analysis', Component: Beam },
+  'earthquake':       { label: 'Read an Earthquake', Component: Quake },
+  'network-queue':    { label: 'Fill a Link', Component: Queue },
+  'radiocarbon':      { label: 'Date a Find', Component: Carbon },
 };
 
 /** Resolve a list of ids to renderable entries (skips unknown ids). */

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": ["services/museion/*.ts", "services/ledger/publicProof.ts", "routes/museion*.ts", "data/museion/*.ts", "components/museion/research/*.tsx", "components/museion/home/*.tsx", "components/museion/workspace/*.tsx", "services/compute/*.ts", "services/build/sims/*.ts", "services/mech/frame.ts", "components/build/sims/*.ts", "components/build/sims/*.tsx", "components/tela/compute/*.tsx", "components/tela/renderDevice.tsx", "components/tela/shell/pageTypes.tsx", "tests/liveSims.test.ts", "tests/compute.test.ts", "tests/buildSims.test.ts", "tests/museionProjects.test.ts", "tests/museionIntegrity.test.ts", "tests/museionReview.test.ts", "labs/museion/*.ts", "labs/museion/*.tsx"]
+}

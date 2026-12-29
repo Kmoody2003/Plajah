@@ -232,11 +232,11 @@ const CitationCard: React.FC<{
 
 // ── Main Component ────────────────────────────────────────────────────────────
 
-interface Props { currentUser: any; onBack: () => void; }
+interface Props { currentUser: any; onBack: () => void; /** Send the library to the Integrity Desk's reference check. */ onCheck?: (references: string) => void; }
 
 const FORMATS: ExportFormat[] = ['APA', 'MLA', 'CHICAGO', 'BIBTEX', 'VANCOUVER'];
 
-const LabsCitationManager: React.FC<Props> = ({ currentUser, onBack }) => {
+const LabsCitationManager: React.FC<Props> = ({ currentUser, onBack, onCheck }) => {
   const [citations, setCitations] = useState<Citation[]>([]);
   const [collections, setCollections] = useState<CitationCollection[]>([]);
   const [format, setFormat] = useState<ExportFormat>('APA');
@@ -391,6 +391,11 @@ const LabsCitationManager: React.FC<Props> = ({ currentUser, onBack }) => {
                   className={`px-3 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all ${format === f ? 'bg-white text-black' : 'text-white/30 hover:text-white'}`}>{f}</button>
               ))}
             </div>
+            {onCheck && (
+              <button onClick={() => onCheck(citations.map(c => toAPA(c).replace(/\*/g, '')).join('\n\n'))} className="flex items-center gap-1.5 px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-[9px] font-black uppercase text-white/70 hover:text-white transition-all">
+                <Check size={11} /> Check all
+              </button>
+            )}
             <button onClick={copyAll} className="flex items-center gap-1.5 px-3 py-2 bg-white/5 border border-white/10 rounded-xl text-[9px] font-black uppercase text-white/40 hover:text-white transition-all">
               {copiedAll ? <Check size={11} className="text-green-400" /> : <Copy size={11} />} Copy All
             </button>

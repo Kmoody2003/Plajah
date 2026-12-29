@@ -455,8 +455,8 @@ const helpSections: HelpSection[] = [
         description: 'Museion is the scientific and academic community layer of the platform. It spans 17 disciplines — Physics, Chemistry, Biology, Computer Science, Engineering, Mathematics, Neuroscience, Earth Science, Astronomy, Data Science, Environment, Networks, Medicine, Archaeology, Linguistics, Architecture, and History. Researchers, educators, and science communicators post findings, hypotheses, replications, and open questions — and the platform automatically attaches live scientific data to every post.'
       },
       {
-        name: 'Making a Science Post',
-        description: 'Navigate to Museion and click "New Science Post." In the composer, toggle "Science Mode" to unlock the science metadata panel. Select your discipline(s), choose a Claim Type (Hypothesis, Observation, Established Finding, Replication, Peer Review, Extension, Null Result, Dataset, or Preprint), and set your confidence level with the slider. The platform automatically detects DOIs, arXiv IDs, SMILES strings, GPS coordinates, and LaTeX equations in your text and badges them inline.'
+        name: 'Submitting Your Work',
+        description: 'Open Museion, choose Open Peer Review, then Submit your work. You can submit papers, datasets, study plans, replications, null results and field logs, or start from your Lab Notebook. Your submission is public as soon as you send it. You can add new versions later, and earlier versions stay readable.'
       },
       {
         name: 'Live Data Auto-Enrichment',
@@ -472,7 +472,23 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Peer Review & Replication',
-        description: 'Comment types on science posts go beyond simple replies. You can submit a structured Peer Review (with verdict: Strong, Adequate, Needs Revision, or Rejected), or a Replication attempt (with outcome: Confirmed, Partial, Failed, or Inconclusive). Replications from credentialed experts in the discipline contribute to the post\'s Reproducibility Score — a 0–1 metric shown on every science post.'
+        description: 'Anyone signed in can review someone else\'s work or report what happened when they repeated a study. You can review without signing your name, and an unsigned review never shows who wrote it. Reviews, replications, questions and new versions are kept in a linked history, so a later change to the record can be detected. Museion shows the evidence and does not give a paper a single trust score. If someone raises a question about your work, you see it first and have 7 days to answer before it becomes public.'
+      },
+      {
+        name: 'Research Projects',
+        description: 'Open Museion and choose Open your research to start a project. Write your plan and fix it before the data arrives, invite your team with a code, and keep tasks and a lab log in one place. Connect an instrument or a public feed and readings appear live. You can look back at what the data showed earlier, and make any figure again from the same readings. Projects are private to the team until a lead makes them public. The record proves when something was recorded and that it has not changed. It does not prove the work is right.'
+      },
+      {
+        name: 'Formulas, dating tools and Compute',
+        description: 'In Museion, choose Compute, then Formulas, or pick a field and stay on Explore. Choose a formula, change its numbers and read the answer. Some also play or show a 3D simulation. Archaeology, history and earth science have dating tools, including radiocarbon dates turned into calendar years. Choose Keep it in Tutto to save it as a document. In Tutto, add a Compute page and choose Templates to find the same formulas.',
+      },
+      {
+        name: 'Reading the Pioneers',
+        description: 'Museion opens with pioneers from different fields. Choose Read to open their original writings inside Plajah, or Meet to see their life and work. The writings are free of copyright in the United States. Rules in other countries can differ.'
+      },
+      {
+        name: 'Integrity Desk',
+        description: 'The Integrity Desk checks a reference list against Crossref, DataCite and DOI records, recalculates common statistics, and looks for signs that a data table was generated or copied. It can also seal a file, which records its fingerprint and the time without uploading the file. Your data table stays on your device. A finding is a reason to look closer and does not prove misconduct. A clean result does not prove the work is right.'
       },
       {
         name: 'Discipline Feed & Discovery',

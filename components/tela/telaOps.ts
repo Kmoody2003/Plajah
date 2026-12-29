@@ -87,6 +87,7 @@ export type TelaOp =
   // ── Form ops ────────────────────────────────────────────────────────────────
   | { type: 'SET_FORM_BASE'; deviceId: string; baseDeviceId: string }
   | { type: 'UPDATE_FORM_DEVICE'; deviceId: string; patch: Partial<Extract<TelaDevice, { type: 'FORM' }>> }
+  | { type: 'UPDATE_COMPUTE_DEVICE'; deviceId: string; patch: Partial<Extract<TelaDevice, { type: 'COMPUTE' }>>; coalesce?: string | null }
   | { type: 'UPDATE_CHART_DEVICE'; deviceId: string; patch: Partial<Extract<TelaDevice, { type: 'CHART' }>> }
   // ── Vector (SVG design) ops ─────────────────────────────────────────────────
   | { type: 'ADD_VECTOR_OBJECT'; deviceId: string; object: TelaVectorObject }
@@ -190,7 +191,7 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       const devices = { ...doc.devices };
       for (const id of frame.deviceIds) {
         const device = devices[id];
-        if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART') {
+        if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART' || device?.type === 'COMPUTE') {
           devices[id] = { ...device, width: w, height: h };
         }
       }
@@ -216,7 +217,7 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       const h = p.h;
       const orientation: 'PORTRAIT' | 'LANDSCAPE' = w > h ? 'LANDSCAPE' : 'PORTRAIT';
       const devices = { ...doc.devices };
-      for (const id of frame.deviceIds) { const device = devices[id]; if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART') devices[id] = { ...device, width: w, height: h }; }
+      for (const id of frame.deviceIds) { const device = devices[id]; if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART' || device?.type === 'COMPUTE') devices[id] = { ...device, width: w, height: h }; }
       return { ...doc, frames: doc.frames.map(item => item.id === op.frameId ? { ...item, preset: op.preset, orientation, w, h } : item), devices, updatedAt: now };
     }
     case 'SET_FRAME_ORIENTATION': {
@@ -227,7 +228,7 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       const w = op.orientation === 'LANDSCAPE' ? Math.max(frame.w, frame.h) || longSide : Math.min(frame.w, frame.h) || shortSide;
       const h = op.orientation === 'LANDSCAPE' ? Math.min(frame.w, frame.h) || shortSide : Math.max(frame.w, frame.h) || longSide;
       const devices = { ...doc.devices };
-      for (const id of frame.deviceIds) { const device = devices[id]; if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART') devices[id] = { ...device, width: w, height: h }; }
+      for (const id of frame.deviceIds) { const device = devices[id]; if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART' || device?.type === 'COMPUTE') devices[id] = { ...device, width: w, height: h }; }
       return { ...doc, frames: doc.frames.map(item => item.id === op.frameId ? { ...item, orientation: op.orientation, w, h } : item), devices, updatedAt: now };
     }
     case 'SET_PRINT_SPEC': {
@@ -238,7 +239,7 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       const devices = { ...doc.devices };
       const frames = doc.frames.map(frame => {
         if (!ids.has(frame.id)) return frame;
-        for (const id of frame.deviceIds) { const device = devices[id]; if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART') devices[id] = { ...device, width: w, height: h }; }
+        for (const id of frame.deviceIds) { const device = devices[id]; if (device?.type === 'VECTOR' || device?.type === 'IMAGE' || device?.type === 'CHART' || device?.type === 'COMPUTE') devices[id] = { ...device, width: w, height: h }; }
         return { ...frame, kind: 'PAPER' as const, preset: 'FREE' as const, w, h, orientation: w > h ? 'LANDSCAPE' as const : 'PORTRAIT' as const };
       });
       return { ...doc, print: op.spec, frames, devices, updatedAt: now };
@@ -348,6 +349,11 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       const d = doc.devices[op.deviceId];
       if (!d || d.type !== 'FORM') return doc;
       return { ...doc, devices: { ...doc.devices, [op.deviceId]: { ...d, ...op.patch, id: d.id, type: 'FORM' } }, updatedAt: now };
+    }
+    case 'UPDATE_COMPUTE_DEVICE': {
+      const d = doc.devices[op.deviceId];
+      if (!d || d.type !== 'COMPUTE') return doc;
+      return { ...doc, devices: { ...doc.devices, [op.deviceId]: { ...d, ...op.patch, id: d.id, type: 'COMPUTE' } }, updatedAt: now };
     }
     case 'UPDATE_CHART_DEVICE': {
       const d = doc.devices[op.deviceId];
