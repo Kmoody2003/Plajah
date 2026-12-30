@@ -114,9 +114,19 @@ export function createTransfersApi(getToken: () => Promise<string | null>, baseU
       if (!tok) throw new Error('Sign in required for Send Transfers.');
       headers.set('Authorization', `Bearer ${tok}`);
     }
-    const res = await fetch(`${baseUrl}/api/drive/transfers${path}`, { ...init, headers });
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}/api/drive/transfers${path}`, { ...init, headers });
+    } catch {
+      // The browser only says "Failed to fetch" here; say what it means.
+      throw new Error('Couldn’t reach Plajah. Check your internet connection and try again.');
+    }
     const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
+    let data: any = {};
+    try { data = text ? JSON.parse(text) : {}; } catch {
+      // An error page, not JSON: the status below says it. On a success it is never a real answer.
+      if (res.ok) throw new Error('Plajah sent back an unexpected answer. Try again.');
+    }
     if (!res.ok) throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
     return data as T;
   }

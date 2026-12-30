@@ -619,6 +619,8 @@ public sealed partial class MainWindow : Window
                     CoreWebView2HostResourceAccessKind.Allow);
                 _studioBridge.VirtualHostFolder = chosenDir;
                 _localShellAvailable = true;
+                // plajah.com is now a folder, so /api calls have to go through the relay host (see ApiRelay).
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(ApiRelay.PageScript);
                 core.Navigate("https://plajah.com/index.html" + launchQuery);
             }
             else
@@ -778,18 +780,30 @@ public sealed partial class MainWindow : Window
             System.Diagnostics.Debug.WriteLine($"[AddWebResourceRequestedFilter] Error: {ex.Message}");
         }
 
-        // Server calls in local-shell mode. Forward /api/* requests to the live server.
+        // Server calls in local-shell mode. The page sends /api/* to the relay host (WebView2 raises no event for
+        // plajah.com itself while it is mapped to a folder); forward them to the live server.
         try
         {
-            core.AddWebResourceRequestedFilter("https://plajah.com/api/*", CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter(ApiRelay.Filter, CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += (sender, args) =>
             {
                 if (!_localShellAvailable) return;
                 try
                 {
-                    var uri = new Uri(args.Request.Uri);
-                    if (!uri.Host.Equals("plajah.com", StringComparison.OrdinalIgnoreCase) ||
-                        !uri.AbsolutePath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) return;
+                    var uri = ApiRelay.Target(new Uri(args.Request.Uri));
+                    if (uri == null) return;
+                    string? header(string name) => args.Request.Headers.Contains(name) ? args.Request.Headers.GetHeader(name) : null;
+                    if (!ApiRelay.FromPlajahPage(header("Origin"), header("Referer")))
+                    {
+                        args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "Cache-Control: no-store");
+                        return;
+                    }
+                    if (args.Request.Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+                    {
+                        args.Response = core.Environment.CreateWebResourceResponse(
+                            null, 204, "No Content", ApiRelay.PreflightHeaders(header("Access-Control-Request-Headers")));
+                        return;
+                    }
                     var deferral = args.GetDeferral();
                     _ = ProxyApiRequestAsync(core, args, uri, deferral);
                 }
@@ -822,6 +836,7 @@ public sealed partial class MainWindow : Window
                 "    }" +
                 "  } catch (e) {}" +
                 "})();");
+            if (_localShellAvailable) await core.AddScriptToExecuteOnDocumentCreatedAsync(ApiRelay.PageScript);
         }
         catch (Exception ex)
         {
@@ -3336,13 +3351,17 @@ public sealed partial class MainWindow : Window
             buf.Position = 0;
 
             var sb = new System.Text.StringBuilder();
+            var names = new List<string>();
             void add(string k, IEnumerable<string> vs)
             {
-                if (s_hopHeaders.Contains(k)) return;
-                foreach (var v in vs) sb.Append(k).Append(": ").Append(v).Append("\r\n");
+                if (s_hopHeaders.Contains(k) || ApiRelay.DropFromResponse(k)) return;
+                names.Add(k);
+                foreach (var v in vs)
+                    sb.Append(k).Append(": ").Append(k.Equals("Location", StringComparison.OrdinalIgnoreCase) ? ApiRelay.Location(uri, v) : v).Append("\r\n");
             }
             foreach (var h in res.Headers) add(h.Key, h.Value);
             foreach (var h in res.Content.Headers) add(h.Key, h.Value);
+            sb.Append(ApiRelay.ResponseHeaders(names)).Append("\r\n");
             sb.Append("Content-Length: ").Append(buf.Length);
 
             args.Response = core.Environment.CreateWebResourceResponse(
@@ -3351,8 +3370,11 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ApiProxy] {uri.AbsolutePath}: {ex.Message}");
+            var offline = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                "{\"error\":\"unreachable\",\"message\":\"Couldn\u2019t reach Plajah. Check your internet connection and try again.\"}"));
             args.Response = core.Environment.CreateWebResourceResponse(
-                null, 502, "Bad Gateway", "Content-Type: application/json\r\nCache-Control: no-store");
+                offline.AsRandomAccessStream(), 502, "Bad Gateway",
+                "Content-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n" + ApiRelay.ResponseHeaders(Array.Empty<string>()));
         }
         finally
         {

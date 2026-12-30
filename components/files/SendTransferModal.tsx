@@ -90,6 +90,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
     setSending(true);
     setStats(null);
     let stopped = false;
+    let started = false; // the server has made the transfer, so there is something to resume
     try {
       setProgress({ pct: 2, label: 'Preparing local files…' });
       const resolvedFromStage = await Promise.all(pendingStageItems.map(item => readStageItemAsFile(item)));
@@ -109,7 +110,7 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
           maxDownloads: maxDownloads ? Math.max(1, parseInt(maxDownloads, 10) || 1) : undefined,
           onProgress: (pct, label) => { cb.onProgress(pct, label); setProgress({ pct, label }); },
           onStats: st => { cb.onStats(st); setStats(st); },
-          onTransferId: cb.onTransferId,
+          onTransferId: id => { started = true; cb.onTransferId(id); },
           signal: cb.signal,
           recipients,
         }),
@@ -123,9 +124,12 @@ export const SendTransferModal: React.FC<SendTransferModalProps> = ({
       setEmailTo('');
       refreshHistory();
     } catch (err: any) {
-      setError(stopped
-        ? 'Send stopped. Resume it any time from Manage links: pick the same files and only the rest goes up.'
-        : `${err?.message || 'Transfer failed.'} You can resume it from Manage links.`);
+      const why = String(err?.message || 'Transfer failed.').replace(/([^.!?…])$/, '$1.');
+      setError(!started
+        ? (stopped ? 'Send stopped.' : why)
+        : stopped
+          ? 'Send stopped. Resume it any time from Manage links: pick the same files and only the rest goes up.'
+          : `${why} You can resume it from Manage links.`);
     } finally {
       stopRef.current = null;
       setSending(false);
