@@ -5,7 +5,7 @@ import type { TelaOp } from '../telaOps';
 import { auth } from '../../../services/firebase';
 import { choose, decide, guessSet, pageOf, type Guess, type ToolId, type ToolSetId } from '../../../services/tela/toolSets';
 import { accountPrefs, joinPrefs, keepLocal, localPrefs, saveAccount } from '../../../services/tela/toolSetPrefs';
-import { addList, cite, hasList, setRefs, setStyle, sourcesOf, tidy, usedKeys, type Change } from '../../../services/tela/citations';
+import { addList, cite, hasList, setRefs, keysIn, setStyle, sourcesOf, tidy, type Change } from '../../../services/tela/citations';
 import { equationAt, equationRuns, putRuns } from '../../../services/tela/equation';
 import { mergeRefs, type Ref } from '../../../services/museion/refs';
 import type { AiWork } from '../../../services/museion/aiwork';
@@ -15,6 +15,7 @@ import { openInBuild } from '../../drawings/DrawingViewer';
 import { insertText, paragraphText, type TextStory } from '../../../services/text';
 import { storyDiff } from '../../../services/text/document/ops';
 import { writerDocumentOf } from '../writer/writerModel';
+import { isJournal, loadStyle, openStyle } from '../../../services/museion/styles';
 import { lastCaret, sendCaret } from '../writer/caret';
 import { askedFor, type SourceHost } from '../writer/CiteAs';
 import { AllTools, SubjectChips, SubjectRow, type RunTools } from './ToolSets';
@@ -43,6 +44,8 @@ export function useTools({ doc, docRef, dispatch, onPage, compact, readOnly, oth
   const spot = useCallback(() => { const d = docRef.current, c = lastCaret(), w = c && d?.devices[c.deviceId]; if (!d || d.locked || !c || w?.type !== 'WRITER') return null; const s = storyOf(w), p = s.paragraphs.find(x => x.id === c.range.focus.paragraphId); return p && !p.table ? { d, w, s, at: { paragraphId: p.id, offset: Math.min(c.range.focus.offset, p.runs.reduce((n, r) => n + r.text.length, 0)) } } : null; }, [docRef]);
   const citeHere = useCallback((r: Ref, where?: { deviceId: string; at: { paragraphId: string; offset: number }; cut: number }) => { const d = docRef.current, x = where ?? (() => { const s = spot(); return s && { deviceId: s.w.id, at: s.at, cut: askedFor(s.s, s.at)?.cut ?? 0 }; })(); if (!d || !x) return false; go(cite(d, storyOf, [r], x)); return true; }, [docRef, go, spot]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null); useEffect(() => { if (!doc?.sources || readOnly) return; timer.current = setTimeout(() => { const d = docRef.current; if (d) go(tidy(d, storyOf)); }, 900); return () => { if (timer.current) clearTimeout(timer.current); }; }, [doc, readOnly, docRef, go]);
+  // A journal's own style is fetched when the document opens. Until it is here, the citations keep the words they have.
+  const styleId = doc?.sources?.style, styleFile = doc?.sources?.styleFile, [styleState, setStyleState] = useState(''); useEffect(() => { setStyleState(''); if (!isJournal(styleId) || openStyle(styleId)) return; let on = true; setStyleState('Getting the journal’s style…'); loadStyle(styleId!, styleFile).then(() => { if (!on) return; setStyleState(''); const d = docRef.current; if (d && !readOnly) go(tidy(d, storyOf)); }, e => { if (on) setStyleState(`${(e as Error).message} Your citations keep their words until then.`); }); return () => { on = false; }; }, [styleId, styleFile, readOnly, docRef, go]);
   const open = useCallback((w: Win) => { setAll(false); if (w === 'equation') { const s = spot(), e = s && equationAt(s.s, s.at); setEditing(e ? { src: e.src } : null); } if (w === 'cite') setLook(''); setWin(w); }, [spot]);
   const src = sourcesOf(doc), refs = useMemo(() => mergeRefs(src.refs, project.refs).all as Ref[], [src.refs, project.refs]), scholarly = state.set === 'research' || state.set === 'science' || state.set === 'maths' || src.refs.length > 0;
   const sources = useMemo<SourceHost | null>(() => (readOnly || (!refs.length && !scholarly) ? null : { refs, find: scholarly, put: (deviceId, at, cut, r) => { citeHere(r, { deviceId, at, cut }); }, look: w => { setLook(w); setWin('cite'); } }), [refs, readOnly, scholarly, citeHere]);
@@ -55,7 +58,7 @@ export function useTools({ doc, docRef, dispatch, onPage, compact, readOnly, oth
 
   const row = onPage && doc ? <SubjectRow s={state} run={run} compact={compact} onChoose={pick} onAll={() => setAll(true)} /> : null, chips = <SubjectChips set={state.set} onChoose={pick} />;
   const inside = (w: Win): React.ReactNode => { switch (w) {
-    case 'cite': return <CitePanel refs={src.refs} project={project.refs} used={doc ? usedKeys(Object.values(doc.devices).filter((d): d is TelaWriterDevice => d.type === 'WRITER').map(storyOf)) : []} style={src.style} hasList={!!doc && hasList(doc, storyOf)} look={look} readOnly={readOnly} onCite={r => citeHere(r)} onStyle={s => { const d = docRef.current; if (d) go(setStyle(d, storyOf, s)); }} onAdd={r => { const d = docRef.current; if (d) go(setRefs(d, storyOf, mergeRefs(sourcesOf(d).refs, r).all as Ref[])); }} onRemove={k => { const d = docRef.current; if (d) go(setRefs(d, storyOf, sourcesOf(d).refs.filter(r => r.key !== k))); }} onList={() => { const d = docRef.current; if (d) go(addList(d, storyOf)); }} />;
+    case 'cite': return <CitePanel refs={src.refs} project={project.refs} used={doc ? keysIn(doc, storyOf) : []} style={src.style} styleName={src.styleName} styleState={styleState} hasList={!!doc && hasList(doc, storyOf)} look={look} readOnly={readOnly} onCite={r => citeHere(r)} onStyle={async (s, name, own) => { try { if (isJournal(s)) await loadStyle(s, own ?? (s === src.style ? src.styleFile : undefined)); } catch (e) { return (e as Error).message; } const d = docRef.current; if (d) go(setStyle(d, storyOf, s, name, own)); return ''; }} onAdd={r => { const d = docRef.current; if (d) go(setRefs(d, storyOf, mergeRefs(sourcesOf(d).refs, r).all as Ref[])); }} onRemove={k => { const d = docRef.current; if (d) go(setRefs(d, storyOf, sourcesOf(d).refs.filter(r => r.key !== k))); }} onList={() => { const d = docRef.current; if (d) go(addList(d, storyOf)); }} />;
     case 'equation': return <EquationPanel start={editing?.src} editing={!!editing} onPut={putEquation} onSolve={t => { setSolving(t); setWin('solve'); }} />;
     case 'symbols': return <SymbolsPanel onPut={c => write((s, at) => insertText(s, at, c), 'Symbol')} />;
     case 'ailabel': return <AiPanel me={auth?.currentUser?.displayName ?? ''} known={project.ai} onPut={t => write((s, at) => insertText(s, at, t), 'AI statement')} />;

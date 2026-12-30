@@ -20,7 +20,7 @@ import TextSurface from '../text/TextSurface';
 import { createTextSystem, type TextSystem, type TextStory, type TextOp, type TextFrame, type TextRange, storyText, sliceStory } from '../../services/text';
 import { writerDocumentOf, applyWriterEdit, applyLegacyBlocks, writerCoalesce } from './writer/writerModel';
 import DocumentPageView, { documentNeedsPageView } from './writer/DocumentPageView';
-import { deriveBlocks, documentEnv, pageFlourishSvg, readTheme, styleFlourishSvg, themedMargins } from '../../services/text/document';
+import { deriveBlocks, documentEnv, pageFlourishSvg, readTheme, styleFlourishSvg, themedMargins, allStories, liveLayout, liveNotes } from '../../services/text/document';
 import { ensureStoryResources, layoutStory, type StoryLayout } from '../../services/text/layout/flow';
 import type { WriterOp } from '../../services/text/document/ops';
 import { setParagraphStyle } from '../../services/text/model';
@@ -258,16 +258,24 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
   const pageArt = useMemo(() => (theme && pageBox ? pageFlourishSvg(theme, pageBox) : ''), [theme, pageBox]);
   const wordArt = useMemo(() => (theme && themedLayout ? styleFlourishSvg(theme, themedLayout, doc.story, doc.styles.defaultParagraph) : ''), [theme, themedLayout, doc.story, doc.styles]);
 
+  // Footnotes: their numbers in the text, and the notes themselves at the foot of the page.
+  const hasNotes = Object.keys(doc.notes).length > 0, base = themedSystem ?? system;
+  const [noteFonts, setNoteFonts] = useState(0);
+  useEffect(() => { if (!hasNotes || !base) return; let live = true; void ensureStoryResources({ ...base.env, sheet: doc.styles }, { id: 'all', paragraphs: allStories(doc).flatMap(s => s.paragraphs.filter(p => !p.table)) }).then(() => { if (live) setNoteFonts(v => v + 1); }); return () => { live = false; }; }, [base, hasNotes, doc.notes]);
+  const surface = useMemo<TextSystem | null>(() => (base ? { ...base, layout: (story, fr) => liveLayout(base, doc, story, fr) } : null), [base, doc.notes, doc.settings]);
+  const notes = useMemo(() => (hasNotes && base ? liveNotes(base, doc, pageBox?.content ?? { x: 72, y: 64, width: 672, height: 928 }) : null), [base, hasNotes, doc, pageBox, noteFonts]);
+  const noteRoom = notes?.height ?? 0;
+
   const frames = useMemo<TextFrame[]>(() => pageBox && setup ? [{
-    id: 'body', ...pageBox.content,
+    id: 'body', ...pageBox.content, height: pageBox.content.height - noteRoom,
     columns: Math.max(1, setup.columns?.count || 1), gutter: setup.columns?.gap,
   }] : [{
     id: 'body',
     x: 72,
     y: 64,
     width: 672,
-    height: 928,
-  }], [pageBox, setup]);
+    height: 928 - noteRoom,
+  }], [pageBox, setup, noteRoom]);
 
   const handleEngineChange = useCallback((nextStory: TextStory, textOps: TextOp[]) => {
     const ops: WriterOp[] = [{ type: 'text', target: { kind: 'body' }, ops: textOps }];
@@ -505,7 +513,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
           data-doc-theme={theme?.id}
         >
           <TextSurface
-            system={themedSystem ?? system}
+            system={surface ?? system}
             story={doc.story}
             frames={frames}
             readOnly={readOnly}
@@ -514,9 +522,9 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             onSelectionChange={isScript ? r => { setScriptSel(r); setCaretParagraph(r.focus.paragraphId); } : readOnly ? undefined : r => { setCaretSel(r); noteCaret(device.id, r); }}
             showFrames={false}
             style={{ minHeight: '100%' }}
-            viewBox={pageBox ? [0, 0, pageBox.width, pageBox.height] : undefined}
+            viewBox={pageBox ? [0, 0, pageBox.width, pageBox.height] : noteRoom ? [64, 56, 688, 944] : undefined}
             onLayout={theme ? setThemedLayout : undefined}
-            underlay={theme ? <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: pageArt + wordArt }} /> : undefined}
+            underlay={theme || notes ? <g pointerEvents="none" dangerouslySetInnerHTML={{ __html: pageArt + wordArt + (notes?.svg ?? '') }} /> : undefined}
           />
         </div>
       ) : (

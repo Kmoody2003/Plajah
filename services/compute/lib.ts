@@ -134,9 +134,9 @@ export const LIB: Lib = {
   daynumber: (_, a) => Mat.of(dayNumber(num(a[0]), num(a[1]), num(a[2]), a[3] ? str(a[3]) : undefined)), fromday: (_, a) => Mat.row(fromDay(num(a[0]), a[1] ? str(a[1]) : undefined)), calendars: (_, a) => manyCalendars(num(a[0])),
   hold: (c, a) => { c.hold = !a.length || a[0] !== 'off'; }, title: label((p, a) => { p.title = str(a[0]); }), xlabel: label((p, a) => { p.x = str(a[0]); }), ylabel: label((p, a) => { p.y = str(a[0]); }), legend: label((p, a) => { a.forEach((x, i) => { if (p.lines[i]) p.lines[i].name = str(x); }); }),
   // Exact algebra, on maths in quotes: solve('x^2 - 5x + 6 = 0')
-  simplify: (c, a) => exact(c, 'simplify', str(a[0], 'simplify')), factor: (c, a) => exact(c, 'factor', typeof a[0] === 'string' ? a[0] : typed(a[0], 'factor')),
-  expand: (c, a) => (typeof a[0] === 'string' ? exact(c, 'expand', a[0]) : hasSheetFn('expand') ? callSheet(c, 'expand', a) : str(a[0], 'expand')),
-  solve: (c, a, n) => { const [t, v] = answer(c, 'solve', str(a[0], 'solve'), { x: a[1] === undefined ? undefined : str(a[1], 'The unknown') }); return n > 1 ? [t, Mat.col(v.values)] : t; },
+  simplify: (c, a) => exact(c, 'simplify', str(a[0], 'simplify'), cplx(a)), factor: (c, a) => exact(c, 'factor', typeof a[0] === 'string' ? a[0] : typed(a[0], 'factor')),
+  expand: (c, a) => (typeof a[0] === 'string' ? exact(c, 'expand', a[0], cplx(a)) : hasSheetFn('expand') ? callSheet(c, 'expand', a) : str(a[0], 'expand')),
+  solve: (c, a, n) => { const o = cplx(a), w = o.complex ? a.slice(0, -1) : a, [t, v] = answer(c, 'solve', str(w[0], 'solve'), { x: w[1] === undefined ? undefined : str(w[1], 'The unknown'), ...o }); if (n < 2) return t; if (!v.pairs) return [t, Mat.col(v.values)]; const m = make(v.pairs.length, 2); v.pairs.forEach((p, i) => { m.d[i] = p[0]; m.d[m.r + i] = p[1]; }); return [t, m]; },
   integrate: (c, a) => { const f = str(a[0], 'integrate'), [x, w] = unknown(a.slice(1)); if (w.length !== 0 && w.length !== 2) throw new ComputeError("Use integrate('x^2'), or integrate('x^2', 0, 3) for the area between two ends."); return exact(c, 'integral', f, { x, ...(w.length ? { from: typed(w[0]), to: typed(w[1]) } : {}) }); },
   limit: (c, a) => { const f = str(a[0], 'limit'), last = a.at(-1), side = last === 'left' || last === 'right' ? last : undefined, [x, w] = unknown(a.slice(1, side ? -1 : undefined)); if (w.length !== 1) throw new ComputeError("Say where it is going, like limit('sin(x)/x', 0) or limit('(1+1/x)^x', inf)."); return exact(c, 'limit', f, { x, at: typed(w[0]), side }); },
   taylor: (c, a) => { const f = str(a[0], 'taylor'), [x, w] = unknown(a.slice(1)); return exact(c, 'taylor', f, { x, at: w[0] === undefined ? undefined : typed(w[0]), terms: w[1] === undefined ? undefined : num(w[1], 'The highest power') }); },
@@ -145,7 +145,7 @@ export const LIB: Lib = {
   // Block diagrams: each chart's lines come back as named parts, with the times in t
   diagram: (c, a, _n, k) => {
     const d = readBlocks(str(a[0], 'diagram')), feeds = Object.fromEntries(Object.entries(k).map(([n, v]) => { const b = d.blocks.find(x => x.name === n), m = mat(v, n); if (!b || b.kind !== 'table') throw new ComputeError(`The diagram has no table called “${n}”.`); if (m.c !== 2 || m.r < 1) throw new ComputeError(`Give “${n}” two columns: times and values.`); for (let i = 1; i < m.r; i++) if (m.at(i, 0) < m.at(i - 1, 0)) throw new ComputeError(`The times for “${n}” must go upwards.`); return [n, { t: [...m.d.subarray(0, m.r)], v: [...m.d.subarray(m.r)] }]; }));
-    const r = runBlocks(d, feeds, c.tick), o: Record<string, Value> = { t: Mat.col(r.t) }; for (const ch of r.charts) { c.out.push({ kind: 'plot', title: words(ch.name), x: `Time, ${d.unit}`, lines: ch.lines.map(l => ({ x: r.t, y: l.y, name: l.name, kind: 'line' })) }); const m = make(r.t.length, ch.lines.length); ch.lines.forEach((l, j) => m.d.set(l.y, j * m.r)); o[ch.name] = m; }
+    const r = runBlocks(d, feeds, c.tick, undefined, c.around.data), o: Record<string, Value> = { t: Mat.col(r.t) }, key = (s: string) => { let k = s.replace(/\./g, '_'); if (k !== s) while (Object.hasOwn(o, k) || d.blocks.some(b => b.name === k)) k += '_'; return k; }; for (const ch of r.charts) { c.out.push({ kind: 'plot', title: words(ch.name), x: `Time, ${d.unit}`, lines: ch.lines.map(l => ({ x: r.t, y: l.y, name: l.name, kind: 'line' })) }); const m = make(r.t.length, ch.lines.length); ch.lines.forEach((l, j) => m.d.set(l.y, j * m.r)); o[key(ch.name)] = m; }
     for (const t of r.notes) c.out.push({ kind: 'text', text: t }); return Rec.from(o);
   },
   // The document, the project and Plajah Build
@@ -162,6 +162,8 @@ export const LIB: Lib = {
 /** A number or text, as algebra reads it. Whole numbers, simple parts of pi and infinity stay exact. */
 const typed = (v: Value, what = 'This'): string => { if (typeof v === 'string') return v; const x = num(v, what); if (x === Infinity) return 'inf'; if (x === -Infinity) return '-inf'; if (Number.isNaN(x)) throw new ComputeError(`${what} is not a number.`); for (let q = 1; q <= 12 && x; q++) { const p = Math.round(x * q / Math.PI); if (p && Math.abs(p) < 1000 && p * Math.PI / q === x) return `${p}pi/${q}`; } return x === Math.E ? 'e' : String(x); };
 /** An unknown named first, then the rest: integrate(f, 'x', 0, 1) or integrate(f, 0, 1). */
+/** solve('x^2 + 1 = 0', 'complex') also looks for answers with i in them. */
+const cplx = (a: Value[]) => (a.length > 1 && a.at(-1) === 'complex' ? { complex: true } : {});
 const unknown = (a: Value[]): [string | undefined, Value[]] => (typeof a[0] === 'string' && /^[A-Za-z]\w*$/.test(a[0]) && !/^(pi|e|inf|infinity)$/i.test(a[0]) ? [a[0], a.slice(1)] : [undefined, a]);
 const answer = (c: Ctx, op: Op, src: string, o: Options = {}): [string, Answer] => { const r = algebra(op, src, o); if (c.worked.size > 500) c.worked.clear(); c.worked.set(r.text, { latex: r.latex, ...(r.near ? { near: r.near } : {}), ...(r.steps.length ? { steps: r.steps } : {}), ...(r.notes.length ? { notes: r.notes } : {}) }); return [r.text, r]; };
 const exact = (c: Ctx, op: Op, src: string, o?: Options) => answer(c, op, src, o)[0];

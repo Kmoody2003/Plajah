@@ -1,5 +1,7 @@
 // Citations the way journals ask for them: in the sentence, and in the list at the end. Pure text with italics and bold marked.
+import type { Csl } from './csl';
 import type { Ref } from './refs';
+import { isJournal, openStyle, toCsl } from './styles';
 
 export interface Bit { t: string; i?: boolean; b?: boolean }
 export interface CiteStyle { id: string; name: string; used: string; /** numbered in order of first use */ numbers?: 'round' | 'square' | 'raised'; /** two or more names: how the in-text form joins and shortens them */ and?: string; etAl?: number; comma?: string; noYear?: boolean; line: (r: Ref, year: string) => Bit[] }
@@ -47,8 +49,14 @@ const who = (r: Ref, s: CiteStyle) => { const n = names(r).map(x => x.last); ret
 export const runsOf = (n: number[]) => { const a = [...new Set(n)].sort((x, y) => x - y), out: string[] = []; for (let i = 0; i < a.length;) { let j = i; while (a[j + 1] === a[j] + 1) j++; out.push(j - i > 1 ? `${a[i]}–${a[j]}` : a.slice(i, j + 1).join(',')); i = j + 1; } return out.join(','); };
 
 export interface Cited { /** the words in the sentence */ text: (keys: string[]) => string; raised: boolean; /** the list at the end, in the style's own order */ list: { key: string; bits: Bit[] }[] }
+/** The same, laid out by a journal's own style file. */
+function byJournal(c: Csl, refs: Ref[], used: string[]): Cited {
+  const by = new Map(refs.map(r => [r.key, r])), doc = c.document([...new Set(used)].filter(k => by.has(k)).map(k => toCsl(by.get(k)!)));
+  return { raised: c.raised, text: keys => doc.cluster(keys.filter(k => by.has(k)).map(id => ({ id }))).map(x => x.t).join('') || '(?)', list: doc.list().filter(l => l.s.length).map(l => ({ key: l.id, bits: l.s.map(x => ({ t: x.t, ...(x.i ? { i: true } : {}), ...(x.b ? { b: true } : {}) })) })) };
+}
 /** Works out every citation in a document at once: numbers follow first use, and two works that would read the same get a and b. */
 export function citeAll(refs: Ref[], used: string[], styleId?: string): Cited {
+  if (isJournal(styleId)) { const c = openStyle(styleId); if (c) return byJournal(c, refs, used); }
   const s = styleOf(styleId), by = new Map(refs.map(r => [r.key, r])), keys = [...new Set(used)].filter(k => by.has(k)), year = (r: Ref) => (r.year ? String(r.year) : 'n.d.'), suffix = new Map<string, string>();
   if (s.numbers) { const no = new Map(keys.map((k, i) => [k, i + 1])), wrap = (t: string) => (s.numbers === 'square' ? `[${t}]` : s.numbers === 'round' ? `(${t})` : t); return { raised: s.numbers === 'raised', text: k => wrap(runsOf(k.flatMap(x => no.get(x) ?? [])) || '?'), list: keys.map((key, i) => ({ key, bits: [{ t: s.numbers === 'square' ? `[${i + 1}] ` : `${i + 1}. ` }, ...oneStop(s.line(by.get(key)!, year(by.get(key)!)))] })) }; }
   const order = [...keys].sort((a, b) => { const x = by.get(a)!, y = by.get(b)!; return sortName(x).localeCompare(sortName(y)) || (x.year ?? 9999) - (y.year ?? 9999) || x.title.localeCompare(y.title); }), alike = new Map<string, string[]>();

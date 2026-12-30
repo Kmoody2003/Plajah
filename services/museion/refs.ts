@@ -1,7 +1,7 @@
 // References from other tools: BibTeX (Zotero, Overleaf, Prism, JabRef), RIS (EndNote, Mendeley, Papers) and Zotero's own list.
 // Everything keeps its key, so \cite{smith2020} and "smith2020" in a Tutto page still point at the same work.
 export type RefType = 'JOURNAL' | 'CONFERENCE' | 'BOOK' | 'PREPRINT' | 'THESIS' | 'WEBSITE' | 'DATASET' | 'OTHER';
-export interface Ref { key: string; type: RefType; title: string; /** "Last, First" */ authors: string[]; year?: number; journal?: string; volume?: string; issue?: string; pages?: string; doi?: string; arxivId?: string; url?: string; publisher?: string; abstract?: string }
+export interface Ref { key: string; type: RefType; title: string; /** "Last, First" */ authors: string[]; year?: number; journal?: string; /** the journal's short name, when the index gives it */ journalShort?: string; volume?: string; issue?: string; pages?: string; doi?: string; arxivId?: string; url?: string; publisher?: string; abstract?: string }
 
 const ACCENT: Record<string, string> = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308', '~': '\u0303', '=': '\u0304', '.': '\u0307', u: '\u0306', v: '\u030c', H: '\u030b', c: '\u0327', k: '\u0328', r: '\u030a', d: '\u0323', b: '\u0331' };
 const LETTER: Record<string, string> = { ss: 'ß', o: 'ø', O: 'Ø', l: 'ł', L: 'Ł', ae: 'æ', AE: 'Æ', oe: 'œ', OE: 'Œ', aa: 'å', AA: 'Å', i: 'i', j: 'j', dh: 'ð', DH: 'Ð', th: 'þ', TH: 'Þ', dj: 'đ', DJ: 'Đ', S: '§', P: '¶', copyright: '©', pounds: '£', textendash: '–', textemdash: '—', dots: '…', ldots: '…', textbackslash: '\\', textasciitilde: '~', LaTeX: 'LaTeX', TeX: 'TeX', textregistered: '®', texttrademark: '™', textdegree: '°', textquoteright: '’', textquoteleft: '‘' };

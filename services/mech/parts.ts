@@ -12,7 +12,7 @@ import { type P2, type Solid, extrude, lathe, helixTube, merge, translate, circl
 export type MechParam = { key: string; label: string; kind: 'number' | 'choice' | 'text'; default: number | string; min?: number; max?: number; choices?: string[]; unit?: string };
 type Values = Record<string, number | string>;
 export interface MechPart { id: string; name: string; category: 'Fasteners' | 'Bearings' | 'Motors & motion' | 'Power transmission' | 'Framing' | 'Brackets & mounts' | 'Springs' | 'Seals' | 'Make your own' | 'Lab'; standard?: string; about: string; params: MechParam[]; build: (p: Values) => Array<{ name: string; solid: Solid; color: string }>;
-  /** Other words people search for. */ words?: string; /** What it is made of (see MATERIALS), for its mass. */ material?: string; /** The maker's mass in grams, where one is published. */ grams?: (p: Values) => number;
+  /** Other words people search for. */ words?: string; /** What it is made of (see MATERIALS), for its mass. */ material?: string; /** What to call that when it is several materials at once. */ madeOf?: string; /** The maker's mass in grams, where one is published. */ grams?: (p: Values) => number;
   /** The drawing is simplified inside, so its volume would give a wrong mass. */ weightless?: boolean;
   /** Where other parts meet it, and which of those points usually goes first. */ points?: (p: Values) => PartPoint[]; main?: string;
   /** For parts that drive others: teeth, radius of the pitch circle and travel for one turn, mm. */ teeth?: (p: Values) => number; pitchRadius?: (p: Values) => number; lead?: number }
@@ -110,11 +110,12 @@ export const MECH_PARTS: MechPart[] = [
     params: [{ key: 'leg', label: 'Leg length', kind: 'number', default: 30, min: 8, max: 300, unit: 'mm' }, { key: 'width', label: 'Width', kind: 'number', default: 20, min: 5, max: 300, unit: 'mm' }, { key: 'thickness', label: 'Thickness', kind: 'number', default: 3, min: 1, max: 30, unit: 'mm' }, { key: 'hole', label: 'Hole diameter', kind: 'number', default: 5.5, min: 0, max: 50, unit: 'mm' }],
     build: p => { const l = num(p, 'leg'), w = num(p, 'width'), t = num(p, 'thickness'), hd = num(p, 'hole');
       const hole = (cx: number) => hd > 0 && hd < Math.min(w, l - t) * 0.8 ? [circlePts(hd / 2, 28, cx, w / 2)] : [];
-      const base = extrude([[0, 0], [l, 0], [l, w], [0, w]], hole(t + (l - t) / 2), 0, t);
-      // Upright leg: drawn in (y, z) and extruded along x through the thickness; it starts inside the base so the two overlap rather than touch.
+      // Three pieces that share their edges exactly, with the faces between them left out, so the bracket is one solid.
+      const without = (s: Solid, axis: 1 | 2, at: number): Solid => { const keep: number[] = []; for (let i = 0; i < s.indices.length; i += 3) if (![0, 1, 2].every(k => s.positions[s.indices[i + k] * 3 + axis] === at)) keep.push(s.indices[i], s.indices[i + 1], s.indices[i + 2]); return { positions: s.positions, indices: keep }; };
+      const holes = hole(t + (l - t) / 2), base = without(extrude([[0, 0], [t, 0], [l, 0], [l, w], [t, w], [0, w]], holes, 0, t), 2, t), top = extrude([[t, 0], [l, 0], [l, w], [t, w]], holes, 0, t), lid: Solid = { positions: top.positions, indices: [] }; for (let i = 0; i < top.indices.length; i += 3) if ([0, 1, 2].every(k => top.positions[top.indices[i + k] * 3 + 2] === t)) lid.indices.push(top.indices[i], top.indices[i + 1], top.indices[i + 2]);
       const uHole = hd > 0 && hd < Math.min(w, l - t) * 0.8 ? [circlePts(hd / 2, 28, w / 2, t + (l - t) / 2)] : [];
-      const upright = axesToX(extrude([[0, t / 2], [w, t / 2], [w, l], [0, l]], uHole, 0, t));
-      return [{ name: 'L-bracket', color: ALU, solid: merge(base, upright) }]; },
+      const upright = axesToX(without(extrude([[0, t], [w, t], [w, l], [0, l]], uHole, 0, t), 1, t));
+      return [{ name: 'L-bracket', color: ALU, solid: merge(merge(base, lid), upright) }]; },
     material: 'aluminium', main: 'bottom', points: p => { const l = num(p, 'leg'), w = num(p, 'width'), t = num(p, 'thickness'), d = num(p, 'hole'), m = t + (l - t) / 2; return [{ id: 'bottom', name: 'Hole in the foot, below', kind: 'hole', p: [m, w / 2, 0], z: [0, 0, -1], d }, { id: 'foot', name: 'Hole in the foot, above', kind: 'hole', p: [m, w / 2, t], z: [0, 0, 1], d }, { id: 'back', name: 'Hole in the upright, back', kind: 'hole', p: [0, w / 2, m], z: [-1, 0, 0], d }, { id: 'front', name: 'Hole in the upright, front', kind: 'hole', p: [t, w / 2, m], z: [1, 0, 0], d }]; } },
   { id: 'spacer', name: 'Round spacer / standoff', category: 'Brackets & mounts', about: 'Tube spacer.',
     params: [{ key: 'od', label: 'Outer diameter', kind: 'number', default: 8, min: 2, max: 200, unit: 'mm' }, { key: 'id', label: 'Inner diameter', kind: 'number', default: 3.2, min: 0.5, max: 190, unit: 'mm' }, { key: 'length', label: 'Length', kind: 'number', default: 10, min: 0.5, max: 500, unit: 'mm' }],

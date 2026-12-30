@@ -71,6 +71,8 @@ export interface CadRoomProps {
   /** Reopen a file (e.g. the original kept on a Tela device). */
   initialFile?: { name: string; bytes: Uint8Array } | null;
   loadInitial?: () => Promise<{ name: string; bytes: Uint8Array }>;
+  /** Start with a model made elsewhere, such as one built from a set of drawings. */
+  initialModel?: CadModel;
   /** Signed-in user's ID token, for the Maker Exchange and maker terms. */
   getToken?: () => Promise<string | null>;
   /** Simple/Pro from the workspace shell; without it the room keeps its own setting. */
@@ -102,7 +104,7 @@ const fmtVol = (mm3: number, imperial: boolean, large: boolean) => imperial
   ? large ? `${(mm3 / 28316846.6).toLocaleString(undefined, { maximumFractionDigits: 2 })} ft³` : `${(mm3 / 16387.064).toLocaleString(undefined, { maximumFractionDigits: 2 })} in³`
   : large ? `${(mm3 / 1e9).toLocaleString(undefined, { maximumFractionDigits: 3 })} m³` : `${(mm3 / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} cm³`;
 
-export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFile, loadInitial, getToken, level: shellLevel, onLevel: onShellLevel, startWith, drawing, assembly }: CadRoomProps) {
+export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFile, loadInitial, initialModel, getToken, level: shellLevel, onLevel: onShellLevel, startWith, drawing, assembly }: CadRoomProps) {
   const roomHost = useRoomHost();
   // The whole building; the drafting table and every panel that edits lines see one floor of it.
   const [whole, setModel] = useState<CadModel | null>(null);
@@ -165,9 +167,10 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
   }, []);
 
   useEffect(() => {
-    if (initialFile) void open(initialFile.name, initialFile.bytes);
+    if (initialModel) { setModel(initialModel); setSource(null); setTab('layers'); setView('iso'); setViewNonce(n => n + 1); }
+    else if (initialFile) void open(initialFile.name, initialFile.bytes);
     else if (loadInitial) { setBusy('Loading the original file…'); loadInitial().then(f => open(f.name, f.bytes)).catch(e => { setBusy(''); setError(e?.message || String(e)); }); }
-  }, [initialFile, loadInitial, open]);
+  }, [initialFile, loadInitial, initialModel, open]);
 
   const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i;
   /** A picture opens as a sheet to trace or build from; anything else as a CAD file. */
@@ -178,6 +181,9 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
     setError(''); setSent(''); setTab('parts'); setView3d(false); setSection(null); setMeasuring(false); if (refit) { setView('iso'); setViewNonce(n => n + 1); }
   };
   const downloadStl = () => { if (!model) return; const k = MM_PER_UNIT[model.units] || 1; const meshes = model.meshes.map(x => ({ positions: k === 1 ? x.positions : Float32Array.from(x.positions, v => v * k), indices: x.indices })); download(model.name.replace(/\.[^.]+$/, '') + '.stl', writeStl(meshes, model.name) as BlobPart, 'model/stl'); };
+
+  /** The same model as real CAD faces, for other CAD programs. */
+  const downloadStep = async () => { if (!model) return; setBusy('Making the STEP file…'); setError(''); setSent(''); try { const [{ askStep, stepSays }, { modelAsm }] = await Promise.all([import('../../services/cad/asm/askStep'), import('../../services/cad/asm/toStep')]), r = await askStep(modelAsm(model, part && !edited ? { id: part.def.id, params: part.params } : null)); download(model.name.replace(/\.[^.]+$/, '') + '.step', r.bytes as BlobPart, 'model/step'); setSent(stepSays(r) || 'STEP file saved.'); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(''); } };
 
   const startNew = () => {
     setPart(null);
@@ -367,6 +373,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
           {hasWalls && <button className="cad-btn" onClick={() => setDialog('cobie')} title="The COBie workbook a building's owner gets at handover: rooms, doors, windows and fittings" data-testid="cad-cobie-open"><Download size={14}/><span className="cad-label">Handover</span></button>}
           {routeDesign && <><button className="cad-btn" onClick={() => setDialog('route')} data-testid="cad-route-edit"><Route size={14}/><span className="cad-label">Edit the route</span></button><button className="cad-btn" onClick={() => void saveRoute()} title="Export IFC 4.3 with the alignment, for Civil 3D, OpenRoads and other BIM tools" data-testid="cad-route-ifc"><Download size={14}/><span className="cad-label">IFC 4.3</span></button></>}
           {!model.is2D && model.meshes.length > 0 && <button className="cad-btn" onClick={downloadStl} title="Export STL (millimetres) for 3D printing or CAM" data-testid="cad-stl"><Download size={14}/><span className="cad-label">STL</span></button>}
+          {!model.is2D && model.meshes.length > 0 && <button className="cad-btn" onClick={() => void downloadStep()} disabled={!!busy} title="Export STEP for other CAD programs" data-testid="cad-step"><Download size={14}/><span className="cad-label">STEP</span></button>}
           {(!model.is2D || in3d) && <button className={`cad-btn${measuring ? ' cad-on' : ''}`} onClick={() => setMeasuring(x => !x)} title="Click two points to measure" data-testid="cad-measure"><Crosshair size={14}/><span className="cad-label">Measure</span></button>}
           {(!model.is2D || in3d) && <button className={`cad-btn${section ? ' cad-on' : ''}`} onClick={() => setSection(s => s ? null : { axis: isBim || in3d ? 'y' : 'z', t: 0.5 })} title="Cut the model open" data-testid="cad-section"><Scissors size={14}/><span className="cad-label">Section</span></button>}
           {shown3d && !!shown3d.meshes.length && <button className={`cad-btn${sunOn ? ' cad-on' : ''}`} aria-pressed={sunOn} onClick={() => setSunOn(x => !x)} title="See where the sun and shadows fall, any day of the year" data-testid="cad-sun"><Sun size={14}/><span className="cad-label">Sun</span></button>}

@@ -20,7 +20,7 @@ test('expand and factor undo each other', () => {
 });
 test('solve: exact answers, all of them, and none that do not fit', () => {
   is('solve', 'x^2 - 5x + 6 = 0', 'x = 2 or x = 3'); is('solve', 'x + y = 3, x - y = 1', 'x = 2, y = 1'); const phi = Math.sqrt(5); roots('x^2 - x - 1 = 0', [(1 - phi) / 2, (1 + phi) / 2]); roots('x^3 - 6x^2 + 11x - 6 = 0', [1, 2, 3]); roots('2x + 3 = 7', [2]); roots('e^x = 5', [Math.log(5)]); roots('|x - 1| = 3', [-2, 4]);
-  roots('sqrt(x + 2) = x', [2]); roots('(x^2 - 1)/(x - 1) = 0', [-1]); assert.match(algebra('solve', 'x^2 + 1 = 0').text, /no real/i); assert.match(algebra('solve', 'sin x = 1/2').text, /pi/); assert.match(algebra('solve', 'a x + b = 0', { x: 'x' }).text, /^x = -b\/a$/); refuses('solve', 'x^2 > 4', /./);
+  roots('sqrt(x + 2) = x', [2]); roots('(x^2 - 1)/(x - 1) = 0', [-1]); assert.match(algebra('solve', 'x^2 + 1 = 0').text, /no real/i); assert.match(algebra('solve', 'sin x = 1/2').text, /pi/); assert.match(algebra('solve', 'a x + b = 0', { x: 'x' }).text, /^x = -b\/a$/);
 });
 test('derivatives', () => { is('derivative', 'x^3', '3x^2'); is('derivative', 'sin x', 'cos(x)'); is('derivative', 'x^4', '12x^2', { times: 2 }); for (const s of ['x^2 sin(x)', 'ln(x)/x', 'e^(x^2)', 'sqrt(1+x^2)', 'arctan(2x)', 'x^x']) { const d = evaluator(algebra('derivative', s).text), f = evaluator(s); for (const x of [0.4, 1.3]) { const h = 1e-5, want = (f.at({ x: x + h }) - f.at({ x: x - h })) / (2 * h); assert.ok(Math.abs(d.at({ x }) - want) < 1e-6, s); } } });
 test('integrals: the slope of the answer is what you began with', () => {

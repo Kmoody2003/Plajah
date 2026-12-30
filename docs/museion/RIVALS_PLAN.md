@@ -10,10 +10,10 @@ Built, but not live yet and not tried by a real lab:
 |---|---|---|
 | 1. Leaving OSF | OSF importer, reviewer link that hides names, project sent to Zenodo as a draft with its DOI set aside, file previews inside the project | A real Zenodo or private OSF key has not been tried |
 | 2. Notebook | Pages in Tutto, signing and witnessing, protocols with versions, samples with barcodes and labels, freezer maps, DNA sequence files | Outside check for 21 CFR Part 11 |
-| 3. Statistics | 22 curves, analysis of variance, survival, counts and correlation, sample size, mixed models, block diagrams and exact algebra. Statistics are checked against R | Mixed models with groups inside groups or yes/no results. Block diagrams inside block diagrams |
-| 4. References and code | Python and R, one reference list, BibTeX, RIS and Zotero, a check that each reference is real, LaTeX in through the Prism importer, citing as you type in Tutto, ten journal styles, LaTeX out | The thousands of other journal styles Zotero has |
+| 3. Statistics | 22 curves, analysis of variance, survival, counts and correlation, sample size, mixed models, block diagrams and exact algebra. Statistics are checked against R | Ordered outcomes and extra zeros |
+| 4. References and code | Python and R, one reference list, BibTeX, RIS and Zotero, a check that each reference is real, LaTeX in through the Prism importer, citing as you type in Tutto, thousands of journal styles with footnotes, LaTeX out | Page numbers inside a citation |
 | 5. Integrity | Repeated pictures inside one paper, a review record you can save, reviewers matched to papers, AI use recorded | Nothing planned |
-| 6. Engineering | Assemblies with moving joints, a standard parts library, clash check and parts list | Saving STEP files. The rest is in `docs/CAD_BIM_ENGINEERING_SUITE_PLAN.md` |
+| 6. Engineering | Assemblies with moving joints, a standard parts library, clash check, parts list, STEP files, strength under steady loads, and checking whole drawing sets (`docs/DRAWING_CHECK.md`) | The rest is in `docs/CAD_BIM_ENGINEERING_SUITE_PLAN.md` |
 
 A Research home page, a Research door on the front page, and chat, calls and boards inside each project tie these together.
 

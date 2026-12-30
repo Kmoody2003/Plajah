@@ -16,6 +16,7 @@
 // POST /api/museion/seals {sha256,label,kind,bytes}       timestamp a file's fingerprint (never the file)
 // Projects, live data, people and public proof: routes/museionProjects.ts
 // GET  /api/museion/seals  ·  GET /api/museion/seals/verify/:sha256
+import { createShelf } from '../services/museion/styleShelf';
 import express from 'express';
 import { fsCommit, fsGet, fsGetVersioned, fsQueryStrict, fsQueryRange, verifyIdTokenDetailed, type CommitWrite } from '../services/firebaseAdminRest';
 import { append, digestOf } from '../services/museion/ledger';
@@ -45,6 +46,8 @@ export interface MuseionStore {
 export interface MuseionDeps {
   osfFetch?: RawFetch; osf?: (id: string) => Promise<OsfHead | null>;
   limiter?: express.RequestHandler;
+  /** Where journal citation styles come from. */
+  shelf?: ReturnType<typeof createShelf>;
   verify?: (token: string) => Promise<Token | null>;
   nameOf?: (uid: string) => Promise<string | null>;
   admin?: express.RequestHandler[];
@@ -86,7 +89,7 @@ export function createMuseionRouter(deps: MuseionDeps = {}) {
   const nameOf = deps.nameOf ?? (async (uid: string) => { const u = await fsGet(`users/${uid}`); return u?.displayName || u?.name || null; });
   const isChild = deps.isChild ?? (async (uid: string) => { const u = await fsGet(`users/${uid}`); return !!(u?.isChild || u?.accountType === 'CHILD'); });
   const proofs = createProofs({ store, now, calendars: deps.calendars });
-  const router = express.Router();
+  const router = express.Router(), shelf = deps.shelf ?? createShelf();
   const r = express.Router();
   if (deps.limiter) r.use(deps.limiter);
   // An OSF project arrives in larger pieces than anything else here.
@@ -352,6 +355,9 @@ export function createMuseionRouter(deps: MuseionDeps = {}) {
     if (!done.ok && !done.conflict) throw new Error('commit failed');
     return { seal: done.ok ? seal : { ...(await store.get(`${SEALS}/${id}`))!.data, already: true } };
   }));
+  // Journal citation styles: open to anyone, since they are published files and nothing about the reader is sent on.
+  r.get('/styles', async (req, res) => { try { res.set('Cache-Control', 'public, max-age=3600').json({ styles: await shelf.find(String(req.query.q ?? '')) }); } catch (e) { res.status(502).json({ error: (e as Error).message }); } });
+  r.get('/styles/:id', async (req, res) => { try { const f = await shelf.file(String(req.params.id)); if (f) res.set('Cache-Control', 'public, max-age=86400').json(f); else res.status(404).json({ error: 'That style is no longer in the library. Choose another.' }); } catch (e) { res.status(502).json({ error: (e as Error).message }); } });
   r.get('/seals', handle(async req => {
     const me = await member(req);
     return { seals: (await store.find(SEALS, 'uid', me.uid)).map(x => x.data).sort((a, b) => b.at - a.at) };

@@ -166,9 +166,11 @@ export function readHoles(text: unknown, w: number, h: number): Array<[number, n
 /** Turned over about the x axis: what was the underside at z = 0 looks up. */
 const upsideDown = (s: Solid): Solid => ({ positions: s.positions.map((v, i) => (i % 3 ? -v : v)), indices: s.indices.slice() });
 
+/** Angle past the left side of a shaft, counter-clockwise. */
+const past = ([x, v]: P2) => { const a = Math.atan2(v, x); return a < Math.PI * 0.499 ? a + 2 * Math.PI : a; };
 const motor = (id: '17' | '23', name: string, about: string, standard: string): MechPart => {
   const M = MOTORS[id], longs = Object.keys(M.bodies), h = M.holes / 2;
-  return { id: `nema${id}-motor`, name, category: 'Motors & motion', standard, about, words: `stepper drive nema${id} nema-${id}`, material: 'steel', main: 'face',
+  return { id: `nema${id}-motor`, name, category: 'Motors & motion', standard, about, words: `stepper drive nema${id} nema-${id}`, material: 'steel', madeOf: 'Aluminium, steel and copper', main: 'face',
     params: [{ key: 'body', label: 'Body length', kind: 'choice', default: longs[longs.length - 1], choices: longs, unit: 'mm' }, { key: 'shaft', label: 'Shaft', kind: 'choice', default: 'Plain', choices: ['Plain', 'None'] }],
     grams: p => (M.bodies[String(p.body)] ?? 0) * 1000,
     // The face is at z = 0 and the shaft points up. "None" is for motors whose rotor is a lead screw, added as its own part so it can turn.
@@ -177,7 +179,7 @@ const motor = (id: '17' | '23', name: string, about: string, standard: string): 
       const corners = [[h, h], [-h, h], [-h, -h], [h, -h]] as P2[];
       const top = M.blind ? upsideDown(steppedPlate(sq(f, c), corners.map(at => ({ at, low: M.hole / 2, high: 0 })), [], M.blind, cap, 20)) : extrude(sq(f, c), corners.map(([x, y]) => circlePts(M.hole / 2, 20, x, y)), -cap, 0);
       const out = [{ name: 'Body', color: BLACK, solid: extrude(sq(f - 0.6, c * 1.3), [], -L + cap, -cap) }, { name: 'Front cap', color: ALU, solid: top }, { name: 'Back cap', color: ALU, solid: extrude(sq(f, c), [], -L, -L + cap) }, { name: 'Pilot', color: ALU, solid: bar(M.pilot / 2, 0, M.rise, 0.2) }];
-      if (String(p.shaft) !== 'None') { const r = M.shaft / 2, y = M.flat - r, D = circlePts(r - 0.01, 48).map(([x, v]): P2 => [x, Math.min(v, y)]), z = M.out - M.flatLong; out.push({ name: 'Shaft', color: STEEL, solid: skin([ringAt(circlePts(r, 48), M.rise), ringAt(circlePts(r, 48), z), ringAt(D, z), ringAt(D, M.out)]) }); }
+      if (String(p.shaft) !== 'None') { const r = M.shaft / 2, y = M.flat - r, R = r - 0.01, e = Math.sqrt(R * R - y * y), D: P2[] = [[e, y], [-e, y], ...circlePts(R, 48).filter(([, v]) => v < y - 1e-6).sort((a, b) => past(a) - past(b))], z = M.out - M.flatLong; out.push({ name: 'Shaft', color: STEEL, solid: skin([ringAt(circlePts(r, 48), M.rise), ringAt(circlePts(r, 48), z), ringAt(D, z), ringAt(D, M.out)]) }); }
       return out; },
     points: p => [{ id: 'face', name: 'Mounting face', kind: 'face', p: [0, 0, 0], z: UP, d: M.pilot }, { id: 'shaft', name: 'Shaft', kind: 'shaft', p: [0, 0, String(p.shaft) === 'None' ? M.rise : M.out], z: UP, d: String(p.shaft) === 'None' ? undefined : M.shaft }, ...[[h, h], [-h, h], [-h, -h], [h, -h]].map(([x, y], i): PartPoint => ({ id: `hole-${i + 1}`, name: `Screw hole ${i + 1}`, kind: 'hole', p: [x, y, 0], z: UP, d: M.hole })), { id: 'back', name: 'Back', kind: 'face', p: [0, 0, -num(p, 'body')], z: DOWN }] };
 };

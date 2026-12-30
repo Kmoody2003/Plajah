@@ -25,7 +25,11 @@ export interface Joint {
 export type LinkKind = 'gear' | 'belt' | 'rack' | 'screw';
 /** One joint drives another: value of b = offset + ratio x turn of a. */
 export interface Link { id: string; name: string; kind: LinkKind; a: string; b: string; /** What moves in b. */ moves: 'turn' | 'gap'; ratio: number; offset: number }
-export interface Assembly { app: 'plajah-assembly'; v: 1; name: string; defs: PartDef[]; items: Item[]; joints: Joint[]; links: Link[] }
+/** Something pushing on a part: newtons, kilograms or newton metres. */
+export interface Load { id: string; item: string; point: Point; kind: 'force' | 'weight' | 'twist'; size: number; way: 'down' | 'up' | 'left' | 'right' | 'front' | 'back' | 'in' | 'out' }
+export const LOADS: Array<Load['kind']> = ['force', 'weight', 'twist'];
+export const WAYS: Array<[Load['way'], string]> = [['down', 'Down'], ['up', 'Up'], ['in', 'Into it'], ['out', 'Out of it'], ['left', 'Left'], ['right', 'Right'], ['front', 'Forwards'], ['back', 'Backwards']];
+export interface Assembly { app: 'plajah-assembly'; v: 1; name: string; defs: PartDef[]; items: Item[]; joints: Joint[]; links: Link[]; /** For the strength check. */ loads?: Load[]; /** Count what the parts weigh. */ own?: boolean; /** Strength class of the screws. */ grade?: string }
 
 export const JOINTS: Array<{ kind: JointKind; name: string; about: string; turns: boolean; slides: boolean }> = [
   { kind: 'fixed', name: 'Fixed', about: 'Holds the two parts together. Nothing moves.', turns: false, slides: false },

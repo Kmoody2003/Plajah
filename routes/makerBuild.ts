@@ -29,6 +29,7 @@ import { emptyProfile, mergeProfiles, sanitizeProfile } from '../services/worksp
 import { askWorkspace, cleanState } from '../services/workspace/ariaKnowledge';
 import { workspaceById } from '../services/workspace/workspaces';
 import { lookPrompt } from '../services/workspace/askAria';
+import { planPrompt } from '../services/plans/lookPrompt';
 import { createGeminiLane, geminiConfigured, geminiGenerate, laneModel, type LaneFn } from '../services/ai/geminiLane';
 
 export const makerBuildRouter = Router();
@@ -129,6 +130,22 @@ makerBuildRouter.post('/workspace/look', async (req: Request, res: Response) => 
     });
     res.json({ seen: s(text, 1200) });
   } catch { res.status(502).json({ error: 'Aria could not look at your screen just now.' }); }
+});
+
+// One question about one part of a drawing. The words printed there come along, so the model does not have to guess at them.
+makerBuildRouter.post('/plans/look', async (req: Request, res: Response) => {
+  const uid = await uidOf(req); if (!uid) { res.status(401).json({ error: 'Sign in so Aria can look at the drawing.' }); return; }
+  const image = typeof req.body?.image === 'string' ? req.body.image : '', question = s(req.body?.question, 400), printed = s(req.body?.printed, 3000), sheet = s(req.body?.sheet, 160);
+  if (!question || !/^\/9j\/[A-Za-z0-9+/=]+$/.test(image) || image.length > 1_500_000) { res.status(400).json({ error: 'Send a question and one JPEG picture under about 1 MB.' }); return; }
+  if (!geminiConfigured()) { res.status(503).json({ error: 'Aria cannot look at drawings right now. The explanations on the page still work.' }); return; }
+  const now = Date.now(), h = lookHits.get(uid);
+  if (!h || now - h.start > 3_600_000) { lookHits.set(uid, { start: now, n: 1 }); if (lookHits.size > 5000) lookHits.delete(lookHits.keys().next().value!); }
+  else if (h.n >= LOOKS_PER_HOUR) { res.status(429).json({ error: 'Aria has looked a lot this hour. Try again later.' }); return; }
+  else h.n += 1;
+  try {
+    const { text } = await geminiGenerate({ model: laneModel('WORKSPACE_ARIA_VISION_MODEL'), maxTokens: 420, temperature: 0.2, timeoutMs: 30_000, contents: [{ role: 'user', parts: [{ text: planPrompt(question, sheet, printed) }, { inlineData: { mimeType: 'image/jpeg', data: image } }] }] });
+    res.json({ seen: s(text, 1800) });
+  } catch { res.status(502).json({ error: 'Aria could not look at the drawing just now.' }); }
 });
 
 // ---------------------------------------------------------------- terms

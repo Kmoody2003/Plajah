@@ -1,0 +1,7 @@
+// Lab only: the example house as real files, to try the reader the way people will use it.
+import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
+import { exampleSheets } from '../../services/plans/example';
+import { pictureOf } from '../../services/plans/intake';
+export async function pdf(): Promise<File> { const d = await PDFDocument.create(), font = await d.embedFont(StandardFonts.Helvetica); for (const s of exampleSheets()) { const p = d.addPage(s.paper), H = s.paper[1]; for (const [a, b, c, e, w] of s.strokes ?? []) p.drawLine({ start: { x: a, y: H - b }, end: { x: c, y: H - e }, thickness: w }); for (const w of s.words) { const h = w.turn ? w.w : w.h; p.drawText(w.t, w.turn ? { x: w.x + h, y: H - w.y - w.h, size: h / 0.72, font, rotate: degrees(90) } : { x: w.x, y: H - w.y - h, size: h / 0.72, font }); } } return new File([await d.save() as BlobPart], 'House.pdf', { type: 'application/pdf' }); }
+export async function scan(n = 'A-101'): Promise<File> { const s = exampleSheets().find(x => x.number === n)!, c = await pictureOf(s, [], 7200); return new File([await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/png'))], `${n} scan.png`, { type: 'image/png' }); }
+export const points = () => new File([['1,5000.00,1000.00,650.20,EG', '2,5000.00,1080.00,650.00,EG', '3,5120.00,1000.00,653.60,EG', '4,5120.00,1080.00,653.20,EG', '5,5060.00,1040.00,652.10,EG', '6,5030.00,1020.00,651.10,EG'].join('\n')], 'survey.csv');

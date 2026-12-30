@@ -3,7 +3,7 @@ import React from 'react';
 
 type Node = React.ReactNode;
 const el = (tag: string, props: Record<string, unknown> | null, ...kids: Node[]): Node => React.createElement(tag as any, props, ...kids);
-const SIGN: Record<string, string> = { cdot: '·', approx: '≈', pm: '±', ne: '≠', to: '→', infty: '∞', int: '∫', sum: '∑', times: '×', le: '≤', ge: '≥' };
+const SIGN: Record<string, string> = { cdot: '·', approx: '≈', pm: '±', ne: '≠', to: '→', infty: '∞', int: '∫', sum: '∑', times: '×', le: '≤', ge: '≥', cup: '∪', in: '∈' };
 const GREEK = Object.fromEntries([...'αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΣΦΨΩ'].map((c, i) => ['alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Sigma Phi Psi Omega'.split(' ')[i], c]));
 const SPACE: Record<string, string> = { quad: '1em', ',': '.17em', ';': '.28em', ' ': '.25em' };
 function read(src: string): Node {

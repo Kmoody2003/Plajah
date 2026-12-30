@@ -1,15 +1,16 @@
 // One drawing on the table: zoom to the pen strokes, turn the sheets, read who drew it, and take it to Build.
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, ExternalLink, Maximize, Minus, Moon, PencilRuler, Plus, Sun, X } from 'lucide-react';
+import { BookOpen, Box, ExternalLink, Maximize, Minus, Moon, PencilRuler, Plus, Sun, X } from 'lucide-react';
 import { Button } from '../ui';
 import { sheetsOf, SOURCES, type Drawing } from '../../services/drawings/archive';
-import { launchBuild } from '../../services/build/launch';
+import { launchBuild, openPlans } from '../../services/build/launch';
 import { SheetImage, type Matrix, type SheetSize } from './SheetImage';
 import './drawings.css';
 
 /** Send a drawing or a scan to Build with its size, credit and rights. */
-export const openInBuild = (d: Drawing) => launchBuild({ room: 'cad', drawing: { name: d.title === d.subject ? d.title : `${d.title}, ${d.subject}`.slice(0, 200), full: d.full, image: d.image, model: d.model, paper: d.paper, size: d.size, credit: d.credit, rights: d.rights, pageUrl: d.pageUrl } });
+const parcel = (d: Drawing) => ({ name: d.title === d.subject ? d.title : `${d.title}, ${d.subject}`.slice(0, 200), full: d.full, image: d.image, model: d.model, paper: d.paper, size: d.size, credit: d.credit, rights: d.rights, pageUrl: d.pageUrl });
+export const openInBuild = (d: Drawing) => launchBuild({ room: 'cad', drawing: parcel(d) });
 type View = { x: number; y: number; k: number };
 
 const Table: React.FC<{ d: Drawing }> = ({ d }) => {
@@ -63,6 +64,7 @@ export const DrawingViewer: React.FC<{ drawing: Drawing; onClose: () => void; /*
     <aside className="dv-side"><h3>{d.title}</h3>{d.about && <p>{d.about}</p>}
       <div className="dv-do">
         {usable && <Button variant="primary" icon={d.kind === 'scan3d' ? <Box /> : <PencilRuler />} onClick={use}>{d.kind === 'scan3d' ? 'Open it in Build' : 'Trace it in Build'}</Button>}
+        {usable && d.kind === 'sheet' && !onUse && <Button icon={<BookOpen />} onClick={() => { openPlans(undefined, parcel(d)); onClose(); }}>Explain this drawing</Button>}
         <Button as="a" href={d.pageUrl} target="_blank" rel="noopener noreferrer" iconRight={<ExternalLink />}>{d.kind === 'scan3d' ? 'Turn it in 3D at the Smithsonian' : `See it at ${d.source === 'loc' ? 'the ' : ''}${SOURCES[d.source].name}`}</Button>
       </div>
       <dl>{facts.filter(f => f[1]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>

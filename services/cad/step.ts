@@ -13,7 +13,8 @@ interface OcctNode { name: string; meshes: number[]; children: OcctNode[] }
 interface OcctMesh { name: string; color?: number[]; attributes: { position: { array: number[] }; normal?: { array: number[] } }; index: { array: number[] }; brep_faces?: Array<{ first: number; last: number; color: number[] | null }> }
 interface OcctResult { success: boolean; root: OcctNode; meshes: OcctMesh[] }
 
-const rgb = (c?: number[] | null) => c ? '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('') : undefined;
+/** The reader gives linear light; screens want sRGB. */
+const rgb = (c?: number[] | null) => c ? '#' + c.map(v => Math.max(0, Math.min(1, v))).map(v => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)).map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('') : undefined;
 
 export function parseStep(occt: OcctApi, bytes: Uint8Array, name: string, format: Extract<CadFormat, 'step' | 'iges' | 'brep'> = 'step'): CadModel {
   const m = emptyModel(name, format, 'occt-import-js'); m.units = 'mm';

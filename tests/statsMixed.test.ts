@@ -2,9 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { eigen, mixed, type Effect, type Mixed } from '../services/stats/mixed';
+import { eigen, mixed as fit, type Effect } from '../services/stats/mixed';
 import { guess, readTable, report } from '../services/stats/guide';
 import { SAMPLES } from '../services/stats/samples';
+/** One group and at most one slope, the plain case. */
+const mixed = (o: { y: number[]; subject: string[]; effects: Effect[]; cross?: [number, number]; slope?: number }) => { const m = fit({ y: o.y, groups: [{ name: 'subject', values: o.subject, slopes: o.slope === undefined ? [] : [o.slope] }], effects: o.effects, cross: o.cross && [o.cross] }), g = m.groups[0]; return { ...m, start: g.sd[0], slope: g.sd[1] ?? null, corr: g.corr[0][1] ?? null, reml: m.fit, icc: g.share!, own: g.own }; };
+type Mixed = ReturnType<typeof mixed>;
 const d = JSON.parse(fs.readFileSync(new URL('./fixtures/stats-mixed-r.json', import.meta.url), 'utf8')), near = (got: number, want: number, tol: number, what = '') => assert.ok(Math.abs(got - want) <= tol * Math.abs(want) + 1e-9, `${what} ${got} should be ${want}`);
 /** estimate, SE, df, p for each row, then the spreads */
 const same = (m: Mixed, rows: number[][], s: { start: number; slope?: number; corr?: number; left: number; reml: number }, tol = 2e-5) => { rows.forEach((r, i) => { const a = m.parts[i]; near(a.value, r[0], tol, `${a.name} value`); near(a.se, r[1], tol, `${a.name} se`); near(a.df, r[2], 2e-4, `${a.name} df`); near(a.p, r[3], 3e-3, `${a.name} p`); }); near(m.start, s.start, tol, 'start'); near(m.left, s.left, tol, 'left'); if (s.slope) { near(m.slope!, s.slope, tol, 'slope'); near(m.corr!, s.corr!, 1e-3, 'corr'); } near(m.reml, s.reml, 1e-8, 'REML'); };
@@ -37,14 +40,14 @@ test('mistakes get a plain sentence', () => {
 test('small eigenproblems', () => { const e = eigen([[2, 1], [1, 2]]); assert.deepEqual(e.d.map(v => Math.round(v * 1e9) / 1e9).sort(), [1, 3]); });
 const SLEEP = readTable(SAMPLES.find(s => s.id === 'sleep')!.text);
 test('the sample is lme4’s own data, and the report gives the published answer', () => {
-  assert.deepEqual(SLEEP.rows.map(r => Number(r[2])), d.sleep.y); assert.deepEqual([...new Set(SLEEP.rows.map(r => r[0]))], d.sleep.subjects); const g = guess(SLEEP); assert.equal(g.ask, 'mixed'); assert.deepEqual(g.roles.mixed, { value: 2, subject: 0, factors: [1], slope: 1 });
-  const r = report('mixed', SLEEP, g.roles.mixed); assert.match(r.answer, /goes up by 10\.5 \(95% range 7\.21 to 13\.7, p < 0\.001\) for each step up of 1 in day/); assert.deepEqual(r.tables[0].rows[1].slice(1, 3), ['10.47', '1.55']); assert.match(r.r, /random = ~ x1 \| subject/); assert.match(r.methods, /180 measurements from 18 subjects/); assert.ok(r.fig.kind === 'subjects' && r.fig.sets[0].people.length === 18);
-  const kinds = report('mixed', SLEEP, { ...g.roles.mixed, kinds: [1], slope: undefined }); assert.equal(kinds.tables[1].rows.length, 1); assert.ok(kinds.fig.kind === 'subjects' && kinds.fig.ticks!.length === 10);
+  assert.deepEqual(SLEEP.rows.map(r => Number(r[2])), d.sleep.y); assert.deepEqual([...new Set(SLEEP.rows.map(r => r[0]))], d.sleep.subjects); const g = guess(SLEEP); assert.equal(g.ask, 'mixed'); assert.deepEqual(g.roles.mixed, { value: 2, subject: 0, factors: [1], slopes: [1] });
+  const r = report('mixed', SLEEP, g.roles.mixed); assert.match(r.answer, /goes up by 10\.5 \(95% range 7\.21 to 13\.7, p < 0\.001\) for each step up of 1 in day/); assert.deepEqual(r.tables[0].rows[1].slice(1, 3), ['10.47', '1.55']); assert.match(r.r, /\(x1 \| subject\)/); assert.match(r.methods, /180 measurements from 18 subjects/); assert.ok(r.fig.kind === 'subjects' && r.fig.sets[0].people.length === 18);
+  const kinds = report('mixed', SLEEP, { ...g.roles.mixed, kinds: [1], slopes: undefined }); assert.equal(kinds.tables[1].rows.length, 1); assert.ok(kinds.fig.kind === 'subjects' && kinds.fig.ticks!.length === 10);
 });
 test('two factors in the same subjects, with gaps, in words', () => {
-  const t = readTable('child,sex,age,distance\n' + d.orthodont.y.map((v: number, i: number) => { const s = d.orthodont.subjects[i >> 2]; return `${s},${s[0] === 'M' ? 'Male' : 'Female'},${d.orthodont.ages[i % 4]},${i % 17 === 3 ? '' : v}`; }).join('\n')), r = report('mixed', t, { value: 3, subject: 0, factors: [2, 1], cross: [2, 1] });
+  const t = readTable('child,sex,age,distance\n' + d.orthodont.y.map((v: number, i: number) => { const s = d.orthodont.subjects[i >> 2]; return `${s},${s[0] === 'M' ? 'Male' : 'Female'},${d.orthodont.ages[i % 4]},${i % 17 === 3 ? '' : v}`; }).join('\n')), r = report('mixed', t, { value: 3, subject: 0, factors: [2, 1], cross: [[2, 1]] });
   assert.match(r.answer, /^The effect of age depends on sex .* for Male and .* for Female/); assert.match(r.left[0], /7 measurements were missing/); assert.ok(r.checks.some(c => c.what === 'Gaps')); assert.match(r.r, /x1:x2/); assert.equal((r.fig as any).sets.length, 2);
   assert.throws(() => report('groups', t, { value: 3, group: 1, group2: 2, subject: 0 }), /mixed model/); assert.throws(() => report('mixed', t, { value: 3, factors: [2] }), /which subject/); assert.throws(() => report('mixed', t, { value: 3, subject: 0, factors: [] }), /at least one thing/);
-  for (const o of [{ factors: [1] }, { factors: [2, 1], slope: 2 }, { factors: [2, 1], kinds: [2], cross: [1, 2] as [number, number] }]) { const x = report('mixed', t, { value: 3, subject: 0, ...o }); assert.ok(!/NaN|undefined|—/.test(JSON.stringify(x)), x.answer); }
+  for (const o of [{ factors: [1] }, { factors: [2, 1], slopes: [2] }, { factors: [2, 1], kinds: [2], cross: [[1, 2]] as [number, number][] }]) { const x = report('mixed', t, { value: 3, subject: 0, ...o }); assert.ok(!/NaN|undefined|—/.test(JSON.stringify(x)), x.answer); }
 });
 test('names in a table cannot break out of the R code', () => { const x = 'a\u2028"); system("x"); c("', r = report('mixed', { head: ['who', 'x\nsystem("y")', 'v'], rows: [[x, '1', '2'], [x, '2', '4'], ['b', '1', '3'], ['b', '2', '3.5'], ['c', '1', '1'], ['c', '2', '2.6']] }, { value: 2, subject: 0, factors: [1] }); assert.ok(!/^system/m.test(r.r) && !/[^\\]"\); system/.test(r.r)); });

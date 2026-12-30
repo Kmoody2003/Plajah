@@ -38,12 +38,13 @@ export function linearStage(): Assembly {
   m.join('fixed', [front, 'hole-1-bottom'], [motor, 'face']); for (let i = 4; i <= 7; i++) m.fit('socket-screw', { size: 'M3', length: 12 }, [front, `hole-${i}-top`]);
   const screw = m.add('lead-screw', { length: long - 4 }, 'Lead screw'), turns = m.join('hinge', [motor, 'shaft'], [screw, 'end-a'], { name: 'Motor turns the screw' });
   const rods = [2, 3].map((h, i) => { const r = m.add('round-rod', { d: '8', length: long }, i ? 'Rod, right' : 'Rod, left'); m.join('fixed', [front, `hole-${h}-bottom`], [r, 'end-a'], { flip: true }); return r; });
-  const back = m.add('drilled-plate', { w: 100, h: 60, t: 8, holes: '0 0 22; -38 0 8; 38 0 8' }, 'End plate'); m.join('fixed', [rods[0], 'end-b'], [back, 'hole-2-top'], { flip: true });
+  const back = m.add('drilled-plate', { w: 100, h: 60, t: 8, holes: '0 0 22; -38 0 8; 38 0 8' }, 'End plate'); m.join('fixed', [rods[0], 'end-b'], [back, 'hole-2-top'], { flip: true }); m.join('fixed', [rods[1], 'end-b'], [back, 'hole-3-top'], { flip: true });
   const bearing = m.add('ball-bearing', { series: '608' }, 'End bearing'); m.join('fixed', [back, 'hole-1-bottom'], [bearing, 'outside'], { flip: true });
   const car = m.add('drilled-plate', { w: 100, h: 60, t: 24, holes: `0 0 10.2; -38 0 15; 38 0 15; ${four(5.75, 3)}` }, 'Carriage'), bush = [2, 3].map(h => { const b = m.add('linear-bearing', { size: 'LM8UU' }); m.join('fixed', [car, `hole-${h}-bottom`], [b, 'outside'], { flip: true }); return b; });
   const nut = m.add('lead-nut', {}, 'Lead screw nut'); m.join('fixed', [car, 'hole-1-bottom'], [nut, 'flange']); for (let i = 1; i <= 4; i++) m.fit('socket-screw', { size: 'M3', length: 10 }, [nut, `hole-${i}-bottom`]);
   // The slide reads nought with the carriage half way. It may go 65 mm either way.
   const slides = m.join('slider', [rods[0], 'middle'], [bush[0], 'centre'], { name: 'Carriage', flip: true, limits: { minGap: -65, maxGap: 65 } });
+  m.join('cylinder', [rods[1], 'middle'], [bush[1], 'centre'], { name: 'Second rod', flip: true, limits: { minTurn: 0, maxTurn: 0, minGap: -65, maxGap: 65 } });
   m.link({ kind: 'screw', a: turns, b: slides }); return m.asm;
 }
 

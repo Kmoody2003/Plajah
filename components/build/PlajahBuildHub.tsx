@@ -6,12 +6,13 @@
 
 import React, { Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, ShieldCheck, Sparkles, Ruler, Scissors, Dna, Store, Cog, Blocks, Gamepad2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ClipboardCheck, ShieldCheck, Sparkles, Ruler, Scissors, Dna, Store, Cog, Blocks, Gamepad2 } from 'lucide-react';
 import { useStudioAccess } from '../../services/gamestudio/access';
 import { auth } from '../../services/backendService';
 import { parseLaunch, routeIdea, PENDING_BUILD_KEY, type BuildLaunch, type Room } from '../../services/build/launch';
 export { routeIdea, parseLaunch, PENDING_BUILD_KEY, type BuildLaunch };
 
+const PlansRoom = React.lazy(() => import('../plans/PlansRoom'));
 const ExchangeRoom = React.lazy(() => import('../supply/ExchangeRoom'));
 // Every design/make room opens inside the unified workspace shell, as a tab you can switch away from and back to.
 const WorkspaceShell = React.lazy(() => import('../workspace/WorkspaceShell'));
@@ -94,6 +95,8 @@ const ROOMS: Array<{ id: Room; size: 'wide' | 'tall' | 'std' | 'band'; kicker: s
     body: 'Open DWG, DXF, IFC and STEP. Walls with doors and windows become BIM, with live schedules and ADA pre-checks.', chips: ['Own IFC4 writer', 'Snaps & layers'] },
   { id: 'cad', size: 'std', kicker: 'Make', title: 'Send it to the machine.', icon: Cog, tone: '#FFB347', art: <Toolpath/>,
     body: 'Slice for filament and resin, cut on laser, router and plasma, turn on a lathe, and send over your network or USB.', chips: ['Supports & brim', 'Klipper · PrusaLink · OctoPrint'] },
+  { id: 'plans', size: 'std', kicker: 'Drawing Check', title: 'Does it all add up?', icon: ClipboardCheck, tone: '#7be0a4', art: <FloorPlan/>,
+    body: 'Drop in the plans, survey and specs. See what disagrees, the building in 3D, where rain and snow go, and a rough cost. Or learn to read drawings.', chips: ['PDF · DXF · IFC · scans', 'Stays on your device'] },
   { id: 'exchange', size: 'std', kicker: 'Maker Exchange', title: 'Find who can make it.', icon: Store, tone: '#D0BCFF', art: <Network/>,
     body: 'Parts with live prices, local maker shops, manufacturers for plush and cut-and-sew. Quotes come with the maker’s own payment link.', chips: ['35 suppliers', '0% held'] },
   { id: 'studio', size: 'wide', kicker: 'Build Studio', title: 'Shapes, circuits, blocks.', icon: Blocks, tone: '#00DAF3', art: <Studio/>,
@@ -172,6 +175,7 @@ export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
     </section>
     <p className="pbh-note">Working in a Tela document? The same rooms are in Tela’s app menu and put schematics, drawings, layouts and parts lists right into your page.</p>
 
+    {room?.id === 'plans' && layer('the drawing check', <PlansRoom start={room.starter === 'example' || room.starter === 'learn' ? room.starter : undefined} drawing={room.drawing} getToken={getToken} onClose={close}/>)}
     {room?.id === 'exchange' && layer('Maker Exchange', <ExchangeRoom getToken={getToken} onClose={close}/>)}
 
     <style>{`

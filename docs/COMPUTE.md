@@ -45,7 +45,9 @@ With several letters, name one: `diff('a^2 x', 'a')`. Every answer is text, so i
 
 Answers are checked before they are shown: roots are put back, integrals are differentiated, and forms are compared at many points. When it can't find or check an answer, it says so. `log` and `ln` both mean the natural logarithm; `log10` is base ten. `AlgebraDesk.tsx` is the same thing without code: `<AlgebraDesk start onInsert onKeep />`.
 
-It does not do inequalities, complex answers, equations of degree three or more with letters as coefficients, or systems with sines and cosines. Some areas have no formula, such as e^(-x^2); between two ends they come as a rounded number.
+`algebraMore.ts` adds inequalities in one unknown, and complex answers for whole powers up to 30.
+
+It does not do inequalities with sines, equations of degree three or more with letters as coefficients, or systems with sines and cosines. Some areas have no formula, such as e^(-x^2); between two ends they come as a rounded number.
 
 ## Block diagrams (`blocks.ts`, `BlockDiagram.tsx`)
 
@@ -66,7 +68,9 @@ loop = diagram([
 
 It runs fixed-step Runge-Kutta (fourth order). Steps begin and end where a source jumps, and where a switch or thermostat changes over, so no step crosses a jump. The step is halved until halving again changes nothing visible (0.1%), up to 64 times; if that is not enough, it says so. Blocks that feed each other at once are refused, with their names.
 
-Limits: 200 blocks, 100,000 steps, one signal for each wire. No diagrams inside diagrams and no sampled (discrete-time) blocks.
+A diagram can hold another diagram, a wire can carry a list, and sampled blocks and live readings work.
+
+Limits: 200 blocks, 100,000 steps, lists but not matrices. Live readings refresh every 15 seconds.
 
 ## Dating (`services/compute/dating.ts`)
 
@@ -79,8 +83,8 @@ Limits: 200 blocks, 100,000 steps, one signal for each wire. No diagrams inside 
 ## Statistics (`services/stats`)
 
 - `power.ts`: sample size, power and the smallest difference a study could find. Two-sided tests, equal spread.
-- `mixed.ts`: the same subjects measured many times. One level of grouping, one random slope, up to 20,000 rows. Checked against R's lme4 and lmerTest.
-- Not covered: groups inside groups, yes/no outcomes, and comparing pairs after a category.
+- `mixed.ts`: the same subjects measured many times. Groups inside groups, yes/no and count outcomes, and pairs after a category. Up to 100,000 rows (50,000 for yes/no and counts). Checked against R's lme4 and lmerTest.
+- Yes/no and count models are approximate (Laplace), and rough with fewer than about 5 rows for each subject. Slopes are for the subject only. Not covered: ordered outcomes, negative binomial and extra zeros.
 
 ## Tests
 

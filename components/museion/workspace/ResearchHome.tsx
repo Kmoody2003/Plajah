@@ -1,7 +1,8 @@
 // The first screen of research on Plajah: carry on, start, drop a file, or find something. Everything else is further down.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookMarked, ClipboardCheck, FlaskConical, Images, Plus, Search, Sigma, SquareFunction, Upload, UserSearch } from 'lucide-react';
+import { BookMarked, ClipboardCheck, DraftingCompass, FlaskConical, Images, Plus, Search, Sigma, SquareFunction, Upload, UserSearch } from 'lucide-react';
 import { Button, Input } from '../../ui';
+import { openPlans } from '../../../services/build/launch';
 import { museionApi, type Project } from '../../../services/museion/client';
 import { HELP, STAGES, type ProjectCard, type RequestView, type Stage } from '../../../services/museion/project';
 import { FIELDS } from '../../../data/museion/fields';
@@ -41,6 +42,7 @@ const Home: React.FC<HomeProps> = o => {
     { title: 'Check a paper', line: 'References, statistics and raw data', words: 'integrity retraction references doi fabricated', Icon: ClipboardCheck, go: () => o.onTool('integrity') },
     { title: 'Pictures used twice', line: 'Compare figures before you submit', words: 'image duplicate western blot figure check', Icon: Images, go: () => o.onDesk('images') },
     { title: 'Peer Review', line: 'Get reviewed, or review others', words: 'referee submit preprint', Icon: BookMarked, go: () => o.onTool('review') },
+    { title: 'Check drawings', line: 'Plans, survey and specs, side by side', words: 'blueprint architecture building schematic civil review clash drainage snow cost read drawing learn', Icon: DraftingCompass, go: () => openPlans() },
     { title: 'Find people', line: 'Ask a question or find a partner', words: 'collaborator help reviewer volunteer', Icon: UserSearch, go: o.onPeople },
   ];
   const q = find.trim().toLowerCase(), hits = useMemo<{ kind: string; list: Hit[] }[]>(() => {

@@ -1,0 +1,32 @@
+// A review kept on this device: the files, what was read from them, prices and decisions. Plus exports.
+import { del, get, set } from 'idb-keyval';
+import type { CadModel } from '../cad/model';
+import type { BuildOut } from './plans.worker';
+import type { SiteFile, TradeModel } from './intake';
+import type { Estimate, Alternative } from './cost';
+import { CHECK_NOTE, LEVEL, TOPIC, type Hit3D } from './review';
+import { nameOf, TRADE_NAME } from './readSheet';
+import type { Issue, PlanSheet, Where } from './types';
+
+export interface Saved { v: 1; id: string; name: string; at: number; files: File[]; sheets: PlanSheet[]; models: TradeModel[]; sites: SiteFile[]; skipped: Array<{ file: string; say: string }>; made?: BuildOut; hits?: Hit3D[]; settled: Record<string, { say: string; at: number }>; prices: Record<string, number>; weather: Partial<Record<'rain' | 'snow' | 'wind' | 'cold', number>>; example?: boolean }
+export interface Card { id: string; name: string; at: number; sheets: number }
+const LIST = 'plans:list', key = (id: string) => `plans:project:${id}`;
+export const listSaved = async (): Promise<Card[]> => ((await get(LIST)) as Card[] | undefined) ?? [];
+let turn: Promise<unknown> = Promise.resolve(); const inTurn = <T,>(f: () => Promise<T>): Promise<T> => { const p = turn.then(f, f); turn = p.catch(() => {}); return p; };
+export const save = (p: Saved) => inTurn(async () => { await set(key(p.id), p); await set(LIST, [{ id: p.id, name: p.name, at: p.at, sheets: p.sheets.length }, ...(await listSaved()).filter(c => c.id !== p.id)]); });
+export const load = async (id: string) => (await get(key(id))) as Saved | undefined;
+export const remove = (id: string) => inTurn(async () => { await del(key(id)); await set(LIST, (await listSaved()).filter(c => c.id !== id)); });
+export const blank = (name: string): Saved => ({ v: 1, id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, name, at: Date.now(), files: [], sheets: [], models: [], sites: [], skipped: [], settled: {}, prices: {}, weather: {} });
+/** Adds new files. A file with the same name takes the place of the old one, and its sheets with it. */
+export function add(p: Saved, files: File[], got: Pick<Saved, 'sheets' | 'models' | 'sites' | 'skipped'>): Saved { const names = new Set(files.map(f => f.name)), keep = <T extends { file: string }>(l: T[], more: T[]) => [...l.filter(x => !names.has(x.file)), ...more]; return { ...p, at: Date.now(), files: [...p.files.filter(f => !names.has(f.name)), ...files], sheets: keep(p.sheets, got.sheets), models: keep(p.models, got.models), sites: keep(p.sites, got.sites), skipped: keep(p.skipped, got.skipped), made: undefined, hits: undefined }; }
+export const without = (p: Saved, file: string): Saved => add({ ...p, files: p.files.filter(f => f.name !== file) }, [{ name: file } as File], { sheets: [], models: [], sites: [], skipped: [] });
+
+// ── To take away ──
+const safe = (s: string) => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`), money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+export function reportHtml(p: Saved, issues: Issue[], est?: Estimate | null, alts: Alternative[] = [], notes: string[] = []): string {
+  const name = (w: Where) => { const s = p.sheets.find(x => x.id === w.sheet); return s ? nameOf(s) : ''; }, one = (i: Issue) => `<h3>${safe(i.title)}</h3><p>${safe(i.says)}</p>${i.why ? `<p><strong>Why it matters:</strong> ${safe(i.why)}</p>` : ''}${i.fix ? `<p><strong>What to do:</strong> ${safe(i.fix)}</p>` : ''}${i.where.length ? `<p><strong>Where:</strong> ${safe([...new Set(i.where.map(name).filter(Boolean))].join(', '))}</p>` : ''}${i.rule ? `<p><strong>Rule:</strong> ${safe(i.rule)}</p>` : ''}${p.settled[i.id] ? `<p><strong>Settled:</strong> ${safe(p.settled[i.id].say || 'Yes')}</p>` : ''}`;
+  return `<h1>${safe(p.name)}: review of the drawings</h1><p>${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}. ${p.sheets.length} sheets and pages from ${p.files.length || 1} files.</p><p><em>${safe(CHECK_NOTE)}</em></p>${(['stop', 'look', 'note', 'ok'] as const).map(l => { const s = issues.filter(i => i.level === l); return s.length ? `<h2>${LEVEL[l]} (${s.length})</h2>${s.map(one).join('')}` : ''; }).join('')}${notes.length ? `<h2>How the model was built</h2><ul>${notes.map(n => `<li>${safe(n)}</li>`).join('')}</ul>` : ''}${est ? `<h2>Rough cost</h2><p>${money(est.low)} to ${money(est.high)} for ${Math.round(est.area).toLocaleString('en-US')} square feet. These are starting ranges, not quotes.</p><table><tbody><tr><th>Item</th><th>Amount</th><th>Low</th><th>High</th></tr>${est.lines.map(l => `<tr><td>${safe(l.name)}</td><td>${l.qty.toLocaleString('en-US')} ${l.unit}</td><td>${money(l.qty * (l.own ?? l.low))}</td><td>${money(l.qty * (l.own ?? l.high))}</td></tr>`).join('')}</tbody></table><ul>${est.assumed.map(a => `<li>${safe(a)}</li>`).join('')}</ul>` : ''}${alts.length ? `<h2>Other ways to do it</h2>${alts.map(a => `<h3>${safe(a.title)}</h3><p>${safe(a.says)} ${safe(a.gives)} Ask: ${safe(a.ask)}.</p>`).join('')}` : ''}<h2>Sheets read</h2><ul>${p.sheets.map(s => `<li>${safe(nameOf(s))}${s.title && s.title !== nameOf(s) ? `, ${safe(s.title)}` : ''} (${safe(TRADE_NAME[s.discipline] ?? 'Other')})</li>`).join('')}</ul>`;
+}
+/** Open findings as BCF, which Revit, Archicad, Solibri, BlenderBIM and others open. */
+export async function toBcf(p: Saved, issues: Issue[], by: string): Promise<Uint8Array> { const { newId, writeBcf } = await import('../cad/bcf'), now = new Date().toISOString(), guid = (id: string) => /^[0-9A-Za-z_$]{22}$/.test(id); return writeBcf(issues.filter(i => i.level !== 'ok').map(i => { const hits = i.id.startsWith('clash-') ? (p.hits ?? []) : [], parts = [...new Set(hits.filter(h => i.says.includes(`“${h.a.name}”`) || i.says.includes(`“${h.b.name}”`)).flatMap(h => [h.a.id, h.b.id]).filter(guid))]; return { id: newId(), title: i.title, text: [i.says, i.why, i.fix, i.where.length ? `Sheets: ${[...new Set(i.where.map(w => { const s = p.sheets.find(x => x.id === w.sheet); return s ? nameOf(s) : ''; }))].join(', ')}` : ''].filter(Boolean).join('\n\n'), status: p.settled[i.id] ? 'Closed' as const : 'Open' as const, kind: LEVEL[i.level], by, at: now, parts, replies: p.settled[i.id]?.say ? [{ id: newId(), by, at: new Date(p.settled[i.id].at).toISOString(), text: p.settled[i.id].say }] : [] }; }), p.name); }
+export const modelOf = (p: Saved): CadModel | undefined => p.made?.built?.model;

@@ -7,7 +7,7 @@ import { mechById, mechDefaults, type MechPart } from '../../mech/parts';
 import { MATERIALS, rhoOf } from '../../mech/standard';
 import { type Pose, type Quat, type V3, STILL, across, add, compose, cross, dot, invert, len, place, rotate, scale, sub, unit, wrap } from './math';
 import { endsOf, follow, readJoint, settle, solve } from './solve';
-import { type Assembly, type Body, type End, type Item, type Joint, type JointKind, type Link, type LinkKind, type PartDef, type Point, type Shape, JOINTS } from './types';
+import { type Assembly, type Body, type End, type Item, type Joint, type JointKind, type Link, type LinkKind, type Load, type PartDef, type Point, type Shape, JOINTS, LOADS, WAYS } from './types';
 
 export const emptyAssembly = (name = 'My assembly'): Assembly => ({ app: 'plajah-assembly', v: 1, name, defs: [], items: [], joints: [], links: [] });
 const fresh = (list: Array<{ id: string }>, letter: string) => { let n = list.length + 1; const have = new Set(list.map(x => x.id)); while (have.has(letter + n)) n++; return letter + n; };
@@ -74,7 +74,7 @@ export function addModel(asm: Assembly, m: CadModel, name = m.name.replace(/\.\w
 export function removeItems(asm: Assembly, ids: string[]): Assembly {
   const gone = new Set(ids), joints = asm.joints.filter(j => !gone.has(j.a.item) && !gone.has(j.b.item)), left = new Set(joints.map(j => j.id)), items = asm.items.filter(i => !gone.has(i.id)), used = new Set(items.map(i => i.def));
   if (items.length && !items.some(i => i.held)) items[0] = { ...items[0], held: true };
-  return { ...asm, items, joints, links: asm.links.filter(k => left.has(k.a) && left.has(k.b)), defs: asm.defs.filter(d => used.has(d.id)) };
+  return { ...asm, items, joints, links: asm.links.filter(k => left.has(k.a) && left.has(k.b)), defs: asm.defs.filter(d => used.has(d.id)), ...(asm.loads ? { loads: asm.loads.filter(l => !gone.has(l.item)) } : {}) };
 }
 /** The held part stays still. Holding another lets go of the first, unless both are asked for. */
 export const hold = (asm: Assembly, id: string, also = false): Assembly => ({ ...asm, items: asm.items.map(i => ({ ...i, held: i.id === id || (also && i.held) || undefined })) });
@@ -84,7 +84,7 @@ export function resize(asm: Assembly, item: string, params: Record<string, numbe
   const shape: Shape = { kind: 'lib', part: def.shape.part, params: { ...def.shape.params, ...params } }, renamed = def.name === nameOf(def.shape) ? nameOf(shape) : def.name, who = new Set(everywhere ? asm.items.filter(i => i.def === def.id).map(i => i.id) : [item]), id = everywhere || asm.items.filter(i => i.def === def.id).length === 1 ? def.id : fresh(asm.defs, 'd');
   const defs = id === def.id ? asm.defs.map(d => (d.id === id ? { ...d, shape, name: renamed } : d)) : [...asm.defs, { ...def, id, shape, name: renamed }], pts = new Map(pointsOf(shape).map(p => [p.id, p])), lost: string[] = [];
   const fix = (e: End, j: Joint): End => { if (!who.has(e.item) || !e.point.id) return e; const p = pts.get(e.point.id); if (!p) { lost.push(j.id); return e; } return { ...e, point: p }; };
-  let next: Assembly = { ...asm, defs, items: asm.items.map(i => (who.has(i.id) ? { ...i, def: id, name: i.name.startsWith(def.name) ? renamed + i.name.slice(def.name.length) : i.name } : i)), joints: asm.joints.map(j => ({ ...j, a: fix(j.a, j), b: fix(j.b, j) })) };
+  let next: Assembly = { ...asm, defs, items: asm.items.map(i => (who.has(i.id) ? { ...i, def: id, name: i.name.startsWith(def.name) ? renamed + i.name.slice(def.name.length) : i.name } : i)), joints: asm.joints.map(j => ({ ...j, a: fix(j.a, j), b: fix(j.b, j) })), ...(asm.loads ? { loads: asm.loads.flatMap(l => { if (!who.has(l.item) || !l.point.id) return [l]; const p = pts.get(l.point.id); return p ? [{ ...l, point: p }] : []; }) } : {}) };
   next = { ...next, joints: next.joints.filter(j => !lost.includes(j.id)) }; next = { ...next, links: next.links.filter(k => next.joints.some(j => j.id === k.a) && next.joints.some(j => j.id === k.b)) };
   const s = search(next); return { asm: s.ok ? settle(next, s) : next, ok: s.ok, lost };
 }
@@ -131,12 +131,13 @@ export const removeJoint = (asm: Assembly, id: string): Assembly => ({ ...asm, j
 // ── Gears, belts, racks and screws ──────────────────────────────────────────
 
 /** Which side of a joint moves (the one further from the held part), and its axis in the world. */
-function mover(asm: Assembly, j: Joint): { item: Item; other: Item; axis: V3; centre: V3; sign: number } {
+export function mover(asm: Assembly, j: Joint): { item: Item; other: Item; axis: V3; centre: V3; sign: number } {
   const far = new Map<string, number>(asm.items.filter(i => i.held).map(i => [i.id, 0])), todo = [...far.keys()]; while (todo.length) { const at = todo.shift()!; for (const q of asm.joints) { const to = q.a.item === at ? q.b.item : q.b.item === at ? q.a.item : ''; if (to && !far.has(to)) { far.set(to, far.get(at)! + (q.kind === 'fixed' ? 0.001 : 1)); todo.push(to); } } }
   const a = itemOf(asm, j.a.item)!, b = itemOf(asm, j.b.item)!, forward = (far.get(b.id) ?? 1e9) >= (far.get(a.id) ?? 1e9);
   return { item: forward ? b : a, other: forward ? a : b, axis: rotate(a.pose.q, unit(j.a.point.z)), centre: place(a.pose, j.a.point.p), sign: forward ? 1 : -1 };
 }
-const near = (asm: Assembly, item: string) => [...connected(asm, item, j => j.kind === 'fixed')].map(id => ({ item: itemOf(asm, id)!, def: defOf(asm, id)! }));
+/** A part and everything fixed to it. */
+export const near = (asm: Assembly, item: string) => [...connected(asm, item, j => j.kind === 'fixed')].map(id => ({ item: itemOf(asm, id)!, def: defOf(asm, id)! }));
 /** Teeth, pitch circle and screw travel of whatever turns in this joint, if it came from the library. */
 export function driverOf(asm: Assembly, j: Joint): { teeth?: number; radius?: number; lead?: number; module?: number; item?: Item } {
   for (const { item, def } of near(asm, mover(asm, j).item.id)) { const p = libPart(def.shape); if (!p || def.shape.kind !== 'lib') continue; const v = values(def.shape); if (p.teeth) return { teeth: p.teeth(v), radius: p.pitchRadius?.(v), module: Number(v.module) || undefined, item }; if (p.lead) return { lead: p.lead, item }; } return {};
@@ -192,11 +193,13 @@ export const alike = (points: Point[], p: Point): Point[] => points.filter(q => 
 
 // ── Counting, weighing and looking inside ───────────────────────────────────
 
+/** What a part is made of, in words. */
+export const madeOf = (d: PartDef) => libPart(d.shape)?.madeOf ?? MATERIALS.find(m => m.id === d.material)?.name ?? '';
 export interface ListRow { def: string; name: string; standard?: string; count: number; material: string; materialId: string; /** Grams, or null when it cannot be known. */ each: number | null; total: number | null; items: string[] }
 export function gramsOf(def: PartDef): number | null { const p = libPart(def.shape); if (p?.grams && def.shape.kind === 'lib') return p.grams(values(def.shape)); if (p?.weightless) return null; const rho = rhoOf(def.material); return rho ? volumeOf(bodiesOf(def.shape)) * rho / 1e6 : null; }
 /** Every kind of part once, with how many and how heavy. Rows add up to every part placed. */
 export function partsList(asm: Assembly): { rows: ListRow[]; count: number; grams: number; /** Parts whose mass is not known. */ unknown: number } {
-  const rows = asm.defs.flatMap((d): ListRow[] => { const items = asm.items.filter(i => i.def === d.id).map(i => i.id); if (!items.length) return []; const each = gramsOf(d); return [{ def: d.id, name: d.name, standard: libPart(d.shape)?.standard, count: items.length, material: MATERIALS.find(m => m.id === d.material)?.name ?? '', materialId: d.material ?? '', each, total: each === null ? null : each * items.length, items }]; });
+  const rows = asm.defs.flatMap((d): ListRow[] => { const items = asm.items.filter(i => i.def === d.id).map(i => i.id); if (!items.length) return []; const each = gramsOf(d); return [{ def: d.id, name: d.name, standard: libPart(d.shape)?.standard, count: items.length, material: madeOf(d), materialId: d.material ?? '', each, total: each === null ? null : each * items.length, items }]; });
   return { rows, count: rows.reduce((n, r) => n + r.count, 0), grams: rows.reduce((n, r) => n + (r.total ?? 0), 0), unknown: rows.reduce((n, r) => n + (r.total === null ? r.count : 0), 0) };
 }
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -217,7 +220,7 @@ export function explode(asm: Assembly, k: number): Map<string, V3> {
 /** The whole assembly as an ordinary CAD-room model: every part its own named piece, where it stands now. */
 export function toModel(asm: Assembly): CadModel {
   const m = emptyModel(`${asm.name}.stl`, 'stl', 'plajah-assembly'); m.units = 'mm'; m.meta.upAxis = 'Z';
-  for (const i of asm.items) { const d = defOf(asm, i.id); if (!d || i.hidden) continue; const el = { id: i.id, cls: 'Part', name: i.name, meshIds: [] as string[], props: { Part: { Kind: d.name, Material: MATERIALS.find(x => x.id === d.material)?.name ?? '' } } }; m.elements.push(el);
+  for (const i of asm.items) { const d = defOf(asm, i.id); if (!d || i.hidden) continue; const el = { id: i.id, cls: 'Part', name: i.name, meshIds: [] as string[], props: { Part: { Kind: d.name, Material: madeOf(d) } } }; m.elements.push(el);
     for (const b of bodiesOf(d.shape)) { const p = new Float32Array(b.positions.length); for (let v = 0; v < p.length; v += 3) p.set(place(i.pose, [b.positions[v], b.positions[v + 1], b.positions[v + 2]]), v); el.meshIds.push(addMesh(m, { name: b.name, positions: p, indices: b.indices.slice(), color: b.color, elementId: el.id }).id); } }
   return finish(m);
 }
@@ -238,6 +241,7 @@ export function load(text: string): Assembly {
   const has = new Set(items.map(i => i.id)), point = (v: unknown): Point | null => { const p = (v ?? {}) as Raw, at = v3(p.p), z = v3(p.z); return at && z && len(z) > 1e-6 && ['hole', 'shaft', 'face'].includes(str(p.kind)) ? { ...(p.id ? { id: str(p.id) } : {}), name: str(p.name, 'Point'), kind: p.kind as Point['kind'], p: at, z, ...(v3(p.x) ? { x: v3(p.x)! } : {}), ...(n(p.d) !== undefined ? { d: n(p.d) } : {}) } : null; }, end = (v: unknown): End | null => { const e = (v ?? {}) as Raw, p = point(e.point); return p && has.has(str(e.item)) ? { item: str(e.item), point: p } : null; };
   const joints = list(raw.joints).flatMap((j): Joint[] => { const a = end(j.a), b = end(j.b); if (!a || !b || a.item === b.item || !str(j.id) || !JOINTS.some(q => q.kind === j.kind)) return []; const lim = Object.fromEntries((['minTurn', 'maxTurn', 'minGap', 'maxGap'] as const).flatMap(k => (n(j[k]) !== undefined ? [[k, n(j[k])]] : []))); return [{ id: str(j.id), name: str(j.name, 'Joint'), kind: j.kind as JointKind, a, b, ...(j.flip ? { flip: true } : {}), turn: n(j.turn) ?? 0, gap: n(j.gap) ?? 0, ...lim }]; });
   const js = new Set(joints.map(j => j.id)), links = list(raw.links).flatMap((k): Link[] => (js.has(str(k.a)) && js.has(str(k.b)) && str(k.id) && ['gear', 'belt', 'rack', 'screw'].includes(str(k.kind)) && n(k.ratio) !== undefined && n(k.offset) !== undefined ? [{ id: str(k.id), name: str(k.name, 'Link'), kind: k.kind as LinkKind, a: str(k.a), b: str(k.b), moves: k.moves === 'gap' ? 'gap' : 'turn', ratio: n(k.ratio)!, offset: n(k.offset)! }] : []));
-  return { app: 'plajah-assembly', v: 1, name: str(raw.name, 'My assembly'), defs, items, joints, links };
+  const loads = list(raw.loads).flatMap((l): Load[] => { const p = point(l.point), size = n(l.size); return p && has.has(str(l.item)) && str(l.id) && size !== undefined && LOADS.includes(l.kind as Load['kind']) && WAYS.some(w => w[0] === l.way) ? [{ id: str(l.id), item: str(l.item), point: p, kind: l.kind as Load['kind'], size: Math.min(1e7, Math.max(0, size)), way: l.way as Load['way'] }] : []; });
+  return { app: 'plajah-assembly', v: 1, name: str(raw.name, 'My assembly'), defs, items, joints, links, ...(loads.length ? { loads } : {}), ...(raw.own ? { own: true } : {}), ...(str(raw.grade) ? { grade: str(raw.grade) } : {}) };
 }
 const str2 = (v: unknown) => { if (typeof v !== 'string') throw new Error('missing'); return v; };

@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/plans/**/*.ts",
+    "tests/plans*.ts",
+    "routes/makerBuild.ts",
+    "labs/plans/files.ts"
+  ]
+}

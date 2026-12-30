@@ -4279,7 +4279,9 @@ async function startServer() {
     // Tela PDF reader: Ask-this-PDF sends page text; Smart Fill sends a form's questions.
     '/api/tela/pdf/ask', '/api/tela/pdf/map', '/api/tela/pdf/profile',
     // Plajah FM station clock: the rotation's song URLs (~25kb for 89 songs; the route caps at 128kb).
-    '/api/onair/durations']);
+    '/api/onair/durations',
+    // Plajah Build: a picture for Aria to look at (the /api/build mount sets its own limit).
+    '/api/build/workspace/look', '/api/build/plans/look']);
   // Signed webhooks registered further down verify an HMAC over the exact bytes, so their
   // own express.raw must see the untouched body — parsing it here broke every signature.
   const RAW_BODY_ROUTES = new Set(['/api/merch/stripe-webhook', '/api/mux/webhook', '/api/bunny/webhook','/api/campaigns/webhook/resend', '/api/meetings/sfu/webhook']);
@@ -16888,7 +16890,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/academia', express.json({ limit: '64kb' }), academiaIntegrityRouter);
 
   // Plajah Build: recalls, maker terms, part prices, maker exchange (routes/makerBuild.ts).
-  app.use('/api/build', express.json({ limit: '64kb' }), makerBuildRouter);
+  const buildJson = express.json({ limit: '64kb' }), buildLookJson = express.json({ limit: '3mb' });
+  app.use('/api/build', (req, res, next) => (/^\/(workspace|plans)\/look$/.test(req.path) ? buildLookJson : buildJson)(req, res, next), makerBuildRouter);
   // Terra data notice (not a survey / not for digging), accepted per account (routes/terraNotice.ts).
   app.use('/api/terra/notice', express.json({ limit: '8kb' }), terraNoticeRouter);
   // Tela PDF reader: Smart Fill profile sync, Aria field mapping, Ask this PDF (routes/telaPdf.ts).

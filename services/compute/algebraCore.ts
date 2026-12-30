@@ -58,7 +58,7 @@ export function primes(n: bigint): [bigint, number][] {
 }
 export function iroot(n: bigint, k: number): bigint | null { if (n < 0n) { const r = k % 2 ? iroot(-n, k) : null; return r === null ? null : -r; } if (n < 2n) return n; const K = BigInt(k); let x = 1n << BigInt(Math.ceil(n.toString(2).length / k) + 1); for (;;) { const y = ((K - 1n) * x + n / x ** (K - 1n)) / K; if (y >= x) break; x = y; } return x ** K === n ? x : null; }
 export const isPos = (e: E): boolean => { switch (e.t) { case 'n': return e.q.n > 0n; case 'v': return e.v === 'pi' || e.v === 'e' || e.v === TINY; case '*': return e.a.every(isPos); case '^': return isPos(e.b); case 'f': if (e.f === 'cosh') return true; break; case '+': if (e.a.every(isPos)) return true; } if (vars(e).length) return false; const [v, r] = evalE(e); return v > 10 * r; };
-const isNon = (e: E): boolean => isPos(e) || (e.t === 'f' && e.f === 'abs') || (e.t === '^' && e.x.t === 'n' && (e.x.q.n % 2n === 0n || e.x.q.d % 2n === 0n)) || ((e.t === '*' || e.t === '+') && e.a.every(isNon)) || (e.t === 'n' && !e.q.n);
+export const isNon = (e: E): boolean => isPos(e) || (e.t === 'f' && e.f === 'abs') || (e.t === '^' && e.x.t === 'n' && (e.x.q.n % 2n === 0n || e.x.q.d % 2n === 0n)) || ((e.t === '*' || e.t === '+') && e.a.every(isNon)) || (e.t === 'n' && !e.q.n);
 export function pow(b: E, x: E): E {
   beat(); if (is0(x)) return is0(b) ? no('Zero to the power zero has no agreed value.') : ONE; if (is1(x)) return b; if (is1(b)) return ONE;
   if (b.t === 'n') {
@@ -180,7 +180,7 @@ const FUN = 'arcsin arccos arctan asin acos atan sinh cosh tanh sin cos tan sec 
 const SUP: Record<string, string> = Object.fromEntries([...'⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿˣ'].map((c, i) => [c, '0123456789+-()nx'[i]]));
 type Tok = { t: 'n' | 'v' | 'f' | 'op'; s: string };
 function lex(src: string): Tok[] {
-  const s = src.replace(/[−–]/g, '-').replace(/[×·∙⋅]/g, '*').replace(/÷/g, '/').replace(/\*\*/g, '^').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿˣ]+/g, m => `^(${[...m].map(c => SUP[c]).join('')})`).replace(/½/g, '(1/2)').replace(/¼/g, '(1/4)').replace(/¾/g, '(3/4)').replace(/[{[]/g, '(').replace(/[}\]]/g, ')').replace(/π/g, ' pi ').replace(/∞/g, ' inf ').replace(/θ/g, ' theta ').replace(/α/g, ' alpha ').replace(/β/g, ' beta ').replace(/λ/g, ' lambda ').replace(/μ/g, ' mu ').replace(/ω/g, ' omega ').replace(/φ/g, ' phi ');
+  const s = src.replace(/[−–]/g, '-').replace(/[×·∙⋅]/g, '*').replace(/÷/g, '/').replace(/\*\*/g, '^').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁽⁾ⁿˣ]+/g, m => `^(${[...m].map(c => SUP[c]).join('')})`).replace(/½/g, '(1/2)').replace(/¼/g, '(1/4)').replace(/¾/g, '(3/4)').replace(/[{[]/g, '(').replace(/[}\]]/g, ')').replace(/π/g, ' pi ').replace(/∞/g, ' inf ').replace(/θ/g, ' theta ').replace(/α/g, ' alpha ').replace(/β/g, ' beta ').replace(/λ/g, ' lambda ').replace(/μ/g, ' mu ').replace(/ω/g, ' omega ').replace(/φ/g, ' phi ').replace(/<=|=</g, '≤').replace(/>=|=>/g, '≥').replace(/<>/g, '≠');
   const o: Tok[] = []; let i = 0; const name = (w: string) => { if (FUN.includes(w)) o.push({ t: 'f', s: w }); else o.push({ t: 'v', s: w }); };
   while (i < s.length) {
     const c = s[i], r = s.slice(i); if (/\s/.test(c)) { i++; continue; } let m = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+(?![\da-zA-Z(]))?/.exec(r); if (m) { o.push({ t: 'n', s: m[0] }); i += m[0].length; continue; }
@@ -188,7 +188,7 @@ function lex(src: string): Tok[] {
     if ((m = /^[A-Za-z]+/.exec(r))) { const w = m[0], sf = /^(_[A-Za-z0-9]+|\d+)/.exec(r.slice(w.length)); i += w.length; const parts: string[] = [], known = (x: string) => FUN.includes(x) || GREEK.includes(x) || x === 'inf' || x === 'infinity' || x === 'Inf'; const k = /^([a-zA-Z]{0,2}?)(arcsin|arccos|arctan|asin|acos|atan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|exp|log|ln|sqrt|cbrt|abs|pi)([a-zA-Z]{0,2})$/.exec(w);
       if (w.length === 1 || known(w)) parts.push(w); else if (k) parts.push(...k[1], k[2], ...k[3]); else if (w.length <= 3) parts.push(...w); else parts.push(w); if (sf && !FUN.includes(parts.at(-1)!)) { parts[parts.length - 1] += sf[0]; i += sf[0].length; } parts.forEach(name); continue; }
     if (c === '√' || c === '∛') { o.push({ t: 'f', s: c === '√' ? 'sqrt' : 'cbrt' }); i++; continue; }
-    if (/[<>≤≥≠]/.test(c)) no('This is an inequality. Exact algebra here works with “=” only.'); if (!'+-*/^()|=,;!'.includes(c)) no(`I can’t read “${c}” here.`); o.push({ t: 'op', s: c }); i++;
+    if (!'+-*/^()|=,;!<>≤≥≠'.includes(c)) no(`I can’t read “${c}” here.`); o.push({ t: 'op', s: c }); i++;
   } return o;
 }
 /** One expression, exactly as typed. canon tidies it. */
@@ -206,10 +206,17 @@ function reader(T: Tok[]): E {
     if (eat('(')) { const was = bars; bars = 0; a = sum(); if (eat(',')) second = sum(); bars = was; close(); } else { const parts: E[] = [eat('-') ? rawMul([NEG, power()]) : power()]; if (f !== 'sqrt' && f !== 'cbrt') while (T[p] && (T[p].t === 'v' || T[p].t === 'n')) parts.push(power()); a = rawMul(parts); }
     if (second && f !== 'log' && f !== 'root') no(`${f} takes one input.`); const inv = up && up.t === 'n' && up.q.n === -1n && up.q.d === 1n && ['sin', 'cos', 'tan'].includes(f), e = make(inv ? `a${f}` : f, a, second); return up && !inv ? rawPow(e, up) : e; };
   const make = (f: string, a: E, b: E | null): E => { if (/^log\d/.test(f)) return rawMul([rawFun('ln', a), rawPow(rawFun('ln', N(BigInt(f.slice(3)))), NEG)]); switch (f) { case 'sqrt': return rawPow(a, HALF); case 'cbrt': return rawPow(a, N(1, 3)); case 'root': return b ? rawPow(a, b.t === 'n' ? N(qd(Q1, b.q)) : rawPow(b, NEG)) : rawPow(a, HALF); case 'exp': return rawPow(EUL, a); case 'log': case 'ln': return b ? rawMul([rawFun('ln', a), rawPow(rawFun('ln', b), NEG)]) : rawFun('ln', a);  case 'sec': return rawPow(rawFun('cos', a), NEG); case 'csc': return rawPow(rawFun('sin', a), NEG); case 'cot': return rawMul([rawFun('cos', a), rawPow(rawFun('sin', a), NEG)]); case 'arcsin': case 'arccos': case 'arctan': return rawFun(`a${f.slice(3)}`, a); } return rawFun(f, a); };
-  if (!T.length) no('Type some maths first.'); const e = sum(); if (p < T.length) no(T[p].s === ')' ? 'There is a “)” with nothing to close.' : T[p].s === '=' ? 'This has an “=”, so use Solve.' : `“${T[p].s}” is not expected here.`); return e;
+  if (!T.length) no('Type some maths first.'); const e = sum(); if (p < T.length) no(T[p].s === ')' ? 'There is a “)” with nothing to close.' : T[p].s === '=' ? 'This has an “=”, so use Solve.' : '<>≤≥≠'.includes(T[p].s) ? 'This is an inequality, so use Solve.' : `“${T[p].s}” is not expected here.`); return e;
 }
 const splitAt = (T: Tok[], ...by: string[]): Tok[][] => { const o: Tok[][] = [[]]; let d = 0; for (const t of T) { if (t.t === 'op') { if (t.s === '(') d++; if (t.s === ')') d--; if (!d && by.includes(t.s)) { o.push([]); continue; } } o.at(-1)!.push(t); } return o; };
 export const read = (s: string): E => reader(lex(s));
+export type Sign = '=' | '<' | '>' | '≤' | '≥' | '≠';
+export interface Relation { l: E; r: E; op: Sign }
+export const UNEVEN = /[<>≤≥≠]/;
+/** Inequalities: sets joined by “or”, each a list that must all hold. 1 < x < 5 is read as two. */
+export function readRelations(s: string): Relation[][] {
+  const signs = ['=', '<', '>', '≤', '≥', '≠']; return s.replace(/\n/g, ',').replace(/==/g, '=').split(/\bor\b/).map(w => { const o = splitAt(lex(w.replace(/\band\b/g, ',')), ',', ';').filter(t => t.length).flatMap(t => { const h = splitAt(t, ...signs), ops: Sign[] = []; let d = 0; for (const y of t) if (y.t === 'op') { if (y.s === '(') d++; if (y.s === ')') d--; if (!d && signs.includes(y.s)) ops.push(y.s as Sign); } if (!ops.length) no('One part of this has no “<”, “>” or “=” in it.'); if (h.some(y => !y.length)) no(`One side of the “${ops[0]}” is empty.`); const e = h.map(reader); return ops.map((op, i): Relation => ({ l: e[i], r: e[i + 1], op })); }); return o.length ? o : no('Something is missing next to “or”.'); });
+}
 /** One or more equations. Something with no “=” is taken to equal zero. */
 export function readEquations(s: string): { l: E; r: E; typed: boolean }[] {
   return splitAt(lex(s.replace(/\band\b/g, ',').replace(/\n/g, ',').replace(/==/g, '=')), ',', ';').filter(t => t.length).map(t => { const h = splitAt(t, '='); if (h.length > 2) no('Only one “=” fits in an equation.'); if (h.some(x => !x.length)) no('One side of the “=” is empty.'); return { l: reader(h[0]), r: h[1] ? reader(h[1]) : ZERO, typed: h.length === 2 }; });

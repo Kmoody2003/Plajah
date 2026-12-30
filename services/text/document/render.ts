@@ -43,7 +43,7 @@ function textIndex(doc: WriterDocument): Map<string, string> {
   return m;
 }
 
-function shapeGenerated(env: LayoutEnv, attrs: ResolvedChar, text: string, x: number, baseline: number, sup: boolean, paragraphId: string): GlyphRun | null {
+export function shapeGenerated(env: LayoutEnv, attrs: ResolvedChar, text: string, x: number, baseline: number, sup: boolean, paragraphId: string): GlyphRun | null {
   if (!text) return null;
   const size = sup ? attrs.fontSize * NOTE_REF_SCALE : attrs.fontSize;
   const para = resolveParagraph(env.sheet, { id: '', runs: [] } as Paragraph).para;

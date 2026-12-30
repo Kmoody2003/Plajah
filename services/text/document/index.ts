@@ -20,6 +20,7 @@ export * from './blocks';
 export * from './display';
 export * from './paginate';
 export * from './render';
+export * from './live';
 export * from './theme';
 
 const envs = new WeakMap<object, WeakMap<object, LayoutEnv>>();

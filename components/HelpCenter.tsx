@@ -496,15 +496,23 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Citations and LaTeX',
-        description: 'In Tutto, type @ and an author’s name to cite a source, or press Enter to search published papers. Numbers and the reference list update themselves. Choose a citation style in the Cite panel: APA, Harvard, Chicago, MLA, Vancouver, AMA, IEEE, Nature, Science or ACS. Save as LaTeX gives you the paper, its .bib file and its pictures in one zip.',
+        description: 'In Tutto, type @ and an author’s name to cite a source, or press Enter to search published papers. Numbers and the reference list update themselves. Choose a citation style in the Cite panel, or choose Find a journal’s style to search thousands more, including styles that use footnotes. Change it at any time and every citation follows. Save as LaTeX gives you the paper, its .bib file and its pictures in one zip.',
       },
       {
         name: 'Looking inside files and DNA',
         description: 'In a project, drop a file under Files to see it without other software: PDF, spreadsheet, picture, notebook, 3D model or DNA sequence. DNA files open from FASTA, FASTQ, GenBank and AB1, with cut sites, reading frames and primer melting temperature. Choose Keep it in this project to save it in your Plajah Drive and link it for the team.',
       },
       {
+        name: 'Checking a set of drawings',
+        description: 'In Museion choose Check drawings, or in Build choose Drawing Check. Drop in everything you have: plans, survey, grading, specs, scans and models. Plajah lists what does not add up and shows each place on its sheet, builds the building in 3D, shows where rain and snow go, gives a rough cost, and suggests alternatives. Your files stay on your device unless you ask Aria to look at a part. It finds things worth a second look. A licensed architect or engineer should decide.',
+      },
+      {
+        name: 'Learning to read drawings',
+        description: 'Choose Explain this sheet on any drawing, or Learn to read drawings to start with an example. It walks you through one thing at a time, says what each mark means and why designs are usually done that way, and asks small questions so it sticks. Tap any part of the drawing to ask what it is.',
+      },
+      {
         name: 'Putting parts together',
-        description: 'In Tutto, pick Engineering and choose Assembly, or choose Assembly in the CAD room. Add bolts, bearings, gears, motors and frame parts in standard sizes, or your own parts. Join them with hinges, sliders and other joints, then drag or press play to see them move. It checks for parts that hit each other and makes a parts list with weights. Save as STL, 3MF or GLB. It cannot save STEP files yet, and it does not test strength.',
+        description: 'In Tutto, pick Engineering and choose Assembly, or choose Assembly in the CAD room. Add bolts, bearings, gears, motors and frame parts in standard sizes, or your own parts. Join them with hinges, sliders and other joints, then drag or press play to see them move. It checks for parts that hit each other and makes a parts list with weights. Save as STEP for other CAD programs, or as STL, 3MF or GLB. It can also check strength under steady loads and shows the weakest part. It does not cover shocks or years of repeated use, so have an engineer check anything people rely on.',
       },
       {
         name: 'Finding a reviewer, and recording AI use',
@@ -512,7 +520,7 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Statistics',
-        description: 'In Research, choose Test and fit and drop in a table. Pick your question: are groups different, what curve fits, how long until it happens, do two things move together, or do counts differ. It picks a test, says whether your data suits it, draws the figure and writes the methods sentence. It also handles the same subjects measured many times, even with gaps, and How many do I need? works out a sample size before you start. It also gives the R code, so anyone can check the answer.',
+        description: 'In Research, choose Test and fit and drop in a table. Pick your question: are groups different, what curve fits, how long until it happens, do two things move together, or do counts differ. It picks a test, says whether your data suits it, draws the figure and writes the methods sentence. It also handles the same subjects measured many times, groups inside groups, and yes or no results, and How many do I need? works out a sample size before you start. It also gives the R code, so anyone can check the answer.',
       },
       {
         name: 'Papers, references and repeated pictures',

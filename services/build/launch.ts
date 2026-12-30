@@ -3,8 +3,8 @@
 
 import { from } from '../drawings/archive';
 
-export type Room = 'elec' | 'cad' | 'sew' | 'bio' | 'exchange' | 'studio' | 'game';
-export const ROOM_IDS: Room[] = ['elec', 'cad', 'sew', 'bio', 'exchange', 'studio', 'game'];
+export type Room = 'elec' | 'cad' | 'sew' | 'bio' | 'exchange' | 'studio' | 'game' | 'plans';
+export const ROOM_IDS: Room[] = ['elec', 'cad', 'sew', 'bio', 'exchange', 'studio', 'game', 'plans'];
 /** A launch request from elsewhere in Plajah (an Academia lesson, a link): which room, and what to open in it. */
 export interface BuildLaunch { room: Room; prompt?: string; template?: string; starter?: string; lesson?: string; /** An archive drawing to trace, or a scanned object to open (CAD room). */ drawing?: ArchiveDrawing; /** Open the CAD room's assemblies: true for the start page, or the id of a starting example. */ assembly?: boolean | string }
 /** What travels with a drawing from the museum: enough to show it, scale it and credit it. */
@@ -36,6 +36,9 @@ export function launchBuild(l: BuildLaunch): void {
 /** Open Build straight into putting parts together, from any button. Give an example's id ('four-bar', 'linear-stage',
  *  'optical-post') to start with that one, or nothing for the start page. */
 export const openAssemblies = (example?: string): void => launchBuild({ room: 'cad', assembly: example || true });
+
+/** Open the place where a set of drawings is checked: the start page, the example house, or the lessons on reading drawings. */
+export const openPlans = (start?: 'example' | 'learn', drawing?: ArchiveDrawing): void => launchBuild({ room: 'plans', starter: start, drawing });
 
 /** Which room an idea belongs in. Sewing words pick the pattern; buildings go to CAD. */
 export function routeIdea(text: string): { room: Room; template?: string; starter?: string } {

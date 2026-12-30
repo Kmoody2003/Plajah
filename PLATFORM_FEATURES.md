@@ -63,15 +63,19 @@ The only social platform with a dedicated science layer across 15 disciplines:
 
 **Moving from OSF:** Paste an OSF project's address and its people, components, wiki, file list, history and registered plans come into a Museion project. Everyone credited on OSF stays credited, and files can be copied to Plajah Drive and matched to OSF's fingerprints.
 
-**Statistics:** Guided tests, analysis of variance, 22 fitted curves, survival curves, counts and correlation, mixed models for repeated measures, and sample size planning, with figures, a methods sentence and R code. Checked against R.
+**Statistics:** Guided tests, analysis of variance, 22 fitted curves, survival curves, counts and correlation, mixed models for repeated measures, groups inside groups and yes/no results, and sample size planning, with figures, a methods sentence and R code. Checked against R.
 
 **Tools for your subject (Tutto):** One row above the page holds only the tools for what you are making: everyday, creative, teaching, research, maths, science or engineering. Tutto can suggest the set from the words on the page, on the device, and says why. Every other tool is under More.
 
-**Citing and LaTeX (Tutto):** Type @ to cite while writing. Ten journal styles, a reference list that keeps itself right, equations, and LaTeX out with its .bib and pictures.
+**Citing and LaTeX (Tutto):** Type @ to cite while writing. Thousands of journal styles, footnotes, a reference list that keeps itself right, equations, and LaTeX out with its .bib and pictures.
 
 **Files, DNA and freezers:** Files open inside the project, including 3D models and DNA sequences. Boxes, racks and plates are drawn place by place.
 
-**Assemblies (Build, CAD room):** Standard bolts, bearings, gears, motors and frame parts, joined with moving joints, with a clash check, a parts list with weights, and STL, 3MF or GLB out.
+**Assemblies (Build, CAD room):** Standard bolts, bearings, gears, motors and frame parts, joined with moving joints, with a clash check, a parts list with weights, a strength check for steady loads, and STEP, STL, 3MF or GLB out.
+
+**Drawing Check (Build and Museion):** Drop in every drawing and document for a building or product. It finds what does not add up and rings it on the sheet, builds a 3D model, runs rain, snow, wind and heat over it, compares trades and survey, and gives a rough cost with alternatives. On the device. See `docs/DRAWING_CHECK.md`.
+
+**Learn to read drawings:** Any sheet explained step by step, with the reasons behind the design and small questions along the way.
 
 **Reviewers and AI use:** Papers are matched to people who offered to review, with reasons and no scores. AI use is recorded and turned into the statement journals ask for.
 

@@ -9,7 +9,7 @@ export const LANG_NAME: Record<Lang | 'maths', string> = { maths: 'Compute', pyt
 /** Names a cell asks for, so they can be fetched before it runs. */
 export function asks(c: Pick<TelaComputeCell, 'lang' | 'text'>): { readings: string[]; sheets: string[] } {
   const l = langOf(c), src = c.text.replace(l === 'maths' ? /%.*$/gm : /#.*$/gm, ''), get = (f: string) => [...new Set([...src.matchAll(new RegExp(`\\b${f}\\(\\s*(["'])(.+?)\\1`, 'g'))].map(m => m[2]))];
-  return { readings: get(l === 'maths' ? 'data' : 'readings'), sheets: get('sheet') };
+  const wired = l === 'maths' && /\bdiagram\(/.test(src) ? [...src.matchAll(/:\s*feed\s+from\s+((?:[^'\n]|'')+?)\s*(?:<-[^'\n]*)?(?:@\s*-?[\d.]+\s+-?[\d.]+\s*)?'(?!')/g)].map(m => m[1].replace(/''/g, "'")) : []; return { readings: [...new Set([...get(l === 'maths' ? 'data' : 'readings'), ...wired])], sheets: get('sheet') };
 }
 /** Only a picture carried inside the document itself, never one fetched from somewhere else. */
 export const PICTURE = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
