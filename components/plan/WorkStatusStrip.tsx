@@ -14,7 +14,9 @@ export interface WorkStatusApi {
   add?: (input: any) => Promise<unknown>;
 }
 
-export function WorkStatusStrip({ kind, id, title, pipeline = 'print', api }: {
+export function WorkStatusStrip({ kind, id, title, pipeline = 'print', api, app = 'Tela', verb = 'Print' }: {
+  /** The app's name on the task, and what the suggested task says to do. */
+  app?: string; verb?: string;
   kind: string; id: string; title: string; pipeline?: keyof typeof PIPELINES; api: WorkStatusApi | null;
 }) {
   const [stage, setStage] = useState<string | null>(null);
@@ -58,8 +60,8 @@ export function WorkStatusStrip({ kind, id, title, pipeline = 'print', api }: {
         )}
       </div>
       {tasks.length > 0 && <span className="pl-pill" title={tasks.map(t => t.title).join('\n')}>{open ? `${open} task${open === 1 ? '' : 's'} following` : 'Tasks done ✓'}</span>}
-      <AddToPlanButton compact title={`Print ${title}`} add={api.add}
-        input={{ source: { kind, id, label: `Tela · ${title}` }, doneWhen: pipeline === 'print' ? 'delivered' : steps[steps.length - 1] }}
+      <AddToPlanButton compact title={`${verb} ${title}`} add={api.add}
+        input={{ source: { kind, id, label: `${app} · ${title}` }, doneWhen: pipeline === 'print' ? 'delivered' : steps[steps.length - 1] }}
         label="Add a task that follows this doc" />
     </div>
   );

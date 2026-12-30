@@ -142,6 +142,8 @@ export interface Publication {
   correctionsPolicy?: string;
   /** Membership tiers the outlet set. Written only by the server (POST /api/outlets/:id/membership). */
   membership?: OutletMembership;
+  /** The outlet's website: look, colour, logo and lead story (services/journalist/outletSite.ts). */
+  site?: import('./outletSite').OutletSite;
   createdAt: number;
   updatedAt: number;
 }

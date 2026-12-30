@@ -264,9 +264,9 @@ const Person: React.FC<{ uid: string; onBack: () => void; onOpen: (id: string) =
 // ── Front page ───────────────────────────────────────────────────────────────
 type ListId = 'queue' | 'all' | 'mine';
 const LISTS: readonly (readonly [ListId, string])[] = [['queue', 'Needs reviewers'], ['all', 'All work'], ['mine', 'Yours']];
-const PeerReview: React.FC<{ onBack: () => void; uid?: string; onCheck: () => void }> = ({ onBack, uid, onCheck }) => {
+const PeerReview: React.FC<{ onBack: () => void; uid?: string; onCheck: () => void; /** A paper id, or 'submit'. */ start?: string }> = ({ onBack, uid, onCheck, start }) => {
   const [list, setList] = useState<ListId>('queue'), [field, setField] = useState(''), [papers, setPapers] = useState<PaperCard[] | null>(null), [err, setErr] = useState('');
-  const [open, setOpen] = useState<{ paper?: string; person?: string; submit?: boolean }>({});
+  const [open, setOpen] = useState<{ paper?: string; person?: string; submit?: boolean }>(!start ? {} : start === 'submit' ? { submit: !!uid } : { paper: start });
   const home = !open.paper && !open.person && !open.submit;
   const load = useCallback(() => { setErr(''); setPapers(null); let live = true; museionApi.papers({ discipline: field, queue: list === 'queue' }).then(r => live && setPapers(r.papers)).catch(e => live && setErr(e.message)); return () => { live = false; }; }, [field, list]);
   useEffect(() => (home ? load() : undefined), [home, load]);

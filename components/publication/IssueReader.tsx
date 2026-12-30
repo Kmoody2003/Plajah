@@ -48,7 +48,7 @@ const IssueReader: React.FC<{ issueId: string; onBack: () => void }> = ({ issueI
       <header className="sticky top-0 z-20 flex flex-wrap items-center gap-3 border-b border-white/10 bg-[#14110e]/95 px-4 py-3 backdrop-blur">
         <button onClick={onBack} aria-label="Back" className="rounded-full p-1.5 hover:bg-white/10"><ArrowLeft size={18} /></button>
         <div className="min-w-0">
-          <p className="truncate font-serif text-lg font-bold">{issue.publicationName}</p>
+          <button type="button" title="See the outlet's website" className="block max-w-full truncate text-left font-serif text-lg font-bold hover:underline" onClick={() => window.dispatchEvent(new CustomEvent('plajah:openOutlet', { detail: { publicationId: issue.publicationId } }))}>{issue.publicationName}</button>
           <p className="text-[11px] text-white/50">Vol. {issue.volume}, No. {issue.number} · {formatIssueDate(issue.date)} · {frames.length} pages{issue.tier === 'student' ? ' · student publication' : ''}</p>
         </div>
         <div className="ml-auto flex items-center gap-2">

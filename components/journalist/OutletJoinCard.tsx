@@ -10,6 +10,8 @@ interface Props {
   reason?: 'SIGNED_OUT' | 'NOT_MEMBER' | 'MEMBERSHIP_ENDED';
   signedIn: boolean;
   onSignIn?: () => void;
+  /** On the outlet's own website rather than in place of a story. */
+  page?: boolean;
 }
 
 /** Where every dollar of a membership goes. Shown before anyone pays (honest pricing). */
@@ -20,7 +22,7 @@ export const SplitLine: React.FC<{ split: TierSplit; outletName: string }> = ({ 
 );
 
 /** Shown in place of a members-only story's body: the preview, then the outlet's own tiers and prices. */
-export const OutletJoinCard: React.FC<Props> = ({ publicationId, preview, reason, signedIn, onSignIn }) => {
+export const OutletJoinCard: React.FC<Props> = ({ publicationId, preview, reason, signedIn, onSignIn, page }) => {
   const [view, setView] = useState<OutletMembershipView | null | 'loading'>('loading');
   const [cycle, setCycle] = useState<'MONTHLY' | 'ANNUAL'>('MONTHLY');
   const [busy, setBusy] = useState('');
@@ -43,7 +45,7 @@ export const OutletJoinCard: React.FC<Props> = ({ publicationId, preview, reason
   const v = view === 'loading' ? null : view;
   const anyAnnual = !!v?.tiers.some(t => t.annualCents);
   return (
-    <section aria-label="Members-only story" className="flex flex-col gap-5">
+    <section aria-label={page ? 'Membership' : 'Members-only story'} className="flex flex-col gap-5">
       {preview && (
         <div className="relative">
           {preview.split(/\n{2,}/).map((p, i) => <p key={i} className="text-lg leading-relaxed opacity-80 mb-4 whitespace-pre-wrap">{p}</p>)}
@@ -51,12 +53,12 @@ export const OutletJoinCard: React.FC<Props> = ({ publicationId, preview, reason
         </div>
       )}
       <div className="rounded-2xl p-5 flex flex-col gap-4" style={{ border: '1px solid var(--pj-border, rgba(255,255,255,.12))', background: 'var(--pj-glass-2, rgba(255,255,255,.04))' }}>
-        <p className="font-black uppercase tracking-widest text-xs flex items-center gap-2"><Lock size={13} /> Members-only story</p>
+        {page ? <h2 className="text-3xl font-bold">Become a member</h2> : <p className="font-black uppercase tracking-widest text-xs flex items-center gap-2"><Lock size={13} /> Members-only story</p>}
         {view === 'loading' && <Loader2 className="animate-spin opacity-60" />}
         {view !== 'loading' && (!v || !v.tiers.length) && <p className="text-sm opacity-80">This story is for the outlet's members. The outlet has not opened memberships yet.</p>}
         {v && v.tiers.length > 0 && (
           <>
-            <p className="text-sm">{reason === 'MEMBERSHIP_ENDED' ? `Your ${v.name} membership has ended. Rejoin to keep reading.` : `Become a member of ${v.name} to read the whole story.`} Your money goes straight to {v.name}.</p>
+            <p className="text-sm">{reason === 'MEMBERSHIP_ENDED' ? `Your ${v.name} membership has ended. Rejoin to keep reading.` : page ? `Members of ${v.name} read every story.` : `Become a member of ${v.name} to read the whole story.`} Your money goes straight to {v.name}.</p>
             {anyAnnual && (
               <div className="flex gap-2 text-xs" role="radiogroup" aria-label="Billing">
                 {(['MONTHLY', 'ANNUAL'] as const).map(c => (

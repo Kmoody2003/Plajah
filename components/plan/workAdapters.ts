@@ -15,7 +15,7 @@ import type { TelaBlock, TelaDoc, TelaWriterDevice } from '../../types';
 /** Which app a view belongs to (for the companion panel). */
 const VIEW_APP: Record<string, WorkApp> = {
   TELA: 'tela', FABULA: 'fabula', MELOS: 'chora', MELOS_BEATS: 'chora', PLAJAH_BUILD: 'build',
-  ACADEMIA_COURSES: 'academia', CREATOR_COURSES: 'academia', BUSINESS_DASHBOARD: 'business',
+  ACADEMIA_COURSES: 'academia', CREATOR_COURSES: 'academia', BUSINESS_DASHBOARD: 'business', PUBLICATION_STUDIO: 'newsstand', JOURNALIST_DESK: 'newsstand',
 };
 export const appForView = (view: string): WorkApp | null => VIEW_APP[view] ?? null;
 
@@ -194,6 +194,9 @@ export async function openLink(l: PlanLink): Promise<void> {
       window.dispatchEvent(new CustomEvent(OPEN_BUILD_EVENT, { detail: req }));
       return;
     }
+    case 'newsstand':
+      window.dispatchEvent(new CustomEvent('plajah:openPublicationStudio', { detail: { tier: p.tier, start: { publicationId: p.publicationId, issueId: p.issueId ?? l.id } } }));
+      return;
     default:
       if (l.view) window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: l.view, params: p } }));
   }

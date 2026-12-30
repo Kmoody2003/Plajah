@@ -1,0 +1,23 @@
+// Stands in for services/publication/periodicalStore.ts: same functions, kept in this tab's memory.
+import type { Periodical, PeriodicalIssue } from '../../services/publication/types';
+import { ARTICLES, ISSUES, PUBS } from './example';
+const EMPTY = location.hash.includes('empty');
+let pubs: Periodical[] = EMPTY ? [] : PUBS, issues: PeriodicalIssue[] = EMPTY ? [] : ISSUES; const follows = new Set<string>();
+(window as any).__lab = { pubs: () => pubs, issues: () => issues };
+export const MAX_ISSUE_BUNDLE_BYTES = 850_000;
+export const listMyPeriodicals = async () => pubs.filter(p => p.ownerId === 'you');
+export const savePeriodical = async (p: Periodical) => { p = { ...p, ownerId: p.ownerId || 'you' }; pubs = pubs.some(x => x.id === p.id) ? pubs.map(x => (x.id === p.id ? p : x)) : [p, ...pubs]; return p; };
+export const getPeriodical = async (id: string) => pubs.find(p => p.id === id) ?? null;
+export const getPeriodicals = async (ids: string[]) => pubs.filter(p => ids.includes(p.id));
+export const loadOutlet = async (id: string) => { const pub = await getPeriodical(id); return pub && { pub, articles: ARTICLES.filter(a => a.publicationId === id), issues: issues.filter(i => i.publicationId === id && i.status === 'published') }; };
+export const saveOutletSite = async (id: string, site: any) => { pubs = pubs.map(p => (p.id === id ? { ...p, site } : p)); };
+export const listIssuesForStaff = async () => issues.filter(i => i.staffUids.includes('you'));
+export const saveIssue = async (i: PeriodicalIssue) => { issues = issues.some(x => x.id === i.id) ? issues.map(x => (x.id === i.id ? i : x)) : [i, ...issues]; };
+export const deleteIssue = async (id: string) => { issues = issues.filter(i => i.id !== id); };
+export const fileStoryToIssue = async () => {}; export const setAdviserApproval = async () => false;
+export const publishIssueEdition = async (i: PeriodicalIssue) => { await saveIssue({ ...i, status: 'published' }); return { ok: true }; };
+export const loadPublishedIssue = async () => null;
+export const listPublishedIssues = async () => issues.filter(i => i.status === 'published');
+export const isFollowing = async (id: string) => follows.has(id);
+export const setFollowing = async (id: string, on: boolean) => { if (on) follows.add(id); else follows.delete(id); return true; };
+export const followedPublicationIds = async () => [...follows];

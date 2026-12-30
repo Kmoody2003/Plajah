@@ -226,6 +226,8 @@ import { TelaPagesSidebar } from './TelaPagesSidebar';
 // reference-embed and the flying menu share one code path with the canvas.
 import { getPresetMeta } from './telaOps';
 import { WorkStatusStrip } from '../plan/WorkStatusStrip';
+import type { WriteKind } from '../writing/StartWriting';
+const StartWriting = React.lazy(() => import('../writing/StartWriting'));
 import { announceWork } from '../plan/workLauncher';
 import { isScriptWriter } from '../../services/script/screenplay';
 import { writerCoalesce } from './writer/writerModel';
@@ -3011,6 +3013,11 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     openDoc(next); setShowHome(false); if(kind==='BOARD')setPosture('BOARD');
   };
 
+  // Letters, papers and newsletters start from the template sheet (components/writing/StartWriting.tsx), the same one the Newsstand opens.
+  const [writing, setWriting] = useState<WriteKind | null>(null);
+  const writingSheet = writing && <React.Suspense fallback={null}><StartWriting kind={writing} uid={auth.currentUser?.uid} onClose={() => setWriting(null)} onArticle={() => window.dispatchEvent(new CustomEvent('plajah:openArticleEditor'))}
+    onDoc={async made => { if (!made) { await createHomeDocument('BLANK'); return; } const cur = docRef.current; if (cur) await saveTelaDoc(cur); if (!(await saveTelaDoc(made)).ok) throw new Error('This device could not save the document. Free some space and try again.'); openDoc(made); setShowHome(false); }} /></React.Suspense>;
+
   const createMobileDesignDoc = async (title = 'Untitled design') => {
     const cur = docRef.current; if (cur) await saveTelaDoc(cur);
     const ownerId = auth.currentUser?.uid || 'local';
@@ -3062,11 +3069,11 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       [/\b(comic|manga|graphic novel|storyboard)/, 'Opened a comic page with panels.', () => { if (!activeFrame?.isComicPage) addComicPageFrame('action-4-grid'); setStudioRightTab('comic'); }],
       [/\b(r[eé]sum[eé]|cv|portfolio)\b/, 'Started a résumé from a template.', () => void createHomeDocument('RESUME')],
       [/\b(lesson|worksheet|syllabus|class plan)/, 'Started a lesson plan.', () => void createHomeDocument('LESSON')],
-      [/\b(newsletter|bulletin)/, 'Started a newsletter.', () => void createHomeDocument('NEWSLETTER')],
+      [/\b(newsletter|bulletin)/, 'Pick a newsletter template, or start blank.', () => setWriting('newsletter')],
       [/\b(proposal|pitch|grant)/, 'Started a proposal.', () => void createHomeDocument('PROPOSAL')],
       [/\b(screenplay|script|treatment|novel|short story)/, 'Started a story treatment. The Writing studio is under More tools for long drafts.', () => void createHomeDocument('SCREENPLAY')],
       [/\b(research|thesis|lab notes|study notes)/, 'Started a research notebook.', () => void createHomeDocument('RESEARCH')],
-      [/\b(report|essay|paper)\b/, 'Started a report.', () => void createHomeDocument('REPORT')],
+      [/\b(report|essay|paper)\b/, 'Pick a paper template, or start blank.', () => setWriting('paper')],
       [/\b(song|lyric)/, 'Added a songwriting page.', addSongwritingPage],
       [/\b(poem|poetry|verse)/, 'Added a poetry page.', addPoetryPage],
       [/\b(spreadsheet|budget|sheet|invoice|ledger)/, 'Added a spreadsheet.', addGridSheet],
@@ -3078,7 +3085,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       [/\b(photo|picture|image|retouch|edit (a|my) pic)/, 'Added an image canvas with layers. Drop a photo onto it to start.', addImageCanvas],
       [/\b(slides?|presentation|deck|story post|reel|thumbnail)/, 'Added a screen-size frame.', addScreenFrame],
       [/\b(poster|flyer|logo|card|invitation|banner|sticker|t-?shirt|design|brochure|menu)/, 'Added a design artboard. Ready-made designs are open to choose from.', () => { addVectorArtboard(); setStudioCreativeLibraryOpen(true); }],
-      [/\b(letter|document|doc|memo|page)\b/, 'Added a writing page.', addWriterPage],
+      [/\b(cover letter|letter|memo)\b/, 'Pick a letter template, or start blank.', () => setWriting('letter')],
+      [/\b(document|doc|page)\b/, 'Added a writing page.', addWriterPage],
     ];
     const hit = routes.find(([re]) => has(re));
     setMakePrompt('');
@@ -4332,6 +4340,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   if (showHome) {
     return <>
+      {writingSheet}
       <input ref={fileRef} type="file" accept={`${SUPPORTED_IMPORT_ACCEPT},${DOCUMENT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`} className="hidden" onChange={e => { const file=e.target.files?.[0]; if(file)void handleImportFile(file); e.target.value=''; }}/>
       {designImport && <React.Suspense fallback={null}><DesignImportDialog state={designImport} onClose={() => setDesignImport(null)} onOpenSmart={(id, name) => void openImportedSmartObject(id, name)}/></React.Suspense>}
       {libraryPanel && <React.Suspense fallback={null}><TelaLibraryPanel initialTab={libraryPanel.tab} note={libraryPanel.note} onClose={() => setLibraryPanel(null)} onPlaceShape={placeLibraryShape} onUseColor={useLibraryColor} onUsePattern={p => void useLibraryPattern(p)} onUseBrush={useLibraryBrush}/></React.Suspense>}
@@ -4345,6 +4354,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           onOpen={id => void openCanvas(id)}
           onCreateNewDesign={() => void createMobileDesignDoc('Untitled design')}
           onCreateDoc={kind => void createHomeDocument(kind)}
+          onTemplates={setWriting}
           onCreatePoster={() => void createMobileDesignDoc('Untitled poster')}
           onCreateComic={() => void createMobileComicDoc()}
           onOpenPdf={() => setPdfReader({ source: null })}
@@ -4355,7 +4365,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           onBack={onBack}
         />
       ) : (
-        <TelaHome recent={canvasList || []} viewerUid={auth.currentUser?.uid || null} memberOrgIds={memberOrgIds} orgNames={orgNames} onOpen={id => void openCanvas(id)} onCreate={kind => void createHomeDocument(kind)} onChooseStyle={entry => void createStyleDocument(entry)} onChoosePublication={template => void createPublicationDocument(template)} onChooseTemplate={template => void createTemplateDocument(template)} onImport={() => fileRef.current?.click()} onOpenMerch={() => setMerchStudioOpen(true)} onOpenStoryIntel={() => setStoryIntel({})} onOpenArgilla={() => setArgillaOpen({})} onOpenCad={() => setCadOpen({})} onOpenBio={() => setBioOpen({})} onOpenElec={() => setElecOpen({})} onOpenSew={() => setSewOpen(true)} onOpenPdf={() => setPdfReader({ source: null })} onCreateShow={() => void createShowDocument()} onBack={onBack}/>
+        <TelaHome recent={canvasList || []} viewerUid={auth.currentUser?.uid || null} memberOrgIds={memberOrgIds} orgNames={orgNames} onOpen={id => void openCanvas(id)} onCreate={kind => void createHomeDocument(kind)} onTemplates={setWriting} onChooseStyle={entry => void createStyleDocument(entry)} onChoosePublication={template => void createPublicationDocument(template)} onChooseTemplate={template => void createTemplateDocument(template)} onImport={() => fileRef.current?.click()} onOpenMerch={() => setMerchStudioOpen(true)} onOpenStoryIntel={() => setStoryIntel({})} onOpenArgilla={() => setArgillaOpen({})} onOpenCad={() => setCadOpen({})} onOpenBio={() => setBioOpen({})} onOpenElec={() => setElecOpen({})} onOpenSew={() => setSewOpen(true)} onOpenPdf={() => setPdfReader({ source: null })} onCreateShow={() => void createShowDocument()} onBack={onBack}/>
       )}
     </>;
   }

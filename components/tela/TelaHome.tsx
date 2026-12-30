@@ -12,6 +12,8 @@ import { openLessonLibrary } from '../../services/lessonLibraryNav';
 import type { TelaDocMeta, TelaVectorObject } from '../../types';
 import { filterRecents, isSharedWithMe, orgChoices, type RecentScope } from '../../services/tela/recentScope';
 import type { TelaStyleEra } from '../../services/telaStyleEraLibrary';
+import { TemplateShelf } from '../writing/TemplateShelf';
+import type { WriteKind } from '../writing/StartWriting';
 import type { TelaPublicationTemplate } from '../../services/telaPublicationTemplates';
 import TelaTemplateGallery from './TelaTemplateGallery';
 import TelaChannelDial from './TelaChannelDial';
@@ -260,6 +262,7 @@ export default function TelaHome({
   onCreateShow,
   onOpenBio,
   onBack,
+  onTemplates,
   viewerUid = null,
   memberOrgIds = [],
   orgNames = {},
@@ -272,6 +275,8 @@ export default function TelaHome({
   orgNames?: Record<string, string>;
   onOpen: (id: string) => void;
   onCreate: (kind: TelaHomeDocumentKind) => void;
+  /** Opens the template sheet at one kind of writing. */
+  onTemplates?: (kind: WriteKind) => void;
   onChooseStyle: (style: TelaStyleEra) => void;
   onChoosePublication: (template: TelaPublicationTemplate) => void;
   onChooseTemplate: (template: TelaDesignTemplate) => void;
@@ -1162,6 +1167,8 @@ export default function TelaHome({
             )}
           </ScrollReveal>
         </section>
+
+        {onTemplates && <TemplateShelf onPick={onTemplates} />}
 
         {/* ── THE BELOVED FIRST CALL TO ACTION: START BY DOCUMENT TYPE (LARGE VISUAL STATEMENT) ─────── */}
         <section className="my-10">

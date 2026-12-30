@@ -125,6 +125,7 @@ const ArticleView: React.FC<ArticleViewProps> = ({ article: articleProp, onBack,
                 <PlajahPlusPill creatorId={article.authorId} creatorName={article.authorName} size="XS" />
               </div>
               <p className="text-[8px] font-bold opacity-40 uppercase tracking-widest">{formatTime(article.timestamp)}</p>
+              {article.publicationId && <button type="button" className="mt-0.5 text-[14px] font-semibold underline underline-offset-2" onClick={() => window.dispatchEvent(new CustomEvent('plajah:openOutlet', { detail: { publicationId: article.publicationId } }))}>See the outlet</button>}
             </div>
           </div>
         </div>

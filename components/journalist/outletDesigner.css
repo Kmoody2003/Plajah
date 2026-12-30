@@ -1,0 +1,40 @@
+/* Outlet page shell and its designer panel. Tokens from Plajah. */
+.op { position: fixed; inset: 0; z-index: 80; display: flex; background: var(--bg-color); }
+.op > .os { flex: 1; min-width: 0; }
+.od { width: 360px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--pj-border-strong); background: var(--bg-color); color: var(--text-primary); font: 400 15px/1.45 Inter, sans-serif; }
+.od header { display: flex; align-items: center; justify-content: space-between; padding: 14px 10px 10px 20px; }
+.od h2 { margin: 0; font: 800 22px Outfit, sans-serif; letter-spacing: -.02em; }
+.od-body { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 24px; padding: 6px 20px 24px; }
+.od fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.od legend, .od-field { font-weight: 600; font-size: 14px; padding: 0; }
+.od legend { margin-bottom: 8px; }
+.od-field { display: grid; gap: 6px; }
+.od fieldset > p { margin: 8px 0 0; font-size: 14px; color: var(--on-surface-variant); }
+.od-looks { display: grid; gap: 6px; }
+.od-looks button { display: flex; align-items: center; gap: 14px; padding: 8px; border: 1px solid transparent; border-radius: 14px; background: none; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.od-looks button:hover { background: var(--pj-glass-2); }
+.od-looks button[aria-pressed=true] { background: var(--pj-glass-3); border-color: var(--pj-border-strong); }
+.od-looks span { color: var(--on-surface-variant); }
+.od-looks strong { display: block; font-size: 15px; color: var(--text-primary); }
+.od-looks i { flex: none; width: 66px; height: 54px; padding: 5px; display: grid; gap: 3px; border-radius: 6px; background: #f4f4f0; }
+.od-looks i b { background: #8b8b86; border-radius: 1px; }
+.od-looks i[data-look=broadsheet] { grid-template: 8px 1fr 1fr / 2fr 1fr; } .od-looks i[data-look=broadsheet] b:first-child { grid-column: 1 / -1; background: #141414; } .od-looks i[data-look=broadsheet] b:nth-child(2) { grid-row: span 2; }
+.od-looks i[data-look=magazine] { background: #101512; grid-template: 1fr 14px / 1fr 1fr 1fr; padding: 0 0 4px; } .od-looks i[data-look=magazine] b:first-child { grid-column: 1 / -1; background: #6d7a72; }
+.od-looks i[data-look=daily] { grid-template: 1fr 1fr / 2fr 1fr; } .od-looks i[data-look=daily] b:first-child { grid-row: span 2; background: #3b2bff; } .od-looks i[data-look=daily] b:last-child { display: none; }
+.od-looks i[data-look=letter] { grid-template: 14px 6px 6px 6px / 1fr; padding-inline: 16px; align-content: center; } .od-looks i[data-look=letter] b:first-child { background: #0a7a5a; }
+.od-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.od-colors button { width: 44px; height: 44px; border-radius: 99px; border: 4px solid var(--bg-color); box-shadow: 0 0 0 1px var(--pj-border-strong); cursor: pointer; }
+.od-colors button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--text-primary); }
+.od-colors label { position: relative; width: 44px; height: 44px; border-radius: 99px; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); overflow: hidden; }
+.od-colors input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.od-colors label:focus-within, .od-looks button:focus-visible, .od-colors button:focus-visible { outline: 3px solid var(--pj-orange); outline-offset: 2px; }
+.od-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.od footer { padding: 14px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--pj-border); }
+.od footer p { margin: 0 0 10px; color: var(--pj-danger); }
+.op-wait { margin: auto; display: grid; gap: 14px; justify-items: center; color: var(--text-primary); font: 500 16px Inter, sans-serif; }
+@media (max-width: 860px) {
+  .op { flex-direction: column; }
+  .od { width: 100%; height: 56dvh; border-left: 0; border-top: 1px solid var(--pj-border-strong); }
+}
+.od :is(.pj-btn, .pj-input) { font: 500 15px/1.3 Inter, sans-serif; letter-spacing: 0; }
+.od { --on-surface-variant: color-mix(in srgb, var(--text-primary) 70%, transparent); }

@@ -1260,18 +1260,22 @@ const App: React.FC = () => {
 
   // Periodicals: the Publication Studio (student or pro tier) and the Lorea issue reader.
   const [publicationTier, setPublicationTier] = useState<'student' | 'pro'>('pro');
-  const [publicationStart, setPublicationStart] = useState<{ kind?: string; name?: string } | undefined>();
+  const [publicationStart, setPublicationStart] = useState<{ kind?: string; name?: string; publicationId?: string; issueId?: string } | undefined>();
+  const [publicationDesign, setPublicationDesign] = useState(false);
   const [podcastTitle, setPodcastTitle] = useState('');
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   useEffect(() => {
     const openStudio = (e: Event) => { setPublicationTier((e as CustomEvent)?.detail?.tier === 'student' ? 'student' : 'pro'); setPublicationStart((e as CustomEvent)?.detail?.start); setView('PUBLICATION_STUDIO'); };
     const openIssue = (e: Event) => { const id = (e as CustomEvent)?.detail?.issueId; if (id) { setOpenIssueId(id); setView('ISSUE_READER'); } };
+    // An outlet's website (components/journalist/PublicationPage.tsx), optionally with its designer open.
+    const openOutlet = (e: Event) => { const d = (e as CustomEvent)?.detail; if (d?.publicationId) { setPublicationPageId(d.publicationId); setPublicationDesign(!!d.design); setView('PUBLICATION_PAGE'); } };
     // Content HQ "Start an article with it": opens the editor on an unsaved draft (cover photo already in place).
     const openArticleEditor = (e: Event) => { const a = (e as CustomEvent)?.detail?.article; setEditingArticle(a || null); setView('ARTICLE_EDITOR'); };
     window.addEventListener('plajah:openPublicationStudio', openStudio);
     window.addEventListener('plajah:openIssue', openIssue);
+    window.addEventListener('plajah:openOutlet', openOutlet);
     window.addEventListener('plajah:openArticleEditor', openArticleEditor);
-    return () => { window.removeEventListener('plajah:openPublicationStudio', openStudio); window.removeEventListener('plajah:openIssue', openIssue); window.removeEventListener('plajah:openArticleEditor', openArticleEditor); };
+    return () => { window.removeEventListener('plajah:openPublicationStudio', openStudio); window.removeEventListener('plajah:openIssue', openIssue); window.removeEventListener('plajah:openOutlet', openOutlet); window.removeEventListener('plajah:openArticleEditor', openArticleEditor); };
   }, [setView]);
 
   // Create an event from anywhere: profile, org, business, school, teacher (components/events/CreateEventButton.tsx)
@@ -7544,7 +7548,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             {view === 'PUBLICATION_PAGE' && publicationPageId && (
               <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-[#D0BCFF]/30 border-t-[#D0BCFF] rounded-full animate-spin" /></div>}>
                 <PublicationPage
+                  key={publicationPageId}
                   publicationId={publicationPageId}
+                  design={publicationDesign}
                   currentUser={userProfile}
                   onBack={() => setView('ARTICLES')}
                   onSelectArticle={(a) => { setSelectedArticle(a); setView('ARTICLE_VIEW'); }}
@@ -8882,11 +8888,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             )}
             {view === 'PUBLICATION_STUDIO' && (
               <Suspense fallback={null}>
-                <div className="min-h-full bg-[#0b0908] px-4 py-6 text-white sm:px-8">
-                  <button onClick={() => goBack(publicationTier === 'student' ? 'JOURNALISM_SCHOOL' : 'JOURNALIST_DESK')} className="mb-4 rounded-full border border-white/10 px-4 py-2 text-xs font-black uppercase tracking-widest text-white/60">← Back</button>
-                  <h1 className="mb-1 font-serif text-3xl font-black">Publication Studio</h1>
-                  <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : 'Run a periodical: masthead, issues, layout in Tela, print-ready files and Lorea distribution.'}</p>
-                  <PublicationStudio tier={publicationTier} start={publicationStart} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
+                <div className="ps-shell">
+                  <header><button type="button" className="pj-btn pj-btn--ghost pj-btn--md" onClick={() => goBack(publicationTier === 'student' ? 'JOURNALISM_SCHOOL' : 'ARTICLES')}>Back</button><h1>Publication Studio</h1></header>
+                  <PublicationStudio key={publicationTier} tier={publicationTier} start={publicationStart} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
                 </div>
               </Suspense>
             )}

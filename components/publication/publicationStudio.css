@@ -1,0 +1,19 @@
+/* Publication Studio. Tokens from Plajah. */
+.ps { display: grid; gap: 20px; color: var(--text-primary); font-family: Inter, sans-serif; }
+@media (min-width: 1200px) { .ps { grid-template-columns: 300px minmax(0, 1fr); } }
+/* The class paper sits inside the Journalism School, which is dark in every theme. */
+.ps[data-tier=student] { --text-primary: #fff; --on-surface-variant: rgb(255 255 255 / .68); --pj-border: rgb(255 255 255 / .12); --pj-border-strong: rgb(255 255 255 / .24); --pj-glass-1: rgb(255 255 255 / .04); --pj-glass-2: rgb(255 255 255 / .07); --pj-glass-3: rgb(255 255 255 / .1); }
+.ps-h { margin: 0; font: 700 19px/1.25 Outfit, sans-serif; letter-spacing: -.01em; }
+.ps-bar { width: 160px; height: 8px; appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: var(--pj-glass-3); }
+.ps-bar::-webkit-progress-bar { background: var(--pj-glass-3); }
+.ps-bar::-webkit-progress-value { background: var(--pj-success); }
+.ps-bar::-moz-progress-bar { background: var(--pj-success); }
+.ps button:focus-visible { outline: 3px solid var(--pj-orange); outline-offset: 2px; }
+.ps-shell { min-height: 100%; padding: 20px clamp(16px, 4vw, 48px) 60px; color: var(--text-primary); font-family: Inter, sans-serif; }
+.ps-shell > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; max-width: 1320px; margin: 0 auto 22px; }
+.ps-shell h1 { margin: 0; font: 800 clamp(26px, 3vw, 36px)/1.1 Outfit, sans-serif; letter-spacing: -.03em; }
+.ps-shell > header p { flex-basis: 100%; margin: 0; color: var(--on-surface-variant); font-size: 16px; }
+.ps-shell > .ps { max-width: 1320px; margin-inline: auto; }
+:is(.ps, .ps-shell) .pj-btn { font: 600 15px/1 Inter, sans-serif; letter-spacing: 0; }
+.ps .pj-input { font: 400 15px/1.3 Inter, sans-serif; letter-spacing: 0; }
+.ps-shell { --on-surface-variant: color-mix(in srgb, var(--text-primary) 70%, transparent); }

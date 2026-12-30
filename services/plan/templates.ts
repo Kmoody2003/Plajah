@@ -185,6 +185,16 @@ export const PLAN_TEMPLATES: PlanTemplate[] = [
     ],
   },
   {
+    id: 'publication-issue', name: 'Magazine or newspaper issue', group: 'Creators', color: 'orange', anchor: 'Issue date',
+    blurb: 'Story list to printed and published. To have it follow a real issue, make the plan from the Publication Studio.',
+    suggest: t => inWeeks(t, 4),
+    tasks: [
+      { title: 'Set the story list', offset: -26, priority: 'high' }, { title: 'Assign reporters and photographers', offset: -23 }, { title: 'First drafts in', offset: -13, priority: 'high' },
+      { title: 'Edit and fact-check', offset: -10 }, { title: 'Copy edit, headlines and captions', offset: -7 }, { title: 'Lay out the pages', offset: -5 }, { title: 'Proof every page', offset: -3 },
+      { title: 'Sign off the issue', offset: -2, priority: 'high' }, { title: 'Send to print', offset: -1 }, { title: 'Publish', offset: 0, priority: 'high' },
+    ],
+  },
+  {
     id: 'semester-unit', name: 'Class unit', group: 'Life & school', color: 'lilac', anchor: 'Unit starts',
     blurb: 'Plan, teach, assess and reflect on a teaching unit.',
     suggest: t => inWeeks(t, 2),

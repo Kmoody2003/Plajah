@@ -37,7 +37,7 @@ test('effectiveStatus: SCHEDULED turns into PUBLISHED on its own once the time p
 // Guard: a reader that stops referencing the helper would silently leak embargoed articles.
 const READERS: Array<[string, RegExp]> = [
   ['services/backendService.ts', /visibleToReader/],              // listenToGlobalArticles + fetchArticleById
-  ['components/journalist/PublicationPage.tsx', /visibleToReader/],
+  ['services/publication/periodicalStore.ts', /\.filter\(a => visibleToReader\(a, viewerUid\)\)/],   // an outlet's website (loadOutlet)
   ['services/journalist/feedGenerators.ts', /embargoUntil/],        // RSS / Atom / Apple News / email
   ['routes/articleFeeds.ts', /embargoUntil/],                       // single-article routes
   ['server.ts', /embargoUntil/],                                    // share-card (OG) route

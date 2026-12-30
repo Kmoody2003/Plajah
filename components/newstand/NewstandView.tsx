@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { isFeedLive } from '../../services/liveFeedLiveness';
-const PeriodicalShelf = React.lazy(() => import('../publication/PeriodicalShelf'));
-import { motion, AnimatePresence } from 'motion/react';
-import { Newspaper, Globe, Zap, Radio, TrendingUp, ExternalLink, RefreshCw, Mic, Pen, Search, Heart, Share2, X, Plus } from 'lucide-react';
+import { NewsstandBar } from './NewsstandBar';
+import NewsstandFront from './NewsstandFront';
+import type { WriteKind } from '../writing/StartWriting';
+const StartWriting = React.lazy(() => import('../writing/StartWriting'));
+import { motion } from 'motion/react';
+import { Zap, ExternalLink, X, Plus } from 'lucide-react';
 import { fetchNewsFromRSS, prefetchNewsCategories } from '../../services/rssService';
-import ArticlesFeed from '../ArticlesFeed';
 import { PodcastsView } from '../PodcastsView';
 import { UserProfile, Article, LiveFeed } from '../../types';
 import { fetchAllLiveFeeds } from '../../services/backendService';
@@ -24,16 +26,6 @@ type NewsItem = {
   date?: string; // alias used in templates
   category: string;
 };
-
-const CATEGORIES = [
-  { id: 'COMMUNITY_ARTICLES', label: 'Community Articles', icon: Newspaper },
-  { id: 'PODCASTS', label: 'Podcasts', icon: Mic },
-  { id: 'LIVE_NEWS', label: 'Live News', icon: Radio },
-  { id: 'GENERAL', label: 'Global News', icon: Globe },
-  { id: 'SPORTS_ALL', label: 'Plajah Sports', icon: Zap },
-  { id: 'SCIENCE', label: 'Science & Research', icon: Radio },
-  { id: 'FINANCE', label: 'Markets & Finance', icon: TrendingUp }
-];
 
 const NEWS_SUBCATS = [
   { id: 'GENERAL_WORLD',         label: 'World' },
@@ -95,7 +87,7 @@ export const NewstandView: React.FC<NewstandViewProps> = ({ onVisitUser, onSelec
   const [scores, setScores] = useState<any[]>([]);
   const [markets, setMarkets] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [bgFeed, setBgFeed] = useState<LiveFeed | null>(null);
+  const [writing, setWriting] = useState<WriteKind | null>(null);
   const [liveNewsFeeds, setLiveNewsFeeds] = useState<LiveFeed[]>([]);
   const [activeSportsTab, setActiveSportsTab] = useState('SPORTS_ALL');
   const [favoriteTeams, setFavoriteTeams] = useState<SavedTeam[]>([]);
@@ -190,7 +182,6 @@ export const NewstandView: React.FC<NewstandViewProps> = ({ onVisitUser, onSelec
     const unsub = fetchAllLiveFeeds((feeds) => {
       const newsFeeds = feeds.filter(f => f.tags?.map(t => t.toLowerCase()).includes('news'));
       setLiveNewsFeeds(newsFeeds);
-      setBgFeed(prev => prev ?? (newsFeeds.length > 0 ? newsFeeds[Math.floor(Math.random() * newsFeeds.length)] : null));
     });
     return () => unsub();
   }, []);
@@ -253,94 +244,12 @@ export const NewstandView: React.FC<NewstandViewProps> = ({ onVisitUser, onSelec
   }, [activeCategory, activeSportsTab, newsSubcat, loadData]);
 
   return (
-    <div className="h-full flex flex-col bg-transparent text-white font-sans overflow-hidden">
-      <header className="relative p-4 sm:p-8 lg:p-12 border-b border-white/5 bg-black/80 backdrop-blur-3xl shrink-0 shadow-[0_10px_40px_rgba(0,0,0,0.5)] overflow-hidden">
-        {bgFeed && (
-          <div className="absolute inset-0 z-0 pointer-events-none opacity-30">
-            <iframe 
-              src={`${bgFeed.url}?autoplay=1&mute=1&controls=0&modestbranding=1&loop=1`} 
-              className="w-full h-full object-cover scale-[1.5]"
-              allow="autoplay; encrypted-media"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/80 to-black/40" />
-          </div>
-        )}
-        <div className="relative z-10 max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-          <div>
-            <div className="flex items-center gap-3 mb-4">
-              <Pen size={20} className="text-small-orange" />
-              <span className="text-[10px] font-black uppercase tracking-[0.3em] opacity-40">Writers Platform</span>
-            </div>
-            <h1 className="text-6xl md:text-[10rem] lg:text-[12rem] font-black uppercase tracking-tighter text-white leading-[0.8] italic select-none">
-              News Stand
-            </h1>
-          </div>
+    <div className="h-full flex flex-col bg-transparent text-[var(--text-primary)] font-sans overflow-hidden">
+      <NewsstandBar tab={activeCategory} onTab={id => (id === 'SPORTS_ALL' ? onNavigate?.('PLAJAH_SPORTS') : setActiveCategory(id))} find={searchQuery} onFind={setSearchQuery} onWrite={() => setWriting('article')} onDesk={onNavigate && currentUser ? () => onNavigate('JOURNALIST_DESK') : undefined} />
+      {writing && <React.Suspense fallback={null}><StartWriting kind={writing} uid={currentUser?.uid} onClose={() => setWriting(null)} onArticle={onNewArticle} returnTo={{ label: 'The Newsstand', view: 'ARTICLES' }} /></React.Suspense>}
 
-          <div className="flex flex-col gap-6">
-            <div className="relative w-full lg:w-96">
-              <Search size={18} className="absolute left-6 top-1/2 -translate-y-1/2 opacity-20" />
-              <input 
-                type="text" 
-                placeholder="Search authors, articles, topics..." 
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-white/5 border border-white/10 rounded-full py-4 pl-16 pr-8 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-small-orange/50 transition-all text-inherit placeholder:opacity-30"
-              />
-            </div>
-            <div className="flex items-center gap-4">
-              <button 
-                onClick={onNewArticle}
-                className="px-8 py-3 bg-[var(--text-primary)] text-[var(--bg-color)] rounded-full text-[10px] font-black uppercase tracking-widest hover:scale-105 transition-all flex items-center gap-2"
-              >
-                <Pen size={14} /> Start Writing
-              </button>
-              {onNavigate && currentUser && (
-                <button
-                  onClick={() => onNavigate('JOURNALIST_DESK')}
-                  className="px-6 py-3 border border-white/15 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-white/10 transition-all"
-                  title="Story pipeline, sources, fact-check, publications"
-                >
-                  Newsroom desk
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="flex gap-2 p-6 overflow-x-auto no-scrollbar border-b border-white/5 shrink-0 z-10 relative bg-black/60 backdrop-blur-xl">
-        {CATEGORIES.map(cat => {
-          const Icon = cat.icon;
-          return (
-            <button
-              key={cat.id}
-              onClick={() => {
-                if (cat.id === 'SPORTS_ALL') {
-                  onNavigate?.('PLAJAH_SPORTS');
-                } else {
-                  setActiveCategory(cat.id);
-                }
-              }}
-              className={`flex items-center gap-3 px-8 py-4 rounded-full text-xs font-black uppercase tracking-widest transition-all ${
-                activeCategory === cat.id ? 'bg-white text-black' : 'bg-white/5 text-white/40 hover:bg-white/10'
-              }`}
-            >
-              <Icon size={16} />
-              {cat.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {activeCategory === 'COMMUNITY_ARTICLES' && <React.Suspense fallback={null}><PeriodicalShelf title="Plajah periodicals — issues from newsrooms and student presses" /></React.Suspense>}
       {activeCategory === 'COMMUNITY_ARTICLES' ? (
-        <ArticlesFeed 
-          onVisitUser={onVisitUser} 
-          onSelectArticle={onSelectArticle} 
-          onNewArticle={onNewArticle} 
-          currentUser={currentUser}
-          searchQuery={searchQuery}
-        />
+        <NewsstandFront find={searchQuery} uid={currentUser?.uid} onArticle={onSelectArticle} onAuthor={onVisitUser} onWrite={setWriting} onDesk={onNavigate ? () => onNavigate('JOURNALIST_DESK') : undefined} />
       ) : activeCategory === 'PODCASTS' ? (
         <div className="flex-1 overflow-y-auto h-full w-full">
           <PodcastsView />

@@ -12,6 +12,8 @@
  *   - TuttoKeyboardTextBar  : Single-row text formatting bar floating above the soft keyboard
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TemplateShelf } from '../writing/TemplateShelf';
+import type { WriteKind } from '../writing/StartWriting';
 import {
   AlignCenter,
   AlignHorizontalJustifyCenter,
@@ -303,6 +305,8 @@ export interface TuttoMobileHomeProps {
   onOpen: (id: string) => void;
   onCreateNewDesign: () => void;
   onCreateDoc: (kind: TelaHomeDocumentKind) => void;
+  /** Opens the template sheet at one kind of writing. */
+  onTemplates?: (kind: WriteKind) => void;
   onCreatePoster: () => void;
   onCreateComic: () => void;
   onOpenPdf: () => void;
@@ -321,6 +325,7 @@ export const TuttoMobileHome: React.FC<TuttoMobileHomeProps> = ({
   onOpen,
   onCreateNewDesign,
   onCreateDoc,
+  onTemplates,
   onCreatePoster,
   onCreateComic,
   onOpenPdf,
@@ -554,6 +559,8 @@ export const TuttoMobileHome: React.FC<TuttoMobileHomeProps> = ({
             ))}
           </div>
         </div>
+
+        {onTemplates && !search && activeTab !== 'templates' && <TemplateShelf onPick={onTemplates} />}
 
         {/* Templates Tab OR Recent Cloud Documents 2-col Card Grid */}
         {activeTab === 'templates' ? (

@@ -7,11 +7,11 @@
 
 import type { PlanColor } from './model';
 
-export type WorkApp = 'tela' | 'fabula' | 'chora' | 'build' | 'academia' | 'business' | 'stage';
+export type WorkApp = 'tela' | 'fabula' | 'chora' | 'build' | 'academia' | 'business' | 'stage' | 'newsstand';
 export type KitId = 'story' | 'song' | 'album' | 'sermon' | 'video' | 'podcast' | 'build' | 'lesson' | 'business' | 'print' | 'deck';
 
 export const WORK_APP_LABEL: Record<WorkApp, string> = {
-  tela: 'Tela', fabula: 'Fabula', chora: 'Chora', build: 'Plajah Build', academia: 'Academia', business: 'Business', stage: 'Stage',
+  tela: 'Tela', fabula: 'Fabula', chora: 'Chora', build: 'Plajah Build', academia: 'Academia', business: 'Business', stage: 'Stage', newsstand: 'Newsstand',
 };
 
 /** One thing to start in another app. `kind` is the adapter key in components/plan/workAdapters.ts. */

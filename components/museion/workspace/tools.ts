@@ -37,7 +37,7 @@ export async function writtenFor(projectId: string): Promise<{ id: string; title
 }
 const safe = (s: string) => s.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`);
 /** Starts a page, paper or board for the project, saved in Tutto. It is not opened yet. */
-export async function startDoc(p: P, uid: string, kind: 'PAGE' | 'PAPER' | 'BOARD', title: string): Promise<string> {
+export async function startDoc(p: P, uid: string, kind: 'PAGE' | 'PAPER' | 'BOARD', title: string, look = ''): Promise<string> {
   const { saveTelaDoc } = await import('../../../services/telaStore'); let doc: TelaDoc;
   if (kind === 'BOARD') {
     const now = Date.now(), k = `${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`, { storyFromBlocks } = await import('../../../services/text/document/blocks'), blocks: TelaBlock[] = [{ id: `b1_${k}`, kind: 'h2', text: title }, { id: `b2_${k}`, kind: 'p', text: p.question }];
@@ -47,6 +47,9 @@ export async function startDoc(p: P, uid: string, kind: 'PAGE' | 'PAPER' | 'BOAR
     const html = kind === 'PAGE' ? `<h1>${safe(title)}</h1><p>${safe(p.title)}. ${new Date().toLocaleDateString(undefined, { dateStyle: 'long' })}. ${safe(p.members.find(m => m.me)?.name ?? '')}</p><h2>Aim</h2><p></p><h2>What I did</h2><p></p><h2>What I saw</h2><p></p><h2>What it means, and what next</h2><p></p>`
       : `<h1>${safe(title)}</h1><p>${safe(names)}</p><h2>Summary</h2><p></p><h2>Introduction</h2>${para(p.question)}<h2>Methods</h2>${para(plan?.method)}<h2>Results</h2>${p.figures.map(f => `<p>${safe(f.title)}: average ${num(f.result.mean, 4)} ${safe(p.sources.find(s => s.id === f.sourceId)?.unit ?? '')} (SD ${num(f.result.sd)}) from ${f.result.used} readings${f.result.dropped ? `, with ${f.result.dropped} far-off readings left out` : ''}.</p>`).join('') || '<p></p>'}<h2>Discussion</h2><p></p><h2>References</h2>${await listed(p.id, safe)}`;
     doc = await paperDoc(html, title, uid, p.id, MADE[kind]);
+    if (look) { // one of Tutto's page designs, over the same words
+      const [{ themeById }, { themeOp }, { applyTelaOp }] = await Promise.all([import('../../../services/tela/docTemplates/library'), import('../../../services/tela/docTemplates/apply'), import('../../tela/telaOps')]), op = themeOp(doc, themeById(look) ?? null, Object.keys(doc.devices)); if (op) doc = applyTelaOp(doc, op);
+    }
   }
   if (!(await saveTelaDoc(doc)).ok) throw new Error('This device could not save the document. Free some space and try again.');
   return doc.id;

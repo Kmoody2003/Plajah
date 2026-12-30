@@ -114,7 +114,9 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
     if (initialDiscipline) { setOpenDiscipline(initialDiscipline as LabsDisciplineId); onDisciplineConsumed?.(); }
   }, [initialDiscipline]); // eslint-disable-line react-hooks/exhaustive-deps
   type LabsTool = 'notebook' | 'citations' | 'formula' | 'grants' | 'teams' | 'integrity' | 'review' | null;
-  const [openTool, setOpenTool] = useState<LabsTool>(null);
+  // The Newsstand opens a paper in Peer Review directly.
+  const [startPaper, setStartPaper] = useState(() => peekResearch()?.paper ?? '');
+  const [openTool, setOpenTool] = useState<LabsTool>(startPaper ? 'review' : null);
   const [refsToCheck, setRefsToCheck] = useState('');
   const [deskOver, setDeskOver] = useState(false);
   const memberUid = currentUser?.uid;
@@ -124,7 +126,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
     clearResearch(); forgetPlace();
     // The address is only a way in: a later visit should not jump back to it. A reviewer's page keeps its link until they leave.
     const at = researchFromAddress(window.location); if (at && !at.review) window.history.replaceState(window.history.state, '', window.location.pathname);
-    const ask = () => { setOpenDiscipline(null); setOpenTool(null); setOpenResearch(peekResearch() ?? {}); clearResearch(); };
+    const ask = () => { const paper = peekResearch()?.paper ?? ''; setOpenDiscipline(null); setStartPaper(paper); setOpenTool(paper ? 'review' : null); setOpenResearch(peekResearch() ?? {}); clearResearch(); };
     window.addEventListener(OPEN_RESEARCH, ask); return () => window.removeEventListener(OPEN_RESEARCH, ask);
   }, []);
 
@@ -183,10 +185,10 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
   if (openTool === 'citations') return <LabsCitationManager currentUser={currentUser} onBack={() => setOpenTool(null)} onCheck={refs => { setRefsToCheck(refs); setOpenTool('integrity'); }} />;
   // Peer Review stays mounted under the Integrity Desk, so checking references never loses a half-written submission.
   if (openTool === 'integrity' || openTool === 'review') {
-    const close = () => { setRefsToCheck(''); setDeskOver(false); setOpenTool(null); };
+    const close = () => { setStartPaper(''); setRefsToCheck(''); setDeskOver(false); setOpenTool(null); };
     return (
       <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm" style={{ color: 'var(--on-surface-variant)' }}>Loading…</div>}>
-        {openTool === 'review' && <div hidden={deskOver}><PeerReview uid={memberUid} onBack={close} onCheck={() => setDeskOver(true)} /></div>}
+        {openTool === 'review' && <div hidden={deskOver}><PeerReview key={startPaper} start={startPaper} uid={memberUid} onBack={close} onCheck={() => setDeskOver(true)} /></div>}
         {(openTool === 'integrity' || deskOver) && <IntegrityDesk signedIn={!!memberUid} initialReferences={refsToCheck} onBack={deskOver ? () => setDeskOver(false) : close} />}
       </React.Suspense>
     );

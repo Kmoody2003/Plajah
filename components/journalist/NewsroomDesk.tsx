@@ -6,6 +6,12 @@ import { canMoveTo, deadlineState, nextStage } from '../../services/journalist/d
 import { STORY_STAGES, type NewsroomStory, type StoryStage } from '../../services/journalist/types';
 import { auth } from '../../services/backendService';
 import { useNewsroomList, type Scope } from './useNewsroom';
+import { AddToPlanButton } from '../plan/AddToPlanButton';
+import { STAGE_LABEL as PLAN_STAGE } from '../../services/plan/signals';
+
+/** Where a story is, in the words Plan uses. A task following the story moves with it, and finishes when it is published. */
+const PLAN_AT: Partial<Record<StoryStage, string>> = { DRAFT: 'drafting', EDIT: 'in_review', LEGAL: 'in_review', SCHEDULED: 'scheduled', PUBLISHED: 'live' };
+const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 const STAGE_COLOR: Record<StoryStage, string> = {
   PITCH: '#9C96B4', ASSIGNED: '#00DAF3', REPORTING: '#06B6D4', DRAFT: '#D0BCFF', EDIT: '#A855F7', LEGAL: '#FF8C00', SCHEDULED: '#F59E0B', PUBLISHED: '#06D6A0',
@@ -45,6 +51,7 @@ export const NewsroomDesk: React.FC<Props> = ({ orgId, scope, onOpenArticle, onN
     if (!ok.ok) { setMoveError(ok.reason || ''); return; }
     setMoveError('');
     void save({ ...s, stage: to });
+    const at = PLAN_AT[to]; if (at) void import('../plan/planClient').then(m => m.reportStage({ sourceKind: 'newsroom-story', sourceId: s.id, stage: at, label: PLAN_STAGE[at] })).catch(() => {});
   };
 
   const overdue = items.filter(s => deadlineState(s.deadline, s.stage) === 'overdue').length;
@@ -101,6 +108,7 @@ export const NewsroomDesk: React.FC<Props> = ({ orgId, scope, onOpenArticle, onN
                     <div className="flex items-center gap-1">
                       <Button size="xs" variant="ghost" iconOnly aria-label="Move back" disabled={!scope.canManage || stage === STORY_STAGES[0]} onClick={() => move(s, -1)}><ChevronLeft /></Button>
                       <Button size="xs" variant="ghost" iconOnly aria-label="Move forward" disabled={!scope.canManage || stage === 'PUBLISHED'} onClick={() => move(s, 1)}><ChevronRight /></Button>
+                      <AddToPlanButton compact label="Add to Plan" title={s.slug} input={{ source: { kind: 'newsroom-story', id: s.id, label: `Story desk, ${s.slug}` }, doneWhen: 'live', ...(s.deadline ? { dueDate: ymd(s.deadline) } : {}), ...(s.assigneeName ? { people: [{ name: s.assigneeName, ...(s.assigneeId ? { uid: s.assigneeId } : {}) }] } : {}) }} />
                       {s.articleId && onOpenArticle && <Button size="xs" variant="ghost" iconOnly aria-label="Open article" onClick={() => onOpenArticle(s.articleId!)}><ExternalLink /></Button>}
                       <Button size="xs" variant="danger-quiet" iconOnly aria-label="Delete story" className="ml-auto" disabled={!scope.canManage} onClick={() => { if (window.confirm(`Delete "${s.slug}" from the desk?`)) void remove(s.id); }}><Trash2 /></Button>
                     </div>

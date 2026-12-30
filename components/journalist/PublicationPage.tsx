@@ -1,103 +1,49 @@
-import { visibleToReader } from '../../services/journalist/embargo';
-import React, { useEffect, useState } from 'react';
-import { collection, doc as fsDoc, getDoc, getDocs, query, where } from 'firebase/firestore';
-import { ChevronLeft, Rss } from 'lucide-react';
-import { db } from '../../services/backendService';
-import { getOutletMembership } from '../../services/journalist/outletClient';
-import { isMembersOnly } from '../../services/journalist/paywallCore';
+// An outlet's website: loads the outlet, its stories and issues, and lets the people who run it redesign the page in place.
+import React, { useCallback, useEffect, useState } from 'react';
+import { Button } from '../ui';
 import type { Article, UserProfile } from '../../types';
-import type { Publication } from '../../services/journalist/types';
-import { OutletMembershipBadge } from './OutletJoinCard';
-import ArticleBadges from './ArticleBadges';
+import { getOutletMembership, type OutletMembershipView } from '../../services/journalist/outletClient';
+import { outletUrl, type OutletSite as Site } from '../../services/journalist/outletSite';
+import OutletSite, { type OutletSiteData } from './OutletSite';
+import { OutletJoinCard, OutletMembershipBadge } from './OutletJoinCard';
+import './outletDesigner.css';
 
+const Designer = React.lazy(() => import('./OutletDesigner'));
+const store = () => import('../../services/publication/periodicalStore');
+const fire = (name: string, detail: object = {}) => window.dispatchEvent(new CustomEvent(name, { detail }));
 interface Props {
-  publicationId: string;
-  currentUser: UserProfile | null;
-  onBack: () => void;
-  onSelectArticle: (a: Article) => void;
+  publicationId: string; currentUser: UserProfile | null;
+  /** Open with the designer already showing. */
+  design?: boolean;
+  onBack: () => void; onSelectArticle: (a: Article) => void;
 }
-
-/** Public masthead page: name, tagline, sections, editors, corrections policy, feed links, article list. */
-export const PublicationPage: React.FC<Props> = ({ publicationId, currentUser, onBack, onSelectArticle }) => {
-  const [pub, setPub] = useState<Publication | null | undefined>(undefined);
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [section, setSection] = useState('');
-  const [subscribed, setSubscribed] = useState(false);
-
+export const PublicationPage: React.FC<Props> = ({ publicationId, currentUser, design, onBack, onSelectArticle }) => {
+  const uid = currentUser?.uid, [data, setData] = useState<OutletSiteData | null | 'loading' | 'failed'>('loading');
+  const [draft, setDraft] = useState<Site | null>(null), [designing, setDesigning] = useState(!!design), [following, setFollowing] = useState(false), [membership, setMembership] = useState<OutletMembershipView | null>(null);
+  const load = useCallback(() => { setData('loading'); store().then(s => s.loadOutlet(publicationId, uid)).then(setData, () => setData('failed')); }, [publicationId, uid]);
+  useEffect(load, [load]);
   useEffect(() => {
-    let live = true;
-    (async () => {
-      try {
-        const s = await getDoc(fsDoc(db, 'publications', publicationId));
-        if (!live) return;
-        if (!s.exists()) { setPub(null); return; }
-        const p = { ...(s.data() as any), id: s.id } as Publication;
-        setPub(p);
-        const snap = await getDocs(query(collection(db, 'articles'), where('publicationId', '==', p.id), where('isPublic', '==', true)));
-        if (!live) return;
-        const ms = (v: any) => (typeof v === 'number' ? v : v?.toMillis?.() ?? 0);
-        setArticles(snap.docs.map(d => ({ ...(d.data() as any), id: d.id, timestamp: ms((d.data() as any).timestamp) }) as Article).filter(a => visibleToReader(a as any, currentUser?.uid)).sort((a, b) => (b.publishedAt || b.timestamp) - (a.publishedAt || a.timestamp)));
-      } catch { if (live) setPub(null); }
-    })();
-    return () => { live = false; };
-  }, [publicationId]);
+    let on = true; setFollowing(false); setMembership(null);
+    store().then(s => s.isFollowing(publicationId)).then(f => on && setFollowing(f), () => {});
+    getOutletMembership(publicationId).then(m => on && setMembership(m), () => {});
+    return () => { on = false; };
+  }, [publicationId, uid]);
 
-  // An outlet's own membership (its own prices) unlocks its members-only stories; the server enforces it.
-  useEffect(() => { if (currentUser?.uid) getOutletMembership(publicationId).then(v => setSubscribed(!!v?.mine?.active)).catch(() => setSubscribed(false)); else setSubscribed(false); }, [currentUser?.uid, publicationId]);
-
-  if (pub === undefined) return <div className="p-10 text-sm opacity-60">Loading...</div>;
-  if (pub === null) return <div className="p-10"><button onClick={onBack} className="underline">Back</button><p className="mt-4">This publication could not be found.</p></div>;
-  const origin = window.location.origin;
-  const shown = articles.filter(a => !section || a.section === section);
-
+  if (data === 'loading') return <div className="op"><p className="op-wait" role="status">Opening…</p></div>;
+  if (data === null || data === 'failed') return <div className="op"><div className="op-wait"><p>{data ? 'This outlet did not load. Check your connection.' : 'This outlet is not here any more.'}</p>{data && <Button variant="primary" onClick={load}>Try again</Button>}<Button onClick={onBack}>Back to the Newsstand</Button></div></div>;
+  const pub = draft ? { ...data.pub, site: draft } : data.pub, mine = !!uid && (pub.ownerId === uid || !!membership?.canManage);
+  const save = async () => { const site = draft ?? {}; await (await store()).saveOutletSite(pub.id, site); setData({ ...data, pub: { ...data.pub, site } }); setDraft(null); };
+  const sells = pub.access === 'SUBSCRIBERS' && !!membership?.tiers.length, member = !!membership?.mine?.active;
   return (
-    <div className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg-color)] text-[var(--text-primary)]">
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 flex flex-col gap-8">
-        <button onClick={onBack} className="self-start flex items-center gap-1 text-xs uppercase tracking-widest opacity-60 hover:opacity-100"><ChevronLeft size={14} /> Back</button>
-        <header className="flex flex-col gap-2 border-b border-white/10 pb-6">
-          <h1 className="text-4xl sm:text-5xl font-black tracking-tight" style={{ fontFamily: 'Georgia, serif' }}>{pub.name}</h1>
-          {pub.tagline && <p className="text-lg opacity-70 italic">{pub.tagline}</p>}
-          <div className="flex flex-wrap gap-3 items-center mt-2">
-            <a href={`${origin}/feeds/publication/${pub.slug}.rss`} className="text-xs underline inline-flex items-center gap-1" target="_blank" rel="noopener noreferrer"><Rss size={12} /> RSS</a>
-            <a href={`${origin}/feeds/publication/${pub.slug}.atom`} className="text-xs underline" target="_blank" rel="noopener noreferrer">Atom</a>
-            {pub.access === 'SUBSCRIBERS' && !subscribed && <span className="text-[10px] uppercase tracking-widest opacity-70">Members get every story · open one to join</span>}
-          </div>
-          {pub.access === 'SUBSCRIBERS' && subscribed && <OutletMembershipBadge publicationId={pub.id} />}
-        </header>
-
-        {pub.sections.length > 1 && (
-          <nav aria-label="Sections" className="flex flex-wrap gap-2">
-            <button onClick={() => setSection('')} className={`pj-chip ${!section ? 'pj-chip--selected' : ''}`}>All</button>
-            {pub.sections.map(s => <button key={s} onClick={() => setSection(s)} className={`pj-chip ${section === s ? 'pj-chip--selected' : ''}`}>{s}</button>)}
-          </nav>
-        )}
-
-        <ul className="flex flex-col gap-6">
-          {shown.map(a => {
-            const locked = isMembersOnly(a.access) && !subscribed && currentUser?.uid !== a.authorId;
-            return (
-              <li key={a.id}>
-                <button type="button" onClick={() => onSelectArticle(a)} className="text-left w-full group">
-                  {a.section && <p className="text-[10px] uppercase tracking-widest opacity-50">{a.section}</p>}
-                  <h2 className="text-2xl font-bold group-hover:underline" style={{ fontFamily: 'Georgia, serif' }}>{a.title}</h2>
-                  {a.subtitle && <p className="opacity-70 mt-1">{a.subtitle}</p>}
-                  <p className="text-xs opacity-50 mt-2">{a.authorName} · {new Date(a.publishedAt || a.timestamp).toLocaleDateString()}{isMembersOnly(a.access) ? (locked ? ' · members only' : ' · members') : ''}</p>
-                  <ArticleBadges article={a} />
-                </button>
-              </li>
-            );
-          })}
-          {shown.length === 0 && <li className="text-sm opacity-60">Nothing published here yet.</li>}
-        </ul>
-
-        <footer className="border-t border-white/10 pt-6 text-sm flex flex-col gap-3">
-          {pub.editors.length > 0 && <div><p className="pj-eyebrow">Masthead</p><ul>{pub.editors.map((e, i) => <li key={i}>{e.name}{e.title ? <span className="opacity-60">, {e.title}</span> : null}</li>)}</ul></div>}
-          {pub.correctionsPolicy && <div><p className="pj-eyebrow">Corrections policy</p><p className="opacity-80">{pub.correctionsPolicy}</p></div>}
-          {pub.ethicsUrl && /^https?:\/\//.test(pub.ethicsUrl) && <a className="underline" href={pub.ethicsUrl} target="_blank" rel="noopener noreferrer">Ethics and standards</a>}
-        </footer>
-      </div>
+    <div className="op">
+      <OutletSite data={{ ...data, pub }} origin={window.location.origin} member={member} following={following} viewerUid={uid} onBack={onBack} onArticle={onSelectArticle}
+        onIssue={issueId => fire('plajah:openIssue', { issueId })} onFollow={async on => (await store()).setFollowing(pub.id, on)}
+        onShare={() => navigator.clipboard.writeText(outletUrl(window.location.origin, pub.id)).then(() => true, () => false)}
+        badge={sells && member ? <OutletMembershipBadge publicationId={pub.id} /> : undefined} join={sells ? <OutletJoinCard page publicationId={pub.id} signedIn={!!uid} /> : undefined}
+        staffBar={mine && !designing ? <div className="os-staff"><span>You run this outlet.</span><button type="button" onClick={() => setDesigning(true)}>Design the website</button><button type="button" onClick={() => fire('plajah:openPublicationStudio', { tier: pub.tier ?? 'pro', start: { publicationId: pub.id } })}>Issues and staff</button><button type="button" onClick={() => fire('plajah:openArticleEditor', { article: { publicationId: pub.id } })}>Write a story</button></div> : undefined} />
+      {mine && designing && <React.Suspense fallback={null}><Designer pub={pub} articles={data.articles} dirty={!!draft} onChange={setDraft} onSave={save} onClose={() => { if (!draft || window.confirm('Leave without saving your changes?')) { setDraft(null); setDesigning(false); } }}
+        onLogo={async f => (await import('../../services/backendService')).uploadChannelLogo(uid!, f)} /></React.Suspense>}
     </div>
   );
 };
-
 export default PublicationPage;

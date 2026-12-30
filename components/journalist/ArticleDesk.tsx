@@ -4,6 +4,10 @@ import { auth } from '../../services/firebase';
 import { AlertTriangle, Check, FileText, Rocket, X } from 'lucide-react';
 import { Button, Chip, Input, Surface, Textarea } from '../ui';
 import type { Article, ArticleBlock, UserProfile } from '../../types';
+import { PublicationPreview } from '../tela/templates/PublicationPreview';
+import type { TemplateLike } from '../../services/journalist/articleTela';
+import { workStatusApi } from '../plan/planClient';
+import { WorkStatusStrip } from '../plan/WorkStatusStrip';
 import { articlePlainText, locateInBlocks } from '../../services/journalist/articleTela';
 import { EMPTY_DISCLOSURES, isLiveArticle, publishArticle, type ArticleTemplateCatalog, type PublishResult } from '../../services/journalist/articleService';
 import { appendNotice, classifyEdit, NOTICE_LABELS, NOTICE_ORDER } from '../../services/journalist/correctionLog';
@@ -58,6 +62,7 @@ export const ArticleDesk: React.FC<Props> = (p) => {
   const [result, setResult] = useState<PublishResult | null>(null);
   const pubs = useNewsroomList<Publication>('publications');
   const [showMag, setShowMag] = useState(false);
+  const planApi = useMemo(() => (p.open ? workStatusApi() : null), [p.open]);
 
   useEffect(() => { if (article?.disclosures) setDisclosures({ ...EMPTY_DISCLOSURES, ...article.disclosures }); }, [article?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -95,12 +100,15 @@ export const ArticleDesk: React.FC<Props> = (p) => {
       notice: noticeText.trim() ? { label: noticeLabel, text: noticeText } : undefined,
     }, article);
     setBusy(false); setResult(r);
-    if (r.ok) p.onPublished(r);
+    if (r.ok) {
+      if (r.articleId) void import('../plan/planClient').then(m => m.reportStage({ sourceKind: 'article', sourceId: r.articleId!, stage: r.status === 'SCHEDULED' ? 'scheduled' : 'live', label: r.status === 'SCHEDULED' ? 'Scheduled' : 'Published' })).catch(() => {}); // tasks following this article move with it
+      p.onPublished(r);
+    }
   };
 
   if (!p.open) return null;
   const tabs: Array<[DeskTab, string]> = [['publish', 'Publish'], ['style', 'Style'], ['headline', 'Headline'], ['facts', 'Fact-check'], ['council', 'Council review']];
-  const catalog = [...templates.ARTICLE];
+  const catalog = [...[...templates.ARTICLE, ...templates.CATALOG].filter(t => t.id.startsWith('pub:news-')), ...templates.ARTICLE.filter(t => !t.id.startsWith('pub:news-'))]; // the outlet layouts first
   const noTemplates = catalog.length === 0;
 
   return (
@@ -124,20 +132,20 @@ export const ArticleDesk: React.FC<Props> = (p) => {
         {p.tab === 'publish' && (
           <>
             <section className="flex flex-col gap-2">
-              <h3 className="pj-eyebrow">Layout template (Tela)</h3>
+              <h3 className="pj-eyebrow">Page layout</h3>
               {noTemplates && <p className="text-xs rounded-xl p-2" style={{ background: 'rgba(255,255,255,.05)', color: 'var(--on-surface-variant)' }}>No article templates are in the Tela gallery yet, so this article uses the built-in masthead. When article templates are added they appear here automatically.</p>}
               <div className="grid grid-cols-2 gap-2">
                 <TemplateCard label="Built-in masthead" palette={['#FBF8F2', '#16130F', '#B3261E']} selected={!p.templateId} onClick={() => p.setTemplateId('')} />
-                {catalog.map(t => <TemplateCard key={t.id} label={t.name} palette={t.palette} selected={p.templateId === t.id} onClick={() => p.setTemplateId(t.id)} />)}
+                {catalog.map(t => <TemplateCard key={t.id} label={t.name} palette={t.palette} t={t} selected={p.templateId === t.id} onClick={() => p.setTemplateId(t.id)} />)}
               </div>
               {templates.MAGAZINE.length > 0 && (
                 <>
                   <button type="button" className="text-xs underline self-start opacity-70" onClick={() => setShowMag(s => !s)}>{showMag ? 'Hide' : 'Show'} magazine page styles ({templates.MAGAZINE.length})</button>
-                  {showMag && <div className="grid grid-cols-2 gap-2">{templates.MAGAZINE.map(t => <TemplateCard key={t.id} label={t.name} palette={t.palette} selected={p.templateId === t.id} onClick={() => p.setTemplateId(t.id)} />)}</div>}
+                  {showMag && <div className="grid grid-cols-2 gap-2">{templates.MAGAZINE.map(t => <TemplateCard key={t.id} label={t.name} palette={t.palette} t={t} selected={p.templateId === t.id} onClick={() => p.setTemplateId(t.id)} />)}</div>}
                 </>
               )}
               <div className="pj-actions">
-                <Button size="sm" variant="secondary" icon={<FileText />} onClick={() => void p.onOpenInTela()}>Fine-tune layout in Tela</Button>
+                <Button size="sm" variant="secondary" icon={<FileText />} onClick={() => void p.onOpenInTela()}>Fine-tune in Tutto</Button>
               </div>
               {article?.id && (
                 <div className="flex gap-2 text-xs items-center">Publish from:
@@ -182,6 +190,7 @@ export const ArticleDesk: React.FC<Props> = (p) => {
               {disclosures.conflictOfInterest && <Textarea label="Describe it plainly" rows={2} value={disclosures.conflictNote || ''} onChange={e => setDisclosures({ ...disclosures, conflictNote: e.target.value })} />}
             </section>
 
+            {article?.id && planApi && <section className="flex flex-col gap-2"><h3 className="pj-eyebrow">In Plan</h3><WorkStatusStrip kind="article" id={article.id} title={content.title || 'this article'} pipeline="publish" app="Article" verb="Finish" api={planApi} /></section>}
             <section className="flex flex-col gap-2">
               <h3 className="pj-eyebrow">Placement and timing</h3>
               <label className="flex flex-col gap-1 text-sm">Publication
@@ -243,9 +252,9 @@ export const ArticleDesk: React.FC<Props> = (p) => {
   );
 };
 
-const TemplateCard: React.FC<{ label: string; palette: string[]; selected: boolean; onClick: () => void }> = ({ label, palette, selected, onClick }) => (
+const TemplateCard: React.FC<{ label: string; palette: string[]; selected: boolean; onClick: () => void; t?: TemplateLike }> = ({ label, palette, selected, onClick, t }) => (
   <button type="button" onClick={onClick} aria-pressed={selected} className="text-left rounded-xl p-2 border flex flex-col gap-2" style={{ borderColor: selected ? 'var(--pj-cyan, #00DAF3)' : 'var(--pj-border, rgba(255,255,255,.12))', background: selected ? 'rgba(0,218,243,.08)' : 'transparent' }}>
-    <div className="flex h-6 rounded overflow-hidden">{palette.slice(0, 4).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}</div>
+    {t ? <PublicationPreview t={t} /> : <div className="flex h-6 rounded overflow-hidden">{palette.slice(0, 4).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}</div>}
     <span className="text-xs font-semibold">{label}</span>
   </button>
 );

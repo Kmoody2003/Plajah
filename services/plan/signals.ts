@@ -25,11 +25,12 @@ export const PIPELINES: Record<string, string[]> = {
   publish: ['drafting', 'in_review', 'scheduled', 'live'],
   sign: ['drafting', 'sent', 'viewed', 'signed'],
   send: ['uploading', 'sent', 'delivered', 'opened'],
+  issue: ['stories_set', 'laid_out', 'signed_off', 'issue_out'],
 };
 export const STAGE_LABEL: Record<string, string> = {
   drafting: 'Drafting', in_review: 'In review', approved: 'Approved', sent_to_printer: 'Sent to printer', printing: 'Printing',
   printed: 'Printed', delivered: 'Delivered', scheduled: 'Scheduled', live: 'Live', sent: 'Sent', viewed: 'Viewed', signed: 'Signed',
-  uploading: 'Uploading', opened: 'Opened',
+  uploading: 'Uploading', opened: 'Opened', stories_set: 'Stories set', laid_out: 'Laid out', signed_off: 'Signed off', issue_out: 'Published',
 };
 
 function stageRank(stage: string): number {

@@ -9,6 +9,7 @@ import { useNewsroomList } from './useNewsroom';
 import { passportIdFor } from '../../services/creatorPassport';
 import { OutletPricingEditor } from './OutletPricingEditor';
 
+const fire = (name: string, detail: object) => window.dispatchEvent(new CustomEvent(name, { detail }));
 const ACCESS_LABEL: Record<Publication['access'], string> = { FREE: 'Free to read', SUBSCRIBERS: 'Memberships (your own prices)', PAID_ISSUES: 'Paid issues (buy-to-own)' };
 
 export const PublicationManager: React.FC<{ orgId?: string }> = ({ orgId }) => {
@@ -88,6 +89,9 @@ export const PublicationManager: React.FC<{ orgId?: string }> = ({ orgId }) => {
 
             {problems.length > 0 && <ul className="text-xs list-disc pl-5" style={{ color: '#FF8C00' }}>{problems.map(p => <li key={p}>{p}</li>)}</ul>}
             <div className="pj-actions">
+              <Button onClick={() => fire('plajah:openOutlet', { publicationId: publication.id })}>See the website</Button>
+              <Button onClick={() => fire('plajah:openOutlet', { publicationId: publication.id, design: true })}>Design the website</Button>
+              <Button onClick={() => fire('plajah:openPublicationStudio', { tier: (publication as { tier?: string }).tier ?? 'pro', start: { publicationId: publication.id } })}>Issues and staff</Button>
               <a className="pj-btn pj-btn--outline pj-btn--md" href={`${origin}/feeds/publication/${publication.slug}.rss`} target="_blank" rel="noopener noreferrer"><Rss size={14} /> RSS</a>
               <a className="pj-btn pj-btn--outline pj-btn--md" href={`${origin}/feeds/publication/${publication.slug}.atom`} target="_blank" rel="noopener noreferrer">Atom <ExternalLink size={12} /></a>
               <Button variant="danger-quiet" icon={<Trash2 />} onClick={() => { if (window.confirm(`Delete the publication "${publication.name}"? Articles stay; they just lose the masthead.`)) { void pubs.remove(publication.id); setSel(''); } }}>Delete</Button>

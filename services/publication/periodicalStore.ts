@@ -11,7 +11,8 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, limit, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db, opsDb, auth } from '../firebase';
 import { listOwned, saveItem } from '../journalist/newsroomStore';
-import type { TelaDoc } from '../../types';
+import type { Article, TelaDoc } from '../../types';
+import type { OutletSite } from '../journalist/outletSite';
 import type { IssueStory, Periodical, PeriodicalIssue } from './types';
 
 const ISSUES = 'periodicalIssues';
@@ -37,6 +38,23 @@ export async function getPeriodical(id: string): Promise<Periodical | null> {
   const s = await getDoc(doc(db, 'publications', id)).catch(() => null);
   return s?.exists() ? ({ ...(s.data() as Periodical), id: s.id }) : null;
 }
+
+/** Everything an outlet's website shows: its public stories and published issues. Null when there is no such outlet. */
+export async function loadOutlet(id: string, viewerUid?: string): Promise<{ pub: Periodical; articles: Article[]; issues: PeriodicalIssue[] } | null> {
+  const s = await getDoc(doc(db, 'publications', id));
+  if (!s.exists()) return null;
+  const { visibleToReader } = await import('../journalist/embargo'), ms = (v: any) => (typeof v === 'number' ? v : v?.toMillis?.() ?? 0);
+  const [stories, issues] = await Promise.all([getDocs(query(collection(db, 'articles'), where('publicationId', '==', id), where('isPublic', '==', true))), listPublishedIssues(200)]);
+  return {
+    pub: { sections: [], editors: [], ...(s.data() as Periodical), id: s.id },
+    articles: stories.docs.map(d => ({ ...(d.data() as any), id: d.id, timestamp: ms((d.data() as any).timestamp) }) as Article).filter(a => visibleToReader(a, viewerUid)),
+    issues: issues.filter(i => i.publicationId === id),
+  };
+}
+/** Saves only the website design, so it can never overwrite the masthead or the prices the server keeps on the same record. */
+export const saveOutletSite = (id: string, site: OutletSite) => updateDoc(doc(db, 'publications', id), { site: clean(site), updatedAt: Date.now() });
+/** Names and looks of these outlets, for the Newsstand's list. Ones that are gone are left out. */
+export const getPeriodicals = async (ids: string[]): Promise<Periodical[]> => (await Promise.all(ids.map(getPeriodical))).filter((p): p is Periodical => !!p);
 
 export async function listIssuesForStaff(): Promise<PeriodicalIssue[]> {
   const uid = me(); if (!uid) return [];
