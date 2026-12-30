@@ -60,21 +60,23 @@ function cottage(w: number, d: number): THREE.Group {
   for (const e of [-1, 1]) { k.slab(e * (w / 2 - 0.6), 3.4, 0, 0.9, 3.4, 1.1, s); for (const f of [-1, 1]) k.slab(e * w * 0.28, 1, f * d / 2, 1.1, 1.2, 0.12, g); } k.slab(0, 0, d / 2, 1, 2.1, 0.14, r); return k.g;
 }
 
-export function buildLandscape(D: LandscapeData, o: { ground: (x: number, z: number) => number; leaf: THREE.Texture; pave: THREE.Material; board: THREE.Material; lean: boolean }): LandscapeBuild {
+export function* buildLandscapeSteps(D: LandscapeData, o: { ground: (x: number, z: number) => number; leaf: THREE.Texture; pave: THREE.Material; board: THREE.Material; lean: boolean }): Generator<void, LandscapeBuild> {
   const group = new THREE.Group(); group.name = 'landscape'; const fields: LandscapeBuild['fields'] = [], decks: THREE.Mesh[] = [], solids: LandscapeBuild['solids'] = [], y = o.ground;
   // the paths: draped on the lawn, a hand's breadth proud of it, edges turned down into the grass
   for (const p of D.paths) {
+    yield;
     const st = p.xz.map((q, i) => { const a = p.xz[Math.max(0, i - 1)], b = p.xz[Math.min(p.xz.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l, h = p.w / 2;
       return ([-h - 0.12, -h, 0, h, h + 0.12] as number[]).map((u, j): [number, number, number] => { const X = q[0] + nx * u, Z = q[1] + nz * u; return [X, y(X, Z) + (j === 0 || j === 4 ? -0.12 : 0.1), Z]; }); });
     const m = ribbon(st, p.kind === 'basin' ? o.board : o.pave, 3); if (m) { m.name = 'park-path'; group.add(m); decks.push(m); }
   }
   const at = (l: number[]): Place => [l[0], y(l[0], l[1]) + 0.02, l[1], l[2]];
-  const lampAt = D.lamps.map(at); group.add(propField('park-lamps', promenadeLamp(), lampAt), propField('park-benches', bench(), D.benches.map(at)));
+  yield; const lampAt = D.lamps.map(at); group.add(propField('park-lamps', promenadeLamp(), lampAt), propField('park-benches', bench(), D.benches.map(at)));
   const leaf = new THREE.MeshStandardMaterial({ map: o.leaf, color: 0xdfe8b4, roughness: 0.85, side: THREE.DoubleSide }), dark = new THREE.MeshStandardMaterial({ map: o.leaf, color: 0x9fb08a, roughness: 0.9 }), bloom = new THREE.MeshStandardMaterial({ map: o.leaf, color: 0xffe23c, emissive: 0x3a2c00, roughness: 0.85 });
-  const V = D.vines.filter((_, i) => !o.lean || i % 2 === 0), vines = propField('vines', vineRow(leaf), V.map((v): Place => [v[0], y(v[0], v[1]) - 0.04, v[1], v[2], 1]), { cell: 160, shadow: false }); fields.push({ group: vines, far: o.lean ? 420 : 850, shadow: 0 });
-  for (let k = 0; k < 3; k++) fields.push({ group: propField('gorse-' + k, gorseBush(5 + k * 9, dark, bloom), D.gorse.filter((_, i) => i % 3 === k && (!o.lean || i % 2 === 0)).map((v, i): Place => [v[0], y(v[0], v[1]) - 0.15, v[1], i * 1.7, v[2]]), { cell: 220, shadow: false }), far: o.lean ? 260 : 520, shadow: 0 });
+  yield; const V = D.vines.filter((_, i) => !o.lean || i % 2 === 0), vines = propField('vines', vineRow(leaf), V.map((v): Place => [v[0], y(v[0], v[1]) - 0.04, v[1], v[2], 1]), { cell: 160, shadow: false }); fields.push({ group: vines, far: o.lean ? 420 : 850, shadow: 0 });
+  for (let k = 0; k < 3; k++) yield void fields.push({ group: propField('gorse-' + k, gorseBush(5 + k * 9, dark, bloom), D.gorse.filter((_, i) => i % 3 === k && (!o.lean || i % 2 === 0)).map((v, i): Place => [v[0], y(v[0], v[1]) - 0.15, v[1], i * 1.7, v[2]]), { cell: 220, shadow: false }), far: o.lean ? 260 : 520, shadow: 0 });
   for (const f of fields) group.add(f.group);
   for (const f of D.farm) {
+    yield;
     const g = f.kind === 'light' ? straitLight() : f.kind === 'cottage' ? cottage(f.w, f.d) : farmhouse(f.kind, f.w, f.d); let lo = 1e9; const c = Math.cos(f.rot), s = Math.sin(f.rot);
     for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) lo = Math.max(lo === 1e9 ? -1e9 : lo, y(f.x + c * u * f.w / 2 + s * v * f.d / 2, f.z - s * u * f.w / 2 + c * v * f.d / 2)); g.position.set(f.x, lo, f.z); g.rotation.y = f.rot; group.add(g); solids.push({ x: f.x, z: f.z, hw: f.w / 2, hd: f.d / 2, rot: f.rot });
   }

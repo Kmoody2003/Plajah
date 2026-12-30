@@ -17,6 +17,7 @@ import {
   canonicalJson, installedIndex, planInstall, sha256Hex, signManifest, validateManifest,
   type ChunkRef, type PackageGroup, type PackageManifest, type PackagePlatform, type PackageTier,
 } from '../../services/gamePackages/manifest';
+import { folderOf, whyNot } from './gameCheck';
 
 interface GroupCfg { id: string; required?: boolean; bounds?: [number, number, number, number]; include: string[] }
 interface Config {
@@ -74,7 +75,8 @@ async function main() {
   const cfgPath = arg('config'), out = arg('out');
   if (!cfgPath || !out) throw new Error('usage: --config <package.config.json> --out <dir>');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Config;
-  const root = path.resolve(cfg.root);
+  const root = path.resolve(cfg.root), no = whyNot(folderOf(cfg.gameId));                 // the publishing check (checkGame.ts)
+  if (no) { if (args.includes('--unchecked')) console.warn('not for players: ' + no); else throw new Error(no + ' (--unchecked builds a package for testing)'); }
   const target = (cfg.chunkMb ?? 32) * 1024 * 1024;
   fs.mkdirSync(path.join(out, 'chunks'), { recursive: true });
 

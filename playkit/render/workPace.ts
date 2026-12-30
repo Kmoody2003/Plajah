@@ -3,7 +3,7 @@
 // them at "a third of the frame" each made a frame that was nearly all work. They share one allowance here, and it follows the player: small while keys, mouse or stick
 // are in use, so a menu answers at once; larger while nobody is touching anything; none of it matters while something covers the screen.
 export interface PaceLimits { /** ms a frame while the player is using the menu */ active: number; /** ms a frame when nothing has been touched for a while */ idle: number; /** how long a touch counts, ms */ holdMs: number }
-export const MENU_PACE: PaceLimits = { active: 6, idle: 16, holdMs: 900 };
+export const MENU_PACE: PaceLimits = { active: 5, idle: 9, holdMs: 900 };
 export class WorkPace {
   /** ms the work may take in this frame */
   limit = Infinity;
@@ -24,6 +24,46 @@ export class WorkPace {
     this.jumped = this.frameNo; this.denied.delete(who); return true;                 // (one such a frame)
   }
   private jumped = -1;
+  get usedMs(): number { return this.used; }
+  get frameCount(): number { return this.frameNo; }
   get left(): number { return this.limit - this.used; }
   get over(): boolean { return this.used >= this.limit; }
+}
+
+type Timer = typeof setTimeout; type Clear = typeof clearTimeout;
+export interface TimerHost { setTimeout: Timer; clearTimeout: Clear }
+/** Work that is cut into slices goes on "in a moment" (setTimeout 0), and every builder that did so ran whenever its moment came: with a dozen of them a menu frame carried 38 ms of
+ *  building whatever the allowance said (Apex, 2026-12-30). While the pace has a limit, timers that short wait in one line here and go on from the same allowance; the first in line
+ *  always gets its turn within `patience` frames. Longer timers, and every timer while nothing is held back, are left alone. */
+export class TimerLine {
+  private quiet = -1;
+  private line: { id: unknown; run: () => void; frame: number }[] = []; private going = false; private set: Timer; private clear: Clear;
+  readonly stats = { ran: 0, most: 0 };
+  constructor(private pace: WorkPace, private host: TimerHost = globalThis as unknown as TimerHost, private now: () => number = () => performance.now(), private patience = 2, private short = 4) {
+    this.set = host.setTimeout; this.clear = host.clearTimeout; const set = this.set, clear = this.clear;
+    host.setTimeout = ((fn: unknown, ms?: number, ...args: unknown[]) => {
+      if (typeof fn !== 'function' || (ms ?? 0) > this.short || this.pace.limit === Infinity) return set.call(host, fn as () => void, ms, ...args);
+      const id: unknown = set.call(host, () => { this.line.push({ id, run: () => (fn as (...a: unknown[]) => void)(...args), frame: this.pace.frameCount }); this.stats.most = Math.max(this.stats.most, this.line.length); this.next(); }, ms);
+      return id;
+    }) as unknown as Timer;
+    host.clearTimeout = ((id: unknown) => { const i = id === undefined || id === null ? -1 : this.line.findIndex((t) => t.id === id); if (i >= 0) this.line.splice(i, 1); clear.call(host, id as number); }) as Clear;
+  }
+  /** once a frame, after the pace's own: the line moves on */
+  frame(): void { this.next(); }
+  get waiting(): number { return this.line.length; }
+  remove(): void { this.host.setTimeout = this.set; this.host.clearTimeout = this.clear; while (this.line.length) this.set.call(this.host, this.line.shift()!.run, 0); }
+  private nudge = false;
+  private next(late = false): void {
+    if (this.going || !this.line.length) return;
+    const p = this.pace;
+    if (!late && p.over && p.frameCount - this.line[0].frame < this.patience) {                                    // the next frame asks again; a window in the background draws none, so a slow clock does too
+      if (!this.nudge) { this.nudge = true; this.set.call(this.host, () => { this.nudge = false; this.next(this.pace.frameCount === p.frameCount && this.line.length > 0 && this.quiet === p.frameCount); this.quiet = p.frameCount; }, 250); }
+      return;
+    }
+    this.going = true; const t = this.line.shift()!, at = p.frameCount, used = p.usedMs, t0 = this.now();
+    for (const w of this.line) if (p.over) w.frame = at;                                                            // one that jumps the allowance is the only one of its frame
+    // what it goes on to do runs when it returns (it wakes a promise), so its time is counted in a turn of its own
+    this.set.call(this.host, () => { this.going = false; if (p.frameCount === at) p.spent(Math.max(0, this.now() - t0 - (p.usedMs - used))); this.next(); }, 0);
+    this.stats.ran++; t.run();
+  }
 }

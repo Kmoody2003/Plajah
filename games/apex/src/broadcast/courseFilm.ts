@@ -75,13 +75,30 @@ export class CourseFilm {
     v.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:${i ? 0 : 1};z-index:${i};will-change:opacity`;
     v.src = `${BASE}${this.id}/${cut.shot.file}`; v.currentTime = Math.max(0, cut.from - (i ? PRE_ROLL : 0)); this.root.appendChild(v); this.rolls[i] = { cut, v, started: false };
   }
+  private sign: { box: HTMLElement; bar: HTMLElement; label: HTMLElement; count: HTMLElement } | null = null;
+  private done = 0;
+  /** how far the race behind the film is: a line in the black bar under the picture (the broadcast's bars and captions lie over the film, so it lies over them) and what is being made now. It only ever moves forward, and the browser's
+   *  compositor eases it, so it keeps moving however busy the game thread is */
+  progress(share: number, label: string, count = ''): void {
+    if (this.gone) return;
+    if (!this.sign) {
+      const box = document.createElement('div'); box.setAttribute('role', 'progressbar'); box.setAttribute('aria-label', 'Loading the race'); box.setAttribute('data-testid', 'film-loading');
+      box.style.cssText = 'position:fixed;inset:auto 0 0 0;z-index:41;pointer-events:none;padding:0 3vw 14px;font:700 13px Outfit,Inter,sans-serif;color:#fff;letter-spacing:.04em';
+      box.innerHTML = `<style>@keyframes cfSpin{to{transform:rotate(360deg)}}@keyframes cfRun{from{transform:translate3d(-100%,0,0)}to{transform:translate3d(500%,0,0)}}</style>
+<div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-bottom:9px;text-shadow:0 1px 3px #000"><span style="width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.28);border-top-color:#ffb45e;will-change:transform;animation:cfSpin .9s linear infinite"></span><span data-l></span><span data-c style="color:#ffb45e;font-variant-numeric:tabular-nums"></span></div>
+<div style="position:relative;height:4px;border-radius:2px;overflow:hidden;background:rgba(255,255,255,.2)"><div data-b style="position:absolute;inset:0;background:linear-gradient(90deg,#ff8c00,#ffb45e);transform-origin:0 50%;transform:scaleX(0);will-change:transform;transition:transform 1.4s cubic-bezier(.2,0,0,1)"></div><div style="position:absolute;top:0;bottom:0;left:0;width:20%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.75),transparent);will-change:transform;animation:cfRun 1.9s linear infinite"></div></div>`;
+      document.body.appendChild(box); box.style.visibility = this.playing ? 'visible' : 'hidden'; this.sign = { box, bar: box.querySelector('[data-b]')!, label: box.querySelector('[data-l]')!, count: box.querySelector('[data-c]')! };
+    }
+    this.done = Math.max(this.done, Math.min(1, share)); this.sign.bar.style.transform = `scaleX(${this.done.toFixed(3)})`; this.sign.bar.closest('[role]')!.setAttribute('aria-valuenow', String(Math.round(this.done * 100)));
+    if (this.sign.label.textContent !== label) this.sign.label.textContent = label; if (this.sign.count.textContent !== count) this.sign.count.textContent = count;
+  }
   /** the first picture can play now, and the second is on its way */
   get ready(): boolean { return (this.rolls[0]?.v.readyState ?? 0) >= 3; }
   /** the picture in front right now */
   get front(): HTMLVideoElement | null { for (let i = this.rolls.length - 1; i >= 0; i--) { const r = this.rolls[i]; if (r?.v.isConnected && +getComputedStyle(r.v).opacity > 0.5) return r.v; } return null; }
   get seconds(): number { return this.playing ? (performance.now() - this.from) / 1000 : 0; }
   start(): void {
-    if (this.playing || this.gone) return; this.playing = true; this.from = performance.now(); this.root.style.visibility = 'visible'; void this.rolls[0].v.play().catch(() => undefined); this.rolls[0].started = true;
+    if (this.playing || this.gone) return; this.playing = true; this.from = performance.now(); this.root.style.visibility = 'visible'; if (this.sign) this.sign.box.style.visibility = 'visible'; void this.rolls[0].v.play().catch(() => undefined); this.rolls[0].started = true;
     try { const all = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, unknown>; all[this.id] = { director: this.director, first: this.cuts[0].shot.name }; localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage blocked */ }
     this.timer = window.setInterval(() => this.roll(), 120);
   }
@@ -92,14 +109,14 @@ export class CourseFilm {
       const c = this.cuts[i], r = this.rolls[i]; if (t < c.at - 6) break; if (!r) { this.load(i); continue; } if (r.started || t < c.at - PRE_ROLL) continue;
       if (r.v.readyState < 3) break;                                                             // not here yet: the picture before it stays on
       r.started = true; void r.v.play().catch(() => undefined);
-      r.v.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 40, delay: Math.max(0, (c.at - t) * 1000), fill: 'both' }).onfinish = () => { for (let k = 0; k < i; k++) this.free(k); };
+      r.v.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 40, delay: Math.max(0, (c.at - t) * 1000), fill: 'both' }).onfinish = () => { for (let k = 0; k < i; k++) this.free(k); }; if (i > 1) setTimeout(() => { for (let k = 0; k < i - 1; k++) this.free(k); }, 1500);
     }
   }
   private free(k: number): void { const v = this.rolls[k]?.v; if (!v?.isConnected) return; v.pause(); v.removeAttribute('src'); v.load(); v.remove(); }
   /** pictures shown and lost so far, for the timing lab */
   stats(): { director: string; shown: number; lost: number; cuts: string[] } { let shown = 0, lost = 0; for (const r of this.rolls) { const q = r?.v.isConnected ? r.v.getVideoPlaybackQuality() : null; if (q) { shown += q.totalVideoFrames; lost += q.droppedVideoFrames; } } return { director: this.director, shown, lost, cuts: this.cuts.map((c) => `${c.shot.name} ${c.at.toFixed(1)}+${c.hold.toFixed(1)}`) }; }
   /** cut to the live picture, which has just been drawn underneath */
-  lift(): void { if (this.gone) return; this.gone = true; this.playing = false; clearInterval(this.timer); this.root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' }).onfinish = () => this.clear(); }
+  lift(): void { if (this.gone) return; this.sign?.box.remove(); this.gone = true; this.playing = false; clearInterval(this.timer); this.root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' }).onfinish = () => this.clear(); setTimeout(() => this.clear(), 600); }        // in a headset's session the page does not animate, so that end never comes: the film stayed, and hung as a black wall before every pause menu and replay
   drop(): void { this.gone = true; this.playing = false; clearInterval(this.timer); this.clear(); }
-  private clear(): void { this.rolls.forEach((_, i) => this.free(i)); this.root.remove(); }
+  private clear(): void { this.sign?.box.remove(); this.rolls.forEach((_, i) => this.free(i)); this.root.remove(); }
 }

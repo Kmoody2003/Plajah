@@ -40,6 +40,8 @@ export interface MenuStack {
   key(e: KeyboardEvent): boolean;
   /** controller navigation; returns true when it used the action (false lets the caller handle it, e.g. B with nothing to close) */
   nav(a: MenuNavAction): boolean;
+  /** put out what the keys or a stick lit: a pointer has taken over */
+  unlight(): void;
 }
 export type MenuNavAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack';
 
@@ -210,5 +212,6 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
     return false;
   }
 
-  return { el, add, key, nav };
+  const unlight = (): void => { const k = keyLit; keyLit = null; if (k) { if (focused === k) focused = null; k.dispatchEvent(new MouseEvent('mouseleave')); } };
+  return { el, add, key, nav, unlight };
 }

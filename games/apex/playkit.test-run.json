@@ -1,0 +1,81 @@
+{
+  "game": "apex",
+  "page": "/region.html?intro=off&renderer=webgpu&telemetry=off",
+  "profiles": {
+    "high": "tier=high"
+  },
+  "ready": "!document.getElementById('bootStage')?.offsetParent && performance.getEntriesByName('apex-step:isle').length > 0",
+  "steps": [
+    {
+      "name": "downtown",
+      "do": "regionViewer.freeAt([6316.3, 934.5], [6245.6, 841.1])",
+      "seconds": 25,
+      "check": 15
+    },
+    {
+      "name": "autumn street",
+      "do": "regionViewer.freeAt([7700, 2097.6], [7767, 2129.5])",
+      "seconds": 12
+    },
+    {
+      "name": "Lumina port",
+      "do": "regionViewer.freeAt([-5664.2, 7472], [-5659.2, 7472.8])",
+      "seconds": 12
+    },
+    {
+      "name": "bridge",
+      "do": "regionViewer.freeAt([1980, -4380], [2060, -4380])",
+      "seconds": 10
+    },
+    {
+      "name": "rally stage",
+      "do": "regionViewer.freeAt([-3451.7, -2971.1], [-3430.8, -3009.0])",
+      "seconds": 14
+    },
+    {
+      "name": "race",
+      "do": "regionViewer.startDrive('ironport_grand_circuit')",
+      "until": "(() => { window.postMessage({ type: 'plajah.tutorial.skip' }, '*'); window.plajahPlaythrough?.skip?.(); const d = regionViewer.drive(); return d && d.lock <= 0; })()",
+      "seconds": 20,
+      "check": 12
+    }
+  ],
+  "packages": [
+    "apex-elohim"
+  ],
+  "menu": "!!window.regionViewer && !document.getElementById('bootStage')?.offsetParent",
+  "limits": {
+    "menu s": {
+      "max": 90,
+      "goal": 10,
+      "time": true
+    },
+    "menu longest freeze ms": {
+      "max": 4000,
+      "goal": 100,
+      "time": true
+    },
+    "downtown ground s": {
+      "max": 5,
+      "goal": 1,
+      "time": true
+    },
+    "downtown longest freeze ms": {
+      "max": 4000,
+      "goal": 100,
+      "time": true
+    },
+    "race longest freeze ms": {
+      "max": 4000,
+      "goal": 100,
+      "time": true
+    },
+    "shaders ready %": {
+      "min": 85,
+      "goal": 100
+    },
+    "errors": {
+      "max": 0
+    }
+  }
+}

@@ -208,7 +208,8 @@ export function promenadeLamp(): THREE.Group { const k = new Kit('lib:promenade-
 
 let FROND: THREE.MeshStandardMaterial | null = null;
 /** a pinnate palm leaf: a pale midrib and two combs of narrow leaflets swept toward the tip, the gaps cut out */
-function frondMat(): THREE.MeshStandardMaterial {
+/** the one material every palm's crown wears */
+export function frondMat(): THREE.MeshStandardMaterial {
   if (FROND) return FROND;
   if (typeof document === 'undefined') return (FROND = mat(0x3f6b2e, 0.78));
   const W = 128, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!; g.fillStyle = 'rgba(74,110,48,0)'; g.fillRect(0, 0, W, H);

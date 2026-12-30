@@ -27,7 +27,8 @@ function read(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n:
  * Widen the face channels by what the expression clips taught the rig (playkit/head/rigCorrectives.ts): each
  * channel's corrective is added to its blend shape. Once per geometry; refineHead does it before it reads the shapes.
  */
-export function applyRigCorrectives(body: THREE.Mesh): void {
+export function applyRigCorrectives(body: THREE.Mesh): void { const job = correctiveSteps(body); while (!job.next().done) { /* all at once */ } }
+function* correctiveSteps(body: THREE.Mesh): Generator<void, void> {
   const g = body.geometry, dict = body.morphTargetDictionary, shapes = g.morphAttributes.position;
   if (g.userData.rigCorrectives || !dict || !shapes) return;
   const rc = rigCorrectives as RigCorrectives;
@@ -35,16 +36,20 @@ export function applyRigCorrectives(body: THREE.Mesh): void {
     const attr = shapes[dict[name]] as THREE.BufferAttribute | undefined;
     if (!attr || attr.itemSize !== 3 || !(attr.array instanceof Float32Array)) continue;
     addCorrective(attr.array, decodeCorrective(c, rc.step));
-    attr.needsUpdate = true;
+    attr.needsUpdate = true; yield;
   }
   g.userData.rigCorrectives = true;
 }
 
 /** Refine the head of `body` to `level` (1 = game, 2 = high). Returns the plan, or null if the body has no head rig. */
 export function refineHead(body: THREE.SkinnedMesh, level = 1): HeadRefinePlan | null {
+  const job = refineHeadSteps(body, level); for (;;) { const s = job.next(); if (s.done) return s.value; }
+}
+/** The same in small steps, for a page that is on screen meanwhile (0.7 s in one go). Nothing may use the body until the last one. */
+export function* refineHeadSteps(body: THREE.SkinnedMesh, level = 1): Generator<void, HeadRefinePlan | null> {
   const g = body.geometry;
   if (g.userData.headRefine) return g.userData.headRefine as HeadRefinePlan;
-  applyRigCorrectives(body);
+  yield* correctiveSteps(body);
   const pos = g.getAttribute('position'), n = pos.count, idx = g.getIndex();
   const regionAttr = g.getAttribute('_region') ?? g.getAttribute('_REGION');
   const si = g.getAttribute('skinIndex'), sw = g.getAttribute('skinWeight'), uv = g.getAttribute('uv');
@@ -57,6 +62,7 @@ export function refineHead(body: THREE.SkinnedMesh, level = 1): HeadRefinePlan |
   };
   let plan: HeadRefinePlan;
   try { plan = planHeadRefine(src, { level, hold: [REGION.teeth, REGION.tongue] }); } catch (e) { console.warn('[head] not refined:', e); return null; }
+  yield;
   const N = plan.count, H = plan.head, nHead = plan.bodyId.length, nCage = plan.cage.bodyVertex.length;
 
   for (const name of Object.keys(g.attributes)) {
@@ -73,7 +79,7 @@ export function refineHead(body: THREE.SkinnedMesh, level = 1): HeadRefinePlan |
       const p = plan.parents[k * 2] * size, q = plan.parents[k * 2 + 1] * size, o = (n + k) * size;
       for (let c = 0; c < size; c++) arr[o + c] = (arr[p + c] + arr[q + c]) / 2;
     }
-    g.setAttribute(name, new THREE.BufferAttribute(arr, size));
+    g.setAttribute(name, new THREE.BufferAttribute(arr, size)); yield;
   }
   // normals of the refined head from its own surface; the cut keeps the body's, so the shading runs on across it
   const hn = smoothNormals(H.position, H.index), na = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
@@ -82,14 +88,16 @@ export function refineHead(body: THREE.SkinnedMesh, level = 1): HeadRefinePlan |
   // blend shapes: deltas are smooth like the surface
   const morphs = g.morphAttributes as Record<string, Array<THREE.BufferAttribute | THREE.InterleavedBufferAttribute>>;
   for (const key of Object.keys(morphs)) {
-    morphs[key] = morphs[key].map((m) => {
+    const made: THREE.BufferAttribute[] = [];
+    for (const m of morphs[key]) {
       const size = m.itemSize, arr = new Float32Array(N * size);
       read(m as THREE.BufferAttribute, n, arr);
       if (key === 'position') upsampleOnBody(plan, arr, size);
       else for (let k = 0; k < N - n; k++) { const p = plan.parents[k * 2] * size, q = plan.parents[k * 2 + 1] * size, o = (n + k) * size; for (let c = 0; c < size; c++) arr[o + c] = (arr[p + c] + arr[q + c]) / 2; }
       const out = new THREE.BufferAttribute(arr, size); out.name = m.name;
-      return out;
-    });
+      made.push(out); yield;
+    }
+    morphs[key] = made;
   }
   g.setIndex(new THREE.BufferAttribute(plan.index, 1));
   g.userData.headRefine = plan;

@@ -17,6 +17,7 @@ import type { IndexedTriMesh } from '../../../services/gamestudio/compiler/schem
 import { uniform as tslUniform } from 'three/tsl';
 import { createApexEzTreeTslMaterial } from './tsl/worldTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
+import { groveChanged, groveFade, groveTime, joinGrove } from './foliage/plantsInOne';
 import { getDerivedLeafPbrMaps } from './botanicalTextures';
 import { getBotanicalLeafPbrMaps } from '../../../services/vegetation/materials/botanicalPbr';
 import { enhanceMaterialWithPlaykitGi } from '../../../playkit/render/liveLighting';
@@ -384,6 +385,7 @@ export class EzTreeField {
           bm = wbm;
         }
         barkMatByType.set(v.barkType, bm);
+        bm.userData.grove = { kind: 'bark', type: v.barkType, map: tex(`${v.barkType}_color_1k.jpg`, true), normalMap: tex(`${v.barkType}_normal_1k.jpg`, false), color: 0xd2c4b4, own: false };
       }
       const shadowMeshes: THREE.InstancedMesh[] = [];
       const meshes: THREE.InstancedMesh[] = [];
@@ -395,6 +397,7 @@ export class EzTreeField {
         im.castShadow = castShadow; im.receiveShadow = true;
         im.userData.dynamicInstanced = true;
         this.group.add(im);
+        joinGrove(im, m);
         out.push(im);
         return im;
       };
@@ -426,6 +429,7 @@ export class EzTreeField {
               fU: tslCtx.foliage,
               gi: tslCtx.gi,
             }) as unknown as THREE.Material;
+            lm.userData.grove = { kind: 'leaf', type: v.leafType, map: botPbr.albedoMap, normalMap: botPbr.normalMap, roughnessMap: botPbr.roughnessMap, color: LEAF_GREEN[v.leafType] ?? 0xd2e0bc, own: !!v.hasVertexAo };
           } else {
             const leafPbr = getDerivedLeafPbrMaps(leafUrl, 2.8);
             const wlm = new THREE.MeshStandardMaterial({
@@ -552,6 +556,7 @@ export class EzTreeField {
     const s = Math.max(0, start);
     this.uFadeStart.value = s; this.uFadeEnd.value = end;
     if (this.tslU) { this.tslU.uFadeStart.value = s; this.tslU.uFadeEnd.value = end; }
+    groveFade(s, end);
   }
 
   setWind(w: number): void {
@@ -586,7 +591,7 @@ export class EzTreeField {
   }
 
   update(dt: number, cam: THREE.Vector3, view?: THREE.Vector3, focalPx = 0): void {
-    this.uTime.value += dt;
+    this.uTime.value = groveTime(this, dt, this.uTime.value, this.uWind.value);   // (one clock for every field: they are drawn together)
     this.uCam.value.copy(cam);
     if (this.tslU) this.tslU.uTime.value = this.uTime.value;
     if (this.ring) {
@@ -781,7 +786,7 @@ export class EzTreeField {
         }
       }
     }
-    this.count = total;
+    this.count = total; groveChanged();
     this.group.userData.flatTrees = this.sets.reduce((n,s) => n + s.farCount, 0);
   }
 }

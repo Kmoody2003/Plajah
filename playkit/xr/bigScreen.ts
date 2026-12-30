@@ -17,6 +17,8 @@ export interface BigScreenOptions {
   gl: WebGL2RenderingContext;
   /** goes up when the game has drawn a picture; an unchanged number leaves the screen as it is */
   drawn: () => number;
+  /** the colour mask, clear colour and scissor test were changed: tell the renderer, which is not asked for them (asking the chip stops the page) */
+  touched?: () => void;
   /** the car is being driven: the racing layout, not the menu one */
   racing: () => boolean;
   /** parts of the page to show over the picture */
@@ -139,15 +141,15 @@ export class XrBigScreen {
   /** the finished picture, from the page's canvas to the screen */
   private copy(f: XRFrame): void {
     const gl = this.o.gl, sub = this.binding!.getSubImage(this.screen!, f), v = sub.viewport;
-    const rd = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), dr = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), sc = gl.isEnabled(gl.SCISSOR_TEST), mask = gl.getParameter(gl.COLOR_WRITEMASK) as boolean[], cc = gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array;
+    const rd = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), dr = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.draw);
     gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sub.colorTexture, 0);
     gl.disable(gl.SCISSOR_TEST);
     gl.blitFramebuffer(0, 0, gl.canvas.width, gl.canvas.height, v.x, v.y, v.x + v.width, v.y + v.height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     gl.colorMask(false, false, false, true); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);             // solid, whatever alpha the game left behind
-    gl.colorMask(mask[0], mask[1], mask[2], mask[3]); gl.clearColor(cc[0], cc[1], cc[2], cc[3]);
-    if (sc) gl.enable(gl.SCISSOR_TEST);
+    gl.colorMask(true, true, true, true);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rd); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dr);
+    this.o.touched?.();
   }
 
   private words(f: XRFrame): void {

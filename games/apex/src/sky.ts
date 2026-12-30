@@ -147,10 +147,17 @@ function cirrusTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** a clear day in true proportion: sky, haze, exposure and the picture's edges (`?daylight=0`: as before 2026-12-29) */
+export const TRUE_DAY = typeof location === 'undefined' || !/[?&]daylight=0/.test(location.search);
+/** clear sky without a sun of its own and with sunlit ground below the horizon (tools/clearSkyPicture.mjs) */
+const FILE: Record<string, string> = TRUE_DAY ? { sky2_clear: 'sky3_clear' } : {};
+
 export interface SkyState {
   sunDir: THREE.Vector3; sunCol: THREE.Color; sunAmt: number; night: number; fog: THREE.Color; fogAmt: number;
   mixOver: number; mixStorm: number; dark: number; flash: number; birds: boolean;
   /** city light overhead, 0..1, and the glow of two cities on the horizon: unit direction (x, z), strength (nightSky.ts) */
+  /** 0..1: a clear high sun. The photograph then stands alone, without the drawn sky and wide sun glow that washed it out */
+  clearDay?: number;
   city?: number; glowA?: THREE.Vector3; glowB?: THREE.Vector3;
 }
 
@@ -353,7 +360,7 @@ export class Sky {
   setPhysicalMix(k: number): void { const u = this.tslSky?.debug.uPhysK; if (u) u.value = k; }
   private load(name: string, cb: (t: THREE.Texture) => void): void {
     if (this.tex[name]) { cb(this.tex[name]); return; }
-    this.loader.load(TEX + name + '.jpg', (t) => {
+    this.loader.load(TEX + (FILE[name] ?? name) + '.jpg', (t) => {
       t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
       t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.anisotropy = 4;
       this.tex[name] = t; cb(t);
@@ -378,7 +385,7 @@ export class Sky {
     this.cirrus.scale.setScalar(near); this.cirrus.position.set(cam.position.x, cam.position.y + (7200 - cam.position.y) * near, cam.position.z);
     const cm = this.cirrus.material as THREE.MeshBasicMaterial;
     this.cirrusTex.offset.x += dt * 0.0006;
-    const cOp = 0.30 * (1 - st.mixOver * 0.5) * (1 - st.night * 0.82);
+    const cOp = 0.30 * (1 - st.mixOver * 0.5) * (1 - st.night * 0.82) * (1 - 0.8 * (st.clearDay ?? 0));
     cm.opacity = cOp;
     const nightDim = Math.max(0.08, 1 - st.night * 0.88);
     const darkDim = 1 - st.dark * 0.65;

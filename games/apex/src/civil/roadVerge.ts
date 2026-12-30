@@ -45,8 +45,9 @@ export function joinVergeRoads<T extends VergeRoad>(roads: T[], reach = 3): T[] 
       const A = out[i]!, B = out[j]; if (!B || i === j || A.pts.length < 2 || B.pts.length < 2 || A.cls === 'circuit' || B.cls === 'circuit') continue;
       for (const fa of [false, true]) for (const fb of [false, true]) {
         if (again) continue;
-        const a = fa ? A.pts.slice().reverse() : A.pts, b = fb ? B.pts.slice().reverse() : B.pts, e = a[a.length - 1], s = b[0];
+        const e = A.pts[fa ? 0 : A.pts.length - 1], s = B.pts[fb ? B.pts.length - 1 : 0];                       // (the lines are only turned round once their ends meet: 466 ms in the menu, 2026-12-30)
         if (Math.hypot(e[0] - s[0], e[1] - s[1]) > reach || ends.filter((q) => Math.hypot(q[0] - s[0], q[1] - s[1]) <= reach * 2).length !== 2) continue;
+        const a = fa ? A.pts.slice().reverse() : A.pts, b = fb ? B.pts.slice().reverse() : B.pts;
         const da = dir(a), db = dir(b.slice(0, 2)); if (da[0] * db[0] + da[1] * db[1] < 0.5) continue;
         // the two ends overlap a little: one point stands for both
         out[i] = { ...A, id: A.id + '+' + B.id, half: Math.max(A.half, B.half), pts: [...(a.length > 2 ? a.slice(0, -1) : a.slice(0, 1)), ...b] }; out[j] = null; again = true;

@@ -3,6 +3,7 @@
 // manor with lit windows and twin stairs descending into the swamp (W), green-glowing stone causeways winding through
 // shallow water, giant fallen trees lying across the channels, and the stilt-house village of huts, decks, ladders and
 // rope bridges around a moss-hung cypress (E, Team B). Frame: +z = south, y up, metres. Water surface y = 0.
+import { drawnHeight, type SoftFloor } from './softGround';
 import * as THREE from 'three/webgpu';
 import { color, float, luminance, mix, positionWorld, smoothstep, texture as tslTexture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
 import { StaticKit, boulder, fbm3, rng, taperTube } from './geom';
@@ -85,6 +86,7 @@ export function buildMarsh(scene: THREE.Scene, tier: Tier = 'high'): Level {
   {
     const g = new THREE.PlaneGeometry(230, 220, lo ? 100 : 170, lo ? 100 : 160);
     g.rotateX(-Math.PI / 2); g.translate(0, 0, -5);
+    group.userData.softFloor = { kind: 'mud', height: drawnHeight(marshHeight, 230, 220, lo ? 100 : 170, lo ? 100 : 160, 0, -5), much: (_x, _z, y) => Math.min(1, Math.max(0, (y + 0.12) / 0.1)) } satisfies SoftFloor;
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) p.setY(i, marshHeight(p.getX(i), p.getZ(i)));
     g.computeVertexNormals();

@@ -12,7 +12,7 @@ import { collide } from './core/collision';
 import { uvMaterial, sheetMaterial, pbr, HIRES, textureTier } from './core/materials';
 import { Forest, type TreeSpot, type Species } from './core/forest';
 import { rng } from './core/kit';
-import { buildTerrain, tileTerrain, rippleNormals, type Splat } from './ground';
+import { buildTerrain, tileTerrain, rippleNormals, type Splat, snowOver, softPuddle } from './ground';
 import { Ocean, type OceanTier } from './core/ocean';
 import { Wake } from './core/wake';
 import { FloatingDebris } from './core/buoyancy';
@@ -46,6 +46,8 @@ export interface Chapter1World {
   surfaces: Record<Surf, THREE.Material>;
   grass: GrassField | null;
   /** What's underfoot at (x, z): dust rises off dirt, mud and puddles splash (main.ts). */
+  /** what the soft ground lies on (playkit/world/ground/landWindow.ts) */
+  under(x: number, z: number, out: Float32Array): void;
   surfaceAt(x: number, z: number): 'dirt' | 'grass' | 'sand' | 'deck';
   spawn: { position: THREE.Vector3; yaw: number };
   sections: Section[];
@@ -462,6 +464,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
       stMat.roughnessNode = mix(mix(stMat.roughnessNode as ReturnType<typeof float>, float(0.35), damp), float(0.04), water);
       stMat.normalNode = normalMap(mix(texture(CB.nor, uv()).rgb, vec3(0.5, 0.5, 1), water));   // still water lies flat
     }
+    snowOver(stMat);
     const street = new THREE.Mesh(g, stMat);
     street.receiveShadow = true; group.add(street);
     // kerb stones along both edges
@@ -488,7 +491,8 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     const fp = fg.attributes.position as THREE.BufferAttribute, fu = fg.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < fp.count; i++) { const x = fp.getX(i) + gx, z = fp.getZ(i) + (C.z0 + C.z1) / 2; fp.setXYZ(i, x, heightAt(x, z) + 0.05, z); fu.setXY(i, x / 2.4, z / 2.4); }
     fg.computeVertexNormals();
-    const flags = new THREE.Mesh(fg, uvMaterial('stone_tiles_02', [1, 1], { tint: 0xc8c0b4 })); flags.receiveShadow = true; group.add(flags);
+    const flagMat = uvMaterial('stone_tiles_02', [1, 1], { tint: 0xc8c0b4 }); snowOver(flagMat);
+    const flags = new THREE.Mesh(fg, flagMat); flags.receiveShadow = true; group.add(flags);
     // the masugata's floor: the same flags
     const M = OTSU.masugata, mg = new THREE.PlaneGeometry(M.half * 2 - 1, M.z1 - M.z0 + 1, 18, 14).rotateX(-Math.PI / 2);
     const mp = mg.attributes.position as THREE.BufferAttribute, mu = mg.attributes.uv as THREE.BufferAttribute;
@@ -803,6 +807,24 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
     place: { heightAt, riverEdge, glade: (x, z) => THREE.MathUtils.clamp((gladeNoise(x, z) - 0.45) / 0.4, 0, 1),
       free: (x, z, r) => roadD(x, z) > r + 4 && riverEdge(x, z) > r + 0.5 && !builtOver(x, z) && canopy(x, z) < 0.95 + 0 * r },
   }));
+  // What the soft ground lies on (softGround.ts): the terrain exactly as its triangles stand, how bare the earth is, whether snow can settle, and the road's ruts
+  // and hollows as real dips. Paving is no earth, but snow lies on it; under a roof and under water there is neither.
+  const tiles3 = [forestGround, ground, northGround].map((m) => { const g = m.geometry as THREE.PlaneGeometry, P = g.attributes.position, n = g.parameters; return { p: P.array, n: g.attributes.normal.array, s: g.attributes.splat.array, z0: P.getZ(0), dx: n.width / n.widthSegments, dz: n.height / n.heightSegments, cols: n.widthSegments, rows: n.heightSegments, z1: P.getZ(P.count - 1) }; });
+  const under = (x: number, z: number, out: Float32Array) => {
+    out.fill(0); const t = z < tiles3[0].z1 ? tiles3[0] : z < tiles3[1].z1 ? tiles3[1] : tiles3[2];
+    if (x <= X_MIN || x >= X_MAX || z <= FOREST_Z0 || z >= NORTH_Z1) { out[0] = -50; return; }
+    const u = (x - X_MIN) / t.dx, v = (z - t.z0) / t.dz, i = Math.min(t.cols - 1, Math.floor(u)), j = Math.min(t.rows - 1, Math.floor(v)), fx = u - i, fz = v - j;
+    const a = j * (t.cols + 1) + i, b = a + t.cols + 1, c = b + 1, d = a + 1;      // three's plane: each cell is cut from b to d
+    const upper = fx + fz <= 1, o = upper ? a : c, w1 = upper ? fz : 1 - fx, w2 = upper ? fx : 1 - fz, w0 = 1 - w1 - w2, pick = (q: ArrayLike<number>, k: number, e: number) => q[o * k + e] * w0 + q[b * k + e] * w1 + q[d * k + e] * w2;
+    const ny = Math.max(0.2, pick(t.n, 3, 1)); out[0] = pick(t.p, 3, 1); out[1] = -pick(t.n, 3, 0) / ny; out[2] = -pick(t.n, 3, 2) / ny;
+    const steep = Math.hypot(out[1], out[2]), level = 1 - ss(0.45, 0.8, steep); if (level <= 0) return;
+    if (water.depthAt(x, z) > 0) return;
+    const square = Math.hypot(x - PLAZA.x, z - PLAZA.z) < PLAZA.r + 2;   // (the market square counts as a footprint, for the grass; it is open to the sky)
+    const roofed = !square && underHouse(x, z), paved = (z > STREET_Z0 - 0.2 && z < STREET_Z1 + 0.2 && Math.abs(x - roadX(z)) < STREET_W + 0.4) || Math.hypot(x - PLAZA.x, z - PLAZA.z) < PLAZA.r + 3.2 || (Math.abs(x - roadX(OTSU.otemonZ)) < OTSU.forecourt.half && z > OTSU.masugata.z0 - 1 && z < OTSU.forecourt.z1 + 1.5);
+    const dirt = pick(t.s, 4, 1), stones = pick(t.s, 4, 2), sand = pick(t.s, 4, 3), country = z > -462 && z < STREET_Z0 ? 1 : 0;
+    out[3] = paved || roofed ? 0 : Math.min(1, (dirt + stones) * 1.25) * level; out[6] = stones / Math.max(0.01, dirt + stones); out[4] = roofed ? 0 : level * (1 - sand * 0.8) * (1 - 0.3 * dirt * country);
+    if (country && out[3] > 0) { const r = x - roadX(z), ar = Math.abs(r), rut = Math.exp(-(((ar - 0.85) / 0.26) ** 2)); if (ar < 3.2) { out[5] = -0.026 * rut * out[3] - 0.022 * softPuddle(x, z); out[1] -= 0.026 * rut * out[3] * -2 * (ar - 0.85) / (0.26 * 0.26) * Math.sign(r); } }
+  };
   const params0 = new URLSearchParams(location.search);
   const grass: GrassField | null = params0.has('nograss') ? null : buildGrassField(heightAt, grassAt, Number(params0.get('grass')) || (opts.oceanTier === 'low' ? 1400 : 2200));
   if (grass) group.add(grass.group);
@@ -815,6 +837,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const SZ = -66 + COAST_DZ, spawn = { position: new THREE.Vector3(roadX(SZ), heightAt(roadX(SZ), SZ), SZ), yaw: 0 };
 
   return {
+    under,
     surfaceAt: (x: number, z: number) => {
       if (Math.max(canal.deckAt(x, z), channel.deckAt(x, z), river.deckAt(x, z)) > heightAt(x, z) + 0.05) return 'deck' as const;
       const sp = splatAt(x, z);

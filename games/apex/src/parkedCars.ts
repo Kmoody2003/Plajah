@@ -19,7 +19,10 @@ export function buildParkedCars(o: {
   downtown: (x: number, z: number) => boolean;
   mouths: { x: number; z: number }[];
   onLoaded?: () => void;
+  /** where they stand, already chosen (the compiled level) */
+  placed?: ParkedCar[];
 }): { group: THREE.Group; near: (x: number, z: number, r: number) => ParkedCar[]; cars: ParkedCar[]; count: number } {
+  if (o.placed) return parkCars(o.placed, o, o.placed.length);
   let seed = 9173; const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const cars: ParkedCar[] = [];
   // another street run within r of a point: the junctions, where nobody parks
@@ -67,6 +70,9 @@ export function buildParkedCars(o: {
     if (o.skip(x, z)) continue;
     cars.push({ x, z, yaw: Math.atan2(ux, uz) + (rnd() < 0.7 ? Math.PI : 0) });                                                 // most nose in toward the house, some backed in
   }
+  return parkCars(cars, o, curb);
+}
+function parkCars(cars: ParkedCar[], o: { ground: (x: number, z: number) => number; onLoaded?: () => void; placed?: ParkedCar[] }, curb: number): { group: THREE.Group; near: (x: number, z: number, r: number) => ParkedCar[]; cars: ParkedCar[]; count: number } {
   const palette = [0xd9d9d6, 0x1f1f22, 0x8a8e93, 0x9b1d20, 0x1f3e73, 0x3a5a40, 0xc9a24a, 0x6b4a2f, 0xeeeeee, 0x4a4f55];
   const group = new THREE.Group();
   group.name = 'parked-cars';
@@ -89,6 +95,6 @@ export function buildParkedCars(o: {
     for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const c of grid.get((cx + i) * 100003 + cz + k) ?? []) if ((c.x - x) ** 2 + (c.z - z) ** 2 < r * r) out.push(c);
     return out;
   };
-  console.log('parked cars', curb, 'at the curb,', cars.length - curb, 'in driveways');
+  console.log('parked cars', cars.length, o.placed ? 'compiled' : `(${curb} at the curb)`);
   return { group, near, cars, count: cars.length };
 }

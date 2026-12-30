@@ -64,7 +64,7 @@ function walkLamp(face: THREE.Material): THREE.Group { const k = new Kit('riverw
 /** the pavilion on a street-end plaza: a round open shelter on slender columns, a low tiled cone */
 function pavilion(): THREE.Group { const k = new Kit('plaza-pavilion'), st = mat(STONE, 0.88); k.cyl(0, 0, 0, 5.6, 0.35, st, 28); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; k.cyl(Math.sin(a) * 4.5, 0.35, Math.cos(a) * 4.5, 0.2, 3.1, mat(STUCCO, 0.9), 10); } k.cyl(0, 3.45, 0, 5.2, 0.3, st, 28); k.cyl(0, 3.75, 0, 5.3, 1.7, mat(TILE, 0.88), 28, 0.25); k.cyl(0, 0.35, 0, 1.5, 0.45, mat(WOOD, 0.85), 16); return k.g; }
 
-export function buildRiverfrontPark(o: ParkOpts): ParkBuild {
+export function* buildRiverfrontParkSteps(o: ParkOpts): Generator<void, ParkBuild> {
   const group = new THREE.Group(); group.name = 'riverfront-park';
   const counts: Record<string, number> = {}, n = (k: string, c = 1): void => { counts[k] = (counts[k] ?? 0) + c; }, trees: number[][] = [], solids: ParkBuild['solids'] = [], lamps: ParkBuild['lamps'] = [], overlooks: number[][] = [];
   const S = o.shore.filter((f) => f.z >= o.from - 120 && f.z <= o.to + 120); if (S.length < 3) return { group, counts, trees, solids, lamps, overlooks, setNight: () => undefined };
@@ -89,6 +89,7 @@ export function buildRiverfrontPark(o: ParkOpts): ParkBuild {
   for (const [x, z] of o.streetEnds) { let bs = 0, bd = 1e9; for (let s = 0; s <= L; s += 5) { const f = at(s), d = Math.hypot(f.x - x, f.z - z); if (d < bd) { bd = d; bs = s; } } if (bd < 90 && !ends.some((e) => Math.abs(e - bs) < 60)) ends.push(bs); }
   ends.sort((a, b) => a - b);
   for (const s of ends) {
+    yield;
     if (!clear(s - 14, s + 14, D0, D1)) continue;
     patch(s - 19, s + 19, D0 - 1, D1 + 1, o.stone, 0.1, 6, 'plaza');
     if (ends.indexOf(s) % 2) { put('pavilion', s, 29); solids.push({ x: pt(s, 29)[0], z: pt(s, 29)[1], hw: 1.4, hd: 1.4, rot: 0 }); } else { put('fountain', s, 29); solids.push({ x: pt(s, 29)[0], z: pt(s, 29)[1], hw: 4, hd: 4, rot: 0 }); }
@@ -102,6 +103,7 @@ export function buildRiverfrontPark(o: ParkOpts): ParkBuild {
     const a = stops[q] + 24, b = stops[q + 1] - 24; if (b - a < 24) continue;
     const m = Math.max(1, Math.round((b - a) / 44)), step = (b - a) / m;
     for (let i = 0; i < m; i++) {
+      yield;
       const s0 = a + i * step + 2, s1 = a + (i + 1) * step - 2, mid = (s0 + s1) / 2, kind = kinds[phase++ % kinds.length];
       if (!clear(s0, s1, D0, D1)) continue;
       // a cross path from the drive's footway to the riverwalk between every two rooms of the park
@@ -130,6 +132,7 @@ export function buildRiverfrontPark(o: ParkOpts): ParkBuild {
     }
   }
   // the two old freight basins, marinas now: a pontoon down the middle of each with small boats either side (nothing with a tall mast: the Drive's bridges are low)
+  yield;
   for (const [bx0, bz0, turn, len, across = 0] of (o.basins ?? []).flatMap(([x, z, t, l, w]) => (w ? [[x, z, t, l, -w], [x, z, t, l, w]] : [[x, z, t, l, 0]]) as [number, number, number, number, number][])) {
     const bx = bx0 + Math.cos(turn) * across, bz = bz0 - Math.sin(turn) * across;
     const s = Math.sin(turn), c = Math.cos(turn); let a = -len / 2, b = len / 2; const wet = (d: number): boolean => [-16, 0, 16].every((e) => o.water(bx + s * d + c * e, bz + c * d - s * e));
@@ -139,6 +142,6 @@ export function buildRiverfrontPark(o: ParkOpts): ParkBuild {
   }
   const face = new THREE.MeshBasicMaterial({ color: 0x8a8372 });
   const pieces: Record<string, () => THREE.Object3D> = { bench, pavilion, fountain: () => fountain(4.4), fountain2: () => fountain(2.8), palm: () => palmTree(5, 9), hedge, lamp: () => walkLamp(face), cypress, pergola: () => pergola(), cafe: riverCafe, table: parasolTable, bed: () => flowerBed(3, 7, 2.4), bed2: () => flowerBed(8, 7, 2.4), sculpture: () => sculpture(2), boat0: () => yacht(3, 9.5), boat1: () => yacht(8, 11), boat2: () => yacht(12, 8.5) };
-  for (const [k, list] of Object.entries(sets)) group.add(propField('riverfront-' + k, pieces[k](), list));
+  for (const [k, list] of Object.entries(sets)) { yield; group.add(propField('riverfront-' + k, pieces[k](), list)); }
   return { group, counts, trees, solids, lamps, overlooks, setNight: (k) => { face.color.setRGB(0.54 + k * 2.2, 0.51 + k * 1.6, 0.45 + k * 0.9); } };
 }

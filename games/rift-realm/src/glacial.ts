@@ -4,6 +4,7 @@
 // the icicle sniper balcony above (A), the chasm crossed by two hard-light bridges to the east tower (C), and to the north
 // the Glacial Void Shrine cathedral with its glowing portal, twin stairs and aqueduct bridges (Team B).
 // Frame: +z = south, -z = north, y up, metres. Courtyard floor y = 0.
+import { drawnHeight, type SoftFloor } from './softGround';
 import * as THREE from 'three/webgpu';
 import {
   color, float, luminance, mix, normalWorld, vec3, floor, fract, dot, step, cameraPosition, normalView, positionViewDirection, pow, positionWorld, sin, smoothstep, texture as tslTexture, time, uniform, uv, vec2, length,
@@ -100,6 +101,7 @@ export function buildGlacial(scene: THREE.Scene, tier: Tier = 'high'): Level {
     const g = new THREE.PlaneGeometry(W, D, SX, SZ);
     g.rotateX(-Math.PI / 2);
     g.translate(0, 0, -5);
+    group.userData.softFloor = { kind: 'snow', height: drawnHeight(glacialHeight, W, D, SX, SZ, 0, -5) } satisfies SoftFloor;
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) p.setY(i, glacialHeight(p.getX(i), p.getZ(i)));
     g.computeVertexNormals();

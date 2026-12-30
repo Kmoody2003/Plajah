@@ -412,9 +412,10 @@ Now START on a headset opens a VR session with the game on a big screen (3.2 m w
 | Right trigger / left trigger | go / brake, then reverse | |
 | Left stick / right stick | steer / look | move / |
 | Right grip / left grip | handbrake / look back | next / previous |
-| A / B | camera / replay | yes / back |
-| X / Y | reset to track / next radio station | |
-| Left stick press / right stick press | pause / centre view and screen | |
+| A / B | action (get out or in) / camera | yes / back |
+| X / Y | reset to track / replay | |
+| Left menu button | pause menu | closes it; settings on the map |
+| Left stick press / right stick press | next radio station / centre view and screen | |
 
 Map: `playkit/xr/racePad.ts`, tests in `games/apex/tests/xr/racePad.test.ts`. For Antigravity: `regionXrBridge.ts` gained only `pad()`; its own modes keep their older map, which should move to `racePad`.
 
@@ -439,3 +440,82 @@ The real game (`region.html`), not the light VR page. When the page opens on a h
 - Checked on the PC with a stand-in headset (map, briefing, START, drive, brake, pause, resume, replay, leave).
 - Course films play on a big screen in a dark room. The fly-down to the grid and the countdown camera cuts are off in immersive: the player stands behind the car from START to GO.
 - Not yet run on the real Quest: speed, memory, sharpness, controllers. Stalls after GO are still open.
+
+#### After Kenne's first try on the Quest, 2026-12-28
+
+Reported: works, close to the real game; black then the city on a head turn, odd textures loading in, no way to pause, menus lost out of view.
+
+- **The left menu button opens and closes the pause menu** (always the left controller's last button: 7 of 8 in Meta's published profile, 12 of 13 on a Quest 3S today, where 7 is a finger sensor that paused races by itself until 2026-12-28; where a browser does not pass it on, the left stick press does it). The hint in the race says so, large; the whole list shows while the car stands.
+- **Menus follow the head** (`menuTurn` in `floatingPage.ts`): looking past the edge brings the whole menu round; looking down at the map keeps it at the top of the view.
+- **`playkit/render/firstSight.ts`** sends what is out of view to the graphics chip ahead of time. First 120 degree turn at Ironport on the PC: 185 buffers, 1,018 ms before; 5 buffers, 12 ms after.
+- **City culling** runs over three frames: it now gets a wider view, turned to where the head is going (`XrImmersive.soon`).
+- **Surround layer** under the eye picture with the sky's colours, for the edge that shows when the head outruns the pictures. Whether it shows there has to be seen on the headset.
+- **Shared wall pictures** (`surfaceArrayBatch.ts`) go up one layer a frame in a race; a larger set takes over only when complete, a building shows only with its pictures. Before: about 700 uploads in one frame, 2.5 s, some seconds after GO.
+- With the opening show on, 1 shader was still built after GO on the PC (trees at the roadside, 0.76 s); with `intro=off` 23 were, so measure stalls with the show on.
+
+#### Second try on the Quest, 2026-12-28
+
+Reported: no more black; but trees, cars and buildings flickered with some ghosting, the pause menu's sub-menus crashed the game, choosing a course started the race.
+
+- **The crash was memory.** Android's exit record: the browser's graphics process killed at 2.9 GB. Counted in the page at Ironport: 1,427 MB of pictures and shapes, about 150 MB of it from sending ahead. Now 1,110-1,190 MB: sending ahead stops at 110 MB, counts pictures too, and leaves out small far things; relief and gloss maps are 512 px on a headset.
+- **Flicker: not reproduced on the PC**, neither standing, driving nor turning the head (objects per frame counted, instance counts compared). Three device-only suspects were removed: memory at its limit; pictures sent in the middle of the eye pass (now before it, `initTexture`); see-through alpha in the eye picture over the new sky layer (`Eyes.end` seals it). `?ahead=0` and `?sky=0` turn the two new steps off, to tell them apart on the headset.
+- **One press counted twice** (`inputs.ts`): the frame and the 8 ms poller each read the same A, so A on a course also pressed START. Any pad on a slow frame had it.
+- **Map:** the chosen place comes to the floor in front of the player (`mapFor`, `mapFace`); not pointing at a menu, left stick moves over the map, right stick turns and zooms.
+- Tree cards planted during the race get their shader built beforehand (`tree-card-sample`).
+
+## 2026-12-28 (evening): stalls, black starts, menus, 3D window
+
+What stopped the game on a Quest 3S, and what was done:
+
+- **Never ask WebGL a question in the frame.** `Eyes` asked each new shader for its block index (22 s of a 24 s stop at a race start on a PC) and read the clear colour back at the end of every picture (the page waited for the chip each frame). Both are gone: the eye matrices live at uniform block 0, and three.js's own state is set, not read.
+- **Shaders are handed over, not waited for** (`playkit/render/warmShaders.ts`): three at a time, a fence behind them, finished once the fence is passed. They are also built while a track's page is open. The world is not drawn behind titles or film until they are in.
+- **Memory.** The headset had 49 MB left and the browser was closed. `playkit/render/restingPictures.ts` lets go of the canvases behind finished signs (520 MB in Apex); kerbs are packed (171 MB to about 60); the idle showcase film does not start on a headset.
+- **Flicker, suspected cause:** a BatchedMesh keeps one draw list, rewritten between the shadow pass and the picture. `playkit/render/steadyBatches.ts` gives the shadow its own list and sends the picture's before the pass begins. Never seen on a PC, so only the headset can confirm it. `?steady=0` turns it off.
+- **Menus.** One hand leads, slow hand movement is smoothed, a press lands on the button it began on, the trigger or A counts once, buttons have a little room round them, and a card that lifts under the pointer no longer has its panel rebuilt. The menu holds still while it is pointed at.
+- **Map.** It moves only for a selection or the sticks (left moves, right turns and zooms). A stick scrolls instead only while its own hand points at a menu.
+- **FLAT SCREEN has depth**: `immersive.enter('window')` shows the game's own view on a 3.2 m screen, once for each eye. The car's distance lies on the glass. `?flat3d=0` goes back to the plain screen.
+
+Switches for finding faults: `?steady=0`, `?rest=0`, `?packkerbs=0`, `?ahead=0`, `?sky=0`, `?flat3d=0`, `?warmgl=0`.
+
+**FLAT SCREEN on the first Quest try went black (2026-12-28).** The Quest throws "Unsupported GL format" for a quad layer that names `colorFormat` / `depthFormat`, although a projection layer takes the same values. Name neither. If the texture-array window is still refused, `immersive.ts` draws two pictures of its own and lays them side by side (`stereo-left-right`). The window is hung only once it holds a picture, and FLAT now opens on the click, not at START. A PC stand-in must refuse what the headset refuses.
+
+**The flicker, found and measured on the Quest (2026-12-28, night).** The browser on a Quest 3S writes new data over what the chip is still drawing with, and puts data sent after a picture in front of it. Result: cars with holes or gone, trees and signs on and off. In an immersive race 23 of 24 sampled pictures were broken. Rules, all three in the code:
+1. `gl.finish()` before the lists, bones and changed pictures are sent (`immersive.ts`, `eyes.before`): 0 of 24 broken. Waiting only after sending still broke 1 of 24.
+2. `gl.flush()` between sending and drawing (`eyes.ts`, `draw`).
+3. `gl.flush()` right after every picture, before anything for the next is sent. Alone it still broke one check picture.
+Cost: about 2 frames a second (19.8 to 17.7 with the test tools on). What did not help: a depth picture per frame, keeping the depth, no antialiasing, shadows on every frame, naming the surface side again before every draw.
+How to test for it: never read a picture back while measuring (that makes the chip wait and hides the fault). Draw, copy on the chip, draw the same moment again, copy, and compare them only after the run.
+
+**Earlier the same day: uploads in the middle of a picture (real, but not the cause of the flicker).** The Quest's chip records a whole picture and draws it later, in tiles. Data changed in the middle of a picture can reach part of a surface. Counted on a PC by wrapping the WebGL calls during `Eyes.draw`: the wheels' bones every frame, SurfaceArrayBatch's draw lists about once a frame, LED walls; and in FLAT SCREEN the room drawn after the race rewrote every city list with the room's camera. `SteadyBatches.begin(camera, scene)` now sends lists, bones and changed pictures before the picture; the room no longer triggers it; the eye matrices take turns in eight buffers. Rule: nothing that changes every frame may be sent while an eye picture is being drawn.
+
+**One thing lit at a time.** `onPoint` puts out the stick's focus, the menu's own light and the page's focus; a clear sheet (`#xrSheet`) keeps the parked page cursor off the buttons; a pointing hand's session gives the pad no menu stick.
+
+## Frame rate (2026-12-28)
+
+- `playkit/render/nearOnly.ts`: meshes that go all round the map (fences, barriers, rails, road studs) stay one draw but hold only the pieces near the camera. PC stand-in, Ironport: 3.9 to 2.6 million triangles a frame, same picture. Sorted in small steps while the menu is up. A/B: `nearOnly.enabled`, `?nearonly=0`.
+- `placeForDrawing` (`leanWorld.ts`): hidden objects skip the matrix walk in VR as well; the steady batches had moved that walk outside the render, which switched the skip off.
+- Race HUD: each instrument is its own small panel, painted only when it changes. It was one page-sized sheet, painted and sent nine times a second.
+- Quest 3S, live Ironport race, three alternating rounds of 2.6 s (test tools attached; ms per frame, game script, graphics chip): as it is 39 / 27 / 32; `nearOnly` off 49 / 29 / 41; 2x smoothing instead of 4x 38 / 27 / 20; no shadow pass 39 / 26 / 31.
+- With nothing drawn at all: 18.5 ms a frame, 14 ms of it game script (one sample). 72 fps leaves 13.9 ms. About 430 draws a frame.
+- So both the processor and the chip are over. 2x smoothing frees the chip but buys no frames until the draws come down. Next: fewer draws, then the script outside drawing.
+
+## Black pause, and the sense of speed (2026-12-28)
+
+- **The page does not animate during a headset session**, so an `animate().onfinish` never comes. The course film waited for one before it removed itself; it stayed in the page and hung, black (its picture is from another site and may not be sent to the chip), before the pause menu and the replay. It now also removes itself on a timer, is never hung as a panel, and `FloatingPage` drops anything whose picture is refused. Found by recording panels and errors on the headset; the PC stand-in skips the film (`intro=off`).
+- **Speed cues in VR**: no widening lens, shake or blur (sickness). Instead the seat comes down 30% and in 15% as speed builds, `playkit/render/speedAir.ts` draws air and dust that stand still in the world (one draw; `?speedair=0`), and the controllers hum lightly above 24 m/s.
+- Closed out of VR during a race: Resume and Restart go back into VR.
+
+## Merged draws (2026-12-29)
+
+- `playkit/render/oneDraw.ts`: plain (untextured, unhooked) still props under 8,000 triangles share a few draws. Each point carries its material's number; a 256-wide palette picture holds colour, roughness, metal and glow, compared with the materials every frame, so lamps still go on at night. Copies are listed again every 30 m of travel; what moves or is repainted draws itself again. Only things within 2.5 km are taken in (all of the map was about 60 MB, this is 27).
+- `oneShadow()`: the Ironport towers' thirty materials cast one shadow. Shadows are redrawn every second frame, so this also evens the frames out.
+- A/B: `oneDraw.enabled`, `?onedraw=0`. PC stand-in, Ironport: 422 to 359 draws a frame before the tower shadows; paused pictures equal (mean difference 0.02 of 255).
+- Left, by size: player car 25 (moving parts), terrain tiles 24 (one material), towers about 40 (world-space pictures, own shader hooks), rail about 39 (long pieces `nearOnly` holds, signs, glass).
+
+## Pause menu, hint and speed, second round (2026-12-29)
+
+- **Measured on a Quest 3S in a race:** merging draws did not raise the frame rate (45.6 ms merged, 42.5 ms apart, 40.8 ms merged with lighter smoothing; samples 37 to 50 ms). Draws are not the limit.
+- **Black pause:** the menu press reached the game and the page went on running, so something black hung in front. It could not be shown on the PC; the exact cover is not proven. While a race stands still the headset now shows only the pause menu (or Settings), whole, on one panel (`only` in region.ts), so nothing left on the page can cover it. `runFades` (playkit/xr/pageFrames.ts) also moves the page's fades on when the headset stops their clock.
+- **Pause menu:** EXIT IMMERSIVE is there whenever the game is in a headset view (Resume goes back in); the page's full screen is left out there.
+- **Hint:** on the grid and for five seconds after GO, then gone.
+- **Speed air:** 260 long faint specks low by the road, nothing within 27 degrees of the gaze or of the way ahead, only at higher speed. No motion blur: the graphics chip is over its budget.

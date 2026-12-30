@@ -6,6 +6,8 @@ import { createApexGrassStrandTslMaterial, createApexVegClusterTslMaterial, live
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { getDerivedLeafPbrMaps, getMeadowWildflowerPbr, getWoodlandFernPbr } from './botanicalTextures';
 import { nearRuralTown } from './ruralTownPlan';
+import { PlantField, SEED } from '../../../playkit/render/plantField';
+import type { Skyline } from '../../../playkit/render/hiddenBehind';
 
 /**
  * Vegetation for the whole map: grass, shrubs and rocks that cost the same wherever the camera is.
@@ -16,6 +18,8 @@ import { nearRuralTown } from './ruralTownPlan';
  *  - Only the cells around the camera exist. Each species has its own radius; cells leaving it are dropped, cells entering it are queued.
  *  - One draw call per species. The instance data (position, rotation, scale, tint) is a single packed buffer per species, refilled from the live cells a few times a second.
  *    The vertex shader builds the transform, bends the plant in the wind and shrinks it to nothing across its fade band, so plants never pop and no JavaScript touches a plant per frame.
+ *  - On WebGPU the graphics card does the rest (playkit/render/plantField.ts): a cell is sent to it once, and every frame it picks which plants are in the
+ *    picture, not behind a building or hill, how many stand in each place (CARD below) and in how much detail. No sorting, no packing, no cap to spend here.
  *  - Levels of detail by species: fine tufts near the camera, bigger sparser clumps further out (they overlap through a cross-fade), then nothing: beyond that the ground texture
  *    carries the grass. Shrubs and rocks reach further because they are few and read from far.
  */
@@ -25,10 +29,14 @@ export interface VegetationOpts {
   albedoUrl: string;                                       // the map texture, for the colour of the ground a plant stands on
   ground: (x: number, z: number) => number;                // the drawn terrain surface
   ok: (x: number, z: number) => boolean;                   // not a road, pavement, building or water
+  /** the same answer in two parts: `spot` for each plant, and `room`, true when nothing of the rest is within its distance and `r` metres more (one question for a patch) */
+  spot?: (x: number, z: number) => boolean; room?: (x: number, z: number, r: number) => boolean;
   /** true where the terrain draws paving for this ground colour (0..1 sRGB) */
   paved?: (x: number, z: number, r: number, g: number, b: number) => boolean;
   /** a road verge's say over a plant (showcaseStretch.ts): grow or not, and how straw-dry (0..1); null = leave it alone */
   verge?: (x: number, z: number, rand: number) => { grow: boolean; dry: number } | null;
+  /** the WebGPU renderer, already begun: its graphics card picks the plants. Left out, or a card that cannot: the packed buffers below */
+  renderer?: unknown;
   maxDim?: number;                                         // optional max pixel edge for decoded landclass/albedo on mobile
 }
 
@@ -67,7 +75,28 @@ interface Species {
   total: number;
   fadeStart?: number; fadeEnd?: number;   // where the fade-out band should be now (rebuild), eased toward in update
   dirty?: boolean;
+  sent?: Map<number, Float32Array>;       // the cells the graphics card has
 }
+
+/** close to the camera each place grows `many` plants on its own patch (half width, metres), thinning to one between the two distances; `room`: most in the picture.
+ *  Shrubs stay one a place: the replay cameras' sight test (shrubBlocks) knows each of them. */
+const CARD: Record<string, { many: number; thin: [number, number]; patch: number; room: number; tall: number; wide: number; blades?: [number, number, boolean, number][] }> = {
+  grass: { many: 23, thin: [22, 60], patch: 0.52, room: 110000, tall: 1.25, wide: 2, blades: [[16, 3, false, 8], [9, 2, true, 24], [4, 1, true, 1e9]] },
+  grassMid: { many: 13, thin: [55, 165], patch: 0.95, room: 110000, tall: 1.25, wide: 2.8, blades: [[4, 2, true, 66], [3, 1, true, 1e9]] },
+  grassFar: { many: 5, thin: [140, 285], patch: 1.2, room: 60000, tall: 1.25, wide: 3.7, blades: [[3, 1, false, 1e9]] },
+  vergeWild: { many: 17, thin: [25, 100], patch: 0.95, room: 50000, tall: 1.25, wide: 1.4, blades: [[9, 4, false, 14], [5, 2, false, 40], [4, 1, false, 1e9]] },
+  farmCrops: { many: 7, thin: [35, 120], patch: 0.42, room: 50000, tall: 1.25, wide: 1.2, blades: [[5, 3, false, 45], [5, 1, false, 1e9]] },
+  ferns: { many: 11, thin: [25, 85], patch: 1.2, room: 24000, tall: 1.2, wide: 0.9 },
+  wildflowers: { many: 14, thin: [20, 78], patch: 1.2, room: 30000, tall: 1.2, wide: 0.9 },
+  shrubs: { many: 1, thin: [1, 2], patch: 0, room: 8000, tall: 1.2, wide: 0.9 },
+  rocks: { many: 1, thin: [1, 2], patch: 0, room: 5500, tall: 0.8, wide: 0.8 },
+};
+/** may something grow here? `clear`: nothing it would have to keep away from lies within ROUND metres either */
+interface Ask { (x: number, z: number): boolean; clear(x: number, z: number): boolean }
+const ROUND = 1.35;
+interface Beside { taken: Uint8Array; rise: number[]; at: number[] }
+/** beside each cell: the ground's rise along x and z, and how much of the place's patch is free, for each plant */
+const beside = new WeakMap<Float32Array, number[]>();
 
 /** another instanced layer that rides on this system's wind, time, camera and wake uniforms (cliffFoliage.ts): called from every update() */
 export interface VegLayer { vegUpdate(veg: Vegetation, cam: THREE.Vector3, fwdX: number, fwdZ: number, quality: number): void }
@@ -175,15 +204,17 @@ export class Vegetation {
   private sinceRebuild = 0;
   private enabled = true;
   private quality = 1.0;
+  /** the graphics card picks the plants; null: packed here */
+  field: PlantField | null = null;
 
   /** for review scripts: each species' live fade-out band and drawn instance count */
   fadeReport(): { name: string; fadeOut: [number, number]; base: [number, number]; drawn: number; cap: number }[] {
-    return this.species.map((sp) => { const v = liveFadeVec(sp.fade); return { name: sp.name, fadeOut: [Math.round(v.z), Math.round(v.w)], base: [sp.fade[2], sp.fade[3]], drawn: sp.total, cap: Math.round(sp.cap * this.quality) }; });
+    return this.species.map((sp) => { const v = liveFadeVec(sp.fade); return { name: sp.name, fadeOut: [Math.round(v.z), Math.round(v.w)], base: [sp.fade[2], sp.fade[3]], drawn: sp.total, cap: this.field ? CARD[sp.name].room : Math.round(sp.cap * this.quality) }; });
   }
   /** the ground's rules changed (the roads as built are known): drop every streamed cell so each grows again under the new rule */
   regrow(): void {
     for (const sp of this.species) { sp.cells.clear(); sp.total = 0; sp.dirty = true; }
-    this.shrubCells.clear(); this.half = null;
+    this.shrubCells.clear(); this.patches.clear(); this.half = null; this.field?.newGround();
     this.dirty = true; this.pending = true;
   }
   /** every plant in the streamed cells (x, z, species), for the road-footprint audit */
@@ -199,7 +230,7 @@ export class Vegetation {
     for (const sp of this.species) {
       if (sp.mesh && (sp.name === 'grass' || sp.name === 'grassMid')) {
         sp.mesh.receiveShadow = allowGrassShadows && sp.name === 'grass';
-      }
+      } else if (sp.mesh && this.field && sp.name !== 'grassFar' && sp.name !== 'rocks') sp.mesh.receiveShadow = allowGrassShadows && next >= 0.65;   // (light comes through a leaf only where the sun reaches it)
       if ((leanMode && (sp.name === 'ferns' || sp.name === 'wildflowers' || sp.name === 'rocks')) || (skipFarGrass && sp.name === 'grassFar')) {
         sp.cells.clear();
         sp.total = 0;
@@ -217,6 +248,7 @@ export class Vegetation {
     this.group.userData.veg = this;                                                    // review scripts read the live fade bands and stats
     const md = o.maxDim ?? 0;
     void Promise.all([terrainPixels(o.classUrl, md), terrainPixels(o.albedoUrl, md)]).then(([c, a]) => { this.cls = c; this.alb = a; this.dirty = true; }).catch((e) => console.warn('vegetation data failed', e));
+    if (o.renderer && getRegionTslContext() && PlantField.can(o.renderer)) this.field = new PlantField(o.renderer, { square: CELL, ground: o.ground });
     this.build();
   }
 
@@ -266,17 +298,17 @@ export class Vegetation {
   /** a material for a VegLayer's instances (aPos/aRS/aCol, + aBlade for strands), on this system's uniforms; `fade` must be the layer's own array (live band) */
   layerMaterial(kind: VegLayerKind, fade: [number, number, number, number], spread = 1): THREE.MeshStandardMaterial {
     if (kind === 'strand') return this.strandMaterial({ fade }, 'layer' + spread, spread);
-    if (kind === 'flowers') { const p = getMeadowWildflowerPbr(); return this.material({ fade }, { map: p.map, normalMap: p.normalMap, roughnessMap: p.roughnessMap, alphaTest: 0.38, wind: 0.16, rough: 0.5, isFoliage: true }); }
-    if (kind === 'ferns') { const p = getWoodlandFernPbr(); return this.material({ fade }, { map: p.map, normalMap: p.normalMap, roughnessMap: p.roughnessMap, alphaTest: 0.38, wind: 0.14, rough: 0.48, isFoliage: true }); }
+    if (kind === 'flowers') { const p = getMeadowWildflowerPbr(); return this.material({ fade }, { map: p.map, normalMap: p.normalMap, roughnessMap: p.roughnessMap, alphaTest: 0.38, wind: 0.16, rough: 0.5, isFoliage: true }, true); }
+    if (kind === 'ferns') { const p = getWoodlandFernPbr(); return this.material({ fade }, { map: p.map, normalMap: p.normalMap, roughnessMap: p.roughnessMap, alphaTest: 0.38, wind: 0.14, rough: 0.48, isFoliage: true }, true); }
     const lp = getDerivedLeafPbrMaps('/games/ravencrest/assets/trees/oak_color.png', 2.6);
-    return this.material({ fade }, { map: getShrubLeafTex(), normalMap: lp.normalMap, roughnessMap: lp.roughnessMap, alphaTest: 0.34, wind: 0.08, rough: 0.54, isFoliage: true });
+    return this.material({ fade }, { map: getShrubLeafTex(), normalMap: lp.normalMap, roughnessMap: lp.roughnessMap, alphaTest: 0.34, wind: 0.08, rough: 0.54, isFoliage: true }, true);
   }
 
   // ---------- Series S/X curved 3D blade-strand material (Kajiya-Kay sheen + SSS + rolling wind waves + car wake + dithered LOD) ----------
-  private strandMaterial(sp: Pick<Species, 'fade'>, keySuffix: string, xzSpread = 1.0): THREE.MeshStandardMaterial {
+  private strandMaterial(sp: Pick<Species, 'fade'>, keySuffix: string, xzSpread = 1.0, slimmest = 0.3): THREE.MeshStandardMaterial {
     const tslCtx = getRegionTslContext();
     if (tslCtx) {
-      return createApexGrassStrandTslMaterial(sp.fade, tslCtx.foliage, tslCtx.gi, xzSpread) as unknown as THREE.MeshStandardMaterial;
+      return createApexGrassStrandTslMaterial(sp.fade, tslCtx.foliage, tslCtx.gi, xzSpread, !!this.field && !keySuffix.startsWith('layer'), slimmest) as unknown as THREE.MeshStandardMaterial;
     }
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 0.68, metalness: 0 });
     const fade = sp.fade;
@@ -376,7 +408,7 @@ export class Vegetation {
   }
 
   // ---------- species ----------
-  private material(sp: Pick<Species, 'fade'>, opts: { map?: THREE.Texture; normalMap?: THREE.Texture; roughnessMap?: THREE.Texture; alphaTest?: number; flat?: boolean; wind: number; rough: number; isFoliage?: boolean }): THREE.MeshStandardMaterial {
+  private material(sp: Pick<Species, 'fade'>, opts: { map?: THREE.Texture; normalMap?: THREE.Texture; roughnessMap?: THREE.Texture; alphaTest?: number; flat?: boolean; wind: number; rough: number; isFoliage?: boolean }, layer = false): THREE.MeshStandardMaterial {
     const tslCtx = getRegionTslContext();
     if (tslCtx) {
       return createApexVegClusterTslMaterial({
@@ -388,6 +420,7 @@ export class Vegetation {
         wind: opts.wind,
         rough: opts.rough,
         isFoliage: opts.isFoliage,
+        picked: !!this.field && !layer,
         fU: tslCtx.foliage,
         gi: tslCtx.gi,
       }) as unknown as THREE.MeshStandardMaterial;
@@ -606,7 +639,8 @@ export class Vegetation {
         if (dens < ihash(i, j, 3) + 0.18) return null;
         const sc = 0.44 + ihash(i, j, 4) * 0.42 + patch * 0.20;
         const g = 0.82 + ihash(i, j, 6) * 0.28;
-        return { scale: sc, col: [0.76 * g, 0.96 * g, 0.70 * g] };
+        // the painted fern is 3.7 times as green as it is red; a real one about twice
+        return { scale: sc, col: [1.34 * g, 0.80 * g, 1.15 * g] };
       },
     };
     // Tier 7: 3D Meadow Clover & Wildflower Clusters (Queen Anne's lace, goldenrod & blue chicory along country verges & yards!)
@@ -663,7 +697,7 @@ export class Vegetation {
     grassMid.mat = this.strandMaterial(grassMid, 'mid', 3.40);
     grassFar.mat = this.strandMaterial(grassFar, 'far', 4.60);
     vergeWild.mat = this.strandMaterial(vergeWild, 'verge', 1.65);
-    farmCrops.mat = this.strandMaterial(farmCrops, 'crops', 1.35);
+    farmCrops.mat = this.strandMaterial(farmCrops, 'crops', 1.35, 0.5);
     const fernPbr = getWoodlandFernPbr();
     ferns.mat = this.material(ferns, { map: fernPbr.map, normalMap: fernPbr.normalMap, roughnessMap: fernPbr.roughnessMap, alphaTest: 0.38, wind: 0.14, rough: 0.48, flat: false, isFoliage: true });
     const wildPbr = getMeadowWildflowerPbr();
@@ -673,6 +707,12 @@ export class Vegetation {
     const rockPbr = getRockPbr();
     rocks.mat = this.material(rocks, { map: rockPbr.map, normalMap: rockPbr.normalMap, wind: 0, rough: 0.90, flat: false, isFoliage: false });
     for (const sp of this.species) {
+      if (this.field) {
+        const c = CARD[sp.name], n = Math.max(1, Math.round(CELL / sp.spacing));
+        const shapes = c.blades?.map(([blades, parts, cut, upTo]) => ({ geometry: buildCurvedBladeClusterGeo(blades, parts, cut), upTo })) ?? [{ geometry: sp.geo, upTo: 1e9 }];
+        sp.mesh = this.field.add({ name: sp.name, material: sp.mat, shapes, many: c.many, thin: c.thin, patch: c.patch, tall: c.tall, wide: c.wide, fade: liveFadeVec(sp.fade), places: n * n, room: Math.round(c.room * (this.o.maxDim ? 0.4 : 1)), receiveShadow: sp.name !== 'grassFar' && sp.name !== 'rocks' });
+        sp.sent = new Map(); this.group.add(sp.mesh); continue;
+      }
       const g = new THREE.InstancedBufferGeometry();
       g.index = sp.geo.index;
       for (const k of Object.keys(sp.geo.attributes)) g.setAttribute(k, sp.geo.attributes[k]);
@@ -705,7 +745,7 @@ export class Vegetation {
   }
 
   /** the cell being filled a few columns at a time (update): a dense one is 5-15 ms in one go */
-  private half: { sp: Species; key: number; ci: number; cj: number; a: number; out: number[] } | null = null;
+  private half: { sp: Species; key: number; ci: number; cj: number; a: number; out: number[]; more?: Beside } | null = null;
   /** go on with it until the time is up; true when nothing is left half done */
   private finishHalf(until: number): boolean {
     const h = this.half; if (!h) return true;
@@ -716,41 +756,98 @@ export class Vegetation {
     return true;
   }
 
+  /** `ok` for the spots of one cell: each 8 m patch is asked about as a whole first, a patch with something near it by its 4 m and then 2 m quarters, and only
+   *  what is left spot by spot. The answers are the same. The species of a cell share them for a moment (what is built later must still be seen) */
+  private okIn(ci: number, cj: number): Ask {
+    const { ok, spot, room } = this.o; if (!spot || !room || this.slow) return Object.assign((x: number, z: number) => ok(x, z), { clear: () => false });
+    const key = this.shrubKey(ci, cj), now = performance.now(); let p = this.patches.get(key);
+    if (!p || now - p.at > 3000) { if (this.patches.size > 600) this.patches.clear(); this.patches.set(key, p = { at: now, known: new Uint8Array(16 + 64 + 256) }); }
+    const known = p.known, x0 = ci * CELL, z0 = cj * CELL;
+    const clear = (x: number, z: number): boolean => {
+      const u = x - x0, v = z - z0; if (!(u >= 0 && v >= 0 && u < CELL && v < CELL)) return false;
+      for (let n = 4, from = 0; n <= 16; from += n * n, n *= 2) {
+        const w = CELL / n, i = Math.floor(u / w), j = Math.floor(v / w), k = from + i * n + j; if (!known[k]) known[k] = room(x0 + (i + 0.5) * w, z0 + (j + 0.5) * w, w * 0.7072 + ROUND) ? 1 : 2;
+        if (known[k] === 1) return true;
+      }
+      return false;
+    };
+    return Object.assign((x: number, z: number) => (clear(x, z) ? spot(x, z) : ok(x, z)), { clear });
+  }
+  private patches = new Map<number, { at: number; known: Uint8Array }>();
+  /** review scripts: ask about every spot the long way */
+  slow = false;
   private genCell(sp: Species, ci: number, cj: number): Float32Array;
-  private genCell(sp: Species, ci: number, cj: number, job: { a: number; out: number[] }, until: number): Float32Array | null;
-  private genCell(sp: Species, ci: number, cj: number, job?: { a: number; out: number[] }, until = Infinity): Float32Array | null {
+  private genCell(sp: Species, ci: number, cj: number, job: { a: number; out: number[]; more?: Beside }, until: number): Float32Array | null;
+  private genCell(sp: Species, ci: number, cj: number, job?: { a: number; out: number[]; more?: Beside }, until = Infinity): Float32Array | null {
     const out: number[] = job?.out ?? [];
     const s: Sample = { sand: 0, forest: 0, field: 0, r: 0, g: 0, b: 0, y: 0, slope: 0 };
     // Exact integer subdivision of CELL (32 m) so world coordinates ALWAYS stay locked to [ci*32, (ci+1)*32) with zero drift anywhere on the 150 km² map!
     const n = Math.max(1, Math.round(CELL / sp.spacing));
     const step = CELL / n;
-    const i0 = ci * n, j0 = cj * n;
+    const i0 = ci * n, j0 = cj * n, ok = this.okIn(ci, cj);
+    const more: Beside | null = this.field && CARD[sp.name].many > 1 ? (job?.more ?? { taken: new Uint8Array(n * n), rise: [], at: [] }) : null; if (job && more) job.more = more;
     for (let a = job?.a ?? 0; a < n; a++) { if (job && a > job.a && performance.now() > until) { job.a = a; return null; } for (let b = 0; b < n; b++) {
       const gi = i0 + a, gj = j0 + b;
       const x = ci * CELL + (a + ihash(gi, gj, sp.seed * 17 + 1)) * step;
       const z = cj * CELL + (b + ihash(gi, gj, sp.seed * 17 + 2)) * step;
       if (!this.sample(x, z, s)) continue;
       s.y = this.o.ground(x, z);
-      if (s.y < 1.65) continue;
-      s.slope = Math.max(Math.abs(this.o.ground(x + 1.2, z) - s.y), Math.abs(this.o.ground(x, z + 1.2) - s.y)) / 1.2;
+      if (s.y < 1.65) { if (more) more.taken[a * n + b] = 1; continue; }
+      const rx = (this.o.ground(x + 1.2, z) - s.y) / 1.2, rz = (this.o.ground(x, z + 1.2) - s.y) / 1.2;
+      s.slope = Math.max(Math.abs(rx), Math.abs(rz));
       // the species' own rule first (a density hash and the ground sample: cheap, and it turns most points down), and only then the
       // world's clearance test (roads, buildings, pits, ports: ~20 lookups, 80% of this function's time). Both are pure, so the field is unchanged.
       const r = sp.rule(x, z, gi, gj, s);
       if (!r) continue;
       // Keep shrubs/rocks further off asphalt than soft low grass blades
       const extraClear = (sp.name === 'shrubs' || sp.name === 'rocks' || sp.name === 'farmCrops') ? 1.8 : 0;
-      if (this.o.paved?.(x, z, s.r, s.g, s.b)) continue;
-      if (!this.o.ok(x, z)) continue;
-      if (extraClear > 0 && (!this.o.ok(x + extraClear, z) || !this.o.ok(x - extraClear, z) || !this.o.ok(x, z + extraClear) || !this.o.ok(x, z - extraClear))) continue;
+      if (this.o.paved?.(x, z, s.r, s.g, s.b) || !ok(x, z)) { if (more) more.taken[a * n + b] = 1; continue; }
+      if (extraClear > 0 && (!ok(x + extraClear, z) || !ok(x - extraClear, z) || !ok(x, z + extraClear) || !ok(x, z - extraClear))) continue;
       const vg = this.o.verge?.(x, z, ihash(gi, gj, 23));
       if (vg) {
-        if (!vg.grow) continue;
+        if (!vg.grow) { if (more) more.taken[a * n + b] = 1; continue; }
         // toward straw at the same lightness, as the ground under it dries (cliffGroundLayer's verge)
         if (vg.dry > 0 && sp.name.startsWith('grass')) { const L = r.col[0] * 0.3 + r.col[1] * 0.59 + r.col[2] * 0.11, k = vg.dry * 0.7; r.col = [r.col[0] + (L * 1.3 - r.col[0]) * k, r.col[1] + (L * 1.08 - r.col[1]) * k, r.col[2] + (L * 0.58 - r.col[2]) * k]; }
       }
       out.push(x, s.y - 0.03, z, r.rot ?? ihash(gi, gj, 6) * 6.2832, r.scale, r.col[0], r.col[1], r.col[2]);
+      if (more) { more.rise.push(rx, rz); more.at.push(a * n + b); }
     } }
-    return new Float32Array(out);                      // 8 floats per plant: x y z, rotation, scale, r g b
+    const cell = new Float32Array(out);                // 8 floats per plant: x y z, rotation, scale, r g b
+    if (more) beside.set(cell, this.freeRound(sp, cell, more, n, step, ok));
+    return cell;
+  }
+
+  /** for each plant the ground's rise and how much of its patch is free: beside a road, a building or water its neighbours stay close to it */
+  private freeRound(sp: Species, cell: Float32Array, m: Beside, n: number, step: number, ok: Ask): number[] {
+    const out: number[] = [], s: Sample = { sand: 0, forest: 0, field: 0, r: 0, g: 0, b: 0, y: 0, slope: 0 }, turf = sp.name.startsWith('grass'), w = CARD[sp.name].patch + 0.15, spot = this.o.spot ?? ok;
+    const open = (x: number, z: number): boolean => (near && w <= ROUND ? spot(x, z) : ok(x, z)) && this.sample(x, z, s) && !this.o.paved?.(x, z, s.r, s.g, s.b) && !(this.o.verge?.(x, z, 0.5)?.grow === false);
+    let near = false;                                                                                       // (nothing of the costly rest within reach: only the spot itself is asked)
+    for (let i = 0; i < m.at.length; i++) {
+      const a = Math.floor(m.at[i] / n), b = m.at[i] % n, x = cell[i * 8], z = cell[i * 8 + 2]; let free = true; near = ok.clear(x, z);
+      if (!turf) free = open(x - w, z) && open(x + w, z) && open(x, z - w) && open(x, z + w);
+      else for (let p = -1; p <= 1 && free; p++) for (let q = -1; q <= 1 && free; q++) {                        // thick turf: the places round it know already; past the cell's edge, ask
+        if (!p && !q) continue; const u = a + p, v = b + q; free = u < 0 || v < 0 || u >= n || v >= n ? (p !== 0 && q !== 0) || open(x + p * w, z + q * w) : !m.taken[u * n + v];
+      }
+      out.push(m.rise[i * 2], m.rise[i * 2 + 1], free ? 1 : 0.12);
+    }
+    return out;
+  }
+  /** the graphics card gets the cells it has not, and forgets those that left */
+  private send(sp: Species): void {
+    const f = this.field!, had = sp.sent!; for (const [key, c] of had) if (sp.cells.get(key) !== c) { f.drop(sp.name, key); had.delete(key); }
+    for (const [key, c] of sp.cells) {
+      if (had.has(key)) continue; had.set(key, c); const n = c.length / 8, to = new Float32Array(n * SEED), b = beside.get(c), ci = Math.floor(key / 8192) - 4096, cj = (key - (ci + 4096) * 8192) - 4096;
+      for (let i = 0; i < n; i++) { to.set(c.subarray(i * 8, i * 8 + 8), i * SEED); if (b) { to[i * SEED + 8] = b[i * 3]; to[i * SEED + 9] = b[i * 3 + 1]; to[i * SEED + 10] = b[i * 3 + 2]; } }
+      f.put(sp.name, key, ci * CELL, cj * CELL, to);
+    }
+  }
+  /** once a frame, when the camera has its place: the graphics card picks what is drawn. `sky`: the buildings round it (hiddenBehind.ts); `whole`: two eyes */
+  pick(camera: THREE.Camera, sky: { ring: Skyline; looks: number } | null, whole = false): void {
+    const f = this.field; if (!f) return;
+    if (f.failed) { this.field = null; f.dispose(); this.group.clear(); this.build(); this.regrow(); return; }
+    if (!this.enabled) return;
+    f.amount = this.quality >= 0.95 ? 1 : this.quality * this.quality; f.plain = this.quality >= 0.95 ? 1 : Math.min(1, 0.45 + this.quality * 0.6); f.update(camera, sky, whole);
+    let draws = 0; for (const sp of this.species) { this.stats.instances[sp.name] = sp.total = f.stats.plants[sp.name] ?? 0; if (sp.mesh?.visible) draws++; } this.stats.drawCalls = draws;
   }
 
   private cellPriority(cx: number, cz: number, cam: THREE.Vector3): number {
@@ -859,7 +956,8 @@ export class Vegetation {
       this.dirty = true;
       this.pending = true;
     }
-    const budget = bigJump ? 4.5 : (leanCpu ? 1.0 : 2.4);
+    // (long frames get a longer share, or a slow machine never sees its grass: 5% of the frame, 3% on the lean tiers)
+    const budget = Math.max(bigJump ? 4.5 : (leanCpu ? 1.0 : 2.4), Math.min(9, dt * 1000 * (leanCpu ? 0.03 : 0.05)));
     let remaining = false;
     // Collect missing cells per species and generate ROUND-ROBIN across all tiers (grassNear/vergeWild/grassMid/farmCrops/shrubs)
     // so dense near-grass cells NEVER starve mid-horizon grass from carpeting the visible frame!
@@ -936,8 +1034,8 @@ export class Vegetation {
     const skipFarGrass = this.quality < 0.65;
     for (const sp of this.species) {
       if ((leanMode && (sp.name === 'ferns' || sp.name === 'wildflowers' || sp.name === 'rocks')) || (skipFarGrass && sp.name === 'grassFar')) {
-        sp.total = 0;
-        sp.geoI!.instanceCount = 0;
+        sp.total = 0; this.field?.show(sp.name, false);
+        if (sp.geoI) sp.geoI.instanceCount = 0;
         sp.mesh!.visible = false;
         this.stats.instances[sp.name] = 0;
         continue;
@@ -948,6 +1046,8 @@ export class Vegetation {
         continue;
       }
       sp.dirty = false;
+      const rScale = leanMode ? (0.42 + 0.58 * this.quality) : (this.quality >= 0.95 ? 1.0 : (0.62 + 0.38 * this.quality));
+      if (this.field) { this.field.show(sp.name, true); this.send(sp); this.band(sp, Math.min(sp.fade[3], sp.radius * rScale)); cells += sp.cells.size; continue; }
       const arr = sp.buf!.array as Float32Array;
       const list = [...sp.cells.entries()].map(([key, data]) => {
         const ci = Math.floor(key / 8192) - 4096, cj = (key - (ci + 4096) * 8192) - 4096;
@@ -966,13 +1066,7 @@ export class Vegetation {
       }
       // the species ends at the nearer of its quality-scaled radius and the cap's cut: move the fade-out band in to end there (less a cell's
       // half width), keeping the band's own width, so the edge dissolves; a band only ever shrinks at once and grows back eased (update)
-      const rScale = leanMode ? (0.42 + 0.58 * this.quality) : (this.quality >= 0.95 ? 1.0 : (0.62 + 0.38 * this.quality));
-      const endAt = Math.min(sp.fade[3], sp.radius * rScale, cutD - CELL * 0.6);
-      const span = Math.max(8, sp.fade[3] - sp.fade[2]);
-      sp.fadeEnd = Math.max(sp.fade[1] + 6, endAt);
-      sp.fadeStart = Math.max(sp.fade[1] + 2, Math.min(sp.fade[2], sp.fadeEnd - span));
-      const lv = liveFadeVec(sp.fade);
-      if (sp.fadeEnd < lv.w) { lv.w = sp.fadeEnd; lv.z = sp.fadeStart; }
+      this.band(sp, Math.min(sp.fade[3], sp.radius * rScale, cutD - CELL * 0.6));
       sp.total = n;
       sp.geoI!.instanceCount = n;
       const buffer = sp.buf!;
@@ -985,6 +1079,13 @@ export class Vegetation {
       this.stats.instances[sp.name] = n;
       cells += sp.cells.size; if (n > 0) draws++;
     }
-    this.stats.cells = cells; this.stats.drawCalls = draws;
+    this.stats.cells = cells; if (!this.field) this.stats.drawCalls = draws;
+  }
+  private band(sp: Species, endAt: number): void {
+    const span = Math.max(8, sp.fade[3] - sp.fade[2]);
+    sp.fadeEnd = Math.max(sp.fade[1] + 6, endAt);
+    sp.fadeStart = Math.max(sp.fade[1] + 2, Math.min(sp.fade[2], sp.fadeEnd - span));
+    const lv = liveFadeVec(sp.fade);
+    if (sp.fadeEnd < lv.w) { lv.w = sp.fadeEnd; lv.z = sp.fadeStart; }
   }
 }

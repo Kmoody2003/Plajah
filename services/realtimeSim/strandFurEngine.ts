@@ -16,12 +16,14 @@ import * as THREE from 'three';
  *   - position: local meters (root at y=0, tip at y=1 normalized before instancing)
  *   - normal:   curved cross-section normal (tilted left/right across blade width)
  *   - aBlade:   vec4(heightFrac 0..1, bladePhase 0..1, widthSide -1..1, leanAmt 0..1)
+ *   - aSide:    vec2, how far this edge lies from the blade's middle (x, z): a material can make blades slimmer or wider with it
  */
 export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4, cut = false): THREE.BufferGeometry {
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
   const bladeAttr: number[] = [];
+  const sideways: number[] = [];
   const idx: number[] = [];
 
   let seed = 918273;
@@ -75,7 +77,7 @@ export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4, c
       if (cut || s < segments) {
         // Left & right edges with arched cross-section normal (+-30 deg roll) for crisp blade volume
         for (const side of [-1, 1]) {
-          pos.push(cx + rx * hw * side, y, cz + rz * hw * side);
+          pos.push(cx + rx * hw * side, y, cz + rz * hw * side); sideways.push(rx * hw * side, rz * hw * side);
           const nx = nFaceX * 0.85 + rx * side * 0.42;
           const ny = Math.max(0.28, nFaceY * 0.75 + 0.35);
           const nz = nFaceZ * 0.85 + rz * side * 0.42;
@@ -86,7 +88,7 @@ export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4, c
         }
       } else {
         // Single sharp apex tip vertex (saves 1 vertex & 1 tri per blade!)
-        pos.push(cx, y, cz);
+        pos.push(cx, y, cz); sideways.push(0, 0);
         const nl = Math.hypot(nFaceX, nFaceY + 0.5, nFaceZ) || 1;
         nor.push(nFaceX / nl, (nFaceY + 0.5) / nl, nFaceZ / nl);
         uv.push(0.5, 1);
@@ -111,6 +113,7 @@ export function buildCurvedBladeClusterGeo(bladesPerCluster = 6, segments = 4, c
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('aBlade', new THREE.Float32BufferAttribute(bladeAttr, 4));
+  geo.setAttribute('aSide', new THREE.Float32BufferAttribute(sideways, 2));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
   return geo;

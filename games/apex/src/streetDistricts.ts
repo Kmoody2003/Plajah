@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import type { ScenicRoad } from './scenicRoads';
 import { buildCurbBuffers, curbMeshes, type CurbLine } from './cityCurbs';
+import type { St } from './curbStrips';
 import { propField } from './propField';
 import { Kit, mat } from './library/kit';
 import { palmTree } from './library/civic';
@@ -41,12 +42,13 @@ export function streetLamp(h = 8): THREE.Group {
   return k.g;
 }
 
-export async function buildStreetDistricts(o: { edges: DistrictEdges; roads: ScenicRoad[]; ground: (x: number, z: number) => number; dry: (x: number, z: number) => boolean; curbMat: THREE.Material; asphalt: THREE.Material; yieldFn?: () => Promise<void> }): Promise<StreetDistricts> {
+export async function buildStreetDistricts(o: { edges: DistrictEdges; roads: ScenicRoad[]; ground: (x: number, z: number) => number; dry: (x: number, z: number) => boolean; curbMat: THREE.Material; asphalt: THREE.Material; /** the kerbs from the compiled level */ kerbs?: THREE.Mesh[]; /** told of every length of kerb laid here */ seen?: (zone: number, A: St, B: St) => void; yieldFn?: () => Promise<void> }): Promise<StreetDistricts> {
   const group = new THREE.Group(); group.name = 'street-districts';
   const top = roadSurface(o.roads), wait = o.yieldFn ?? (async () => undefined), decks: THREE.Mesh[] = [], E = o.edges;
   const opts = { ground: (x: number, z: number) => top(x, z, 0.35) ?? o.ground(x, z), shift: (x: number, z: number, nx: number, nz: number) => (o.dry(x + nx * 2, z + nz * 2) ? 0 : null) };
   const chunks: ReturnType<typeof buildCurbBuffers>['chunks'] = new Map(); let metres = 0, ramps = 0;
-  for (let i = 0; i < E.curbs.length; i += 6) { const p = buildCurbBuffers(E.curbs.slice(i, i + 6), opts, chunks); metres += p.metres; ramps += p.ramps; await wait(); }
+  for (const m of o.kerbs ?? []) { m.name = 'district-' + m.name; group.add(m); decks.push(m); }
+  for (let i = 0; i < E.curbs.length && !o.kerbs; i += 6) { const p = buildCurbBuffers(E.curbs.slice(i, i + 6), opts, chunks, o.seen); metres += p.metres; ramps += p.ramps; await wait(); }
   for (const one of chunks) { for (const m of curbMeshes(new Map([one]), o.curbMat)) { m.name = 'district-' + m.name; group.add(m); decks.push(m); } await wait(); }
   await wait();
   // the pavement inside the rounded corners, level with the streets that meet there

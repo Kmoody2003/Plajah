@@ -11,6 +11,8 @@
 // shader+material: an object with the current version holds the current values.
 // A still object that cannot skip (it is the lead, often because nothing shares its shader, or its version is old) takes a light check: everything
 // but its place and its vertex buffers.
+// Most of what gets a light check never changes either: once COAST_AFTER checks in a row found nothing, its own values are looked at every fourth picture only. What a picture shares
+// (camera, light, shadow) is still brought up to date every time, and the first change found puts it back on a check every picture.
 //   - moved, new, re-geometried or re-buffered objects always take the full path
 //   - a shader with an update node this file does not know to be the same for all (skinning, morphs, per-object callbacks) never skips; its still objects get the light check
 //   - values a game changes every frame must sit in the render group (`frameUniform`), or each change sends every object down the full path
@@ -20,22 +22,23 @@ import { bindingChanges, fastBindingsState } from './fastBindings';
 
 type AnyObj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-interface Key { version: number; renderId: number; led: boolean; bump: boolean; lead: Rec | null; unsafe: string | null; before: AnyObj[]; nodes: AnyObj[]; light: boolean }
+interface Key { version: number; renderId: number; led: boolean; bump: boolean; lead: Rec | null; unsafe: string | null; before: AnyObj[]; nodes: AnyObj[]; common: AnyObj[]; light: boolean }
 interface Rec {
   key: Key; state: object; material: object; bindings: unknown; attributes: unknown; index: unknown; indirect: unknown;
-  version: number; epoch: number; buffers: { version: number }[]; versions: number; dynamic: boolean; matrix: Float64Array; still: boolean; drawn: boolean; skip: boolean; light: boolean;
+  version: number; epoch: number; buffers: { version: number }[]; versions: number; dynamic: boolean; matrix: Float64Array; still: boolean; drawn: boolean; skip: boolean; light: boolean; quiet: number; slot: number;
 }
 
 export const settledDraws = {
-  installed: false, enabled: true,
+  installed: false, enabled: true, /** what has not changed for a while is checked every fourth picture */ coast: true,
   /** check instead of skip: what would have skipped (or been checked lightly) runs in full, and anything that did change is listed in `wrong` (by material) */
   verify: false, wrong: new Map<string, number>(),
   /** since the last read: draws that skipped, light checks, leads in full, and the reasons the others did not */
-  counts: { skipped: 0, light: 0, lead: 0, moved: 0, stale: 0, buffers: 0, unsafe: 0, fresh: 0 },
+  counts: { skipped: 0, coasted: 0, light: 0, lead: 0, moved: 0, stale: 0, buffers: 0, unsafe: 0, fresh: 0 },
   /** update nodes that keep a shader on the full path, by kind */
   unsafe: new Map<string, number>(),
 };
 
+const COAST_AFTER = 24;
 const DYNAMIC = 35048;                                                  // DynamicDrawUsage: three uploads these every render, whatever their version
 const SAME_FOR_ALL = new Set<unknown>([materialEnvIntensity, materialEnvRotation, materialRefractionRatio, modelNormalMatrix, modelWorldMatrixInverse]);
 const MATRIX_SCOPES = new Set(['worldMatrix', 'position', 'scale', 'direction', 'radius']);
@@ -83,6 +86,7 @@ export function installSettledDraws(rendererIn: object): boolean {
   const vel = velocity as unknown as AnyObj;
   const place = new Set<unknown>([modelNormalMatrix, modelWorldMatrixInverse, vel.previousModelWorldMatrix]);   // + each ModelNode's uniform, as they turn up
   let velocityRender = -1;                                              // the render in which the velocity node last noted the camera
+  let slots = 0;
   let epoch = 0;                                                        // a destroyed texture takes its bind groups with it: everyone checks again
 
   const keyOf = (state: AnyObj, material: object): Key => {
@@ -92,6 +96,7 @@ export function installSettledDraws(rendererIn: object): boolean {
     if (!k) {
       const unsafe = unsafeReason(state);
       byState.set(state, k = { version: 0, renderId: -1, led: false, bump: true, lead: null, unsafe, before: state.updateBeforeNodes, nodes: state.updateNodes.filter((n: AnyObj) => !isPlace(n)),
+        common: state.updateNodes.filter((n: AnyObj) => !isPlace(n) && n.getUpdateType() !== 'object'),
         light: state.updateAfterNodes.every((n: AnyObj) => n.type === 'VelocityNode') });
       for (const n of state.updateNodes) if (n.type === 'ModelNode' && isPlace(n)) place.add(n.uniformNode);
       if (unsafe) settledDraws.unsafe.set(unsafe, (settledDraws.unsafe.get(unsafe) ?? 0) + 1);
@@ -117,6 +122,11 @@ export function installSettledDraws(rendererIn: object): boolean {
     for (let i = 0; i < key.before.length; i++) frame.updateBeforeNode(key.before[i]);
     self.getNodeFrameForRender(ro);                                     // a shadow or reflection drawn just now used the same frame
     if (velocityRender !== frame.renderId) { velocityRender = frame.renderId; frame.updateNode(vel); }
+    if (settledDraws.coast && !settledDraws.verify && rec.quiet >= COAST_AFTER && key.unsafe === null && rec.version === key.version && (rec.slot = (rec.slot + 1) & 3) !== 0) {
+      for (let i = 0; i < key.common.length; i++) frame.updateNode(key.common[i]);
+      const groups = ro._bindings as AnyObj[]; for (let i = 0; i < groups.length; i++) if (groups[i].bindings[0]?.groupNode.shared === true) bindings._update(groups[i], groups);
+      counts.coasted++; return false;
+    }
     for (let i = 0; i < key.nodes.length; i++) frame.updateNode(key.nodes[i]);
     rec.light = true; bindingChanges.place = place;
     try { bindings.updateForRender(ro); } finally { rec.light = false; bindingChanges.place = null; }
@@ -158,7 +168,7 @@ export function installSettledDraws(rendererIn: object): boolean {
     let rec = ro.__pkSettled as Rec | undefined;
     if (!rec || rec.state !== state || rec.material !== ro.material || rec.bindings !== ro._bindings) {
       rec = ro.__pkSettled = { key: keyOf(state, ro.material), state, material: ro.material, bindings: ro._bindings, attributes: null, index: null, indirect: null,
-        version: -1, epoch: -1, buffers: [], versions: 0, dynamic: false, matrix: new Float64Array(16).fill(NaN), still: false, drawn: false, skip: false, light: false } as Rec;
+        version: -1, epoch: -1, buffers: [], versions: 0, dynamic: false, matrix: new Float64Array(16).fill(NaN), still: false, drawn: false, skip: false, light: false, quiet: 0, slot: slots++ & 3 } as Rec;
     }
     const key = rec.key;
     if (rec.skip) {
@@ -169,7 +179,8 @@ export function installSettledDraws(rendererIn: object): boolean {
     if (key.lead === rec && bindingChanges.own) key.version++;
     // before a lead has been found this render, "current" cannot be claimed: the values may have moved on from what the version stands for
     rec.version = key.led ? key.version : -1;
-    if (rec.light) return;
+    if (rec.light) { rec.quiet = bindingChanges.own ? 0 : rec.quiet + 1; return; }
+    rec.quiet = 0;
     rec.epoch = epoch;
     const g = ro.geometry, m = ro.object.matrixWorld.elements as ArrayLike<number>;
     if (rec.attributes !== ro.attributes || rec.index !== g.index || rec.indirect !== g.indirect || rec.attributes === null) {

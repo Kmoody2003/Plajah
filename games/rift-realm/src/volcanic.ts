@@ -4,6 +4,7 @@
 // steel scaffold stairs, the lava chasm crossed by grated steel bridges (E), the spiked fortress towers with orange laser
 // grids and searchlights (NE), the great castle keep (Team B, N) — all under an erupting volcano and an ash sky.
 // Frame: +z = south, -z = north, y up, metres. Compound floor y = 0.
+import { drawnHeight, type SoftFloor } from './softGround';
 import * as THREE from 'three/webgpu';
 import {
   color, float, fract, luminance, max, mix, positionWorld, sin, smoothstep, texture as tslTexture, time, uniform, uv, vec2, vec3,
@@ -163,6 +164,7 @@ export function buildVolcanic(scene: THREE.Scene, tier: Tier = 'high'): Level {
     const W = 260, D = 260, SX = lo ? 110 : 190, SZ = lo ? 110 : 190;
     const g = new THREE.PlaneGeometry(W, D, SX, SZ);
     g.rotateX(-Math.PI / 2); g.translate(10, 0, -10);
+    group.userData.softFloor = { kind: 'ash', height: drawnHeight(volcanicHeight, W, D, SX, SZ, 10, -10), much: (_x, _z, y) => (y > -0.6 ? 1 : 0) } satisfies SoftFloor;
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) p.setY(i, volcanicHeight(p.getX(i), p.getZ(i)));
     g.computeVertexNormals();

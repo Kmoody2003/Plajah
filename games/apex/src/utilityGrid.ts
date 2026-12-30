@@ -200,11 +200,12 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
       .every(([dx, dz]) => Math.abs(ground(x + dx, z + dz) - g) < Math.max(2.5, r * 0.08) && !water(x + dx, z + dz));
   };
   /** a lot for a yard of radius r near (x, z), within `reach`, the least built-up first */
-  const findSite = (x: number, z: number, r: number, reach: number, score?: (x: number, z: number, d: number) => number): P2 | null => {
+  const findSite = function* (x: number, z: number, r: number, reach: number, score?: (x: number, z: number, d: number) => number): Generator<void, P2 | null> {
     let best: P2 | null = null, bs = Infinity;
     for (let d = 0; d <= reach; d += Math.max(20, r)) {
       const n = d === 0 ? 1 : Math.max(8, Math.round(2 * Math.PI * d / Math.max(30, r)));
       for (let k = 0; k < n; k++) {
+        if (due()) { yield; y0 = clock(); } 
         const a = k / n * Math.PI * 2 + d * 0.013, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
         if (px < inp.bounds.x0 || px > inp.bounds.x1 || pz < inp.bounds.z0 || pz > inp.bounds.z1) continue;
         if (water(px, pz) || !flatAt(px, pz, r * 0.8) || !inp.siteFree(px, pz, r)) continue;
@@ -230,10 +231,10 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   U.forEach((u) => { if (u.load > 0) loadAt.set(u.a, (loadAt.get(u.a) ?? 0) + u.load); });
   const subs: Substation[] = [];
   const reachOk = (ni: number, d: number): boolean => d <= URBAN_REACH || (d <= RURAL_REACH && loadB.sum(node(ni).x, node(ni).z, 600) < 2500);
-  const placeSub = (ni: number, kind: Substation['kind'] = 'bulk'): boolean => {
+  const placeSub = function* (ni: number, kind: Substation['kind'] = 'bulk'): Generator<void, boolean> {
     const p = node(ni);
     // Prefer an open lot completely clear of buildings within 45 m so substations never clip into downtown towers.
-    const site = findSite(p.x, p.z, 28, 720, (px, pz, d) => (bk.sum(px, pz, 45) > 0 ? 1e5 : 0) + d + bk.sum(px, pz, 150) * 6);
+    const site = (yield* findSite(p.x, p.z, 28, 720, (px, pz, d) => (bk.sum(px, pz, 45) > 0 ? 1e5 : 0) + d + bk.sum(px, pz, 150) * 6));
     if (!site) return false;
     // the feeders leave from the street it was sited for: a nearer node could be a piece of road cut off from that load
     subs.push({ id: 'sub-' + subs.length, x: site[0], z: site[1], rot: roadDir(site[0], site[1]), node: ni, mw: 0, kind });
@@ -270,7 +271,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
       if (split < 0 || subs.length >= 40) break;
       pick = split;
     }
-    if (!placeSub(pick)) refused.add(pick);
+    if (!(yield* placeSub(pick))) refused.add(pick);
   }
   // a substation whose load the others can reach as well is not needed: the lightest go first
   const served1 = (list: Substation[]): Set<number> => { const D = dijkstra(list.map((q) => q.node), len, RURAL_REACH + 1); const ok = new Set<number>(); for (const [ni] of loadAt) if (reachOk(ni, D.dist.get(ni) ?? Infinity)) ok.add(ni); return ok; };
@@ -313,7 +314,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   {
     if (turbines.length >= 3) {
       const cx = turbines.reduce((s, t) => s + t.x, 0) / turbines.length, cz = turbines.reduce((s, t) => s + t.z, 0) / turbines.length;
-      const site = findSite(cx, cz, 28, 900);
+      const site = (yield* findSite(cx, cz, 28, 900));
       if (site) { const sn = nearNode(site[0], site[1]); subs.push({ id: 'wind-collector', x: site[0], z: site[1], rot: roadDir(site[0], site[1]), node: sn, mw: 0, kind: 'collector' }); plants.push({ id: 'wind', kind: 'wind', x: site[0], z: site[1], mw: turbines.length * 3.6 }); }
       else turbines.length = 0;
     } else turbines.length = 0;
@@ -523,11 +524,12 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   // ── WATER ──
   const loadC: P2 = (() => { let sx = 0, sz = 0, sw = 0; for (const [ni, kw] of loadAt) { sx += node(ni).x * kw; sz += node(ni).z * kw; sw += kw; } return sw ? [sx / sw, sz / sw] : [0, 0]; })();
   const shoreDist = (x: number, z: number, R: number): number => { for (let r = 20; r <= R; r += 20) for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; if (water(x + Math.cos(a) * r, z + Math.sin(a) * r)) return r; } return Infinity; };
-  const shoreSite = (r: number, score: (x: number, z: number) => number, c: P2 = loadC, reach = 6000, onNet = -1): P2 | null => {
+  const shoreSite = function* (r: number, score: (x: number, z: number) => number, c: P2 = loadC, reach = 6000, onNet = -1): Generator<void, P2 | null> {
     let best: P2 | null = null, bs = Infinity;
     for (let d = 300; d <= reach; d += 150) {
       const n = Math.round(2 * Math.PI * d / 150);
       for (let k = 0; k < n; k++) {
+        if (due()) { yield; y0 = clock(); } 
         const a = k / n * Math.PI * 2, x = c[0] + Math.cos(a) * d, z = c[1] + Math.sin(a) * d;
         if (water(x, z) || shoreDist(x, z, r + 160) === Infinity || bk.sum(x, z, r + 60) > 0 || !flatAt(x, z, r * 0.7) || !inp.siteFree(x, z, r)) continue;
         if (onNet >= 0 && comp.get(nearNode(x, z, 2000)) !== onNet) continue;   // its outfall sewer runs to that network
@@ -537,7 +539,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
     }
     return best;
   };
-  const wtpP = shoreSite(82, (x, z) => -ground(x, z) * 4);
+  const wtpP = (yield* shoreSite(82, (x, z) => -ground(x, z) * 4));
   const wtp: Site | null = wtpP ? { id: 'water-treatment', x: wtpP[0], z: wtpP[1], rot: roadDir(wtpP[0], wtpP[1]) } : null;
   let intake: P2 | null = null;
   if (wtp) { let bd = Infinity; for (let r = 20; r <= 260 && !intake; r += 20) for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2, x = wtp.x + Math.cos(a) * r, z = wtp.z + Math.sin(a) * r; if (water(x, z) && r < bd) { bd = r; intake = [x, z]; } } }
@@ -548,7 +550,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   for (const [c, t] of [...towns].sort((a, b) => b[1].n - a[1].n)) {
     if (t.n < 60 || wwtps.length >= 6) continue;
     const big = !wwtps.length, cx0 = t.x / t.n, cz0 = t.z / t.n;
-    const p = shoreSite(big ? 96 : 58, (x, z) => ground(x, z) * 25 - Math.min(4000, wtp ? Math.hypot(x - wtp.x, z - wtp.z) : 4000) * 0.9 + (wtp && Math.hypot(x - wtp.x, z - wtp.z) < 1800 ? 1e6 : 0), [cx0, cz0], big ? 6000 : 3500, c);
+    const p = (yield* shoreSite(big ? 96 : 58, (x, z) => ground(x, z) * 25 - Math.min(4000, wtp ? Math.hypot(x - wtp.x, z - wtp.z) : 4000) * 0.9 + (wtp && Math.hypot(x - wtp.x, z - wtp.z) < 1800 ? 1e6 : 0), [cx0, cz0], big ? 6000 : 3500, c));
     if (p) wwtps.push({ id: big ? 'wastewater-treatment' : 'wastewater-treatment-' + wwtps.length, x: p[0], z: p[1], rot: roadDir(p[0], p[1]), size: big ? 1 : 0.6 });
   }
   const wwtp: Site | null = wwtps[0] ?? null;
@@ -561,7 +563,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
     if (v[2] < 1500) continue;
     const x = v[0] / v[2], z = v[1] / v[2];
     if ([...existing, ...wTowers.map((t) => [t.x, t.z] as P2)].some((t) => Math.hypot(t[0] - x, t[1] - z) < 1300)) continue;
-    const site = findSite(x, z, 14, 800, (px, pz, d) => -ground(px, pz) * 3 + d * 0.02 + bk.sum(px, pz, 60) * 4);
+    const site = (yield* findSite(x, z, 14, 800, (px, pz, d) => -ground(px, pz) * 3 + d * 0.02 + bk.sum(px, pz, 60) * 4));
     if (site && tallFree(site[0], site[1], 45)) wTowers.push({ x: site[0], z: site[1] });
   }
   const wSources = [wtp ? nearNode(wtp.x, wtp.z, 4000) : -1, ...wTowers.map((t) => nearNode(t.x, t.z, 1500)), ...existing.map((t) => nearNode(t[0], t[1], 1500))];
@@ -570,7 +572,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   U.forEach((u, ui) => { if (!served[ui] || !u.urban) return; const n = (W.dist.get(u.a) ?? Infinity) <= (W.dist.get(u.b) ?? Infinity) ? u.a : u.b; if (!W.dist.has(n)) return; mains.add(ui); addPath(n, W, mains); });
   const hydrants: { x: number; z: number }[] = [];
   let mainM = 0;
-  for (const ui of mains) {
+  for (const ui of mains) { if (due()) { yield; y0 = clock(); } 
     const u = U[ui]; mainM += u.len;
     if (!u.urban) continue;
     if (u.e.cls !== 'dirt') walk(u.e.pts, u.dense ? 75 : 90, 30, (x, z, ux, uz) => { const k = kerb(x, z, uz, -ux, u.e.half); if (k === null) return; const o = k + 0.6, X = x + uz * o, Z = z - ux * o; if (footFree(X, Z) && !water(X, Z)) hydrants.push({ x: X, z: Z }); });
@@ -592,15 +594,15 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   const lifts: { x: number; z: number }[] = [];
   const sewerNodes = new Set<number>();
   for (const ui of sewers) { sewerNodes.add(U[ui].a); sewerNodes.add(U[ui].b); }
-  for (const n of sewerNodes) {
+  for (const n of sewerNodes) { if (due()) { yield; y0 = clock(); }
     const ui = S.via.get(n); if (ui === undefined) continue;
     const down = U[ui].a === n ? U[ui].b : U[ui].a;       // the sewer flows from n toward the plant, through `down`
     const rise = ground(node(down).x, node(down).z) - ground(node(n).x, node(n).z);
-    if (rise > 2.5) { const p = node(n); if (!lifts.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < 350)) { const site = findSite(p.x, p.z, 5, 60); if (site) lifts.push({ x: site[0], z: site[1] }); } }
+    if (rise > 2.5) { const p = node(n); if (!lifts.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < 350)) { const site = (yield* findSite(p.x, p.z, 5, 60)); if (site) lifts.push({ x: site[0], z: site[1] }); } }
   }
   let sewerM = 0;
   const nodeCovered = new Set<number>();
-  for (const ui of sewers) {
+  for (const ui of sewers) { if (due()) { yield; y0 = clock(); }
     const u = U[ui], pts = u.e.pts; sewerM += u.len;
     for (const n of [u.a, u.b]) if (!nodeCovered.has(n)) { nodeCovered.add(n); const p = node(n); if (coverOk(p.x + 1.1, p.z)) covers.push({ x: p.x + 1.1, z: p.z, rot: 0, kind: 'sewer' }); }
     const L = totalLen(pts), m = Math.ceil(L / 95);
@@ -613,7 +615,7 @@ export function* planUtilityGridInSteps(inp: UGInput): Generator<void, UtilityGr
   }
   // kerb inlets: at both kerbs a few metres short of every junction, and every ~70 m between (the low end of a sloping block gets one too)
   const inlets: UtilityGrid['inlets'] = [];
-  for (const ui of sewers) {
+  for (const ui of sewers) { if (due()) { yield; y0 = clock(); }
     const u = U[ui]; if (!u.urban) continue;
     const pts = u.e.pts, L = totalLen(pts); if (L < 16) continue;
     const marks = new Set<number>([7, L - 7]);

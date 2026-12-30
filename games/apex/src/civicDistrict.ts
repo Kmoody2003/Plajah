@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { runSteps } from './fuseGeometry';
 import { amphitheatreBowl, bench, botanicalGlasshouse, festivalStage, flowerBed, fountain, glassMuseum, grandCivicBuilding, monument, operaHall, palmTree, pier, pontoon, promenadeLamp, sculpture, stoneEmbankment, yacht, SAND_COLOUR } from './library/civic';
 import { seeded } from './library/kit';
 import { piece } from './library/modelled';
@@ -67,11 +68,13 @@ export interface CivicOpts {
   road?: VenueOpts['road'];
 }
 
-export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts: Record<string, number>; spots: Record<string, [number, number, number]>; lots: number[][]; trees: number[][]; setNight: (n: number) => void;
+export function buildCivicRiverfront(o: CivicOpts): ReturnType<typeof buildCivicRiverfrontSteps> extends Generator<void, infer R> ? R : never { return runSteps(buildCivicRiverfrontSteps(o)); }
+/** the same in steps, for a caller that has a picture to draw in between */
+export function* buildCivicRiverfrontSteps(o: CivicOpts): Generator<void, { group: THREE.Group; counts: Record<string, number>; spots: Record<string, [number, number, number]>; lots: number[][]; trees: number[][]; setNight: (n: number) => void;
   /** the bank's own frame (each shore point, the way along it and the way inland) and whether a landmark of this district stands within r of a point */
   frame: { x: number; z: number; tx: number; tz: number; nx: number; nz: number }[]; taken: (x: number, z: number, r: number) => boolean;
   /** where a marina gangway meets the riverwalk's rail */
-  gates: number[][] } {
+  gates: number[][] }> {
   const group = new THREE.Group(); group.name = 'civic-riverfront';
   const S = o.plan.shore, n = S.length, rnd = seeded(5521), counts: Record<string, number> = {}, spots: Record<string, [number, number, number]> = {};
   const placed: { x: number; z: number; r: number; venue?: boolean }[] = [];
@@ -119,6 +122,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
       railIdx.push(b0, b0 + 1, b0 + 5, b0, b0 + 5, b0 + 4, b0 + 2, b0 + 3, b0 + 7, b0 + 2, b0 + 7, b0 + 6, b0 + 4, b0 + 5, b0 + 6, b0 + 4, b0 + 6, b0 + 7, b0 + 1, b0 + 2, b0 + 6, b0 + 1, b0 + 6, b0 + 5, b0 + 3, b0, b0 + 4, b0 + 3, b0 + 4, b0 + 7);
     };
     for (let i = 0; i < n - 1; i++) {
+      yield;
       const A = frame[i], B = frame[i + 1], L = Math.hypot(B.x - A.x, B.z - A.z);
       for (let s = 0; s < L; s += 10) {
         const t = s / L, x = A.x + (B.x - A.x) * t, z = A.z + (B.z - A.z) * t, nx = A.nx + (B.nx - A.nx) * t, nz = A.nz + (B.nz - A.nz) * t, tx = A.tx, tz = A.tz;
@@ -176,6 +180,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
   });
 
   // ---- Opera & Marina ----
+  yield;
   const s1 = sec('opera_marina');
   if (s1) {
     const zm = (s1.z[0] + s1.z[1]) / 2;
@@ -200,6 +205,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     if (pontoons.length) venues.marina(pontoons, f);
   }
   // ---- Museum Plaza & Botanical Gardens ----
+  yield;
   const s2 = sec('museum_gardens');
   if (s2) {
     landmark(s2.z[0] + 140, 60, 52, () => piece('grand_civic_building', () => grandCivicBuilding(2)), 'museum of science and art');
@@ -209,6 +215,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     const f = at((s2.z[0] + s2.z[1]) / 2); if (!o.blocked(f.x, f.z, 6)) put(pier(120, 12), f.x - f.nx * 62, f.z - f.nz * 62, Math.atan2(-f.nx, -f.nz), 0, 'ferry pier', 0);
   }
   // ---- Concert Amphitheatre & Urban Beach ----
+  yield;
   const s3 = sec('amphitheatre_beach');
   if (s3) {
     const zs = s3.z[0] + 220;
@@ -231,6 +238,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     const f = at(s3.z[1] - 200); if (!o.blocked(f.x, f.z, 6)) put(pier(170, 9), f.x - f.nx * 86, f.z - f.nz * 86, Math.atan2(-f.nx, -f.nz), 0, 'beach pier', 0); spots.beach = [f.x + f.nx * 20, 3, f.z + f.nz * 20];
   }
   // ---- Civic Parklands ----
+  yield;
   const s4 = sec('parklands');
   if (s4) {
     landmark((s4.z[0] + s4.z[1]) / 2, 80, 10, () => monument(30), 'civic monument');
@@ -238,6 +246,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     for (let k = 0; k < 3; k++) landmark(s4.z[0] + 150 + k * 260, 60, 6, () => fountain(5), 'fountain');
     for (let k = 0; k < 4; k++) landmark(s4.z[0] + 100 + k * 200, 45, 2, () => sculpture(k), 'sculpture');
   }
+  yield;
   const v = venues.finish();
   group.add(v.group);
   for (const [k, n] of Object.entries(venues.counts)) counts['venue ' + k] = Math.round(n);

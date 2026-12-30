@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { installLeanWorld } from '../../../playkit/render/leanWorld';
+import { installLeanWorld, placeForDrawing } from '../../../playkit/render/leanWorld';
 
 test('while driving, tiny and far things are left out and hidden ones wait for their matrix until shown', () => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1e5); camera.updateMatrixWorld();
@@ -22,4 +22,6 @@ test('while driving, tiny and far things are left out and hidden ones wait for t
   renderer.render(scene, camera); seat.visible = true; renderer.render(scene, camera);
   assert.equal(seat.matrixWorld.elements[12], 5, 'it catches up the moment it is shown');
   seat.visible = false; car.position.x = 9; scene.updateMatrixWorld(); assert.equal(seat.matrixWorld.elements[12], 9, 'outside a render the walk is the usual one');
+  car.position.x = 12; placeForDrawing(scene); assert.equal(seat.matrixWorld.elements[12], 9, 'ahead of a picture hidden things sit it out too'); assert.equal(car.matrixWorld.elements[12], 12);
+  on = false; placeForDrawing(scene); assert.equal(seat.matrixWorld.elements[12], 12, 'not on a map'); on = true;
 });

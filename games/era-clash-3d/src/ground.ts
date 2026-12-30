@@ -5,7 +5,7 @@
 // The sea is dark and glassy with layered moving ripples, so it mirrors the photographed sky.
 import * as THREE from 'three/webgpu';
 import {
-  texture, positionWorld, normalWorld, vec2, vec3, vec4, mix, smoothstep, attribute, time, sin, cos, pow, dot, normalize, cameraPosition, abs, float, normalMap, color, max, exp, sign, uniform,
+  texture, positionLocal, positionWorld, normalWorld, vec2, vec3, vec4, mix, smoothstep, attribute, time, sin, cos, pow, dot, normalize, cameraPosition, abs, float, normalMap, color, max, exp, sign, uniform,
 } from 'three/tsl';
 import { pbr, setReflect, detailOn } from './core/materials';
 
@@ -20,6 +20,21 @@ export interface Splat { grass: number; dirt: number; gravel: number; sand: numb
  * settles on the flat first; `autumn` 0…1 — the meadow goes straw and russet.
  */
 export const groundWeather = { wet: uniform(0), rain: uniform(0), snow: uniform(0), autumn: uniform(0) };
+/** Round the player the soft ground (softGround.ts) lies over the bare earth: the terrain gives way under it. x, z, metres, how much. */
+export const groundCut = uniform(new THREE.Vector4(0, 0, 0, 0));
+/** The colour of bare earth as this terrain draws it (road, town, yards), rain and mud included: the soft ground takes the same. */
+export function earthColour(stony: N): N {
+  const D = pbr('brown_mud_02'), G = pbr('forrest_ground_01'), wg: N = groundWeather.wet;
+  const macro: N = texture(G.diff, positionWorld.xz.mul(1 / 61)).rgb.dot(vec3(0.33, 0.33, 0.33)).mul(0.7).add(0.65);
+  const V = pbr('gravel_floor_02'), stones: N = texture(V.diff, positionWorld.xz.mul(1 / 1.8)).rgb.mul(vec3(0.5, 0.5, 0.52));
+  const c: N = mix(texture(D.diff, positionWorld.xz.mul(1 / 2.6)).rgb, stones, stony).mul(macro).mul(float(1).sub(wg.mul(0.32)));
+  return mix(c, c.mul(vec3(0.92, 0.78, 0.62)), smoothstep(0.3, 0.8, wg).mul(float(1).sub(stony)));
+}
+/** Snow lying on paving that has no ground of its own: the same white as the terrain's. */
+export function snowOver(m: THREE.MeshStandardNodeMaterial) {
+  const k: N = groundWeather.snow.mul(smoothstep(0.62, 0.9, normalWorld.y)).mul(0.92), c: N = m.colorNode, r: N = m.roughnessNode;
+  if (c) m.colorNode = mix(c.rgb ?? c, vec3(0.86, 0.88, 0.92), k) as never; if (r) m.roughnessNode = mix(r, float(0.58), k) as never;
+}
 
 /** The road's centre line (chapter1.ts roadX) and the stretch that's country dirt road (harbour → Outer Wall). */
 const ROAD = { z0: -462, z1: -37 };
@@ -37,6 +52,12 @@ export function puddleAt(x: number, z: number, wet: number) {
   const patch = Math.min(1, Math.max(0, (Math.sin(z * 0.9 + Math.sin(z * 0.23) * 3) - 0.35) / 0.5));
   const m = Math.max(rut * patch * 0.95, hol) - (1 - lvl) * 0.9;
   return Math.min(1, Math.max(0, (m - 0.8) / 0.08));
+}
+
+/** the hollows puddleAt fills, 0..1 with soft sides: real dips in the soft ground, so water stands where the splashes are */
+export function softPuddle(x: number, z: number) {
+  if (z < ROAD.z0 || z > ROAD.z1) return 0; const ar = Math.abs(x - Math.sin(z * 0.028) * 7); if (ar > 3) return 0;
+  const hol = Math.sin(x * 1.37 + Math.sin(z * 0.29) * 2.1) * Math.sin(z * 1.03 + Math.sin(x * 0.37) * 1.7), t = Math.min(1, Math.max(0, (hol - 0.45) / 0.45)); return t * t * (3 - 2 * t) * Math.min(1, (3 - ar) / 0.4);
 }
 
 /** The terrain: a heightfield mesh painted by `splatAt`, with collision-ready geometry. */
@@ -97,6 +118,8 @@ export function buildTerrain(opts: { sharedMaterial?: THREE.MeshStandardNodeMate
   // gravel: Poly Haven gravel_floor_02 (CC0, fetchWorldPbr.mjs), a real yard/road-edge gravel in place of the rock field
   const G = pbr('forrest_ground_01'), D = pbr('brown_mud_02'), V = pbr('gravel_floor_02'), S = pbr('coast_sand_01'), C = pbr('coast_sand_rocks_02');
   const m = new THREE.MeshStandardNodeMaterial();
+  const nearCut: N = groundCut;
+  m.positionNode = positionLocal.sub(vec3(0, nearCut.w.mul(nearCut.z).mul(smoothstep(29, 21, positionLocal.xz.distance(nearCut.xy))).mul(smoothstep(0.1, 0.4, (attribute('splat', 'vec4') as N).y)), 0)) as never;
   const DETAIL = detailOn();
   const wv: N = attribute('splat', 'vec4');
   const uvG = positionWorld.xz.mul(1 / 3.2), uvD = positionWorld.xz.mul(1 / 2.6), uvV = positionWorld.xz.mul(1 / 1.8), uvS = positionWorld.xz.mul(1 / 3.0);

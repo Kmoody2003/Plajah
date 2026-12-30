@@ -189,6 +189,8 @@ export class CityBatches {
 
   /** the graphics context was lost and is back */
   restore(): void { this.arrays?.restore(); }
+  /** once a frame: up to `n` waiting wall pictures go to the graphics chip (see SurfaceArrayBatches.send) */
+  sendPictures(renderer: { initTexture(t: THREE.Texture): void }, n: number): void { this.arrays?.send(renderer, n); }
   dispose(): void { this.arrays?.dispose(); for (const b of this.batches) b.mesh.dispose(); this.group.clear(); this.batches = []; }
 }
 

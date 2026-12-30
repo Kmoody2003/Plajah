@@ -13,6 +13,9 @@ const u = { value: 0 }, sun = { value: new THREE.Vector3(0, 1, 0) };
 const at = (x: number, z = 0): THREE.Matrix4 => new THREE.Matrix4().makeTranslation(x, 0, z);
 const normalise = (g: THREE.BufferGeometry): THREE.BufferGeometry => { const n = g.clone(); n.computeBoundingSphere(); return n; };
 
+/** a graphics chip that takes what it is given: how many layers it was sent for each texture */
+const chip = () => { const got = new Map<THREE.Texture, number>(); return { got, initTexture: (t: THREE.Texture): void => { const a = t as THREE.CompressedArrayTexture; got.set(t, (got.get(t) ?? 0) + a.layerUpdates.size); a.clearLayerUpdates(); a.onUpdate!(a); } }; };
+
 test('both building shaders read every surface picture from the arrays', () => {
   for (const patch of [(m: THREE.MeshStandardMaterial) => patchFacadeMasonry(m, false, u, u, sun), (m: THREE.MeshStandardMaterial) => patchFacadeMasonry(m, true, u, u, sun), (m: THREE.MeshStandardMaterial) => patchGlassInterior(m, u, u, sun, true)]) {
     const m = wall('a'); patch(m);
@@ -35,8 +38,8 @@ test('different pictures and tints share one draw; another shader or a see-throu
   assert.equal(arr.isCompressedArrayTexture, true);
   // each layer hands over its own picture, on every mip level
   const lv = arr.mipmaps![1].data as Uint8Array, bytes = 16; assert.equal(lv.subarray(bytes, bytes * 2)[0], 'bb_b'.length);
-  arr.clearLayerUpdates(); assert.ok(arr.layerUpdates.size >= 2); arr.onUpdate!(arr); assert.equal(arr.layerUpdates.size, 0);
-  b.restore(); assert.ok(arr.layerUpdates.size >= 2);
+  const c = chip(); b.send(c, 100); assert.ok(c.got.get(arr)! >= 2); assert.equal(arr.layerUpdates.size, 0);
+  const once = c.got.get(arr)!; b.send(c, 100); assert.equal(c.got.get(arr), once); b.restore(); b.send(c, 100); assert.equal(c.got.get(arr), once * 2);
 });
 
 test('unused metalness pictures do not multiply the layers, and memory grows with use', async () => {
@@ -45,9 +48,12 @@ test('unused metalness pictures do not multiply the layers, and memory grows wit
   await b.append(mats.map((material) => ({ geometry: g, material, transforms: [at(0)], castShadow: true })));
   assert.equal(b.drawCalls, 1);
   const m = (b.group.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial, depth = (): number => (m.map!.image as unknown as { depth: number }).depth;
-  assert.equal(m.metalnessMap, m.roughnessMap); assert.equal((m.map as THREE.CompressedArrayTexture).layerUpdates.size, 2); assert.equal(depth(), 8);
+  assert.equal(m.metalnessMap, m.roughnessMap); const c = chip(), first = m.map!, all = (): void => { for (let i = 0; i < 60; i++) b.send(c, 1); }; all(); assert.equal(c.got.get(first), 2); assert.equal(depth(), 8);
   await b.append(Array.from({ length: 9 }, (_, i) => ({ geometry: g, material: wall('n' + i, { metalness: 0 }), transforms: [at(0)], castShadow: true })));
-  assert.equal(depth(), 16); assert.equal((m.map as THREE.CompressedArrayTexture).layerUpdates.size, 11);
+  // the old pictures stay in use until the larger set is complete, and a building without its pictures is not shown
+  const cam = new THREE.Vector3(); b.update(cam); const [old, fresh] = b.group.children;
+  b.send(c, 1); assert.equal(m.map, first); assert.equal(old.visible, true); assert.equal(fresh.visible, false);
+  all(); assert.notEqual(m.map, first); assert.equal(depth(), 16); assert.equal(c.got.get(m.map!), 11); assert.equal(m.metalnessMap, m.roughnessMap); assert.equal(fresh.visible, true);
 });
 
 test('only near, visible instances are drawn, and an unchanged view uploads nothing', async () => {

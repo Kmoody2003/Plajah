@@ -59,3 +59,12 @@ test('shaders with per-object nodes are always checked', () => {
   c.light = c.skipped = 0; w.render(...l);
   assert.deepEqual([c.light, c.skipped], [2, 0]);
 });
+test('what has not changed for long is looked at every fourth picture, whatever the pictures are numbered', () => {
+  const w = world(), l = [w.object(), w.object(), w.object()];
+  for (let i = 0; i < 60; i++) { w.render(...l); w.r._nodes.nodeFrame.renderId += 27; }                 // a frame of 28 pictures
+  const before = settledDraws.counts.coasted, checks = settledDraws.counts.light; for (let i = 0; i < 40; i++) { w.render(...l); w.r._nodes.nodeFrame.renderId += 27; }
+  assert.equal(settledDraws.counts.coasted - before, 30); assert.equal(settledDraws.counts.light - checks, 10);
+  const loose = (): void => { w.r._nodes.nodeFrame.renderId += 28; for (const ro of l) if (w.r._nodes.needsRefresh(ro)) { w.r._bindings.updateForRender(ro); w.r._nodes.updateAfter(ro); } };
+  w.value.v = 2; for (let i = 0; i < 4; i++) loose(); assert.deepEqual(l.map((o) => o.has.v), [2, 2, 2]);
+  w.value.v = 3; loose(); assert.deepEqual(l.map((o) => o.has.v), [3, 3, 3]);                            // it changes again: checked every picture now
+});

@@ -18,7 +18,7 @@ import { AvatarDresser } from '../../../../playkit/avatar/wardrobe/dress';
 import { applySkinTexture } from '../../../../playkit/avatar/skinMaterial';
 import { applyEyeLook } from '../../../../playkit/avatar/eyeMaterial';
 import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
-import { refineHead } from '../../../../playkit/avatar/headRefine';
+import { refineHeadSteps } from '../../../../playkit/avatar/headRefine';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
@@ -79,7 +79,10 @@ function loadTemplate() {
       } else m.material = skin;
       if (m.morphTargetInfluences) m.morphTargetInfluences.fill(0);
     });
-    gltf.scene.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.geometry.getAttribute('_region') || m.geometry.getAttribute('_REGION'))) refineHead(m, 1); });   // the head one detail level up
+    const bodies: THREE.SkinnedMesh[] = [];
+    gltf.scene.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.geometry.getAttribute('_region') || m.geometry.getAttribute('_REGION'))) bodies.push(m); });
+    let since = performance.now();                                                                 // the head one detail level up, a few ms at a time: a track's page is open in front of it
+    for (const m of bodies) { const job = refineHeadSteps(m, 1); while (!job.next().done) if (performance.now() - since > 4) { await new Promise<void>((r) => setTimeout(r, 0)); since = performance.now(); } }
     applyEyeLook(eyes, { iris: config.iris, sclera: config.faceLook ? LOOK_BY_ID.get(config.faceLook)?.head?.sclera : null });
     return { scene: gltf.scene as THREE.Group, config, bones: (kit?.bones ?? null) as BoneDeltas | null };
   })().catch((e) => { console.warn('[avatar] could not load the player avatar:', e); return null; });

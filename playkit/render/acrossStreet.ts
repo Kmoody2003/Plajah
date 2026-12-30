@@ -11,6 +11,9 @@ type N = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 /** `?across=0`: the flat colour below the skyline, even shade and even blocks, for A/B */
 export const ACROSS = !(typeof location !== 'undefined' && /[?&]across=0/.test(location.search));
 
+/** `?panes=0`: the city's glass as it was, its reflection lit and shaded like paint, every pane flat, for A/B */
+export const PANES = !(typeof location !== 'undefined' && /[?&]panes=0/.test(location.search));
+
 const hash: (v: N) => N = (v) => fract((sin(dot(v, vec2(127.1, 311.7)) as N) as N).mul(43758.5453));
 /** `p` a point on the pane, `R` the way its reflection goes, `n` the wall's level normal, `far` metres to the eye. rgb and how much of it stands before the sky. */
 export function acrossStreetTsl(p: N, R: N, n: N, far: N, sun: N, sunCol: N, night: N, overcast: N): N {

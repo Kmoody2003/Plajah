@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gameChunkKey, gameManifestKey } from '../../services/objectStore/objectKeys';
+import { folderOf, whyNot } from './gameCheck';
 import { sha256Hex, validateManifest, type PackageManifest } from '../../services/gamePackages/manifest';
 
 export interface PublishToB2Options {
@@ -208,6 +209,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     console.error('Usage: npx tsx scripts/games/publishGamePackageToB2.ts --dir <pkgDir> [--api https://plajah.com] [--token <jwt>] [--dry-run] [--allow-unsigned]');
     process.exit(1);
   }
+  const no = whyNot(folderOf((JSON.parse(fs.readFileSync(path.join(packageDir, 'manifest.json'), 'utf8')) as PackageManifest).gameId));   // the publishing check (checkGame.ts)
+  if (no && !dryRun) { console.error('Not published: ' + no); process.exit(1); }
   publishGamePackageToB2({
     packageDir,
     apiBase,

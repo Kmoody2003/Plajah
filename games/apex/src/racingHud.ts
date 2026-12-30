@@ -60,11 +60,13 @@ export class RacingHud {
   private envBounds: { ox: number; oz: number; w: number; h: number } | null = null;
   private landmarks: MapLandmark[] = [];
   private time = 0;
+  /** seconds between redraws. A headset shows the instruments about nine times a second: drawing them more often is work nobody sees */
+  every = 1 / 30;
   private turn = false;
   private sampleFrames = 0;
   private sampleStart = performance.now();
-  /** what the controls are, when they are not the keyboard's */
-  controls: (() => string) | null = null;
+  /** what the controls are, when they are not the keyboard's (null: they are) */
+  controls: (() => string | null) | null = null;
   constructor(readonly root: HTMLElement) {
     root.className = 'race-hud';
     root.style.cssText = 'position:fixed;inset:0;pointer-events:none;display:none;z-index:12;color:#f2f6f8';
@@ -124,18 +126,18 @@ export class RacingHud {
     }
     this.time += dt;
     // Keep GPU time for the road: instruments redraw at 30 Hz, including on 120 Hz displays.
-    if (this.time < 1 / 30) return;
-    this.time %= 1 / 30;
+    if (this.time < this.every) return;
+    this.time %= this.every;
     this.root.classList.toggle('race-touch', data.touch);
     // the map is the dear one (the whole road network, twice over): on a slow machine it takes turns with the dial, so neither lands on every frame
     if (dt < 1 / 45 || (this.turn = !this.turn)) this.drawMap(data);
     if (dt < 1 / 45 || !this.turn) this.drawDial(data);
     const alert = data.collision ? 'CONTACT' : data.hydro > 0.3 ? 'AQUAPLANING · EASE THROTTLE' : data.drift ? 'TRACTION LIMIT' : data.assist ? 'BRAKE ASSIST' : data.wetness > 0.2 ? 'WET SURFACE' : '';
-    this.status.textContent = alert;
+    if (this.status.textContent !== alert) this.status.textContent = alert;                  // (setting the same words again still counts as a change to whoever watches the page: the headset's panels)
     this.status.dataset.severity = data.hydro > 0.3 || data.collision ? 'warning' : 'info';
     const lapHtml = data.lapHtml || `<span class="race-eyebrow">${this.routeName ? 'ON COURSE' : 'FREE ROAM'}</span>`;
     if (this.lap.innerHTML !== lapHtml) this.lap.innerHTML = lapHtml;
-    this.hint.textContent = data.touch ? '' : this.controls?.() || data.mode + '  ·  C CAMERA  ·  P REPLAY  ·  ESC EXIT';
+    const hint = data.touch ? '' : this.controls?.() ?? data.mode + '  ·  C CAMERA  ·  P REPLAY  ·  ESC EXIT'; if (this.hint.textContent !== hint) this.hint.textContent = hint;
   }
   private drawMap(data: HudTelemetry): void {
     const c = this.map.getContext('2d')!, size = 210, cx = 105, cy = 128;

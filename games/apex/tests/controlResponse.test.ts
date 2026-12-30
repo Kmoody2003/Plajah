@@ -69,3 +69,21 @@ test('the handbrake still throws the car into a drift that power holds', () => {
   for (let k = 0; k < 40; k++) { step(s, pad({ throttle: 1, steer: 0.4 }), 1 / 60, 'arcade'); if (slide(s) > 10) held++; }
   assert.ok(held > 20, `drift held for ${held} frames`);
 });
+
+test('arcade brakes into a corner about as surely as classic, and stops turning when the stick is let go', () => {
+  const into = (m: Mode, kmh: number, st: number): [number, number, number] => {
+    const s = rolling(kmh, m), v0 = s.speedMps; let sl = 0;
+    for (let k = 0; k < 60; k++) { step(s, pad({ brake: Math.min(1, (k + 1) / 6), steer: k < 6 ? 0 : st }), 1 / 60, m); if (s.speedMps > 10) sl = Math.max(sl, slide(s)); }
+    return [v0 - s.speedMps, Math.abs(s.pos.x), sl];
+  };
+  for (const kmh of [80, 120, 200]) for (const st of [0.6, 1]) {
+    const [vc, xc] = into('classic', kmh, st), [va, xa, sl] = into('arcade', kmh, st);
+    assert.ok(va > 0.78 * vc, `${kmh} ${st}: loses ${va} against ${vc} m/s`);
+    assert.ok(xa > 0.85 * xc && sl < 7, `${kmh} ${st}: moves ${xa} against ${xc} m, slides ${sl}`);
+  }
+  for (const kmh of [60, 120, 200]) {
+    const s = rolling(kmh, 'arcade'); for (let k = 0; k < 48; k++) step(s, pad({ throttle: 0.35, steer: 1 }), 1 / 60, 'arcade');
+    const full = s.angularVel; for (let k = 0; k < 24; k++) step(s, pad({ throttle: 0.35 }), 1 / 60, 'arcade');
+    assert.ok(Math.abs(s.angularVel / full) < 0.1, `${kmh}: still turning at ${s.angularVel / full} of the corner after 0.4 s`);
+  }
+});

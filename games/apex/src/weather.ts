@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
 import { attribute, cameraPosition, cos, float, instancedBufferAttribute, length, positionView, positionWorld, sin, smoothstep, texture, uniform, uv, vec2 } from 'three/tsl';
 import { getPlumeTexture } from './spray';
+import { RainField, type RainLight } from './rainField';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
 export interface WxParams {
@@ -51,8 +52,10 @@ export class WeatherRig {
   private nextBolt = 6;
   private t = 0;
   private rain: THREE.LineSegments;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private tslRainU: { uOp: any; uCol: any } | null = null;
+  /** WebGPU: the rain is worked out on the graphics card (rainField.ts); WebGL still moves its own lines */
+  private field: RainField | null = null;
+  /** the light the drops catch, set by the game each frame */
+  rainLight: RainLight | null = null;
   private rainPos: Float32Array;
   private off: Float32Array;
   private N = 9000;
@@ -109,17 +112,8 @@ export class WeatherRig {
     // hair-thin streaks; none right at the lens (those read as cartoon lines), thinning out with distance
     let rainMat: THREE.Material;
     if (isRegionWebGpuActive()) {
-      const uOp = uniform(0);
-      const uCol = uniform(new THREE.Color(0xaabccc));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const aA: any = attribute('aA', 'float');
-      const d = length(cameraPosition.sub(positionWorld));
-      const vA = aA.mul(smoothstep(float(2.5), float(7.0), d)).mul(float(1.0).sub(smoothstep(float(28.0), float(55.0), d)));
-      const nm = new THREE_GPU.LineBasicNodeMaterial({ transparent: true, depthWrite: false, fog: true });
-      nm.colorNode = uCol;
-      nm.opacityNode = vA.mul(uOp);
-      this.tslRainU = { uOp, uCol };
-      rainMat = nm as unknown as THREE.Material;
+      this.field = new RainField(this.N); scene.add(this.field.mesh as unknown as THREE.Mesh);
+      rainMat = new THREE.Material();
     } else {
       rainMat = new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, fog: true,
@@ -140,7 +134,7 @@ export class WeatherRig {
     this.rain.frustumCulled = false;
     this.rain.renderOrder = 9;
     this.rain.visible = false;
-    scene.add(this.rain);
+    if (!this.field) scene.add(this.rain);
     // Simulated atmospheric rain-mist sheets drifting with the wind across wet asphalt & between buildings
     this.mistPos = new Float32Array(this.mistCount * 3);
     this.mistSize = new Float32Array(this.mistCount);
@@ -249,6 +243,7 @@ export class WeatherRig {
    * camera with its streaks filled in, for the caller to compile; call the returned restore() after.
    */
   prepareWarm(cam: THREE.Vector3): { obj: THREE.Object3D; restore: () => void } {
+    if (this.field) { const f = this.field, was = f.mesh.visible; f.step(0, cam, this.cameraVelocity, this.windVec, 0, 0.5, 0, 64, this.rainLight); f.mesh.visible = true; return { obj: f.mesh as unknown as THREE.Object3D, restore: () => { f.mesh.visible = was; } }; }
     const was = this.rain.visible, n = Math.min(64, this.N);
     for (let i = 0; i < n; i++) {
       const j = i * 6, x = cam.x + (i % 8) - 4, z = cam.z + Math.floor(i / 8) - 4 + 10, y = cam.y + 2;
@@ -317,17 +312,15 @@ export class WeatherRig {
     }
     // 3D rain around the camera (in the race)
     const rain = this.cur.rain;
-    this.rain.visible = !mapMode && !this.covered && rain > 0.03;
+    this.rain.visible = !this.field && !mapMode && !this.covered && rain > 0.03; if (this.field) this.field.mesh.visible = !mapMode && !this.covered && rain > 0.03;
     const teleported = !this.rainInitialized || cam.distanceToSquared(this.lastCamera) > 120 * 120;
     if (!teleported && dt > 0.0001) this.cameraVelocity.copy(cam).sub(this.lastCamera).divideScalar(dt).clampLength(0, 120);
     else this.cameraVelocity.set(0, 0, 0);
-    this.lastCamera.copy(cam);
+    this.lastCamera.copy(cam); this.rainInitialized ||= !!this.field;
+    if (this.field?.mesh.visible) this.field.step(dt, cam, this.cameraVelocity, this.windVec, this.gust, rain, this.flash, this.budget * rain, this.rainLight);
     if (this.rain.visible) {
       const opK = Math.min(1.5, Math.sqrt(this.N / this.budget));      // fewer drops on a lower tier: each a little brighter, so the rain reads as heavy
-      if (this.tslRainU) {
-        this.tslRainU.uOp.value = (0.10 + rain * 0.17) * opK;
-        (this.tslRainU.uCol.value as THREE.Color).setScalar(0.48 + this.flash * 1.5);
-      } else {
+      {
         const material = this.rain.material as THREE.ShaderMaterial;
         material.uniforms.uOp.value = (0.10 + rain * 0.17) * opK;
         (material.uniforms.uCol.value as THREE.Color).setScalar(0.48 + this.flash * 1.5);

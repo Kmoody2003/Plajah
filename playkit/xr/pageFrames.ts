@@ -8,6 +8,23 @@ let native: typeof window.requestAnimationFrame;
 
 function ask(): void { if (held || asked) return; const run = ++ids; asked = run; native((t) => { if (asked !== run) return; asked = 0; if (!held) pageFrames.pump(t); }); }
 
+let clock: number | null = null, sameSince = 0, lastRun = 0;
+/**
+ * A headset stops the clock of the page's own animations during a session (a Quest 3S does, 2026-12-28), so a cover that fades out stays solid for ever: hidden
+ * behind a race, it hung in front of the pause menu as a black wall. While the clock stands still, the session's frames move the animations on, ten times a second.
+ */
+export function runFades(t: number, doc: Pick<Document, 'getAnimations' | 'timeline'> = document): void {
+  const now = doc.timeline?.currentTime as number | null;
+  if (now !== clock) { clock = now; sameSince = lastRun = t; return; }                       // the browser runs them itself
+  if (t - sameSince < 150 || t - lastRun < 100) return;
+  const by = Math.min(1000, t - lastRun); lastRun = t;
+  for (const a of doc.getAnimations()) {
+    if (a.playState !== 'running') continue;
+    const end = Number(a.effect?.getComputedTiming().endTime ?? Infinity); if (!Number.isFinite(end)) continue;       // one that goes round for ever has nothing to arrive at
+    try { const to = Number(a.currentTime ?? 0) + by; if (to >= end) a.finish(); else a.currentTime = to; } catch { /* taken off the page meanwhile */ }
+  }
+}
+
 export const pageFrames = {
   install(): void {
     if (installed) return; installed = true;
@@ -21,6 +38,7 @@ export const pageFrames = {
   release(): void { held = Math.max(0, held - 1); asked = 0; if (waiting.size) ask(); },
   pump(t: number): void {
     for (const [id, f] of [...waiting]) { if (!waiting.delete(id)) continue; try { f(t); } catch (e) { reportError(e); } }      // one that was cancelled by another is left out
+    if (held) runFades(t);
     if (waiting.size) ask();
   },
 };

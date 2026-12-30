@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import * as THREE_GPU from 'three/webgpu';
 import {
-  clamp, cos, dot, float, instancedBufferAttribute, length, max, mix, positionView, pow, sin, smoothstep, texture, uniform, uv, vec2, vec3,
+  atan, cameraViewMatrix, clamp, cos, dot, float, instancedBufferAttribute, length, max, min, mix, positionView, pow, sin, smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
@@ -152,6 +152,8 @@ export class SprayFx {
   private sizeAttr: THREE.BufferAttribute;
   private alphaAttr: THREE.BufferAttribute;
   private rotAttr: THREE.BufferAttribute;
+  /** each droplet's speed as the camera sees it: a drop is drawn as its path through the shutter, not as a ball */
+  private seen = new Float32Array(N * 3); private seenAttr: THREE.BufferAttribute | null = null; private camAt: { x: number; y: number; z: number } | null = null; private camV = new THREE.Vector3();
   /** the wind, m/s (x, z): mist drifts with it, droplets are pushed a little */
   wind = new THREE.Vector2();
 
@@ -174,7 +176,11 @@ export class SprayFx {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const aRot: any = instancedBufferAttribute(this.rotAttr);
       mat.positionNode = aPos;
-      mat.scaleNode = aSize.mul(2.0);
+      this.seenAttr = new THREE.InstancedBufferAttribute(this.seen, 3).setUsage(THREE.DynamicDrawUsage);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const flies: any = cameraViewMatrix.mul(vec4(instancedBufferAttribute(this.seenAttr) as never, 0.0)).xy, bead: any = float(1.0).sub(smoothstep(float(0.05), float(0.2), aSize));
+      mat.scaleNode = vec2(aSize.mul(2.0), aSize.mul(2.0).add(min(length(flies).mul(0.016), float(0.5)).mul(bead)));
+      mat.rotationNode = atan(flies.x.negate(), flies.y.add(1e-4)).mul(bead);
       const u0 = uv().sub(vec2(0.5, 0.5));
       const cs = cos(aRot), sn = sin(aRot);
       const ruv = vec2(u0.x.mul(cs).sub(u0.y.mul(sn)), u0.x.mul(sn).add(u0.y.mul(cs))).add(vec2(0.5, 0.5));
@@ -185,7 +191,7 @@ export class SprayFx {
       // Small sprites = crisp refracting water beads; big sprites = wispy swirling fBM road-wake mist!
       const dropK = float(1.0).sub(smoothstep(float(0.11), float(0.45), aSize));
       const glint = pow(max(float(0.0), float(1.0).sub(length(uv().sub(vec2(0.36, 0.64))).mul(3.6))), float(3.2));
-      mat.colorNode = uTint.mul(mix(pl.r, float(0.65).add(float(1.0).sub(d).mul(0.48)), dropK)).add(vec3(1.35, 1.35, 1.35).mul(glint).mul(dropK));
+      mat.colorNode = uTint.mul(mix(pl.r, float(0.65).add(float(1.0).sub(d).mul(0.48)), dropK)).add(uTint.mul(glint).mul(dropK).mul(0.55));
       mat.opacityNode = clamp(mix(pl.a, dropMask, dropK).mul(aAlpha).mul(nearFade), 0.0, 1.0);
       const sprite = new THREE.Sprite(mat as unknown as THREE.SpriteMaterial);
       (sprite as unknown as { count: number }).count = N;
@@ -237,7 +243,7 @@ export class SprayFx {
       // droplets: carried partly forward by the car, flung up and out, short-lived, fall quickly
       this.emit(x + (Math.random() - 0.5) * 0.25, y + 0.05, z + (Math.random() - 0.5) * 0.25,
         vx * (0.25 + Math.random() * 0.2) - dx * sp * 0.3 - dz * side, up * (0.7 + big * 0.5), vz * (0.25 + Math.random() * 0.2) - dz * sp * 0.3 + dx * side,
-        0.028 + Math.random() * 0.055 * (0.6 + big), 0.4 + Math.random() * 0.55, 0.48 + 0.28 * k, 9.2);
+        0.009 + Math.random() * Math.random() * 0.026 * (0.6 + big), 0.4 + Math.random() * 0.55, 0.48 + 0.28 * k, 9.2);
       // realistic swirling wispy mist trail behind wet tyres at speed (fBM vapor, never a flat opaque fog wall)
       if (speed > 13 && Math.random() < 0.16 * (0.4 + big)) {
         this.emit(x + (Math.random() - 0.5) * 0.3, y + 0.26 + Math.random() * 0.2, z + (Math.random() - 0.5) * 0.3,
@@ -262,7 +268,7 @@ export class SprayFx {
       const clump = Math.random() < 0.22;
       this.emit(x + (Math.random() - 0.5) * 0.3, y + 0.04, z + (Math.random() - 0.5) * 0.3,
         dx * fwd - dz * side * out, up, dz * fwd + dx * side * out,
-        clump ? 0.065 + Math.random() * 0.085 : 0.025 + Math.random() * 0.042, 0.35 + Math.random() * 0.42, 0.72 + 0.2 * Math.min(1, k), 9.8);
+        clump ? 0.03 + Math.random() * 0.035 : 0.010 + Math.random() * 0.02, 0.35 + Math.random() * 0.42, 0.72 + 0.2 * Math.min(1, k), 9.8);
     }
     if (speed > 10 && Math.random() < k * dt * 36) this.emit(x, y + 0.25, z, vx * 0.32, 0.7 + Math.random() * 0.9, vz * 0.32, 0.65 + Math.random() * 0.6, 0.85 + Math.random() * 0.6, 0.065 * Math.min(1, k), 0.12);
   }
@@ -272,6 +278,8 @@ export class SprayFx {
   update(dt: number, cam?: { x: number; y: number; z: number }): void {
     const decay = Math.exp(-dt * 0.9);
     const wx = this.wind.x, wz = this.wind.y;
+    if (cam && dt > 0) { const w = this.camAt; if (w) { this.camV.set(cam.x - w.x, cam.y - w.y, cam.z - w.z).divideScalar(dt); if (this.camV.lengthSq() > 14400) this.camV.set(0, 0, 0); w.x = cam.x; w.y = cam.y; w.z = cam.z; } else this.camAt = { x: cam.x, y: cam.y, z: cam.z }; }
+    const vx = this.camV.x, vy = this.camV.y, vz = this.camV.z, seen = this.seen;
     for (let i = 0; i < N; i++) {
       if (this.life[i] <= 0) { this.alpha[i] = 0; this.size[i] = 0; continue; }
       this.life[i] -= dt;
@@ -281,6 +289,7 @@ export class SprayFx {
       const carry = this.grav[i] < 1 ? 0.9 : 0.12;
       this.vel[i * 3] += (wx - this.vel[i * 3]) * carry * dt; this.vel[i * 3 + 2] += (wz - this.vel[i * 3 + 2]) * carry * dt;
       this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      seen[i * 3] = this.vel[i * 3] - vx; seen[i * 3 + 1] = this.vel[i * 3 + 1] - vy; seen[i * 3 + 2] = this.vel[i * 3 + 2] - vz;
       this.rot[i] += this.rotV[i] * dt;
       this.alpha[i] = this.alpha0[i] * Math.min(1, t * 2.2) * (1 - (1 - t) * 0.3);
       this.size[i] = this.size0[i] * (1 + (1 - t) * (this.grav[i] < 1 ? 2.6 : 0.45));
@@ -293,7 +302,7 @@ export class SprayFx {
     this.posAttr.needsUpdate = true;
     this.sizeAttr.needsUpdate = true;
     this.alphaAttr.needsUpdate = true;
-    this.rotAttr.needsUpdate = true;
+    this.rotAttr.needsUpdate = true; if (this.seenAttr) this.seenAttr.needsUpdate = true;
   }
 
   clear(): void { this.life.fill(0); this.alpha.fill(0); this.size.fill(0); }

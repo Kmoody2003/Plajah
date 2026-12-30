@@ -11,6 +11,8 @@
 // builds it for a race. Built from merged geometry with a handful of shared materials and no lights.
 
 import * as THREE from 'three/webgpu';
+import { PitGear } from './pitGear';
+import { PitCrew } from './pitCrew';
 
 export interface PitTeam { name: string; number: number; color: number; isPlayer: boolean }
 export interface PitBay { door: THREE.Vector3; yaw: number }
@@ -285,7 +287,7 @@ class Merge {
   }
 }
 
-export function buildPitRoad(plan: PitPlan, teamsIn: PitTeam[], groundH: (x: number, z: number) => number): PitRoad {
+export function buildPitRoad(plan: PitPlan, teamsIn: PitTeam[], groundH: (x: number, z: number) => number, added?: (o: THREE.Object3D) => void): PitRoad {
   // as many bays as the site holds; the player always gets one
   let teams = teamsIn.slice(0, plan.bays);
   const me = teamsIn.find((t) => t.isPlayer);
@@ -323,7 +325,7 @@ export function buildPitRoad(plan: PitPlan, teamsIn: PitTeam[], groundH: (x: num
     mConcrete.add(new THREE.BoxGeometry(0.6, yHi - yLo, L + 0.04), new THREE.Matrix4().compose(new THREE.Vector3((a.x + b.x) / 2, (yLo + yHi) / 2, (a.z + b.z) / 2), new THREE.Quaternion().setFromAxisAngle(yAxis, yaw), new THREE.Vector3(1, 1, 1)));
   }
   // the garage bays, each square to the straight where it stands; the floor at the highest ground under it, a plinth to the lowest
-  let playerBay: PitBay | null = null;
+  let playerBay: PitBay | null = null; const gear = new PitGear(), crew = new PitCrew();
   teams.forEach((t, k) => {
     const i = Math.min(plan.pts.length - 1, plan.g0 + Math.round((k + 0.5) * bayStep));
     const p = plan.pts[i], ox = p.hz * s, oz = -p.hx * s;                                   // outwards, away from the track
@@ -353,6 +355,7 @@ export function buildPitRoad(plan: PitPlan, teamsIn: PitTeam[], groundH: (x: num
     mDoor.add(new THREE.BoxGeometry(BAY_W - 1.4, doorH, 0.12), at(0, DOOR_H - doorH / 2, zf + 0.3));
     mClad.add(new THREE.BoxGeometry(BAY_W - 1.0, BAY_H - DOOR_H - 1.4, 0.2), at(0, DOOR_H + (BAY_H - DOOR_H - 1.4) / 2, zf + 0.25));
     mPaint.add(new THREE.BoxGeometry(BAY_W - 2.4, 0.02, 0.18), at(0, 0.06, zf - 0.9));                               // the team's box line on the apron
+    gear.bay(at, t.color, k + 1, t.isPlayer); crew.bay(at, t.color, k, t.isPlayer);
     if (t.isPlayer) playerBay = { door: new THREE.Vector3(0, 0, zf).applyQuaternion(q).add(origin), yaw: Math.atan2(-ox, -oz) };
   });
   const mesh = (mm: Merge, mat: THREE.Material, shadow: boolean): void => {
@@ -361,10 +364,11 @@ export function buildPitRoad(plan: PitPlan, teamsIn: PitTeam[], groundH: (x: num
   };
   mesh(mConcrete, concrete, true); mesh(mClad, cladding, true); mesh(mAsphalt, asphalt, false); mesh(mDoor, door, true);
   mesh(mGlow, glow, false); mesh(mPaint, paint, false); mesh(mBoard, board, false);
+  const kit = gear.build(); group.add(kit.group); const people = crew.build(group, (o) => added?.(o));
   return {
     group, playerBay,
     dispose(): void {
-      group.removeFromParent();
+      group.removeFromParent(); kit.dispose(); people.dispose();
       group.traverse((c) => { const m2 = c as THREE.Mesh; if (m2.isMesh) m2.geometry.dispose(); });
       for (const m2 of [concrete, cladding, asphalt, door, glow, paint, board]) m2.dispose();
       boardTex.dispose();

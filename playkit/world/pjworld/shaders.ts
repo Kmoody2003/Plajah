@@ -30,7 +30,7 @@ struct Vertex { a: u32, b: u32, color: u32, uv: u32, aux: f32 };          // for
 `;
 
 import { WGSL_NIGHT } from '../radiance/nightField';
-import { ACROSS, WGSL_ACROSS } from '../../render/acrossStreet';
+import { ACROSS, PANES, WGSL_ACROSS } from '../../render/acrossStreet';
 export const CULL_WGSL = /* wgsl */`${STRUCTS}
 struct Args { vertexCount: u32, instanceCount: u32, firstVertex: u32, firstInstance: u32 };
 @group(0) @binding(0) var<uniform> view: View;
@@ -319,7 +319,8 @@ fn glassSurface(c: Common, m: Material) -> Surface {
   let lampK = lit * (0.20 + nightK * 1.15) * (0.55 + h2 * 0.45);
   let roomBase = boxShade * (lamp * lampK + dayIn) + lamp * troffer * lampK * 0.95;
   let roomCol = mix(roomBase, ${C(0xf2e8db)} * slat * (lamp * (lampK * 0.5) + dayIn + 0.18), inBlind);
-  let pn = normalize(N + vec3f((h2 - 0.5) * 0.020, (h3 - 0.5) * 0.014, (h - 0.5) * 0.020)); let R = V - pn * (dot(V, pn) * 2.0);
+  let bow = (bayF - 0.5) * (1.0 - smoothstep(60.0, 200.0, c.dist)) * ${PANES ? '(h2 * 0.030 - 0.009)' : '0.0'};   // sealed panes bow (cityGlassSurface)
+  let pn = normalize(N + vec3f((h2 - 0.5) * 0.020, (h3 - 0.5) * 0.014, (h - 0.5) * 0.020) + gT * bow.x + vec3f(0.0, bow.y, 0.0)); let R = V - pn * (dot(V, pn) * 2.0);
   let fres = clamp(0.11 + pow(sat(1.0 - abs(dot(V, pn))), 4.2) * 0.69, 0.04, 0.80);
   let sy1 = scene.sunDir.y; let elev = sat(sy1 * 1.7); let gold = smoothstep(0.02, 0.14, sy1) * (1.0 - smoothstep(0.24, 0.48, sy1));
   let ray = min(3200.0, (1500.0 - p.y) / max(R.y, 0.22)); let cl = (p.xz + R.xz * ray) / 1800.0;
@@ -529,9 +530,11 @@ fn cityGlassSurface(in: V2F, c: Common, m: Material) -> Surface {
   let spand = (1.0 - ground) * smoothstep(14.0, 22.0, levelY) * mix(1.0 - smoothstep(0.11 - fw.y, 0.11 + fw.y, f.y), 0.11, farFw);
   let bars = mix(sat(mull + trans), 0.14, farFw); let gGlass = (1.0 - spand) * (1.0 - bars);
   let pRand = mix(vec2f(hash2(paneId + vec2f(7.1, 2.3)), hash2(paneId + vec2f(19.7, 5.1))), vec2f(0.5), farFw);
-  let warpN = normalize(gN + gT * ((pRand.x - 0.5) * 0.022) + vec3f(0.0, (pRand.y - 0.5) * 0.016, 0.0));
+  // a sealed double pane is never flat: it bows with the air shut inside it, each by its own amount, so what it mirrors bends from pane to pane
+  let bow = (f - 0.5) * (1.0 - farFw) * ${PANES ? '(pRand.y * 0.030 - 0.009)' : '0.0'};
+  let warpN = normalize(gN + gT * ((pRand.x - 0.5) * 0.022 + bow.x) + vec3f(0.0, (pRand.y - 0.5) * 0.016 + bow.y, 0.0));
   let rdW = normalize(p - view.camera.xyz);
-  let fres = 0.045 + pow(1.0 - sat(dot(warpN, -rdW)), 3.8) * 0.78;
+  let fres = ${PANES ? '0.16' : '0.045'} + pow(1.0 - sat(dot(warpN, -rdW)), 3.8) * ${PANES ? '0.70' : '0.78'};   // coated double glazing
   let reflSky = citySky(reflect(rdW, warpN), p, 1.0) * tint * (0.955 + pRand.x * 0.09);
   let unlit = mix(vec3f(0.032, 0.048, 0.076), vec3f(0.045, 0.064, 0.098), night);
   var roomEmis: vec3f; var roomCol: vec3f;
@@ -574,7 +577,9 @@ fn cityGlassSurface(in: V2F, c: Common, m: Material) -> Surface {
   let canyonAO = mix(0.62, 1.0, smoothstep(0.0, 18.0, levelY));
   let faceSun = mix(0.56, 1.08, smoothstep(-0.22, 0.68, dot(gN, normalize(scene.sunDir.xyz))));
   let far4 = acrossStreet(p, reflect(rdW, warpN), gN, c.dist); let refl = mix(reflSky * faceSun, far4.rgb * tint, far4.a);
-  let glassCol = mix(roomCol, refl, clamp(fres * 0.84, 0.10 + far4.a * 0.20, 0.84)) * mix(canyonAO, 1.0, far4.a * 0.6);
+  // a mirror shows the sky and the street at their own brightness, whether or not the sun reaches the pane: by day it is light given off, not paint
+  let shown = mix(reflSky, far4.rgb * mix(tint, vec3f(1.0), 0.4), far4.a) * fres * (1.0 - night) * ${PANES ? '1.0' : '0.0'};
+  let glassCol = ${PANES ? 'mix(roomCol, refl, clamp(fres * 0.84, 0.10, 0.84) * night) * (1.0 - fres * 0.5) * mix(canyonAO, 1.0, 0.3)' : 'mix(roomCol, refl, clamp(fres * 0.84, 0.10 + far4.a * 0.20, 0.84)) * mix(canyonAO, 1.0, far4.a * 0.6)'};
   let spandCol = mix(vec3f(0.042, 0.056, 0.082) * tint, reflSky * 0.42, clamp(fres * 0.54, 0.14, 0.48)) * canyonAO;
   // a recessed edge darkens near the gasket, with reflected room light on its inner lip
   let inset = min(ex - 0.032, min(f.y - 0.035, 0.955 - f.y));
@@ -582,10 +587,10 @@ fn cityGlassSurface(in: V2F, c: Common, m: Material) -> Surface {
   let cw = mix(mix(glassCol * (1.0 - reveal * 0.24), spandCol, spand), vec3f(0.068, 0.078, 0.096) * canyonAO * (1.0 + lip * 0.48), bars);
   s.color = mix(vec3f(0.11, 0.125, 0.15), cw, gWall);
   s.roughness = mix(0.65, mix(mix(0.04, 0.16, spand), 0.28, bars), gWall);
-  s.metalness = mix(0.12, mix(mix(0.22, 0.32, spand), 0.82, bars), gWall);
+  s.metalness = mix(0.12, mix(mix(${PANES ? 'mix(0.05, 0.22, night)' : '0.22'}, 0.32, spand), 0.82, bars), gWall);
   // the sky glint glows only at dusk and night, so daytime towers keep sunlit and shadowed faces
   let glint = reflSky * (fres * mix(0.025, 0.24, night));
-  s.emissive = (roomEmis * (0.84 + (1.0 - fres) * 0.26) + glint) * gGlass * gWall + roomEmis * lip * gWall * 0.085 + giBounce(c.n, s.color, s.metalness, 0.04);
+  s.emissive = (roomEmis * (0.84 + (1.0 - fres) * 0.26) + glint) * gGlass * gWall + shown * (1.0 - reveal * 0.3) * (1.0 - bars) * (1.0 - spand * 0.45) * gWall + roomEmis * lip * gWall * 0.085 + giBounce(c.n, s.color, s.metalness, 0.04);
   s.normal = c.n; s.ao = 1.0;
   return s;
 }

@@ -11,6 +11,7 @@
 //     Architecture Council inspection!
 
 import * as THREE from 'three';
+import { oneShadow } from '../../../playkit/render/oneDraw';
 import { TowerStream, towerPack, towerRecord } from './ironportStrataStream';
 import { StrataDecoder } from '../../../playkit/world/strata/decoder';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -232,6 +233,8 @@ export async function buildIronportArchitectureRuntime(opts: {
   occupied?: (x: number, z: number, r: number) => boolean;
   onWave1Ready?: () => void;
   onWaveComplete?: () => void;
+  /** all towers cast their shadow in one draw (playkit/render/oneDraw.ts) */
+  oneShadow?: boolean;
   /** another renderer draws this wave of towers (the Plajah world renderer, region.ts ?pjworld=1): return true and no three meshes are made for it */
   takeWave?: (res: TowerWaveResult, allowShadow: boolean, suffix: string) => boolean;
 }): Promise<IronportArchitectureRuntime> {
@@ -418,6 +421,12 @@ export async function buildIronportArchitectureRuntime(opts: {
   //   w2 (dense outer downtown skyline): ~44 draws, receiveShadow only (zero wasted outer shadow tris on Arc!)
   const w1Res = await runWave(wave1, wave1GroundY, 50000, 'w1');
   attachWave(w1Res, true);
+  if (opts.oneShadow && !streams.size && shadowMeshes.length > 2) {                                             // phones and headsets: thirty materials, one shadow
+    const was = shadowMeshes.splice(0);
+    for (const mesh of oneShadow(was.map((s) => s.mesh))) {
+      const b = mesh.geometry.boundingSphere!; group.add(mesh); mesh.updateMatrix(); cellMeshes.push(mesh); shadowMeshes.push({ mesh, cx: b.center.x, cz: b.center.z, r: b.radius });
+    }
+  }
   const wave1Ms = Math.round(performance.now() - t0);
   opts.onWave1Ready?.();
 

@@ -31,6 +31,7 @@ import {
 import { syncLeafLight } from '../../../services/vegetation/trees/material';
 import { createPlaykitPostPipeline } from '../../../playkit/render/unifiedPost';
 import { wetten } from './wetness';
+import { SoftGround, type SoftFloor } from './softGround';
 import { JumpPads } from './jumpPads';
 import { ModeRunner, isVesselSwitchAllowed, resolveMode } from './modes';
 import { describeArena } from './modes/arena';
@@ -206,6 +207,8 @@ async function boot() {
   // Studio paths (trails, roads, rivers, tracks) lie on the ground the collision knows; they don't collide themselves
   setPathTier(tier === 'low');
   if (studioLook?.level.paths?.length) addStudioPaths(arena.group, studioLook.level.paths, (x, z, y) => collision.groundAt(x, z, y, 40), studioGrade?.paths);
+  // soft floors with footprints; before the shaders are built, so the loading screen covers its own
+  const softGround = await SoftGround.create(renderer, scene, arena.group.userData.softFloor as SoftFloor | undefined, collision, gfx.silicon ?? '');
   const postFlags = new URLSearchParams(location.search).get('post') ?? '';
   const post = gfx.post
     // the unified playkit post pipeline is opt-in (?post=playkit) until it's finished: by default the game's own
@@ -1400,6 +1403,7 @@ async function boot() {
       cinQ.setFromRotationMatrix(cinM.lookAt(cinPos, cinLook, THREE.Object3D.DEFAULT_UP));
       camera.position.lerp(cinPos, cinW); camera.quaternion.slerp(cinQ, cinW);
     }
+    softGround?.update(dt, player.object, enemies.enemies);
     shadowRig?.tick(); emptySkip?.tick(realDt); heavyLod?.tick(realDt, renderer.domElement.height);
     // light through the canopy follows the level's sun (skyCycle tags it scene.userData.godrays; fades out at night)
     syncLeafLight((scene.userData.godrays as THREE.DirectionalLight | undefined) ?? shadowRig?.light, 0.5 * ((scene.userData.godraysGain as { value: number } | undefined)?.value ?? 1));
@@ -1456,7 +1460,7 @@ async function boot() {
   if (new URLSearchParams(location.search).has('rrdebug')) {
     loading.release(); await entered;
     (window as any).__rr = { vfx, tracers, player, camera, enemies, arena, collision, renderer, scene, post, THREE, frame, tier, gfx, dynres, heavyLod, objectives, match, targeting, rhythm, danger, ents, grapple, armory, pads: jumpPads, modes, arenaDesc, portals };
-    (window as any).__rr.campaign = campaign;
+    (window as any).__rr.campaign = campaign; (window as any).__rr.softGround = softGround;
     // combat checks: __rr.combat.arena(['rusher', 'caster', 'brute']) clears the field and rings those around you;
     // .passive(true) freezes their AI; .tune({...}) edits the table live; .state() reads the fight
     (window as any).__rr.combat = {

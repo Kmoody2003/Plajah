@@ -1,0 +1,19 @@
+{
+  "game": "apex",
+  "files": "60084313ef0f93088e98ef6b",
+  "passed": true,
+  "at": "2026-12-30T10:28:38.541Z",
+  "numbers": {
+    "menu s": 65.7,
+    "menu longest freeze ms": 435,
+    "downtown longest freeze ms": 1191,
+    "downtown pictures a second": 4.6,
+    "downtown ground s": 1.428,
+    "race longest freeze ms": 590,
+    "race pictures a second": 6.6,
+    "race ground s": 0.535,
+    "shaders ready %": 87,
+    "errors": 0
+  },
+  "failed": []
+}

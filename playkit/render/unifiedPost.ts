@@ -28,6 +28,7 @@ import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { ownLayers } from './ownLayers';
 import { gsrUpscale, type GsrUpscale } from './gsrUpscale';
 import { temporalUpscale, type TemporalUpscaleNode } from './temporalUpscale';
 import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
@@ -52,6 +53,8 @@ export interface PlaykitPostLook {
   bloomStrength?: number;
   bloomRadius?: number;
   bloomThreshold?: number;
+  /** how much light the corners lose, 0..1 (default 0.35) */
+  vignette?: number;
 }
 
 export interface PlaykitPostOptions {
@@ -269,7 +272,7 @@ export function createPlaykitPostPipeline(
       if (useAo || useSsr) flatSpec.normal = vec4(0.5, 0.5, 1.0, 1.0);
       if (useSsr) flatSpec.metalrough = vec2(0.0, 1.0);
       if (useTraa) flatSpec.velocity = vec2(0.0, 0.0);
-      const flat = mrt(flatSpec);
+      const flat = ownLayers(flatSpec);
       // transparent particles (tyre smoke, spray, dust): alpha 0 in every extra target, so blending leaves the normal, roughness and
       // velocity of what is behind them. A solid flat normal stamped each card's whole square into AO (a dark rectangle) and SSR (a light one).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -277,19 +280,23 @@ export function createPlaykitPostPipeline(
       if (useAo || useSsr) clearSpec.normal = vec4(0.0, 0.0, 0.0, 0.0);
       if (useSsr) clearSpec.metalrough = vec4(0.0, 0.0, 0.0, 0.0);
       if (useTraa) clearSpec.velocity = vec4(0.0, 0.0, 0.0, 0.0);
-      const clear = mrt(clearSpec);
-      scene.traverse((o) => {
+      const clear = ownLayers(clearSpec);
+      const guard = (o: THREE.Object3D): void => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const m = (o as THREE.Points).material as any;
-        if (!m?.isNodeMaterial) return;
-        const seeThrough = m.transparent && !m.depthWrite;
-        // rain streaks (lines) and additive glows are light in the air as well: nothing of them belongs in the other targets
-        if (!((o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite || (seeThrough && ((o as THREE.Line).isLine || m.blending === THREE.AdditiveBlending)))) return;
-        const own = seeThrough ? clear : flat;
-        // only while a pass with these extra targets draws. In any other (a reflection probe, a direct draw) three takes the material's own list as the
-        // whole output, finds none of its names among the targets, and builds a shader with no output at all: a GPU error and no sprite
-        Object.defineProperty(m, 'mrtNode', { configurable: true, enumerable: true, get: () => (renderer.getMRT() ? own : null), set: () => { /* the pipeline's */ } });
-      });
+        for (const m of [(o as THREE.Points).material].flat() as any[]) {
+          if (!m || guarded.has(m)) continue; guarded.add(m);
+          const seeThrough = m.transparent && !m.depthWrite, small = (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite;
+          // rain streaks (lines), additive glows, and sheets laid over a surface (puddle waves, tyre marks, road paint: unlit, or pushed forward off
+          // what they lie on) have no surface of their own: what is under them keeps its normal, roughness and motion. Glass does have one.
+          const laid = m.isMeshBasicNodeMaterial || m.isMeshBasicMaterial || m.polygonOffset;
+          if (!(small || (seeThrough && ((o as THREE.Line).isLine || m.blending === THREE.AdditiveBlending || laid)))) continue;
+          const own = seeThrough ? clear : flat;
+          Object.defineProperty(m, 'mrtNode', { configurable: true, enumerable: true, get: () => own, set: () => { /* the pipeline's */ } });      // (ownLayers.ts: why it is not asked when)
+        }
+      };
+      const guarded = new WeakSet<object>(); scene.traverse(guard);
+      // what is put into the scene later (sparks, a circuit's marks, crowds) gets the same, before its first shader is made
+      scene.addEventListener('childadded', (e) => { (e as unknown as { child: THREE.Object3D }).child.traverse(guard); });
     }
 
     const colorTex = scenePass.getTextureNode('output');
@@ -427,7 +434,7 @@ export function createPlaykitPostPipeline(
     }
 
     // 6. Gentle optical vignette
-    const vig = smoothstep(float(0.95), float(0.35), length(screenUV.sub(vec2(0.5, 0.5))).mul(1.25)).mul(0.35).add(0.65);
+    const vig = smoothstep(float(0.95), float(0.35), length(screenUV.sub(vec2(0.5, 0.5))).mul(1.25)).mul(look.vignette ?? 0.35).add(1 - (look.vignette ?? 0.35));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let composed: any = vec4(c.rgb.mul(vig), float(1.0));
 

@@ -311,6 +311,8 @@ export class DriveInput {
     if (!this.touchCtrl) this.build();
   }
 
+  /** something else (a pointer) lights the menu now */
+  dropFocus(): void { this.clearFocus(); }
   private clearFocus(): void {
     if (this.focusedEl) {
       this.focusedEl.classList.remove('gp-focus');
@@ -743,7 +745,7 @@ export class DriveInput {
 
       // Snapshot every button state cleanly once at end of tick
       for (let i = 0; i < Math.max(18, pad.buttons.length); i++) {
-        this.prev[i] = down(i);
+        this.prev[i] = this.polled[i] = down(i);     // seen here: the poller must not read the same press again (A on a course card also pressed START)
       }
       this.latched.clear();
     } else {

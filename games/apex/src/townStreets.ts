@@ -21,11 +21,36 @@ const WALK_STEP = 0.4, MIN_WALK = 6, MIN_CURB = 3;     // 6 samples: 20 m of wal
 
 interface Run { line: Pt[]; ys: number[]; half: number; town: boolean; lawn: number; cum: number[] }
 
+/** one 700 m piece of walk (kind 0) or curb (kind 1) */
+export interface WalkPiece { kind: number; pos: number[]; uv?: number[]; idx: number[] }
+export interface TownWalks { group: THREE.Group; near: (x: number, z: number, r: number) => boolean; /** what a compiled level keeps */ pieces: WalkPiece[]; points: number[] }
+/** the town's walks: made here piece by piece, or brought in by the level loader */
+export function townWalksGroup(points: ArrayLike<number>): { group: THREE.Group; near: TownWalks['near']; put: (kind: number, g: THREE.BufferGeometry) => void } {
+  const group = new THREE.Group(); group.name = 'town-sidewalks'; const mats: (THREE.Material | undefined)[] = [];
+  const material = (kind: number): THREE.Material => {
+    if (kind === 1) return tunnelRenderCfg.node ? groundMeshMaterial('kerb', THREE.DoubleSide) : new THREE.MeshStandardMaterial({ color: 0xbdbab2, roughness: 0.85, side: THREE.DoubleSide });
+    const own = tunnelRenderCfg.node ? groundMeshMaterial('walk') : null; if (own) { own.polygonOffset = true; own.polygonOffsetFactor = -3; own.polygonOffsetUnits = -6; return own; }
+    return new THREE.MeshStandardMaterial({
+      map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xd6d3cc, 512), normalMap: loadPbr1K('ground_concrete_sidewalk_normal.png', false, 0x8080ff, 512), color: 0xd6d3cc, roughness: 0.9,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
+    });
+  };
+  const put = (kind: number, g: THREE.BufferGeometry): void => { const m = new THREE.Mesh(g, mats[kind] ??= material(kind)); m.receiveShadow = true; m.name = kind === 0 ? 'town-walks' : 'town-curbs'; group.add(m); };
+  // keep street trees and props off the walks
+  const WC = 16, wg = new Map<number, number[]>();
+  for (let i = 0; i < points.length; i += 2) { const k = Math.floor(points[i] / WC) * 100003 + Math.floor(points[i + 1] / WC); (wg.get(k) ?? (wg.set(k, []), wg.get(k)!)).push(points[i], points[i + 1]); }
+  const near = (x: number, z: number, r: number): boolean => {
+    const cx = Math.floor(x / WC), cz = Math.floor(z / WC), rr = (r + 1.0) ** 2;
+    for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) { const a = wg.get((cx + i) * 100003 + cz + k); if (a) for (let n = 0; n < a.length; n += 2) if ((a[n] - x) ** 2 + (a[n + 1] - z) ** 2 < rr) return true; }
+    return false;
+  };
+  return { group, near, put };
+}
+
 export function buildTownSidewalks(
   cs: Pick<CountryScenes, 'pavedRuns' | 'driveMouths'>,
   o: { ground: (x: number, z: number) => number; painted?: (x: number, z: number) => boolean; water?: (x: number, z: number) => boolean; extra?: { line: Pt[]; half: number }[] },
-): { group: THREE.Group; near: (x: number, z: number, r: number) => boolean } {
-  const group = new THREE.Group(); group.name = 'town-sidewalks';
+): TownWalks {
   // resample every run at 2 m so cuts and ends land where they should
   const dens = (line: Pt[], ys: number[]): { line: Pt[]; ys: number[] } => {
     const L: Pt[] = [], Y: number[] = [];
@@ -257,7 +282,8 @@ export function buildTownSidewalks(
       }
     }
   }
-  const emitSpatialCells = (pos: number[], uv: number[] | null, idx: number[], mat: THREE.Material, baseName: string, cell = 700): void => {
+  const pieces: WalkPiece[] = [];
+  const emitSpatialCells = (pos: number[], uv: number[] | null, idx: number[], kind: number, cell = 700): void => {
     const cells = new Map<string, { pos: number[]; uv: number[]; idx: number[]; map: Map<number, number> }>();
     for (let t = 0; t < idx.length; t += 3) {
       const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
@@ -277,40 +303,15 @@ export function buildTownSidewalks(
         b.idx.push(ni);
       }
     }
-    for (const b of cells.values()) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-      if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-      g.setIndex(b.idx);
-      g.computeVertexNormals();
-      const m = new THREE.Mesh(g, mat);
-      m.receiveShadow = true;
-      m.name = baseName;
-      group.add(m);
-    }
+    for (const b of cells.values()) pieces.push({ kind, pos: b.pos, uv: uv ? b.uv : undefined, idx: b.idx });
   };
-  if (wPos.length) {
-    const wMat = new THREE.MeshStandardMaterial({
-      map: loadPbr1K('ground_concrete_sidewalk.png', true, 0xd6d3cc, 512),
-      normalMap: loadPbr1K('ground_concrete_sidewalk_normal.png', false, 0x8080ff, 512),
-      color: 0xd6d3cc, roughness: 0.9,
-      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
-    });
-    const own = tunnelRenderCfg.node ? groundMeshMaterial('walk') : null; if (own) { own.polygonOffset = true; own.polygonOffsetFactor = -3; own.polygonOffsetUnits = -6; }
-    emitSpatialCells(wPos, wUv, wIdx, own ?? wMat, 'town-walks', 700);
-  }
-  if (cPos.length) {
-    const cMat = new THREE.MeshStandardMaterial({ color: 0xbdbab2, roughness: 0.85, side: THREE.DoubleSide });
-    emitSpatialCells(cPos, null, cIdx, tunnelRenderCfg.node ? groundMeshMaterial('kerb', THREE.DoubleSide) : cMat, 'town-curbs', 700);
-  }
+  if (wPos.length) emitSpatialCells(wPos, wUv, wIdx, 0);
+  if (cPos.length) emitSpatialCells(cPos, null, cIdx, 1);
   console.log('town sidewalks', Math.round(walkM / 1000), 'km of walk,', Math.round(curbM / 1000), 'km of curb,', corners, 'corner arcs');
-  // keep street trees and props off the walks
-  const WC = 16, wg = new Map<number, number[]>();
-  for (let i = 0; i < walkPts.length; i += 2) { const k = Math.floor(walkPts[i] / WC) * 100003 + Math.floor(walkPts[i + 1] / WC); (wg.get(k) ?? (wg.set(k, []), wg.get(k)!)).push(walkPts[i], walkPts[i + 1]); }
-  const near = (x: number, z: number, r: number): boolean => {
-    const cx = Math.floor(x / WC), cz = Math.floor(z / WC), rr = (r + 1.0) ** 2;
-    for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) { const a = wg.get((cx + i) * 100003 + cz + k); if (a) for (let n = 0; n < a.length; n += 2) if ((a[n] - x) ** 2 + (a[n + 1] - z) ** 2 < rr) return true; }
-    return false;
-  };
-  return { group, near };
+  const { group, near, put } = townWalksGroup(walkPts);
+  for (const b of pieces) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); if (b.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+    g.setIndex(b.idx); g.computeVertexNormals(); put(b.kind, g);
+  }
+  return { group, near, pieces, points: walkPts };
 }

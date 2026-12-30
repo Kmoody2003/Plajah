@@ -1,3 +1,4 @@
+import type { Average, FarLook } from '../../../../playkit/render/farTogether';
 import { surfaceVisibility } from '../../../../playkit/world/viewDetail';
 // games/apex/src/tsl/apexMaterialsTsl.ts
 //
@@ -27,7 +28,7 @@ import {
 import { frameUniform as uniform, frameUniformArray as uniformArray } from '../../../../playkit/render/frameUniform';
 import { LAMP_SLOTS } from '../nightLamps';
 import { apexNight } from '../nightLight';
-import { ACROSS, acrossStreetTsl } from '../../../../playkit/render/acrossStreet';
+import { ACROSS, PANES, acrossStreetTsl } from '../../../../playkit/render/acrossStreet';
 import { sampleWall, streetBounceTsl, WEBGPU_GLASS_SUN_COL, type getSharedWall } from '../../../../playkit/parts/photorealArchMaterials';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -44,6 +45,14 @@ export const apexAsphaltDbg = uniform(new THREE.Vector4(1, 1, 1, 1));
 /** grit diagnostics: x 29 cm cells on/off, y 1.8 m mottle on/off, z/w the cells' fade window in cells-per-pixel */
 export const apexAsphaltDbg2 = uniform(new THREE.Vector4(1, 1, 0.04, 0.16));
 if (typeof window !== 'undefined') Object.assign(window as object, { __apexAsphaltDbg: apexAsphaltDbg, __apexAsphaltDbg2: apexAsphaltDbg2 });
+
+/** how worn the streets are, 0 = new asphalt and fresh paint (the look before 2026-12-30), 1 = a city's; dev captures switch it live */
+export const apexRoadWear = uniform(1);
+if (typeof window !== 'undefined') Object.assign(window as object, { __apexRoadWear: apexRoadWear });
+/** the photo behind the wear: old asphalt with its stones, cracks and stains (tex/asphalt_cracked.jpg), and its mean linear luminance */
+let wornAsphaltMap: THREE.Texture | null = null;
+const WORN_MEAN = 0.168, WORN_TILE = 4.3;
+export function setApexWornAsphalt(t: unknown): void { wornAsphaltMap = t as THREE.Texture; }
 
 /** `?asphalt=old`: the road shading before the 12-17 asphalt BRDF pass (an A/B for look reviews) */
 export const APEX_ASPHALT_OLD = typeof location !== 'undefined' && /[?&]asphalt=old\b/.test(location.search);
@@ -706,11 +715,14 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
 
   // Per-pane tempered glass normal warpage so skyscrapers shimmer pane-by-pane
   const pRand = mix(vec2(tslHash2(paneId.add(vec2(7.1, 2.3))), tslHash2(paneId.add(vec2(19.7, 5.1)))), vec2(0.5, 0.5), farFw);
-  const warpN = normalize(gN.add(gT.mul(pRand.x.sub(0.5).mul(0.022))).add(vec3(0.0, pRand.y.sub(0.5).mul(0.016), 0.0)));
+  // a sealed double pane bows with the air shut inside it, each by its own amount: what it mirrors bends from pane to pane
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const bow: any = PANES ? f.sub(0.5).mul(float(1.0).sub(farFw)).mul(pRand.y.mul(0.030).sub(0.009)) : vec2(0.0, 0.0);
+  const warpN = normalize(gN.add(gT.mul(pRand.x.sub(0.5).mul(0.022).add(bow.x))).add(vec3(0.0, pRand.y.sub(0.5).mul(0.016).add(bow.y), 0.0)));
 
   const rdW = normalize(positionWorld.sub(cameraPosition));
   const ndv = clamp(dot(warpN, rdW.negate()), 0.0, 1.0);
-  const fres = float(0.045).add(pow(float(1.0).sub(ndv), float(3.8)).mul(0.78));
+  const fres = float(PANES ? 0.16 : 0.045).add(pow(float(1.0).sub(ndv), float(3.8)).mul(PANES ? 0.70 : 0.78));   // coated double glazing
   const reflSky = archSkyReflectionTsl(reflect(rdW, warpN), opts.shared.uSunDir, opts.shared.uNight, pRand, opts.shared.uOvercast).mul(tintVec).mul(float(0.955).add(pRand.x.mul(0.09)));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -797,7 +809,11 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
   const glassCanyonAO = mix(float(0.62), float(1.0), smoothstep(float(0.0), float(18.0), levelY));
   const faceSunScale = mix(float(0.56), float(1.08), smoothstep(float(-0.22), float(0.68), dot(gN, normalize(opts.shared.uSunDir))));
   const opp = ACROSS ? acrossStreetTsl(positionWorld, reflect(rdW, warpN), gN, positionView.length(), opts.shared.uSunDir, WEBGPU_GLASS_SUN_COL, opts.shared.uNight, opts.shared.uOvercast).toVar() : vec4(0, 0, 0, 0);
-  const glassCol = mix(roomCol, mix(reflSky.mul(faceSunScale), opp.rgb.mul(tintVec), opp.a), clamp(fres.mul(0.84), opp.a.mul(0.20).add(0.10), 0.84)).mul(mix(glassCanyonAO, float(1), opp.a.mul(0.6)));
+  // a mirror shows the sky and the street at their own brightness, whether or not the sun reaches the pane: by day it is light given off, not paint
+  const nightG = opts.shared.uNight, reflG = mix(reflSky.mul(faceSunScale), opp.rgb.mul(tintVec), opp.a);
+  const shown = mix(reflSky, opp.rgb.mul(mix(tintVec, vec3(1, 1, 1), 0.4)), opp.a).mul(fres).mul(float(1.0).sub(nightG)).mul(PANES ? 1 : 0);
+  const glassCol = PANES ? mix(roomCol, reflG, clamp(fres.mul(0.84), 0.10, 0.84).mul(nightG)).mul(float(1.0).sub(fres.mul(0.5))).mul(mix(glassCanyonAO, float(1), 0.3))
+    : mix(roomCol, reflG, clamp(fres.mul(0.84), opp.a.mul(0.20).add(0.10), 0.84)).mul(mix(glassCanyonAO, float(1), opp.a.mul(0.6)));
   const spandCol = mix(vec3(0.042, 0.056, 0.082).mul(tintVec), reflSky.mul(0.42), clamp(fres.mul(0.54), 0.14, 0.48)).mul(glassCanyonAO);
   const aluCol = vec3(0.068, 0.078, 0.096).mul(glassCanyonAO);
   // A recessed edge darkens near the gasket, with reflected room light on its inner lip.
@@ -809,12 +825,13 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
 
   mat.colorNode = mix(vec3(0.11, 0.125, 0.15), cwFinal, gWall);
   mat.roughnessNode = mix(float(0.65), mix(mix(float(0.04), float(0.16), spand), float(0.28), bars), gWall);
-  mat.metalnessNode = mix(float(0.12), mix(mix(float(0.22), float(0.32), spand), float(0.82), bars), gWall);
+  mat.metalnessNode = mix(float(0.12), mix(mix(PANES ? mix(float(0.05), float(0.22), nightG) : float(0.22), float(0.32), spand), float(0.82), bars), gWall);
   // Gate self-luminous sky glint strictly to dusk/night so daytime skyscrapers keep crisp sunlit-vs-shadowed faces instead of glowing flat white!
   const nightSkyGlint = reflSky.mul(fres.mul(mix(float(0.025), float(0.24), opts.shared.uNight)));
   mat.emissiveNode = roomEmis.mul(float(0.84).add(float(1.0).sub(fres).mul(0.26)))
     .add(nightSkyGlint)
-    .mul(gGlass).mul(gWall).add(roomEmis.mul(lip).mul(gWall).mul(0.085));
+    .mul(gGlass).mul(gWall).add(roomEmis.mul(lip).mul(gWall).mul(0.085))
+    .add(shown.mul(float(1.0).sub(reveal.mul(0.3))).mul(float(1.0).sub(bars)).mul(float(1.0).sub(spand.mul(0.45))).mul(gWall));
 
   mat.userData.tslKey = `glass:${opts.towerFacade ? "tower" : "world"}:${opts.tint ?? 'blue'}:${opts.leanMobile ? 'M' : 'H'}`;
   if (opts.gi) {
@@ -857,7 +874,30 @@ export function createApexUsRoadTslMaterial(opts: {
   });
 
   const roadUv = uv();
-  const roadTex = tslTexture(opts.map, roadUv).rgb;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let roadTex: any = tslTexture(opts.map, roadUv).rgb;
+  // Years of traffic, from a photo of old asphalt read twice: once at its own size (stones, cracks) and once 5x larger and turned (stains, bleached and
+  // dark areas), which also hides the repeat of the first. A street is paved in lengths, each side at a time, so every length has its own age: the old ones
+  // are paler, warmer and cracked, the new ones dark and smooth, with a straight joint between. Paint goes first where the surface is broken.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let stone: any = float(1.0);
+  if (wornAsphaltMap && !APEX_ASPHALT_OLD && !opts.surf) {
+    const at = positionWorld.xz, lum3 = vec3(0.2126, 0.7152, 0.0722);
+    const r1 = dot(tslTexture(wornAsphaltMap, at.div(WORN_TILE)).rgb, lum3).div(WORN_MEAN);
+    const r2 = dot(tslTexture(wornAsphaltMap, vec2(dot(at, vec2(0.799, 0.602)), dot(at, vec2(-0.602, 0.799))).div(WORN_TILE * 5.3)).rgb, lum3).div(WORN_MEAN);
+    const along = roadUv.y.mul(opts.tileM ?? 8), side = step(0.5, roadUv.x), len = floor(along.div(83.0).add(side.mul(0.37)));
+    const age = tslHash2(vec2(len.sub(floor(len.div(997.0)).mul(997.0)), side.mul(5.0).add(2.3)));
+    const isPaint = smoothstep(float(0.13), float(0.30), dot(roadTex, lum3));
+    stone = mix(float(1.0), r1, mix(float(0.45), float(0.95), age));
+    // oil dropped along the middle of each lane, in blots
+    const lane = fract(roadUv.x.mul(2.0)), oil = float(1.0).sub(smoothstep(float(0.015), float(0.10), abs(lane.sub(0.5)))).mul(float(1.0).sub(smoothstep(float(0.55), float(1.25), r2))).mul(0.34);
+    const tone = mix(vec3(0.98, 1.0, 1.04).mul(0.92), vec3(1.10, 1.03, 0.93).mul(1.75), age.mul(0.85));
+    const tar = vec3(0.043, 0.045, 0.047).mul(tone).mul(stone).mul(mix(float(1.0), r2, 0.62)).mul(float(1.0).sub(oil));
+    const gone = smoothstep(float(0.42), float(0.66), float(1.0).sub(r1).mul(0.62).add(float(1.0).sub(r2).mul(0.55)).add(age.mul(0.42)));
+    const worn = mix(tar, roadTex.mul(0.86).mul(mix(float(1.0), stone, 0.35)), isPaint.mul(float(1.0).sub(gone.mul(0.9))));
+    roadTex = mix(roadTex, worn, apexRoadWear);
+    stone = mix(float(1.0), stone, apexRoadWear);
+  }
   // Dry asphalt longitudinal rubber wheel-track sheen (roughness ~0.56 in tire tracks vs 0.88 shoulders)
   const laneU = fract(roadUv.x.mul(2.0));
   const trackA = float(1.0).sub(smoothstep(float(0.04), float(0.16), abs(laneU.sub(0.32))));
@@ -936,8 +976,9 @@ export function createApexUsRoadTslMaterial(opts: {
   const inW = smoothstep(laneLo, laneLo.add(0.01), roadUv.x).mul(float(1.0).sub(smoothstep(laneLo.add(0.41), laneLo.add(0.42), roadUv.x)));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const patch: any = inLen.mul(inW).mul(step(q2, float(0.45))).mul(APEX_ASPHALT_OLD ? float(1.0) : apexAsphaltDbg.w);
+  const patchDark = wornAsphaltMap ? apexRoadWear.mul(0.16).add(0.22) : float(0.22);
   const dryCol0 = roadTex.mul(float(0.92).add(grain.mul(0.24))).mul(float(1.0).sub(wheelTrack.mul(0.15))).mul(edgeAO)
-    .mul(float(1.0).sub(patch.mul(0.22))).mul(float(1.0).sub(crack.mul(0.5)));
+    .mul(float(1.0).sub(patch.mul(patchDark))).mul(float(1.0).sub(crack.mul(0.5)));
   // the Cliff Raceway's scanned surface (opts.surf; not with ?asphalt=old)
   const S = APEX_ASPHALT_OLD ? undefined : opts.surf;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1028,7 +1069,9 @@ export function createApexUsRoadTslMaterial(opts: {
     // dry: aggregate 0.80-0.92, the polished racing line 0.66 (was 0.48: plastic), new patches 0.72, crack sealant 0.46, beaded paint 0.58
     const dryR = mix(mix(mix(mix(float(0.80), float(0.92), grain), float(0.66), wheelTrack.mul(0.8)), float(0.72), patch), float(0.46), crack.mul(0.85));
     // the scan's own roughness (0.6-0.95) carries the aggregate; grit is matte, rubber a little polished, the sealed joint glossy
-    const dryRS = S ? mix(mix(mix(mix(dryR, mix(float(0.62), float(0.97), sArm.g), 0.6), float(0.96), sGrit.mul(0.8)), float(0.6), sMark), float(0.44), sSeam) : dryR;
+    // a hollow or a crack is rougher than the worn tops of the stones
+    const dryR1 = clamp(dryR.add(float(1.0).sub(stone).mul(0.10)), 0.4, 0.97);
+    const dryRS = S ? mix(mix(mix(mix(dryR, mix(float(0.62), float(0.97), sArm.g), 0.6), float(0.96), sGrit.mul(0.8)), float(0.6), sMark), float(0.44), sSeam) : dryR1;
     const dryRM = mem ? mix(mix(dryRS, float(0.62), mem.x.mul(0.6)), float(0.95), mem.z.mul(0.8)) : dryRS;    // rubber fills the stone and polishes; mud is matt
     const dampR = mix(dryRM, float(0.58), paint).mul(float(1.0).sub(damp.mul(0.12)));
     const filmR = mix(float(0.16).add(grain.mul(0.12)), float(0.2), paint);
@@ -1176,11 +1219,30 @@ export function createApexWorldTriplanarPbrMaterial(opts: {
   mat.roughnessNode = clamp(rough, 0.06, 0.98);
   mat.metalnessNode = metal;
   mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, col).mul(0.55);
+  triplanarFar.set(mat, opts);
   mat.userData.tslKey = `triplanar:${opts.map.uuid}:${opts.tileMeters ?? 3.6}:${opts.tintHex ?? 'none'}:${opts.roughness ?? 0.84}:${opts.metalness ?? 0.04}:${opts.albedoMix ?? 1}:${opts.canyonAo ? 1 : 0}:${opts.leanMobile ? 'M' : 'H'}`;
   if (opts.gi) {
     enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: opts.leanMobile ? 0 : 0.12, detailTiling: 5.5, giBounceStrength: 0.11, directionalBounce: !!opts.canyonAo });
   }
   return mat;
+}
+
+/** what a triplanar surface amounts to from half a kilometre on (playkit/render/farTogether.ts): the shader above with its pictures averaged; the light and dark by place and height stays, point by point */
+const triplanarFar = new WeakMap<THREE.Material, Parameters<typeof createApexWorldTriplanarPbrMaterial>[0]>();
+export function apexFarLook(m: THREE.Material, average: Average): FarLook | null {
+  const o = triplanarFar.get(m); if (!o) return null;
+  const tint = o.tintHex != null ? new THREE.Color(o.tintHex) : new THREE.Color(1, 1, 1), smooth = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  return { pictures: true, kind: o.gi ? 'bounce' : 'plain',
+    now(to) {
+      const c = average(o.map), q = o.ormMap ? average(o.ormMap) : null; if (!c || (o.ormMap && !q)) return false;
+      const k = o.albedoMix, base = (i: number): number => (k !== undefined ? 1 - k + c[i] * 1.18 * k : c[i]), r = base(0) * tint.r, g = base(1) * tint.g, b = base(2) * tint.b, wet = Number(o.shared.uWet.value);
+      const f = (0.72 + 0.34 * smooth(0.06, 0.48, r * 0.2126 + g * 0.7152 + b * 0.0722)) * (o.heightMap && !o.leanMobile ? 0.95 : 1) * (1 - 0.26 * wet) * (q ? 0.54 + 0.52 * Math.max(0.24, Math.min(1, q[0])) : 1), rgh = o.roughness ?? 0.84, met = o.metalness ?? 0.04;
+      const rough = q ? Math.max(0.08, Math.min(0.98, q[1] * 0.88 + rgh * 0.12)) : rgh; to.r = r * f; to.g = g * f; to.b = b * f; to.er = to.eg = to.eb = 0; to.rough = Math.max(0.06, Math.min(0.98, rough * (1 - 0.55 * wet))); to.metal = q ? Math.max(met, Math.min(1, q[2])) : met; return true;
+    },
+    shade(x, y, z, ny, to) {
+      const v = Math.sin(x * 0.051 - z * 0.033) * 0.5 + 0.5, n = o.leanMobile ? (Math.sin(x * 0.052 + Math.sin(z * 0.044) * 1.6) * 0.5 + 0.5) * 0.62 + (Math.sin(y * 0.18 + x * 0.09 - z * 0.07) * 0.5 + 0.5) * 0.38 : 0.5;
+      const k = (0.86 + v * 0.2) * (0.84 + n * 0.26) * (o.canyonAo && Math.abs(ny) < 0.7071 ? 0.64 + 0.4 * smooth(0, 12, y) : 1); to[0] = k * (0.965 + 0.06 * v); to[1] = k * (0.985 + 0.015 * v); to[2] = k * (1.015 - 0.05 * v);
+    } };
 }
 
 /** TSL vertex-shader wing flapping material for flying bird flocks & soaring hawks (`wildlifeWorld.ts`). */

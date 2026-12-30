@@ -27,6 +27,8 @@ export interface BackgroundCompile {
   /** asked before each stage: false, and it waits for the next frame (a page whose workers take turns, playkit's workPace); `spent` hears what each stage took */
   may: (() => boolean) | null;
   spent: ((ms: number) => void) | null;
+  /** true: its timers go past a line the page keeps for short ones (workPace.ts): it has its own allowance, and what waits for a shader is missing from the picture */
+  ownTimers: boolean;
   /** set while calling compileAsync: what is asked for goes before everything else in line (a room being made ready behind a curtain) */
   front: boolean | number;                                                     // (a number: how far to the front; 2 goes before 1, and 1 is `true`)
   /** build one shader in stages inside the budget (what builder.buildAsync() does, with a say in when it goes on). `urgent`: the picture is missing it, so it goes before warm-ups, the largest first (`size`, metres) */
@@ -42,11 +44,13 @@ const SLICE = 30;
 /** shaders the graphics driver is given at a time where the budget is 10 ms or more */
 const AT_ONCE = 6;
 const STAGES = ['setup', 'analyze', 'generate'], SHADERS = ['fragment', 'vertex', 'compute'];
+const atOnce = globalThis.setTimeout.bind(globalThis); let ownTimers = false;                 // (taken before a page may put its timers in a line)
+const soon = (go: () => void, ms: number): void => { if (ownTimers) atOnce(go, ms); else setTimeout(go, ms); };
 const later = (): Promise<void> => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
 /** the next frame, or a moment later in a hidden tab, where frames stop */
 const frame = (): Promise<void> => new Promise((r) => {
   let done = false; const go = (): void => { if (!done) { done = true; r(); } };
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 250);
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => soon(go, 0)); soon(go, 250);
 });
 const made = new WeakMap<object, BackgroundCompile>();
 
@@ -85,7 +89,7 @@ export function installBackgroundCompile(rendererIn: object): BackgroundCompile 
   const rankOf = (urgent: boolean, size: number, level: number): number => ++serial * 1e-6 + (urgent ? -Math.min(5000, size) - 1000 * (level - 1) : 1e9);
   const room = (rank: Rank): Promise<void> => new Promise((go) => { line.push({ rank, go }); if (!moving) void move(); });
   const api: BackgroundCompile = {
-    enabled: true, front: false, stretch: true, atOnce: 0, may: null, spent: null, budgetMs: Infinity, urgentMs: Infinity, stats: () => { let ahead = 0; for (const r of ranks.values()) if (r.v < -5000.5) ahead++; return { ...st, ahead, waiting: line.length }; },
+    enabled: true, front: false, stretch: true, atOnce: 0, may: null, spent: null, get ownTimers() { return ownTimers; }, set ownTimers(v: boolean) { ownTimers = v; }, budgetMs: Infinity, urgentMs: Infinity, stats: () => { let ahead = 0; for (const r of ranks.values()) if (r.v < -5000.5) ahead++; return { ...st, ahead, waiting: line.length }; },
     building(key, urgent = false, size = 0) {
       if (!building.has(key)) return false;
       const r = ranks.get(key); if (r && urgent) r.v = Math.min(r.v, rankOf(true, size, 1));

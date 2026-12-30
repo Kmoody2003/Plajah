@@ -11,7 +11,7 @@ export interface LeanWorldOptions {
   /** false: draw and update everything (a map seen from above, a photo mode) */
   on: () => boolean;
   /** leave out what is smaller than this: radius over distance. 0.003 is about 5 pixels across at 1,000 pixels wide */
-  tiny?: number;
+  tiny?: number | (() => number);
 }
 export interface LeanWorld { enabled: boolean; /** left out in the last render */ readonly small: number; /** objects the matrix walk passed over in the last render */ readonly asleep: number }
 
@@ -20,7 +20,10 @@ type Node3 = THREE.Object3D & { __pkSeen?: boolean; __pkStale?: boolean; boundin
 const sphere = new THREE.Sphere();
 /** set while the scene of a lean world is being drawn */
 let eye: THREE.Vector3 | null = null, limit = 0, small = 0;
-let sleeping = false, asleep = 0, installed = false;
+let sleeping = false, asleep = 0, installed = false, ahead = false;
+
+/** The scene's matrices for a picture that is about to be drawn, worked out before it is begun: hidden things sit this out too, as they do inside a render. */
+export function placeForDrawing(scene: THREE.Object3D): void { ahead = true; try { scene.updateMatrixWorld(); } finally { ahead = false; } }
 
 function install(): void {
   if (installed) return; installed = true;
@@ -53,12 +56,12 @@ export function installLeanWorld(renderer: THREE.WebGLRenderer, { scene, on, tin
   const state = { enabled: true, small: 0, asleep: 0 }, at = new THREE.Vector3(), draw = renderer.render, place = scene.updateMatrixWorld;
   let rendering = false;
   scene.updateMatrixWorld = function (force?: boolean): void {
-    sleeping = rendering && !force; asleep = 0;
+    sleeping = !force && (rendering || (ahead && state.enabled && on())); asleep = 0;
     try { place.call(scene, force); } finally { if (sleeping) state.asleep = asleep; sleeping = false; }
   };
   renderer.render = function (this: THREE.WebGLRenderer, s: THREE.Object3D, camera: THREE.Camera): void {
     if (s !== scene || eye || !state.enabled || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera || !on()) { draw.call(renderer, s, camera); return; }
-    eye = at.setFromMatrixPosition(camera.matrixWorld); limit = tiny; small = 0; rendering = true;
+    eye = at.setFromMatrixPosition(camera.matrixWorld); limit = typeof tiny === 'function' ? tiny() : tiny; small = 0; rendering = true;
     try { draw.call(renderer, s, camera); } finally { eye = null; rendering = false; state.small = small; }
   };
   return state;

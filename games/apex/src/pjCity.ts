@@ -5,6 +5,7 @@
 // and no three mesh is made. A material this file does not know (the landmark sheets) is refused, and three draws that piece as before.
 import { apexNight } from './nightLight';
 import * as THREE from 'three/webgpu';
+import { curbLook, type CurbLook } from './curbStrips';
 import { buildPJWorld, pjWorldReady, type PJMaterial, type PJMeshLook } from '../../../playkit/world/pjworld/format';
 import { PJBuildPool } from '../../../playkit/world/pjworld/buildPool';
 import { mergePlacements, type PJMergeSpec, type PJPlacement, type PJSourceGeo } from '../../../playkit/world/pjworld/merge';
@@ -292,9 +293,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
     takeCurb(mesh) {
       const g = mesh.geometry, look = (mesh.material as THREE.Material).userData.pjLook as PJCityLook | undefined, pos = g.getAttribute('position'), nrm = g.getAttribute('normal'), aG = g.getAttribute('aG'), aDir = g.getAttribute('aDir');
       if (!ready || !pool || !look?.ground || !g.index || !pos || !nrm || !aG || !aDir) return null;
-      const n = pos.count, uvs = new Float32Array(n * 2), aux = new Float32Array(n), colors = new Float32Array(n * 3), G = aG.array as ArrayLike<number>, D = aDir.array as ArrayLike<number>;
-      // metres along and across the line in uv, what the vertex is made of in aux, the line's direction in the colour
-      for (let i = 0; i < n; i++) { uvs[i * 2] = G[i * 3]; uvs[i * 2 + 1] = G[i * 3 + 1]; aux[i] = G[i * 3 + 2]; const l = Math.hypot(D[i * 2], D[i * 2 + 1]) || 1; colors[i * 3] = D[i * 2] / l * 0.5 + 0.5; colors[i * 3 + 1] = D[i * 2 + 1] / l * 0.5 + 0.5; }
+      const { uvs, aux, colors } = g.userData.curbLook as CurbLook | undefined ?? curbLook(aG.array as ArrayLike<number>, aDir.array as ArrayLike<number>);      // the level worker has made it already for a compiled chunk
       const own = <T extends Float32Array | Uint32Array>(a: T): T => (opts.keepArrays ? a.slice() as T : a);
       const idx = g.index.array instanceof Uint32Array ? own(g.index.array) : Uint32Array.from(g.index.array as ArrayLike<number>);
       if (!looks.has(look)) { looks.add(look); feed(look); }

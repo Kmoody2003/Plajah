@@ -5,6 +5,17 @@
 // frames went by" says nothing. This listens to the draws the renderer really issues, then waits for the graphics card to finish that frame.
 type AnyObj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** Seconds until the renderer really draws the first object `is` accepts in the player's picture; null after `maxMs`. What a player waits for after arriving somewhere: the ground, say */
+export async function firstDrawn(rendererIn: object, is: (object: object) => boolean, maxMs = 60_000): Promise<number | null> {
+  const backend = (rendererIn as AnyObj).backend as AnyObj | undefined, t0 = performance.now();
+  if (typeof backend?.draw !== 'function') return null;
+  const own = Object.prototype.hasOwnProperty.call(backend, 'draw'), draw = backend.draw as (...a: unknown[]) => unknown;
+  let done!: (s: number | null) => void, over = false; const seen = new Promise<number | null>((r) => { done = r; });
+  const watch = function (this: unknown, ro: AnyObj, ...rest: unknown[]): unknown { if (!over && ro?.camera?.isPerspectiveCamera && !ro.camera.isShadowCamera && is(ro.object)) { over = true; done(Math.round(performance.now() - t0) / 1000); } return draw.call(this, ro, ...rest); };
+  backend.draw = watch; const timer = setTimeout(() => { over = true; done(null); }, maxMs), s = await seen; clearTimeout(timer);
+  if (backend.draw === watch) { if (own) backend.draw = draw; else delete backend.draw; }
+  return s;
+}
 /** Resolves true once every one of `objects` has been drawn and the card is done with it, false after `maxMs`. Renderers it does not know: true at once. */
 export async function whenDrawn(rendererIn: object, objects: Iterable<object>, maxMs = 20_000): Promise<boolean> {
   const backend = (rendererIn as AnyObj).backend as AnyObj | undefined, left = new Set(objects);

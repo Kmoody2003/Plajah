@@ -73,7 +73,7 @@ function shelter(w: number, d: number): THREE.Group { const k = new Kit('picnic-
 /** a park building of brick or stucco under a pitched roof, windows along both sides, a door on the front (+z) */
 function lodge(w: number, d: number, h: number, seed: number): THREE.Group { const r = seeded(seed), k = new Kit('park-lodge'), wall = mat([BRICK, STUCCO, LIMESTONE][Math.floor(r() * 3)], 0.9), rf = mat([SLATE, TILE][Math.floor(r() * 2)], 0.88), g = mat(0x2b3f4a, 0.12, 0.4), along = w >= d; k.slab(0, 0, 0, w + 0.4, 0.4, d + 0.4, mat(LIMESTONE, 0.9)); k.slab(0, 0.4, 0, w, h, d, wall); k.gable(0, h + 0.4, 0, along ? w + 1 : d + 1, along ? d + 1.2 : w + 1.2, Math.min(4, Math.min(w, d) * 0.28), rf, along ? 0 : Math.PI / 2); for (let y = 1.3; y < h - 0.8; y += 3.4) { for (let x = -w / 2 + 2; x < w / 2 - 1; x += 3.4) for (const e of [-1, 1]) k.slab(x, y, e * (d / 2 + 0.02), 1.3, 1.5, 0.08, g); for (let z = -d / 2 + 2; z < d / 2 - 1; z += 3.4) for (const e of [-1, 1]) k.slab(e * (w / 2 + 0.02), y, z, 0.08, 1.5, 1.3, g); } k.slab(0, 0.4, d / 2 + 0.06, 1.6, 2.4, 0.12, mat(0x3c4a3c, 0.7)); return k.g; }
 
-export function buildBelleIsle(d: IsleData, o: { ground: (x: number, z: number) => number; water: (x: number, z: number) => boolean; bridge?: ScenicRoad; road: (x: number, z: number, pad: number) => boolean; mats: { sand: THREE.Material; court: THREE.Material } }): IsleBuild {
+export function* buildBelleIsleSteps(d: IsleData, o: { ground: (x: number, z: number) => number; water: (x: number, z: number) => boolean; bridge?: ScenicRoad; road: (x: number, z: number, pad: number) => boolean; mats: { sand: THREE.Material; court: THREE.Material } }): Generator<void, IsleBuild> {
   const group = new THREE.Group(); group.name = 'belle-isle'; const solids: IsleBuild['solids'] = [], counts: Record<string, number> = {}, trees: number[][] = [], n = (k: string): void => { counts[k] = (counts[k] ?? 0) + 1; };
   // does any part of a building stand on a carriageway (or a race course between its barriers)?
   const onRoad = (x: number, z: number, ry: number, w: number, dd: number): boolean => {
@@ -92,6 +92,7 @@ export function buildBelleIsle(d: IsleData, o: { ground: (x: number, z: number) 
     g.position.set(x, Math.max(lo, o.ground(x, z) - 0.5) + 0.02, z); g.rotation.y = ry; group.add(g); solids.push({ x, z, hw: w / 2, hd: dd / 2, rot: ry, h }); n(kind);
   };
   for (const [i, b] of d.buildings.entries()) {
+    yield;
     const N = b.name ?? ''; if (o.water(b.x, b.z) && !/Boat|Harbor|Coast/.test(N)) continue;
     if (N === 'fountain') { if (b.w > 10) put(scottFountain(), b.x, b.z, 0, 27, 27, 9, 'fountain'); continue; }
     if (/Casino/.test(N)) put(casino(b.d, b.w), b.x, b.z, b.rotY + Math.PI / 2, b.d, b.w, 14, 'casino');
@@ -122,7 +123,7 @@ export function buildBelleIsle(d: IsleData, o: { ground: (x: number, z: number) 
   // the park's woods: an even canopy over the real woodland outlines (jittered 11 m grid)
   const inside = (p: number[][], x: number, z: number): boolean => { let q = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) q = !q; return q; };
   const r = seeded(1883);
-  for (const w of d.woods) { const xs = w.map((p) => p[0]), zs = w.map((p) => p[1]); for (let x = Math.min(...xs); x < Math.max(...xs); x += 11) for (let z = Math.min(...zs); z < Math.max(...zs); z += 11) { const X = x + r() * 7, Z = z + r() * 7; if (inside(w, X, Z) && !o.water(X, Z) && !o.road(X, Z, 5) && !solids.some((s) => Math.hypot(s.x - X, s.z - Z) < Math.max(s.hw, s.hd) + 5)) trees.push([X, Z, 0, r(), 0.75 + r() * 0.45]); } }
+  for (const w of d.woods) { yield; const xs = w.map((p) => p[0]), zs = w.map((p) => p[1]); for (let x = Math.min(...xs); x < Math.max(...xs); x += 11) for (let z = Math.min(...zs); z < Math.max(...zs); z += 11) { const X = x + r() * 7, Z = z + r() * 7; if (inside(w, X, Z) && !o.water(X, Z) && !o.road(X, Z, 5) && !solids.some((s) => Math.hypot(s.x - X, s.z - Z) < Math.max(s.hw, s.hd) + 5)) trees.push([X, Z, 0, r(), 0.75 + r() * 0.45]); } }
   // the MacArthur Bridge: spandrel walls over nineteen segmental arches, a balustrade and lamps, under the road's own deck
   if (o.bridge) {
     const B = o.bridge, cum = [0]; for (let i = 1; i < B.xz.length; i++) cum.push(cum[i - 1] + Math.hypot(B.xz[i][0] - B.xz[i - 1][0], B.xz[i][1] - B.xz[i - 1][1]));

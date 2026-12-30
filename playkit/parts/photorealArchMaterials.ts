@@ -48,7 +48,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { frameUniform as uniform } from '../render/frameUniform';
-import { ACROSS, acrossStreetTsl, facingLitTsl } from '../render/acrossStreet';
+import { ACROSS, PANES, acrossStreetTsl, facingLitTsl } from '../render/acrossStreet';
 import type { PartMaterial } from './materials';
 import type { DesignedLight } from './designedLight';
 
@@ -1280,7 +1280,8 @@ export function createPhotorealWebGPUArchMaterial(
 
     // Calm per-pane flatness + physical F0=0.045 Fresnel + WORLD-ANCHORED grazing-clamped cloud deck!
     const paneTilt: N = vec3(h2.sub(0.5).mul(0.020), h3.sub(0.5).mul(0.014), h.sub(0.5).mul(0.020));
-    const paneNrm: N = Nrm.add(paneTilt).normalize();
+    const bow: N = PANES ? bayF.sub(0.5).mul(float(1.0).sub(smoothstep(60.0, 200.0, camDistG))).mul(h2.mul(0.030).sub(0.009)) : vec2(0, 0);   // sealed panes bow, each by its own amount
+    const paneNrm: N = Nrm.add(paneTilt).add(gT.mul(bow.x)).add(vec3(0, bow.y, 0)).normalize();
     const Rv: N = V.sub(paneNrm.mul(V.dot(paneNrm).mul(2)));
     const ndv: N = float(1.0).sub(V.dot(paneNrm).abs()).clamp(0, 1);
     const fres: N = float(0.11).add(pow(ndv, float(4.2)).mul(0.69)).clamp(0.04, 0.80);   // coated double glazing mirrors about 11% head-on, not 4.5%
@@ -1343,7 +1344,7 @@ export function createPhotorealWebGPUArchMaterial(
     mat.emissiveNode = interiorGlow.add(dayGlow).add(lit ? lit.line.mul(1.1).add(lit.wash.mul(0.07)).mul(nightSmooth) : sigGlow).add(skyAmbRim);
     mat.roughnessNode = mix(rghTex.g.mul(uRough.mul(1.25)).clamp(0.06, 0.30), float(0.045), WEBGPU_ARCH_WET.mul(0.65));
     mat.metalnessNode = uMetal.mul(0.35);
-    mat.customProgramCacheKey = () => `pj-arch-tsl-v14-glass-${lum ? 'designed-' : ''}${isLobby ? 'lobby-' : ''}${spec.file}`;
+    mat.customProgramCacheKey = () => `pj-arch-tsl-v15-glass-${lum ? 'designed-' : ''}${isLobby ? 'lobby-' : ''}${spec.file}`;
   } else {
     // Opaque Photoreal Masonry, Stone, Patina & Architectural Metals — keyed per texture triplet so every material samples its real maps!
     // Dominant-plane world-space metric sampling (zero UV stretch on domes/spires/buttresses, 3× fewer texture taps than 3-axis blend!)

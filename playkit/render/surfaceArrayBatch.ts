@@ -40,31 +40,54 @@ export function readSurfacesFromArrays(sh: { vertexShader: string; fragmentShade
 
 const srcKey = (t: THREE.Texture): string => String(t.userData?.srcKey ?? t.source.uuid);
 
-/** Several pictures of one size and format as layers of one texture. Nothing is copied in memory: each layer reads its own picture's data when it uploads. */
+/**
+ * Several pictures of one size and format as layers of one texture. Nothing is copied in memory: each layer reads its own picture's data when it uploads.
+ *
+ * Layers go to the graphics chip a few at a time (`send`). All at once was 700 uploads in one frame and a freeze of 2.5 s a few seconds into a race
+ * (Apex, 2026-12-28). A stack that needs more room fills a second, larger texture beside the one in use and changes over when that is complete, so what
+ * is on screen never loses its pictures.
+ */
 class LayerStack {
-  readonly texture: THREE.CompressedArrayTexture;
+  /** what the materials wear now */
+  texture: THREE.CompressedArrayTexture;
+  private next: THREE.CompressedArrayTexture | null = null;
   private readonly layers: Compressed[] = [];
-  constructor(first: Compressed, depth: number) {
-    const mips = first.mipmaps.map((m, level) => ({
+  private inUse = new Set<number>(); private inNext = new Set<number>();
+  constructor(private readonly first: Compressed, depth: number, private readonly swap: (was: THREE.Texture, now: THREE.Texture) => void) { this.texture = this.make(depth); }
+  private make(depth: number): THREE.CompressedArrayTexture {
+    const { first } = this, mips = first.mipmaps.map((m, level) => ({
       width: m.width, height: m.height,
       // three asks for `subarray(layer * bytes, ...)`; hand it that layer's own picture
       data: { BYTES_PER_ELEMENT: 1, subarray: (from: number) => { const size = m.data.byteLength, d = this.layers[Math.round(from / size)].mipmaps[level].data; return d; } } as unknown as Uint8Array,
     }));
-    const t = this.texture = new THREE.CompressedArrayTexture(mips as never, first.mipmaps[0].width, first.mipmaps[0].height, depth, first.format as THREE.CompressedPixelFormat, first.type);
+    const t = new THREE.CompressedArrayTexture(mips as never, first.mipmaps[0].width, first.mipmaps[0].height, depth, first.format as THREE.CompressedPixelFormat, first.type);
     t.colorSpace = first.colorSpace; t.wrapS = first.wrapS; t.wrapT = first.wrapT; t.magFilter = first.magFilter; t.minFilter = first.minFilter; t.anisotropy = first.anisotropy;
     t.generateMipmaps = false; t.flipY = false;
     // three clears this list after the first mip level and then expects one solid block for the others: keep it until the whole upload is done
     t.clearLayerUpdates = () => { /* see onUpdate */ };
     t.onUpdate = () => t.layerUpdates.clear();
+    return t;
   }
-  /** `depth`: layers of graphics memory to hold; more than before means a new, larger texture with every layer sent again */
+  private static depth(t: THREE.Texture): { depth: number } { return t.image as unknown as { depth: number }; }
+  /** `depth`: layers of graphics memory to hold */
   set(layer: number, tex: Compressed, depth: number): void {
-    const image = this.texture.image as unknown as { depth: number };
-    if (depth > image.depth) { this.texture.dispose(); image.depth = depth; this.refill(); }
-    this.layers[layer] = tex; this.texture.addLayerUpdate(layer); this.texture.needsUpdate = true;
+    this.layers[layer] = tex;
+    if (depth <= LayerStack.depth(this.next ?? this.texture).depth) return;
+    if (!this.next && !this.inUse.size) { LayerStack.depth(this.texture).depth = depth; return; }            // nothing sent yet: simply start larger
+    this.next?.dispose(); this.next = this.make(depth); this.inNext = new Set();
+  }
+  has(layer: number): boolean { return this.inUse.has(layer); }
+  /** Sends up to `n` layers that are not there yet; returns how many it sent. */
+  send(renderer: { initTexture(t: THREE.Texture): void }, n: number): number {
+    const t = this.next ?? this.texture, there = this.next ? this.inNext : this.inUse; let k = 0;
+    for (let i = 0; i < this.layers.length && k < n; i++) if (!there.has(i)) { t.addLayerUpdate(i); there.add(i); k++; }
+    if (k) { t.needsUpdate = true; renderer.initTexture(t); }
+    if (this.next && there.size === this.layers.length) { const was = this.texture; this.texture = this.next; this.inUse = this.inNext; this.next = null; this.inNext = new Set(); this.swap(was, this.texture); was.dispose(); }
+    return k;
   }
   /** after a lost graphics context: every layer again */
-  refill(): void { this.layers.forEach((_, i) => this.texture.addLayerUpdate(i)); this.texture.needsUpdate = true; }
+  refill(): void { this.next?.dispose(); this.next = null; this.inUse.clear(); this.inNext.clear(); }
+  dispose(): void { this.texture.dispose(); this.next?.dispose(); }
 }
 
 const shape = (t: Compressed): string => [t.format, t.type, t.colorSpace, t.mipmaps.length, t.mipmaps[0].width, t.mipmaps[0].height, t.wrapS, t.wrapT, t.minFilter, t.magFilter].join();
@@ -76,7 +99,7 @@ const GROW = 8;
 class SurfaceSheet {
   readonly stacks: Partial<Record<Slot, LayerStack>> = {};
   private readonly ids = new Map<string, number>();
-  constructor(readonly capacity: number, private readonly oneRoughMetal: boolean) {}
+  constructor(readonly capacity: number, private readonly oneRoughMetal: boolean, private readonly swap: (was: THREE.Texture, now: THREE.Texture) => void) {}
   layerOf(m: Std): number {
     const key = SLOTS.map((s) => (s === 'metalnessMap' && this.oneRoughMetal ? '' : m[s] ? srcKey(m[s]!) : '-')).join('|');
     const have = this.ids.get(key);
@@ -88,11 +111,13 @@ class SurfaceSheet {
     for (const s of SLOTS) {
       const t = m[s] as Compressed | null;
       if (!t || (s === 'metalnessMap' && this.oneRoughMetal)) continue;
-      (this.stacks[s] ??= new LayerStack(t, depth)).set(id, t, depth);
+      (this.stacks[s] ??= new LayerStack(t, depth, this.swap)).set(id, t, depth);
     }
     if (this.oneRoughMetal) this.stacks.metalnessMap = this.stacks.roughnessMap;
     return id;
   }
+  /** every picture of this layer is on the graphics chip */
+  has(layer: number): boolean { return Object.values(this.stacks).every((s) => !s || s.has(layer)); }
   each(f: (s: LayerStack) => void): void { new Set(Object.values(this.stacks)).forEach((s) => s && f(s)); }
 }
 
@@ -121,7 +146,7 @@ export function surfaceClass(material: THREE.Material): { shader: string; sheet:
   return { shader, sheet, oneRoughMetal };
 }
 
-interface Batch { mesh: THREE.BatchedMesh; ids: Int32Array; spheres: Float32Array; near: Int32Array; nearN: number; maxDist: number }
+interface Batch { mesh: THREE.BatchedMesh; ids: Int32Array; spheres: Float32Array; near: Int32Array; nearN: number; maxDist: number; sheet: SurfaceSheet; layers: number[]; ready: boolean }
 /** the parts of three's BatchedMesh this module drives itself (three is pinned at 0.184) */
 interface Inner { _indirectTexture: THREE.DataTexture; _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _visibilityChanged: boolean; _instanceInfo: { geometryIndex: number }[]; _geometryInfo: { start: number; count: number }[] }
 
@@ -153,7 +178,7 @@ export class SurfaceArrayBatches {
   /** Builds the parts that can share draws and returns the rest. `pause` is awaited between steps so a wave never freezes a frame. */
   async append(parts: SurfacePart[], pause: () => Promise<void> | void = () => undefined): Promise<SurfacePart[]> {
     const rest: SurfacePart[] = [];
-    const groups = new Map<string, { material: Std; castShadow: boolean; maxDist: number; items: { part: SurfacePart; layer: number }[] }>();
+    const groups = new Map<string, { sheet: SurfaceSheet; material: Std; castShadow: boolean; maxDist: number; items: { part: SurfacePart; layer: number }[] }>();
     for (const part of parts) {
       if (!part.transforms.length) continue;
       const cls = surfaceClass(part.material);
@@ -163,17 +188,27 @@ export class SurfaceArrayBatches {
       this.sheets.set(cls.sheet, list);
       let at = list.length - 1, layer = at >= 0 ? list[at].layerOf(m) : -1;
       for (let i = 0; layer < 0 && i < at; i++) { layer = list[i].layerOf(m); if (layer >= 0) at = i; }
-      if (layer < 0) { list.push(new SurfaceSheet(this.options.layers ?? 64, cls.oneRoughMetal)); at = list.length - 1; layer = list[at].layerOf(m); }
+      if (layer < 0) { list.push(new SurfaceSheet(this.options.layers ?? 64, cls.oneRoughMetal, this.swapped)); at = list.length - 1; layer = list[at].layerOf(m); }
       const matKey = `${cls.shader}#${cls.sheet}#${at}`;
       let mat = this.materials.get(matKey);
       if (!mat) { mat = this.arrayMaterial(m, list[at]); this.materials.set(matKey, mat); }
       const maxDist = part.maxDist ?? Infinity, key = `${matKey}|${part.castShadow}|${maxDist}`;
       let g = groups.get(key);
-      if (!g) groups.set(key, g = { material: mat, castShadow: part.castShadow, maxDist, items: [] });
+      if (!g) groups.set(key, g = { sheet: list[at], material: mat, castShadow: part.castShadow, maxDist, items: [] });
       g.items.push({ part, layer });
     }
     for (const g of groups.values()) await this.build(g, pause);
     return rest;
+  }
+
+  private readonly swapped = (was: THREE.Texture, now: THREE.Texture): void => { for (const m of this.materials.values()) for (const s of SLOTS) if (m[s] === was) (m as unknown as Record<string, unknown>)[s] = now; };
+
+  /** Once a frame: sends pictures that wait, `n` at most (one is 1 to 1.4 MB). A batch shows when all of its own are there. */
+  send(renderer: { initTexture(t: THREE.Texture): void }, n: number): void {
+    let left = n;
+    for (const l of this.sheets.values()) for (const sheet of l) sheet.each((s) => { if (left > 0) left -= s.send(renderer, left); });
+    if (left === n && this.batches.every((b) => b.ready)) return;
+    for (const b of this.batches) if (!b.ready && b.layers.every((i) => b.sheet.has(i))) { b.ready = true; b.mesh.visible = b.nearN > 0; }
   }
 
   private arrayMaterial(source: Std, sheet: SurfaceSheet): Std {
@@ -187,7 +222,7 @@ export class SurfaceArrayBatches {
     return mat;
   }
 
-  private async build(g: { material: Std; castShadow: boolean; maxDist: number; items: { part: SurfacePart; layer: number }[] }, pause: () => Promise<void> | void): Promise<void> {
+  private async build(g: { sheet: SurfaceSheet; material: Std; castShadow: boolean; maxDist: number; items: { part: SurfacePart; layer: number }[] }, pause: () => Promise<void> | void): Promise<void> {
     const shapes = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
     let verts = 0, index = 0, count = 0;
     for (const { part } of g.items) {
@@ -203,7 +238,8 @@ export class SurfaceArrayBatches {
     mesh.castShadow = g.castShadow; mesh.receiveShadow = true; mesh.sortObjects = false; mesh.perObjectFrustumCulled = false; mesh.frustumCulled = false;
     const ids = new Map<THREE.BufferGeometry, number>();
     for (const [src, n] of shapes) { ids.set(src, mesh.addGeometry(n)); await pause(); }
-    const b: Batch = { mesh, ids: new Int32Array(count), spheres: new Float32Array(count * 4), near: new Int32Array(count), nearN: 0, maxDist: g.maxDist };
+    const b: Batch = { mesh, ids: new Int32Array(count), spheres: new Float32Array(count * 4), near: new Int32Array(count), nearN: 0, maxDist: g.maxDist, sheet: g.sheet, layers: [...new Set(g.items.map((i) => i.layer))], ready: false };
+    mesh.visible = false;
     const sphere = new THREE.Sphere(), look = new THREE.Vector4();
     let k = 0;
     for (const { part, layer } of g.items) {
@@ -272,18 +308,18 @@ export class SurfaceArrayBatches {
         }
         b.near[n++] = i;
       }
-      b.nearN = n; b.mesh.visible = n > 0;
+      b.nearN = n; b.mesh.visible = n > 0 && b.ready;
     }
   }
 
   /** the graphics context came back empty: send the pictures again */
-  restore(): void { for (const l of this.sheets.values()) for (const s of l) s.each((x) => x.refill()); }
+  restore(): void { for (const l of this.sheets.values()) for (const s of l) s.each((x) => x.refill()); for (const b of this.batches) b.ready = b.mesh.visible = false; }
 
   dispose(): void {
     this.gone = true;
     for (const b of this.batches) b.mesh.dispose();
     for (const m of this.materials.values()) m.dispose();
-    for (const l of this.sheets.values()) for (const s of l) s.each((x) => x.texture.dispose());
+    for (const l of this.sheets.values()) for (const s of l) s.each((x) => x.dispose());
     this.batches.length = 0; this.materials.clear(); this.sheets.clear(); this.group.clear();
   }
 }

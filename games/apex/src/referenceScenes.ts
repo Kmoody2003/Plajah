@@ -62,7 +62,11 @@ export const REF_SCENES: RefScene[] = [
   { n: 12, id: 'hero-block', name: 'Hero block: Leverette x Trumbull 4-way stop', cam: [7020.1, 4.8, -15.9], at: [7007.2, 1.2, 15.6], rel: true, look: { tod: 'clear', weather: 'clear' } },
 ];
 
-export interface RefDressing { group: THREE.Group; update: (t: number) => void; counts: Record<string, number>; /** the Millbrook ridge's turbine sites, built here or not */ turbineSites: [number, number][] }
+export interface RefDressing { group: THREE.Group; update: (t: number) => void; counts: Record<string, number>; /** the Millbrook ridge's turbine sites, built here or not */ turbineSites: [number, number][]; decided: Decided }
+
+type Placement = Record<string, number>;
+/** the dressing's placements by name: hedges, turbine sites, sand, lamps, leaves, onlookers, smokestacks, puddles */
+export type Decided = Record<string, Placement[]>;
 
 export function buildReferenceDressing(o: {
   /** the utility grid (utilityGrid.ts) builds the real thing: the wind farm on these sites (connected to the grid) and the street's poles (on its feeder),
@@ -86,7 +90,15 @@ export function buildReferenceDressing(o: {
   course?: (x: number, z: number, extra?: number) => boolean;
   /** the town streets (user_streets.json), carriageway half-width */
   streets?: { line: Pt[]; half: number }[];
+  /** what stands where, already decided (the compiled level): nothing is searched for, only put up */
+  decided?: Decided;
 }): RefDressing {
+  const decided: Decided = o.decided ?? {};
+  /** the search behind some lists of placements, unless they are known already. Every random number of this file is drawn inside one, so known lists are the same lists */
+  const decide = <K extends string, T extends Placement>(names: K[], search: () => Record<K, T[]>): Record<K, T[]> => {
+    if (!names.every((n) => decided[n])) Object.assign(decided, search());
+    return decided as unknown as Record<K, T[]>;
+  };
   const group = new THREE.Group(); group.name = 'reference-dressing';
   let seed = 4421; const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
@@ -118,6 +130,8 @@ export function buildReferenceDressing(o: {
 
   // ---- 5: hedgerows along Millbrook Road ONLY (strictly clear of all crossing roads/intersections & upgraded to botanical leafy foliage!) ----
   {
+    const hollow = HOLLOW;
+    const { hedges } = decide(['hedges'], () => {
     // Match the true Millbrook Road segment near Millbrook Farm (-1050, -1600), NEVER the 15 km coastal highway!
     const mill = (() => {
       let best: { line: Pt[]; ys: number[]; half: number } | null = null;
@@ -131,7 +145,6 @@ export function buildReferenceDressing(o: {
       }
       return best;
     })();
-    const hollow = HOLLOW;
     const hedges: { x: number; y: number; z: number; ry: number; sx: number; sy: number; c: number }[] = [];
     // each road's bounding box, once: a road whose box is farther than its clearance can't be nearer either, so its
     // segments are skipped (same answer; the full scan of every road per hedge spot cost seconds on the menu)
@@ -164,11 +177,13 @@ export function buildReferenceDressing(o: {
         hedges.push({ x, y: o.ground(x, z) + 0.05, z, ry: Math.atan2(dx, dz) + (rnd() - 0.5) * 0.4, sx: 1.05 + rnd() * 0.45, sy: 0.95 + rnd() * 0.45, c: [0x587a3b, 0x648842, 0x4c6e34][Math.floor(rnd() * 3)] });
       }
     }
+    return { hedges }; });
     const hedgeTex = new THREE.TextureLoader().load('/games/ravencrest/assets/trees/oak_color.png');
     hedgeTex.colorSpace = THREE.SRGBColorSpace;
     hedgeTex.anisotropy = 4;
     inst(hedgeGeometry(), new THREE.MeshStandardMaterial({ map: hedgeTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.82 }), hedges, 'hedgerows');
     // turbines: the highest ground 450-1150 m round the farm road, 160 m apart, clear of roads and water
+    const { turbines: sites } = decide(['turbines'], () => {
     const cand: { x: number; z: number; h: number }[] = [];
     for (let x = -2600; x <= -200; x += 40) for (let z = -3200; z <= -800; z += 40) {
       const d = Math.hypot(x + 1050, z + 1600); if (d < 450 || d > 1150) continue;                                    // within sight of the S-curve and the hairpin
@@ -178,6 +193,7 @@ export function buildReferenceDressing(o: {
     cand.sort((a, b) => b.h - a.h);
     const sites: { x: number; z: number; h: number }[] = [];
     for (const c of cand) { if (sites.length >= 6) break; if (sites.every((s2) => Math.hypot(s2.x - c.x, s2.z - c.z) > 170)) sites.push(c); }
+    return { turbines: sites }; });
     turbineSites.push(...sites.map((t) => [t.x, t.z] as [number, number]));
     if (!o.utilityGrid) {
     const white = new THREE.MeshStandardMaterial({ color: 0xeef0f0, roughness: 0.5, metalness: 0.1 });
@@ -205,7 +221,9 @@ export function buildReferenceDressing(o: {
 
   // ---- 3: sand drifting onto the shoreline highway along the dunes ----
   if (o.shore) {
-    const hw = o.shore, patches: { x: number; y: number; z: number; ry: number; sx: number; sz: number; c: number }[] = [];
+    const hw = o.shore;
+    const { sand } = decide(['sand'], () => {
+    const patches: { x: number; y: number; z: number; ry: number; sx: number; sz: number; c: number }[] = [];
     const HALF = 4.4;
     for (let i = 55; i < Math.min(hw.xz.length - 1, 150); i++) {
       if (i >= hw.gallery.from - 2 && i <= hw.gallery.to + 2) continue;
@@ -225,12 +243,14 @@ export function buildReferenceDressing(o: {
         }
       }
     }
+    return { sand: patches }; });
     const sandGeo = new THREE.CircleGeometry(0.5, 14); sandGeo.rotateX(-Math.PI / 2);
-    inst(sandGeo, new THREE.MeshStandardMaterial({ roughness: 1, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), patches, 'sand-drift', false);
+    inst(sandGeo, new THREE.MeshStandardMaterial({ roughness: 1, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }), sand, 'sand-drift', false);
   }
 
   // ---- 4: lamp posts along the lake bridge ----
   {
+    const { posts, heads } = decide(['posts', 'heads'], () => {
     const br = runNear(2000, LAKE_ROAD_Z);
     const posts: { x: number; y: number; z: number; ry: number }[] = [], heads: { x: number; y: number; z: number; ry: number }[] = [];
     if (br) {
@@ -245,6 +265,7 @@ export function buildReferenceDressing(o: {
         posts.push({ x, y, z, ry }); heads.push({ x: x - nx * 2.2, y: y + 9.6, z: z - nz * 2.2, ry });
       }
     }
+    return { posts, heads }; });
     const pole = new THREE.CylinderGeometry(0.11, 0.17, 10, 8); pole.translate(0, 5, 0);
     const arm = new THREE.BoxGeometry(0.1, 0.1, 2.4); arm.translate(0, 9.8, -1.1);
     const grey = new THREE.MeshStandardMaterial({ color: 0x6d7175, metalness: 0.6, roughness: 0.45 });
@@ -257,6 +278,7 @@ export function buildReferenceDressing(o: {
   {
     const ux0 = AUTUMN.b.x - AUTUMN.a.x, uz0 = AUTUMN.b.z - AUTUMN.a.z, L = Math.hypot(ux0, uz0), ux = ux0 / L, uz = uz0 / L, nx = -uz, nz = ux;
     const HALF = 4.25, LAWN = HALF + 0.2 + 1.1;                                              // the middle of the 2.2 m tree lawn (src/townStreets.ts)
+    const { piles, litter } = decide(['piles', 'litter'], () => {
     const piles: { x: number; y: number; z: number; ry: number; sx: number; sy: number; sz: number; c: number }[] = [];
     const litter: { x: number; y: number; z: number; ry: number; sx: number; sz: number; c: number }[] = [];
     const leafC = [0x9a4f22, 0x86401a, 0xae6a2a, 0x6e3414, 0xb98a3c, 0x7d5a26];
@@ -274,6 +296,7 @@ export function buildReferenceDressing(o: {
         }
       }
     }
+    return { piles, litter }; });
     const pileGeo = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
     inst(pileGeo, new THREE.MeshStandardMaterial({ roughness: 1 }), piles, 'leaf-piles');
     const litGeo = new THREE.CircleGeometry(0.5, 10); litGeo.rotateX(-Math.PI / 2);
@@ -301,6 +324,7 @@ export function buildReferenceDressing(o: {
       }
     }
     if (wire.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3)); const w = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x1c1c1c })); w.name = 'utility-wires'; group.add(w); }
+    const { bodies, headsP } = decide(['bodies', 'headsP'], () => {
     // a crowd along both sidewalks around the middle of the straight, watching the road
     const bodies: { x: number; y: number; z: number; ry: number; sy: number; c: number }[] = [], headsP: { x: number; y: number; z: number; c: number }[] = [];
     const shirts = [0x2b4c7e, 0xb83a2e, 0x2e6b46, 0xd8b23a, 0x444444, 0xe8e2d6, 0x6a3d7a, 0x1f1f1f, 0xc46a2c], skin = [0xe8c2a0, 0xc68c64, 0x8d5a3b, 0x5c3a24, 0xf1d3b8];
@@ -312,6 +336,7 @@ export function buildReferenceDressing(o: {
       bodies.push({ x, y: gy, z, ry: Math.atan2(-nx * side, -nz * side) + (rnd() - 0.5) * 0.8, sy: h, c: shirts[Math.floor(rnd() * shirts.length)] });
       headsP.push({ x, y: gy + 1.62 * h + 0.13, z, c: skin[Math.floor(rnd() * skin.length)] });
     }
+    return { bodies, headsP }; });
     const bodyGeo = new THREE.CapsuleGeometry(0.24, 1.0, 3, 8); bodyGeo.translate(0, 0.74, 0);
     inst(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.85 }), bodies, 'spectators');
     inst(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.7 }), headsP, 'spectator-heads', false);
@@ -319,7 +344,8 @@ export function buildReferenceDressing(o: {
 
   // ---- 10: brick smokestacks in the works beside the industrial circuit ----
   if (o.industrial?.length) {
-    const path = o.industrial.map((pt) => ({ x: pt.x, z: pt.z }));
+    const { stacks: sites } = decide(['stacks'], () => {
+    const path = o.industrial!.map((pt) => ({ x: pt.x, z: pt.z }));
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const pt of path) { x0 = Math.min(x0, pt.x); x1 = Math.max(x1, pt.x); z0 = Math.min(z0, pt.z); z1 = Math.max(z1, pt.z); }
     const cand: { x: number; z: number; d: number }[] = [];
     for (let x = x0 - 200; x <= x1 + 200; x += 12) for (let z = z0 - 200; z <= z1 + 200; z += 12) {
@@ -330,8 +356,9 @@ export function buildReferenceDressing(o: {
     // near the start straight first (it is the shot), then the rest
     const st = path[0];
     cand.sort((a, b) => Math.hypot(a.x - st.x - 200, a.z - st.z) - Math.hypot(b.x - st.x - 200, b.z - st.z));
-    const sites: { x: number; z: number }[] = [];
+    const sites: { x: number; z: number; d: number }[] = [];
     for (const c of cand) { if (sites.length >= 3) break; if (sites.every((s2) => Math.hypot(s2.x - c.x, s2.z - c.z) > 45)) sites.push(c); }
+    return { stacks: sites }; });
     const brick = new THREE.MeshStandardMaterial({ color: 0x74402e, roughness: 0.9 }), band = new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.8 }), cap = new THREE.MeshStandardMaterial({ color: 0x2a2624, roughness: 0.9 });
     sites.forEach((c, k) => {
       const h = 62 + k * 9, y = o.ground(c.x, c.z) - 0.5;
@@ -345,10 +372,11 @@ export function buildReferenceDressing(o: {
 
   // ---- 2: the cul-de-sac after the rain: leaves along the curb and on the tree lawns, puddles at the gutters ----
   if (o.streets?.length) {
+    const { courtLeaves, puddles } = decide(['courtLeaves', 'puddles'], () => {
     const litter: { x: number; y: number; z: number; ry: number; sx: number; sz: number; c: number }[] = [];
     const puddles: { x: number; y: number; z: number; ry: number; sx: number; sz: number }[] = [];
     const leafC = [0x9a4f22, 0x86401a, 0xae6a2a, 0x6e3414, 0xb98a3c, 0x7d5a26];
-    for (const r of o.streets) {
+    for (const r of o.streets!) {
       if (!r.line.some((pt) => Math.hypot(pt.x - COURT.x, pt.z - COURT.z) < 40)) continue;
       const Ln = r.line;
       for (let i = 0; i < Ln.length - 1; i++) {
@@ -373,8 +401,9 @@ export function buildReferenceDressing(o: {
         }
       }
     }
+    return { courtLeaves: litter, puddles }; });
     const disc = new THREE.CircleGeometry(0.5, 16); disc.rotateX(-Math.PI / 2);
-    inst(disc, new THREE.MeshStandardMaterial({ roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), litter, 'court-leaves', false);
+    inst(disc, new THREE.MeshStandardMaterial({ roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), courtLeaves, 'court-leaves', false);
     // standing water: dark and smooth (the proper wet-road look is the graphics lane's)
     inst(disc, new THREE.MeshStandardMaterial({ color: 0x23272b, roughness: 0.06, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), puddles, 'court-puddles', false);
   }
@@ -397,7 +426,7 @@ export function buildReferenceDressing(o: {
     counts.plane = 1;
   }
 
-  return { group, update: (t) => { for (const u of updates) u(t); }, counts, turbineSites };
+  return { group, update: (t) => { for (const u of updates) u(t); }, counts, turbineSites, decided };
 }
 
 /** Natural multi-card leafy botanical hedge cluster (replaces flat polyhedron icosahedron blobs!). */

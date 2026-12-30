@@ -8,10 +8,12 @@ import { clear, paintPage, setOnPicture } from './pagePainter';
 
 type Quad = XRLayer & { transform: XRRigidTransform; destroy(): void; needsRedraw?: boolean };
 type Binding = { createQuadLayer(init: object): Quad; getSubImage(layer: XRLayer, frame: XRFrame): { colorTexture: WebGLTexture; viewport: XRViewport } };
-interface Panel { el: HTMLElement; key: string; layer: Quad; canvas: HTMLCanvasElement; box: DOMRect; at: THREE.Vector3; q: THREE.Quaternion; /** where it hangs before the menu follows the head */ yaw: number; pitch: number; far: number; w: number; h: number; dirty: boolean; live: boolean; paintedAt: number; until: number }
+interface Panel { el: HTMLElement; key: string; layer: Quad; canvas: HTMLCanvasElement; box: DOMRect; /** the page place it was hung for */ hung: DOMRect; at: THREE.Vector3; q: THREE.Quaternion; /** where it hangs before the menu follows the head */ yaw: number; pitch: number; far: number; w: number; h: number; dirty: boolean; live: boolean; paintedAt: number; until: number }
 export interface Pointer { hand: string; from: THREE.Vector3; to: THREE.Vector3; pressed: boolean; scroll: number }
 
 export interface FloatingPageOptions {
+  /** a hand points at this button now: whatever else on the page is lit (a stick's focus, a menu's own) should go out */
+  onPoint?: (e: HTMLElement) => void;
   /** never shown (the game's own picture, vignettes) */
   skip?: (e: HTMLElement) => boolean;
   /** while this returns elements, only they show (a loading picture: what waits behind it stays away) */
@@ -27,7 +29,7 @@ const shows = (e: HTMLElement, s: CSSStyleDeclaration, b: DOMRect): boolean => s
 const paints = (e: HTMLElement, s: CSSStyleDeclaration): boolean => !clear(s.backgroundColor) || s.backgroundImage !== 'none' || parseFloat(s.borderTopWidth) > 0 || /^(canvas|img|svg|video)$/i.test(e.tagName) || [...e.childNodes].some((n) => n.nodeType === 3 && !!n.textContent!.trim());
 
 /** the separate things on a page: down through what only holds other things, stopping at what is seen */
-export function pageItems(root: HTMLElement, skip: (e: HTMLElement) => boolean): HTMLElement[] {
+export function pageItems(root: HTMLElement | readonly HTMLElement[], skip: (e: HTMLElement) => boolean): HTMLElement[] {
   const out: HTMLElement[] = [], room = innerWidth * innerHeight;
   const go = (e: HTMLElement): void => {
     if (skip(e)) return; const s = getComputedStyle(e), b = e.getBoundingClientRect();
@@ -37,8 +39,18 @@ export function pageItems(root: HTMLElement, skip: (e: HTMLElement) => boolean):
     if (s.pointerEvents === 'none' && b.width * b.height > room * 0.6 && !e.textContent!.trim()) return;                 // rain on the glass, a tint, a vignette: made to lie over a picture, not to hang in the air
     out.push(e);
   };
-  for (const c of root.children) if (c instanceof HTMLElement && !/^(script|style|link)$/i.test(c.tagName)) go(c);
+  for (const c of root instanceof HTMLElement ? root.children : root) if (c instanceof HTMLElement && !/^(script|style|link)$/i.test(c.tagName)) go(c);
   return out;
+}
+
+type Rect = { left: number; top: number; width: number; height: number };
+/**
+ * The piece of the page an instrument's panel covers: a little larger than the instrument, so a number that grows by a digit stays on the panel it has. Null:
+ * the panel it has still does. (Hanging a new one takes the headset a moment, a whole page of glass takes it one nine times a second.)
+ */
+export function glassPiece(e: Rect, has: Rect | null): Rect | null {
+  if (has && e.left >= has.left && e.top >= has.top && e.left + e.width <= has.left + has.width && e.top + e.height <= has.top + has.height && has.width * has.height < 6 * (e.width + 40) * (e.height + 24)) return null;
+  const w = Math.ceil((e.width + 40) / 64) * 64, h = Math.ceil((e.height + 24) / 32) * 32; return { left: e.left + e.width / 2 - w / 2, top: e.top + e.height / 2 - h / 2, width: w, height: h };
 }
 
 /** how far a menu's panels reach to each side and up and down, radians */
@@ -48,6 +60,9 @@ export function menuSpan(panels: readonly { yaw: number; pitch: number; far: num
   return o;
 }
 const DEG = Math.PI / 180;
+const inside = (b: DOMRect, x: number, y: number, room: number): boolean => x > b.left - room && x < b.right + room && y > b.top - room && y < b.bottom + room;
+/** A card that lifts or grows a little under the pointer is still the same panel in the same place: only a real change hangs it again. */
+export const samePlace = (a: { left: number; top: number; width: number; height: number }, b: { left: number; top: number; width: number; height: number }, room = 16): boolean => Math.abs(a.left - b.left) <= room && Math.abs(a.top - b.top) <= room && Math.abs(a.width - b.width) <= room && Math.abs(a.height - b.height) <= room;
 /** where a menu that stays in view turns to next (yaw grows to the left) */
 export function menuTurn(gaze: { yaw: number; pitch: number }, menu: { yaw: number; pitch: number }, span: ReturnType<typeof menuSpan>, going: boolean, ease: number, snap = false): { yaw: number; pitch: number; going: boolean } {
   const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a)), mid = (span.left + span.right) / 2, off = wrap(gaze.yaw - menu.yaw), past = off > span.left + 6 * DEG || off < span.right - 6 * DEG;
@@ -63,13 +78,17 @@ export class FloatingPage {
   private scanAt = 0; private wasGlass = false;
   /** which way the whole menu has turned to stay in front of the player, and the point it hangs round */
   private yaw = 0; private pitch = 0; private readonly pivot = new THREE.Vector3(); private going = false; private snap = true; private last = 0;
-  private hot: HTMLElement | null = null; private hotPanel: Panel | null = null; private readonly down = new Map<string, { el: HTMLElement; slide: HTMLInputElement | null }>();
+  private hot: HTMLElement | null = null; private hotPanel: Panel | null = null; private readonly down = new Map<string, { el: HTMLElement; slide: HTMLInputElement | null; at: number }>(); private readonly was = new Set<string>(); private lead = 'right';
+  /** a hand came onto a button, or pressed one: a small tap in the controller */
+  tick: ((hand: string, press: boolean) => void) | null = null;
   private readonly onScroll = (e: Event): void => this.touch(e.target as Node);
   /** where each hand's pointer meets a panel, for drawing a dot */
   readonly dots = new Map<string, THREE.Vector3>();
   /** the set of panels changed: the session's layers have to be handed over again */
   changed = false;
   error = '';
+  /** things whose picture the browser will not hand over (a film from another site): a panel for one would hang there black */
+  private readonly closed = new WeakSet<HTMLElement>();
 
   constructor(private readonly gl: WebGL2RenderingContext, private readonly o: FloatingPageOptions, private readonly max = 12) {
     this.seen = new MutationObserver((list) => { for (const m of list) this.touch(m.target); });
@@ -80,14 +99,17 @@ export class FloatingPage {
 
   open(session: XRSession, space: XRReferenceSpace): void {
     this.binding = new XRWebGLBinding(session, this.gl) as unknown as Binding; this.space = space; this.scanAt = 0;
+    // the page's own cursor stays where it last clicked, and the button under it would be lit for as long as the session lasts: it gets a clear sheet to lie on
+    this.sheet ??= Object.assign(document.createElement('div'), { id: 'xrSheet' }); this.sheet.dataset.xr = 'skip'; this.sheet.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:transparent'; document.body.append(this.sheet);
     this.seen.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true, attributeFilter: ['style', 'class', 'src', 'value', 'hidden'] });
     addEventListener('scroll', this.onScroll, { capture: true, passive: true });
   }
-  close(): void { this.seen.disconnect(); removeEventListener('scroll', this.onScroll, { capture: true }); this.panels = []; this.binding = null; this.dots.clear(); this.down.clear(); this.leave(); }
+  private sheet: HTMLElement | null = null;
+  close(): void { this.sheet?.remove(); this.seen.disconnect(); removeEventListener('scroll', this.onScroll, { capture: true }); this.panels = []; this.binding = null; this.dots.clear(); this.down.clear(); this.leave(); }
   /** hang everything afresh (the player turned round and asked for the view to be centred) */
   again(): void { this.scanAt = 0; for (const p of this.panels) this.drop(p); this.panels = []; this.changed = true; this.yaw = this.pitch = 0; this.pivot.set(0, 0, 0); this.going = false; this.snap = true; }
 
-  private touch(n: Node): void { const now = performance.now(); for (const p of this.panels) if (p.el.contains(n) || n.contains(p.el)) { p.dirty = true; p.until = now + 450; } }     // and a little longer, for what eases into place
+  private touch(n: Node): void { const now = performance.now(); let known = false; for (const p of this.panels) if (p.el.contains(n) || n.contains(p.el)) { p.dirty = known = true; p.until = now + 450; } if (this.wasGlass && !known) this.scanAt = Math.min(this.scanAt, now + 30); }     // and a little longer, for what eases into place
   private drop(p: Panel): void { try { p.layer.destroy(); } catch { /* gone with its session */ } }
 
   /** page place to a place round the player: `seat` is the head's place at the last centring, looking along -z */
@@ -112,7 +134,7 @@ export class FloatingPage {
    */
   private follow(seat: THREE.Matrix4, head: THREE.Matrix4, now: number): void {
     const dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
-    if (!this.panels.length) return;
+    if (!this.panels.length || (!this.snap && !this.wasGlass && (this.down.size || (this.dots.size && !this.going)))) return;          // what is being pointed at holds still
     let { yaw, pitch } = this; const at = new THREE.Vector3().setFromMatrixPosition(head), pivot = this.pivot.clone();
     if (this.wasGlass) { yaw = pitch = 0; pivot.set(0, 0, 0); this.snap = true; this.going = false; } else {
       const f = new THREE.Vector3(0, 0, -1).transformDirection(head), turned = menuTurn({ yaw: Math.atan2(-f.x, -f.z), pitch: Math.asin(Math.max(-1, Math.min(1, f.y))) }, { yaw, pitch }, menuSpan(this.panels), this.going, this.snap ? 1 : 1 - Math.exp(-dt * 7), this.snap);
@@ -127,24 +149,25 @@ export class FloatingPage {
   private scan(seat: THREE.Matrix4): void {
     const glass = this.o.glass?.() ?? null, isGlass = !!glass;
     if (isGlass !== this.wasGlass) { for (const p of this.panels) this.drop(p); this.panels = []; this.wasGlass = isGlass; this.changed = true; this.leave(); }
-    let items = isGlass ? [document.body] : this.o.only?.() ?? pageItems(document.body, (e) => e.dataset.xr === 'skip' || !!this.o.skip?.(e));
+    let items = isGlass ? pageItems(glass, () => false) : this.o.only?.() ?? pageItems(document.body, (e) => e.dataset.xr === 'skip' || !!this.o.skip?.(e));
+    items = items.filter((e) => !this.closed.has(e));
     if (items.length > this.max) items = items.map((e, i) => ({ e, i, a: e.offsetWidth * e.offsetHeight })).sort((x, y) => y.a - x.a).slice(0, this.max).sort((x, y) => x.i - y.i).map((x) => x.e);
     const keep: Panel[] = [];
     for (const el of items) {
-      const full = isGlass ? new DOMRect(0, 0, innerWidth, innerHeight) : el.getBoundingClientRect(), m = isGlass ? 0 : 10;
-      const box = new DOMRect(full.left - m, full.top - m, full.width + 2 * m, full.height + 2 * m), z = Math.min(1.6, 1400 / Math.max(box.width, box.height)), W = Math.ceil(box.width * z / 8) * 8, H = Math.ceil(box.height * z / 8) * 8, key = W + 'x' + H;
+      const full = el.getBoundingClientRect(), m = 10, old = isGlass ? this.panels.find((q) => q.el === el && !keep.includes(q)) : undefined, piece = isGlass ? glassPiece(full, old?.box ?? null) : null;
+      const box = isGlass ? (piece ? new DOMRect(piece.left, piece.top, piece.width, piece.height) : old!.box) : new DOMRect(full.left - m, full.top - m, full.width + 2 * m, full.height + 2 * m), z = Math.min(1.6, 1400 / Math.max(box.width, box.height)), W = Math.ceil(box.width * z / 8) * 8, H = Math.ceil(box.height * z / 8) * 8, key = W + 'x' + H;
       let p = this.panels.find((q) => q.el === el && !keep.includes(q));
-      if (p && p.key !== key) { this.drop(p); this.panels.splice(this.panels.indexOf(p), 1); p = undefined; }
+      if (p && (isGlass ? !!piece : p.key !== key && !samePlace(p.hung, box))) { this.drop(p); this.panels.splice(this.panels.indexOf(p), 1); p = undefined; }
       if (!p) {
         try {
           const layer = this.binding!.createQuadLayer({ space: this.space, transform: new XRRigidTransform({ x: 0, y: 0, z: -2 }), width: 0.5, height: 0.5, viewPixelWidth: W, viewPixelHeight: H, layout: 'mono' });
           (layer as unknown as { blendTextureSourceAlpha: boolean }).blendTextureSourceAlpha = true;
           const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
-          p = { el, key, layer, canvas, box, at: new THREE.Vector3(), q: new THREE.Quaternion(), yaw: 0, pitch: 0, far: 0, w: 1, h: 1, dirty: true, live: isGlass || !!el.querySelector('canvas, video') || /^(canvas|video)$/i.test(el.tagName), paintedAt: 0, until: 0 };
+          p = { el, key, layer, canvas, box, hung: box, at: new THREE.Vector3(), q: new THREE.Quaternion(), yaw: 0, pitch: 0, far: 0, w: 1, h: 1, dirty: true, live: !!el.querySelector('canvas, video') || /^(canvas|video)$/i.test(el.tagName), paintedAt: 0, until: 0 };
         } catch (e) { this.error = String(e); continue; }
         this.changed = true;
       }
-      if (p.box.left !== box.left || p.box.top !== box.top || p.far === 0) { p.box = box; p.dirty = true; this.hang(p, seat); }
+      if (p.box.left !== box.left || p.box.top !== box.top || p.box.width !== box.width || p.box.height !== box.height || p.far === 0) { p.box = box; p.dirty = true; if (p.far === 0 || !samePlace(p.hung, box)) { p.hung = box; this.hang(p, seat); } }
       keep.push(p);
     }
     for (const p of this.panels) if (!keep.includes(p)) { this.drop(p); this.changed = true; if (p === this.hotPanel) this.leave(); }
@@ -155,7 +178,7 @@ export class FloatingPage {
   /** Once a session frame. Paints one panel at most, so a busy page never holds up a frame for long. */
   frame(f: XRFrame, seat: THREE.Matrix4, head: THREE.Matrix4, now = performance.now()): void {
     if (!this.binding) return;
-    if (now >= this.scanAt) { this.scanAt = now + (this.wasGlass ? 500 : 160); this.scan(seat); }
+    if (now >= this.scanAt) { this.scanAt = now + (this.wasGlass ? 300 : 160); this.scan(seat); }
     this.follow(seat, head, now);
     let due: Panel | null = null;
     for (const p of this.panels) { if (now < p.until || (p.live && now - p.paintedAt > (this.wasGlass ? 110 : 200))) p.dirty = true; if (p.dirty && now - p.paintedAt > 60 && (!due || p.paintedAt < due.paintedAt)) due = p; }
@@ -166,11 +189,11 @@ export class FloatingPage {
     const c = p.canvas.getContext('2d')!, z = p.canvas.width / p.box.width;
     p.dirty = false; p.paintedAt = now;
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, p.canvas.width, p.canvas.height); c.setTransform(z, 0, 0, p.canvas.height / p.box.height, -p.box.left * z, -p.box.top * p.canvas.height / p.box.height);
-    if (this.wasGlass) for (const e of this.o.glass?.() ?? []) paintPage(c, e); else paintPage(c, p.el, p === this.hotPanel && this.hot && (this.hot.matches(PRESS) || typeof this.hot.onclick === 'function') ? this.hot : null);
+    paintPage(c, p.el, p === this.hotPanel && this.hot && (this.hot.matches(PRESS) || typeof this.hot.onclick === 'function') ? this.hot : null);
     c.globalAlpha = 1;
     const gl = this.gl, sub = this.binding!.getSubImage(p.layer, f), unit = gl.getParameter(gl.ACTIVE_TEXTURE), tex = gl.getParameter(gl.TEXTURE_BINDING_2D), flip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL), pre = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
     gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    try { gl.texSubImage2D(gl.TEXTURE_2D, 0, sub.viewport.x, sub.viewport.y, gl.RGBA, gl.UNSIGNED_BYTE, p.canvas); } catch (e) { this.error = String(e); }
+    try { gl.texSubImage2D(gl.TEXTURE_2D, 0, sub.viewport.x, sub.viewport.y, gl.RGBA, gl.UNSIGNED_BYTE, p.canvas); } catch (e) { this.error = String(e); if ((e as Error).name === 'SecurityError') { this.closed.add(p.el); this.scanAt = 0; } }
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre); gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, tex);
   }
 
@@ -195,32 +218,48 @@ export class FloatingPage {
     if (this.hotPanel) this.hotPanel.dirty = true;
   }
 
+  /** what a pointer at x,y means: the button under it, the one it was on if it has barely left it, or one right beside it */
+  private aim(p: Panel, x: number, y: number, near: HTMLElement | null): HTMLElement {
+    const at = (px: number, py: number): HTMLElement | undefined => document.elementsFromPoint(px, py).find((e) => p.el.contains(e)) as HTMLElement | undefined;
+    const whole = (e: HTMLElement | undefined): HTMLElement | null => {
+      if (!e) return null; const b = e.closest<HTMLElement>(PRESS); if (b && p.el.contains(b)) return b;
+      for (let n: HTMLElement | null = e; n && p.el.contains(n); n = n.parentElement) if (typeof n.onclick === 'function') return n;             // a card that is pressed as a whole
+      return null;
+    };
+    const under = at(x, y), hit = whole(under); if (hit) return hit;
+    if (near && p.el.contains(near) && (near.matches(PRESS) || typeof near.onclick === 'function') && inside(near.getBoundingClientRect(), x, y, 14)) return near;
+    for (const d of [10, 20]) for (const [dx, dy] of [[0, -d], [0, d], [-d, 0], [d, 0]]) { const e = whole(at(x + dx, y + dy)); if (e) return e; }
+    return under ?? p.el;
+  }
+
   /** The controllers, in the seat's own space. Returns true when one of them is on a panel, so its sticks and trigger belong to the menu. */
-  point(rays: readonly Pointer[]): boolean {
-    if (this.wasGlass || !this.binding) { this.dots.clear(); return false; }
-    let on = false, lead: { ray: Pointer; h: NonNullable<ReturnType<FloatingPage['hit']>>; el: HTMLElement } | null = null;
+  point(rays: readonly Pointer[], now = performance.now()): boolean {
+    if (this.wasGlass || !this.binding) { this.dots.clear(); this.down.clear(); this.was.clear(); return false; }
+    const hits = new Map<string, NonNullable<ReturnType<FloatingPage['hit']>>>(); this.dots.clear();
     for (const ray of rays) {
-      const h = this.hit(ray), held = this.down.get(ray.hand);
-      if (!h) { this.dots.delete(ray.hand); if (held && !ray.pressed) this.down.delete(ray.hand); continue; }
-      on = true; this.dots.set(ray.hand, h.at);
-      const under = document.elementsFromPoint(h.x, h.y).find((e) => h.p.el.contains(e)) as HTMLElement | undefined;
-      let el = (under?.closest<HTMLElement>(PRESS) ?? under ?? h.p.el); if (!h.p.el.contains(el)) el = under ?? h.p.el;
-      if (el === under && !el.matches(PRESS)) for (let n: HTMLElement | null = el; n && h.p.el.contains(n); n = n.parentElement) if (typeof n.onclick === 'function') { el = n; break; }     // a card that is pressed as a whole
-      if (!lead || ray.pressed || ray.hand === 'right') lead = { ray, h, el };
-      if (Math.abs(ray.scroll) > 0.2) for (let n: HTMLElement | null = el; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop += ray.scroll * 14; break; }
-      if (ray.pressed && !held) {
-        const slide = el instanceof HTMLInputElement && el.type === 'range' ? el : null; this.down.set(ray.hand, { el, slide });
+      const h = this.hit(ray), fresh = ray.pressed && !this.was.has(ray.hand); if (ray.pressed) this.was.add(ray.hand); else this.was.delete(ray.hand);
+      if (h) { hits.set(ray.hand, h); this.dots.set(ray.hand, h.at); if (fresh) this.lead = ray.hand; }
+      const held = this.down.get(ray.hand);
+      if (h && fresh) {                                                                       // a press starts on a button; a trigger pulled elsewhere and swept over the menu presses nothing
+        const el = this.aim(h.p, h.x, h.y, this.hot), slide = el instanceof HTMLInputElement && el.type === 'range' ? el : null; this.down.set(ray.hand, { el, slide, at: now }); this.tick?.(ray.hand, true);
         if (!slide) { this.send(el, 'pointerdown', h.x, h.y); this.send(el, 'mousedown', h.x, h.y); }
-      } else if (!ray.pressed && held) {
-        this.down.delete(ray.hand);
+      } else if (!ray.pressed && held) {                                                      // one press, one click: a hand that shakes as it lets go still presses what it aimed at
+        this.down.delete(ray.hand); const b = held.el.getBoundingClientRect(), x = h?.x ?? b.left + b.width / 2, y = h?.y ?? b.top + b.height / 2;
         if (held.slide) held.slide.dispatchEvent(new Event('change', { bubbles: true }));
-        else { this.send(held.el, 'pointerup', h.x, h.y); this.send(held.el, 'mouseup', h.x, h.y); if (held.el === el) this.press(el); }
+        else { this.send(held.el, 'pointerup', x, y); this.send(held.el, 'mouseup', x, y); if (held.el.isConnected && (now - held.at < 450 || (h && inside(b, x, y, 40)))) this.press(held.el); }
       }
       const slide = this.down.get(ray.hand)?.slide;
-      if (slide) { const b = slide.getBoundingClientRect(), lo = +(slide.min || 0), hi = +(slide.max || 100); const v = String(lo + Math.max(0, Math.min(1, (h.x - b.left - 8) / (b.width - 16))) * (hi - lo)); if (slide.value !== v) { slide.value = v; slide.dispatchEvent(new Event('input', { bubbles: true })); this.touch(slide); } }
+      if (slide && h) { const b = slide.getBoundingClientRect(), lo = +(slide.min || 0), hi = +(slide.max || 100); const v = String(lo + Math.max(0, Math.min(1, (h.x - b.left - 8) / (b.width - 16))) * (hi - lo)); if (slide.value !== v) { slide.value = v; slide.dispatchEvent(new Event('input', { bubbles: true })); this.touch(slide); } }
+      if (h && Math.abs(ray.scroll) > 0.2) for (let n: HTMLElement | null = document.elementsFromPoint(h.x, h.y).find((e) => h.p.el.contains(e)) as HTMLElement ?? null; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop += ray.scroll * 14; break; }
     }
-    if (lead) { if (this.hotPanel !== lead.h.p) { if (this.hotPanel) this.hotPanel.dirty = true; this.hotPanel = lead.h.p; } this.leave(lead.el, lead.h.x, lead.h.y); this.send(lead.el, 'pointermove', lead.h.x, lead.h.y); } else this.leave();
-    return on;
+    if (!hits.has(this.lead)) this.lead = hits.has('right') ? 'right' : hits.keys().next().value ?? 'right';                   // one hand at a time lights things up: the one that pressed last
+    const h = hits.get(this.lead);
+    if (h) {
+      const el = this.down.get(this.lead)?.el ?? this.aim(h.p, h.x, h.y, this.hot); if (this.hotPanel !== h.p) { if (this.hotPanel) this.hotPanel.dirty = true; this.hotPanel = h.p; }
+      if (el !== this.hot && (el.matches(PRESS) || typeof el.onclick === 'function')) { this.tick?.(this.lead, false); this.o.onPoint?.(el); }
+      this.leave(el, h.x, h.y); this.send(el, 'pointermove', h.x, h.y);
+    } else this.leave();
+    return hits.size > 0;
   }
   private press(e: HTMLElement): void {
     if (e instanceof HTMLSelectElement) { if (e.options.length) { e.selectedIndex = (e.selectedIndex + 1) % e.options.length; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); this.touch(e); } return; }   // its list can't open here: a press takes the next one

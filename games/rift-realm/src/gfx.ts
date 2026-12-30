@@ -36,6 +36,8 @@ export interface Gfx {
   pixelRatio: number;
   /** Dynamic resolution: internal render scale bounds and the frame time it holds (ms). */
   dynres: { min: number; max: number; start: number; targetMs: number } | null;
+  /** Device class (playkit/platform/mobileStandard.ts). */
+  silicon?: string;
 }
 
 export function isMobileClient(): boolean {
@@ -54,7 +56,11 @@ export function cappedPixelRatio(width: number, height: number, rawDpr: number, 
   return Math.max(0.65, Math.min(base, byBudget));
 }
 
-export function pickGfx(adapter: { vendor?: string; architecture?: string; description?: string }, forced: string | null): Gfx {
+let lastSilicon = '';
+/** pickProfile, with the device class it was picked for */
+export function pickGfx(adapter: { vendor?: string; architecture?: string; description?: string }, forced: string | null): Gfx { const g = pickProfile(adapter, forced); return { ...g, silicon: lastSilicon }; }
+
+function pickProfile(adapter: { vendor?: string; architecture?: string; description?: string }, forced: string | null): Gfx {
   const w = typeof window !== 'undefined' ? window.innerWidth : 1920;
   const h = typeof window !== 'undefined' ? window.innerHeight : 1080;
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
@@ -71,6 +77,7 @@ export function pickGfx(adapter: { vendor?: string; architecture?: string; descr
     deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
     androidHw: readInjectedAndroidHardware(),
   });
+  lastSilicon = rawSilicon.siliconClass;
   const mperf = getMobilePerfMode();
   const silicon = applyMobilePerfMode(rawSilicon, mperf);
 

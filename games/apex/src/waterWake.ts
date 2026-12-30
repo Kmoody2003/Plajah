@@ -58,8 +58,10 @@ export class WaterWake {
       const spec = pow(max(dot(r, sunDir), float(0.0)), float(220.0)).mul(6.0);
       const slope = clamp(sx.mul(sx).add(sz.mul(sz)).sqrt().mul(3.0), 0.0, 1.0);
       const m = new THREE_GPU.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: true });
-      m.colorNode = sky.mul(fres.mul(1.6).add(0.12)).add(sunCol.mul(spec));
-      m.opacityNode = clamp(slope.mul(w.b).mul(on).mul(0.9).add(w.a.mul(w.b).mul(on).mul(0.35)), 0.0, 0.9);
+      // clear water adds a thin reflection and lets the road through. (It was painted as a nearly solid sheet of sky times a few percent: a black patch wherever rain ruffled a puddle)
+      const wet = clamp(slope.mul(0.9).add(w.a.mul(0.35)), 0.0, 1.0).mul(w.b).mul(on), shine = clamp(fres.mul(1.6).add(0.05), 0.0, 0.85), glint = clamp(spec, 0.0, 1.0), cover = max(shine, glint);
+      m.colorNode = sky.mul(shine).add(sunCol.mul(spec)).div(cover);
+      m.opacityNode = clamp(wet.mul(cover), 0.0, 0.9);
       m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -4;
       mat = m as unknown as THREE.Material;
     } else {
@@ -82,9 +84,10 @@ export class WaterWake {
             vec3 sky = mix(uHorizon, uTop, pow(clamp(r.y, 0.0, 1.0), 0.6));
             float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, -v), 0.0, 1.0), 5.0);
             float spec = pow(max(dot(r, uSunDir), 0.0), 220.0) * 6.0;
-            float a = clamp(clamp(length(s) * 3.0, 0.0, 1.0) * w.b * uOn * 0.9 + w.a * w.b * uOn * 0.35, 0.0, 0.9);
+            float shine = clamp(fres * 1.6 + 0.05, 0.0, 0.85), cover = max(shine, clamp(spec, 0.0, 1.0));
+            float a = clamp(clamp(clamp(length(s) * 3.0, 0.0, 1.0) * 0.9 + w.a * 0.35, 0.0, 1.0) * w.b * uOn * cover, 0.0, 0.9);
             if (a < 0.003) discard;
-            gl_FragColor = vec4(sky * (fres * 1.6 + 0.12) + uSunCol * spec, a);
+            gl_FragColor = vec4((sky * shine + uSunCol * spec) / cover, a);
             #include <fog_fragment>
           }`,
       });

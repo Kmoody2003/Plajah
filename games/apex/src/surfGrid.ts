@@ -57,7 +57,7 @@ export class SurfGrid {
     for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; }
     const n = idx ? idx.count : pos.count, map = this.map;
     const need = (this.count + Math.floor(n / 3)) * 9;
-    if (need > this.tris.length) { const t = new Float32Array(Math.max(need, this.tris.length * 2)); t.set(this.tris.subarray(0, this.count * 9)); this.tris = t; }
+    if (need > this.tris.length) { const t = new Float32Array(Math.max(need, Math.ceil(this.tris.length * 1.25))); t.set(this.tris.subarray(0, this.count * 9)); this.tris = t; }
     const T = this.tris;
     for (let t = 0; t + 2 < n; t += 3) {
       const a = 3 * (idx ? idx.getX(t) : t), b = 3 * (idx ? idx.getX(t + 1) : t + 1), c = 3 * (idx ? idx.getX(t + 2) : t + 2);

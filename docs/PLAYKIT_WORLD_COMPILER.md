@@ -79,6 +79,72 @@ Each step lands with the 2×2 matrix above as its gate.
 
 Meanwhile the "Fast browser game delivery" session is slicing the same post-boot builders into per-frame budgets. That is the immediate fix. Baked cells replace the sliced builders later without changing their output.
 
+## Built: compiled levels and the level loader (December 28)
+
+The first compiled layer is Apex's woods. The core is `playkit/world/compiler/` and knows nothing about Apex.
+
+- **Compile:** `npm run compile:apex-world` opens the real game, lets the whole city stand, runs the game's own planting rules and writes the result per 1,800 m cell to `public/games/apex/world/` (237,375 trees, 132 cells, 3.7 MB).
+- **Load:** `LevelLoader` brings in the nearest cells first and looks 2 s ahead. A worker decodes and works out the matrices; the game thread only adds finished cells, inside a time budget.
+- **Key:** the pack carries a hash of the 56 map data files it was made from. If they no longer match, the game plants live as before. The key does not cover code: in development the game checks every tree once the city stands and warns when more than 40 no longer fit. Compile again after changing roads, buildings or planting rules in code, then rebuild Apex.
+- **Off switch:** `?worldpack=0`.
+
+Built game, high tier, menu left alone, one run each on the throttled laptop:
+
+| | Live planting | Compiled |
+|---|---|---|
+| First woods after the splash | between 48 and 57 s | about 4 s |
+| All the woods | by 57 s | about 24 s |
+
+Game thread work for the forest (development build): 4.6 s live, about 0.85 s compiled. Tree lists: 241,859 live, 241,868 compiled, about 165 differ. The check found 0 of 237,375 trees standing where nothing may grow.
+
+Not run yet: a phone or a headset, and the path for a device whose ground heights differ from the compiled ones. The frame rate just after the splash is still poor (longest frames 0.2 to 0.5 s) with or without the pack; the other builders cause it.
+
+To add a layer: split its builder into "decide" and "place", return the decided rows as a table from the compile hook, and give the loader an `apply` that places one cell. Ground plants cost only 0.3 s and are not worth it.
+
+Tools: `games/apex/tools/perf/woodsWhen.mjs` (trees per second after the splash), `woodsShots.mjs` (pictures and tree list), `builderCost.mjs`. Tests: `npm run test:playkit-world`.
+
+### Kerbs and town extras (December 28, later)
+
+Four more layers, the whole level now 7.4 MB:
+
+- `kerbs` (9 cells): not finished geometry but the 116,151 measured places along the kerb lines. The level worker lays the gutter, kerb and walk with the same code the live game runs (`games/apex/src/curbStrips.ts`), including what the Plajah renderer takes.
+- `districtKerbs` (one block): the same for the riverfront, port and Lumina. One block, because cars drive on them and the surface grid wants them all at once.
+- `walks` (13 cells): the town's sidewalks and kerbs as finished meshes (`playkit/world/compiler/bakedMesh.ts`); normals and bounds are worked out in the worker with three's own sums.
+- `town` (one block): 11,248 parked cars, the reference scenes' dressing and where the walks run.
+
+A game's own makers live in its own worker file (`games/apex/src/apexLevelWorker.ts`, `provide(name, maker)`). `LevelLoader.add(layer)` brings a layer in when its materials exist; `lost` hands a cell that failed back to the game. Each layer carries heights of the ground at some of its places: on a device with other ground the layer is refused and built live. Coordinates are kept to the millimetre.
+
+| | Live | Compiled |
+|---|---|---|
+| Game thread, city kerbs (development build) | 5.3 s | about 0.05 s |
+| Game thread, town extras (development build) | 2.7 s | about 0.1 s |
+| From the start of the kerbs to the town being done (built game, menu) | 43 s | 12 s |
+| All kerbs standing | 32 s | 10.5 s |
+
+The frame rate in the first half minute did not improve: the compiled game drew 217 frames in 30 s, the live one 283 (one run each), because the work after the kerbs now falls in that time too. What remains is shader building and the other steps.
+
+Compile with `npm run compile:apex-world` (it adds `compile=1`, which keeps what the live builders decide). Compare with `games/apex/tools/perf/kerbShots.mjs`. Tests: `games/apex/tests/kerbPack.test.ts`.
+
+## Built: shader list and publishing check (December 28)
+
+**Shader list** (`playkit/render/shaderList.ts`). A test run writes down every pipeline the game asks the graphics card for; the next start hands the whole list to the driver while the game loads, and the game is given finished pipelines. It sits on the WebGPU device, so three.js and the Plajah renderer are both served. A pipeline is handed over only when text, layouts and settings are identical, so an old list cannot draw anything wrong; it is given up after 24 requests with fewer than 6 hits. three numbers its buffers across the whole program, so names are renumbered within each shader (`plainNames`), or any code change would spoil the list.
+
+- Record from the **built** game: build, `npm run record:apex-shaders`, then `npm run check:game -- --game apex`. The file is `public/games/apex/world/shaders-high.bin` (382 pipelines, 686 KB).
+- One list per starting quality (`high` only so far). Other qualities, phones and the WebGL headset path run as before.
+- `?shaderlist=0` turns it off, `?warmground=0` turns off the ground's preparation.
+- Not solved by the list: three still writes each shader's text on the game thread, about 5 s in the first 30 s of a drive.
+
+**The white downtown ground.** The ground tile's shader waited in line on the game thread behind the towers, because the line runs largest first. The ground and road decks now go first (`isGround`), and their shaders for the drive are made from the menu (`warmGround`).
+
+| Built game, one run each | Without | With |
+|---|---|---|
+| Ground drawn after arriving downtown | 11.4 s | 1.2 s |
+| Longest freeze there | 3.95 s | 1.1 s |
+| Pictures a second there, first 15 s | 2.0 | 4.3 |
+| Pictures a second, race start | 9.1 | 8.5 |
+
+**Publishing check** (`scripts/games/checkGame.ts`, rules in `gameCheck.ts`). Plays the built game's test run (`games/<game>/playkit.test-run.json`) and compares it with the limits in that file. It writes `games/<game>/playkit.check.json`, tied to the exact files; `buildGamePackage.ts` and `publishGamePackageToB2.ts` refuse a game whose receipt is missing, failed or older than the build (`--unchecked` builds a test package). A game without a test run is not covered yet. Not wired in: the website deploy and Game Studio's user-made games. Today's limits only stop things getting worse; the goals stand beside them.
+
 ## Targets (unchanged from ChatGPT's plan)
 
 | Measure | Target | Now |

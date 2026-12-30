@@ -64,6 +64,8 @@ import { Villagers } from './villagers';
 import { Climate, rollDay, loadDay, saveDay, SEASONS, SKIES, type DayState, type Season, type Sky } from './core/climate';
 import { Precip } from './core/precip';
 import { seasonU } from './core/seasonLook';
+import { SoftGround } from './softGround';
+import { GROUND_TIERS } from '../../../playkit/world/ground/recipes';
 import { groundWeather, puddleAt } from './ground';
 import { Particles } from './core/vfx';
 import { Spirit, type AuraTarget } from './spirit';
@@ -353,6 +355,21 @@ function pinnedDay(base: DayState): DayState {
 let climate = new Climate(pinnedDay(rollDay()));
 const pinClimate = () => { climate.frozenClock = params.has('hour'); climate.frozenSky = params.has('sky'); };
 pinClimate();
+// Snow, mud and the dirt road with real depth round the player (softGround.ts). ?ground=0 plays without it, ?gtier=high|mid|phone|low picks how finely it is drawn.
+const soft = params.get('ground') === '0' ? null : await SoftGround.create(renderer, world.under,
+  GROUND_TIERS[(params.get('gtier') as keyof typeof GROUND_TIERS) in GROUND_TIERS ? params.get('gtier') as keyof typeof GROUND_TIERS : quality === 'low' ? (isMobile ? 'low' : 'phone') : isMobile ? 'phone' : integrated || quality === 'medium' ? 'mid' : 'high'])
+  .catch((e) => { console.warn('[eraclash3d] soft ground', e); return null; });
+if (soft) scene.add(soft.layer.mesh);
+const _softAt = new THREE.Vector3();
+/** Once a frame before the scene is drawn: the ground follows Haru, or in a film the place the camera looks at. */
+function softFrame(dt: number) {
+  if (!soft) return;
+  Object.assign(soft.weather, { wet: climate.wet, rain: climate.rain, snow: climate.snowCover, snowing: climate.snow });
+  _softAt.copy(player.object.position);
+  if (_softAt.distanceToSquared(camera.position) > 196) { camera.getWorldDirection(_softAt).setY(0); if (_softAt.lengthSq() < 1e-4) _softAt.set(0, 0, 1); _softAt.normalize().multiplyScalar(8).add(camera.position); }
+  soft.update(dt, _softAt, softWalkers(), sunDir, 1 - 0.85 * climate.cloud);
+}
+function* softWalkers() { yield { obj: player.object, alive: true }; for (const p of _people) yield p; }
 const precip = new Precip(isMobileWeb ? 1200 : quality === 'low' ? 3500 : 9000, isMobileWeb ? 800 : quality === 'low' ? 2500 : 6000);
 scene.add(precip.group);
 /** Dust off a dry road, spray from the puddles, snow kicked up (run only; a walk stirs nothing but water). */
@@ -1911,7 +1928,7 @@ function applyRes() {
   // pixels so it responds immediately after a resize or pixel ratio change.
   if (adaptive) {
     resMax = Math.max(1, isBrowserWeb && quality !== 'ultra' ? Math.min(buf.y, 1440) : buf.y);   // a 4K window: the upscaler does the last step
-    resMin = Math.min(Q.resMin, resMax);
+    resMin = Math.min(Number(params.get('resmin')) || Q.resMin, resMax);   // ?resmin holds it for timing
     internalH = THREE.MathUtils.clamp(internalH, resMin, resMax);
     dynres?.setBounds(resMin, resMax, internalH);
   }
@@ -2267,6 +2284,7 @@ renderer.setAnimationLoop(() => {
   // rig cast: faces, soft tissue, muscles and cloth wind from the designer rig (core/castRig.ts → playkit/avatar/rigRuntime.ts)
   if (!paused) tickCastRigs(scene, Math.min(raw, 0.05), undefined, camera.position);
   heroKeyFrame();
+  softFrame(paused ? 0 : Math.min(raw, 0.05));
   if (plajah) { lookCtl?.air?.(plajahAir); plajah.update(); }
   post.pipeline.render();
   desktopUltraSync?.pushFrame(raw);
@@ -2552,7 +2570,7 @@ let camHold: (() => void) | null = null;
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
   opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
-  useCapture, mocapMoves, collision, speed: { still, shadowStride, onePass, town },
+  soft, softFrame, useCapture, mocapMoves, collision, speed: { still, shadowStride, onePass, town },
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
   warp(z: number) { const x = roadX(z); player.teleport(new THREE.Vector3(x, world.heightAt(x, z), z), 0); allies.forEach((a, i) => a.object.position.set(x + (i ? 2 : -2), world.heightAt(x, z), z - 2)); },
   worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, callGuide,
@@ -2582,7 +2600,7 @@ let camHold: (() => void) | null = null;
       const shots: HTMLImageElement[] = [];
       for (let f = 0; f < n * every; f++) {
         act(f);   // frame 0 starts the move; later frames can press on (combos)
-        tick(dt); camHold?.(); killCamFrame(dt); world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
+        tick(dt); camHold?.(); killCamFrame(dt); softFrame(dt); world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
         if (f % every) continue;
         post.pipeline.render();
         // read the canvas only once this frame is on it: queued GPU work done and the frame presented
@@ -2650,7 +2668,7 @@ let camHold: (() => void) | null = null;
           opening.frame(dt);
           tickCastRigs(scene, dt);   // the rig cast's face, soft body and cloth wind in the film too
           if (sunFocus) { sun.target.position.copy(sunFocus); sun.position.copy(sunFocus).addScaledVector(sunDir, 280); }
-          world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
+          softFrame(dt); world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
           post.pipeline.render();
           gg.drawImage(renderer.domElement, 0, 0, W, H);
           const frame = new VideoFrame(grab, { timestamp: Math.round((f * 1e6) / fps), duration: Math.round(1e6 / fps) });

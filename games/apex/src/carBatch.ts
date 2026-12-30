@@ -6,6 +6,7 @@
 // paint reads the vertex's object-space position to place glass, lamps and panel cuts, so its meshes must keep their own transforms). Nothing changes on screen.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fuseSteps, runSteps } from './fuseGeometry';
 
 const NO_PATCH = THREE.Material.prototype.onBeforeCompile;
 // SHARED_GEOMETRY: the merges below take their source meshes out but never dispose their geometries. A geometry here is often shared (a city building
@@ -42,7 +43,9 @@ function matKey(mat: THREE.Material): string {
  * every material instance apart, so materials animated in place (the bridge's LED waves change emissive per material) still animate exactly as before.
  * Plain meshes only (instanced meshes, skinned meshes and anything with userData.keep stay as they are). Returns the mesh counts before and after.
  */
-export function mergeByMaterial(root: THREE.Object3D, cell = 0): { before: number; after: number } {
+export function mergeByMaterial(root: THREE.Object3D, cell = 0): { before: number; after: number } { return runSteps(mergeByMaterialSteps(root, cell)); }
+/** the same, a piece at a time: run by something that has other things to do in the frame */
+export function* mergeByMaterialSteps(root: THREE.Object3D, cell = 0): Generator<void, { before: number; after: number }> {
   const before = countMeshes(root);
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -59,21 +62,9 @@ export function mergeByMaterial(root: THREE.Object3D, cell = 0): { before: numbe
   for (const group of buckets.values()) {
     if (group.length < 2) continue;
     try {
-      const geos: THREE.BufferGeometry[] = [];
       const keepExtra = Object.keys(group[0].geometry.attributes).filter((n) => !['position', 'normal', 'uv'].includes(n) && group.every((m) => !!m.geometry.getAttribute(n)));   // e.g. the bridge LEDs' ledPhase
-      for (const m of group) {
-        const g = m.geometry.clone();
-        g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-        for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv' && !keepExtra.includes(name)) g.deleteAttribute(name);
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
-        g.clearGroups();
-        geos.push(g.index ? g.toNonIndexed() : g);
-      }
-      const merged = mergeGeometries(geos, false);
-      for (const g of geos) g.dispose();
+      const merged = yield* fuseSteps(group.map((m) => ({ geometry: m.geometry, matrix: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld) })), keepExtra);
       if (!merged) continue;
-      merged.computeBoundingSphere(); merged.computeBoundingBox();
       const first = group[0];
       const mesh = new THREE.Mesh(merged, first.material);
       mesh.name = 'merged'; mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
@@ -90,11 +81,8 @@ export function mergeByMaterial(root: THREE.Object3D, cell = 0): { before: numbe
  * (e.g. `driveSurfaces`), `userData.keep`, transparent/custom-shader materials, and instanced/skinned meshes.
  * Cuts hundreds of separate box/cylinder prop draw calls across Harbor, Port, Rural, City Expansion & Festival.
  */
-export function mergeStaticScenery(
-  root: THREE.Object3D,
-  cell = 500,
-  skip?: ReadonlySet<THREE.Object3D>
-): { before: number; after: number } {
+export function mergeStaticScenery(root: THREE.Object3D, cell = 500, skip?: ReadonlySet<THREE.Object3D>): { before: number; after: number } { return runSteps(mergeStaticScenerySteps(root, cell, skip)); }
+export function* mergeStaticScenerySteps(root: THREE.Object3D, cell = 500, skip?: ReadonlySet<THREE.Object3D>): Generator<void, { before: number; after: number }> {
   const before = countMeshes(root);
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -119,20 +107,8 @@ export function mergeStaticScenery(
   for (const group of buckets.values()) {
     if (group.length < 2) continue;
     try {
-      const geos: THREE.BufferGeometry[] = [];
-      for (const m of group) {
-        const g = m.geometry.clone();
-        g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-        for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
-        g.clearGroups();
-        geos.push(g.index ? g.toNonIndexed() : g);
-      }
-      const merged = mergeGeometries(geos, false);
-      for (const g of geos) g.dispose();
+      const merged = yield* fuseSteps(group.map((m) => ({ geometry: m.geometry, matrix: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld) })));
       if (!merged) continue;
-      merged.computeBoundingSphere(); merged.computeBoundingBox();
       const first = group[0];
       const mesh = new THREE.Mesh(merged, first.material);
       mesh.name = 'merged-scenery'; mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;

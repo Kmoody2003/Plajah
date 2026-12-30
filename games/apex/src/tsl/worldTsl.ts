@@ -1,3 +1,5 @@
+import { pickedPlant } from '../../../../playkit/render/plantField';
+import { lightAsLeaf } from '../../../../playkit/render/leafLight';
 import { surfaceVisibility } from '../../../../playkit/world/viewDetail';
 // games/apex/src/tsl/worldTsl.ts
 //
@@ -20,13 +22,14 @@ import { surfaceVisibility } from '../../../../playkit/world/viewDetail';
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, asin, atan, attribute, cameraFar, cameraPosition, cameraViewMatrix, clamp, color as tslColor, cos, cross, dFdx, dFdy, directionToFaceDirection, dot, exp, float, floor, fract,
+  abs, asin, atan, attribute, cameraFar, cameraPosition, cameraViewMatrix, clamp, color as tslColor, cos, cross, dFdx, dFdy, directionToFaceDirection, dot, exp, float, floor, fract, int, normalMap,
   instanceIndex, length, luminance, max, min, mix, modelWorldMatrix, mx_fractal_noise_float,
   normalLocal, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, normalize, positionGeometry, positionLocal, positionView,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, sqrt, step,
   texture as tslTexture, transformNormalToView, uv, vec2, vec3, vec4, vertexColor, varying,
 } from 'three/tsl';
 import { frameUniform as uniform, frameUniformArray as uniformArray } from '../../../../playkit/render/frameUniform';
+import { manyShape } from '../../../../playkit/render/manyShapes';
 import { rippleSlopeNode, type WaveField } from '../../../../playkit/water/waves';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -39,11 +42,17 @@ import {
   type ApexTslSharedUniforms,
 } from './apexMaterialsTsl';
 import { streetSample, walkSample } from './groundSurf';
+import { sinkNear } from './groundCut';
 import { cityDomeTsl, citySkyTsl, glowUniformValue, nightStarsTsl } from './nightSkyTsl';
 import type { SkyState } from '../sky';
 import type { WaterState } from '../water';
 
 /** a view-space direction turned toward the viewer on back faces (DoubleSide); typed loosely like the other TSL helpers here */
+/** leaves lit by playkit's leafLight.ts, inside the lighting; `?leaflight=0`: the glow painted on, as before */
+export const LEAF_LIGHT = typeof location === 'undefined' || !/[?&]leaflight=0/.test(location.search);
+/** the sky's and the ground's light on a leaf's far side, as strong as the bounce light on its near one */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const leafSky = (gi: PlaykitGiUniforms | undefined): { up: any; down: any } | undefined => gi && { up: gi.uGiUpper.rgb.mul(0.24), down: gi.uGiLower.rgb.mul(0.24) };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function faceToViewer(n: any): any {
   return directionToFaceDirection(n);
@@ -59,7 +68,7 @@ function tslHash21(p: any): any {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function tslNoise2(p: any): any {
+export function tslNoise2(p: any): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const i: any = floor(p);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -122,6 +131,8 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const uDetail = uniform(0);
   // the procedural sky mixed over the panorama: 1 as always, 0 for a panorama that is itself the light (showcaseStretch.ts)
   const uPhysK = uniform(1);
+  // a clear high sun: the photograph alone, as bright against the sunlit ground as a real sky is (see SkyState.clearDay)
+  const uClearDay = uniform(0), uClearSky = uniform(0.52);
   const uSunDir = uniform(new THREE.Vector3(0, 1, 0));
   const uSunCol = uniform(new THREE.Color(1, 0.9, 0.7));
   const uFog = uniform(new THREE.Color(0.7, 0.8, 0.9));
@@ -176,8 +187,8 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
       .mul(float(0.26).add(goldenFactor.mul(0.62))).mul(dayFactor).mul(float(1.0).sub(uMixOver.mul(0.82))),
   );
   const physMix = mix(float(0.32).add(goldenFactor.mul(0.24)), float(0.10), nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.65))).mul(uPhysK);
-  col = mix(col, physSky, physMix);
-  col = col.mul(mix(float(1.0), float(1.10), dayFactor.mul(float(1.0).sub(uMixOver.mul(0.75))).mul(float(1.0).sub(uNight))));
+  col = mix(col, physSky, physMix.mul(float(1.0).sub(uClearDay)));
+  col = col.mul(mix(mix(float(1.0), float(1.10), dayFactor.mul(float(1.0).sub(uMixOver.mul(0.75))).mul(float(1.0).sub(uNight))), uClearSky, uClearDay));
   // Keep night sky panorama crisp & luminous (Milky Way, Aurora, Moonlit clouds & lightning)
   col = col.mul(mix(float(1.0), float(1.15), nightWeatherK));
 
@@ -198,7 +209,7 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
 
   // Sun disc + corona glow
   const disc = smoothstep(float(0.99935), float(0.99975), sd);
-  const glow = pow(sd, float(120.0)).mul(0.68).add(pow(sd, float(14.0)).mul(0.22)).add(pow(sd, float(3.0)).mul(0.07));
+  const glow = pow(sd, float(120.0)).mul(0.68).add(pow(sd, float(14.0)).mul(0.22).add(pow(sd, float(3.0)).mul(0.07)).mul(float(1.0).sub(uClearDay.mul(0.8))));
   const vis = uSunAmt.mul(float(1.0).sub(uMixOver.mul(0.88)));
   col = col.add(uSunCol.mul(disc.mul(10.5).add(glow.mul(2.5))).mul(vis).mul(float(1.0).sub(uNight)));
 
@@ -225,7 +236,7 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const hz = hz2.mul(hz2);
   const sd3 = sd.mul(sd).mul(sd);
   const sd12 = sd3.mul(sd3).mul(sd3).mul(sd3);
-  const mieHz = clamp(sd3.mul(0.30).add(sd12.mul(0.58)), 0.0, 0.86).mul(vis).mul(float(1.0).sub(uNight));
+  const mieHz = clamp(sd3.mul(0.30).add(sd12.mul(0.58)), 0.0, 0.86).mul(vis).mul(float(1.0).sub(uNight)).mul(float(1.0).sub(uClearDay.mul(0.75)));
   const hzCol = mix(uFog, uSunCol.mul(1.22), mieHz);
   col = mix(col, hzCol, clamp(hz.mul(float(0.34).add(uFogAmt.mul(0.66))), 0.0, 1.0));
   col = col.add(cityDomeTsl(dir, uGlowA).add(cityDomeTsl(dir, uGlowB)).mul(nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.6))));
@@ -252,13 +263,14 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
     setNightStormTexture(t: THREE.Texture) { nightStormTexNode.value = t; },
     setEyeNight(base: boolean, next: boolean) { uEyeBase.value = base ? 1 : 0; uEyeNext.value = next ? 1 : 0; },
     setMoonDir(v: THREE.Vector3) { uMoonDir.value.copy(v).normalize(); },
-    debug: { uDetail, uSunAmt, uFogAmt, uMixOver, uPhysK, uCity, uGlowA, uGlowB, uEyeBase } as unknown as Record<string, { value: unknown }>,
+    debug: { uClearSky, uDetail, uSunAmt, uFogAmt, uMixOver, uPhysK, uCity, uGlowA, uGlowB, uEyeBase } as unknown as Record<string, { value: unknown }>,
     update(dt: number, st: SkyState) {
       elapsed += dt;
       uTime.value = elapsed;
       uSunDir.value.copy(st.sunDir);
       uSunCol.value.copy(st.sunCol);
       uSunAmt.value = st.sunAmt;
+      uClearDay.value = st.clearDay ?? 0;
       uNight.value = st.night;
       uFog.value.copy(st.fog);
       uFogAmt.value = st.fogAmt;
@@ -691,14 +703,22 @@ export function createApexTreeTslMaterial(
   return mat;
 }
 
+/** pictures in layers: every point says which one it wears (playkit/render/manyShapes.ts), so all kinds go in one draw */
+export interface ApexPlantLayers { map: THREE.Texture; normalMap?: THREE.Texture; roughnessMap?: THREE.Texture; /** the tint of each layer */ colors?: number[] }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const wornLayer = (): any => int(manyShape().x.add(0.5));
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const fromLayer = (t: THREE.Texture): any => (tslTexture(t, uv().mul(manyShape().zw)) as any).depth(wornLayer());
+
 /** TSL port of `cardLod` distant tree sprite cross-fade with physical backlit SSS, wrap-diffuse & two-hemisphere indirect canopy lighting! */
 export function createApexTreeCardLodTslMaterial(
-  map: THREE.Texture,
+  map: THREE.Texture | ApexPlantLayers,
   fU: ApexFoliageUniforms,
   gi?: PlaykitGiUniforms,
 ): THREE.MeshStandardNodeMaterial {
+  const one = (map as THREE.Texture).isTexture ? map as THREE.Texture : null;
   const mat = new THREE.MeshStandardNodeMaterial({
-    map,
+    map: one,
     roughness: 0.88,
     metalness: 0,
     side: THREE.DoubleSide,
@@ -707,12 +727,13 @@ export function createApexTreeCardLodTslMaterial(
   const distXZ = length(positionWorld.xz.sub(fU.uCam.xz));
   const cardFade = smoothstep(fU.uNearR.sub(12.0), fU.uNearR.add(14.0), distXZ);
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
-  const texS = tslTexture(map, uv());
+  const texS = one ? tslTexture(one, uv()) : fromLayer((map as ApexPlantLayers).map);
   const ditherKeep = cardFade.greaterThan(0.995).select(float(1.0), ign.greaterThanEqual(float(1.0).sub(cardFade)).select(float(1.0), float(0.0)));
   const fLum = luminance(texS.rgb);
   const cardH = clamp(uv().y, 0.0, 1.0);
   const crownDepth = mix(float(0.36), float(0.84), smoothstep(float(0.08), float(0.88), cardH));
-  const col = mix(vec3(fLum, fLum, fLum), texS.rgb, 1.12).mul(vec3(0.40, 0.52, 0.32)).mul(crownDepth).mul(float(1.0).sub(fU.uWet.mul(0.22)));
+  const crownCol = mix(vec3(fLum, fLum, fLum), texS.rgb, 1.12).mul(vec3(0.40, 0.52, 0.32)).mul(float(1.0).sub(fU.uWet.mul(0.22)));
+  const col = crownCol.mul(crownDepth);
 
   // Restrained, strictly backlit canopy SSS (no front-lit clear-sky glow)
   const viewW = normalize(cameraPosition.sub(positionWorld));
@@ -726,7 +747,9 @@ export function createApexTreeCardLodTslMaterial(
   // Balanced upward normal bias so distant cards stay naturally lit under clear zenith sun instead of overexposing
   mat.normalNode = normalize(mix(normalView, cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.42));
   mat.roughnessNode = mix(float(0.92), float(0.80), cardH).mul(float(1.0).sub(fU.uWet.mul(0.35)));
-  mat.emissiveNode = clamp(sss, vec3(0.0, 0.0, 0.0), vec3(0.25, 0.25, 0.25));
+  // a whole crown on one card: little comes through it, and only when the sun stands behind
+  if (LEAF_LIGHT) lightAsLeaf(mat, { colour: crownCol, open: crownDepth, thick: float(1.9), wet: fU.uWet, side: positionViewDirection, sky: leafSky(gi) });
+  else mat.emissiveNode = clamp(sss, vec3(0.0, 0.0, 0.0), vec3(0.25, 0.25, 0.25));
   mat.opacityNode = step(float(0.70), texS.a).mul(ditherKeep).mul(step(float(0.005), cardFade));
   if (gi) {
     enhanceMaterialWithPlaykitGi(mat, gi, { detailStrength: 0, giBounceStrength: 0.03 });
@@ -755,11 +778,13 @@ export function createApexEzTreeTslMaterial(opts: {
   uFadeEnd: any;
   fU: ApexFoliageUniforms;
   gi?: PlaykitGiUniforms;
+  /** all kinds of bark, or of leaves, in one draw: `map`, `normalMap`, `colorHex` and `hasVertexAo` then come from the layer and the point */
+  layers?: ApexPlantLayers;
 }): THREE.MeshStandardNodeMaterial {
-  const isLeaf = opts.kind === 'leaf';
+  const isLeaf = opts.kind === 'leaf', L = opts.layers;
   const mat = new THREE.MeshStandardNodeMaterial({
-    map: opts.map,
-    normalMap: opts.normalMap ?? null,
+    map: L ? null : opts.map,
+    normalMap: L ? null : opts.normalMap ?? null,
     roughness: opts.roughness,
     metalness: 0,
     side: isLeaf ? THREE.DoubleSide : THREE.FrontSide,
@@ -803,8 +828,11 @@ export function createApexEzTreeTslMaterial(opts: {
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
   const fadeKeep = treeFade.greaterThan(0.995).select(float(1.0), ign.lessThanEqual(treeFade).select(float(1.0), float(0.0)));
 
-  const texS = tslTexture(opts.map, uv());
-  const baseC = tslColor(opts.colorHex);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const texS: any = L ? fromLayer(L.map) : tslTexture(opts.map, uv());
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const baseC: any = L?.colors ? uniformArray(L.colors.map((c) => new THREE.Color(c)), 'color').element(wornLayer()) : tslColor(opts.colorHex);
+  if (L?.normalMap) mat.normalNode = normalMap(fromLayer(L.normalMap), vec2(isLeaf ? 1.15 : 1.50));
   // the tree's own unit-height geometry (positionLocal is already instanced, i.e. metres in the world, so it clamped to 1 everywhere)
   const pG = positionGeometry;
   const treeH = clamp(pG.y, 0.0, 1.0);
@@ -818,7 +846,7 @@ export function createApexEzTreeTslMaterial(opts: {
     // so inner boughs & undersides drop into rich dark olive-pine shadow while sunlit tips pop crisp!
     const crownAO = clamp(length(pG.sub(vec3(0.0, 0.56, 0.0)).mul(vec3(2.2, 1.6, 2.2))), 0.0, 1.0);
     const radialCavity = smoothstep(float(0.10), float(0.95), crownAO.mul(0.66).add(treeH.mul(0.34)));
-    const cavity = opts.hasVertexAo
+    const cavity = L ? manyShape().y.lessThan(-0.5).select(radialCavity, clamp(mix(radialCavity, manyShape().y, float(0.62)), 0.34, 1.0)) : opts.hasVertexAo
       ? clamp(mix(radialCavity, vertexColor().r, float(0.62)), 0.34, 1.0)
       : radialCavity;
     const autumnAccent = smoothstep(float(0.89), float(0.99), treeHash);
@@ -828,9 +856,8 @@ export function createApexEzTreeTslMaterial(opts: {
     const leafLum = luminance(texS.rgb);
     const satLeaf = mix(vec3(leafLum, leafLum, leafLum), texS.rgb, float(1.08));
     const leafThick = clamp(leafLum.mul(1.35), 0.28, 1.0);
-    const shaded = satLeaf.mul(baseC).mul(tint)
-      .mul(mix(float(surfaceVisibility.canopy.directFloor * 0.76), float(0.76), cavity))
-      .mul(float(1.0).sub(opts.fU.uWet.mul(0.22)));
+    const leafCol = satLeaf.mul(baseC).mul(tint).mul(float(1.0).sub(opts.fU.uWet.mul(0.22)));
+    const shaded = leafCol.mul(mix(float(surfaceVisibility.canopy.directFloor * 0.76), float(0.76), cavity));
 
     // Strictly sun-backlit SSS + tiny underside transmission (zero unshadowed front-lit emissive glow in clear daylight!)
     const dayK = clamp(sunDirW.y.mul(4.5), 0.0, 1.0).mul(float(1.0).sub(opts.fU.uWet.mul(0.35)));
@@ -855,13 +882,14 @@ export function createApexEzTreeTslMaterial(opts: {
 
     mat.aoNode = mix(float(surfaceVisibility.canopy.ambientFloor), float(1), cavity);
     mat.colorNode = shaded;
-    if (opts.roughnessMap) {
-      const rSamp = tslTexture(opts.roughnessMap, uv()).r;
+    if (opts.roughnessMap || L?.roughnessMap) {
+      const rSamp = L?.roughnessMap ? fromLayer(L.roughnessMap).r : tslTexture(opts.roughnessMap!, uv()).r;
       mat.roughnessNode = clamp(mix(float(0.72), float(0.95), rSamp).mul(float(1.0).sub(opts.fU.uWet.mul(0.42))), 0.32, 0.96);
     } else {
       mat.roughnessNode = clamp(mix(float(0.88), float(0.74), leafThick).mul(float(1.0).sub(opts.fU.uWet.mul(0.42))), 0.32, 0.94);
     }
-    mat.emissiveNode = clamp(sssGlow.add(cutSpec).add(transmit), vec3(0.0, 0.0, 0.0), vec3(0.38, 0.38, 0.38));
+    if (LEAF_LIGHT) lightAsLeaf(mat, { colour: leafCol, open: mix(float(0.55), float(1.0), cavity), thick: mix(float(1.35), float(0.9), leafThick), wet: opts.fU.uWet, side: faceV, sun: sunDirW, sky: leafSky(opts.gi) });
+    else mat.emissiveNode = clamp(sssGlow.add(cutSpec).add(transmit), vec3(0.0, 0.0, 0.0), vec3(0.38, 0.38, 0.38));
     mat.opacityNode = texS.a.mul(fadeKeep).mul(step(float(0.005), treeFade));
   } else {
     // Rich furrowed bark with grounded root collar AO + damp moss on lower trunks (zero milky lift!)
@@ -892,34 +920,45 @@ export function createApexGrassStrandTslMaterial(
   fU: ApexFoliageUniforms,
   gi?: PlaykitGiUniforms,
   xzSpread = 1.0,
+  picked = false,
+  slimmest = 0.3,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     roughness: 0.56,
     metalness: 0,
     side: THREE.DoubleSide,
-    alphaTest: 0.5,
+    alphaTest: picked ? 0 : 0.5,
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aPos: any = attribute('aPos', 'vec3');
+  const card: any = picked ? pickedPlant() : null;   // plantField.ts: the graphics card chose this plant and its fade
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aRS: any = attribute('aRS', 'vec2');
+  const aPos: any = card ? card.pos : attribute('aPos', 'vec3');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aCol: any = attribute('aCol', 'vec3');
+  const aRS: any = card ? vec2(card.turn, card.size) : attribute('aRS', 'vec2');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const aCol: any = card ? card.tint : attribute('aCol', 'vec3');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const aBlade: any = attribute('aBlade', 'vec4');
   const uFade = uniform(liveFadeVec(fade));
   const uSpread = float(xzSpread);
 
   const vd = length(aPos.xz.sub(fU.uCam.xz));
-  const vfade = smoothstep(uFade.x, uFade.y, vd).mul(float(1.0).sub(smoothstep(uFade.z, uFade.w, vd)));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vfade: any = card ? card.fade : smoothstep(uFade.x, uFade.y, vd).mul(float(1.0).sub(smoothstep(uFade.z, uFade.w, vd)));
   const vr = aRS.x;
   const vc = cos(vr);
   const vs = sin(vr);
 
   // Keep grass 100% constant height across its ring (ZERO height sprouting/popping — pure IGN dither crossfade!)
   const alive = step(float(0.002), vfade);
-  const vp = vec3(positionLocal.x.mul(uSpread), positionLocal.y, positionLocal.z.mul(uSpread)).mul(aRS.y).mul(alive);
+  // Picked plants: a blade is as slim as a real one near the eye and wider with the distance, so it never falls under a pixel and shimmers; and it comes and goes by its
+  // width, never by holes in it, so the card can skip every blade that stands behind another (with holes it had to colour them all)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const wide: any = card ? clamp(vd.div(18.0), slimmest, 1.0).mul(vfade) : float(1.0);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const slimmed: any = card ? positionLocal.xz.add((attribute('aSide', 'vec2') as any).mul(wide.sub(1.0))) : positionLocal.xz;
+  const vp = vec3(slimmed.x.mul(uSpread), positionLocal.y, slimmed.y.mul(uSpread)).mul(aRS.y).mul(alive);
   const rotP = vec3(vp.x.mul(vc).add(vp.z.mul(vs)), vp.y, vp.x.negate().mul(vs).add(vp.z.mul(vc)));
   const hFrac = aBlade.x;
   const phase = aBlade.y;
@@ -973,11 +1012,12 @@ export function createApexGrassStrandTslMaterial(
   // normalNode is a VIEW-space normal: the blade's rotated object normal must be taken to view space and turned toward the viewer (it was
   // handed over in object space, so the meadow's shading swung with the camera's heading), then leant a little toward the sky so the
   // sward lights as one surface with the ground instead of a field of random dark blades
-  mat.normalNode = normalize(faceToViewer(transformNormalToView(vec3(
+  const bladeSide = faceToViewer(transformNormalToView(vec3(
     normalLocal.x.mul(vc).add(normalLocal.z.mul(vs)),
     normalLocal.y,
     normalLocal.x.negate().mul(vs).add(normalLocal.z.mul(vc)),
-  ))).add(cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz.mul(0.45)));
+  )));
+  mat.normalNode = normalize(bladeSide.add(cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz.mul(0.45)));
   // world-position colour patches (computed per vertex from the plant's root, so they cost nothing per pixel): drier straw-green swathes,
   // lusher dark-green hollows and clump-to-clump brightness, so verges and meadows stop reading as one flat green
   const patchN = tslNoise2(aPos.xz.div(9.0)).mul(0.6).add(tslNoise2(aPos.xz.div(31.0)).mul(0.4));
@@ -989,7 +1029,7 @@ export function createApexGrassStrandTslMaterial(
   // Fragment: IGN screen-door LOD + botanical midrib shading + deep soil root AO + physical SSS + indirect bounce + Kajiya-Kay cuticle sheen
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
   const ditherKeep = vfade.greaterThan(0.995).select(float(1.0), ign.lessThanEqual(vfade).select(float(1.0), float(0.0)));
-  mat.opacityNode = ditherKeep.mul(step(float(0.005), vfade));
+  if (!card) mat.opacityNode = ditherKeep.mul(step(float(0.005), vfade));
 
   const h = clamp(hFrac, 0.0, 1.0);
   const dryTint = smoothstep(float(0.74), float(0.98), phase);
@@ -1002,7 +1042,11 @@ export function createApexGrassStrandTslMaterial(
   const grad = mix(mix(rootTone, midTone, smoothstep(float(0.0), float(0.42), h)), tipTone, smoothstep(float(0.42), float(1.0), h));
   const dapple = float(0.84).add(sin(positionWorld.x.mul(0.055).add(sin(positionWorld.z.mul(0.042)).mul(2.1))).mul(0.22));
   const rootAO = float(0.26).add(smoothstep(float(0.0), float(0.68), h).mul(0.74));
-  const baseCol = grad.mul(ribShade).mul(dapple).mul(patchMul).mul(rootAO).mul(float(1.0).sub(fU.uWet.mul(0.28)));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let bladeCol: any = grad.mul(ribShade).mul(dapple).mul(patchMul).mul(float(1.0).sub(fU.uWet.mul(0.28)));
+  // a grass leaf reflects about a third as much blue as green, never a tenth: without it a near meadow is lime
+  if (card) bladeCol = mix(vec3(dot(bladeCol, vec3(0.2126, 0.7152, 0.0722))), bladeCol, 0.78);
+  const baseCol = bladeCol.mul(rootAO);
 
   // Physical normal-distorted backlit Subsurface Scattering + rich grounded meadow bounce (keeps lush chlorophyll contrast!)
   const viewW = normalize(cameraPosition.sub(positionWorld));
@@ -1022,7 +1066,8 @@ export function createApexGrassStrandTslMaterial(
 
   mat.colorNode = baseCol;
   mat.roughnessNode = clamp(mix(float(0.78), float(0.34), h).mul(float(1.0).sub(fU.uWet.mul(0.50))), 0.14, 0.88);
-  mat.emissiveNode = sss.add(indirectBounce).add(fU.uSunCol.mul(sheen));
+  if (LEAF_LIGHT) lightAsLeaf(mat, { colour: bladeCol, open: rootAO, thick: float(0.85), vein: smoothstep(float(0.72), float(0.95), midRib).mul(0.6), wet: fU.uWet, side: normalize(bladeSide), sun: fU.uSunDir, sky: leafSky(gi) });
+  else mat.emissiveNode = sss.add(indirectBounce).add(fU.uSunCol.mul(sheen));
 
   if (gi) {
     enhanceMaterialWithPlaykitGi(mat, gi, { detailStrength: 0, giBounceStrength: 0.22 });
@@ -1040,6 +1085,7 @@ export function createApexVegClusterTslMaterial(opts: {
   wind: number;
   rough: number;
   isFoliage?: boolean;
+  picked?: boolean;
   fU: ApexFoliageUniforms;
   gi?: PlaykitGiUniforms;
 }): THREE.MeshStandardNodeMaterial {
@@ -1059,16 +1105,19 @@ export function createApexVegClusterTslMaterial(opts: {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aPos: any = attribute('aPos', 'vec3');
+  const card: any = opts.picked ? pickedPlant() : null;   // plantField.ts: the graphics card chose this plant and its fade
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aRS: any = attribute('aRS', 'vec2');
+  const aPos: any = card ? card.pos : attribute('aPos', 'vec3');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const aCol: any = attribute('aCol', 'vec3');
+  const aRS: any = card ? vec2(card.turn, card.size) : attribute('aRS', 'vec2');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const aCol: any = card ? card.tint : attribute('aCol', 'vec3');
   const uFade = uniform(liveFadeVec(opts.fade));
   const uWindAmt = float(opts.wind);
 
   const vd = length(aPos.xz.sub(opts.fU.uCam.xz));
-  const vfade = smoothstep(uFade.x, uFade.y, vd).mul(float(1.0).sub(smoothstep(uFade.z, uFade.w, vd)));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const vfade: any = card ? card.fade : smoothstep(uFade.x, uFade.y, vd).mul(float(1.0).sub(smoothstep(uFade.z, uFade.w, vd)));
   const alive = step(float(0.002), vfade);
   const vr = aRS.x;
   const vc = cos(vr);
@@ -1107,14 +1156,19 @@ export function createApexVegClusterTslMaterial(opts: {
     if (isFoliage) {
       // Bottom-to-top plant cavity AO + natural foliage depth
       const cavity = float(0.42).add(smoothstep(float(0.0), float(0.75), plantH).mul(0.58));
-      const baseCol = texS.rgb.mul(aCol).mul(cavity).mul(float(1.0).sub(opts.fU.uWet.mul(0.26)));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let leaf: any = texS.rgb.mul(aCol);
+      // no leaf is more than about twice as green as it is red: the painted pictures reach four times, neon in clear sun. Petals are left as they are
+      leaf = vec3(leaf.r, min(leaf.g, max(leaf.r, leaf.b).mul(1.85).add(0.004)), leaf.b);
+      leaf = leaf.mul(float(1.0).sub(opts.fU.uWet.mul(0.26)));
+      const baseCol = leaf.mul(cavity);
       const leafThick = clamp(luminance(texS.rgb).mul(1.35), 0.25, 1.0);
 
       // Physical normal-distorted backlit Subsurface Scattering + wrap-diffuse sun transmission (rich emerald-gold!)
       const backRaw = clamp(dot(viewW, sunDirW.negate().add(nW.mul(0.30))), 0.0, 1.0);
       const backSss = backRaw.mul(backRaw).mul(backRaw);
       const wrapDiff = clamp(dot(nW, sunDirW).add(0.36).mul(0.66), 0.0, 1.0);
-      const sss = baseCol.mul(vec3(1.20, 1.38, 0.36)).mul(opts.fU.uSunCol)
+      const sss = baseCol.mul(vec3(1.26, 1.20, 0.42)).mul(opts.fU.uSunCol)
         .mul(backSss.mul(0.46).add(wrapDiff.mul(0.06))).mul(leafThick);
 
       // Subtle two-hemisphere indirect bounce + waxy cuticle glint
@@ -1130,7 +1184,8 @@ export function createApexVegClusterTslMaterial(opts: {
       } else {
         mat.roughnessNode = clamp(mix(float(0.60), float(0.36), leafThick).mul(float(1.0).sub(opts.fU.uWet.mul(0.52))), 0.15, 0.84);
       }
-      mat.emissiveNode = sss.add(indirect).add(cutSpec);
+      if (LEAF_LIGHT) lightAsLeaf(mat, { colour: leaf, open: cavity, thick: mix(float(1.2), float(0.75), leafThick), wet: opts.fU.uWet, sun: sunDirW, sky: leafSky(opts.gi) });
+      else mat.emissiveNode = sss.add(indirect).add(cutSpec);
       mat.opacityNode = texS.a.mul(ditherKeep).mul(step(float(0.005), vfade));
     } else {
       // Field stones & coastal rocks with top-facing woodland moss cap + damp rain sheen
@@ -1216,6 +1271,7 @@ export function createApexDirtRoadTslMaterial(opts: {
   const dry = float(1.0).sub(water);
   mat.colorNode = col;
   mat.roughnessNode = clamp(rough, 0.04, 0.98);
+  mat.positionNode = sinkNear();                                       // it gives way under the soft ground near the car (tyreGround.ts)
   const nT = tslTexture(opts.groundNrm, dUv).zw.mul(2.0).sub(1.0).mul(bump).mul(float(1.0).sub(smoothstep(float(60.0), float(260.0), camD)));
   const chipN = tslTexture(opts.groundNrm, rot.div(0.8)).zw.mul(2.0).sub(1.0).mul(bump).mul(near).mul(0.7);
   let bent: any = vec3(nT.x.mul(1.1).add(chipN.x), 0.0, nT.y.mul(1.1).add(chipN.y));

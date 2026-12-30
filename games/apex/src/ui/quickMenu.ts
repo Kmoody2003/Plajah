@@ -5,13 +5,15 @@
 
 import { isGameFullscreen, onGameFullscreenChange, PlajahAndroidRuntimeBridge } from '../../../../playkit/platform/mobileStandard';
 
-export type QuickAction = 'resume' | 'waypoint' | 'restart' | 'fullscreen' | 'leave' | 'settings';
+export type QuickAction = 'resume' | 'waypoint' | 'restart' | 'fullscreen' | 'leave' | 'settings' | 'exitxr';
 
 export interface QuickMenuOpts {
   /** the race/mode label at the top, e.g. "Ironport Grand Circuit" or "Free roam" */
   title: () => string;
   /** whether Restart makes sense here (free roam has nothing to restart) */
   canRestart: () => boolean;
+  /** the game is in a headset's view: the menu offers the way out of it, and leaves out the page's full screen */
+  inHeadset?: () => boolean;
   onAction: (a: QuickAction) => void;
   onOpenChange?: (open: boolean) => void;
 }
@@ -30,6 +32,7 @@ const ITEMS: { a: QuickAction; label: string; sub: string }[] = [
   { a: 'restart', label: 'RESTART', sub: 'Start this race or mode again from the grid' },
   { a: 'fullscreen', label: 'FULL SCREEN', sub: 'Toggle edge-to-edge full screen display' },
   { a: 'settings', label: 'SETTINGS', sub: 'Graphics, mobile performance, sound, controls' },
+  { a: 'exitxr', label: 'EXIT IMMERSIVE', sub: 'Out of the headset view. The race stays paused' },
   { a: 'leave', label: 'LEAVE', sub: 'Back to the map menu' },
 ];
 
@@ -97,6 +100,8 @@ export function createQuickMenu(o: QuickMenuOpts): QuickMenu {
     (head.querySelector('[data-t]') as HTMLElement).textContent = o.title();
     const r = buttons.get('restart')!;
     r.style.display = o.canRestart() ? '' : 'none';
+    const inXr = !!o.inHeadset?.(); buttons.get('exitxr')!.style.display = inXr ? '' : 'none'; buttons.get('fullscreen')!.style.display = inXr ? 'none' : '';
+    hint.textContent = inXr ? 'POINT + TRIGGER  SELECT  ·  B OR ☰  RESUME' : 'Ⓐ SELECT  ·  Ⓑ / START RESUME  ·  ESC RESUME';
     syncFsLabel();
     el.style.display = 'flex';
     buttons.get('resume')!.focus({ preventScroll: true });
