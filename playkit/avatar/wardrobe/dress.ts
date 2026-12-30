@@ -446,7 +446,7 @@ export class AvatarDresser {
       this.cloth.wind.copy(windVec);
     }
     this.muscles?.update(dt, exertion, breathPhase);
-    this.soft?.update(dt);
+    this.soft?.update(dt, breathPhase);
     this.springs?.update(dt);
     this.cloth?.update(dt);
   }

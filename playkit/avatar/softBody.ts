@@ -61,12 +61,18 @@ export function softnessOf(sliders: Record<string, number>, sculpt?: Record<stri
 }
 
 const gauss = (d2: number, s: number) => Math.exp(-d2 / (2 * s * s));
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = clamp((x - e0) / Math.max(1e-6, e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const front = (map: BodyMap, i: number) => Math.max(0, Math.min(1, (map.pos[i * 3 + 2] - (map.joints.upperChest?.z ?? 0)) / 0.055 + 0.30));
 const back = (map: BodyMap, i: number) => Math.max(0, Math.min(1, ((map.joints.hips?.z ?? 0) - map.pos[i * 3 + 2]) / 0.05 + 0.25));
 const soft = (s: Softness) => Math.max(0.10, 0.38 + 0.92 * (s.mass - 0.5) - 0.55 * (s.muscle - 0.5) + 0.35 * s.age);
 
 export const SOFT_REGIONS: SoftRegionDef[] = [
-  // Independent Left & Right Breast / Male Pectoral oscillators
+  // Independent Left & Right Breast / Male Pectoral oscillators calibrated to TRUE body.glb bust geometry
+  // (`h = 0.635, ax = 0.084 m` with inframammary crease gate `h >= 0.545` — matching anatomicalMorphs.ts!)
   ...(['left', 'right'] as const).map((side): SoftRegionDef => ({
     name: side === 'left' ? 'chestL' : 'chestR',
     bone: 'upperChest',
@@ -77,11 +83,14 @@ export const SOFT_REGIONS: SoftRegionDef[] = [
       if (m.region[i] !== REGION.torso) return 0;
       const x = m.pos[i * 3];
       const sgn = side === 'left' ? 1 : -1;
-      if (x * sgn < -0.012) return 0;
-      const sideBlend = Math.max(0, Math.min(1, (x * sgn + 0.012) / 0.032));
+      if (x * sgn < -0.010) return 0;
+      const sideBlend = Math.max(0, Math.min(1, (x * sgn + 0.010) / 0.030));
       const h = m.torsoH[i];
-      const dx = Math.abs(x) - 0.088;
-      return sideBlend * front(m, i) * gauss((h - 0.71) ** 2 / 0.013 + dx * dx / 0.0028, 1);
+      const imfGate = smoothstep(0.542, 0.588, h);
+      const dh = h - 0.634;
+      const varH = dh > 0 ? 0.0040 : 0.0068;
+      const dx = Math.abs(x) - 0.084;
+      return sideBlend * imfGate * front(m, i) * gauss((dh * dh) / varH + dx * dx / 0.0024, 1);
     },
     // Active on BOTH women (breasts) AND men (pectoral muscles & soft chest), dynamically scaled via applyBiomechanics()!
     amount: (s) => Math.max(0.28, (0.42 + 0.95 * (1 - s.sex) + 0.42 * Math.max(0, s.chestSculpt)) * (0.65 + 0.55 * soft(s))),
@@ -428,9 +437,12 @@ export class SoftBody {
     return applied;
   }
 
-  /** step the springs; call once a frame after the pose is set (bone world matrices current) */
-  update(dt: number): void {
+  /** step the springs; call once a frame after the pose is set (bone world matrices current).
+   *  Optional `breathPhase` (0..1 lung inflation) adds subtle diaphragmatic belly & rib-cage flesh expansion
+   *  so soft tissue visibly lives even during quiet standing dialogue! */
+  update(dt: number, breathPhase?: number): void {
     if (!this.regions.length || this.externalDriven) return;
+    const breathDelta = breathPhase !== undefined ? (breathPhase - 0.5) : 0;
     for (const r of this.regions) {
       r.bone.updateWorldMatrix(true, false);
       _a.copy(r.anchorLocal).applyMatrix4(r.bone.matrixWorld);
@@ -444,6 +456,8 @@ export class SoftBody {
       r.anchor.copy(_a);
       r.anchorV.copy(vNow);
       // integrate the spring at a fixed substep: x'' = −ω²x − 2ζωx' − a_anchor
+      // Use smooth hyperbolic tangent soft-ceiling (`max * tanh(|x|/max)`) so heavy landings cushion organically
+      // instead of hitting a sharp wall!
       const w = Math.PI * 2 * r.hz * (1 + this.calm), z = r.zeta;
       let t = dt;
       while (t > 1e-6) {
@@ -451,10 +465,25 @@ export class SoftBody {
         const a = r.x.clone().multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).sub(accel);
         r.v.addScaledVector(a, h);
         r.x.addScaledVector(r.v, h);
-        if (r.x.length() > r.max) { r.x.setLength(r.max); r.v.multiplyScalar(0.5); }
+        const len = r.x.length();
+        if (len > r.max * 0.72) {
+          const softLen = r.max * Math.tanh(len / r.max);
+          r.x.multiplyScalar(softLen / len);
+          if (len > r.max) r.v.multiplyScalar(0.82);
+        }
       }
       r.bone.matrixWorld.decompose(_v, _q, _s);
       r.local.copy(r.x).applyQuaternion(_q.invert());
+      // Subtle living respiration coupling on chest & abdomen (zero spring drift — pure equilibrium offset)
+      if (breathDelta !== 0) {
+        const rn = r.def.name;
+        if (rn === 'chestL' || rn === 'chestR') {
+          r.local.y += breathDelta * 0.0022;
+          r.local.z += breathDelta * 0.0032;
+        } else if (rn === 'belly') {
+          r.local.z += breathDelta * 0.0045;
+        }
+      }
       for (const [mesh, first] of r.morph) {
         const inf = mesh.morphTargetInfluences!;
         inf[first] = r.local.x;

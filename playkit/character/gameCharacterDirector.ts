@@ -41,6 +41,13 @@ import {
 import type { EmotionId } from './emotionEngine';
 import type { SoftTissueBiomechanics } from './humanPhysiology';
 import type { Quat, Vec3 } from '../physics/core/solverTs';
+import type { PlajahCharacterDoc } from './holisticRig';
+import {
+  deriveRigDirectivesFromStory,
+  evaluateNpcBaseInteraction,
+  type NpcInteractionEvent,
+  type NpcInteractionResponse,
+} from './characterStoryStudio';
 
 export interface GameCharacterActorSpec {
   id: string;
@@ -51,6 +58,8 @@ export interface GameCharacterActorSpec {
   biomechanics?: SoftTissueBiomechanics;
   initialEmotion?: EmotionId;
   initialGaze?: GazeBehavior;
+  /** Optional authored character document carrying Story, Lore, Traits & NPC Base-Interaction profile. */
+  characterDoc?: PlajahCharacterDoc;
 }
 
 export interface ManagedGameCharacter {
@@ -66,6 +75,8 @@ export interface ManagedGameCharacter {
   voiceEnergy: number;
   readonly acting: MetaHumanActingDirector;
   readonly physics: CharacterPhysicsBridge | null;
+  characterDoc?: PlajahCharacterDoc;
+  lastInteraction: NpcInteractionResponse | null;
   lastBudget: CharacterQualityBudget | null;
   lastActing: ActingDirectorFrame | null;
   lastPhysics: CharacterPhysicsTelemetry | null;
@@ -120,9 +131,12 @@ export class GameCharacterDirector {
       this.actors.delete(spec.id);
     }
     const acting = new MetaHumanActingDirector();
+    const storyDir = spec.characterDoc ? deriveRigDirectivesFromStory(spec.characterDoc) : null;
     acting.setTarget({
-      surfaceEmotion: spec.initialEmotion ?? (spec.role === 'fighter' ? 'focused_determined' : 'confident'),
-      gazeBehavior: spec.initialGaze ?? (spec.role === 'anchor' ? 'camera_lock' : spec.role === 'fighter' ? 'dominant_hold' : 'conversational'),
+      surfaceEmotion: spec.initialEmotion ?? storyDir?.restingEmotion ?? (spec.role === 'fighter' ? 'focused_determined' : 'confident'),
+      subtextEmotion: storyDir?.subtextEmotion ?? null,
+      suppression: storyDir?.suppression ?? 0,
+      gazeBehavior: spec.initialGaze ?? storyDir?.gazeBehavior ?? (spec.role === 'anchor' ? 'camera_lock' : spec.role === 'fighter' ? 'dominant_hold' : 'conversational'),
     });
     const usePhysics = spec.enablePhysics ?? (spec.role !== 'crowd');
     const physics = usePhysics
@@ -148,6 +162,8 @@ export class GameCharacterDirector {
       voiceEnergy: 0,
       acting,
       physics,
+      characterDoc: spec.characterDoc,
+      lastInteraction: null,
       lastBudget: null,
       lastActing: null,
       lastPhysics: null,
@@ -155,6 +171,29 @@ export class GameCharacterDirector {
     };
     this.actors.set(spec.id, actor);
     return actor;
+  }
+
+  /**
+   * Fire an in-game base interaction event (`player_approach`, `player_greet`, `player_bump`,
+   * `combat_or_danger`, `ask_lore`, `idle_ambient`) for any NPC or background character carrying
+   * a `characterDoc`. Immediately drives their facial acting, gaze, micro-expression, and breath,
+   * and returns the complete spoken bark + posture directive for the game runtime.
+   */
+  triggerNpcEvent(actorId: string, event: NpcInteractionEvent, seed = 0): NpcInteractionResponse | null {
+    const actor = this.actors.get(actorId);
+    if (!actor || !actor.characterDoc) return null;
+    const res = evaluateNpcBaseInteraction(actor.characterDoc, event, seed);
+    actor.lastInteraction = res;
+    actor.acting.setTarget({
+      surfaceEmotion: res.emotion,
+      subtextEmotion: res.subtextEmotion,
+      suppression: res.suppression,
+      gazeBehavior: res.gaze,
+      intensity: res.intensity,
+    });
+    if (res.triggerMicroExpression) actor.acting.triggerMicroExpression(res.subtextEmotion ?? res.emotion);
+    if (res.triggerPreBreath) actor.acting.triggerPrePhonationBreath(0.26);
+    return res;
   }
 
   get(id: string): ManagedGameCharacter | undefined {

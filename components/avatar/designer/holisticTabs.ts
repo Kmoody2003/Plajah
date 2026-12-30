@@ -112,6 +112,30 @@ import {
   runMultiCharacterBenchmark,
   type MultiCharacterBenchmarkReport,
 } from '../../../playkit/character/gameCharacterDirector';
+import {
+  NPC_ARCHETYPE_PRESETS,
+  addCharacterNotebookEntry,
+  applyNpcArchetypePreset,
+  buildCharacterWorldSyncPayload,
+  deriveRigDirectivesFromStory,
+  ensureStoryProfile,
+  evaluateNpcBaseInteraction,
+  type CharacterCastTier,
+  type CharacterNoteKind,
+  type NpcInteractionEvent,
+  type NpcInteractionResponse,
+  type NpcRoutineId,
+  type NpcSocialAttitude,
+  type TrainedActingPreset,
+} from '../../../playkit/character/characterStoryStudio';
+import type { GaitStyleId } from '../../../playkit/avatar/avatarPoser';
+import {
+  CharacterVoiceStudio,
+  VOICE_MODEL_CASTING_PRESETS,
+  type ScriptCueLine,
+} from '../../../services/characterRigger/voiceStudio';
+import { VOICE_EFFECTS, type VoiceEffectId } from '../../../services/voiceFX';
+import { notebookKey, saveEntry } from '../../../services/notebookService';
 
 export interface LocalEngineProbe {
   npuOnline: boolean;
@@ -342,6 +366,22 @@ export class HolisticTabsController {
   physWrinkleAmp = 1.15;
   wasmDirectSoftBody = true;
   lastBenchmark: MultiCharacterBenchmarkReport | null = null;
+  readonly voiceStudio: CharacterVoiceStudio;
+  voiceStudioStatus = 'Pick a Voice Model Casting preset to develop your character voice, or record actor lines directly onto the 3D rig with live 100 Hz Formant lip-sync.';
+  customScriptCues: ScriptCueLine[] = [];
+  newCueLabel = 'Custom Scene Line';
+  newCueText = '';
+  newCueEmotion: EmotionId = 'confident';
+  noteDraftKind: CharacterNoteKind = 'backstory';
+  noteDraftTitle = '';
+  noteDraftBody = '';
+  relDraftName = '';
+  relDraftKind = 'Ally';
+  relDraftDynamic = '';
+  lastNpcResponse: NpcInteractionResponse | null = null;
+  npcSimSeed = 0;
+  storySyncNote = '';
+  trainedPresetName = 'Signature Delivery';
   private chatDraft = '';
   private captureThumb: string | null = null;
 
@@ -361,9 +401,47 @@ export class HolisticTabsController {
         },
       },
     );
+    this.voiceStudio = new CharacterVoiceStudio(
+      () => this.host.doc(),
+      {
+        onStatus: (msg) => {
+          this.voiceStudioStatus = msg;
+          this.host.toast(msg);
+          this.host.onChange();
+        },
+        onVuLevel: (rms) => {
+          const bar = document.getElementById('ad-voice-vu-bar') as HTMLElement | null;
+          if (bar) bar.style.width = `${Math.min(100, Math.round(rms * 145))}%`;
+        },
+        onLiveActingFrame: (frame) => {
+          this.host.setLiveFaceChannels(frame ? frame.arkit : {});
+          if (frame && frame.voiceEnergy > 0.05) {
+            this.emotionEngineActive = true;
+            this.host.triggerSpeakingPulse(0.25);
+          }
+        },
+        onPlaybackChange: () => this.host.onChange(),
+        onTakesChanged: () => {
+          void this.host.saveDraft?.().catch(() => {});
+          this.host.onChange();
+        },
+      },
+    );
     void this.probeLocalRuntimes();
     void loadRigLessonStore().then((s) => { this.lessonStore = s; this.host.onChange(); }).catch(() => {});
     void loadPerformanceDataset().then((ds) => { this.performanceDataset = ds; this.host.onChange(); }).catch(() => {});
+  }
+
+  /** Live Story/Trait-derived gait & posture profile consumed every frame by `avatarDesigner.ts` locomotion & idle. */
+  currentStoryMotionProfile(): { gaitStyle: GaitStyleId; idlePoise: number; idleOpenness: number } {
+    const dir = deriveRigDirectivesFromStory(this.host.doc());
+    return { gaitStyle: dir.gaitStyle, idlePoise: dir.idlePoise, idleOpenness: dir.idleOpenness };
+  }
+
+  /** Unified script cue sheet combining Story-derived character lines + creator-added booth lines. */
+  getActiveScriptCues(d = this.host.doc()): ScriptCueLine[] {
+    const dir = deriveRigDirectivesFromStory(d);
+    return [...dir.suggestedLines, ...this.customScriptCues];
   }
 
   /** Select a studio video by filename (e.g. when loading a Woman Character Template with a linked audition clip). */
@@ -717,6 +795,204 @@ export class HolisticTabsController {
     `;
   }
 
+  // ── 2B. STORY, LORE, WRITER NOTEBOOK & NPC INTERACTION BRAIN TAB ─────────────────────────────────────────────
+
+  storyHtml(): { title: string; subtitle: string; body: string } {
+    const d = this.host.doc();
+    const s = ensureStoryProfile(d);
+    const p = d.personality;
+    const npc = s.npcBehavior;
+    const dir = deriveRigDirectivesFromStory(d);
+    const CAST_TIERS: Array<[CharacterCastTier, string]> = [
+      ['hero', 'Hero / Lead'],
+      ['supporting', 'Supporting'],
+      ['npc', 'Game NPC'],
+      ['background', 'Background / Crowd'],
+    ];
+    const ROUTINES: Array<[NpcRoutineId, string]> = [
+      ['work_station', 'Work Station'],
+      ['tend_shop', 'Tend Shop / Stall'],
+      ['patrol', 'Patrol Route'],
+      ['guard', 'Guard Post'],
+      ['commute', 'City Commute'],
+      ['socialize', 'Socialize / Lounge'],
+      ['spectate', 'Spectate Event'],
+      ['wander', 'Free Wander'],
+    ];
+    const ATTITUDES: Array<[NpcSocialAttitude, string]> = [
+      ['friendly', 'Friendly'],
+      ['neutral', 'Neutral'],
+      ['curious', 'Curious'],
+      ['guarded', 'Guarded'],
+      ['gruff', 'Gruff / Blunt'],
+      ['nervous', 'Nervous / Wary'],
+    ];
+    const GAITS: Array<[GaitStyleId, string]> = [
+      ['natural', 'Natural Human'],
+      ['confident_stride', 'Confident Stride'],
+      ['athletic', 'Athletic Brisk'],
+      ['casual_relaxed', 'Casual Relaxed'],
+      ['guarded_cautious', 'Guarded / Cautious'],
+    ];
+    const NOTE_KINDS: Array<[CharacterNoteKind, string]> = [
+      ['backstory', 'Backstory'],
+      ['appearance', 'Appearance'],
+      ['voice_note', 'Voice Note'],
+      ['acting_note', 'Acting Note'],
+      ['dialogue', 'Dialogue Idea'],
+      ['scene_idea', 'Scene Idea'],
+    ];
+    const NPC_EVENTS: Array<[NpcInteractionEvent, string]> = [
+      ['player_approach', 'Approach'],
+      ['player_greet', 'Greet'],
+      ['player_bump', 'Bump'],
+      ['combat_or_danger', 'Danger'],
+      ['ask_lore', 'Ask Lore'],
+      ['idle_ambient', 'Idle Bark'],
+    ];
+
+    return {
+      title: 'Story, Lore & NPC Brain',
+      subtitle: 'Connect character writing, world lore, writer notebook, acting training, and in-game NPC base interactions directly to the 3D rig.',
+      body: `
+        <div class="ad-eyebrow">Cast Tier (Hero ↔ Background / Game NPC)</div>
+        <div class="ad-chips">
+          ${CAST_TIERS.map(([id, label]) => chip(`data-h-cast-tier="${id}"`, label, s.castTier === id)).join('')}
+        </div>
+
+        <div class="ad-eyebrow">Quick-Start NPC &amp; Background Character Archetypes (1-Click)</div>
+        <div class="ad-chips">
+          ${NPC_ARCHETYPE_PRESETS.map((pr) =>
+            chip(`data-h-npc-preset="${pr.id}"`, pr.label, p.archetype === pr.label),
+          ).join('')}
+        </div>
+
+        <div class="ad-eyebrow">Story-to-Rig Intelligence &amp; Acting Trainer</div>
+        <div class="ad-card-stack">
+          <div class="ad-metric"><span>Inferred Direction</span><b>${esc(dir.summary)}</b></div>
+          <div class="ad-metric"><span>Posture &amp; Movement</span><b>Poise ${dir.idlePoise >= 0 ? '+' : ''}${Math.round(dir.idlePoise * 100)}% · Open ${dir.idleOpenness >= 0 ? '+' : ''}${Math.round(dir.idleOpenness * 100)}% · ${esc(dir.gaitStyle.replace(/_/g, ' '))}</b></div>
+          <div class="ad-metric"><span>Voice Casting Hint</span><b>${esc(dir.voiceHint.recommendedKokoroId)} · ${dir.voiceHint.rate.toFixed(2)}× · ${dir.voiceHint.pitch >= 0 ? '+' : ''}${dir.voiceHint.pitch.toFixed(1)} st</b></div>
+        </div>
+        <div class="ad-chips" style="margin-top:8px">
+          <button type="button" class="ad-chip" data-h-story-apply-rig aria-pressed="true">Apply Lore to Acting, Gait &amp; Voice</button>
+          <button type="button" class="ad-chip" data-h-train-acting-save>Train &amp; Save Current Acting Preset</button>
+        </div>
+        ${s.trainedActingPresets.length ? `
+          <div class="ad-eyebrow">Trained Acting Presets on ${esc(d.name)} (${s.trainedActingPresets.length})</div>
+          <div class="ad-card-stack">
+            ${s.trainedActingPresets.map((tp) => `
+              <div class="ad-cue-card">
+                <header><strong>${esc(tp.name)}</strong><small>${esc(tp.surfaceEmotion.replace(/_/g, ' '))}${tp.subtextEmotion ? ` / ${esc(tp.subtextEmotion.replace(/_/g, ' '))}` : ''}</small></header>
+                <p>${esc(tp.note || tp.sampleLine)}</p>
+                <div class="ad-chips">
+                  <button type="button" class="ad-chip" data-h-train-acting-apply="${esc(tp.id)}">Perform on Rig</button>
+                  <button type="button" class="ad-chip" data-h-train-acting-del="${esc(tp.id)}">Remove</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="ad-eyebrow">In-Game NPC &amp; Background Base Interactions (Zero-LLM Runtime)</div>
+        <div class="ad-chips">
+          ${chip('data-h-npc-enabled="1"', npc.enabled ? 'Game NPC Interactions: ON' : 'Game NPC Interactions: OFF', npc.enabled)}
+        </div>
+        <div class="ad-field-row" style="margin-top:8px">
+          <label class="ad-field" style="margin-top:0"><span>Daily Routine</span>
+            <select class="ad-select" data-h-npc-select="routine">
+              ${ROUTINES.map(([id, label]) => `<option value="${id}" ${npc.routine === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="ad-field" style="margin-top:0"><span>Social Attitude</span>
+            <select class="ad-select" data-h-npc-select="socialAttitude">
+              ${ATTITUDES.map(([id, label]) => `<option value="${id}" ${npc.socialAttitude === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <label class="ad-field"><span>Natural Movement / Walk Style</span>
+          <select class="ad-select" data-h-story-select="preferredGaitStyle">
+            ${GAITS.map(([id, label]) => `<option value="${id}" ${s.preferredGaitStyle === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+          </select>
+        </label>
+        ${sliderRow('NPC Talkativeness', 'data-h-npc-slider="talkativeness"', 0, 1, 0.05, npc.talkativeness, `${Math.round(npc.talkativeness * 100)}%`)}
+        ${sliderRow('NPC Reactivity (Bumps / Danger / Greetings)', 'data-h-npc-slider="reactivity"', 0, 1, 0.05, npc.reactivity, `${Math.round(npc.reactivity * 100)}%`)}
+        <label class="ad-field"><span>Known World Rumors / Topics (semicolon-separated)</span>
+          <input type="text" data-h-npc-topics value="${esc(npc.topics.join('; '))}" placeholder="District rumors; local landmarks; faction news"/>
+        </label>
+        <div class="ad-eyebrow">Test Live In-Game NPC Reaction on 3D Rig</div>
+        <div class="ad-chips">
+          ${NPC_EVENTS.map(([ev, label]) => `<button type="button" class="ad-chip" data-h-npc-sim="${ev}">${esc(label)}</button>`).join('')}
+        </div>
+        ${this.lastNpcResponse ? `
+          <div class="ad-note" style="margin-top:8px">
+            <b>${esc(this.lastNpcResponse.event.replace(/_/g, ' ').toUpperCase())}</b> → <em>${esc(this.lastNpcResponse.emotion.replace(/_/g, ' '))}</em> · gaze ${esc(this.lastNpcResponse.gaze.replace(/_/g, ' '))} · ${esc(this.lastNpcResponse.gestureStyle.replace(/_/g, ' '))}<br/>
+            "${esc(this.lastNpcResponse.line)}"
+          </div>
+        ` : '<div class="ad-note">Click any trigger above to test how this character reacts in-game (Apex, Era Clash, Ravencrest, Rift Realm) from their story &amp; traits alone.</div>'}
+
+        <div class="ad-eyebrow">Connected Story Bible &amp; World Lore</div>
+        <div class="ad-field-row">
+          <label class="ad-field" style="margin-top:0"><span>World / Project</span><input type="text" data-h-story-text="worldName" value="${esc(s.worldName)}"/></label>
+          <label class="ad-field" style="margin-top:0"><span>Faction / Crew</span><input type="text" data-h-story-text="faction" value="${esc(s.faction)}"/></label>
+        </div>
+        <div class="ad-field-row">
+          <label class="ad-field" style="margin-top:0"><span>Occupation / Role</span><input type="text" data-h-story-text="occupation" value="${esc(s.occupation)}"/></label>
+          <label class="ad-field" style="margin-top:0"><span>Home Zone / Location</span><input type="text" data-h-story-text="homeLocation" value="${esc(s.homeLocation)}"/></label>
+        </div>
+        <label class="ad-field"><span>Core Desire (Want)</span><input type="text" data-h-story-text="want" value="${esc(s.want)}"/></label>
+        <label class="ad-field"><span>Inner Need</span><input type="text" data-h-story-text="need" value="${esc(s.need)}"/></label>
+        <label class="ad-field"><span>Core Fear / Vulnerability</span><input type="text" data-h-story-text="fear" value="${esc(s.fear)}"/></label>
+        <label class="ad-field"><span>Backstory &amp; World Lore</span><textarea rows="3" data-h-ptext="lore">${esc(p.lore)}</textarea></label>
+
+        <div class="ad-eyebrow">Character Relationships (${s.relationships.length})</div>
+        <div class="ad-field-row">
+          <label class="ad-field" style="margin-top:0"><span>Character Name</span><input type="text" data-h-rel-draft="name" value="${esc(this.relDraftName)}" placeholder="e.g. Rhea Castellanos"/></label>
+          <label class="ad-field" style="margin-top:0"><span>Bond Kind</span><input type="text" data-h-rel-draft="kind" value="${esc(this.relDraftKind)}" placeholder="Rival / Ally / Mentor"/></label>
+        </div>
+        <label class="ad-field"><span>Dynamic</span><input type="text" data-h-rel-draft="dynamic" value="${esc(this.relDraftDynamic)}" placeholder="Friendly competition on the street circuit"/></label>
+        <div class="ad-chips" style="margin-top:6px">
+          <button type="button" class="ad-chip" data-h-rel-add>Add Relationship</button>
+        </div>
+        ${s.relationships.length ? `<div class="ad-card-stack" style="margin-top:8px">${s.relationships.map((r, i) => `
+          <div class="ad-metric"><span><b>${esc(r.withName)}</b> (${esc(r.kind)}) — ${esc(r.dynamic)}</span><button type="button" class="ad-chip" data-h-rel-del="${i}">×</button></div>
+        `).join('')}</div>` : ''}
+
+        <div class="ad-eyebrow">Character Writer's Notebook (${s.notebook.length} Notes · Embedded in Rig)</div>
+        <div class="ad-field-row">
+          <label class="ad-field" style="margin-top:0"><span>Note Category</span>
+            <select class="ad-select" data-h-note-kind>
+              ${NOTE_KINDS.map(([k, l]) => `<option value="${k}" ${this.noteDraftKind === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="ad-field" style="margin-top:0"><span>Note Title</span>
+            <input type="text" data-h-note-title value="${esc(this.noteDraftTitle)}" placeholder="e.g. Act 1 speech rhythm"/>
+          </label>
+        </div>
+        <label class="ad-field"><span>Write Character Development Note</span>
+          <textarea rows="2" data-h-note-body placeholder="Capture story ideas, voice mannerisms, visual locks, or scene lines…">${esc(this.noteDraftBody)}</textarea>
+        </label>
+        <div class="ad-chips" style="margin-top:6px">
+          <button type="button" class="ad-chip" data-h-note-add aria-pressed="true">Save Note to Character</button>
+          <button type="button" class="ad-chip" data-h-story-sync-notebook>Sync to Plajah Notebook</button>
+          <button type="button" class="ad-chip" data-h-story-export-world>Export World Hub JSON</button>
+        </div>
+        ${this.storySyncNote ? `<div class="ad-note">${esc(this.storySyncNote)}</div>` : ''}
+        <div class="ad-card-stack" style="margin-top:8px">
+          ${s.notebook.map((n) => `
+            <div class="ad-note-card${n.pinned ? ' pinned' : ''}">
+              <header><strong>${esc(n.title)}</strong><small>${esc(n.kind.replace(/_/g, ' '))}${n.pinned ? ' · PINNED' : ''}</small></header>
+              <p>${esc(n.body)}</p>
+              <div class="ad-chips">
+                <button type="button" class="ad-chip" data-h-note-pin="${esc(n.id)}" aria-pressed="${Boolean(n.pinned)}">${n.pinned ? 'Unpin' : 'Pin to Prompt'}</button>
+                <button type="button" class="ad-chip" data-h-note-del="${esc(n.id)}">Delete</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `,
+    };
+  }
+
   // ── 3. VOICE & PERSONALITY TAB ───────────────────────────────────────────────────────────────────────────────
 
   voiceHtml(): { title: string; subtitle: string; body: string } {
@@ -811,6 +1087,79 @@ export class HolisticTabsController {
           <div class="ad-metric"><span>Body &amp; Breath Acting</span><b>${esc(previewFrame.bodyActing.gestureStyle.replace(/_/g, ' '))} · ${Math.round(previewFrame.bodyActing.gestureIntensity * 100)}% · Shldr ${Math.round(previewFrame.bodyActing.shoulderTension * 100)}%</b></div>
         </div>
         <div class="ad-note"><b>Audio Delivery Directive:</b> ${esc(previewFrame.audioProsody.stylePrompt)}</div>
+
+        <div class="ad-eyebrow">Voice Studio: Model Casting Lab &amp; Mic Line-Recording Booth</div>
+        <div class="ad-chips">
+          ${VOICE_MODEL_CASTING_PRESETS.map((vp) =>
+            chip(`data-h-voice-preset="${vp.id}"`, vp.label, v.voiceDesignPrompt === vp.designPrompt),
+          ).join('')}
+        </div>
+        <div class="ad-field-row" style="margin-top:8px">
+          <label class="ad-field" style="margin-top:0"><span>Local TTS Model Endpoint (Optional)</span>
+            <input type="text" data-h-voice-endpoint value="${esc(this.voiceStudio.localTtsEndpoint)}" placeholder="e.g. http://127.0.0.1:8880/v1/audio/speech"/>
+          </label>
+          <label class="ad-field" style="margin-top:0"><span>Live Mic VoiceFX Sculpt</span>
+            <select class="ad-select" data-h-voice-fx>
+              ${VOICE_EFFECTS.map((fx) => `<option value="${fx.id}" ${this.voiceStudio.voiceFxPreset === fx.id ? 'selected' : ''}>${esc(fx.label)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="ad-vu-meter" title="Live Mic Recording Level"><i id="ad-voice-vu-bar" style="width:${Math.min(100, Math.round(this.voiceStudio.vuLevel * 145))}%"></i></div>
+        <div class="ad-note" style="margin-top:6px">${esc(this.voiceStudioStatus)}</div>
+
+        <div class="ad-eyebrow">Script-to-Booth Line Cue Sheet (Synced with Story · Record or Model-Audition)</div>
+        <div class="ad-card-stack">
+          ${this.getActiveScriptCues(d).map((cue) => {
+            const isRec = this.voiceStudio.isRecording && this.voiceStudio.recordingCueId === cue.id;
+            return `
+              <div class="ad-cue-card">
+                <header><strong>${esc(cue.label)}</strong><small>${esc(cue.emotion.replace(/_/g, ' '))}</small></header>
+                <p>"${esc(cue.text)}"</p>
+                <div class="ad-chips">
+                  <button type="button" class="ad-chip" data-h-cue-audition="${esc(cue.id)}">Audition (Model)</button>
+                  <button type="button" class="ad-chip${isRec ? ' ad-chip--rec' : ''}" data-h-cue-record="${esc(cue.id)}" aria-pressed="${isRec}">${isRec ? 'Stop &amp; Bake Lip-Sync' : 'Record Mic Line'}</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="ad-field-row" style="margin-top:8px">
+          <label class="ad-field" style="margin-top:0"><span>Add Script Line Label</span>
+            <input type="text" data-h-cue-new-label value="${esc(this.newCueLabel)}" placeholder="e.g. Victory Callout"/>
+          </label>
+          <label class="ad-field" style="margin-top:0"><span>Delivery Emotion</span>
+            <select class="ad-select" data-h-cue-new-emotion>
+              ${EMOTION_LIST.map((em) => `<option value="${em.id}" ${this.newCueEmotion === em.id ? 'selected' : ''}>${esc(em.label)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <label class="ad-field"><span>Script Dialogue Text</span>
+          <textarea rows="2" data-h-cue-new-text placeholder="Write a line for this character to audition or record into the booth…">${esc(this.newCueText)}</textarea>
+        </label>
+        <div class="ad-chips" style="margin-top:6px">
+          <button type="button" class="ad-chip" data-h-cue-add>Add Line to Cue Sheet</button>
+          ${this.voiceStudio.activeTakeId ? '<button type="button" class="ad-chip" data-h-take-stop>Stop Active Playback</button>' : ''}
+        </div>
+        ${this.voiceStudio.takes.length ? `
+          <div class="ad-eyebrow">Recorded &amp; Auditioned Takes (${this.voiceStudio.takes.length} · 100 Hz Formant Lip-Sync)</div>
+          <div class="ad-card-stack">
+            ${this.voiceStudio.takes.slice(0, 12).map((tk) => {
+              const playing = this.voiceStudio.activeTakeId === tk.meta.id;
+              return `
+                <div class="ad-cue-card">
+                  <header><strong>${tk.meta.isHero ? '★ ' : ''}${esc(tk.meta.label)}</strong><small>${tk.meta.source === 'mic_record' ? 'MIC TAKE' : 'MODEL'} · ${tk.meta.durationSec.toFixed(1)}s</small></header>
+                  <p>"${esc(tk.meta.text.slice(0, 120))}${tk.meta.text.length > 120 ? '…' : ''}"</p>
+                  <div class="ad-chips">
+                    <button type="button" class="ad-chip" data-h-take-play="${esc(tk.meta.id)}" aria-pressed="${playing}">${playing ? 'Stop' : 'Play on 3D Rig'}</button>
+                    <button type="button" class="ad-chip" data-h-take-hero="${esc(tk.meta.id)}" aria-pressed="${Boolean(tk.meta.isHero)}">Hero Take</button>
+                    ${tk.audioUrl ? `<button type="button" class="ad-chip" data-h-take-clone="${esc(tk.meta.id)}">Use as Clone Ref</button>` : ''}
+                    <button type="button" class="ad-chip" data-h-take-del="${esc(tk.meta.id)}">Delete</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
 
         <div class="ad-eyebrow">Studio Acting, Voice &amp; Motion Dataset (${STUDIO_REFERENCE_VIDEOS.length} Videos · ${this.performanceDataset.clips.length} Captured)</div>
         <div class="ad-chips">
@@ -1867,6 +2216,303 @@ export class HolisticTabsController {
       this.host.toast('Copied compiled persona system prompt.');
       return true;
     }
+
+    // ── Story, Lore, Writer Notebook, Acting Trainer & NPC Base-Interaction Handlers ──
+    if (ds.hCastTier) {
+      const s = ensureStoryProfile(d);
+      s.castTier = ds.hCastTier as CharacterCastTier;
+      if (s.castTier === 'npc' || s.castTier === 'background') s.npcBehavior.enabled = true;
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.toast(`Cast tier set to ${s.castTier.toUpperCase()}.`);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNpcPreset) {
+      const preset = applyNpcArchetypePreset(d, ds.hNpcPreset);
+      if (preset) {
+        const dir = deriveRigDirectivesFromStory(d);
+        this.actingDirector.stopScene();
+        this.actingDirector.setTarget({
+          surfaceEmotion: dir.restingEmotion,
+          subtextEmotion: dir.subtextEmotion,
+          suppression: dir.suppression,
+          gazeBehavior: dir.gazeBehavior,
+        });
+        this.emotionEngineActive = true;
+        this.lastNpcResponse = null;
+        void this.host.saveDraft?.().catch(() => {});
+        this.host.toast(`Applied ${preset.label} (${preset.castTier.toUpperCase()}) story, traits, gait & NPC interactions.`);
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hStoryApplyRig !== undefined) {
+      const s = ensureStoryProfile(d);
+      const dir = deriveRigDirectivesFromStory(d);
+      s.preferredGaitStyle = dir.gaitStyle;
+      d.voice.rate = dir.voiceHint.rate;
+      d.voice.pitch = dir.voiceHint.pitch;
+      d.voice.emotionExaggeration = dir.voiceHint.emotionExaggeration;
+      d.voice.kokoroFallbackId = dir.voiceHint.recommendedKokoroId;
+      d.voice.voiceDesignPrompt = dir.voiceHint.designPrompt;
+      this.primaryEmotion = dir.restingEmotion;
+      this.actingDirector.stopScene();
+      this.actingDirector.setTarget({
+        surfaceEmotion: dir.restingEmotion,
+        subtextEmotion: dir.subtextEmotion,
+        suppression: dir.suppression,
+        gazeBehavior: dir.gazeBehavior,
+      });
+      this.emotionEngineActive = true;
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.toast(`Applied Lore to Rig: ${dir.summary}`);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hTrainActingSave !== undefined) {
+      const s = ensureStoryProfile(d);
+      const cfg = this.actingDirector.config;
+      const preset: TrainedActingPreset = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: `${EMOTION_PRESETS[cfg.surfaceEmotion]?.label ?? cfg.surfaceEmotion} Take #${s.trainedActingPresets.length + 1}`,
+        note: `Trained for ${d.name} (${s.castTier}) · gaze ${cfg.gazeBehavior.replace(/_/g, ' ')} · gait ${s.preferredGaitStyle.replace(/_/g, ' ')}`,
+        surfaceEmotion: cfg.surfaceEmotion,
+        subtextEmotion: cfg.subtextEmotion,
+        suppression: cfg.suppression,
+        intensity: cfg.intensity,
+        gazeBehavior: cfg.gazeBehavior,
+        gaitStyle: s.preferredGaitStyle,
+        sampleLine: d.personality.greeting || `I'm ${d.name}.`,
+        createdAt: Date.now(),
+      };
+      s.trainedActingPresets = [preset, ...s.trainedActingPresets].slice(0, 24);
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.toast(`Saved trained acting preset "${preset.name}" onto ${d.name}.`);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hTrainActingApply) {
+      const s = ensureStoryProfile(d);
+      const tp = s.trainedActingPresets.find((x) => x.id === ds.hTrainActingApply);
+      if (tp) {
+        s.preferredGaitStyle = tp.gaitStyle;
+        this.actingDirector.stopScene();
+        this.actingDirector.setTarget({
+          surfaceEmotion: tp.surfaceEmotion,
+          subtextEmotion: tp.subtextEmotion,
+          suppression: tp.suppression,
+          intensity: tp.intensity,
+          gazeBehavior: tp.gazeBehavior,
+        });
+        this.emotionEngineActive = true;
+        this.host.toast(`Performing trained preset "${tp.name}" on 3D rig.`);
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hTrainActingDel) {
+      const s = ensureStoryProfile(d);
+      s.trainedActingPresets = s.trainedActingPresets.filter((x) => x.id !== ds.hTrainActingDel);
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNpcEnabled !== undefined) {
+      const s = ensureStoryProfile(d);
+      s.npcBehavior.enabled = !s.npcBehavior.enabled;
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNpcSim) {
+      const ev = ds.hNpcSim as NpcInteractionEvent;
+      const res = evaluateNpcBaseInteraction(d, ev, this.npcSimSeed++);
+      this.lastNpcResponse = res;
+      this.actingDirector.stopScene();
+      this.actingDirector.setTarget({
+        surfaceEmotion: res.emotion,
+        subtextEmotion: res.subtextEmotion,
+        suppression: res.suppression,
+        gazeBehavior: res.gaze,
+        intensity: res.intensity,
+      });
+      if (res.triggerMicroExpression) this.actingDirector.triggerMicroExpression(res.subtextEmotion ?? res.emotion);
+      if (res.triggerPreBreath) this.actingDirector.triggerPrePhonationBreath(0.26);
+      this.emotionEngineActive = true;
+      if (res.shouldSpeak && res.line) {
+        void this.voiceStudio.synthesizeAndAuditionLine(
+          { id: `npc-${ev}`, label: `NPC ${ev}`, emotion: res.emotion, subtext: res.subtextEmotion, text: res.line },
+          this.actingDirector,
+        );
+      } else {
+        this.host.toast(`NPC ${ev}: silent ${res.emotion.replace(/_/g, ' ')} reaction (low talkativeness).`);
+      }
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hRelAdd !== undefined) {
+      const s = ensureStoryProfile(d);
+      if (this.relDraftName.trim()) {
+        s.relationships.push({
+          withName: this.relDraftName.trim(),
+          kind: this.relDraftKind.trim() || 'Bond',
+          dynamic: this.relDraftDynamic.trim() || 'Connected in the world.',
+        });
+        this.relDraftName = '';
+        this.relDraftDynamic = '';
+        void this.host.saveDraft?.().catch(() => {});
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hRelDel !== undefined) {
+      const s = ensureStoryProfile(d);
+      const idx = parseInt(ds.hRelDel, 10);
+      if (!Number.isNaN(idx)) s.relationships.splice(idx, 1);
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNoteAdd !== undefined) {
+      if (!this.noteDraftBody.trim() && !this.noteDraftTitle.trim()) {
+        this.host.toast('Write a note title or body first.');
+        return true;
+      }
+      const entry = addCharacterNotebookEntry(d, {
+        kind: this.noteDraftKind,
+        title: this.noteDraftTitle.trim() || `${d.name} ${this.noteDraftKind.replace(/_/g, ' ')}`,
+        body: this.noteDraftBody.trim(),
+        pinned: this.noteDraftKind === 'backstory' || this.noteDraftKind === 'acting_note',
+      });
+      this.noteDraftTitle = '';
+      this.noteDraftBody = '';
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.toast(`Saved note "${entry.title}" onto ${d.name}'s rig.`);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNotePin) {
+      const s = ensureStoryProfile(d);
+      const item = s.notebook.find((n) => n.id === ds.hNotePin);
+      if (item) {
+        item.pinned = !item.pinned;
+        item.updatedAt = Date.now();
+        void this.host.saveDraft?.().catch(() => {});
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hNoteDel) {
+      const s = ensureStoryProfile(d);
+      s.notebook = s.notebook.filter((n) => n.id !== ds.hNoteDel);
+      void this.host.saveDraft?.().catch(() => {});
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hStorySyncNotebook !== undefined) {
+      const s = ensureStoryProfile(d);
+      const key = notebookKey('plajahCharacterNotebook');
+      let synced = 0;
+      for (const note of s.notebook) {
+        saveEntry(key, {
+          id: `char:${d.id}:${note.id}`,
+          title: `${d.name} · ${note.title}`,
+          content: note.body,
+          category: note.kind,
+          tags: ['character-rigger', s.castTier, ...note.tags],
+          isPinned: Boolean(note.pinned),
+          createdAt: note.createdAt,
+          updatedAt: note.updatedAt,
+        });
+        synced++;
+      }
+      this.storySyncNote = `Synced ${synced} character note(s) into Plajah Notebook (${key}).`;
+      this.host.toast(this.storySyncNote);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hStoryExportWorld !== undefined) {
+      const payload = buildCharacterWorldSyncPayload(d);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(d.name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.world-sync.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
+      this.storySyncNote = `Exported World Hub payload (${payload.lore.length} lore/notebook entries) for Plajah Worlds, Fabula & Lorea.`;
+      this.host.toast(this.storySyncNote);
+      this.host.onChange();
+      return true;
+    }
+
+    // ── Voice Studio: Model Casting Lab & Mic Line-Recording Booth Handlers ──
+    if (ds.hVoicePreset) {
+      this.voiceStudio.applyCastingPreset(ds.hVoicePreset);
+      return true;
+    }
+    if (ds.hCueAudition) {
+      const cue = this.getActiveScriptCues(d).find((c) => c.id === ds.hCueAudition);
+      if (cue) {
+        this.emotionEngineActive = true;
+        void this.voiceStudio.synthesizeAndAuditionLine(cue, this.actingDirector);
+      }
+      return true;
+    }
+    if (ds.hCueRecord) {
+      const cue = this.getActiveScriptCues(d).find((c) => c.id === ds.hCueRecord);
+      if (cue) {
+        this.emotionEngineActive = true;
+        if (this.voiceStudio.isRecording && this.voiceStudio.recordingCueId === cue.id) {
+          void this.voiceStudio.stopRecordingLine(cue);
+        } else if (!this.voiceStudio.isRecording) {
+          void this.voiceStudio.startRecordingLine(cue, this.actingDirector);
+        }
+      }
+      return true;
+    }
+    if (ds.hCueAdd !== undefined) {
+      if (!this.newCueText.trim()) {
+        this.host.toast('Type dialogue text before adding a script cue.');
+        return true;
+      }
+      this.customScriptCues.push({
+        id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        label: this.newCueLabel.trim() || `Line ${this.customScriptCues.length + 1}`,
+        emotion: this.newCueEmotion,
+        subtext: null,
+        text: this.newCueText.trim(),
+      });
+      this.newCueText = '';
+      this.host.toast('Added script line to Voice Studio cue sheet.');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hTakePlay) {
+      if (this.voiceStudio.activeTakeId === ds.hTakePlay) {
+        this.voiceStudio.stopPlayback();
+      } else {
+        this.emotionEngineActive = true;
+        void this.voiceStudio.playTakeOnRig(ds.hTakePlay, this.actingDirector);
+      }
+      return true;
+    }
+    if (ds.hTakeStop !== undefined) {
+      this.voiceStudio.stopPlayback();
+      return true;
+    }
+    if (ds.hTakeHero) {
+      this.voiceStudio.starHeroTake(ds.hTakeHero);
+      return true;
+    }
+    if (ds.hTakeClone) {
+      this.voiceStudio.bindTakeAsCloneReference(ds.hTakeClone);
+      return true;
+    }
+    if (ds.hTakeDel) {
+      this.voiceStudio.deleteTake(ds.hTakeDel);
+      return true;
+    }
     return false;
   }
 
@@ -2031,8 +2677,81 @@ export class HolisticTabsController {
       return true;
     }
     if (ds.hPtext) {
-      const k = ds.hPtext as 'archetype' | 'pronouns' | 'greeting' | 'bio';
+      const k = ds.hPtext as 'archetype' | 'pronouns' | 'greeting' | 'bio' | 'lore';
       d.personality[k] = el.value;
+      return true;
+    }
+    if (ds.hStoryText) {
+      const s = ensureStoryProfile(d);
+      const k = ds.hStoryText as 'worldName' | 'faction' | 'occupation' | 'homeLocation' | 'want' | 'need' | 'fear' | 'flaw' | 'arcSummary';
+      s[k] = el.value;
+      if (k === 'homeLocation') s.npcBehavior.homeZone = el.value;
+      return true;
+    }
+    if (ds.hStorySelect === 'preferredGaitStyle' && el instanceof HTMLSelectElement) {
+      const s = ensureStoryProfile(d);
+      s.preferredGaitStyle = el.value as GaitStyleId;
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNpcSelect && el instanceof HTMLSelectElement) {
+      const s = ensureStoryProfile(d);
+      if (ds.hNpcSelect === 'routine') s.npcBehavior.routine = el.value as NpcRoutineId;
+      else if (ds.hNpcSelect === 'socialAttitude') s.npcBehavior.socialAttitude = el.value as NpcSocialAttitude;
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hNpcSlider && el instanceof HTMLInputElement) {
+      const s = ensureStoryProfile(d);
+      const v = parseFloat(el.value);
+      if (ds.hNpcSlider === 'talkativeness') s.npcBehavior.talkativeness = v;
+      else if (ds.hNpcSlider === 'reactivity') s.npcBehavior.reactivity = v;
+      el.style.setProperty('--fill', `${v * 100}%`);
+      const out = el.parentElement?.querySelector('output');
+      if (out) out.textContent = `${Math.round(v * 100)}%`;
+      return true;
+    }
+    if (ds.hNpcTopics !== undefined) {
+      const s = ensureStoryProfile(d);
+      s.npcBehavior.topics = el.value.split(';').map((x) => x.trim()).filter(Boolean);
+      return true;
+    }
+    if (ds.hRelDraft) {
+      if (ds.hRelDraft === 'name') this.relDraftName = el.value;
+      else if (ds.hRelDraft === 'kind') this.relDraftKind = el.value;
+      else if (ds.hRelDraft === 'dynamic') this.relDraftDynamic = el.value;
+      return true;
+    }
+    if (ds.hNoteKind !== undefined && el instanceof HTMLSelectElement) {
+      this.noteDraftKind = el.value as CharacterNoteKind;
+      return true;
+    }
+    if (ds.hNoteTitle !== undefined) {
+      this.noteDraftTitle = el.value;
+      return true;
+    }
+    if (ds.hNoteBody !== undefined) {
+      this.noteDraftBody = el.value;
+      return true;
+    }
+    if (ds.hVoiceEndpoint !== undefined) {
+      this.voiceStudio.localTtsEndpoint = el.value;
+      return true;
+    }
+    if (ds.hVoiceFx !== undefined && el instanceof HTMLSelectElement) {
+      this.voiceStudio.voiceFxPreset = el.value as VoiceEffectId;
+      return true;
+    }
+    if (ds.hCueNewLabel !== undefined) {
+      this.newCueLabel = el.value;
+      return true;
+    }
+    if (ds.hCueNewText !== undefined) {
+      this.newCueText = el.value;
+      return true;
+    }
+    if (ds.hCueNewEmotion !== undefined && el instanceof HTMLSelectElement) {
+      this.newCueEmotion = el.value as EmotionId;
       return true;
     }
     return false;

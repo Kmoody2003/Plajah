@@ -182,13 +182,14 @@ const ICONS: Record<Tab, string> = {
   hair: '<path d="M5 14c0-6 3.2-9.5 7-9.5s7 3.5 7 9.5"/><path d="M5 14c0 3 1 5.5 2.5 6.5M19 14c0 3-1 5.5-2.5 6.5"/><path d="M8 8.5c2 1.6 6 1.6 8 0"/>',
   outfit: '<path d="M8.5 3.5 12 6l3.5-2.5L20 7l-2.2 3.6L16 9.6V20.5H8V9.6l-1.8 1L4 7z"/>',
   gear: '<circle cx="7.5" cy="14" r="3.2"/><circle cx="16.5" cy="14" r="3.2"/><path d="M10.7 14h2.6M4.3 13l1.5-4h12.4l1.5 4"/>',
+  story: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M8 7.5h8M8 11.5h6M8 15.5h5"/>',
   voice: '<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8.5 21h7"/>',
   rig: '<circle cx="12" cy="5" r="2"/><path d="M12 7v6M7 10l5 1 5-1M12 13l-3.5 7M12 13l3.5 7"/>',
   export: '<path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
 };
 const TAB_LABEL: Record<Tab, string> = {
   capture: 'Capture', looks: 'Looks', body: 'Body', face: 'Face', skin: 'Skin', hair: 'Hair',
-  outfit: 'Cloth', gear: 'Gear', voice: 'Voice', rig: 'Rig', export: 'Export',
+  outfit: 'Cloth', gear: 'Gear', story: 'Story', voice: 'Voice', rig: 'Rig', export: 'Export',
 };
 const FIGURE = '<svg viewBox="0 0 40 80"><circle cx="20" cy="9" r="7"/><path d="M9 20h22l-3 26h-4l-1.5 30h-5L16 46h-4z"/></svg>';
 
@@ -233,6 +234,8 @@ app.innerHTML = `
       `<button class="ad-view" data-view="${v}" aria-pressed="${v === state.view}">${l}</button>`).join('')}</div>
     <div class="ad-views" title="See hair springs, cloth and soft body move">${[['still', 'Still'], ['walk', 'Walk'], ['run', 'Run'], ['jump', 'Jump']].map(([v, l]) =>
       `<button class="ad-view" data-motion="${v}" aria-pressed="${v === 'still'}">${l}</button>`).join('')}</div>
+    <div class="ad-views" title="Studio cinema lookdev lighting">${[['portrait', 'Portrait'], ['golden', 'Golden'], ['daylight', 'Daylight'], ['stage', 'Stage']].map(([v, l]) =>
+      `<button class="ad-view" data-light-preset="${v}" aria-pressed="${v === 'portrait'}">${l}</button>`).join('')}</div>
     <div class="ad-spacer"></div><span class="ad-stat" id="stat"></span>
   </div>
   <div class="ad-cta">
@@ -276,6 +279,38 @@ key.shadow.bias = -0.0004; key.shadow.radius = 4;
 scene.add(key);
 const rimL = new THREE.DirectionalLight(0xb44ad9, 0.55); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
 const rimR = new THREE.DirectionalLight(0xff2f7d, 0.35); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
+// Dimensional studio beauty fill & warm reflector bounce so faces, eyes, teeth & cloth look sculpted and luminous
+const fill = new THREE.DirectionalLight(0xeaf2ff, 0.78); fill.position.set(-2.2, 2.0, 2.3); scene.add(fill);
+const bounce = new THREE.DirectionalLight(0xffe9d8, 0.38); bounce.position.set(0.15, 0.35, 1.9); scene.add(bounce);
+type LightingPresetId = 'portrait' | 'golden' | 'daylight' | 'stage';
+const LIGHTING_PRESETS: Record<LightingPresetId, {
+  keyCol: number; keyInt: number; keyPos: [number, number, number];
+  fillCol: number; fillInt: number;
+  bounceCol: number; bounceInt: number;
+  rimLCol: number; rimLInt: number;
+  rimRCol: number; rimRInt: number;
+  envInt: number; exposure: number;
+}> = {
+  portrait: { keyCol: 0xfff3e8, keyInt: 1.95, keyPos: [1.55, 3.05, 2.45], fillCol: 0xe8f1ff, fillInt: 0.78, bounceCol: 0xffe8d6, bounceInt: 0.38, rimLCol: 0xc27ce6, rimLInt: 0.58, rimRCol: 0xff6b9d, rimRInt: 0.36, envInt: 0.44, exposure: 0.94 },
+  golden: { keyCol: 0xffcfa0, keyInt: 2.25, keyPos: [2.4, 2.15, 1.95], fillCol: 0x9ec0f0, fillInt: 0.62, bounceCol: 0xffb984, bounceInt: 0.48, rimLCol: 0xff924c, rimLInt: 0.72, rimRCol: 0x7b5cd6, rimRInt: 0.34, envInt: 0.42, exposure: 0.96 },
+  daylight: { keyCol: 0xfffbf4, keyInt: 2.05, keyPos: [1.1, 3.6, 2.3], fillCol: 0xdcecff, fillInt: 0.92, bounceCol: 0xf0ece6, bounceInt: 0.42, rimLCol: 0xe4f0ff, rimLInt: 0.45, rimRCol: 0xfff5e8, rimRInt: 0.35, envInt: 0.58, exposure: 0.95 },
+  stage: { keyCol: 0xfff0e4, keyInt: 1.85, keyPos: [1.6, 3.2, 2.4], fillCol: 0xd8c8ff, fillInt: 0.44, bounceCol: 0xffd2e0, bounceInt: 0.24, rimLCol: 0xb44ad9, rimLInt: 0.88, rimRCol: 0xff2f7d, rimRInt: 0.62, envInt: 0.36, exposure: 0.91 },
+};
+let activeLightingPreset: LightingPresetId = 'portrait';
+function setLightingPreset(id: LightingPresetId) {
+  if (!(id in LIGHTING_PRESETS)) return;
+  activeLightingPreset = id;
+  const p = LIGHTING_PRESETS[id];
+  key.color.setHex(p.keyCol);
+  key.position.set(p.keyPos[0], p.keyPos[1], p.keyPos[2]);
+  fill.color.setHex(p.fillCol);
+  bounce.color.setHex(p.bounceCol);
+  rimL.color.setHex(p.rimLCol);
+  rimR.color.setHex(p.rimRCol);
+  document.querySelectorAll<HTMLButtonElement>('[data-light-preset]').forEach((b) =>
+    b.setAttribute('aria-pressed', String(b.dataset.lightPreset === id)),
+  );
+}
 splatStage = new SplatPreviewStage(scene);
 creatureStage = new CreaturePreviewStage(scene);
 
@@ -480,13 +515,16 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
   if (!poser || !sceneRoot) return;
   mClock += dt;
   const springs = dresser?.springs;
+  const storyMotion = holisticTabs.currentStoryMotionProfile();
   if (motion === 'still') {
     if (!noBlink) {
-      // MetaHuman living breathing idle + Plajah Emotional Performance acting + layered speech beat gestures
-      poser.idle(mClock, emoFrame ? {
-        energy: 0.72 + emoFrame.bodyActing.breathDepth * 0.75,
-        breathRate: emoFrame.bodyActing.breathRateHz * Math.PI * 2,
-      } : undefined);
+      // MetaHuman living breathing idle + Story poise/openness + Plajah Emotional Performance acting + layered speech beat gestures
+      poser.idle(mClock, {
+        energy: emoFrame ? 0.72 + emoFrame.bodyActing.breathDepth * 0.75 : 1.0,
+        breathRate: emoFrame ? emoFrame.bodyActing.breathRateHz * Math.PI * 2 : 1.45,
+        poise: storyMotion.idlePoise,
+        openness: storyMotion.idleOpenness,
+      });
       const actLevel = Math.max(talkLevel, emoFrame ? emoFrame.bodyActing.gestureIntensity * 0.42 : 0);
       if (actLevel > 0.06) {
         const gestureWeight = Math.min(1, talkLevel > 0.04 ? talkLevel * 1.5 : (emoFrame?.bodyActing.gestureIntensity ?? 0) * 0.55);
@@ -562,7 +600,7 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
   }
   const forceAmp = 0.78 + 0.22 * state.gaitForce;
   const amp = (run ? 0.94 : motion === 'walk' ? (gait ? Math.max(0.62, Math.min(1.0, 0.65 + gait.armSwing * 0.45)) : 0.80) : 0) * Math.min(1.18, forceAmp);
-  poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
+  poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock, sex: state.sliders.sex, gaitStyle: storyMotion.gaitStyle });
   if ((talkLevel > 0.04 || (emoFrame && emoFrame.bodyActing.gestureIntensity > 0.55)) && motion === 'walk') {
     // Layered upper-body speaking & emotional gestures seamlessly blended over lower-body walking locomotion!
     const w = talkLevel > 0.04 ? Math.min(0.75, talkLevel * 1.15) : Math.min(0.45, (emoFrame?.bodyActing.gestureIntensity ?? 0) * 0.55);
@@ -903,6 +941,10 @@ function renderPanel() {
   if (t !== 'face') faceTools.setOverlayVisible(false);
   if (t === 'capture') {
     const c = holisticTabs.captureHtml();
+    ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
+    pb.innerHTML = c.body;
+  } else if (t === 'story') {
+    const c = holisticTabs.storyHtml();
     ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
     pb.innerHTML = c.body;
   } else if (t === 'voice') {
@@ -1310,6 +1352,7 @@ app.addEventListener('click', (e) => {
   }
   else if (d.view) setView(d.view as keyof typeof VIEWS);
   else if (d.motion) setMotion(d.motion as typeof motion);
+  else if (d.lightPreset) { setLightingPreset(d.lightPreset as LightingPresetId); toast(`Studio Lighting: ${el.textContent?.trim() ?? d.lightPreset}`); }
   else if (el.dataset.sculptReset !== undefined) { for (const c of SCULPT) if (c.face) delete state.sculpt[c.id]; applyBody(); renderPanel(); }
   else if (d.animal) { loadAnimalBase(d.animal); renderPanel(); }
   else if (d.animalAction) {
@@ -2027,11 +2070,14 @@ function frame() {
   const ratio = Math.min(budget.maxPixelRatio, nativeRatio * autoPreviewScale);
   if (!inCaptureRender) {
     const cin = budget.cinematicLightWeight;
-    key.intensity += (1.90 + cin * 0.36 - key.intensity) * Math.min(1, dt * 8);
-    rimL.intensity += (0.55 + cin * 0.42 - rimL.intensity) * Math.min(1, dt * 8);
-    rimR.intensity += (0.35 + cin * 0.32 - rimR.intensity) * Math.min(1, dt * 8);
-    scene.environmentIntensity += (0.35 + cin * 0.16 - scene.environmentIntensity) * Math.min(1, dt * 8);
-    renderer.toneMappingExposure += (0.90 + cin * 0.08 - renderer.toneMappingExposure) * Math.min(1, dt * 8);
+    const lp = LIGHTING_PRESETS[activeLightingPreset];
+    key.intensity += (lp.keyInt + cin * 0.30 - key.intensity) * Math.min(1, dt * 8);
+    fill.intensity += (lp.fillInt + cin * 0.12 - fill.intensity) * Math.min(1, dt * 8);
+    bounce.intensity += (lp.bounceInt + cin * 0.08 - bounce.intensity) * Math.min(1, dt * 8);
+    rimL.intensity += (lp.rimLInt + cin * 0.34 - rimL.intensity) * Math.min(1, dt * 8);
+    rimR.intensity += (lp.rimRInt + cin * 0.26 - rimR.intensity) * Math.min(1, dt * 8);
+    scene.environmentIntensity += (lp.envInt + cin * 0.14 - scene.environmentIntensity) * Math.min(1, dt * 8);
+    renderer.toneMappingExposure += (lp.exposure + cin * 0.06 - renderer.toneMappingExposure) * Math.min(1, dt * 8);
   }
   if(Math.abs(renderer.getPixelRatio()-ratio)>.001)renderer.setPixelRatio(ratio);
   const nowSec = performance.now() * 0.001;
@@ -2381,6 +2427,8 @@ const holisticTabs = new HolisticTabsController({
     const savedKey = { col: key.color.clone(), int: key.intensity, pos: key.position.clone() };
     const savedRimL = { col: rimL.color.clone(), int: rimL.intensity, pos: rimL.position.clone() };
     const savedRimR = { col: rimR.color.clone(), int: rimR.intensity, pos: rimR.position.clone() };
+    const savedFillInt = fill.intensity;
+    const savedBounceInt = bounce.intensity;
     const savedExpr = face ? { ...face.expression } : {};
     const hidden: THREE.Object3D[] = [];
     scene.children.forEach((o) => {
@@ -2397,6 +2445,7 @@ const holisticTabs = new HolisticTabsController({
     key.color.setHex(0xffffff); key.intensity = 1.35;
     rimL.color.setHex(0xffffff); rimL.intensity = 0.62;
     rimR.color.setHex(0xffffff); rimR.intensity = 0.48;
+    fill.intensity = 0; bounce.intensity = 0;
     camera.clearViewOffset();
     const hHead = headHeight();
     const camAngles: Partial<Record<SheetViewRole, { yaw: number; head: boolean; expr?: string }>> = {
@@ -2461,6 +2510,7 @@ const holisticTabs = new HolisticTabsController({
       key.color.copy(savedKey.col); key.intensity = savedKey.int; key.position.copy(savedKey.pos);
       rimL.color.copy(savedRimL.col); rimL.intensity = savedRimL.int; rimL.position.copy(savedRimL.pos);
       rimR.color.copy(savedRimR.col); rimR.intensity = savedRimR.int; rimR.position.copy(savedRimR.pos);
+      fill.intensity = savedFillInt; bounce.intensity = savedBounceInt;
       hidden.forEach((o) => { o.visible = true; });
       inCaptureRender = false;
       camera.fov = savedFov;
@@ -2647,4 +2697,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, get teethRig() { return teethRig; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, get teethRig() { return teethRig; }, setLightingPreset, get voiceStudio() { return holisticTabs.voiceStudio; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

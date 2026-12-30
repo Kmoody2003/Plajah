@@ -165,6 +165,40 @@ const playerSave = {
         res.end();
       }
     });
+    // Persistent recorded voice-line takes (outside git-tracked public/ so actor recordings stay local cleanly)
+    server.middlewares.use('/__voice-takes', async (req, res) => {
+      const fs = await import('node:fs');
+      const os = await import('node:os');
+      const path = await import('node:path');
+      const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+      if (!rel || rel.includes('..') || !/^[a-z0-9._-]+\.(webm|wav|m4a|mp3|ogg)$/i.test(rel)) {
+        res.statusCode = 400;
+        res.end();
+        return;
+      }
+      const dir = fs.existsSync('D:/Plajah Runtime/avatar') ? 'D:/Plajah Runtime/avatar/voice-takes' : path.join(os.tmpdir(), 'plajah-voice-takes');
+      const full = path.join(dir, rel);
+      if (req.method === 'POST') {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(full, Buffer.concat(chunks));
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: true, url: `/__voice-takes/${encodeURIComponent(rel)}` }));
+        return;
+      }
+      if (req.method === 'GET') {
+        if (!fs.existsSync(full)) { res.statusCode = 404; res.end(); return; }
+        const ext = rel.toLowerCase().split('.').pop();
+        const mime = ext === 'wav' ? 'audio/wav' : ext === 'm4a' ? 'audio/mp4' : ext === 'mp3' ? 'audio/mpeg' : ext === 'ogg' ? 'audio/ogg' : 'audio/webm';
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'no-store');
+        fs.createReadStream(full).pipe(res);
+        return;
+      }
+      res.statusCode = 405;
+      res.end();
+    });
     // Persistent Plajah Motion, Acting & Emotional Performance Capture Dataset (`playkit/character/performanceDataset.json`)
     server.middlewares.use('/__performance-dataset', async (req, res) => {
       const fs = await import('node:fs');

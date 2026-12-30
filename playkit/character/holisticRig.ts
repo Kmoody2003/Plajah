@@ -14,6 +14,7 @@
 import type { AvatarConfig } from '../avatar/bodyKit';
 import type { OutfitSelection } from '../avatar/wardrobe/catalog';
 import type { HairSheetProfile } from '../avatar/wardrobe/hairEngine';
+import { createDefaultStoryProfile, type HolisticStoryProfile } from './characterStoryStudio';
 
 export const HOLISTIC_CHARACTER_SCHEMA = 'plajah.character/2' as const;
 export const HOLISTIC_STORAGE_KEY = 'plajah.character.rig.v2';
@@ -157,6 +158,20 @@ export interface HolisticPersonalityRig {
   themeHue: number;
 }
 
+export interface VoiceTakeMeta {
+  id: string;
+  cueId: string;
+  label: string;
+  text: string;
+  source: 'mic_record' | 'model_synth' | 'imported';
+  emotion: string;
+  durationSec: number;
+  isHero?: boolean;
+  /** Audio URL (`/__voice-takes/...`), blob URL, or compact data URI for small clips. */
+  audioRef?: string;
+  createdAt: number;
+}
+
 export interface PlajahCharacterDoc {
   schema: typeof HOLISTIC_CHARACTER_SCHEMA;
   id: string;
@@ -247,6 +262,10 @@ export interface PlajahCharacterDoc {
   };
   voice: HolisticVoiceRig;
   personality: HolisticPersonalityRig;
+  /** Connected Story Bible, Writer's Notebook, Cast Tier & In-Game NPC Base-Interaction Profile. */
+  story?: HolisticStoryProfile;
+  /** Recorded & model-synthesized vocal takes attached to this character rig. */
+  voiceTakes?: VoiceTakeMeta[];
   exports: {
     heroGlb?: string;
     webGlb?: string;
@@ -334,10 +353,24 @@ export function buildHolisticSystemPrompt(doc: PlajahCharacterDoc): string {
   ].join(', ');
   const never = p.speechStyle.neverSays.length ? ` Never use these phrases: ${p.speechStyle.neverSays.join('; ')}.` : '';
   const phrases = p.speechStyle.catchphrases.length ? ` Occasional natural phrasing: ${p.speechStyle.catchphrases.slice(0, 4).join(' | ')}.` : '';
+  const s = doc.story;
+  const pinnedNotes = (s?.notebook ?? [])
+    .filter((n) => n.pinned && n.body.trim())
+    .slice(0, 3)
+    .map((n) => `${n.title}: ${n.body.trim()}`)
+    .join(' | ');
+  const storyLines = s ? [
+    `Cast tier: ${s.castTier}${s.occupation ? `, Occupation: ${s.occupation}` : ''}${s.faction ? `, Faction: ${s.faction}` : ''}${s.homeLocation ? `, Home: ${s.homeLocation}` : ''}.`,
+    s.want ? `Core want: ${s.want}` : '',
+    s.fear ? `Core fear: ${s.fear}` : '',
+    s.npcBehavior?.enabled ? `In-game social stance: ${s.npcBehavior.socialAttitude} (routine: ${s.npcBehavior.routine}, knows about: ${s.npcBehavior.topics.slice(0, 3).join('; ')}).` : '',
+    pinnedNotes ? `Author notes: ${pinnedNotes}` : '',
+  ] : [];
   return [
     `You are ${doc.name} (${p.pronouns}), a fictional AI character persona${p.archetype ? ` (${p.archetype}${p.tradition ? `, ${p.tradition}` : ''})` : ''} on Plajah.`,
     p.bio ? `Identity: ${p.bio}` : '',
     p.lore ? `World & Canon: ${p.lore}` : '',
+    ...storyLines,
     `Temperament: ${traits}. Reply in ${p.speechStyle.sentences} sentences suitable for live spoken conversation.${phrases}${never}`,
     v.voiceDesignPrompt ? `Vocal delivery cue: ${v.voiceDesignPrompt}` : '',
     'Always stay honest about being a fictional AI character if asked directly; never claim to be a real living person.',
@@ -455,6 +488,8 @@ export function createDefaultHolisticCharacter(id = 'char-new', name = 'Characte
       accountEnabled: false,
       themeHue: 275,
     },
+    story: createDefaultStoryProfile(name, 'hero'),
+    voiceTakes: [],
     exports: {},
   };
 }

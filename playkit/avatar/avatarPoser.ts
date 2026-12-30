@@ -12,7 +12,19 @@ const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new TH
 const _q = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qr = new THREE.Quaternion();
 const _v = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _s = new THREE.Vector3();
 
-export interface WalkState { phase: number; amp: number; run: boolean; air: number; speed: number; t: number }
+export type GaitStyleId = 'natural' | 'confident_stride' | 'athletic' | 'casual_relaxed' | 'guarded_cautious';
+export interface WalkState {
+  phase: number;
+  amp: number;
+  run: boolean;
+  air: number;
+  speed: number;
+  t: number;
+  /** Optional body sex slider (`0 = feminine .. 1 = masculine`) for subtle anatomical pelvic & foot-track calibration. */
+  sex?: number;
+  /** Optional personality-driven movement style derived from character story/traits. */
+  gaitStyle?: GaitStyleId;
+}
 export interface IdleOptions {
   /** Overall expressiveness / breathing & sway scale (default 1.0). */
   energy?: number;
@@ -22,6 +34,10 @@ export interface IdleOptions {
   handCurl?: number;
   /** Subtle hip weight-shift amplitude multiplier (default 1.0). */
   weightShift?: number;
+  /** Character poise / confidence (`-1` guarded/slouched .. `0` natural .. `+1` tall poised sternum). */
+  poise?: number;
+  /** Social openness (`-1` closed/guarded shoulders .. `+1` open welcoming chest/arms). */
+  openness?: number;
 }
 export interface SpeechGestureState {
   /** Monotonic animation clock in seconds. */
@@ -444,14 +460,16 @@ export class ContractPoser {
     const rate = opts.breathRate ?? 1.45;
     const shiftMul = opts.weightShift ?? 1.0;
     const handCurl = opts.handCurl ?? 0.30;
+    const poise = Math.max(-1, Math.min(1, opts.poise ?? 0));
+    const openness = Math.max(-1, Math.min(1, opts.openness ?? 0));
 
     // Multi-harmonic natural respiration (smooth inhale, softer prolonged exhale)
     const bRaw = Math.sin(t * rate) + 0.18 * Math.sin(t * rate * 2 - 0.6);
     const breath = bRaw * 0.015 * energy;
 
-    // Slow figure-8 contra-posto pelvic weight shift + subtle natural turn
-    const sway = (Math.sin(t * 0.42) * 0.020 + Math.sin(t * 0.19 + 1.1) * 0.008) * energy * shiftMul;
-    const yaw = Math.sin(t * 0.31 + 0.7) * 0.022 * energy * shiftMul;
+    // Non-periodic contra-posto pelvic weight shift (irrational frequency mix avoids robotic loops)
+    const sway = (Math.sin(t * 0.37) * 0.022 + Math.sin(t * 0.173 + 1.1) * 0.010 + Math.cos(t * 0.089) * 0.005) * energy * shiftMul;
+    const yaw = (Math.sin(t * 0.29 + 0.7) * 0.022 + Math.sin(t * 0.131 + 2.1) * 0.009) * energy * shiftMul;
     this.turn('hips', Z, sway);
     this.turn('hips', Y, yaw);
     // Opposing spinal S-curve keeps ribcage & shoulders poised level over shifting hips
@@ -460,13 +478,18 @@ export class ContractPoser {
     this.turn('spine', Y, -yaw * 0.45);
     this.turn('upperChest', Y, -yaw * 0.35);
 
-    // Ribcage expansion + subtle clavicle inhale lift (unmistakable living human breathing cue!)
-    this.turn('spine', X, 0.015 + breath * 0.72);
-    this.turn('chest', X, -breath * 0.45);
+    // Ribcage expansion + personality poise (confident lifted sternum vs guarded soft curl) + subtle clavicle inhale lift
+    this.turn('spine', X, 0.015 - poise * 0.024 + breath * 0.72);
+    this.turn('chest', X, -poise * 0.026 - openness * 0.018 - breath * 0.45);
     this.turn('upperChest', X, -breath * 0.35);
     const clavLift = Math.max(-0.015, breath * 0.95);
+    const shRoll = -openness * 0.042; // negative openness rolls shoulders softly inward; positive opens chest
     this.turn('leftShoulder', Z, clavLift - sway * 0.18);
     this.turn('rightShoulder', Z, -clavLift - sway * 0.18);
+    if (Math.abs(shRoll) > 1e-4) {
+      this.turn('leftShoulder', Y, -shRoll);
+      this.turn('rightShoulder', Y, shRoll);
+    }
 
     // Grounded legs: subtle weight-bearing knee softness, body-aware thigh clearance & ankle counter-balance
     const weightL = Math.max(0, sway * 1.4);
@@ -522,6 +545,11 @@ export class ContractPoser {
     const back = w.speed < -0.05;
     const moveBlend = Math.min(1, Math.abs(w.speed) / 1.4);
     const ground = 1 - w.air;
+    const sex = Math.max(0, Math.min(1, w.sex ?? 0.5));
+    const femFactor = Math.max(0, 1 - sex * 1.35);
+    const style = w.gaitStyle ?? 'natural';
+    const styleArmMul = style === 'guarded_cautious' ? 0.66 : style === 'confident_stride' ? 1.12 : style === 'athletic' ? 1.16 : style === 'casual_relaxed' ? 0.88 : 1.0;
+    const styleChestLift = style === 'confident_stride' ? -0.032 : style === 'guarded_cautious' ? 0.034 : style === 'athletic' ? 0.015 : 0;
     // Scale clinical gait curves smoothly by stride vigor (`w.amp` 0..1; 0.55..1.0 covers stroll -> brisk walk/run)
     const vigor = Math.min(1.15, Math.max(0, w.amp * (w.run ? 1.05 : 1.28))) * ground;
     // Left-leg normalized stride phase u ∈ [0, 1): aligned with Plajah phase convention (phase = π/2 → u = 0 left heel-strike, 3π/2 → u = 0.5 right heel-strike)
@@ -532,23 +560,23 @@ export class ContractPoser {
     const sL = Math.sin(twoPiU); // +1 at left mid-stance, -1 at right mid-stance
     const breath = Math.sin(w.t * (w.run ? 3.4 : 1.8)) * (w.run ? 0.020 : 0.011);
 
-    // Pelvic yaw (Ry < 0 moves left hip +X FORWARD +Z at left heel strike cL=+1!) & stance pelvic list (Rz > 0 lifts left hip in left mid-stance!)
-    const hipYaw = -cL * (w.run ? 0.115 : 0.088) * vigor;
-    const hipList = sL * (w.run ? 0.055 : 0.052) * vigor;
+    // Pelvic yaw & figure-8 stance pelvic list (subtle anatomical calibration for feminine vs masculine gait)
+    const hipYaw = -cL * (w.run ? 0.115 : 0.088 + femFactor * 0.016) * vigor;
+    const hipList = sL * (w.run ? 0.055 : 0.052 + femFactor * 0.014) * vigor;
     // Gentle anterior pelvic tilt + double-frequency stride cushion dip
     const hipPitch = (w.run ? 0.095 : 0.030) * moveBlend + Math.cos(twoPiU * 2) * (w.run ? 0.025 : 0.012) * vigor;
     this.turn('hips', Y, hipYaw);
     this.turn('hips', Z, hipList);
     this.turn('hips', X, hipPitch);
 
-    // Spine & thorax: natural athletic forward lean + opposing counter-list + opposing thoracic counter-rotation
-    const lean = (w.run ? 0.155 : 0.038) * moveBlend;
+    // Spine & thorax: natural athletic forward lean + personality poise + opposing counter-list & thoracic twist
+    const lean = (w.run ? 0.155 : 0.038 + styleChestLift) * moveBlend;
     this.turn('spine', X, lean * 0.52 + breath);
-    this.turn('chest', X, lean * 0.48 - breath * 0.45);
+    this.turn('chest', X, lean * 0.48 + styleChestLift * 0.55 - breath * 0.45);
     this.turn('spine', Z, -hipList * 0.58);
     this.turn('chest', Z, -hipList * 0.42);
     this.turn('spine', Y, -hipYaw * 0.65);
-    this.turn('chest', Y, -hipYaw * 0.78);
+    this.turn('chest', Y, -hipYaw * (0.78 - femFactor * 0.08));
     this.turn('upperChest', Y, -hipYaw * 0.52);
 
     // Head & neck gaze stabilization keeps eyes smoothly level & forward despite hip/thorax counter-twist
@@ -571,7 +599,7 @@ export class ContractPoser {
 
       // Clinical hip flexion/extension + stance-list compensation & narrow natural human foot track
       const hipFlex = sampleCyclicCurve(u, hipCurve) * vigor + w.air * 0.52;
-      const trackAdduct = (w.run ? 0.028 : 0.032) * ground - this.posture.legStance * 0.85;
+      const trackAdduct = (w.run ? 0.028 : 0.032 + femFactor * 0.014) * ground - this.posture.legStance * 0.85;
       this.turn(`${side}UpperLeg`, X, -hipFlex);
       this.turn(`${side}UpperLeg`, Z, -hipList * 0.85 - k * trackAdduct);
 
@@ -586,11 +614,12 @@ export class ContractPoser {
       this.turn(`${side}Foot`, Z, k * trackAdduct * 0.85);
       if (this.has(`${side}Toes`)) this.turn(`${side}Toes`, X, toes);
 
-      // Natural opposing arm pendulum + subtle clavicle glide + phase-lagged elbow flexion!
-      const armFwd = sampleCyclicCurve(u, armCurve) * vigor; // + = arm forward (-X turn), - = arm back (+X turn)
-      const armLag = sampleCyclicCurve(u - 0.10, armCurve) * vigor;
+      // Natural opposing arm pendulum + subtle clavicle glide + phase-lagged elbow & wrist secondary follow-through!
+      const armFwd = sampleCyclicCurve(u, armCurve) * vigor * styleArmMul; // + = arm forward (-X turn), - = arm back (+X turn)
+      const armLag = sampleCyclicCurve(u - 0.10, armCurve) * vigor * styleArmMul;
+      const wristLag = sampleCyclicCurve(u - 0.18, armCurve) * vigor * styleArmMul;
       // Clavicle glides softly forward (-k about +Y moves left +X clavicle toward +Z!) with arm swing + relaxed shoulder drop
-      this.turn(`${side}Shoulder`, Y, -k * armFwd * 0.24);
+      this.turn(`${side}Shoulder`, Y, -k * armFwd * 0.24 + (style === 'guarded_cautious' ? -k * 0.05 : 0));
       this.turn(`${side}Shoulder`, Z, k * (-0.016 + breath * 0.55 + Math.max(0, armFwd) * 0.05));
       this.turn(`${side}UpperArm`, Z, -k * armDrop);
       // Slight inward natural elbow tracking as arm swings forward (hands stay naturally near hip/rib plane!)
@@ -604,8 +633,9 @@ export class ContractPoser {
       this.turn(`${side}LowerArm`, X, -elbowFlex);
       // Subtle inward forearm convergence toward sternum in run and hips in walk
       this.turn(`${side}LowerArm`, Y, -k * (w.run ? 0.16 : 0.07));
-      // Subtle forearm neutral pronation & relaxed wrist line
-      this.turn(`${side}Hand`, Z, k * (w.run ? 0.10 : 0.06));
+      // Organic wrist inertial follow-through eliminates stiff puppet hands!
+      this.turn(`${side}Hand`, X, -(wristLag - armLag) * (w.run ? 0.35 : 0.42));
+      this.turn(`${side}Hand`, Z, k * (w.run ? 0.10 : 0.06 + femFactor * 0.03));
       this.turn(`${side}Hand`, Y, -k * (w.run ? 0.14 : 0.05));
     }
 
@@ -745,16 +775,20 @@ export class ContractPoser {
     const clearX = this.posture.armAbduct * 0.24;
 
     for (const side of sides) {
+      // Natural conversational asymmetry: dominant right hand leads; support left hand joins smoothly on stronger
+      // emphasis peaks with organic phrasing lag (real humans rarely wave both hands identically in sync!)
+      const isSupportHand = sides.length === 2 && side === 'left';
+      const handWeight = isSupportHand ? Math.max(0.32, Math.min(1, (emphasis - 0.12) * 1.35)) : 1.0;
       const sgn = side === 'left' ? 1 : -1;
-      const phOff = side === 'left' ? 0 : 1.7;
-      const arcX = Math.sin(t * 1.55 + phOff) * 0.042 * amp;
-      const arcY = (Math.sin(t * 2.65 + phOff) * 0.034 + emphasis * 0.095) * amp;
-      const arcZ = (Math.cos(t * 1.9 + phOff) * 0.026 + emphasis * 0.068) * amp;
+      const phOff = side === 'left' ? 2.15 : 0;
+      const arcX = Math.sin(t * 1.37 + phOff) * 0.044 * amp * handWeight;
+      const arcY = (Math.sin(t * 2.23 + phOff) * 0.032 + emphasis * 0.095 * handWeight) * amp;
+      const arcZ = (Math.cos(t * 1.71 + phOff) * 0.026 + emphasis * 0.068 * handWeight) * amp;
 
       const wrist = new THREE.Vector3(
         hips.x + sgn * (0.18 + clearX) + arcX * sgn,
-        hips.y + 0.14 + (chest.y - hips.y) * 0.22 + arcY,
-        hips.z + 0.21 + arcZ,
+        hips.y + (isSupportHand ? 0.07 : 0.15) + (chest.y - hips.y) * (isSupportHand ? 0.10 : 0.26) + arcY,
+        hips.z + (isSupportHand ? 0.14 : 0.23) + arcZ,
       );
       this.engageClavicle(side, wrist);
       this.ik(
