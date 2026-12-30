@@ -1,0 +1,40 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as WebIFC from 'web-ifc';
+import { newDrawing, addEntities, wallsFrom } from '../services/cad/draft';
+import { withUids } from '../services/cad/levels';
+import { writeIfc } from '../services/cad/ifcWrite';
+import { parseIfc } from '../services/cad/ifc';
+import { bimTo3D } from '../services/cad/bim3d';
+import { checkIds, readIds } from '../services/cad/ids';
+
+const plan = withUids(addEntities(newDrawing('House.dxf'), wallsFrom([[0, 0], [8000, 0], [8000, 6000], [0, 6000]], 200, 2700, 'A-WALL', 1, true)));
+const text = writeIfc(plan), walls = [...text.matchAll(/^(#\d+)=IFCWALL\(/gm)].map(x => x[1]), g = (i: number) => `'${String(i).padStart(22, '0')}'`;
+const extra = `#90001=IFCCLASSIFICATION($,$,$,'Uniclass 2015',$,$,$);
+#90002=IFCCLASSIFICATIONREFERENCE($,'EF_25','Walls',#90001,$,$);
+#90003=IFCCLASSIFICATIONREFERENCE($,'EF_25_10','Wall structure',#90002,$,$);
+#90004=IFCRELASSOCIATESCLASSIFICATION(${g(1)},$,$,$,(${walls[0]},${walls[1]}),#90003);
+#90005=IFCMATERIAL('Brick',$,'masonry');
+#90006=IFCMATERIALLAYER(#90005,100.,$,'Outer',$,$,$);
+#90007=IFCMATERIALLAYERSET((#90006),'Cavity wall',$);
+#90008=IFCMATERIALLAYERSETUSAGE(#90007,.AXIS2.,.POSITIVE.,0.,$);
+#90009=IFCRELASSOCIATESMATERIAL(${g(2)},$,$,$,(${walls[0]}),#90008);
+#90010=IFCWALLTYPE(${g(3)},$,'W1',$,$,$,$,$,$,.SHEAR.);
+#90011=IFCRELDEFINESBYTYPE(${g(4)},$,$,$,(${walls[1]}),#90010);
+#90012=IFCMATERIAL('Timber',$,$);
+#90013=IFCRELASSOCIATESMATERIAL(${g(5)},$,$,$,(#90010),#90012);
+`;
+const S = (t: string) => `<ids:simpleValue>${t}</ids:simpleValue>`, rule = (body: string, on = `<ids:entity><ids:name>${S('IFCWALL')}</ids:name></ids:entity>`) => readIds(`<ids:ids xmlns:ids="http://standards.buildingsmart.org/IDS"><ids:info><ids:title>T</ids:title></ids:info><ids:specifications><ids:specification name="R"><ids:applicability minOccurs="0" maxOccurs="unbounded">${on}</ids:applicability><ids:requirements>${body}</ids:requirements></ids:specification></ids:specifications></ids:ids>`).specs;
+const open = async () => { const api = new WebIFC.IfcAPI(); await api.Init(); return parseIfc(api, new TextEncoder().encode(text.replace(/ENDSEC;\s*END-ISO/, `${extra}ENDSEC;\nEND-ISO`)), 'x.ifc'); };
+
+test('classification, material, type and "part of" are read from IFC and checked', async () => {
+  const m = await open(); assert.deepEqual(m.warnings, []); const run = (b: string, on?: string) => { const r = checkIds(m, rule(b, on))[0]; return [r.passed, r.fails.length, r.notChecked.length]; };
+  const cls = (code?: string, sys = 'Uniclass 2015') => `<ids:classification>${code ? `<ids:value>${S(code)}</ids:value>` : ''}<ids:system>${S(sys)}</ids:system></ids:classification>`, mat = (v?: string) => `<ids:material>${v ? `<ids:value>${S(v)}</ids:value>` : ''}</ids:material>`, part = (c: string, rel = '') => `<ids:partOf${rel ? ` relation="${rel}"` : ''}><ids:entity><ids:name>${S(c)}</ids:name></ids:entity></ids:partOf>`;
+  assert.deepEqual(run(cls()), [2, 2, 0]); assert.deepEqual(run(cls('EF_25_10')), [2, 2, 0]); assert.deepEqual(run(cls('EF_25')), [2, 2, 0], 'a broader code counts'); assert.deepEqual(run(cls('EF_30')), [0, 4, 0]); assert.deepEqual(run(cls(undefined, 'OmniClass')), [0, 4, 0]);
+  assert.deepEqual(run(mat()), [2, 2, 0]); assert.deepEqual(run(mat('Brick')), [1, 3, 0]); assert.deepEqual(run(mat('masonry')), [1, 3, 0]); assert.deepEqual(run(mat('Timber')), [1, 3, 0], 'from its type');
+  assert.deepEqual(run(part('IFCBUILDINGSTOREY')), [4, 0, 0]); assert.deepEqual(run(part('IFCBUILDING')), [4, 0, 0], 'all the way up'); assert.deepEqual(run(part('IFCBUILDINGSTOREY', 'IFCRELCONTAINEDINSPATIALSTRUCTURE')), [4, 0, 0]); assert.deepEqual(run(part('IFCBUILDINGSTOREY', 'IFCRELASSIGNSTOGROUP')), [0, 4, 0]); assert.deepEqual(run(part('IFCROOF')), [0, 4, 0]);
+  const typed = `<ids:entity><ids:name>${S('IFCWALL')}</ids:name><ids:predefinedType>${S('SHEAR')}</ids:predefinedType></ids:entity>`; assert.deepEqual(run(mat('Timber'), typed), [1, 0, 0]);
+  assert.deepEqual(run(`<ids:attribute><ids:name>${S('PredefinedType')}</ids:name></ids:attribute>`), [4, 0, 0]); assert.deepEqual(run(`<ids:attribute><ids:name>${S('Description')}</ids:name></ids:attribute>`), [0, 4, 0]);
+  assert.deepEqual(run(cls('EF_30').replace('<ids:classification>', '<ids:classification cardinality="optional">')), [2, 2, 0], 'optional: right if it is there'); assert.deepEqual(run(cls('EF_25').replace('<ids:classification>', '<ids:classification cardinality="prohibited">')), [2, 2, 0]);
+});
+test('a drawing that never was an IFC file is not claimed to pass or fail', () => { const r = checkIds(bimTo3D(plan), rule('<ids:material/>'))[0]; assert.equal(r.verdict, 'not checked'); assert.equal(r.notChecked.length, 1); });

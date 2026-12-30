@@ -22,6 +22,10 @@ import { append, digestOf } from '../services/museion/ledger';
 import { createProofs, type Calendars } from '../services/ledger/publicProof';
 import { Refused, drop, link, newId, okId, param, pick, text } from './museionKit';
 import { addProjects, type FeedFetch } from './museionProjects';
+import type { LabKit } from './museionLab';
+import type { OsfHead } from '../services/museion/osf';
+import { addOsf, type RawFetch } from './museionOsf';
+import { addCampus, type CampusKit, type Token } from './museionCampus';
 import { livePlanNotify } from '../services/plan/liveDeps';
 import { notifyAssigned } from '../services/plan/notifyServer';
 import type { PlanKit } from '../services/museion/planLink';
@@ -38,8 +42,9 @@ export interface MuseionStore {
   latest: (collection: string, field: string, limit: number) => Promise<{ id: string; data: Record<string, any> }[]>;
 }
 export interface MuseionDeps {
+  osfFetch?: RawFetch; osf?: (id: string) => Promise<OsfHead | null>;
   limiter?: express.RequestHandler;
-  verify?: (token: string) => Promise<{ uid: string; isAnonymous: boolean } | null>;
+  verify?: (token: string) => Promise<Token | null>;
   nameOf?: (uid: string) => Promise<string | null>;
   admin?: express.RequestHandler[];
   store?: MuseionStore;
@@ -48,7 +53,10 @@ export interface MuseionDeps {
   calendars?: Calendars;
   feed?: FeedFetch;
   plan?: PlanKit;
+  /** look up a domain's text records */ txt?: CampusKit['txt'];
+  /** read a public ORCID record */ orcid?: CampusKit['orcid'];
   now?: () => number;
+  /** takes someone off a shared document */ revoke?: LabKit['revoke'];
 }
 const firestoreStore: MuseionStore = {
   get: fsGetVersioned, commit: fsCommit,
@@ -58,7 +66,7 @@ const firestoreStore: MuseionStore = {
 
 const PAPERS = 'museionPapers', CARDS = 'museionCards', CREDITS = 'museionCredits', SEALS = 'museionSeals';
 const MAX_DOC = 900_000; // Firestore's hard cap is 1 MiB per document
-const DAILY: Record<string, number> = { papers: 10, reviews: 20, replications: 20, concerns: 5, seals: 200, projects: 10, requests: 10, joins: 20, project: 1500, other: 60 };
+const DAILY: Record<string, number> = { papers: 10, reviews: 20, replications: 20, concerns: 5, seals: 200, projects: 10, imports: 20, pieces: 800, osf: 4000, requests: 10, joins: 20, project: 1500, campusWork: 500, campus: 5, orcid: 60, other: 60 };
 
 function readVersion(b: any, n: number, at: number): Version {
   const seals = Array.isArray(b?.seals) ? b.seals.map(String) : [];
@@ -80,6 +88,8 @@ export function createMuseionRouter(deps: MuseionDeps = {}) {
   const router = express.Router();
   const r = express.Router();
   if (deps.limiter) r.use(deps.limiter);
+  // An OSF project arrives in larger pieces than anything else here.
+  r.use(/^\/(api\/museion\/)?projects\/(import|[\w-]+\/(import\/\d+|refs|sign))$/, express.json({ limit: '1mb' }));
   r.use(express.json({ limit: '64kb' }));
   r.use((_req, _res, next) => { void proofs.tick(); next(); });
 
@@ -331,7 +341,9 @@ export function createMuseionRouter(deps: MuseionDeps = {}) {
     return { seals: (await store.find(SEALS, 'sha256', h)).map(x => ({ at: x.data.at, name: x.data.name, kind: x.data.kind })).sort((a, b) => a.at - b.at) };
   }));
 
-  addProjects(r, { store, now, member, reader, handle, spend, proofs, admin: deps.admin, feed: deps.feed, plan: deps.plan ?? { store: livePlanNotify.store, orgs: livePlanNotify.orgs, tell: (a, by) => notifyAssigned(a, by, livePlanNotify) } });
+  const projects = addProjects(r, { store, now, member, reader, handle, spend, proofs, revoke: deps.revoke, admin: deps.admin, feed: deps.feed, osf: deps.osf, plan: deps.plan ?? { store: livePlanNotify.store, orgs: livePlanNotify.orgs, tell: (a, by) => notifyAssigned(a, by, livePlanNotify) } });
+  addOsf(r, { member, spend, now, fetch: deps.osfFetch });
+  addCampus(r, { store, now, member, reader, handle, spend, proofs, admin: deps.admin, txt: deps.txt, orcid: deps.orcid, ...projects });
 
   router.use('/api/museion', r);
   return router;

@@ -58,6 +58,15 @@ export const CAD_TOOLS: ToolDef<CadToolDoc>[] = [
   tool({ id: 'scale', label: 'Scale', group: 'Change', level: 'pro', alias: 'SC', after: ['move', 'copy'], teach: { simple: 'Make it bigger or smaller.', pro: 'Scale about a base point by factor.' } }),
   tool({ id: 'mirror', label: 'Mirror', group: 'Change', level: 'pro', alias: 'MI', after: ['move', 'copy', 'rotate'], teach: { simple: 'Flip it, like in a mirror.', pro: 'Mirror across a two-point line.' } }),
   tool({ id: 'arc', label: 'Arc', group: 'Draw', level: 'pro', alias: 'A', after: ['circle'], teach: { simple: 'Draw part of a circle.', pro: 'Arc by centre, start, end.' } }),
+  tool({ id: 'ellipse', label: 'Ellipse', group: 'Draw', level: 'pro', alias: 'EL', after: ['circle'], teach: { simple: 'Draw a squashed circle.', pro: 'Ellipse by centre, axis end and second axis.' } }),
+  tool({ id: 'array', label: 'Array', group: 'Change', level: 'pro', alias: 'AR', after: ['copy'], teach: { simple: 'Repeat a thing in rows, or around a point.', pro: 'Rectangular or polar array of the selection.' } }),
+  tool({ id: 'stretch', label: 'Stretch', group: 'Change', level: 'pro', alias: 'STR', after: ['move', 'wall'], teach: { simple: 'Pull one end of a building out and leave the rest where it is.', pro: 'Stretch by crossing box; vertices inside move, openings hold their distance from the fixed end.' } }),
+  tool({ id: 'chamfer', label: 'Chamfer', group: 'Change', level: 'pro', alias: 'CHA', after: ['fillet'], teach: { simple: 'Cut a corner off.', pro: 'Equal-distance chamfer between two lines.' } }),
+  tool({ id: 'leader', label: 'Leader', group: 'Notes', level: 'pro', alias: 'LE', after: ['text', 'dimension'], teach: { simple: 'Point an arrow at something and write what it is.', pro: 'Leader with landing and single-line text.' } }),
+  tool({ id: 'calibrate', label: 'Set sheet scale', group: 'Notes', level: 'core', alias: 'CAL',
+    appearsWhen: c => !!c.doc.model.underlays?.some(u => u.visible && !u.scaled), because: { simple: 'the sheet underneath is not to scale yet', pro: 'an underlay has no scale' },
+    teach: { simple: 'Click both ends of a length written on the old drawing, then type it.', pro: 'Two points and a known length set the underlay scale.' } }),
+  tool({ id: 'straighten', label: 'Straighten sheet', group: 'Notes', level: 'pro', alias: 'STRAIGHTEN', after: ['calibrate'], teach: { simple: 'Turn a crooked scan level.', pro: 'Rotate the underlay so a picked line runs level or plumb.' } }),
 ];
 
 let done = false;

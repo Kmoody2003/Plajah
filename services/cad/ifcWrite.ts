@@ -13,7 +13,9 @@ import { MM_PER_UNIT } from './model';
 import { findJoins, wallFaces, stationOf, type Wall } from './walls';
 import { detectRooms } from './rooms';
 import { collectOpenings } from './schedules';
-import { BIM_DEFAULTS, type BimDefaults } from './bim3d';
+import { BIM_DEFAULTS, earcut, type BimDefaults } from './bim3d';
+import { guidFor, levelsOf, levelView, nameOf } from './levels';
+import { roofsOf, solidMesh, stairsOf, type Solid } from './roofStairs';
 
 type P = [number, number];
 
@@ -51,16 +53,17 @@ export function str(s: string | undefined | null): string {
   return `'${out}'`;
 }
 
-class Step {
+export class Step {
   lines: string[] = []; private n = 0;
   add(e: string): string { this.n++; this.lines.push(`#${this.n}=${e};`); return `#${this.n}`; }
 }
 
 export interface IfcWriteOptions { projectName?: string; siteName?: string; buildingName?: string; storeyName?: string; author?: string; timestamp?: string; rand?: () => number; defaults?: BimDefaults }
 
-export function writeIfc(m: CadModel, o: IfcWriteOptions = {}): string {
-  const d = o.defaults ?? BIM_DEFAULTS; const rand = o.rand ?? Math.random; const G = () => str(ifcGuid(rand));
-  const upm = 1 / MM_PER_UNIT[m.units]; const mm = (v: number) => v / upm; // drawing units -> mm
+export function writeIfc(whole: CadModel, o: IfcWriteOptions = {}): string {
+  const levels = levelsOf(whole);
+  const d = o.defaults ?? BIM_DEFAULTS; const rand = o.rand ?? Math.random; const G = (name?: string) => str(name && !o.rand ? guidFor(name) : ifcGuid(rand));
+  const upm = 1 / MM_PER_UNIT[whole.units]; const mm = (v: number) => v / upm; // drawing units -> mm
   const s = new Step();
   const pt3 = (x: number, y: number, z: number) => s.add(`IFCCARTESIANPOINT((${real(x)},${real(y)},${real(z)}))`);
   const pt2 = (x: number, y: number) => s.add(`IFCCARTESIANPOINT((${real(x)},${real(y)}))`);
@@ -74,19 +77,24 @@ export function writeIfc(m: CadModel, o: IfcWriteOptions = {}): string {
   const units = s.add(`IFCUNITASSIGNMENT((${lenU},${areaU},${volU},${angU}))`);
   const ctx = s.add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${ax3()},$)`);
   const body = s.add(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`);
-  const project = s.add(`IFCPROJECT(${G()},$,${str(o.projectName ?? m.name.replace(/\.[^.]+$/, ''))},$,$,$,$,(${ctx}),${units})`);
+  const project = s.add(`IFCPROJECT(${G()},$,${str(o.projectName ?? whole.name.replace(/\.[^.]+$/, ''))},${whole.underlays?.length ? str(`Traced from: ${whole.underlays.map(u => [u.credit || u.name, u.pageUrl].filter(Boolean).join(', ')).join('; ')}`.slice(0, 1500)) : '$'},$,$,$,(${ctx}),${units})`);
   const sitePl = place(null, ax3()); const site = s.add(`IFCSITE(${G()},$,${str(o.siteName ?? 'Site')},$,$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
   const bldPl = place(sitePl, ax3()); const building = s.add(`IFCBUILDING(${G()},$,${str(o.buildingName ?? 'Building')},$,$,${bldPl},$,$,.ELEMENT.,$,$,$)`);
-  const stPl = place(bldPl, ax3()); const storey = s.add(`IFCBUILDINGSTOREY(${G()},$,${str(o.storeyName ?? 'Level 1')},$,$,${stPl},$,$,.ELEMENT.,0.)`);
+  const storeys = levels.map((l, i) => { const pl = place(bldPl, ax3(0, 0, mm(l.elevation))); return { l, pl, id: s.add(`IFCBUILDINGSTOREY(${G(nameOf.level(l.id))},$,${str(i === 0 && o.storeyName ? o.storeyName : l.name)},$,$,${pl},$,$,.ELEMENT.,${real(mm(l.elevation))})`) }; });
   s.add(`IFCRELAGGREGATES(${G()},$,$,$,${project},(${site}))`);
   s.add(`IFCRELAGGREGATES(${G()},$,$,$,${site},(${building}))`);
-  s.add(`IFCRELAGGREGATES(${G()},$,$,$,${building},(${storey}))`);
+  s.add(`IFCRELAGGREGATES(${G()},$,$,$,${building},(${storeys.map(x => x.id).join(',')}))`);
 
   const shape = (items: string[], type = 'SweptSolid') => s.add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${s.add(`IFCSHAPEREPRESENTATION(${body},'Body',${str(type)},(${items.join(',')}))`)}))`);
   const extrude = (profile: string, depth: number, z = 0) => s.add(`IFCEXTRUDEDAREASOLID(${profile},${ax3(0, 0, z)},${zUp},${real(depth)})`);
   const polyProfile = (pts: P[]) => { const ids = [...pts, pts[0]].map(p => pt2(p[0], p[1])); return s.add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${s.add(`IFCPOLYLINE((${ids.join(',')}))`)})`); };
   const rectProfile = (cx: number, cy: number, xd: number, yd: number) => s.add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${s.add(`IFCAXIS2PLACEMENT2D(${pt2(cx, cy)},$)`)},${real(xd)},${real(yd)})`);
 
+  /** Any solid with flat faces, as a tessellation in millimetres. */
+  const mesh = (solid: Solid, z = 0) => { const g = solidMesh(solid, earcut), keys = new Map<string, number>(), pts: string[] = [], at: number[] = []; for (let i = 0; i < g.positions.length; i += 3) { const p = `(${real(mm(g.positions[i]))},${real(mm(g.positions[i + 1]))},${real(mm(g.positions[i + 2] - z))})`; let k = keys.get(p); if (!k) { pts.push(p); keys.set(p, k = pts.length); } at.push(k); } const tris: string[] = []; for (let i = 0; i < g.indices.length; i += 3) tris.push(`(${at[g.indices[i]]},${at[g.indices[i + 1]]},${at[g.indices[i + 2]]})`); return s.add(`IFCTRIANGULATEDFACESET(${s.add(`IFCCARTESIANPOINTLIST3D((${pts.join(',')}))`)},$,.T.,(${tris.join(',')}),$)`); };
+
+  for (const { l: level, pl: stPl, id: storey } of storeys) {
+  const m = levelView(whole, level.id), at0 = level.id;
   const contained: string[] = [];
   const walls = m.entities.filter((e): e is Wall => e.type === 'wall'); const joins = findJoins(walls);
   const marks = new Map(collectOpenings(m).filter(x => x.opening).map(x => [x.opening!.id, x.mark]));
@@ -98,7 +106,7 @@ export function writeIfc(m: CadModel, o: IfcWriteOptions = {}): string {
     const f = wallFaces(w, joins.get(w) ?? []);
     const plan = [f.right[0], f.right[1], f.left[1], f.left[0]].map(loc);
     const wPl = place(stPl, ax3(mm(a[0]), mm(a[1]), 0, u[0], u[1]));
-    const wall = s.add(`IFCWALL(${G()},$,${str(`Wall ${wi + 1}`)},$,$,${wPl},${shape([extrude(polyProfile(plan), mm(w.height))])},$,.STANDARD.)`);
+    const wall = s.add(`IFCWALL(${G(nameOf.wall(at0, w, wi))},$,${str(`Wall ${wi + 1}`)},$,$,${wPl},${shape([extrude(polyProfile(plan), mm(w.height))])},$,.STANDARD.)`);
     contained.push(wall);
     const thickMm = mm(w.thickness);
     s.add(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${wall}),${s.add(`IFCELEMENTQUANTITY(${G()},$,'Qto_WallBaseQuantities',$,$,(${s.add(`IFCQUANTITYLENGTH('Length',$,$,${real(mm(L))},$)`)},${s.add(`IFCQUANTITYLENGTH('Width',$,$,${real(thickMm)},$)`)},${s.add(`IFCQUANTITYLENGTH('Height',$,$,${real(mm(w.height))},$)`)}))`)})`);
@@ -110,17 +118,17 @@ export function writeIfc(m: CadModel, o: IfcWriteOptions = {}): string {
       const width = mm(op.width), at = mm(op.at);
       // Opening: a box through the full thickness (plus a margin), from sill to head, in the wall's frame.
       const oPl = place(wPl, ax3(at, 0, sill));
-      const opening = s.add(`IFCOPENINGELEMENT(${G()},$,'Opening',$,$,${oPl},${shape([extrude(rectProfile(width / 2, 0, width, thickMm + 20), head - sill)])},$,.OPENING.)`);
+      const opening = s.add(`IFCOPENINGELEMENT(${G(nameOf.opening(op.id))},$,'Opening',$,$,${oPl},${shape([extrude(rectProfile(width / 2, 0, width, thickMm + 20), head - sill)])},$,.OPENING.)`);
       s.add(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wall},${opening})`);
       if (op.kind === 'opening') continue;
       const mark = marks.get(op.id) ?? '';
       const fPl = place(oPl, ax3());
       if (op.kind === 'door') {
         const operation = op.item === 'door-double' ? 'DOUBLE_DOOR_SINGLE_SWING' : op.item === 'door-sliding' ? 'DOUBLE_DOOR_SLIDING' : op.item === 'door-pocket' ? 'SLIDING_TO_LEFT' : op.item === 'door-bifold' ? 'FOLDING_TO_LEFT' : op.item === 'door-overhead' ? 'ROLLINGUP' : op.item === 'opening' ? 'NOTDEFINED' : op.params?.hand === 'right' ? 'SINGLE_SWING_RIGHT' : 'SINGLE_SWING_LEFT';
-        const door = s.add(`IFCDOOR(${G()},$,${str(mark || 'Door')},$,$,${fPl},${shape([extrude(rectProfile(width / 2, 0, width, 40), head)])},${str(mark || null)},${real(head)},${real(width)},.DOOR.,.${operation}.,$)`);
+        const door = s.add(`IFCDOOR(${G(nameOf.fill(op.id))},$,${str(mark || 'Door')},$,$,${fPl},${shape([extrude(rectProfile(width / 2, 0, width, 40), head)])},${str(mark || null)},${real(head)},${real(width)},.DOOR.,.${operation}.,$)`);
         s.add(`IFCRELFILLSELEMENT(${G()},$,$,$,${opening},${door})`); contained.push(door);
       } else {
-        const win = s.add(`IFCWINDOW(${G()},$,${str(mark || 'Window')},$,$,${fPl},${shape([extrude(rectProfile(width / 2, 0, width, 12), head - sill)])},${str(mark || null)},${real(head - sill)},${real(width)},.WINDOW.,.SINGLE_PANEL.,$)`);
+        const win = s.add(`IFCWINDOW(${G(nameOf.fill(op.id))},$,${str(mark || 'Window')},$,$,${fPl},${shape([extrude(rectProfile(width / 2, 0, width, 12), head - sill)])},${str(mark || null)},${real(head - sill)},${real(width)},.WINDOW.,.SINGLE_PANEL.,$)`);
         s.add(`IFCRELFILLSELEMENT(${G()},$,$,$,${opening},${win})`); contained.push(win);
       }
     }
@@ -132,22 +140,29 @@ export function writeIfc(m: CadModel, o: IfcWriteOptions = {}): string {
   for (const r of detectRooms(m.entities)) {
     const poly = r.net.map(p => [mm(p[0]), mm(p[1])] as P);
     const sPl = place(stPl, ax3());
-    const space = s.add(`IFCSPACE(${G()},$,${str(r.number ?? r.id)},$,$,${sPl},${shape([extrude(polyProfile(poly), minH)])},${str(r.name ?? null)},.ELEMENT.,.INTERNAL.,$)`);
+    const space = s.add(`IFCSPACE(${G(nameOf.space(at0, r))},$,${str(r.number ?? r.id)},$,$,${sPl},${shape([extrude(polyProfile(poly), minH)])},${str(r.name ?? null)},.ELEMENT.,.INTERNAL.,$)`);
     spaces.push(space);
     const areaM2 = r.area / (upm * upm) / 1e6, perMm = mm(r.perimeter);
     const q = s.add(`IFCELEMENTQUANTITY(${G()},$,'Qto_SpaceBaseQuantities',$,$,(${s.add(`IFCQUANTITYAREA('NetFloorArea',$,$,${real(areaM2)},$)`)},${s.add(`IFCQUANTITYLENGTH('NetPerimeter',$,$,${real(perMm)},$)`)},${s.add(`IFCQUANTITYLENGTH('Height',$,$,${real(minH)},$)`)}))`);
     s.add(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${space}),${q})`);
-    const slab = s.add(`IFCSLAB(${G()},$,${str(`Floor ${r.number ?? ''} ${r.name ?? ''}`.trim())},$,$,${place(stPl, ax3())},${shape([extrude(polyProfile(poly), d.slabMm, -d.slabMm)])},$,.FLOOR.)`);
+    const slab = s.add(`IFCSLAB(${G(nameOf.floor(at0, r))},$,${str(`Floor ${r.number ?? ''} ${r.name ?? ''}`.trim())},$,$,${place(stPl, ax3())},${shape([extrude(polyProfile(poly), d.slabMm, -d.slabMm)])},$,.FLOOR.)`);
     contained.push(slab);
   }
+  stairsOf(whole, at0).forEach((st, i) => {
+    const steps = st.steps.map(t => extrude(polyProfile(t.plan.map(p => [mm(p[0]), mm(p[1])] as P)), mm(t.z1 - t.z0)));
+    const stair = s.add(`IFCSTAIR(${G(nameOf.stair(at0, i))},$,${str(`Stair ${i + 1}`)},$,$,${place(stPl, ax3())},${shape(steps)},$,.STRAIGHT_RUN_STAIR.)`); contained.push(stair);
+    s.add(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${stair}),${s.add(`IFCPROPERTYSET(${G()},$,'Pset_StairCommon',$,(${s.add(`IFCPROPERTYSINGLEVALUE('NumberOfRiser',$,IFCCOUNTMEASURE(${st.treads + 1}),$)`)},${s.add(`IFCPROPERTYSINGLEVALUE('NumberOfTreads',$,IFCCOUNTMEASURE(${st.treads}),$)`)},${s.add(`IFCPROPERTYSINGLEVALUE('RiserHeight',$,IFCPOSITIVELENGTHMEASURE(${real(mm(st.riser))}),$)`)},${s.add(`IFCPROPERTYSINGLEVALUE('TreadLength',$,IFCPOSITIVELENGTHMEASURE(${real(mm(st.going))}),$)`)}))`)})`);
+  });
+  if (level === levels[levels.length - 1]) roofsOf(whole).forEach((r, i) => contained.push(s.add(`IFCROOF(${G(nameOf.roof(i))},$,${str(`Roof${i ? ` ${i + 1}` : ''}`)},$,$,${place(stPl, ax3())},${shape([mesh(r.solid, level.elevation)], 'Tessellation')},$,.${r.made === 'flat' ? 'FLAT_ROOF' : r.made === 'gable' ? 'GABLE_ROOF' : 'HIP_ROOF'}.)`)));
   if (spaces.length) s.add(`IFCRELAGGREGATES(${G()},$,$,$,${storey},(${spaces.join(',')}))`);
   if (contained.length) s.add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G()},$,$,$,(${contained.join(',')}),${storey})`);
+  }
 
   const stamp = o.timestamp ?? new Date().toISOString().slice(0, 19);
   return [
     'ISO-10303-21;', 'HEADER;',
     "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
-    `FILE_NAME(${str(m.name.replace(/\.[^.]+$/, '') + '.ifc')},${str(stamp)},(${str(o.author ?? '')}),(''),'Plajah BIM','Plajah','');`,
+    `FILE_NAME(${str(whole.name.replace(/\.[^.]+$/, '') + '.ifc')},${str(stamp)},(${str(o.author ?? '')}),(''),'Plajah BIM','Plajah','');`,
     "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...s.lines, 'ENDSEC;', 'END-ISO-10303-21;', '',
   ].join('\n');
 }

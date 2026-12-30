@@ -20,8 +20,8 @@ export default defineConfig({
       async configureServer(server) {
         let api;
         server.middlewares.use(async (req, res, next) => {
-          if (!req.url?.startsWith('/api/museion')) return next();
-          try { api ??= (await server.ssrLoadModule('/labs/museion/server.ts')).createLabApi(); (await api)(req, res, next); } catch (e) { next(e); }
+          if (!/^\/api\/(museion|museum\/reports)/.test(req.url ?? '')) return next();
+          try { api ??= server.ssrLoadModule('/labs/museion/server.ts').then(m => m.createLabApi()); (await api)(req, res, next); } catch (e) { next(e); }
         });
         // The app's reader fetches free books through /api/proxy. The lab only allows Project Gutenberg.
         server.middlewares.use('/api/proxy', async (req, res) => {

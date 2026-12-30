@@ -6,9 +6,10 @@
 // INSERT, DIMENSION (drawn from its block), LEADER. Anything else is counted in warnings.
 
 import { type CadModel, type CadEntity2D, type CadLayer, type CadBlock, type Vec3, type CadUnit, emptyModel, emptyBounds, growBounds, boundsValid } from './model';
-import { findJoins, wallGeometry, type Wall } from './walls';
+import { findJoins, meetings, wallGeometry, type Wall } from './walls';
 import { hatchStrokes } from './hatchPatterns';
 import { detectRooms, roomTagLines, type Room } from './rooms';
+import { needsNative, readNative, withNative } from './native';
 
 // ── ACI colours ─────────────────────────────────────────────────────────────
 
@@ -106,6 +107,9 @@ export function parseDxf(input: string | Uint8Array, name = 'drawing.dxf'): CadM
     if (text.includes('�')) text = new TextDecoder('latin1').decode(input); // pre-2007 files are ANSI
   }
   const pairs = readPairs(text);
+  const native = readNative(pairs.filter(p => p[0] === 999).map(p => p[1]), text);
+  if (native?.whole) { const k = native.kept; return withEntityBounds({ ...m, units: k.units, layers: k.layers, entities: k.entities, blocks: k.blocks, levels: k.levels, roof: k.roof, issues: k.issues, underlays: k.underlays, meta: { ...m.meta, ...k.meta } }); }
+  if (native) { m.underlays = native.kept.underlays; m.issues = native.kept.issues; m.warnings.push('This drawing was changed in another program, so its walls and rooms are now plain lines.'); }
   const sections: Record<string, [number, number]> = {};
   for (let i = 0; i < pairs.length; i++) {
     if (pairs[i][0] === 0 && pairs[i][1].trim() === 'SECTION' && pairs[i + 1]?.[0] === 2) {
@@ -328,6 +332,12 @@ export function formatLength(v: number, decimals: number) {
   return v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: false });
 }
 
+/** 13'-6 1/2", to the nearest sixteenth. */
+export function feetInches(inches: number): string {
+  let n = Math.round(Math.abs(inches) * 16); const ft = Math.floor(n / 192); n -= ft * 192; const whole = Math.floor(n / 16); let f = n % 16, d = 16; while (f && f % 2 === 0) { f /= 2; d /= 2; }
+  const i = `${whole}${f ? ` ${f}/${d}` : ''}"`; return `${inches < 0 ? '-' : ''}${ft ? `${ft}'-` : ''}${i}`;
+}
+
 export function dimensionGeometry(e: Extract<CadEntity2D, { type: 'dimension' }>) {
   const dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1]; const len = Math.hypot(dx, dy) || 1e-12;
   const ux = dx / len, uy = dy / len; const nx = -uy, ny = ux;
@@ -346,7 +356,7 @@ export function dimensionGeometry(e: Extract<CadEntity2D, { type: 'dimension' }>
   let ang = Math.atan2(uy, ux) * 180 / Math.PI; if (ang > 90.0001 || ang <= -90) ang += 180; // keep text upright
   const up = ang === Math.atan2(uy, ux) * 180 / Math.PI ? 1 : -1;
   const mid: [number, number] = [(A[0] + B[0]) / 2 + nx * h * 0.35 * up, (A[1] + B[1]) / 2 + ny * h * 0.35 * up];
-  return { lines, text: { at: mid, rotation: ((ang % 360) + 360) % 360, value: e.text ?? formatLength(len, e.decimals) }, length: len };
+  return { lines, text: { at: mid, rotation: ((ang % 360) + 360) % 360, value: e.text ?? (e.inchesPerUnit ? feetInches(len * e.inchesPerUnit) : formatLength(len, e.decimals)) }, length: len };
 }
 
 // ── Flatten to drawable paths ───────────────────────────────────────────────
@@ -433,7 +443,7 @@ export function flatten2D(m: Pick<CadModel, 'entities' | 'blocks' | 'layers'>, o
   const blocks = new Map(m.blocks.map(b => [b.name, b])); const layers = new Map(m.layers.map(l => [l.name, l]));
   const out: Flat2D = { paths: [], texts: [] };
   const walk = (ents: CadEntity2D[], mt: M2, depth: number, inheritLayer?: string, inheritColor?: string) => {
-    const walls = ents.filter((e): e is Wall => e.type === 'wall'); const joins = walls.length ? findJoins(walls) : null;
+    const walls = ents.filter((e): e is Wall => e.type === 'wall'); const joins = walls.length ? findJoins(walls) : null, around = joins && walls.length > 1 ? meetings(walls, joins) : [];
     let rooms: Room[] | null = null; const roomsNow = () => (rooms ??= detectRooms(ents));
     for (const e of ents) {
       const layerName = e.layer === '0' && inheritLayer ? inheritLayer : e.layer;
@@ -458,7 +468,7 @@ export function flatten2D(m: Pick<CadModel, 'entities' | 'blocks' | 'layers'>, o
           }
           break;
         }
-        case 'wall': walk(wallGeometry(e, joins?.get(e) ?? []), mt, depth + 1, layerName, color); break;
+        case 'wall': walk(wallGeometry(e, joins?.get(e) ?? [], around), mt, depth + 1, layerName, color); break;
         case 'room': { const [x, y] = ap(mt, e.at[0], e.at[1]); const k = Math.hypot(mt[0], mt[1]); for (const l of roomTagLines(e, roomsNow())) out.texts.push({ layer: layerName, color, at: [x, y + l.dy * k], height: l.h * k, rotation: 0, text: l.text, align: 'center' }); break; }
         case 'text': {
           const [x, y] = ap(mt, e.at[0], e.at[1]); const sx = Math.hypot(mt[0], mt[1]);
@@ -536,7 +546,8 @@ export function drawingToSvg(m: CadModel, opts: { width?: number; background?: s
 
 // ── Writer (R12, opens in every CAD program) ────────────────────────────────
 
-export function writeDxf(m: CadModel): string {
+/** `whole` is the full building when m is one of its floors: the drawn lines are m, and everything comes back on reopening. */
+export function writeDxf(m: CadModel, whole: CadModel = m): string {
   const o: string[] = []; const g = (c: number, v: string | number) => { o.push(String(c), typeof v === 'number' ? fmt(v) : v); };
   const fmt = (n: number) => Number.isInteger(n) ? n.toFixed(1) : String(+n.toFixed(10));
   const pt = (base: number, p: Vec3 | [number, number]) => { g(base, p[0]); g(base + 10, p[1]); g(base + 20, (p as Vec3)[2] ?? 0); };
@@ -596,5 +607,7 @@ export function writeDxf(m: CadModel): string {
     for (const p of f.paths) { if (p.pts.length === 2) { g(0, 'LINE'); g(8, p.layer); pt(10, [p.pts[0][0], p.pts[0][1], 0]); pt(11, [p.pts[1][0], p.pts[1][1], 0]); } else poly({ type: 'line', layer: p.layer, a: [0, 0, 0], b: [0, 0, 0] } as CadEntity2D, p.pts.map(([x, y]) => [x, y, 0] as Vec3), p.closed); }
   }
   g(0, 'ENDSEC'); g(0, 'EOF');
-  return o.join('\r\n') + '\r\n';
+  const text = o.join('\r\n') + '\r\n';
+  return needsNative(whole) ? withNative(text, whole) : text;
 }
+const withEntityBounds = (m: CadModel): CadModel => { const f = flatten2D(m); return f.paths.length || f.texts.length ? { ...m, bounds: paths2DBounds(f) } : m; };

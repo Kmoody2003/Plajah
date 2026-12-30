@@ -257,6 +257,8 @@ export class FontRegistry {
       if (s === 'Latn') continue;
       const fams = SCRIPT_FALLBACKS[s]?.[serif ? 'serif' : 'sans'] ?? [];
       if (fams[0]) want.add(fams[0]);
+      // The first symbol font has arrows and shapes but no ∈, ∑ or ≲: papers need the maths one too.
+      if (s === 'Zsym' && /[\u2200-\u22ff\u27c0-\u27ef\u2980-\u2aff\u{1d400}-\u{1d7ff}]/u.test(text)) want.add('Noto Sans Math');
     }
     await Promise.all([...want].filter(f => !this.hasFamily(f)).map(f => this.loadFamily(f)));
   }

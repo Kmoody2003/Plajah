@@ -1,6 +1,10 @@
 // Shared research projects: what is stored, what each reader sees, and the arithmetic behind a figure.
 // Used by the server (routes/museionProjects.ts) and the screens, so a figure can be made again in the reader's browser.
 import { digestOf, type LedgerEntry } from './ledger';
+import { contributors, type Claim, type Contributor, type Past } from './credit';
+import type { Approval, CampusShare, Person } from './campus';
+import type { Origin } from './osf';
+import type { Protocol, ReviewerLink, Sample, SharedDoc, Sign } from './lab';
 
 export const STAGES = [['QUESTION', 'Question'], ['PLAN', 'Plan'], ['COLLECT', 'Collect'], ['ANALYSE', 'Analyse'], ['WRITE', 'Write'], ['REVIEW', 'Review'], ['SHARE', 'Share']] as const;
 export type Stage = (typeof STAGES)[number][0];
@@ -11,7 +15,7 @@ export type LinkKind = keyof typeof LINKS;
 export const LOGS = { NOTE: 'Note', DECISION: 'Decision', PROBLEM: 'Problem' } as const;
 export type LogKind = keyof typeof LOGS;
 
-export interface Member { uid: string; name: string; role: Role; at: number }
+export interface Member { uid: string; /** see credit.ts */ who?: string; name: string; role: Role; at: number }
 export interface Plan { v: number; at: number; by: string; expected: string; wrongIf: string; method: string; why?: string; /** true when no reading had arrived yet */ beforeData: boolean }
 /** A Plan task, as the project shows it (services/museion/planLink.ts). */
 export interface Task { id: string; text: string; who?: string; due?: string; done: boolean; status: 'next' | 'doing' | 'waiting' | 'done'; at: number }
@@ -19,7 +23,7 @@ export interface Log { id: string; at: number; by: string; kind: LogKind; text: 
 export interface Link { id: string; at: number; by: string; kind: LinkKind; label: string; url: string }
 
 export interface Reading { t: number; v: number }
-export interface Batch { sourceId: string; projectId: string; seq: number; receivedAt: number; readings: Reading[]; prev: string; hash: string }
+export interface Batch { sourceId: string; projectId: string; seq: number; receivedAt: number; /** who typed them in, when a person did */ who?: string; by?: string; readings: Reading[]; prev: string; hash: string }
 export const batchHash = ({ hash: _h, ...b }: Omit<Batch, 'hash'> & { hash?: string }) => digestOf(b);
 
 export const FEEDS = {
@@ -67,23 +71,31 @@ export async function firstBadBatch(b: Batch[]): Promise<number> {
 export interface Project {
   id: string; title: string; question: string; discipline: string; createdAt: number; updatedAt: number; visibility: 'PRIVATE' | 'PUBLIC'; inviteCode: string;
   members: Member[]; plans: Plan[]; logs: Log[]; links: Link[]; figures: Figure[]; sourceIds: string[]; ledger: LedgerEntry[];
+  /** everyone who has left; never shortened */ past?: Past[]; claims?: Claim[]; /** sets of readings typed in, by person */ hand?: Record<string, number>;
+  /** ethics and other approvals, kept after they end */ approvals?: Approval[]; /** research offices the lead shared this with, past ones included */ campuses?: CampusShare[];
+  /** where it was before, and everyone credited there */ origin?: Origin;
+  /** the working side: see lab.ts */ room?: boolean; docs?: SharedDoc[]; signs?: Sign[]; protocols?: Protocol[]; samples?: Sample[]; sampleNo?: number; reviewer?: ReviewerLink;
 }
-export interface ProjectView extends Omit<Project, 'inviteCode' | 'members' | 'sourceIds'> { role: Role | null; inviteCode?: string; /** Null when Plan could not be reached. */ tasks: Task[] | null; planId?: string; members: (Omit<Member, 'uid'> & { uid?: string; me: boolean })[]; sources: SourceView[] }
+export interface ProjectView extends Omit<Project, 'inviteCode' | 'members' | 'sourceIds' | 'past' | 'hand'> { role: Role | null; inviteCode?: string; /** Null when Plan could not be reached. */ tasks: Task[] | null; planId?: string; members: (Omit<Member, 'uid'> & { uid?: string; me: boolean })[]; sources: SourceView[]; people: Contributor[] }
 export interface ProjectCard { id: string; title: string; question: string; discipline: string; updatedAt: number; lead: string; people: number; stage: Stage; role?: Role }
 
-export function stageOf(p: Pick<Project, 'plans' | 'figures' | 'links' | 'visibility'>, readings: number): Stage {
+export function stageOf(p: Pick<Project, 'plans' | 'figures' | 'links' | 'visibility' | 'docs' | 'reviewer'>, readings: number): Stage {
   if (p.visibility === 'PUBLIC') return 'SHARE';
-  if (p.links.some(l => l.kind === 'PAPER')) return 'REVIEW';
-  if (p.links.some(l => l.kind === 'DRAFT')) return 'WRITE';
+  if (p.reviewer || p.links.some(l => l.kind === 'PAPER')) return 'REVIEW';
+  if (p.docs?.some(d => d.kind === 'PAPER') || p.links.some(l => l.kind === 'DRAFT')) return 'WRITE';
   if (p.figures.length) return 'ANALYSE';
   if (readings || p.plans.length) return 'COLLECT';
   return 'PLAN';
 }
 /** The project as one reader may see it. Tasks, notes, invites and account ids stay inside the team. */
-export function projectView(p: Project, sources: Source[], uid: string | null, tasks: Task[] | null = []): ProjectView {
-  const me = p.members.find(m => m.uid === uid) ?? null, { inviteCode, sourceIds: _s, ...rest } = p;
+export function projectView(p: Project, sources: Source[], uid: string | null, tasks: Task[] | null = [], about: Map<string, Person> = new Map()): ProjectView {
+  const me = p.members.find(m => m.uid === uid) ?? null, { inviteCode, sourceIds: _s, past: _p, hand: _h, ...rest } = p;
+  delete rest.sampleNo; if (rest.reviewer) { if (me?.role === 'LEAD') rest.reviewer = { ...rest.reviewer, hash: '' }; else delete rest.reviewer; }
+  if (!me) { delete rest.room; delete rest.docs; delete rest.signs; delete rest.samples; }
+  // Only the team sees people OSF left out of the citation.
+  if (rest.origin && !me) rest.origin = { ...rest.origin, people: rest.origin.people.filter(x => x.cited) };
   return {
-    ...rest, role: me?.role ?? null, ...(me?.role === 'LEAD' ? { inviteCode } : {}),
+    ...rest, people: contributors(p, about), role: me?.role ?? null, ...(me?.role === 'LEAD' ? { inviteCode } : {}),
     members: p.members.map(({ uid: u, ...m }) => ({ ...m, me: u === uid, ...(me ? { uid: u } : {}) })),
     tasks: me ? tasks : [], ...(me ? { planId: `mu_${p.id}` } : {}), logs: me ? p.logs : p.logs.filter(l => l.kind === 'DECISION'),
     sources: sources.map(({ keyHash: _k, ...s }) => s),

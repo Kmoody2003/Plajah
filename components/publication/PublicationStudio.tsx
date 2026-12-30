@@ -33,9 +33,11 @@ interface Props {
   user?: { uid: string; displayName?: string | null } | null;
   /** Student tier: whether this account is a teacher (can be the adviser). */
   isTeacher?: boolean;
+  /** Fills in the start form, for someone sent here from another part of Plajah. */
+  start?: { kind?: string; name?: string };
 }
 
-const PublicationStudio: React.FC<Props> = ({ tier, user, isTeacher }) => {
+const PublicationStudio: React.FC<Props> = ({ tier, user, isTeacher, start }) => {
   const uid = user?.uid || '';
   const [store, setStore] = useState<typeof import('../../services/publication/periodicalStore') | null>(null);
   const [pubs, setPubs] = useState<Periodical[] | null>(null);
@@ -105,7 +107,7 @@ const PublicationStudio: React.FC<Props> = ({ tier, user, isTeacher }) => {
             {!pubs.length && <li className="text-[12px] text-white/40">None yet.</li>}
           </ul>
         </div>
-        <NewPublicationForm tier={tier} uid={uid} myName={user?.displayName || 'Teacher'} isTeacher={!!isTeacher} onCreate={createPub} />
+        <NewPublicationForm tier={tier} uid={uid} myName={user?.displayName || 'Teacher'} isTeacher={!!isTeacher} start={start} onCreate={createPub} />
       </aside>
 
       <main className="space-y-5 min-w-0">
@@ -139,9 +141,9 @@ const PublicationStudio: React.FC<Props> = ({ tier, user, isTeacher }) => {
 };
 
 // ── New publication ──────────────────────────────────────────────────────────
-const NewPublicationForm: React.FC<{ tier: PeriodicalTier; uid: string; myName: string; isTeacher: boolean; onCreate: (name: string, kind: PeriodicalKind, f: Frequency, adviser: { uid: string; name: string; classId?: string } | null) => Promise<void> }> = ({ tier, uid, myName, isTeacher, onCreate }) => {
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<PeriodicalKind>('newspaper');
+const NewPublicationForm: React.FC<{ start?: Props['start']; tier: PeriodicalTier; uid: string; myName: string; isTeacher: boolean; onCreate: (name: string, kind: PeriodicalKind, f: Frequency, adviser: { uid: string; name: string; classId?: string } | null) => Promise<void> }> = ({ start, tier, uid, myName, isTeacher, onCreate }) => {
+  const [name, setName] = useState(start?.name?.slice(0, 80) ?? '');
+  const [kind, setKind] = useState<PeriodicalKind>((start?.kind as PeriodicalKind) || 'newspaper');
   const [freq, setFreq] = useState<Frequency>(tier === 'student' ? 'monthly' : 'weekly');
   const [advisers, setAdvisers] = useState<Array<{ uid: string; name: string; cls: string; classId: string }>>([]);
   const [adviser, setAdviser] = useState('');

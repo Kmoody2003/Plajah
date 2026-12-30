@@ -8,11 +8,13 @@ import { useRoomHost } from '../workspace/roomHost';
 import { useToolRail, useToolRunner, useRoomState, AriaToolHint, FreshDot } from '../workspace/useToolRail';
 import { ELEC, registerElecTools, elecRoomState, type ElecToolDoc, type ElecToolId } from '../../services/elec/workspaceTools';
 import type { Level } from '../../services/workspace/guidePath';
-import { X, MousePointer2, Spline, RotateCw, Trash2, Play, Undo2, FilePlus, Download, ShieldCheck, ListChecks, SlidersHorizontal, Activity, Sparkles, Search, Pause, ShieldAlert, Package, Store, CircuitBoard } from 'lucide-react';
+import { X, MousePointer2, Spline, RotateCw, Trash2, Play, Undo2, FilePlus, Download, ShieldCheck, ListChecks, SlidersHorizontal, Activity, Sparkles, Search, Pause, ScanLine, ShieldAlert, Package, Store, CircuitBoard } from 'lucide-react';
 import type { Build } from '../../services/elec/recipes';
 import { designHazards, pcbHazards, advisoriesFor, recallQueries, needsAck, openHazards } from '../../services/safety/hazards';
 import SafetyPanel, { BuildTermsGate, termsAccepted } from '../safety/SafetyPanel';
 import DescribePanel from './DescribePanel';
+import ScanPanel from './ScanPanel';
+import { ELEC_CSS } from './style';
 import BuildPanel from './BuildPanel';
 import BoardSide, { BoardView } from './BoardPanel';
 import { layoutBoard, drcCounts, type Layout, type FpStyle } from '../../services/elec/pcb';
@@ -88,7 +90,7 @@ export default function ElecRoom({ initial, loadInitial, onClose, onAddToTela, o
   const [market, setMarket] = useState<'both' | 'US' | 'EU'>('both');
   const [toy, setToy] = useState(false);
   const [probes, setProbes] = useState<number[]>([]);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(''); const [scan, setScan] = useState(false);
   const [busy, setBusy] = useState(''); const [note, setNote] = useState(''); const [error, setError] = useState('');
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<null | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number } | { kind: 'part'; id: string; dx: number; dy: number; ends: Array<{ w: string; i: number; pin: string }>; moved: boolean }>(null);
@@ -319,6 +321,7 @@ export default function ElecRoom({ initial, loadInitial, onClose, onAddToTela, o
       <div className="flex flex-1 min-h-0">
         {/* Left: parts and starters */}
         <aside className="w-60 shrink-0 border-r flex flex-col min-h-0" style={{ borderColor: C.line, background: C.panel }}>
+          <button className="elec-btn mx-2 mt-2 justify-center" style={{ height: 36 }} onClick={() => setScan(true)} data-testid="elec-scan"><ScanLine size={14}/>Read a printed diagram</button>
           <div className="flex gap-1 p-2">{(['describe', 'starters', 'parts'] as const).map(t => <button key={t} onClick={() => setLeft(t)} className={`elec-tab${left === t ? ' elec-tab-on' : ''}`} data-testid={`elec-left-${t}`}>{t === 'parts' ? 'Parts' : t === 'describe' ? 'Describe' : 'Starters'}</button>)}</div>
           <div className="flex-1 overflow-y-auto px-2 pb-3 text-[12px]">
             {left === 'describe' ? <DescribePanel onBuild={onBuild} initialPrompt={initialPrompt}/> : left === 'starters' ? <>
@@ -440,7 +443,8 @@ export default function ElecRoom({ initial, loadInitial, onClose, onAddToTela, o
           </div>
         </aside>
       </div>
-      <style>{`.elec-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.8);background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);flex-shrink:0}.elec-btn:hover{background:rgba(255,255,255,.1);color:#fff}.elec-btn:disabled{opacity:.4}.elec-primary{background:linear-gradient(135deg,#f59e0b,#ef4444);border-color:transparent;color:#fff}.elec-on{background:rgba(251,191,36,.14);border-color:rgba(251,191,36,.45);color:#fbbf24}.elec-tab{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:7px;font-size:11px;font-weight:700;color:rgba(255,255,255,.55)}.elec-tab-on{background:rgba(255,255,255,.08);color:#fff}.elec-bar{scrollbar-width:none}@media (max-width:899px){.elec-label,.elec-title{display:none}}`}</style>
+      {scan && <ScanPanel onClose={() => setScan(false)} onMake={(c, msg) => { commit(c); setSimOpts({ mode: 'dc' }); setSel(null); setProbes([]); setBuild(null); setAcks([]); setTool({ kind: 'select' }); setRight('checks'); setScan(false); setNote(msg); setTimeout(() => fitTo(c), 0); }}/>}
+      <style>{ELEC_CSS}</style>
       {exchange && <ExchangeRoom onClose={() => setExchange(null)} getToken={getToken} apiBase={apiBase} initialCategory={exchange}
         prefill={exchange === 'pcb' && board ? { title: `PCB: ${circuit.name}`, details: `Two-layer board, ${board.layout.board.W} × ${board.layout.board.H} mm, 1.6 mm FR-4, 1 oz copper, ${board.layout.board.parts.length} parts (${board.style === 'smd' ? 'surface mount' : 'through-hole'}). Gerbers, drill, BOM and pick-and-place from Plajah Build; DRC clean (0.2 mm spacing, 0.3 mm vias).`, processes: ['pcb-assembly', 'electronics'], hazards: hazards.filter(h => h.severity === 'critical' || h.severity === 'high').map(h => h.title) }
           : build ? { title: `Build: ${build.title}`, details: build.summary, processes: ['electronics'], hazards: hazards.filter(h => h.severity === 'critical' || h.severity === 'high').map(h => h.title) } : undefined}/>}

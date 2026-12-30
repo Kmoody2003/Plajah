@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, FileCheck2, Plus } from 'lucide-react';
 import { Button, Input, Surface, Textarea } from '../../ui';
 import { museionApi, type Seal } from '../../../services/museion/client';
+import { saveFile } from '../workspace/saveFile';
 import { digestOf, firstBreak } from '../../../services/museion/ledger';
 import {
   CONCERNS, CRITERIA, DISCIPLINES, KINDS, OUTCOMES, VERDICTS,
@@ -225,6 +226,13 @@ const SealLine: React.FC<{ hash: string }> = ({ hash }) => {
   return <dd style={{ margin: 0, ...muted }}>{s} <code title={hash}>{hash.slice(0, 12)}…</code></dd>;
 };
 
+/** A page to hand to an employer, journal or fund. Unsigned reviews are counted, never named. */
+export function recordPage(r: ContributorRecord, now = Date.now()): string {
+  const e = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+  const list = (t: string, items: { title: string; at: number; outcome?: string }[]) => (items.length ? `<h2>${t}</h2><ul>${items.map(x => `<li>${e(x.title)}, ${x.outcome ? `${e(OUTCOMES[x.outcome as keyof typeof OUTCOMES])}, ` : ''}${e(when(x.at))}</li>`).join('')}</ul>` : '');
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Research record: ${e(r.name)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:42rem;margin:3rem auto;padding:0 1rem;color:#111;background:#fff}h1,h2{line-height:1.2}</style><h1>${e(r.name)}</h1><p>${r.papers} submitted, ${r.signedReviews.length + r.unsignedReviews} reviews written, ${r.replications.length} replications.</p>${r.unsignedReviews ? `<p>${r.unsignedReviews} of the reviews are unsigned, so they are counted but not listed.</p>` : ''}${list('Signed reviews', r.signedReviews)}${list('Replications', r.replications)}<p>Saved ${e(when(now))} from Museion on Plajah. A saved page can be edited, so check it against this person’s record in Peer Review.</p></html>`;
+}
+
 // ── Someone's record ─────────────────────────────────────────────────────────
 const Person: React.FC<{ uid: string; onBack: () => void; onOpen: (id: string) => void }> = ({ uid, onBack, onOpen }) => {
   const [r, setR] = useState<ContributorRecord | null>(null), [err, setErr] = useState('');
@@ -232,7 +240,7 @@ const Person: React.FC<{ uid: string; onBack: () => void; onOpen: (id: string) =
   return <Page title={r?.name || 'Research record'} lead="What this person has done on Museion. It is counted from the record and can’t be edited." onBack={onBack}>
     <Problem>{err}</Problem>
     {r && <div style={grid}>
-      <Surface><p className="type-title-md" style={{ margin: 0 }}>{r.papers} submitted, {r.signedReviews.length + r.unsignedReviews} reviews written, {r.replications.length} replications</p>{!!r.unsignedReviews && <p className="type-body-sm" style={{ ...muted, margin: '6px 0 0' }}>{r.unsignedReviews} of the reviews are unsigned, so they are not listed.</p>}</Surface>
+      <Surface><p className="type-title-md" style={{ margin: 0 }}>{r.papers} submitted, {r.signedReviews.length + r.unsignedReviews} reviews written, {r.replications.length} replications</p>{!!r.unsignedReviews && <p className="type-body-sm" style={{ ...muted, margin: '6px 0 0' }}>{r.unsignedReviews} of the reviews are unsigned, so they are not listed.</p>}<Button size="sm" variant="secondary" style={{ marginTop: 12 }} onClick={() => saveFile('research-record.html', recordPage(r), 'text/html')}>Save this record</Button></Surface>
       {([['Signed reviews', r.signedReviews], ['Replications', r.replications]] as const).map(([t, items]) => !!items.length && <Surface key={t}><h2 className="type-title-md" style={{ margin: 0 }}>{t}</h2>{items.map((x, i) => <div key={i} style={{ marginTop: 10 }}><Button size="sm" variant="ghost" onClick={() => onOpen(x.paperId)}>{x.title}</Button> <span className="type-body-sm" style={muted}>{'outcome' in x ? `${OUTCOMES[x.outcome as keyof typeof OUTCOMES]}, ` : ''}{when(x.at)}</span></div>)}</Surface>)}
     </div>}
   </Page>;

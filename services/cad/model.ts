@@ -5,6 +5,10 @@
 // as JSON, and the triangles as a GLB whose node names are mesh ids. The original file is
 // kept too, so nothing is lost when our reading of it is partial.
 
+import type { Issue } from './bcf';
+import type { Underlay } from './underlay';
+import type { CadLevel, CadRoof } from './levels';
+
 export type CadFormat = 'dxf' | 'dwg' | 'ifc' | 'step' | 'iges' | 'brep' | 'stl' | 'obj' | 'glb' | 'gltf' | '3mf';
 
 /** Units of the model's own coordinates. `unitless` keeps numbers as drawn. */
@@ -17,7 +21,7 @@ export type Vec3 = [number, number, number];
 
 export interface CadLayer { name: string; color: string; visible: boolean; frozen?: boolean; lineType?: string }
 
-interface Base2D { layer: string; color?: string }
+interface Base2D { layer: string; color?: string; /** Which floor it is on (services/cad/levels.ts). */ level?: string; /** Lasting name, for walls and room tags. */ uid?: string }
 /** 2D drafting entities (AutoCAD-style). Coordinates are model units, y UP (CAD convention). */
 export type CadEntity2D =
   | (Base2D & { type: 'line'; a: Vec3; b: Vec3 })
@@ -32,7 +36,7 @@ export type CadEntity2D =
   | (Base2D & { type: 'hatch'; loops: Vec3[][]; pattern: string; solid: boolean; /** Pattern spacing multiplier and angle (degrees), as DXF codes 41 and 52. */ patternScale?: number; patternAngle?: number })
   | (Base2D & { type: 'insert'; block: string; at: Vec3; scale: Vec3; rotation: number })
   /** Aligned dimension from a to b; the dimension line passes through `at`. `text` overrides the measured value. */
-  | (Base2D & { type: 'dimension'; a: Vec3; b: Vec3; at: Vec3; height: number; decimals: number; text?: string })
+  | (Base2D & { type: 'dimension'; a: Vec3; b: Vec3; at: Vec3; height: number; decimals: number; text?: string; /** Set on imperial drawings: write the length in feet and inches. */ inchesPerUnit?: number })
   /** A wall: centreline a to b, thickness, height, and the doors/windows it hosts. The start of BIM. */
   | (Base2D & { type: 'wall'; a: Vec3; b: Vec3; thickness: number; height: number; openings: WallOpening[]; /** Drawing units per millimetre (library geometry is in mm). */ unitsPerMm: number })
   /** Room tag: names the room it sits in; its area is computed live from the surrounding walls. */
@@ -73,8 +77,12 @@ export interface CadElement {
   name: string;
   parent?: string;
   meshIds: string[];
+  /** IFC GlobalId, the name other BIM tools know it by. */
+  guid?: string;
   /** Property sets: set name -> property -> value. */
   props: Record<string, Record<string, string | number | boolean | null>>;
+  /** What an IFC file says about it beyond that (see ifcFacts.ts). */
+  facts?: import('./ifcFacts').ElementFacts;
 }
 
 export interface CadBounds { min: Vec3; max: Vec3 }
@@ -96,6 +104,12 @@ export interface CadModel {
   engine: string;
   warnings: string[];
   meta: Record<string, string>;
+  /** Scanned sheets shown under the drawing. */
+  underlays?: Underlay[];
+  levels?: CadLevel[];
+  roof?: CadRoof;
+  /** Things to fix, exchanged with other BIM tools as BCF. */
+  issues?: Issue[];
 }
 
 export function emptyModel(name: string, format: CadFormat, engine: string): CadModel {
@@ -118,7 +132,7 @@ export interface CadModelJson extends Omit<CadModel, 'meshes'> {
 }
 
 export function toModelJson(m: CadModel): CadModelJson {
-  return { ...m, meshes: m.meshes.map(({ positions: _p, indices, normals: _n, ...rest }) => ({ ...rest, triangles: indices.length / 3 })) };
+  return { ...m, underlays: m.underlays?.map(({ full, image, ...u }) => (u.own ? u : { ...u, full, image })), issues: m.issues?.map(({ picture: _x, ...i }) => i), meshes: m.meshes.map(({ positions: _p, indices, normals: _n, ...rest }) => ({ ...rest, triangles: indices.length / 3 })) };
 }
 
 let seq = 0;

@@ -545,3 +545,25 @@ app's serial/LAN bridge.
 **Safety:** who it is for (adult / 3+ / under 3 / baby) and "I plan to sell it" drive the hazards. Blocked outright (`Hazard.block`, cannot be acknowledged away): plastic eyes/buttons/beads on under-3 toys, battery sound modules for under-3s, hood/neck drawstrings in children's sizes, weighted blankets for under-3s, pillows/duvets/throws for babies. Critical acknowledgements: children's sleepwear flammability (16 CFR 1615/1616), crib sheet fit, batteries. Selling children's products adds CPSIA testing/certificate/tracking label; labels list (16 CFR 303, 423, stuffed-article law labels). Laser cutting faux leather (PVC) is gated by the existing laser hazards. Recall lookups: plush toy, stuffed animal, hooded sweatshirt, weighted blanket, crib sheet.
 
 **Next:** plush from the user's own drawing (trace an outline), more garments (trousers, dress bodice, kids' sizes graded per piece), pattern grading across sizes in one print, Printful/Printify/Gooten hand-off for all-over-print cut-and-sew.
+
+## 22. Archive drawings, tracing, review tools and "Build it in 3D" (2026-12-29)
+
+**Archives:** `services/drawings/archive.ts` searches the Library of Congress, Wikimedia Commons, Smithsonian 3D and NASA (through `/api/museum/reports`). `components/drawings/` holds the library and viewer. `tiff.ts` reads the full 400 dpi scans. Credit, rights and source travel with a drawing into Build. National Archives and Europeana are left out: they need keys, and rights vary by item.
+
+**Trace to scale:** `services/cad/underlay.ts`. Scales printed on the sheet, or a known length.
+
+**Build it in 3D:** `components/cad/BuildFromDrawing.tsx`, with the work in `services/drawings/{ground,findWalls,views,build3d,buildWorker}.ts`. A person boxes a plan or a part's views and checks what was read. Our own code, no AI. Parts are flat, turned, or three views cut together. The true edge is the middle of the pen line.
+
+**Also added:** floors, roofs, stairs, sheets, drawing compare, BCF, IDS, laser scan slices.
+
+**Added later the same day:**
+
+- Slanted and curved walls, heights from elevations, hidden hollows from dashed lines and sections (`services/drawings/{allWalls,openings,heights,hollows}.ts`).
+- Testing: stress in a part, and a building in wind and shaking (`services/solid/`, `components/cad/TestIt.tsx`).
+- Printed circuit diagrams to a working circuit (`services/elec/scan/`).
+- LAZ and E57 (`laz.ts`, `e57.ts`), COBie 2.4 (`cobie.ts`, `xlsx.ts`), IFC 4.3 roads, rail and bridges (`route.ts`, `routeIfc.ts`).
+- Sun studies (`sun.ts`, `skeleton.ts` for roofs on any outline). All IDS facet kinds are checked when the model came from IFC (`ifcFacts.ts`, `ids.ts`). A drawn model answers "not checked" for facts it does not carry.
+
+**Limits:** circuit reading needs a printed diagram with level and upright wires. A hollow no view shows comes out solid. LAZ files with waveforms, and very old ones, are refused with a message. Routes and bridge sizes are a study for an engineer to check. Sun studies assume a clear sky and count only what is in the model.
+
+**Tests:** `drawings`, `drawingSolid`, `cadHeritage`, `cadReview`, `cad`, `solidSim`, `solidBuilding`, `circuitScan`, `route`, `cobie`, `roof`, `sun`, `idsFacts`. Accessibility check: `labs/a11y/audit.ts`.

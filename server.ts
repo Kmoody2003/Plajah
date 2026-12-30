@@ -4284,7 +4284,8 @@ async function startServer() {
   // own express.raw must see the untouched body — parsing it here broke every signature.
   const RAW_BODY_ROUTES = new Set(['/api/merch/stripe-webhook', '/api/mux/webhook', '/api/bunny/webhook','/api/campaigns/webhook/resend', '/api/meetings/sfu/webhook']);
   app.use((req, res, next) => {
-    if (LARGE_BODY_ROUTES.has(req.path) || RAW_BODY_ROUTES.has(req.path)) return next();
+    // Museion reads its own bodies with its own limits (routes/museion.ts): plans and papers are longer than 10kb.
+    if (LARGE_BODY_ROUTES.has(req.path) || RAW_BODY_ROUTES.has(req.path) || req.path.startsWith('/api/museion/')) return next();
     return tightJson(req, res, next);
   });
   app.use(cookieParser());

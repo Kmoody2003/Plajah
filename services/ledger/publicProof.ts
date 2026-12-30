@@ -139,7 +139,8 @@ const epochPath = (n: number) => `${EPOCHS}/${String(n).padStart(8, '0')}`;
 const b64 = (b: Uint8Array) => btoa(Array.from(b, x => String.fromCharCode(x)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-const POOL = ['https://a.pool.opentimestamps.org', 'https://b.pool.opentimestamps.org'];
+/** Three separate operators, so one being down never holds up a timestamp. */
+const POOL = ['https://a.pool.opentimestamps.org', 'https://a.pool.eternitywall.com', 'https://ots.btc.catallaxy.com'];
 /** Replies name the calendar to ask later. Only ever follow the known public ones. */
 const KNOWN = /^https:\/\/([a-z0-9-]+\.)*(opentimestamps\.org|eternitywall\.com|catallaxy\.com)$/;
 const ask = async (url: string, init: RequestInit = {}) => { const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12_000), redirect: 'error' }); return r.ok ? r : null; };

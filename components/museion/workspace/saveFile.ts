@@ -1,0 +1,1 @@
+export function saveFile(name: string, body: string | Uint8Array, type: string) { const a = document.createElement('a'), url = URL.createObjectURL(new Blob([body as BlobPart], { type })); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000); }

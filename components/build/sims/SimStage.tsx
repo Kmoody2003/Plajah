@@ -1,14 +1,13 @@
 // A live simulation: Build's solvers in a worker, drawn in real time by Playkit and the Plajah renderer.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SIM_INFO, startSettings, type Settings, type SimId } from '../../../services/build/sims/catalog';
-import { OPEN_BUILD_EVENT, PENDING_BUILD_KEY, type BuildLaunch } from '../../../services/build/launch';
+import { launchBuild } from '../../../services/build/launch';
 import type { Reading } from '../../../services/build/sims/live';
 import type { Stage } from './stage';
 import './sims.css';
 
 /** Which reading the little trace follows. */
 const TRACE: Record<SimId, number> = { bridge: 0, tower: 1, circuit: 3, fabric: 3, brakes: 1 };
-const openBuild = (l: BuildLaunch) => { try { sessionStorage.setItem(PENDING_BUILD_KEY, JSON.stringify(l)); } catch { /* the event still carries it */ } window.dispatchEvent(new CustomEvent(OPEN_BUILD_EVENT, { detail: l })); };
 export interface SimProps { start: SimId; settings?: Record<string, number | string | boolean>; /** others to switch to */ picks?: SimId[]; /** hide the switcher and long notes, as inside a document */ only?: boolean; onCompute?: (code: string, title: string) => void }
 const SimStage: React.FC<SimProps> = ({ start, settings, picks, only, onCompute }) => {
   const [id, setId] = useState(start), info = SIM_INFO[id], [set, setSet] = useState<Settings>(() => startSettings(start, settings)), [read, setRead] = useState<Reading[]>([]), [paused, setPaused] = useState(false), [state, setState] = useState<'wait' | 'on' | 'none'>('wait'), [seen, setSeen] = useState(false), [say, setSay] = useState('');
@@ -42,9 +41,9 @@ const SimStage: React.FC<SimProps> = ({ start, settings, picks, only, onCompute 
     {info.drawn && <p style={{ margin: '10px 0 0', fontSize: 14, opacity: 0.8 }}>{info.drawn}</p>}
     <div className="sim-low">
       <div className="sim-ctl">{info.controls.map(c => (c.options ? <fieldset key={c.id}><legend>{c.label}</legend><div className="sim-opt">{c.options.map(([v, l]) => <button type="button" key={v} aria-pressed={set[c.id] === v} onClick={() => change(c.id, v)}>{l}</button>)}</div></fieldset>
-        : <label key={c.id}><span>{c.label}<output>{Number(set[c.id]).toLocaleString(undefined, { maximumFractionDigits: 2 })}{c.unit}</output></span><input type="range" min={c.min} max={c.max} step={c.step} value={set[c.id]} onChange={e => change(c.id, +e.target.value)} /></label>))}</div>
+        : <label key={c.id}><span>{c.label}<output>{Number(set[c.id]).toLocaleString(undefined, { maximumFractionDigits: 2 })}{c.unit}</output></span><input type="range" aria-label={c.label} aria-valuetext={`${set[c.id]}${c.unit}`} min={c.min} max={c.max} step={c.step} value={set[c.id]} onChange={e => change(c.id, +e.target.value)} /></label>))}</div>
       <div><dl className="sim-read">{read.map(r => <div key={r.label} data-bad={r.bad || undefined}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl><svg className="sim-trace" viewBox="0 0 400 70" preserveAspectRatio="none" aria-hidden><polyline ref={line} fill="none" stroke="currentColor" strokeWidth={2} vectorEffect="non-scaling-stroke" /></svg>{read.length > 0 && <p style={{ margin: '4px 0 0', fontSize: 13, opacity: 0.78 }}>{read[TRACE[id]].label.replace(/ \(.*/, '')}, the last few seconds</p>}
-        {!only && <div className="sim-opt" style={{ marginTop: 16 }}><button type="button" onClick={() => openBuild(info.build.launch)}>{info.build.label}</button>{onCompute && <button type="button" onClick={() => onCompute(code(), info.title)}>Open in Compute</button>}</div>}</div>
+        {!only && <div className="sim-opt" style={{ marginTop: 16 }}><button type="button" onClick={() => launchBuild(info.build.launch)}>{info.build.label}</button>{onCompute && <button type="button" onClick={() => onCompute(code(), info.title)}>Open in Compute</button>}</div>}</div>
     </div>
     <details className="sim-more"><summary>How accurate is this?</summary><ul><li>{info.checked}</li>{info.assumes.map(a => <li key={a}>{a}</li>)}</ul></details>
   </div>;

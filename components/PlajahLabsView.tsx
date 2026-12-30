@@ -24,6 +24,7 @@ import type { LabsDisciplineId } from '../services/labsApiService';
 import { SCIENCE_DISCIPLINES } from '../data/scienceDisciplines';
 import { FIELD } from '../data/museion/fields';
 import { MuseionHome } from './museion/home/MuseionHome';
+import { OPEN_RESEARCH, clearResearch, forgetPlace, lastPlace, peekResearch, researchFromAddress, type ResearchStart } from '../services/museion/open';
 import type { MuseumFigure } from './MuseumHall';
 const FigureDetail = React.lazy(() => import('./labs/FigureDetail'));
 const Workspace = React.lazy(() => import('./museion/workspace/Workspace'));
@@ -48,7 +49,7 @@ const SectionHeader: React.FC<{ kicker?: string; title: string; action?: React.R
     <div className="flex items-center gap-3">
       <span className="w-1.5 h-8 rounded-full shrink-0" style={{ background: BRAND }} />
       <div>
-        {kicker && <p className="text-[9px] font-black uppercase tracking-[0.32em] text-white/40">{kicker}</p>}
+        {kicker && <p className="text-[9px] font-black uppercase tracking-[0.32em] text-white/60">{kicker}</p>}
         <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-white leading-none mt-0.5">{title}</h2>
       </div>
     </div>
@@ -118,33 +119,40 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
   const [deskOver, setDeskOver] = useState(false);
   const memberUid = currentUser?.uid;
   const [openFigure, setOpenFigure] = useState<{ figure: MuseumFigure; field: string } | null>(null);
-  const [openResearch, setOpenResearch] = useState<{ project?: string; people?: boolean } | null>(null);
+  const [openResearch, setOpenResearch] = useState<ResearchStart | null>(() => researchFromAddress(window.location) ?? peekResearch() ?? lastPlace());
+  React.useEffect(() => {
+    clearResearch(); forgetPlace();
+    // The address is only a way in: a later visit should not jump back to it. A reviewer's page keeps its link until they leave.
+    const at = researchFromAddress(window.location); if (at && !at.review) window.history.replaceState(window.history.state, '', window.location.pathname);
+    const ask = () => { setOpenDiscipline(null); setOpenTool(null); setOpenResearch(peekResearch() ?? {}); clearResearch(); };
+    window.addEventListener(OPEN_RESEARCH, ask); return () => window.removeEventListener(OPEN_RESEARCH, ask);
+  }, []);
 
   // History, Architecture & Archaeology get their own rich, bespoke studios
   if (openDiscipline === 'architecture') {
     return (
-      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/30 text-sm">Loading the studio…</div>}>
+      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/60 text-sm">Loading the studio…</div>}>
         <ArchitectureDisciplineView onBack={() => setOpenDiscipline(null)} currentUser={currentUser} />
       </React.Suspense>
     );
   }
   if (openDiscipline === 'history') {
     return (
-      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/30 text-sm">Loading the studio…</div>}>
+      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/60 text-sm">Loading the studio…</div>}>
         <WorldHistoryDisciplineView onBack={() => setOpenDiscipline(null)} currentUser={currentUser} />
       </React.Suspense>
     );
   }
   if (openDiscipline === 'archaeology') {
     return (
-      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/30 text-sm">Loading the studio…</div>}>
+      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/60 text-sm">Loading the studio…</div>}>
         <ArchaeologyDisciplineView onBack={() => setOpenDiscipline(null)} currentUser={currentUser} />
       </React.Suspense>
     );
   }
   if (openDiscipline === 'combat') {
     return (
-      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/30 text-sm">Opening the archive…</div>}>
+      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/60 text-sm">Opening the archive…</div>}>
         <CombatAtlasView onBack={() => setOpenDiscipline(null)} currentUser={currentUser} />
       </React.Suspense>
     );
@@ -153,7 +161,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
   // The twelve science disciplines get the shared, data-driven rich studio.
   if (openDiscipline && SCIENCE_DISCIPLINES[openDiscipline]) {
     return (
-      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/30 text-sm">Loading the studio…</div>}>
+      <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white/60 text-sm">Loading the studio…</div>}>
         <ScienceDisciplineView data={SCIENCE_DISCIPLINES[openDiscipline]} onBack={() => setOpenDiscipline(null)} currentUser={currentUser} />
       </React.Suspense>
     );
@@ -185,7 +193,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
   }
   if (openResearch) return (
     <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm" style={{ color: 'var(--on-surface-variant)' }}>Loading…</div>}>
-      <Workspace uid={memberUid} start={openResearch} onBack={() => setOpenResearch(null)} onTool={setOpenTool} />
+      <Workspace uid={memberUid} start={openResearch} onBack={() => { if (openResearch.review) window.history.replaceState(window.history.state, '', window.location.pathname); setOpenResearch(null); }} onTool={setOpenTool} />
     </React.Suspense>
   );
   if (openTool === 'formula')   return <LabsFormulaEditor currentUser={currentUser} onBack={() => setOpenTool(null)} />;
@@ -224,7 +232,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
                   <Icon size={17} style={{ color: conn.color }} />
                 </div>
                 <p className="text-[13px] font-black text-white mb-0.5">{conn.label}</p>
-                <p className="text-[11px] text-white/50 leading-tight">{conn.desc}</p>
+                <p className="text-[11px] text-white/60 leading-tight">{conn.desc}</p>
                 <ChevronRight size={11} className="mt-2 text-white/20 group-hover:text-white/45 group-hover:translate-x-0.5 transition-all" />
               </button>
             );
@@ -238,13 +246,13 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
       {/* ── Science Live Hub ─────────────────────────────────────────────── */}
       <div className="px-6 py-8 max-w-7xl mx-auto">
         <SectionHeader kicker="Live from space, earth & the deep" title="Science Live Hub"
-          action={<button onClick={() => onNavigate('LIVE_HUB' as AppView)} className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-white/50 hover:text-white transition-colors">See all <ChevronRight size={11} /></button>} />
+          action={<button onClick={() => onNavigate('LIVE_HUB' as AppView)} className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-white/60 hover:text-white transition-colors">See all <ChevronRight size={11} /></button>} />
 
         {/* Category pills */}
         <div className="flex flex-wrap gap-2 mb-5">
           <button
             onClick={() => setActiveLivesCat('ALL')}
-            className={`px-3 py-1 rounded-full ${TYPE.labelSm} transition-all ${activeLivesCat === 'ALL' ? 'bg-[#00B4D8] text-white' : 'bg-white/5 text-white/30 hover:text-white border border-white/8'}`}
+            className={`px-3 py-1 rounded-full ${TYPE.labelSm} transition-all ${activeLivesCat === 'ALL' ? 'bg-[#00B4D8] text-black' : 'bg-white/5 text-white/60 hover:text-white border border-white/8'}`}
           >
             All
           </button>
@@ -252,8 +260,8 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
             <button
               key={cat.id}
               onClick={() => setActiveLivesCat(cat.id)}
-              className={`flex items-center gap-1 px-3 py-1 rounded-full ${TYPE.labelSm} transition-all ${activeLivesCat === cat.id ? 'text-white' : 'bg-white/5 text-white/30 hover:text-white border border-white/8'}`}
-              style={activeLivesCat === cat.id ? { backgroundColor: cat.accent } : {}}
+              className={`flex items-center gap-1 px-3 py-1 rounded-full ${TYPE.labelSm} transition-all ${activeLivesCat === cat.id ? 'text-white' : 'bg-white/5 text-white/60 hover:text-white border border-white/8'}`}
+              style={activeLivesCat === cat.id ? { backgroundColor: `color-mix(in srgb, ${cat.accent} 60%, #000)` } : {}}
             >
               {cat.emoji} {cat.label}
             </button>
@@ -293,9 +301,9 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
                   </div>
                 </div>
                 <div className="p-3">
-                  <p className="text-[8px] font-black uppercase tracking-widest mb-0.5" style={{ color: stream.accent }}>{stream.source}</p>
+                  <p className="text-[8px] font-black uppercase tracking-widest mb-0.5 text-white/75" style={{ borderLeft: `2px solid ${stream.accent}`, paddingLeft: 5 }}>{stream.source}</p>
                   <p className="text-[12px] font-black text-white leading-tight mb-1">{stream.title}</p>
-                  <p className="text-[10px] text-white/45 leading-relaxed line-clamp-2">{stream.description}</p>
+                  <p className="text-[10px] text-white/60 leading-relaxed line-clamp-2">{stream.description}</p>
                 </div>
               </div>
             );})}
@@ -316,7 +324,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
                 <ExternalLink size={11} /> Open Source
               </a>
               <button onClick={() => setFullScreenStream(null)}
-                className="tap p-2 bg-white/8 border border-white/10 rounded-xl text-white/40 hover:text-white transition-colors">
+                className="tap p-2 bg-white/8 border border-white/10 rounded-xl text-white/60 hover:text-white transition-colors">
                 ✕
               </button>
             </div>
@@ -336,7 +344,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
                 // Safety net: if a non-embeddable stream ever reaches here, don't show a blank iframe.
                 <div className="w-full h-full flex flex-col items-center justify-center gap-4 text-center px-6">
                   <span className="text-6xl">{fullScreenStream.emoji}</span>
-                  <p className="text-white/50 text-sm max-w-md">{fullScreenStream.description}</p>
+                  <p className="text-white/60 text-sm max-w-md">{fullScreenStream.description}</p>
                   <a href={fullScreenStream.directUrl} target="_blank" rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-5 py-3 rounded-full text-black text-[11px] font-black uppercase tracking-widest" style={{ background: BRAND }}>
                     Watch live at {fullScreenStream.source} <ExternalLink size={13} />
@@ -370,7 +378,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
                   <Icon size={22} style={{ color: tool.color }} />
                 </div>
                 <h3 className="text-lg font-black text-white mb-2">{tool.title}</h3>
-                <p className="text-xs text-white/50 leading-relaxed mb-5">{tool.desc}</p>
+                <p className="text-xs text-white/60 leading-relaxed mb-5">{tool.desc}</p>
                 <div
                   className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest transition-all group-hover:gap-3"
                   style={{ color: tool.color }}
@@ -398,7 +406,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
                 What researchers can do on Plajah<br />
                 <span className="text-[#3DFFC0] italic">that they can't do anywhere else.</span>
               </h3>
-              <p className="text-xs text-white/35 leading-relaxed max-w-xl">
+              <p className="text-xs text-white/60 leading-relaxed max-w-xl">
                 5-section deep dive: the platform transformation, 12 research superpowers, real researcher scenarios, codebase integration hooks, and a head-to-head comparison with every major platform.
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
@@ -492,7 +500,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
 
                   <p className="text-base font-black text-white mb-0.5">{tool.label}</p>
                   <p className="text-[8px] font-black uppercase tracking-widest mb-3" style={{ color: tool.color }}>{tool.sublabel}</p>
-                  <p className="text-[10px] text-white/35 leading-relaxed">{tool.desc}</p>
+                  <p className="text-[10px] text-white/60 leading-relaxed">{tool.desc}</p>
                 </div>
               </motion.button>
             );
@@ -519,7 +527,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
               </div>
               <p className="text-base font-black text-white mb-0.5">Data Visualizer</p>
               <p className="text-[8px] font-black uppercase tracking-widest mb-3 text-[#4CAF50]">Maps · Charts · Live Feeds</p>
-              <p className="text-[10px] text-white/35 leading-relaxed">Live earthquake maps, arXiv submission trends, NASA NEO data, and more — one per discipline. All shareable to the Plajah feed.</p>
+              <p className="text-[10px] text-white/60 leading-relaxed">Live earthquake maps, arXiv submission trends, NASA NEO data, and more — one per discipline. All shareable to the Plajah feed.</p>
             </div>
           </motion.button>
         </AdaptiveGrid>
@@ -530,7 +538,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
             <div className="w-10 h-10 rounded-xl bg-[#B31B1B]/10 border border-[#B31B1B]/20 flex items-center justify-center shrink-0 text-base">📄</div>
             <div>
               <p className="text-xs font-black text-white">arXiv Integration — Live</p>
-              <p className="text-[9px] text-white/35 mt-0.5">Search and read the latest preprints across 15 disciplines. New papers every day, directly in Museion.</p>
+              <p className="text-[9px] text-white/60 mt-0.5">Search and read the latest preprints across 15 disciplines. New papers every day, directly in Museion.</p>
             </div>
             <button onClick={() => setOpenDiscipline('physics')} className="shrink-0 flex items-center gap-1 px-3 py-2 bg-[#B31B1B]/15 border border-[#B31B1B]/25 rounded-xl text-[8px] font-black text-white/60 hover:text-white transition-all uppercase">Browse <ChevronRight size={9} /></button>
           </div>
@@ -538,7 +546,7 @@ const PlajahLabsView: React.FC<PlajahLabsViewProps> = ({ currentUser, onNavigate
             <div className="w-10 h-10 rounded-xl bg-[#6D9700]/10 border border-[#6D9700]/20 flex items-center justify-center shrink-0 text-base">📚</div>
             <div>
               <p className="text-xs font-black text-white">OpenStax Textbooks — Native Reader</p>
-              <p className="text-[9px] text-white/35 mt-0.5">14 peer-reviewed open-access textbooks. Read in Plajah's e-reader — notes, bookmarks, text-to-speech, all included.</p>
+              <p className="text-[9px] text-white/60 mt-0.5">14 peer-reviewed open-access textbooks. Read in Plajah's e-reader — notes, bookmarks, text-to-speech, all included.</p>
             </div>
             <button onClick={() => setOpenDiscipline('biology')} className="shrink-0 flex items-center gap-1 px-3 py-2 bg-[#6D9700]/15 border border-[#6D9700]/25 rounded-xl text-[8px] font-black text-white/60 hover:text-white transition-all uppercase">Read <ChevronRight size={9} /></button>
           </div>

@@ -1,6 +1,7 @@
 // The real Museion routes over an in-memory store, with made-up example papers. Lab only.
 import express from 'express';
 import type { PlanKit } from '../../services/museion/planLink';
+import { createMuseumRouter } from '../../routes/museum';
 import { createMuseionRouter, type MuseionStore } from '../../routes/museion';
 
 export async function createLabApi() {
@@ -10,7 +11,7 @@ export async function createLabApi() {
     get: async p => { const d = db.get(p); return d ? { data: structuredClone(d.data), updateTime: String(d.v) } : null; },
     commit: async ws => {
       if (ws.some(w => (w.mustNotExist && db.has(w.path)) || (w.updateTime && String(db.get(w.path)?.v) !== w.updateTime))) return { ok: false, conflict: true };
-      for (const w of ws) db.set(w.path, { data: structuredClone(w.data), v: (db.get(w.path)?.v ?? 0) + 1 });
+      for (const w of ws) db.set(w.path, { data: structuredClone(w.mask ? { ...db.get(w.path)?.data, ...w.data } : w.data), v: (db.get(w.path)?.v ?? 0) + 1 });
       return { ok: true, conflict: false };
     },
     find: async (c, f, v) => under(c).filter(x => x.data[f] === v),
@@ -24,7 +25,8 @@ export async function createLabApi() {
     query: async (c, f, v, op) => [...rows].filter(([p, d]) => p.startsWith(`${c}/`) && (op === 'ARRAY_CONTAINS' ? (d[f] ?? []).includes(v) : d[f] === v)).map(([, d]) => structuredClone(d)),
   } };
   const app = express();
-  app.use(createMuseionRouter({ store, plan, verify: async t => ({ uid: t, isAnonymous: false }), nameOf: async u => names[u] ?? null, isChild: async () => false }));
+  app.use(createMuseumRouter({}));
+  app.use(createMuseionRouter({ store, plan, verify: async t => ({ uid: t, isAnonymous: false, email: `${t}@example.edu`, emailVerified: true }), txt: async h => [...db].flatMap(([k, d]) => (k.startsWith('museionCampuses/') ? d.data.domains.filter((x: any) => `_plajah.${x.name}` === h).map((x: any) => x.code) : [])) /* the lab pretends every record was added */, nameOf: async u => names[u] ?? null, isChild: async () => false }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(r => server.once('listening', r));
   const base = `http://127.0.0.1:${(server.address() as any).port}/api/museion`;

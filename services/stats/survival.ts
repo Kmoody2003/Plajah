@@ -1,0 +1,39 @@
+// How long until something happens: Kaplan-Meier curves, the log-rank test and Cox regression.
+import { chisqInv, dot, invert, need, normSInv, pChi, pNorm2, times } from './core';
+export interface Life { time: number; /** true if it happened, false if they were still waiting when last seen */ event: boolean; group: string; x?: number[] }
+export interface Step { t: number; s: number; low: number; high: number; risk: number; events: number; left: number }
+export interface Curve { name: string; n: number; events: number; steps: Step[]; median: number | null; low: number | null; high: number | null }
+
+const Z = normSInv(0.975);
+export function kaplanMeier(name: string, d: Life[]): Curve {
+  const t = [...new Set(d.map(x => x.time))].sort((a, b) => a - b); let s = 1, v = 0, risk = d.length; const steps: Step[] = [];
+  for (const u of t) { const here = d.filter(x => x.time === u), e = here.filter(x => x.event).length; if (e) { s *= 1 - e / risk; v += e / risk / (risk - e); } const ll = Math.log(-Math.log(s)), se = Math.sqrt(v) / Math.abs(Math.log(s)), ok = s > 0 && s < 1; steps.push({ t: u, s, low: ok ? Math.exp(-Math.exp(ll + Z * se)) : s === 1 ? 1 : NaN, high: ok ? Math.exp(-Math.exp(ll - Z * se)) : s === 1 ? 1 : NaN, risk, events: e, left: here.length - e }); risk -= here.length; }
+  const cross = (f: (x: Step) => number) => steps.find(x => x.events && f(x) <= 0.5 + 1e-12)?.t ?? null; let median = cross(x => x.s); const at = steps.find(x => x.events && Math.abs(x.s - 0.5) < 1e-12); if (at) { const next = steps.find(x => x.t > at.t && x.events); median = next ? (at.t + next.t) / 2 : at.t; }
+  return { name, n: d.length, events: d.filter(x => x.event).length, steps, median, low: cross(x => x.low), high: cross(x => x.high) };
+}
+export function curves(d: Life[]): Curve[] { check(d); return [...new Set(d.map(x => x.group))].map(g => kaplanMeier(g, d.filter(x => x.group === g))); }
+const check = (d: Life[]) => { need(d.length > 1, 'This needs at least two rows.'); need(d.every(x => Number.isFinite(x.time) && x.time >= 0), 'Every row needs a time of 0 or more.'); need(d.some(x => x.event), 'Nothing happened to anyone here. Check which answer means it happened.'); };
+/** Do the groups' curves differ by more than chance? */
+export function logRank(d: Life[]): { x: number; df: number; p: number; seen: { name: string; n: number; observed: number; expected: number }[] } {
+  check(d); const G = [...new Set(d.map(x => x.group))]; need(G.length > 1, 'There is only one group here.'); const O = G.map(() => 0), E = G.map(() => 0), V = G.map(() => G.map(() => 0));
+  for (const t of new Set(d.filter(x => x.event).map(x => x.time))) { const at = d.filter(x => x.time >= t), n = at.length, m = at.filter(x => x.event && x.time === t).length, k = G.map(g => at.filter(x => x.group === g).length); G.forEach((g, i) => { O[i] += at.filter(x => x.group === g && x.event && x.time === t).length; E[i] += m * k[i] / n; if (n > 1) G.forEach((_, j) => { V[i][j] += m * (n - m) / (n - 1) * k[i] / n * ((i === j ? 1 : 0) - k[j] / n); }); }); }
+  const u = O.map((o, i) => o - E[i]).slice(1), I = invert(V.slice(1).map(r => r.slice(1))); need(I, 'The groups never overlap in time, so they can’t be compared this way.'); const x = dot(u, times(I!, u)), df = G.length - 1; return { x, df, p: pChi(x, df), seen: G.map((name, i) => ({ name, n: d.filter(q => q.group === name).length, observed: O[i], expected: E[i] })) };
+}
+export interface CoxPart { name: string; /** hazard ratio: 2 means twice the rate at any moment */ hr: number; low: number; high: number; b: number; se: number; z: number; p: number; /** small means the ratio changes over time, so one number misleads */ steady: number }
+export interface Cox { parts: CoxPart[]; lr: { x: number; df: number; p: number }; steady: number; concordance: number; n: number; events: number }
+/** Cox regression with Efron's handling of ties. */
+export function cox(d: Life[], names: string[]): Cox {
+  check(d); const k = names.length, mid = names.map((_, j) => d.reduce((s, r) => s + r.x![j], 0) / d.length), X = d.map(r => r.x!.map((v, j) => v - mid[j])), when = [...new Set(d.filter(r => r.event).map(r => r.time))].sort((a, b) => a - b), ev = d.filter(r => r.event).length; need(ev > k, `Only ${ev} events happened. That is too few to study ${k} ${k === 1 ? 'thing' : 'things'} at once.`);
+  need(names.every((_, j) => X.some(r => Math.abs(r[j]) > 1e-12)), 'One of the columns never changes.');
+  // g(t) is 1 minus the overall curve just before each time. It lets us ask if an effect drifts.
+  const all = kaplanMeier('', d), g = when.map(t => 1 - (all.steps.filter(s => s.t < t).at(-1)?.s ?? 1)), order = d.map((_, i) => i).sort((a, b) => d[b].time - d[a].time), deaths = when.map(t => d.flatMap((r, i) => (r.event && r.time === t ? [i] : [])));
+  const work = (b: number[]) => { let L = 0; const zero = () => names.map(() => names.map(() => 0)), U = names.map(() => 0), I = zero(), UG = names.map(() => 0), IG = zero(), IGG = zero(), e = X.map(r => Math.exp(dot(r, b))); let s0 = 0, at = 0; const s1 = names.map(() => 0), s2 = zero();
+    for (let w = when.length - 1; w >= 0; w--) { while (at < order.length && d[order[at]].time >= when[w]) { const i = order[at++]; s0 += e[i]; for (let p = 0; p < k; p++) { s1[p] += e[i] * X[i][p]; for (let q = 0; q < k; q++) s2[p][q] += e[i] * X[i][p] * X[i][q]; } }
+      const D = deaths[w], m = D.length; let d0 = 0; const d1 = names.map(() => 0), d2 = zero(); for (const i of D) { L += Math.log(e[i]); d0 += e[i]; for (let p = 0; p < k; p++) { d1[p] += e[i] * X[i][p]; U[p] += X[i][p]; UG[p] += g[w] * X[i][p]; for (let q = 0; q < k; q++) d2[p][q] += e[i] * X[i][p] * X[i][q]; } }
+      for (let l = 0; l < m; l++) { const c = l / m, z0 = s0 - c * d0; L -= Math.log(z0); const a = s1.map((v, p) => (v - c * d1[p]) / z0); for (let p = 0; p < k; p++) { U[p] -= a[p]; UG[p] -= g[w] * a[p]; for (let q = 0; q < k; q++) { const v = (s2[p][q] - c * d2[p][q]) / z0 - a[p] * a[q]; I[p][q] += v; IG[p][q] += g[w] * v; IGG[p][q] += g[w] * g[w] * v; } } } } return { L, U, I, UG, IG, IGG }; };
+  let b = names.map(() => 0), now = work(b); const L0 = now.L; let ok = false; for (let i = 0; i < 40; i++) { const C = invert(now.I); need(C, 'Two of the columns say the same thing, or one of them splits the events perfectly. Leave one out.'); let step = times(C!, now.U), next = work(b.map((v, j) => v + step[j])); for (let h = 0; h < 20 && !(next.L >= now.L - 1e-12); h++) { step = step.map(v => v / 2); next = work(b.map((v, j) => v + step[j])); } b = b.map((v, j) => v + step[j]); const gain = next.L - now.L; now = next; if (Math.abs(gain) < 1e-11 * (Math.abs(now.L) + 1)) { ok = true; break; } }
+  need(ok && b.every((v, j) => Math.abs(v) * Math.sqrt(X.reduce((s, r) => s + r[j] * r[j], 0) / X.length) < 8), 'One of the columns splits the events perfectly, so its effect can’t be measured. This often means a group had no events.'); const C = invert(now.I)!, drift = (js: number[]) => { const u = js.map(j => now.UG[j]), V = js.map(p => js.map(q => now.IGG[p][q] - dot(now.IG[p], times(C, now.IG[q])))), I = invert(V); return I ? pChi(dot(u, times(I, u)), js.length) : 1; };
+  const parts = names.map((name, j): CoxPart => { const se = Math.sqrt(C[j][j]), z = b[j] / se; return { name, b: b[j], se, z, p: pNorm2(z), hr: Math.exp(b[j]), low: Math.exp(b[j] - Z * se), high: Math.exp(b[j] + Z * se), steady: drift([j]) }; }), x = 2 * (now.L - L0), risk = X.map(r => dot(r, b)); let good = 0, pairs = 0; for (let i = 0; i < d.length; i++) if (d[i].event) for (let j = 0; j < d.length; j++) if (d[j].time > d[i].time || (d[j].time === d[i].time && !d[j].event)) { pairs++; good += risk[i] > risk[j] ? 1 : risk[i] === risk[j] ? 0.5 : 0; }
+  return { parts, lr: { x, df: k, p: pChi(x, k) }, steady: drift(names.map((_, j) => j)), concordance: pairs ? good / pairs : 0.5, n: d.length, events: ev };
+}
+export { chisqInv };

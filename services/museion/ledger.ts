@@ -1,7 +1,7 @@
 // The tamper-evident history behind every paper and seal. Each entry carries the hash of the one before it, so
 // changing or removing anything breaks every later hash. Runs the same in the browser and on the server.
 
-export interface LedgerEntry { seq: number; at: number; kind: string; by: string; digest: string; prev: string; hash: string }
+export interface LedgerEntry { seq: number; at: number; kind: string; by: string; /** the person, whatever their name is today (credit.ts) */ who?: string; digest: string; prev: string; hash: string }
 
 export async function sha256Hex(data: string | ArrayBuffer): Promise<string> {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
@@ -16,9 +16,9 @@ export function canonical(v: unknown): string {
 }
 export const digestOf = (content: unknown) => sha256Hex(canonical(content));
 
-export async function append(chain: LedgerEntry[], e: { at: number; kind: string; by: string; content: unknown }): Promise<LedgerEntry[]> {
+export async function append(chain: LedgerEntry[], e: { at: number; kind: string; by: string; who?: string; content: unknown }): Promise<LedgerEntry[]> {
   const prev = chain.length ? chain[chain.length - 1].hash : '';
-  const body = { seq: chain.length, at: e.at, kind: e.kind, by: e.by, digest: await digestOf(e.content), prev };
+  const body = { seq: chain.length, at: e.at, kind: e.kind, by: e.by, ...(e.who ? { who: e.who } : {}), digest: await digestOf(e.content), prev };
   return [...chain, { ...body, hash: await digestOf(body) }];
 }
 /** Index of the first broken entry, or -1 when the whole chain is intact. */

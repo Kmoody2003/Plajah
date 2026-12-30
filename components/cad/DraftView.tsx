@@ -3,7 +3,7 @@
 // typed coordinates and aliases, F3/F7/F8/F9. Geometry and edits live in services/cad/draft.ts.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MousePointer2, Hand, Minus, Spline, Square, Circle, Ruler, Type, Move, Copy, Crosshair, Trash2, Undo2, Redo2, Maximize, RotateCw, Scaling, FlipHorizontal2, BetweenVerticalStart, BrickWall, PaintBucket, Scissors, ArrowRightToLine, CornerDownRight, Tag } from 'lucide-react';
+import { MousePointer2, Hand, Minus, Spline, Square, Circle, Ruler, Type, Move, Copy, Crosshair, Trash2, Undo2, Redo2, Maximize, RotateCw, Scaling, FlipHorizontal2, BetweenVerticalStart, BrickWall, CircleDashed, Grid3x3, MessageSquareText, MoveHorizontal, Octagon, PaintBucket, PencilRuler, SquareDashedMousePointer, Scissors, ArrowRightToLine, CornerDownRight, Tag } from 'lucide-react';
 import type { CadModel, CadEntity2D, CadBlock } from '../../services/cad/model';
 import { ensureBlockAndLayer, itemById, LAYER_COLORS } from '../../services/cad/library';
 import { wallAt, addOpening } from '../../services/cad/walls';
@@ -11,6 +11,10 @@ import { HATCH_PATTERNS, HATCH_LABELS } from '../../services/cad/hatchPatterns';
 import type { Finding } from '../../services/cad/codeCheck';
 import { collectOpenings } from '../../services/cad/schedules';
 import { MM_PER_UNIT } from '../../services/cad/model';
+import { arrayPolar, arrayRect, chamferEntities, ellipseFrom, leaderFrom, stretchEntities } from '../../services/cad/draftMore';
+import { calibrate, parseLength, screenMatrix, straighten, underlayBounds, type Underlay } from '../../services/cad/underlay';
+import type { DrawingChanges } from '../../services/cad/compare';
+import { SheetImage, type SheetSize } from '../drawings/SheetImage';
 import { drawingToSvg, flatten2D, drawingFrame } from '../../services/cad/dxf';
 import { buildGeom, findSnap, applyOrtho, pick, boxSelect, parsePointInput, COMMAND_ALIASES, moveEntities, eraseEntities, addEntities, measureEntity, arcFrom, drawingScale, DEFAULT_SNAPS, transformEntities, rotateAbout, scaleAbout, mirrorAcross, offsetEntity, insertBlock, wallsFrom, trimEntity, extendEntity, filletEntities, boundaryAt, type P, type DraftTool, type Snap, type SnapOptions } from '../../services/cad/draft';
 
@@ -44,6 +48,14 @@ export interface DraftViewProps {
   rail?: { visible: Set<DraftTool>; fresh: Map<DraftTool, string> } | null;
   /** A tool was picked (button, alias or guide), for the skill profile. */
   onToolUsed?: (tool: DraftTool) => void;
+  /** The sheet that calibrate and straighten act on, and changes to sheets. */
+  sheet?: string; onSheet?: (u: Underlay, undoable: boolean) => void;
+  /** A sheet's real size, known once the scan has opened. */
+  onSheetSize?: (id: string, s: SheetSize) => void;
+  /** The floor below, shown faintly. */
+  below?: CadModel | null;
+  /** What changed since an earlier version. */
+  changes?: DrawingChanges | null;
 }
 
 const TOOLS: Array<{ id: DraftTool; icon: React.ComponentType<{ size?: number }>; label: string; key: string }> = [
@@ -69,6 +81,13 @@ const TOOLS: Array<{ id: DraftTool; icon: React.ComponentType<{ size?: number }>
   { id: 'fillet', icon: CornerDownRight, label: 'Fillet (radius 0 joins corners and walls)', key: 'F' },
   { id: 'hatch', icon: PaintBucket, label: 'Hatch (click inside a closed shape)', key: 'H' },
   { id: 'measure', icon: Crosshair, label: 'Measure distance', key: 'DI' },
+  { id: 'array', icon: Grid3x3, label: 'Array (rows, or around a point)', key: 'AR' },
+  { id: 'stretch', icon: SquareDashedMousePointer, label: 'Stretch', key: 'STR' },
+  { id: 'chamfer', icon: Octagon, label: 'Chamfer', key: 'CHA' },
+  { id: 'ellipse', icon: CircleDashed, label: 'Ellipse', key: 'EL' },
+  { id: 'leader', icon: MessageSquareText, label: 'Leader (arrow and note)', key: 'LE' },
+  { id: 'calibrate', icon: PencilRuler, label: 'Set the sheet’s scale from a known length', key: 'CAL' },
+  { id: 'straighten', icon: MoveHorizontal, label: 'Straighten the sheet', key: 'STRAIGHTEN' },
 ];
 
 const PROMPTS: Record<DraftTool, string[]> = {
@@ -94,6 +113,13 @@ const PROMPTS: Record<DraftTool, string[]> = {
   extend: ['EXTEND  Click near the end to extend'],
   fillet: ['FILLET  First line or wall  [type a radius]', 'FILLET  Second line or wall'],
   hatch: ['HATCH  Click inside a closed shape'],
+  array: ['ARRAY  Set the rows and spacing above, then Enter'],
+  stretch: ['STRETCH  First corner of a box around the ends to move', 'STRETCH  Other corner', 'STRETCH  Base point', 'STRETCH  Second point'],
+  chamfer: ['CHAMFER  First line  [type a distance]', 'CHAMFER  Second line'],
+  ellipse: ['ELLIPSE  Centre', 'ELLIPSE  End of one axis', 'ELLIPSE  Length of the other axis'],
+  leader: ['LEADER  What to point at', 'LEADER  Where the note goes', 'LEADER  Type the note, then Enter'],
+  calibrate: ['SHEET SCALE  One end of a length written on the sheet', 'SHEET SCALE  The other end', 'SHEET SCALE  Type that length, like 13\'-6" or 4.2 m, then Enter'],
+  straighten: ['STRAIGHTEN  One end of a line that should be level or plumb', 'STRAIGHTEN  The other end'],
   roomtag: ['ROOM TAG  Click inside a room', 'ROOM TAG  Type the room name, then Enter'],
 };
 
@@ -124,7 +150,13 @@ export default function DraftView(p: DraftViewProps) {
   const [hatchPat, setHatchPatState] = useState<string>('ANSI31'); const [hatchScale, setHatchScale] = useState(() => hatchDefault('ANSI31'));
   const setHatchPat = (pat: string) => { setHatchPatState(pat); setHatchScale(hatchDefault(pat)); };
   const [offsetDist, setOffsetDist] = useState<number | null>(null); const [offsetTarget, setOffsetTarget] = useState<number | null>(null);
-  const scale = useMemo(() => drawingScale(model), [model]);
+  const sheets = model.underlays ?? [], sheet = sheets.find(u => u.id === p.sheet && u.visible) ?? sheets.find(u => u.visible);
+  // A new drawing over a sheet takes its text size and grid from the sheet.
+  const reach = useMemo(() => { const shown = sheets.filter(u => u.visible && (u.full || u.image)); if (!shown.length) return model.bounds; const b = model.entities.length ? { min: [...model.bounds.min], max: [...model.bounds.max] } : { min: [Infinity, Infinity, 0], max: [-Infinity, -Infinity, 0] }; for (const u of shown) { const q = underlayBounds(u); for (const i of [0, 1]) { b.min[i] = Math.min(b.min[i], q.min[i]); b.max[i] = Math.max(b.max[i], q.max[i]); } } return b as CadModel['bounds']; }, [model.bounds, model.underlays, model.entities.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scale = useMemo(() => drawingScale(model.entities.length > 4 ? model : { ...model, bounds: reach }), [model, reach]);
+  const inches = model.units === 'in' ? 1 : model.units === 'ft' ? 12 : undefined;
+  const [arr, setArr] = useState({ polar: false, cols: 3, rows: 1, dx: 0, dy: 0, count: 6, sweep: 360 });
+  const [chamferD, setChamferD] = useState(() => 100 * unitsPerMm); const [note, setNote] = useState('');
 
   const onUsed = useRef(p.onToolUsed); onUsed.current = p.onToolUsed;
   const [showAll, setShowAll] = useState(false);
@@ -146,9 +178,9 @@ export default function DraftView(p: DraftViewProps) {
     return () => ro.disconnect();
   }, []);
   const fit = useCallback(() => {
-    const b = model.bounds; const w = Math.max(1e-6, b.max[0] - b.min[0]), h = Math.max(1e-6, b.max[1] - b.min[1]);
+    const b = reach; const w = Math.max(1e-6, b.max[0] - b.min[0]), h = Math.max(1e-6, b.max[1] - b.min[1]);
     setView({ cx: (b.min[0] + b.max[0]) / 2, cy: (b.min[1] + b.max[1]) / 2, s: Math.min(size.w * 0.9 / w, size.h * 0.9 / h) });
-  }, [model.bounds, size.w, size.h]);
+  }, [reach, size.w, size.h]);
   // Fit when asked, or on first layout; edits never move the view.
   useEffect(() => { if (size.w > 0) fit(); }, [p.fitNonce, size.w > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -162,6 +194,7 @@ export default function DraftView(p: DraftViewProps) {
 
   const resolve = (sx: number, sy: number): { p: P; snap: Snap | null } => {
     const raw = toModel(sx, sy);
+    if (tool === 'calibrate' || tool === 'straighten') return { p: raw, snap: null }; // the marks are on the scan, not in the drawing
     const base = tool === 'select' || tool === 'pan' ? null : last;
     const sn = snaps.osnap || snaps.grid ? findSnap(geom, raw, tol, { ...snaps, end: snaps.osnap && snaps.end, mid: snaps.osnap && snaps.mid, center: snaps.osnap && snaps.center, intersection: snaps.osnap && snaps.intersection, perpendicular: snaps.osnap && snaps.perpendicular }, base) : null;
     if (sn) return { p: sn.p, snap: sn };
@@ -170,7 +203,7 @@ export default function DraftView(p: DraftViewProps) {
 
   const stage = pts.length;
   const offsetStage = offsetDist === null ? (pts.length ? 1 : 0) : offsetTarget === null ? 2 : 3;
-  const prompt = tool === 'fillet' ? `${PROMPTS.fillet[filletFirst ? 1 : 0]}  (radius ${fmt(filletR)})` : tool === 'wall' ? `${PROMPTS.wall[pts.length ? 1 : 0]}  (thickness ${fmt(wallT)})` : tool === 'offset' ? PROMPTS.offset[offsetStage] + (offsetDist !== null ? `  (${fmt(offsetDist)})` : '') : tool === 'insert' && p.placing ? `INSERT ${p.placing.label}  rotation ${insRot}°${insFlip ? ', flipped' : ''}  [type an angle, R rotates 90, F flips, Esc when done]` : PROMPTS[tool][Math.min(stage, PROMPTS[tool].length - 1)];
+  const prompt = tool === 'fillet' ? `${PROMPTS.fillet[filletFirst ? 1 : 0]}  (radius ${fmt(filletR)})` : tool === 'chamfer' ? `${PROMPTS.chamfer[filletFirst ? 1 : 0]}  (${fmt(chamferD)})` : tool === 'array' && arr.polar ? 'ARRAY  Click the centre to repeat around' : tool === 'wall' ? `${PROMPTS.wall[pts.length ? 1 : 0]}  (thickness ${fmt(wallT)})` : tool === 'offset' ? PROMPTS.offset[offsetStage] + (offsetDist !== null ? `  (${fmt(offsetDist)})` : '') : tool === 'insert' && p.placing ? `INSERT ${p.placing.label}  rotation ${insRot}°${insFlip ? ', flipped' : ''}  [type an angle, R rotates 90, F flips, Esc when done]` : PROMPTS[tool][Math.min(stage, PROMPTS[tool].length - 1)];
   const say = (line: string) => setHistory(h => [...h.slice(-30), line]);
 
   const withLayer = (m: CadModel, name: string) => m.layers.some(l => l.name === name) ? m : { ...m, layers: [...m.layers, { name, color: LAYER_COLORS[name] ?? (name === 'A-WALL' ? '#ff0000' : '#ffffff'), visible: true }] };
@@ -202,7 +235,7 @@ export default function DraftView(p: DraftViewProps) {
         onChange(addEntities(model, [arcFrom(pts[0], pts[1], q, layer)]), 'Arc'); setPts([]); break;
       case 'dimension':
         if (pts.length < 2) { setPts([...pts, q]); break; }
-        onChange(addEntities(model, [{ type: 'dimension', layer: model.layers.some(l => l.name === 'A-ANNO-DIMS') ? 'A-ANNO-DIMS' : layer, a: [pts[0][0], pts[0][1], 0], b: [pts[1][0], pts[1][1], 0], at: [q[0], q[1], 0], height: scale.textHeight, decimals: model.units === 'mm' ? 0 : 2 }]), 'Dimension'); setPts([]); break;
+        onChange(addEntities(model, [{ type: 'dimension', layer: model.layers.some(l => l.name === 'A-ANNO-DIMS') ? 'A-ANNO-DIMS' : layer, a: [pts[0][0], pts[0][1], 0], b: [pts[1][0], pts[1][1], 0], at: [q[0], q[1], 0], height: scale.textHeight, decimals: model.units === 'mm' ? 0 : 2, inchesPerUnit: inches }]), 'Dimension'); setPts([]); break;
       case 'text': case 'roomtag': setPts([q]); setTimeout(() => cmdRef.current?.focus(), 0); break;
       case 'move': case 'copy':
         if (!selection.length) { say('Select objects first, then choose Move or Copy.'); setTool('select'); break; }
@@ -235,6 +268,25 @@ export default function DraftView(p: DraftViewProps) {
         const r = filletEntities(model, filletFirst.idx, filletFirst.p, hit, q, filletR); if (r) onChange(r, filletR ? 'Fillet' : 'Corner'); else say('Those two cannot be filleted (parallel, or not lines/walls).');
         setFilletFirst(null); setSelection([]); break;
       }
+      case 'chamfer': {
+        const hit = pick(geom, q, tol, model.entities); if (hit < 0) { say('Pick a line.'); break; }
+        if (!filletFirst) { setFilletFirst({ idx: hit, p: q }); setSelection([hit]); break; }
+        const r = chamferEntities(model, filletFirst.idx, filletFirst.p, hit, q, chamferD); if (r) onChange(r, 'Chamfer'); else say('Chamfer needs two lines that meet and are longer than the cut.');
+        setFilletFirst(null); setSelection([]); break;
+      }
+      case 'ellipse':
+        if (pts.length < 2) { setPts([...pts, q]); break; }
+        { const e = ellipseFrom(pts[0], pts[1], q, layer); if (e) onChange(addEntities(model, [e]), 'Ellipse'); setPts([]); } break;
+      case 'leader': if (pts.length < 2) { setPts([...pts, q]); if (pts.length === 1) setTimeout(() => cmdRef.current?.focus(), 0); } break;
+      case 'stretch':
+        if (pts.length < 3) { setPts([...pts, q]); break; }
+        { const r = stretchEntities(model, pts[0], pts[1], q[0] - pts[2][0], q[1] - pts[2][1]); if (r.moved) onChange(r.model, 'Stretch'); else say('Nothing has an end inside that box.'); setPts([]); } break;
+      case 'array':
+        if (!selection.length) { say('Select objects first.'); setTool('select'); break; }
+        if (!arr.polar) { say('Set the rows and spacing above, then press Enter.'); break; }
+        tryArray(() => arrayPolar(model, selection, q, arr.count, arr.sweep)); break;
+      case 'calibrate': if (!sheet) { say('Put a drawing underneath first, in the Layers panel.'); setTool('select'); break; } if (pts.length < 2) { setPts([...pts, q]); if (pts.length === 1) setTimeout(() => cmdRef.current?.focus(), 0); } break;
+      case 'straighten': if (!sheet) { say('Put a drawing underneath first, in the Layers panel.'); setTool('select'); break; } if (!last) { setPts([q]); break; } p.onSheet?.(straighten(sheet, last, q), true); setTool('select'); break;
       case 'hatch': {
         const loops = boundaryAt(model, q, hiddenLayers); if (!loops) { say('No closed shape around that point.'); break; }
         onChange(addEntities(model, [{ type: 'hatch', layer: currentLayer, loops, pattern: hatchPat, solid: hatchPat === 'SOLID', patternScale: hatchScale, patternAngle: 0 }]), `Hatch ${hatchPat}`); break;
@@ -252,7 +304,11 @@ export default function DraftView(p: DraftViewProps) {
     }
   };
 
+  const tryArray = (make: () => CadModel) => { try { onChange(make(), 'Array'); setTool('select'); } catch (e) { say(e instanceof Error ? e.message : 'That array could not be made.'); } };
+  // Spacing starts at one and a half times the size of what is picked.
+  useEffect(() => { if (tool !== 'array' || !selection.length) return; const b = geom.filter(g => selection.includes(g.index)).map(g => g.box); if (!b.length) return; const w = Math.max(...b.map(x => x[2])) - Math.min(...b.map(x => x[0])), h = Math.max(...b.map(x => x[3])) - Math.min(...b.map(x => x[1])), side = Math.max(w, h) || 1, r = (n: number) => +((n || side) * 1.5).toPrecision(3); setArr(a => ({ ...a, dx: r(w), dy: r(h) })); }, [tool, selection]); // eslint-disable-line react-hooks/exhaustive-deps
   const finish = () => {
+    if (tool === 'array' && !arr.polar && selection.length) { tryArray(() => arrayRect(model, selection, arr.cols, arr.rows, arr.dx, arr.dy)); return; }
     if (tool === 'wall') { setPts([]); setWallStart(null); return; }
     if (tool === 'polyline' && pts.length >= 2) onChange(addEntities(model, [{ type: 'polyline', layer: currentLayer, points: pts.map(q => [q[0], q[1], 0]), closed: false }]), 'Polyline');
     setPts([]);
@@ -261,7 +317,7 @@ export default function DraftView(p: DraftViewProps) {
   const erase = () => { if (!selection.length) return; onChange(eraseEntities(model, selection), `Erase ${selection.length}`); setSelection([]); };
 
   const runCommand = (raw: string) => {
-    const text = raw.trim(); if (!text) { if (tool === 'polyline' || tool === 'line' || tool === 'wall') finish(); return; }
+    const text = raw.trim(); if (!text) { if (tool === 'polyline' || tool === 'line' || tool === 'wall' || tool === 'array') finish(); return; }
     const upper = text.toUpperCase();
     if (tool === 'roomtag' && pts.length === 1) {
       const nums = model.entities.filter(e => e.type === 'room').map(e => parseInt((e as any).number, 10)).filter(Number.isFinite);
@@ -269,11 +325,14 @@ export default function DraftView(p: DraftViewProps) {
       const m2 = model.layers.some(l => l.name === 'A-ANNO-TEXT') ? model : { ...model, layers: [...model.layers, { name: 'A-ANNO-TEXT', color: '#ffffff', visible: true }] };
       onChange(addEntities(m2, [{ type: 'room', layer: 'A-ANNO-TEXT', at: [pts[0][0], pts[0][1], 0], name: text, number, height: scale.textHeight, unitsPerMm }]), `Room ${number}`); setPts([]); return;
     }
+    if (tool === 'leader' && pts.length === 2) { onChange(addEntities(model, leaderFrom(pts[0], pts[1], text, model.layers.some(l => l.name === 'A-ANNO-TEXT') ? 'A-ANNO-TEXT' : currentLayer, scale.textHeight)), 'Leader'); setPts([]); return; }
+    if (tool === 'calibrate' && pts.length === 2 && sheet) { const L = parseLength(text, model.units); if (!L) { say('Type a length, like 13\'-6" or 4.2 m.'); return; } p.onSheet?.(calibrate(sheet, pts[0], pts[1], L), true); say(`The sheet is to scale: that length is ${fmt(L)}.`); setTool('select'); return; }
     if (tool === 'text' && pts.length === 1) {
       onChange(addEntities(model, [{ type: 'text', layer: model.layers.some(l => l.name === 'A-ANNO-TEXT') ? 'A-ANNO-TEXT' : currentLayer, at: [pts[0][0], pts[0][1], 0], height: scale.textHeight, rotation: 0, text }]), 'Text'); setPts([]); return;
     }
     if (tool === 'wall' && upper === 'C' && wallStart && last && (last[0] !== wallStart[0] || last[1] !== wallStart[1])) { onChange(addEntities(withLayer(model, 'A-WALL'), wallsFrom([last, wallStart], wallT, 2700 * unitsPerMm, 'A-WALL', unitsPerMm)), 'Wall'); setPts([]); setWallStart(null); return; }
     if (tool === 'wall' && upper === 'U') { setPts([]); return; }
+    if (tool === 'chamfer' && !filletFirst) { const L = parseLength(text, model.units); if (L) { setChamferD(L); return; } }
     if (tool === 'fillet' && /^\d*\.?\d+$/.test(text)) { setFilletR(+text); return; }
     if ((tool === 'polyline') && upper === 'C' && pts.length >= 3) { onChange(addEntities(model, [{ type: 'polyline', layer: currentLayer, points: pts.map(q => [q[0], q[1], 0]), closed: true }]), 'Polyline'); setPts([]); return; }
     if ((tool === 'polyline' || tool === 'line') && upper === 'U' && pts.length) { setPts(pts.slice(0, -1)); return; }
@@ -303,7 +362,8 @@ export default function DraftView(p: DraftViewProps) {
     const onKey = (e: KeyboardEvent) => {
       const inCmd = document.activeElement === cmdRef.current;
       const inOther = !inCmd && (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement || (document.activeElement as HTMLElement)?.isContentEditable);
-      if (inOther) return;
+      if (inOther || document.activeElement instanceof HTMLSelectElement || document.querySelector('[role=dialog][aria-modal=true]')) return;
+      if (document.activeElement instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
       if (e.key === 'F3') { e.preventDefault(); setSnaps(s => ({ ...s, osnap: !s.osnap })); return; }
       if (e.key === 'F7' || e.key === 'F9') { e.preventDefault(); setSnaps(s => ({ ...s, grid: !s.grid })); return; }
       if (e.key === 'F8') { e.preventDefault(); setSnaps(s => ({ ...s, ortho: !s.ortho })); return; }
@@ -312,7 +372,7 @@ export default function DraftView(p: DraftViewProps) {
       if (e.key === 'Escape') { e.preventDefault(); setCmd(''); escape(); cmdRef.current?.blur(); return; }
       if (inCmd) return; // the input handles Enter itself
       if (e.key === 'Delete' || e.key === 'Backspace') { if (selection.length) { e.preventDefault(); erase(); } return; }
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (tool === 'polyline' || tool === 'line' || tool === 'wall') finish(); return; }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (tool === 'polyline' || tool === 'line' || tool === 'wall' || tool === 'array') finish(); return; }
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { cmdRef.current?.focus(); /* the character lands in the input */ }
     };
     window.addEventListener('keydown', onKey);
@@ -368,7 +428,7 @@ export default function DraftView(p: DraftViewProps) {
     if (tool === 'arc' && pts.length === 1) return [{ type: 'line', layer: L, a: z(pts[0]), b: z(c) }];
     if (tool === 'arc' && pts.length === 2) return [arcFrom(pts[0], pts[1], c, L)];
     if (tool === 'dimension' && pts.length === 1) return [{ type: 'line', layer: L, a: z(pts[0]), b: z(c) }];
-    if (tool === 'dimension' && pts.length === 2) return [{ type: 'dimension', layer: L, a: z(pts[0]), b: z(pts[1]), at: z(c), height: scale.textHeight, decimals: model.units === 'mm' ? 0 : 2 }];
+    if (tool === 'dimension' && pts.length === 2) return [{ type: 'dimension', layer: L, a: z(pts[0]), b: z(pts[1]), at: z(c), height: scale.textHeight, decimals: model.units === 'mm' ? 0 : 2, inchesPerUnit: inches }];
     if ((tool === 'move' || tool === 'copy') && last) return selection.map(i => model.entities[i]).filter(Boolean).map(e => ({ ...moveEntities({ ...model, entities: [e] }, [0], c[0] - last[0], c[1] - last[1]).model.entities[0] }));
     if (tool === 'measure' && last) return [{ type: 'line', layer: L, a: z(last), b: z(c) }];
     const sel = { ...model, entities: selection.map(i => model.entities[i]).filter(Boolean) }; const all = sel.entities.map((_, i) => i);
@@ -377,11 +437,18 @@ export default function DraftView(p: DraftViewProps) {
     if (tool === 'scale' && pts.length === 2 && sel.entities.length) { const ref = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]); const k = ref > 0 ? Math.hypot(c[0] - pts[0][0], c[1] - pts[0][1]) / ref : 1; return transformEntities(sel, all, scaleAbout(pts[0], k)).model.entities; }
     if (tool === 'offset' && offsetDist === null && last) return [{ type: 'line', layer: L, a: z(last), b: z(c) }];
     if (tool === 'offset' && offsetDist !== null && offsetTarget !== null) { const e = offsetEntity(model.entities[offsetTarget], offsetDist, c); return e ? [e] : []; }
+    if ((tool === 'calibrate' || tool === 'straighten') && pts.length) return [{ type: 'line', layer: L, a: z(pts[0]), b: z(pts[1] ?? c) }];
+    if (tool === 'ellipse' && pts.length === 1) return [{ type: 'line', layer: L, a: z(pts[0]), b: z(c) }];
+    if (tool === 'ellipse' && pts.length === 2) { const e = ellipseFrom(pts[0], pts[1], c, L); return e ? [e] : []; }
+    if (tool === 'leader' && pts.length) return leaderFrom(pts[0], pts[1] ?? c, '', L, scale.textHeight).filter(e => e.type !== 'text');
+    if (tool === 'stretch' && pts.length === 1) return [{ type: 'polyline', layer: L, points: [z(pts[0]), [c[0], pts[0][1], 0], z(c), [pts[0][0], c[1], 0]], closed: true }];
+    if (tool === 'stretch' && pts.length === 3) { const r = stretchEntities(model, pts[0], pts[1], c[0] - pts[2][0], c[1] - pts[2][1]); return r.moved && r.moved < 500 ? r.model.entities.filter((e, i) => e !== model.entities[i]) : []; }
+    if (tool === 'array' && selection.length) { const n = arr.polar ? arr.count : arr.cols * arr.rows; if (n * selection.length > 400 || n < 1) return []; try { return (arr.polar ? arrayPolar(model, selection, c, arr.count, arr.sweep) : arrayRect(model, selection, arr.cols, arr.rows, arr.dx, arr.dy)).entities.slice(model.entities.length); } catch { return []; } }
     if (tool === 'wall' && last) return wallsFrom([last, c], wallT, 2700 * unitsPerMm, 'A-WALL', unitsPerMm);
     if (tool === 'insert' && p.placing) { const host = hostFor(c); if (host?.next) return [host.next]; }
     if (tool === 'insert' && p.placing) return [{ type: 'insert', layer: p.placing.layer, block: p.placing.block.name, at: z(c), scale: [insFlip ? -1 : 1, 1, 1], rotation: insRot }];
     return [];
-  }, [cursor, tool, pts, last, currentLayer, selection, model, scale.textHeight, offsetDist, offsetTarget, insRot, insFlip, p.placing, wallT]);
+  }, [cursor, tool, pts, last, currentLayer, selection, model, scale.textHeight, offsetDist, offsetTarget, insRot, insFlip, p.placing, wallT, arr]);
   const previewFlat = useMemo(() => flatten2D({ entities: preview, blocks: p.placing ? [...model.blocks, p.placing.block] : model.blocks, layers: model.layers }), [preview, model.blocks, model.layers, p.placing]);
   const selectedFlat = useMemo(() => flatten2D({ entities: selection.map(i => model.entities[i]).filter(Boolean), blocks: model.blocks, layers: model.layers }), [selection, model]);
   const grips = useMemo(() => geom.filter(g => selection.includes(g.index)).flatMap(g => g.snaps.filter(s => s.kind === 'end' || s.kind === 'mid' || s.kind === 'center').map(s => s.p)).slice(0, 400), [geom, selection]);
@@ -399,6 +466,11 @@ export default function DraftView(p: DraftViewProps) {
 
   const pathD = (pts2: Array<[number, number]>, closed: boolean) => pts2.map((q, i) => { const s = toScreen(q); return `${i ? 'L' : 'M'}${s[0].toFixed(1)} ${s[1].toFixed(1)}`; }).join('') + (closed ? 'Z' : '');
   const imgPos = toScreen([frame.x0, frame.y1]);
+  // The floor below, in grey, so walls and stairs line up.
+  const under = useMemo(() => (p.below?.entities.length ? { url: URL.createObjectURL(new Blob([drawingToSvg(p.below, { width: 2400, background: null, mono: '#7d8aa5' })], { type: 'image/svg+xml' })), frame: drawingFrame(flatten2D(p.below)) } : null), [p.below]);
+  useEffect(() => () => { if (under) URL.revokeObjectURL(under.url); }, [under]);
+  const underPos = under && toScreen([under.frame.x0, under.frame.y1]);
+  const diff = useMemo(() => p.changes ? { added: flatten2D({ entities: p.changes.added.map(i => model.entities[i]).filter(Boolean), blocks: model.blocks, layers: model.layers }).paths, removed: flatten2D({ entities: p.changes.removed, blocks: model.blocks, layers: [] }).paths } : null, [p.changes, model]);
   const gridLines = useMemo(() => {
     if (!snaps.grid || !view) return null; const gs = snaps.gridSize; if (gs * v.s < 6) return null;
     const a = toModel(0, size.h), b = toModel(size.w, 0); const out: React.ReactNode[] = [];
@@ -421,6 +493,12 @@ export default function DraftView(p: DraftViewProps) {
       <button className="cad-btn" style={{ height: 30, padding: '0 8px' }} title="Zoom extents (Z)" aria-label="Zoom extents" onClick={fit}><Maximize size={14}/></button>
       {tool === 'wall' && <label className="flex items-center gap-1 text-[11px] ml-2 shrink-0" style={{ color: 'rgba(255,255,255,.6)' }}>Thickness<input type="number" step="any" min={0} value={+wallT.toPrecision(6)} onChange={e => setWallT(Math.max(0.001, +e.target.value || 0))} className="w-16 h-6 rounded bg-white/5 border border-white/10 px-1 text-white text-right" aria-label="Wall thickness" data-testid="cad-wall-thickness"/></label>}
       {tool === 'fillet' && <label className="flex items-center gap-1 text-[11px] ml-2 shrink-0" style={{ color: 'rgba(255,255,255,.6)' }}>Radius<input type="number" step="any" min={0} value={filletR} onChange={e => setFilletR(Math.max(0, +e.target.value || 0))} className="w-16 h-6 rounded bg-white/5 border border-white/10 px-1 text-white text-right" aria-label="Fillet radius"/></label>}
+      {tool === 'chamfer' && <label className="flex items-center gap-1 text-[11px] ml-2 shrink-0" style={{ color: 'rgba(255,255,255,.6)' }}>Cut back<input type="number" step="any" min={0} value={+chamferD.toPrecision(6)} onChange={e => setChamferD(Math.max(0, +e.target.value || 0))} className="w-16 h-6 rounded bg-white/5 border border-white/10 px-1 text-white text-right" aria-label="Chamfer distance"/></label>}
+      {tool === 'array' && <div className="flex items-center gap-2 text-[11px] ml-2 shrink-0" style={{ color: 'rgba(255,255,255,.7)' }}>
+        <select value={arr.polar ? 'polar' : 'rows'} onChange={e => setArr({ ...arr, polar: e.target.value === 'polar' })} className="h-6 rounded bg-white/5 border border-white/10 text-white" aria-label="Kind of array"><option value="rows" style={{ background: '#15131d' }}>Rows</option><option value="polar" style={{ background: '#15131d' }}>Around a point</option></select>
+        {(arr.polar ? [['count', 'Copies'], ['sweep', 'Degrees']] as const : [['cols', 'Across'], ['dx', 'every'], ['rows', 'Up'], ['dy', 'every']] as const).map(([k, name]) => <label key={k} className="flex items-center gap-1">{name}<input type="number" step="any" value={arr[k]} onChange={e => setArr({ ...arr, [k]: k === 'cols' || k === 'rows' || k === 'count' ? Math.max(1, Math.min(500, Math.round(+e.target.value) || 1)) : +e.target.value || 0 })} className="w-16 h-6 rounded bg-white/5 border border-white/10 px-1 text-white text-right" aria-label={k === 'dx' ? 'Spacing across' : k === 'dy' ? 'Spacing up' : name}/></label>)}
+        {!arr.polar && <button className="cad-btn" style={{ height: 26 }} disabled={!selection.length} onClick={finish} data-testid="cad-array-make">Make</button>}
+      </div>}
       {tool === 'hatch' && <><select value={hatchPat} onChange={e => setHatchPat(e.target.value)} className="ml-2 h-6 rounded bg-white/5 border border-white/10 text-[11px] text-white shrink-0" aria-label="Hatch pattern" data-testid="cad-hatch-pattern">{HATCH_PATTERNS.map(h => <option key={h} value={h} style={{ background: '#15131d' }}>{HATCH_LABELS[h]}</option>)}</select>
         {hatchPat !== 'SOLID' && <label className="flex items-center gap-1 text-[11px] ml-1 shrink-0" style={{ color: 'rgba(255,255,255,.6)' }}>Scale<input type="number" step="any" min={0} value={hatchScale} onChange={e => setHatchScale(Math.max(0.01, +e.target.value || 1))} className="w-14 h-6 rounded bg-white/5 border border-white/10 px-1 text-white text-right" aria-label="Hatch scale"/></label>}</>}
     </div>
@@ -429,8 +507,13 @@ export default function DraftView(p: DraftViewProps) {
     <div ref={box} className="flex-1 min-h-0 relative overflow-hidden select-none" style={{ background: '#0a0a0e', cursor: cursorStyle, touchAction: 'none' }}
       onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { setCursor(null); setSnap(null); }} onContextMenu={e => e.preventDefault()} data-testid="cad-drawing" data-view={view ? `${view.cx},${view.cy},${view.s}` : undefined}>
       <svg className="absolute inset-0 pointer-events-none" width={size.w} height={size.h}>{gridLines}</svg>
+      {sheets.filter(u => u.visible && (u.full || u.image)).map(u => <SheetImage key={u.id} full={u.full} preview={u.image} alt={`${u.name}, underneath the drawing`} matrix={screenMatrix(u, v, size.w, size.h)} view={size} night opacity={u.opacity} guess={{ w: u.px[0], h: u.px[1], dpi: u.dpi }} onSize={s => p.onSheetSize?.(u.id, s)} onState={s => setNote(s.problem ?? (s.loading != null && !s.sharp ? `Getting the full scan, ${Math.round(s.loading * 100)}%` : ''))}/>)}
+      {note && <p role="status" className="absolute left-3 bottom-3 rounded-lg px-3 py-1.5 text-[12px] pointer-events-none" style={{ background: 'rgba(0,0,0,.75)', color: '#fff' }}>{note}</p>}
+      {under && underPos && <img src={under.url} alt="" draggable={false} className="absolute pointer-events-none" style={{ left: underPos[0], top: underPos[1], width: under.frame.spanX * v.s, height: under.frame.spanY * v.s, maxWidth: 'none', opacity: 0.45 }}/>}
       <img src={url} alt={model.name} draggable={false} className="absolute pointer-events-none" style={{ left: imgPos[0], top: imgPos[1], width: frame.spanX * v.s, height: frame.spanY * v.s, maxWidth: 'none' }}/>
       <svg className="absolute inset-0 pointer-events-none" width={size.w} height={size.h}>
+        {diff?.removed.map((q, i) => <path key={`r${i}`} d={pathD(q.pts, q.closed)} fill="none" stroke="#f87171" strokeWidth={2} strokeDasharray="7 5"/>)}
+        {diff?.added.map((q, i) => <path key={`a${i}`} d={pathD(q.pts, q.closed)} fill="none" stroke="#34d399" strokeWidth={2.4}/>)}
         {selectedFlat.paths.map((q, i) => <path key={`s${i}`} d={pathD(q.pts, q.closed)} fill="none" stroke={SEL} strokeWidth={2} strokeDasharray="6 4"/>)}
         {grips.map((g, i) => { const s = toScreen(g); return <rect key={`g${i}`} x={s[0] - 4} y={s[1] - 4} width={8} height={8} fill={SEL} stroke="#fff" strokeWidth={0.5}/>; })}
         {previewFlat.paths.map((q, i) => <path key={`p${i}`} d={pathD(q.pts, q.closed)} fill="none" stroke={ACCENT} strokeWidth={1.4} strokeDasharray={tool === 'move' || tool === 'copy' ? '5 4' : undefined}/>)}
@@ -453,15 +536,15 @@ export default function DraftView(p: DraftViewProps) {
       {history.length > 0 && <div className="px-3 pt-1 text-[11px] font-mono" style={{ color: 'rgba(255,255,255,.45)' }}>{history.slice(-2).map((h, i) => <div key={i} className="truncate">{h}</div>)}</div>}
       <form className="flex items-center gap-2 px-3 h-8" onSubmit={e => { e.preventDefault(); runCommand(cmd); setCmd(''); }}>
         <span className="text-[11px] font-mono shrink-0 truncate max-w-[55%]" style={{ color: ACCENT }} data-testid="cad-prompt">{prompt}:</span>
-        <input ref={cmdRef} value={cmd} onChange={e => setCmd(e.target.value)} className="flex-1 min-w-0 bg-transparent outline-none text-[12px] font-mono text-white" placeholder="type a command (L, PL, C…) or a point (1200,300  @500,0  @1000<90  2500)" aria-label="Command line" data-testid="cad-command"/>
+        <input ref={cmdRef} value={cmd} onChange={e => setCmd(e.target.value)} className="flex-1 min-w-0 h-6 bg-transparent outline-none text-[12px] font-mono text-white" placeholder="type a command (L, PL, C…) or a point (1200,300  @500,0  @1000<90  2500)" aria-label="Command line" data-testid="cad-command"/>
       </form>
       <div className="flex items-center gap-1.5 px-3 h-7 text-[10px] overflow-x-auto cad-bar" style={{ color: 'rgba(255,255,255,.55)', borderTop: '1px solid rgba(255,255,255,.05)' }}>
         <span className="font-mono shrink-0 w-44" data-testid="cad-coords">{cursor ? `${fmt(cursor[0])}, ${fmt(cursor[1])}` : ' '}</span>
-        {([['osnap', 'OSNAP', 'F3'], ['ortho', 'ORTHO', 'F8'], ['grid', 'GRID', 'F7']] as const).map(([k, label, key]) => <button key={k} title={`${label} (${key})`} onClick={() => setSnaps(s => ({ ...s, [k]: !s[k] }))} className="px-1.5 h-5 rounded font-bold shrink-0" style={{ background: snaps[k] ? 'rgba(125,211,252,.16)' : 'transparent', color: snaps[k] ? ACCENT : 'rgba(255,255,255,.4)' }} data-testid={`cad-toggle-${k}`}>{label}</button>)}
-        <button onClick={() => setShowMarks(x => !x)} className="px-1.5 h-5 rounded font-bold shrink-0" style={{ background: showMarks ? 'rgba(125,211,252,.16)' : 'transparent', color: showMarks ? ACCENT : 'rgba(255,255,255,.4)' }} title="Door and window marks">MARKS</button>
-        {p.onToggleChecks && <button onClick={p.onToggleChecks} className="px-1.5 h-5 rounded font-bold shrink-0" style={{ background: p.showChecks ? 'rgba(125,211,252,.16)' : 'transparent', color: p.failCount ? '#f87171' : p.showChecks ? ACCENT : 'rgba(255,255,255,.4)' }} title="Accessibility pre-check markers" data-testid="cad-toggle-checks">CHECKS{p.failCount ? ` ${p.failCount}` : ''}</button>}
+        {([['osnap', 'OSNAP', 'F3'], ['ortho', 'ORTHO', 'F8'], ['grid', 'GRID', 'F7']] as const).map(([k, label, key]) => <button key={k} title={`${label} (${key})`} onClick={() => setSnaps(s => ({ ...s, [k]: !s[k] }))} className="px-1.5 h-6 min-h-6 rounded font-bold shrink-0" style={{ background: snaps[k] ? 'rgba(125,211,252,.16)' : 'transparent', color: snaps[k] ? ACCENT : 'rgba(255,255,255,.62)' }} data-testid={`cad-toggle-${k}`}>{label}</button>)}
+        <button onClick={() => setShowMarks(x => !x)} className="px-1.5 h-6 min-h-6 rounded font-bold shrink-0" style={{ background: showMarks ? 'rgba(125,211,252,.16)' : 'transparent', color: showMarks ? ACCENT : 'rgba(255,255,255,.62)' }} title="Door and window marks">MARKS</button>
+        {p.onToggleChecks && <button onClick={p.onToggleChecks} className="px-1.5 h-6 min-h-6 rounded font-bold shrink-0" style={{ background: p.showChecks ? 'rgba(125,211,252,.16)' : 'transparent', color: p.failCount ? '#f87171' : p.showChecks ? ACCENT : 'rgba(255,255,255,.62)' }} title="Accessibility pre-check markers" data-testid="cad-toggle-checks">CHECKS{p.failCount ? ` ${p.failCount}` : ''}</button>}
         <span className="shrink-0 ml-2">Layer</span>
-        <select value={selection.length ? (model.entities[selection[0]]?.layer ?? currentLayer) : currentLayer} onChange={e => p.onSetLayer(e.target.value)} className="h-5 rounded bg-white/5 border border-white/10 text-[10px] text-white shrink-0" aria-label="Layer" data-testid="cad-layer-select">
+        <select value={selection.length ? (model.entities[selection[0]]?.layer ?? currentLayer) : currentLayer} onChange={e => p.onSetLayer(e.target.value)} className="h-6 rounded bg-white/5 border border-white/10 text-[10px] text-white shrink-0" aria-label="Layer" data-testid="cad-layer-select">
           {p.layers.map(l => <option key={l} value={l} style={{ background: '#15131d' }}>{l}</option>)}
         </select>
         <span className="ml-auto shrink-0" data-testid="cad-sel-info">{selInfo}</span>

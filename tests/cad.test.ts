@@ -28,6 +28,8 @@ import { wallsFrom, trimEntity, extendEntity, filletEntities, boundaryAt, transl
 import { newDrawing, addEntities, buildGeom, findSnap, DEFAULT_SNAPS, applyOrtho, pick, boxSelect, parsePointInput, COMMAND_ALIASES, moveEntities, eraseEntities, setLayer, measureEntity, arcFrom, drawingScale } from '../services/cad/draft';
 
 const require = createRequire(import.meta.url);
+// What another program sees: everything but our own comment lines.
+const asOthers = (dxf: string) => dxf.replace(/999\r\n.*\r\n/g, '');
 const fixture = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/cad/${n}`, import.meta.url)));
 // DWG goes through the cad-dwg tool (ACadSharp). Build it with `npm run build:cad-dwg`.
 const CAD_DWG = new URL('../windows-native/tools/CadDwg/bin/Release/net8.0/cad-dwg.dll', import.meta.url);
@@ -267,7 +269,7 @@ test('drafting: dimensions draw, measure, write to DXF and read back as lines an
   assert.ok(f.texts[0].at[1] > 600); // text sits above the dimension line
   const vertical = flatten2D(addEntities(newDrawing(), [{ type: 'dimension', layer: '0', a: [0, 2000, 0], b: [0, 0, 0], at: [-500, 1000, 0], height: 100, decimals: 1 }]));
   assert.equal(vertical.texts[0].text, '2000.0'); assert.equal(vertical.texts[0].rotation, 90); // reads upright from the right
-  const back = parseDxf(writeDxf(m));
+  const back = parseDxf(asOthers(writeDxf(m)));
   assert.equal(back.entities.filter(e => e.type === 'line').length, 5); assert.equal((back.entities.find(e => e.type === 'text') as any).text, '3600');
   assert.equal(back.layers.find(l => l.name === 'A-ANNO-DIMS')?.color, '#ffff00');
 });
@@ -389,7 +391,7 @@ test('walls: move, mirror and DXF export keep doors with their wall', () => {
   const moved = translateEntity(wd, 0, 3000) as any; assert.deepEqual(moved.a, [0, 3000, 0]); assert.equal(moved.openings[0].at, 550);
   const mir = transformEntity(wd, mirrorAcross([0, 0], [1, 0])) as any; assert.equal(mir.openings[0].flip, true); assert.equal(mir.openings[0].params.hand, 'right');
   const fm = flatten2D(addEntities(newDrawing(), [mir])); assert.ok(Math.min(...fm.paths.filter(p => p.layer === 'A-DOOR').flatMap(p => p.pts).map(p => p[1])) < -800, 'mirrored across the wall line, the swing faces down');
-  const dxf = writeDxf(addEntities(newDrawing(), wallsFrom([[0, 0], [4000, 0], [4000, 3000]], 200, 2700, 'A-WALL', 1)));
+  const dxf = asOthers(writeDxf(addEntities(newDrawing(), wallsFrom([[0, 0], [4000, 0], [4000, 3000]], 200, 2700, 'A-WALL', 1))));
   const back = parseDxf(dxf); const lines = back.entities.filter(e => e.type === 'line');
   assert.equal(lines.length, 6, 'two walls: four faces and two caps'); assert.ok(lines.every(l => l.layer === 'A-WALL'));
 });
@@ -404,7 +406,7 @@ test('hatching: patterns clip to the boundary, respect holes, and read from DXF'
   assert.equal(hatchStrokes([square], 'SOLID').length, 0);
   assert.ok(hatchStrokes([[[0, 0], [2000, 0], [2000, 1000], [0, 1000]]], 'AR-BRSTD', 1).length > 20);
   const m = addEntities(newDrawing(), [{ type: 'hatch', layer: '0', loops: [square.map(([x, y]) => [x, y, 0] as [number, number, number])], pattern: 'ANSI31', solid: false, patternScale: 2, patternAngle: 0 }]);
-  const back = parseDxf(writeDxf(m)); assert.ok(back.entities.filter(e => e.type === 'line').length > 5, 'pattern written as lines (R12 has no HATCH)');
+  const back = parseDxf(asOthers(writeDxf(m))); assert.ok(back.entities.filter(e => e.type === 'line').length > 5, 'pattern written as lines (R12 has no HATCH)');
   const bnd = boundaryAt(addEntities(newDrawing(), [{ type: 'polyline', layer: '0', points: [[0, 0, 0], [1000, 0, 0], [1000, 1000, 0], [0, 1000, 0]], closed: true }, { type: 'circle', layer: '0', c: [500, 500, 0], r: 200 }]), [500, 500]);
   assert.ok(bnd && Math.abs(Math.hypot(bnd[0][0][0] - 500, bnd[0][0][1] - 500) - 200) < 1, 'the smallest boundary (the circle) wins');
   // DXF HATCH with pattern scale 41 and angle 52 after the style codes.

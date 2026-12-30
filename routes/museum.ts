@@ -4,6 +4,7 @@ import express from 'express';
 import { REGIONS, type MuseumRegion } from '../services/museum/regions';
 import { searchArtifacts, fetchArtifacts3D, type ArtifactSource } from '../services/artifactsService';
 import { searchArtworks } from '../services/artMuseumService';
+import { fromNasa, type Found } from '../services/drawings/archive';
 
 const ALLOWED: ArtifactSource[] = ['met', 'artic', 'cleveland', 'opencontext', 'smithsonian', 'europeana', 'commons', 'loc', 'harvard', 'rijks', 'nga', 'dpla', 'wellcome', 'jps', 'npm'];
 const cache = new Map<string, { at: number; artifacts: unknown[] }>();
@@ -42,6 +43,21 @@ export function createMuseumRouter(opts: { limiter?: express.RequestHandler } = 
       : await searchArtifacts(q, { limit, sources: sources.length ? sources : undefined, region, metDepartmentId: Number(req.query.metDept) || undefined });
     if (artifacts.length) cache.set(key, { at: Date.now(), artifacts });
     res.set('Cache-Control', 'public, max-age=300').json({ artifacts });
+  });
+  // NASA's report server does not let browsers ask it directly, so its searches come through here.
+  // Only reports it marks public, free to use and outside export control are passed on.
+  const reports = new Map<string, { at: number; found: Found }>();
+  router.get('/api/museum/reports', opts.limiter ?? ((_q, _r, n) => n()), async (req, res) => {
+    const q = String(req.query.q ?? '').trim().slice(0, 120), page = Math.min(40, Math.max(1, Number(req.query.page) || 1)), key = `${page}|${q.toLowerCase()}`;
+    if (!q) return res.json({ drawings: [], total: 0, more: false });
+    const hit = reports.get(key); if (hit && Date.now() - hit.at < 6 * TTL_MS) return res.json(hit.found);
+    try {
+      const r = await fetch(`https://ntrs.nasa.gov/api/citations/search?${new URLSearchParams({ q, 'page.size': '25', 'page.from': String((page - 1) * 25) })}`, { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json' } });
+      if (!r.ok) throw new Error(String(r.status));
+      const d: any = await r.json(), total = Number(d.stats?.total) || 0, found: Found = { drawings: (d.results ?? []).map(fromNasa).filter(Boolean), total, more: page * 25 < total && page < 40 };
+      if (reports.size > 500) reports.delete(reports.keys().next().value!);
+      reports.set(key, { at: Date.now(), found }); res.set('Cache-Control', 'public, max-age=300').json(found);
+    } catch { res.status(502).json({ error: 'NASA is not answering right now.' }); }
   });
   return router;
 }

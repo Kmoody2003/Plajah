@@ -1,0 +1,22 @@
+// Opens a zip where it lies. Only the list at its end and the files asked for are read, so an archive of many gigabytes is fine
+// and anything not asked for, such as someone's private chats, is never opened.
+export interface ZipItem { path: string; size: number; at: number; open: () => Promise<Blob> }
+export class ZipProblem extends Error {}
+const LIMIT = 200_000, BIG = 500 * 1024 ** 2;
+const view = async (b: Blob, from: number, to: number) => new DataView(await b.slice(from, to).arrayBuffer());
+export async function listZip(zip: Blob): Promise<ZipItem[]> {
+  const tail = await view(zip, Math.max(0, zip.size - 65_600), zip.size), off = Math.max(0, zip.size - 65_600); let e = tail.byteLength - 22; while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new ZipProblem('This is not a complete zip file. Download it again.');
+  let count = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), start = tail.getUint32(e + 16, true);
+  if (count === 0xffff || size === 0xffffffff || start === 0xffffffff) { if (e < 20 || tail.getUint32(e - 20, true) !== 0x07064b50) throw new ZipProblem('This zip is damaged. Download it again.'); const at = Number(tail.getBigUint64(e - 12, true)), z = await view(zip, at, at + 56); if (z.byteLength < 56 || z.getUint32(0, true) !== 0x06064b50) throw new ZipProblem('This zip is damaged. Download it again.'); count = Number(z.getBigUint64(32, true)); size = Number(z.getBigUint64(40, true)); start = Number(z.getBigUint64(48, true)); }
+  void off; if (count > LIMIT || size > 200 * 1024 ** 2) throw new ZipProblem('This zip holds too many files to open here.'); const d = await view(zip, start, start + size), out: ZipItem[] = [], utf = new TextDecoder(), old = new TextDecoder('windows-1252');
+  for (let i = 0, p = 0; i < count; i++) {
+    if (p + 46 > d.byteLength || d.getUint32(p, true) !== 0x02014b50) throw new ZipProblem('This zip is damaged. Download it again.'); const flags = d.getUint16(p + 8, true), how = d.getUint16(p + 10, true), time = d.getUint16(p + 12, true), date = d.getUint16(p + 14, true); let packed = d.getUint32(p + 20, true), full = d.getUint32(p + 24, true), at = d.getUint32(p + 42, true); const n = d.getUint16(p + 28, true), x = d.getUint16(p + 30, true), c = d.getUint16(p + 32, true), raw = new Uint8Array(d.buffer, d.byteOffset + p + 46, n), name = (flags & 0x800 ? utf : /[\x80-\xff]/.test(old.decode(raw)) ? utf : old).decode(raw);
+    for (let q = p + 46 + n; q + 4 <= p + 46 + n + x;) { const id = d.getUint16(q, true), l = d.getUint16(q + 2, true); if (id === 1) { let r = q + 4; const big = () => { const v = Number(d.getBigUint64(r, true)); r += 8; return v; }; if (full === 0xffffffff) full = big(); if (packed === 0xffffffff) packed = big(); if (at === 0xffffffff) at = big(); } q += 4 + l; } p += 46 + n + x + c;
+    const path = name.replace(/\\/g, '/').split('/').filter(s => s && s !== '.' && s !== '..').join('/'); if (!path || /\/$/.test(name) || /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|\.git)(\/|$)/.test(path)) continue;
+    out.push({ path, size: full, at: date ? new Date(1980 + (date >> 9), ((date >> 5) & 15) - 1, date & 31, time >> 11, (time >> 5) & 63, (time & 31) * 2).getTime() : 0, open: async () => {
+      if (flags & 1) throw new ZipProblem(`${path} is locked with a password.`); if (full > BIG) throw new ZipProblem(`${path} is over 500 MB.`); if (how !== 0 && how !== 8) throw new ZipProblem(`${path} is packed in a way this page can’t open.`); const h = await view(zip, at, at + 30); if (h.byteLength < 30 || h.getUint32(0, true) !== 0x04034b50) throw new ZipProblem(`${path} is damaged.`); const s = at + 30 + h.getUint16(26, true) + h.getUint16(28, true), body = zip.slice(s, s + packed); if (!how) return body;
+      // Stop if a file unpacks to more than it promised.
+      const parts: Uint8Array[] = []; let got = 0; const rd = body.stream().pipeThrough(new DecompressionStream('deflate-raw') as any).getReader() as ReadableStreamDefaultReader<Uint8Array>; try { for (;;) { const { done, value } = await rd.read(); if (done) break; got += value.length; if (got > full) { void rd.cancel(); throw new ZipProblem(`${path} is damaged.`); } parts.push(value); } } catch (z) { throw z instanceof ZipProblem ? z : new ZipProblem(`${path} is damaged.`); } if (got !== full) throw new ZipProblem(`${path} is damaged.`); return new Blob(parts as BlobPart[]);
+    } });
+  } return out;
+}

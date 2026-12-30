@@ -7,6 +7,16 @@ import { HELP, STAGES, type HelpKind, type Profile, type ProjectCard, type Reque
 import { FIELDS } from '../../../data/museion/fields';
 import { Badge, Page, Problem, Select, Tabs, when } from '../research/parts';
 import { ProjectScreen } from './ProjectScreen';
+import { PastProjects } from './Credit';
+import { ImportOsf } from './ImportOsf';
+import { ImportPrism } from './ImportPrism';
+import { You } from './Campus';
+import Home, { type Desk } from './ResearchHome';
+import { ImageCheck } from './ImageCheck';
+import ReviewerView from './ReviewerView';
+import { savePlace, type ResearchStart } from '../../../services/museion/open';
+
+const StatsDesk = React.lazy(() => import('../stats/StatsDesk'));
 import '../home/museion.css';
 
 const NAMES = Object.fromEntries(FIELDS.map(f => [f.id, f.label])) as Record<string, string>;
@@ -23,17 +33,20 @@ const NewProject: React.FC<{ onMade: (p: Project) => void; onClose: () => void }
     <Problem>{err}</Problem><div className="mu-row"><Button type="submit" variant="primary" loading={busy}>Start</Button><Button variant="ghost" onClick={onClose}>Cancel</Button></div>
   </form>;
 };
-const Projects: React.FC<{ uid?: string; onOpen: (id: string, p?: Project) => void }> = ({ uid, onOpen }) => {
-  const [mine, setMine] = useState<ProjectCard[] | null>(null), [open, setOpen] = useState<ProjectCard[] | null>(null), [err, setErr] = useState(''), [making, setMaking] = useState(false), [code, setCode] = useState(''), [joinErr, setJoinErr] = useState('');
+type How = 'new' | 'osf' | 'prism';
+const Projects: React.FC<{ uid?: string; how?: How; prism?: File; onOpen: (id: string, p?: Project) => void }> = ({ uid, how, prism, onOpen }) => {
+  const [mine, setMine] = useState<ProjectCard[] | null>(null), [open, setOpen] = useState<ProjectCard[] | null>(null), [err, setErr] = useState(''), [making, setMaking] = useState<false | How>(how ?? false), [code, setCode] = useState(''), [joinErr, setJoinErr] = useState('');
   useEffect(() => { let on = true; const bad = (e: any) => on && setErr(e.message); if (uid) museionApi.projects().then(r => on && setMine(r.projects), bad); museionApi.publicProjects().then(r => on && setOpen(r.projects), bad); return () => { on = false; }; }, [uid]);
   const card = (p: ProjectCard) => <div className="mu-line" key={p.id}><div><h3>{p.title}</h3><p className="mu-dim">{p.question}</p><p className="mu-dim" style={{ fontSize: 14 }}>{NAMES[p.discipline]} · {stage(p.stage)} · {p.people === 1 ? p.lead : `${p.lead} and ${p.people - 1} more`} · {when(p.updatedAt)}</p></div><Button onClick={() => onOpen(p.id)} aria-label={`Open ${p.title}`}>Open</Button></div>;
   return <>
     {!uid && <p>Sign in to start or join a project. Public projects are open to everyone.</p>}
-    {uid && <><div className="mu-row" style={{ justifyContent: 'space-between', marginBottom: 14 }}><h2>Your projects</h2>{!making && <Button variant="primary" icon={<Plus />} onClick={() => setMaking(true)}>Start a project</Button>}</div>
-      {making && <NewProject onMade={p => onOpen(p.project.id, p)} onClose={() => setMaking(false)} />}
+    {uid && <><div className="mu-row" style={{ justifyContent: 'space-between', marginBottom: 14 }}><h2>Your projects</h2>{!making && <div className="mu-row"><Button onClick={() => setMaking('osf')}>Bring one from OSF</Button><Button onClick={() => setMaking('prism')}>Bring papers from Prism</Button><Button variant="primary" icon={<Plus />} onClick={() => setMaking('new')}>Start a project</Button></div>}</div>
+      {making === 'osf' && <ImportOsf onMade={p => onOpen(p.project.id, p)} onClose={() => setMaking(false)} />}
+      {making === 'prism' && <ImportPrism uid={uid} first={prism} onOpen={p => onOpen(p.project.id, p)} onClose={() => { setMaking(false); museionApi.projects().then(r => setMine(r.projects), () => {}); }} />}
+      {making === 'new' && <NewProject onMade={p => onOpen(p.project.id, p)} onClose={() => setMaking(false)} />}
       {mine?.map(card)}{mine?.length === 0 && !making && <p className="mu-dim">You have no projects yet. Start one, or join with a code from a colleague.</p>}
       <form className="mu-row" style={{ margin: '18px 0 0', alignItems: 'flex-end' }} onSubmit={async e => { e.preventDefault(); setJoinErr(''); if (!code.trim()) return setJoinErr('Type the code first.'); try { const p = await museionApi.join(code.trim()); onOpen(p.project.id, p); } catch (x: any) { setJoinErr(x.message); } }}><Input label="Join with a code" value={code} onChange={e => setCode(e.target.value)} /><Button type="submit">Join</Button></form><Problem>{joinErr}</Problem></>}
-    <Problem>{err}</Problem>
+    <Problem>{err}</Problem>{uid && <PastProjects />}
     <h2 style={{ margin: '44px 0 12px' }}>Public projects</h2>{open?.map(card)}{open?.length === 0 && <p className="mu-dim">No public projects yet.</p>}
   </>;
 };
@@ -93,15 +106,20 @@ const People: React.FC<{ uid?: string }> = ({ uid }) => {
   </>;
 };
 
-type Tab = 'projects' | 'people' | 'me';
-const Workspace: React.FC<{ uid?: string; start?: { project?: string; people?: boolean }; onBack: () => void; onTool: (t: 'integrity' | 'review') => void }> = ({ uid, start, onBack, onTool }) => {
-  const [open, setOpen] = useState<{ id: string; p?: Project } | null>(start?.project ? { id: start.project } : null), [tab, setTab] = useState<Tab>(start?.people ? 'people' : 'projects');
-  if (open) return <ProjectScreen key={open.id} id={open.id} first={open.p} onBack={() => (start?.project === open.id ? onBack() : setOpen(null))} />;
-  const tabs: [Tab, string][] = [['projects', 'Projects'], ['people', 'Ask and help'], ...(uid ? [['me', 'What I offer'] as [Tab, string]] : [])];
+type Tab = 'home' | 'projects' | 'people' | 'me' | 'campus';
+const Workspace: React.FC<{ uid?: string; start?: ResearchStart; onBack: () => void; onTool: (t: 'integrity' | 'review') => void }> = ({ uid, start, onBack, onTool }) => {
+  const [open, setOpen] = useState<{ id: string; p?: Project; tab?: string } | null>(start?.project ? { id: start.project, tab: start.tab } : null), [tab, setTab] = useState<Tab>(start?.people ? 'people' : start?.join ? 'projects' : 'home');
+  const [how, setHow] = useState<{ k: How; file?: File; n: number } | null>(null), [desk, setDesk] = useState<{ d: Desk; files?: File[] } | null>(null);
+  useEffect(() => { const away = () => savePlace(), names = ['plajah:openTela', 'plajah:openPlan', 'plajah:openArticleEditor', 'plajah:openPublicationStudio', 'plajah:open-podcast-studio', 'plajah:open-experience']; for (const n of names) window.addEventListener(n, away); return () => { for (const n of names) window.removeEventListener(n, away); }; }, []);
+  useEffect(() => { document.getElementById('root')?.querySelector('.mu')?.scrollIntoView?.({ block: 'start' }); }, [open?.id, desk?.d]);
+  if (start?.review) return <ReviewerView token={start.review} onBack={onBack} />;
+  if (open) return <ProjectScreen key={open.id} id={open.id} first={open.p} startTab={open.tab} onBack={() => setOpen(null)} />;
+  if (desk) return <div className="mu mu-wide"><Page title={desk.d === 'stats' ? 'Test and fit' : 'Pictures used twice'} lead={desk.d === 'stats' ? 'Compare groups, fit a curve or chart survival. Your data stays on this device.' : 'Check your figures before someone else does.'} onBack={() => setDesk(null)}>{desk.d === 'stats' ? <React.Suspense fallback={<p className="mu-dim">Loading…</p>}><StatsDesk uid={uid} first={desk.files?.[0]} /></React.Suspense> : <ImageCheck start={desk.files} />}</Page></div>;
+  const go = (id: string, p?: Project, t?: string) => setOpen({ id, p, tab: t }), begin = (k: How, file?: File) => { setHow({ k, file, n: Date.now() }); setTab('projects'); };
+  const tabs: [Tab, string][] = [['home', 'Home'], ['projects', 'Projects'], ['people', 'Ask and help'], ...(uid ? [['me', 'What I offer'], ['campus', 'You and your campus']] as [Tab, string][] : [])];
   return <div className="mu"><Page title="Research" lead="Plan it, run it and prove it, with people from any university, company or kitchen table." onBack={onBack}>
-    <Tabs<Tab> label="Research" items={tabs} value={tab} onChange={setTab} />
-    <div role="tabpanel">{tab === 'projects' && <Projects uid={uid} onOpen={(id, p) => setOpen({ id, p })} />}{tab === 'people' && <People uid={uid} />}{tab === 'me' && <MyProfile />}</div>
-    <div className="mu-row" style={{ marginTop: 48, borderTop: '1px solid var(--pj-border)', paddingTop: 20 }}><Button onClick={() => onTool('integrity')}>Check a paper</Button><Button onClick={() => onTool('review')}>Open Peer Review</Button></div>
+    <Tabs<Tab> label="Research" items={tabs} value={tab} onChange={t => { setHow(null); setTab(t); }} />
+    <div role="tabpanel">{tab === 'home' && <Home uid={uid} onOpen={go} onStart={begin} onPrism={f => begin('prism', f)} onPeople={() => setTab('people')} onTool={onTool} onDesk={(d, s) => setDesk({ d, files: s?.files })} onExplore={onBack} />}{tab === 'projects' && <Projects key={how?.n} how={how?.k} prism={how?.file} uid={uid} onOpen={go} />}{tab === 'people' && <People uid={uid} />}{tab === 'me' && <MyProfile />}{tab === 'campus' && <You onOpen={id => go(id)} />}</div>
   </Page></div>;
 };
 export default Workspace;

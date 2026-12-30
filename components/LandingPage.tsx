@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { loginWithGoogle, loginWithTwitter, loginWithFacebook, loginWithMicrosoft, auth } from '../services/backendService';
-import { Mail, GraduationCap, User as UserIcon, HeartHandshake, KeyRound, Search, Briefcase, BadgeCheck, Clapperboard, Wand2, X } from 'lucide-react';
+import { Mail, GraduationCap, User as UserIcon, HeartHandshake, KeyRound, Search, Briefcase, BadgeCheck, Clapperboard, Wand2, X, Microscope, Users } from 'lucide-react';
+import { askResearch } from '../services/museion/open';
 import { type PortalEntry, PORTALS, beginPortalSignIn, consumePortalSignIn } from '../services/portalEntry';
 import { GoogleIcon, FacebookIcon, MicrosoftIcon, XIcon } from './ui/ProviderIcons';
 import SignInPrompt from './SignInPrompt';
@@ -40,7 +41,7 @@ const DoorChooser: React.FC<{ name: string; homeLabel: string; onPick: (entry: P
     }, 200);
     return () => clearInterval(id);
   }, []);
-  const icons = { personal: UserIcon, academia: GraduationCap, elevate: HeartHandshake, business: Briefcase, productions: Clapperboard } as const;
+  const icons = { personal: UserIcon, academia: GraduationCap, research: Microscope, elevate: HeartHandshake, business: Briefcase, productions: Clapperboard } as const;
   return (
     <motion.div
       initial={{ y: '100%' }}
@@ -58,7 +59,7 @@ const DoorChooser: React.FC<{ name: string; homeLabel: string; onPick: (entry: P
           </div>
           <button onClick={onStay} className="shrink-0 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center text-white" aria-label="Stay on this page"><X size={16} /></button>
         </div>
-        <div className="grid grid-cols-5 gap-1.5 sm:gap-2 mt-3">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 mt-3">
           {PORTALS.map(d => {
             const Icon = icons[d.key];
             return (
@@ -199,7 +200,7 @@ const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onEnterPortal, choos
     setElevate(mode);
   };
 
-  // The four entry points. Each opens its room of choices inside the sign-in glass.
+  // The five entry points. Each opens its room of choices inside the sign-in glass.
   const doors: OrgDoor[] = [
     {
       key: 'academia', brand: 'Academia', noun: 'School', who: 'Students, teachers & families',
@@ -211,6 +212,15 @@ const LandingPage: React.FC<LandingPageProps> = ({ onEnter, onEnterPortal, choos
           onPick: () => openDoor({ portal: 'academia', intent: 'teacher' }) },
       ],
       extras: [{ label: 'Take a tour — no sign-up', onPick: () => { onEnter(); setTimeout(() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'ACADEMIA_DEMOS' } })), 500); } }],
+    },
+    {
+      key: 'research', brand: 'Research', noun: 'Lab', who: 'Researchers, scientists & engineers',
+      color: '#D97706', tint: '#FCD34D', Icon: Microscope, welcome: 'Welcome to the lab',
+      choices: [
+        { label: signedIn ? 'Open my research' : 'Start or open my research', hint: 'Plan it, run it, write it up, and keep the credit', Icon: Microscope, onPick: () => openDoor({ portal: 'research', intent: 'hub' }) },
+        { label: 'A colleague gave me a code', hint: 'Join their project and work on it together', Icon: Users, onPick: () => openDoor({ portal: 'research', intent: 'join' }) },
+      ],
+      extras: [{ label: 'Try the tools, no sign-up', onPick: () => { onEnter(); setTimeout(() => { askResearch(); window.dispatchEvent(new CustomEvent('plajah:open-experience', { detail: { slug: 'museion' } })); }, 500); } }],
     },
     {
       key: 'elevate', brand: 'Elevate', noun: 'Faith, Causes & Nonprofit', who: 'Members, staff & volunteers',

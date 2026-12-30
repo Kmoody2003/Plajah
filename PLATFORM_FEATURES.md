@@ -57,9 +57,23 @@ The only social platform with a dedicated science layer across 15 disciplines:
 
 **Integrity Desk:** Checks references against Crossref, DataCite and DOI records, recalculates statistics, looks for generated or copied data, and seals files. See `docs/MUSEION_RESEARCH_INTEGRITY.md`.
 
-**Research projects:** Plan, tasks, lab log, team, live data from instruments or public feeds, figures anyone on the project can make again, and a record timestamped in Bitcoin. See `docs/MUSEION_PROJECTS.md`.
+**Research home:** Its own door on the front page and a link beside Learn on Social. Picks up the last project, opens a dropped file in the right tool, and has chat, calls and boards in every project.
 
-**Compute:** Live maths in Tutto documents and in Museion, with 169 ready-made formulas across all 16 fields, a dating toolset (radiocarbon calibration, layers in order, tree rings, luminescence, argon, uranium, calendars) and Plajah Build simulations in 3D. See `docs/COMPUTE.md`.
+**Research projects:** Plan, tasks, lab log, signed notebook pages, protocols, samples with barcodes, papers, checked references, reviewer links that hide names, Zenodo drafts with a DOI, team, live data from instruments or public feeds, figures anyone on the project can make again, and a record timestamped in Bitcoin. See `docs/MUSEION_PROJECTS.md`.
+
+**Moving from OSF:** Paste an OSF project's address and its people, components, wiki, file list, history and registered plans come into a Museion project. Everyone credited on OSF stays credited, and files can be copied to Plajah Drive and matched to OSF's fingerprints.
+
+**Statistics:** Guided tests, analysis of variance, 22 fitted curves, survival curves, counts and correlation, with figures, a methods sentence and R code. Checked against R.
+
+**Moving from Prism:** Brings LaTeX projects from an OpenAI export or an Overleaf zip into Museion and Tutto.
+
+**Compute:** Live maths, Python and R in Tutto documents and in Museion, with 169 ready-made formulas across all 16 fields, a dating toolset (radiocarbon calibration, layers in order, tree rings, luminescence, argon, uranium, calendars) and Plajah Build simulations in 3D. See `docs/COMPUTE.md`.
+
+**Drawings from the archives:** Measured drawings, patents, 3D scans and NASA reports from open archives, opened at full size, traced to scale in Plajah Build and built in 3D from a floor plan, elevations or a part's views, then tested in wind, shaking or under load.
+
+**Credit and campuses:** Every contributor keeps a permanent record of their part that no lead, university or administrator can remove. Whole-project export, notebook import, ORCID iD, and campus sign-in with a research office that sees only what a lead shares. Campus drafts are in `docs/museion/`.
+
+**Building tools:** Roads, rail and bridges in IFC 4.3, COBie handover, sun studies, roofs on any outline, LAZ and E57 laser scans, full IDS checks, and a reader for printed circuit diagrams.
 
 **Pioneers' writings:** Original works by scientists in 16 fields, read inside Plajah.
 

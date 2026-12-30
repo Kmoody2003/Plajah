@@ -14,7 +14,7 @@ export interface Room {
   outline: P[]; net: P[];
   area: number; perimeter: number; grossArea: number;
   centroid: P;
-  name?: string; number?: string; tagIndex?: number;
+  name?: string; number?: string; tagIndex?: number; /** The room tag's lasting name. */ tag?: string;
 }
 
 const key = (p: P, tol: number) => `${Math.round(p[0] / tol)},${Math.round(p[1] / tol)}`;
@@ -38,9 +38,12 @@ function insetPolygon(pts: P[], dist: number[]): P[] {
 }
 
 /** Rooms enclosed by walls in this entity list, named by any room tags inside them. */
-export function detectRooms(entities: CadEntity2D[]): Room[] {
+export function detectRooms(entities: CadEntity2D[]): Room[] { return trace(entities).rooms; }
+/** The outer edge of each group of joined walls, along the outside face, counter-clockwise. */
+export function footprints(entities: CadEntity2D[]): P[][] { return trace(entities).outer; }
+function trace(entities: CadEntity2D[]): { rooms: Room[]; outer: P[][] } {
   const walls = entities.filter((e): e is Wall => e.type === 'wall');
-  if (walls.length < 3) return [];
+  if (walls.length < 3) return { rooms: [], outer: [] };
   const tol = Math.max(1e-6, Math.min(...walls.map(w => w.thickness)) * 0.02);
   // 1. Split centrelines where they cross or where one wall ends on another (T-junctions).
   const segs = walls.map(w => ({ a: [w.a[0], w.a[1]] as P, b: [w.b[0], w.b[1]] as P, t: w.thickness }));
@@ -64,7 +67,7 @@ export function detectRooms(entities: CadEntity2D[]): Room[] {
   const out = new Map<number, Array<{ to: number; ang: number; t: number }>>();
   for (const { u, v, t } of edges.values()) for (const [a, b] of [[u, v], [v, u]]) { const d = [verts[b][0] - verts[a][0], verts[b][1] - verts[a][1]]; const l = out.get(a) ?? []; l.push({ to: b, ang: Math.atan2(d[1], d[0]), t }); out.set(a, l); }
   for (const l of out.values()) l.sort((x, y) => x.ang - y.ang);
-  const used = new Set<string>(); const rooms: Room[] = [];
+  const used = new Set<string>(); const rooms: Room[] = []; const outer: P[][] = [];
   for (const [a0, list] of out) for (const h0 of list) {
     if (used.has(`${a0}>${h0.to}`)) continue;
     const loop: number[] = []; const thick: number[] = []; let a = a0, h = h0; let guard = 0;
@@ -76,6 +79,7 @@ export function detectRooms(entities: CadEntity2D[]): Room[] {
     }
     if (loop.length < 3) continue;
     const outline = loop.map(i => verts[i]); const area = polyArea(outline);
+    if (area < -tol * tol * 100) { const ring = [...outline].reverse(), th = [...thick.slice(0, -1).reverse(), thick[thick.length - 1]]; outer.push(simplify(insetPolygon(ring, th.map(t => -t / 2)))); }
     if (area <= tol * tol * 100) continue; // the outer face (clockwise) and slivers
     const net = insetPolygon(outline, thick.map(t => t / 2)); const netArea = polyArea(net);
     if (netArea <= 0) continue;
@@ -87,12 +91,14 @@ export function detectRooms(entities: CadEntity2D[]): Room[] {
   entities.forEach((e, i) => {
     if (e.type !== 'room') return; const p: P = [e.at[0], e.at[1]];
     const room = rooms.filter(r => pointInPoly(p, r.net)).sort((x, y) => x.area - y.area)[0];
-    if (room && room.tagIndex === undefined) { room.name = e.name; room.number = e.number; room.tagIndex = i; }
+    if (room && room.tagIndex === undefined) { room.name = e.name; room.number = e.number; room.tagIndex = i; room.tag = e.uid; }
   });
   // Stable order: by number when tagged, then top-left first.
   rooms.sort((x, y) => (x.number && y.number ? x.number.localeCompare(y.number, undefined, { numeric: true }) : x.number ? -1 : y.number ? 1 : 0) || (y.centroid[1] - x.centroid[1]) || (x.centroid[0] - y.centroid[0]));
-  return rooms;
+  return { rooms, outer };
 }
+/** Drop corners that lie on a straight run. */
+const simplify = (pts: P[]) => pts.filter((p, i) => { const a = pts[(i - 1 + pts.length) % pts.length], b = pts[(i + 1) % pts.length], ux = p[0] - a[0], uy = p[1] - a[1], vx = b[0] - p[0], vy = b[1] - p[1]; return Math.abs(ux * vy - uy * vx) > 1e-6 * (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1); });
 
 /** Area in the units architects read: m² for metric drawings, ft² for imperial ones. */
 export function formatArea(area: number, unitsPerMm: number): string {

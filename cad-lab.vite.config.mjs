@@ -26,6 +26,7 @@ export default defineConfig({
     },
     react(), tailwindcss(),
   ],
-  optimizeDeps: { entries: ['cad-lab.html'] },
+  optimizeDeps: { entries: ['cad-lab.html'], include: ['three', 'three/webgpu', 'three/tsl', 'three/addons/objects/SkyMesh.js', 'three/addons/environments/RoomEnvironment.js', 'three/addons/utils/BufferGeometryUtils.js'] },
+  worker: { format: 'es' },
   server: { host: '127.0.0.1', port: 3229, strictPort: true, hmr: false, watch: { ignored: [watchIgnored, '**/dist*/**', '**/docs/**', '**/public/**', '**/.claude/**', '**/scripts/**'] } },
 });

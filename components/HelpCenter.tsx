@@ -479,8 +479,48 @@ const helpSections: HelpSection[] = [
         description: 'Open Museion and choose Open your research to start a project. Write your plan and fix it before the data arrives, invite your team with a code, and keep tasks and a lab log in one place. Connect an instrument or a public feed and readings appear live. You can look back at what the data showed earlier, and make any figure again from the same readings. Projects are private to the team until a lead makes them public. The record proves when something was recorded and that it has not changed. It does not prove the work is right.'
       },
       {
+        name: 'Drawings from the archives, built in 3D',
+        description: 'In Museion, pick a field and choose Museum to search drawings and scans from the Library of Congress, Wikimedia Commons, the Smithsonian and NASA. Open a drawing and choose Trace it in Build. Pick the scale printed on the sheet, choose Build it in 3D, then drag a box around a floor plan or the views of a part. Check the walls, doors and windows it found before you build. Slanted and curved walls are read too. Box an elevation or section to get heights, or type them. You can then test the building in wind or an earthquake, or a part under load.',
+      },
+      {
+        name: 'Your research home',
+        description: 'Choose Research on the front page, or Research beside Learn on Social. Home shows the project you were last in and what to do next. Drop in a spreadsheet, notebook, picture, PDF or zipped LaTeX paper and it opens in the right tool. Use Find anything to search projects, tools and questions. Inside a project, Chat, Call and Board open for the whole team.',
+      },
+      {
+        name: 'Lab notebook, protocols and samples',
+        description: 'Open a project and choose Notebook. Today’s page opens a page in Tutto. Sign it when it is done and ask a teammate to witness it. Check tells you if the words changed since. Write a protocol once, then tick its steps as you go, and what you did or skipped goes in the lab log. Add samples to get a number and barcode for each, print labels, and record where they are.',
+      },
+      {
+        name: 'Statistics',
+        description: 'In Research, choose Test and fit and drop in a table. Pick your question: are groups different, what curve fits, how long until it happens, do two things move together, or do counts differ. It picks a test, says whether your data suits it, draws the figure and writes the methods sentence. It also gives the R code, so anyone can check the answer.',
+      },
+      {
+        name: 'Papers, references and repeated pictures',
+        description: 'Open a project and choose Write. Start a paper puts your question, plan and figures in place. Add references from a BibTeX or RIS file or from Zotero, then choose Check they are real. Pictures used twice compares your figures with each other, even if a copy was turned, mirrored or brightened. A repeat can be right, so look at each one.',
+      },
+      {
+        name: 'Share your research',
+        description: 'Open a project and choose Share. Start an article, newsletter, magazine, journal, podcast or video with the project’s name filled in. A link for a reviewer shows the plan, readings and figures with no account needed, and hides the names we know. Read it yourself first, because your own words can still give you away. Get a DOI sends the project to your own Zenodo account as a draft. You publish it there.',
+      },
+      {
+        name: 'Bring papers from OpenAI Prism',
+        description: 'OpenAI says to ask for your Prism projects by 1 January 2027 and deletes them on 1 February 2027. Ask at privacy.openai.com under Download my data. When the zip arrives, open Research, choose Bring papers from Prism and pick the zip. Only the Prism folder is opened, and it is read on your device. Overleaf zips and single .tex files work too.',
+      },
+      {
+        name: 'Bring a project from OSF',
+        description: 'In Museion, open Research and choose Bring one from OSF. Paste the project address to see what will come across: its people, wiki, file list, history and registered plans. Nothing on OSF changes. Private or large projects need a key you make at osf.io, which goes from your browser to OSF and never to Plajah. Everyone credited on OSF stays credited. To copy the files too, open the project, choose Show files, wiki and history, then copy them to your Drive.',
+      },
+      {
+        name: 'Your credit and your data',
+        description: 'Your part in a project stays on its record for good, even after you leave. Nobody can remove it, including a lead, a university or Plajah. Open Team, then Get my credit record, to download yours. A project lead can download the whole project as one file. You can also link your ORCID iD and your university under You and your campus. A research office sees only the projects a lead shares with it.',
+      },
+      {
+        name: 'Roads, sun studies and handover files',
+        description: 'In the drawing room, choose Road, rail or bridge to lay out a route and save it as IFC 4.3. In 3D, choose Sun to see shadows through the day and how many hours of sun each window gets. Handover makes the COBie workbook a building owner asks for. Laser scans open from LAS, LAZ and E57 files. These are for study: a licensed engineer must check anything that will be built.',
+      },
+      {
         name: 'Formulas, dating tools and Compute',
-        description: 'In Museion, choose Compute, then Formulas, or pick a field and stay on Explore. Choose a formula, change its numbers and read the answer. Some also play or show a 3D simulation. Archaeology, history and earth science have dating tools, including radiocarbon dates turned into calendar years. Choose Keep it in Tutto to save it as a document. In Tutto, add a Compute page and choose Templates to find the same formulas.',
+        description: 'In Museion, choose Compute, then Formulas, or pick a field and stay on Explore. Choose a formula, change its numbers and read the answer. Some also play or show a 3D simulation. Archaeology, history and earth science have dating tools, including radiocarbon dates turned into calendar years. Choose Keep it in Tutto to save it as a document. In Tutto, add a Compute page and choose Templates to find the same formulas. A cell can also be written in Python or R. The first run downloads the language, so it takes longer. Jupyter notebooks open and save here too.',
       },
       {
         name: 'Reading the Pioneers',

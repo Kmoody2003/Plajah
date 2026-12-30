@@ -1,9 +1,11 @@
 // What a Compute block holds inside a Tutto document, and how to run one. No screen code.
 import type { TelaComputeCell, TelaComputeDevice, TelaDoc } from '../../types';
+import type { BoxFile } from './box';
+import { langOf, type Lang } from './langs';
 import type { Around, Output } from './run';
 
 const id = () => `c${Math.random().toString(36).slice(2, 9)}`;
-export const codeCell = (text = ''): TelaComputeCell => ({ id: id(), kind: 'CODE', text });
+export const codeCell = (text = '', lang?: Lang): TelaComputeCell => ({ id: id(), kind: 'CODE', text, ...(lang ? { lang } : {}) });
 export const noteCell = (text = ''): TelaComputeCell => ({ id: id(), kind: 'NOTE', text });
 export const makeCompute = (deviceId: string, cells: TelaComputeCell[] = [codeCell()], name = 'Compute', project?: TelaComputeDevice['project']): TelaComputeDevice => ({ id: deviceId, type: 'COMPUTE', name, width: 760, height: 1000, cells, ...(project ? { project } : {}) });
 
@@ -17,16 +19,32 @@ export const computeOf = (d: TelaDoc) => Object.values(d.devices).find((x): x is
 
 /** A worker that finished cleanly waits for the next run, so moving a slider answers at once. */
 let ready: Worker | null = null;
-/** Runs the cells in a worker. Returns a way to stop. */
-export function runBlock(cells: { id: string; text: string }[], around: Around, on: { cell: (id: string, out: Output[], ms: number) => void; done: (why?: string) => void }, limitMs = 60_000): () => void {
-  const w = ready ?? new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); ready = null; let over = false;
-  const end = (why?: string, fine = false) => { if (over) return; over = true; clearTimeout(t); if (fine && !ready) ready = w; else w.terminate(); on.done(why); }, t = setTimeout(() => end('Stopped after a minute. Look for a loop that never ends, or work on fewer numbers.'), limitMs);
-  w.onmessage = e => { if (over) return; if (e.data.done) end(e.data.why, !e.data.why); else on.cell(e.data.id, e.data.out, e.data.ms); }; w.onerror = () => end('Compute could not start. Reload the page and try again.');
-  w.postMessage({ cells: cells.map(({ id, text }) => ({ id, text })), around }); return () => end('Stopped.');
+export interface RunCell { id: string; text: string; lang?: Lang }
+export interface RunOn { cell: (id: string, out: Output[], ms: number) => void; done: (why?: string, versions?: Record<string, string>) => void; status?: (s: string) => void }
+/** Runs the cells in order, off the page: Compute's own in a worker, Python and R in a sealed frame. Returns a way to stop. */
+export function runBlock(cells: RunCell[], around: Around, on: RunOn, limitMs = 60_000, files: BoxFile[] = []): () => void {
+  const parts: { lang: Lang | 'maths'; cells: RunCell[] }[] = []; for (const c of cells) { const lang = langOf(c), p = parts.at(-1); if (p?.lang === lang) p.cells.push(c); else parts.push({ lang, cells: [c] }); }
+  let over = false, halt = () => {}, w: Worker | null = null, t: ReturnType<typeof setTimeout> | undefined, failed = false; const shelf = { ...around, shared: { ...around.shared } }, versions: Record<string, string> = {}, begun = new Set<string>();
+  const end = (why?: string) => { if (over) return; over = true; clearTimeout(t); if (w) { if (!why && !ready) ready = w; else w.terminate(); } on.done(why, versions); }, cell: RunOn['cell'] = (id, out, ms) => { if (over) return; if (out.some(o => o.kind === 'error')) failed = true; on.cell(id, out, ms); };
+  const step = (i: number) => { if (over) return; if (i >= parts.length || failed) return end(); const p = parts[i], more = begun.has(p.lang); begun.add(p.lang);
+    if (p.lang === 'maths') {
+      w ??= ready ?? new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }); ready = null; clearTimeout(t); t = setTimeout(() => end('Stopped after a minute. Look for a loop that never ends, or work on fewer numbers.'), limitMs);
+      w.onmessage = e => { if (over) return; if (e.data.done) { clearTimeout(t); if (e.data.why) end(e.data.why); else { shelf.shared = e.data.shared ?? shelf.shared; step(i + 1); } } else cell(e.data.id, e.data.out, e.data.ms); }; w.onerror = () => end('Compute could not start. Reload the page and try again.');
+      w.postMessage({ cells: p.cells.map(({ id, text }) => ({ id, text })), around: shelf, more }); return;
+    }
+    let gone = false; const lang = p.lang; halt = () => { gone = true; }; void import('./box').then(({ runInBox }) => { if (gone || over) return; halt = runInBox(lang, p.cells.map(({ id, text }) => ({ id, text })), shelf, files, { cell, status: s => on.status?.(s), done: d => { if (over) return; halt = () => {}; Object.assign(versions, d.versions); if (d.why) return end(d.why); shelf.shared = d.shared ?? shelf.shared; step(i + 1); } }, more); }, () => end('This part could not be loaded. Check your connection and try again.'));
+  };
+  step(0); return () => { if (over) return; halt(); end('Stopped.'); };
 }
 
 export interface Example { id: string; title: string; line: string; field: string[]; cells: () => TelaComputeCell[] }
 export const EXAMPLES: Example[] = [
+  { id: 'python', title: 'Compare two groups in Python', line: 'pandas and SciPy: a table, a test and a chart.', field: ['data', 'biology', 'medicine', 'psychology'], cells: () => [
+    codeCell("import pandas as pd\nfrom scipy import stats\n\nplants = pd.DataFrame({\n    'light': ['window'] * 6 + ['lamp'] * 6,\n    'height': [14.1, 15.3, 13.8, 16.0, 14.9, 15.5, 17.2, 18.1, 16.8, 17.9, 18.6, 17.4],\n})\nplants.groupby('light')['height'].agg(['mean', 'std', 'count'])", 'python'),
+    codeCell("window = plants[plants.light == 'window'].height\nlamp = plants[plants.light == 'lamp'].height\ntest = stats.ttest_ind(lamp, window, equal_var=False)\nprint(f'Difference {lamp.mean() - window.mean():.2f} cm, p = {test.pvalue:.4f}')", 'python'),
+    codeCell("import matplotlib.pyplot as plt\n\nplants.boxplot(column='height', by='light', grid=False)\nplt.suptitle('')\nplt.title('Plant height after six weeks')\nplt.xlabel('')\nplt.ylabel('Centimetres')", 'python')] },
+  { id: 'r', title: 'Fit a model in R', line: 'A straight-line model, its summary and its fit.', field: ['data', 'biology', 'economics', 'psychology'], cells: () => [
+    codeCell("model <- lm(mpg ~ wt, data = mtcars)\nsummary(model)", 'r'), codeCell("plot(mtcars$wt, mtcars$mpg, pch = 19, xlab = 'Weight (1000 lb)', ylab = 'Miles per gallon',\n     main = 'Heavier cars go less far')\nabline(model, lwd = 2)", 'r')] },
   { id: 'bridge', title: 'How heavy a lorry can a bridge take?', line: 'Runs Plajah Build’s structural solver 9 times and charts the answer.', field: ['engineering', 'architecture'], cells: () => [
     noteCell('Try each lorry weight on a 48-metre steel bridge. When the hardest-working part passes 1, it has reached its limit.'), codeCell("loads = 20:30:290;\nuse = arrayfun(@(t) bridge(span=48, load=t).use, loads);\nplot(loads, use)\ntitle('Hardest-working part of the bridge')\nxlabel('Lorry, tonnes')\nylabel('Share of its limit')\nlimit = interp1(use, loads, 1)"), codeCell("simulate('bridge', span=48, load=40)")] },
   { id: 'quake', title: 'Why does one tower sway and another not?', line: 'Shakes a tower at different rhythms to find the one it can’t stand.', field: ['earth', 'architecture', 'physics'], cells: () => [

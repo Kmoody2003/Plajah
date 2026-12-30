@@ -31,7 +31,7 @@ const MuseionBuildLabs: React.FC<{ discipline?: string }> = ({ discipline }) => 
       </div>
       <div className="flex gap-2 mb-4 overflow-x-auto no-scrollbar">
         {(['all', ...STEM_BANDS] as const).map(b => (
-          <button key={b} onClick={() => setBand(b)} className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest shrink-0 ${band === b ? 'bg-[#0E8074] text-white' : 'bg-white/5 text-white/40 hover:text-white border border-white/10'}`}>{b === 'all' ? 'All grades' : `Grades ${b}`}</button>
+          <button key={b} onClick={() => setBand(b)} className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest shrink-0 ${band === b ? 'bg-[#0E8074] text-white' : 'bg-white/5 text-white/60 hover:text-white border border-white/10'}`}>{b === 'all' ? 'All grades' : `Grades ${b}`}</button>
         ))}
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -40,7 +40,7 @@ const MuseionBuildLabs: React.FC<{ discipline?: string }> = ({ discipline }) => 
           return (
             <article key={l.id} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 flex flex-col">
               <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest">
-                <span style={{ color: tone }}>{BUILD_ROOM_LABEL[l.build.launch.room]}</span><span className="text-white/35">· Grades {l.band}</span>
+                <span style={{ color: tone }}>{BUILD_ROOM_LABEL[l.build.launch.room]}</span><span className="text-white/60">· Grades {l.band}</span>
               </div>
               <h3 className="text-[15px] font-black text-white mt-1.5">{l.build.title}</h3>
               <p className="text-[12px] text-white/55 mt-1 flex-1">{l.title}{l.mathFocus ? ` · ${l.mathFocus}` : ''}</p>

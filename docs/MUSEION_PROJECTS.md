@@ -28,14 +28,37 @@ Outside production `noCalendars` is used, so labs and tests never write to the p
 
 `POST /api/museion/ingest/<source id>` with the header `X-Museion-Key`. The project page shows the exact command for each source. Public feeds: USGS river gauges and NOAA coast stations.
 
+## Bringing in a project from OSF
+
+OSF Projects become read-only on 19 February 2027. `services/museion/osf.ts` reads one in the browser; `components/museion/workspace/ImportOsf.tsx` shows it.
+
+- **OSF refuses web pages that have no key.** Public projects are read through `routes/museionOsf.ts`, which accepts a short list of OSF addresses and nothing else. With the person's own key, the browser talks to OSF directly and the key never reaches Plajah.
+- **OSF allows about 100 requests an hour without a key, for our whole server.** Set `OSF_TOKEN` (from an OSF account that owns nothing) to raise it. Without it, one keyless import stops at 60 requests and asks for a key.
+- The full copy is stored in pieces (`museionImports`), each fingerprinted in the project's record. Only the team can read it. Outsiders see the people OSF put in the citation.
+- For a public project, the server asks OSF itself for the title and people, so a browser cannot leave someone out.
+- OSF's dates are always shown as OSF's. An OSF registration is never shown as a plan fixed here.
+- Not tried yet: a private project or a very large one with a real key, and copying files into a real Plajah Drive.
+
+## Research home, notebook, writing and sharing
+
+- The address is `/?view=museion`. **`?view=research` is an older admin page**, so don't use it. `services/museion/open.ts` opens a project, tab, invite or reviewer link, and brings people back to their project from Tutto, Plan and the studios.
+- **Notebook** (`Notebook.tsx`): a signature is the fingerprint of the page's words only. Pictures and layout are not covered.
+- **Write** (`Write.tsx`): one reference list per project. The picture check runs in a worker and misses copies that were resized or tilted.
+- **Share** (`Share.tsx`, `ReviewerView.tsx`): the reviewer secret sits after `#`, so it is not sent when the page loads. Only its hash is stored. Known names, emails and ORCID iDs are hidden; free text can still identify someone.
+- **Zenodo** (`services/museion/zenodo.ts`): makes a draft only. The key goes from the browser to Zenodo and is not kept.
+- **Prism** (`services/museion/{prism,tex,refs,zipRead}.ts`): reads the archive on the device. Not tried on a real OpenAI export.
+- **Statistics** (`services/stats/`): expected answers in `tests/fixtures/stats-r.json` came from R.
+- Chat, calls and shared documents need real accounts, so the lab only shows the sign-in message.
+
 ## Run it
 
 Lab: `museion-lab` in `.claude/launch.json`, then `http://127.0.0.1:3421/museion-lab.html#hub`. Its data is in memory.
-Tests: `npx tsx --test tests/museionProjects.test.ts` and `npx tsx --test tests/museionIntegrity.test.ts`.
+Tests: `npx tsx --test tests/museionProjects.test.ts`, `npx tsx --test tests/museionOsf.test.ts`, the same for `museionLab`, `museionOut`, `museionImageCheck`, `museionPrism`, `stats` and `statsGuide`, and `npx tsx --test tests/museionIntegrity.test.ts`.
 
 Compute, the formula library and the simulations are described in `COMPUTE.md`.
 
 ## Not built
 
+- What is still missing against each rival is listed at the top of `docs/museion/RIVALS_PLAN.md`.
 - Building your own exhibits, and scheduled events.
 - Writers' and athletes' records are not connected to the public proof.

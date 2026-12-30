@@ -8767,9 +8767,13 @@ export interface TelaFigureDevice {
 }
 
 /** Live maths inside a document: code cells with their answers, charts and simulations (services/compute). */
-export interface TelaComputeCell { id: string; kind: 'CODE' | 'NOTE'; text: string; /** what it gave when last run, so a page reads and prints without running */ out?: import('./services/compute/run').Output[] }
+export interface TelaComputeCell { id: string; kind: 'CODE' | 'NOTE'; text: string; /** Python or R. Without it, Compute's own maths. */ lang?: 'python' | 'r'; /** what it gave when last run, so a page reads and prints without running */ out?: import('./services/compute/run').Output[] }
 export interface TelaComputeDevice {
   id: string; type: 'COMPUTE'; name?: string; width: number; height: number; cells: TelaComputeCell[]; ranAt?: number;
+  /** Files the cells read, by fingerprint. The files themselves stay with the person. */
+  files?: { name: string; size: number; sha256: string }[];
+  /** What the last run used, such as { Python: '3.14.2', numpy: '2.4.6' }. */
+  versions?: Record<string, string>;
   /** A Museion research project whose live readings the cells can use with data('name'). */
   project?: { id: string; title: string };
 }

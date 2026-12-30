@@ -60,12 +60,30 @@ export function stationOf(w: Wall, p: P): { s: number; offset: number; length: n
   return { s: d[0] * u[0] + d[1] * u[1], offset: d[0] * -u[1] + d[1] * u[0], length: L };
 }
 
+/** A meeting wall as seen from another: its outline and where it is open. */
+export interface Meeting { wall: Wall; quad: P[]; lo: P; hi: P }
+export function meetings(walls: Wall[], joins: Map<Wall, WallJoin[]>): Meeting[] {
+  return walls.map(wall => { const f = wallFaces(wall, joins.get(wall) ?? []), quad = [f.right[0], f.right[1], f.left[1], f.left[0]]; return { wall, quad, lo: [Math.min(...quad.map(p => p[0])), Math.min(...quad.map(p => p[1]))], hi: [Math.max(...quad.map(p => p[0])), Math.max(...quad.map(p => p[1]))] }; });
+}
+/** The parts of a line that lie outside every other wall, so walls that meet read as one piece. */
+function outside(a: P, b: P, own: Wall, all: Meeting[]): Array<[P, P]> {
+  const d = sub(b, a), L = len(d); if (L < 1e-9) return []; const cuts: Array<[number, number]> = [], eps = own.thickness * 1e-3;
+  for (const m of all) {
+    if (m.wall === own || Math.max(a[0], b[0]) < m.lo[0] || Math.min(a[0], b[0]) > m.hi[0] || Math.max(a[1], b[1]) < m.lo[1] || Math.min(a[1], b[1]) > m.hi[1]) continue;
+    let t0 = 0, t1 = 1; for (let i = 0; i < 4 && t0 < t1; i++) { const p = m.quad[i], e = unit(sub(m.quad[(i + 1) % 4], p)), n = perp(e), h0 = (a[0] - p[0]) * n[0] + (a[1] - p[1]) * n[1] - eps, h = d[0] * n[0] + d[1] * n[1]; if (Math.abs(h) < 1e-12) { if (h0 < 0) t1 = -1; } else if (h > 0) t0 = Math.max(t0, -h0 / h); else t1 = Math.min(t1, -h0 / h); }
+    if ((t1 - t0) * L <= eps) continue;
+    // Where that wall is open there is nothing to join to.
+    const s = (t: number) => stationOf(m.wall, [a[0] + d[0] * t, a[1] + d[1] * t]).s, s0 = s(t0), s1 = s(t1); if (m.wall.openings.some(o => Math.min(s0, s1) < o.at + o.width - eps && Math.max(s0, s1) > o.at + eps)) continue; cuts.push([t0, t1]);
+  }
+  if (!cuts.length) return [[a, b]]; cuts.sort((x, y) => x[0] - y[0]); const out: Array<[P, P]> = [], at = (t: number): P => [a[0] + d[0] * t, a[1] + d[1] * t]; let cur = 0; for (const [x, y] of cuts) { if ((x - cur) * L > eps * 2) out.push([at(cur), at(x)]); cur = Math.max(cur, y); } if ((1 - cur) * L > eps * 2) out.push([at(cur), b]); return out;
+}
+
 /** Everything a wall draws: faces with gaps, end caps where not joined, and its openings' symbols. */
-export function wallGeometry(w: Wall, joins: WallJoin[] = []): CadEntity2D[] {
+export function wallGeometry(w: Wall, joins: WallJoin[] = [], around: Meeting[] = []): CadEntity2D[] {
   const a = xy(w.a), b = xy(w.b); const L = len(sub(b, a)); if (L < 1e-9) return [];
   const u = unit(sub(b, a)); const n = perp(u); const h = w.thickness / 2; const layer = w.layer;
   const { left, right } = wallFaces(w, joins);
-  const out: CadEntity2D[] = [];
+  let out: CadEntity2D[] = [];
   const gaps = [...w.openings].filter(o => o.width > 0).sort((x, y) => x.at - y.at).map(o => [Math.max(0, o.at), Math.min(L, o.at + o.width)] as [number, number]);
   const face = (f: [P, P]) => {
     const s0 = stationOf(w, f[0]).s, s1 = stationOf(w, f[1]).s; const off = stationOf(w, f[0]).offset;
@@ -77,6 +95,7 @@ export function wallGeometry(w: Wall, joins: WallJoin[] = []): CadEntity2D[] {
   face(left); face(right);
   if (!joins.some(j => j.end === 'a')) out.push({ type: 'line', layer, a: [left[0][0], left[0][1], 0], b: [right[0][0], right[0][1], 0] });
   if (!joins.some(j => j.end === 'b')) out.push({ type: 'line', layer, a: [left[1][0], left[1][1], 0], b: [right[1][0], right[1][1], 0] });
+  if (around.length) out = out.flatMap(e => (e.type !== 'line' ? [e] : outside(xy(e.a), xy(e.b), w, around).map(([p, q]): CadEntity2D => ({ ...e, a: [p[0], p[1], 0], b: [q[0], q[1], 0] }))));
   for (const o of w.openings) out.push(...openingGeometry(w, o, a, u, n, h));
   return out;
 }

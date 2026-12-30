@@ -1,6 +1,6 @@
 // portalEntry — the doors on the landing page and where each one lands.
 //
-// Plajah has five ways in: Personal (the regular profile/home), Academia, Elevate, Business & Work
+// Plajah has six ways in: Personal (the regular profile/home), Academia, Research, Elevate, Business & Work
 // and Productions. Each door's sign-in leads to that door's hub; someone already signed in who taps
 // a door goes straight there. A sign-in started at a door is remembered in sessionStorage so the
 // redirect flows (Android, popup-blocked browsers) still land in the right place after the reload.
@@ -10,14 +10,15 @@
 // profile so it follows them to other devices).
 import type { OrgMembership, Organization } from '../types';
 
-export type PortalKey = 'personal' | 'academia' | 'elevate' | 'business' | 'productions';
+export type PortalKey = 'personal' | 'academia' | 'research' | 'elevate' | 'business' | 'productions';
 /** What the door was asked for: Elevate's claim/join/create, Business owner vs employee, Productions' film vs creators hub. */
-export type PortalIntent = 'hub' | 'claim' | 'join' | 'create' | 'film' | 'creators' | 'student' | 'teacher' | 'owner' | 'employee';
+export type PortalIntent = 'hub' | 'claim' | 'join' | 'create' | 'film' | 'creators' | 'student' | 'teacher' | 'owner' | 'employee' | 'tools';
 export interface PortalEntry { portal: PortalKey; intent?: PortalIntent; orgKey?: string; memberNumber?: string }
 
 export const PORTALS: { key: PortalKey; label: string; sub: string; color: string }[] = [
   { key: 'personal', label: 'Personal', sub: 'Your profile & home', color: '#D40055' },
   { key: 'academia', label: 'Academia', sub: 'Schools & learning', color: '#3FB98E' },
+  { key: 'research', label: 'Research', sub: 'Labs & scholars', color: '#F59E0B' },
   { key: 'elevate', label: 'Elevate', sub: 'Churches & nonprofits', color: '#8B5CF6' },
   { key: 'business', label: 'Business & Work', sub: 'Owners & employees', color: '#22D3EE' },
   { key: 'productions', label: 'Productions', sub: 'Creators & film', color: '#E11D8F' },

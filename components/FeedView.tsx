@@ -2516,11 +2516,11 @@ const toggleFavoriteTeam = async (team: string) => {
     lorea: featuredBook ? { line: `Today · ${featuredBook.title}`, id: featuredBook.id } : undefined,
   };
   const scrollFeedTop = () => requestAnimationFrame(() => { try { feedScrollRef.current?.scrollTo({ top: 0 }); } catch { /* */ } });
-  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'ELEVATE' | 'TV') => {
-    // Front Row, Learn, Elevate and Plajah TV are destinations, not feed views: leave Social for them (the pill brings you back here).
-    if (lens === 'FRONT' || lens === 'LEARN' || lens === 'ELEVATE' || lens === 'TV') {
+  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'RESEARCH' | 'ELEVATE' | 'TV') => {
+    // Front Row, Learn, Research, Elevate and Plajah TV are destinations, not feed views: leave Social for them (the pill brings you back here).
+    if (lens === 'FRONT' || lens === 'LEARN' || lens === 'RESEARCH' || lens === 'ELEVATE' || lens === 'TV') {
       saveFeedScroll();
-      openPlace(lens === 'FRONT' ? 'front' : lens === 'LEARN' ? 'learn' : lens === 'TV' ? 'tv' : 'elevate', !!currentUser);
+      openPlace(lens === 'FRONT' ? 'front' : lens === 'LEARN' ? 'learn' : lens === 'RESEARCH' ? 'research' : lens === 'TV' ? 'tv' : 'elevate', !!currentUser);
       return;
     }
     setHashtagView(null);

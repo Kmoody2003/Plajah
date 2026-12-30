@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';
+import { fitCurve } from '../services/stats/fit';
+import { MODEL, type Model } from '../services/stats/models';
+export { MODEL };
+const TRUE: Record<string, [number[], number[]]> = { line: [[2, 3], [0, 10]], quadratic: [[2, 3, -0.4], [0, 10]], cubic: [[2, 3, -0.9, 0.06], [0, 12]], power: [[2, 1.7], [1, 10]], growth: [[0.4, 0.31], [0, 12]], logistic: [[80, 9, 0.7], [0, 20]], gompertz: [[80, 6, 0.4], [0, 20]], decay: [[90, 12, 0.35], [0, 15]], decay0: [[90, 0.35], [0, 15]], decay2: [[70, 1.2, 30, 0.1], [0, 20]], rise: [[5, 60, 0.4], [0, 14]], gauss: [[12, 40, 6], [10, 70]], lorentz: [[12, 40, 4], [10, 70]], wave: [[5, 3, 7, 0.6], [0, 24]], binding: [[40, 3], [0.2, 30]], bindingns: [[40, 1.5, 0.6], [0.2, 40]], mm: [[210, 0.06], [0.01, 1.1]], hill: [[90, 4, 2.4], [0.3, 20]], inhibit: [[100, 2, 15], [0.2, 80]] };
+/** Points made from known numbers, with a little fixed wobble: the fit has to find the numbers again. */
+export function fitAll(models: Model[]) { for (const m of models) { const t = TRUE[m.id], p = t?.[0] ?? [3, 97, 2.5e-7, 1.3, 1].slice(0, m.parts.length), x = t ? Array.from({ length: 24 }, (_, i) => t[1][0] + (t[1][1] - t[1][0]) * i / 23) : Array.from({ length: 24 }, (_, i) => 10 ** (-10 + i / 4)), f = fitCurve(m, x, x.map((v, i) => m.f(v, p) * (1 + 1e-5 * (i % 2 ? 1 : -1)))); assert.ok(f.r2 > 0.999999, `${m.id} r2 ${f.r2}`); m.parts.forEach((a, i) => assert.ok(Math.abs(f.parts[i].value - p[i]) <= 0.02 * Math.abs(p[i]), `${m.id} ${a.name}: ${f.parts[i].value} should be ${p[i]}`)); } }

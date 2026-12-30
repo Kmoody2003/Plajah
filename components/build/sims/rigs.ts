@@ -10,25 +10,25 @@ import type { Shape, Tick } from '../../../services/build/sims/live';
 import type { SimId, Settings } from '../../../services/build/sims/catalog';
 
 export interface Rig { /** never moves: goes to the Plajah renderer */ fixed: THREE.Group; moving: THREE.Group; outdoors: boolean; /** half-width the sun's shadow must cover */ reach: number; view: { at: [number, number, number]; dist: number; yaw: number; pitch: number; min?: number; max?: number }; /** pictures have arrived */ ready: Promise<unknown>; draw(t: Tick, dt: number, s: Settings): void }
-const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
-const mesh = (g: THREE.BufferGeometry, m: THREE.Material, p?: [number, number, number], cast = true) => { g.clearGroups(); const x = new THREE.Mesh(g, m); if (p) x.position.set(...p); x.castShadow = cast; x.receiveShadow = true; return x; };
-const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+export const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
+export const mesh = (g: THREE.BufferGeometry, m: THREE.Material, p?: [number, number, number], cast = true) => { g.clearGroups(); const x = new THREE.Mesh(g, m); if (p) x.position.set(...p); x.castShadow = cast; x.receiveShadow = true; return x; };
+export const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 let seed = 1; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 /** Real scanned surfaces from Playkit's library, laid at their true size. */
-function surfaces() {
+export function surfaces() {
   const jobs: Promise<unknown>[] = [];
   return { jobs, make(id: MaterialId, o: THREE.MeshStandardMaterialParameters = {}, normal = 1) {
     const m = std({ roughness: 0.9, ...o }); jobs.push(materialMaps(id, 'low').then(k => { const t = mapTextures(k); m.map = t.map; m.normalMap = t.nrm; m.normalScale.set(normal, normal); m.roughnessMap = m.metalnessMap = m.aoMap = t.orm; m.roughness = m.metalness = 1; m.userData.tile = k.tile; m.needsUpdate = true; }, () => undefined)); return m; } };
 }
 /** Texture positions in metres, taken from whichever way each face points. */
-function metres(g: THREE.BufferGeometry, tile: number): THREE.BufferGeometry {
+export function metres(g: THREE.BufferGeometry, tile: number): THREE.BufferGeometry {
   const p = g.getAttribute('position'), n = g.getAttribute('normal'), uv = new Float32Array(p.count * 2);
   for (let i = 0; i < p.count; i++) { const x = Math.abs(n.getX(i)), y = Math.abs(n.getY(i)), z = Math.abs(n.getZ(i)), a = x > y && x > z ? [p.getZ(i), p.getY(i)] : y > z ? [p.getX(i), p.getZ(i)] : [p.getX(i), p.getY(i)]; uv[2 * i] = a[0] / tile; uv[2 * i + 1] = a[1] / tile; }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return g;
 }
 /** Fine grain for grass, earth and needles: mottled light and dark at several sizes, and it tiles. */
 let grainTex: THREE.CanvasTexture | null = null;
-const grain = () => { if (grainTex) return grainTex; const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d')!; x.fillStyle = '#c4c4c4'; x.fillRect(0, 0, n, n); const keep = seed; seed = 99; for (const [k, r, a] of [[260, 46, 0.13], [2600, 11, 0.22], [26000, 2.4, 0.4]]) for (let i = 0; i < k; i++) { const u = rnd() * n, v = rnd() * n, q = r * (0.4 + rnd()); x.fillStyle = rnd() < 0.55 ? `rgba(20,24,12,${a})` : `rgba(255,252,228,${a})`; for (const du of [0, u < q ? n : u > n - q ? -n : 0]) for (const dv of [0, v < q ? n : v > n - q ? -n : 0]) { x.beginPath(); x.ellipse(u + du, v + dv, q * 0.45, q, rnd() * 0.8 - 0.4, 0, 7); x.fill(); } } seed = keep; grainTex = new THREE.CanvasTexture(c); grainTex.wrapS = grainTex.wrapT = THREE.RepeatWrapping; grainTex.colorSpace = THREE.SRGBColorSpace; grainTex.anisotropy = 8; return grainTex; };
+export const grain = () => { if (grainTex) return grainTex; const n = 512, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d')!; x.fillStyle = '#c4c4c4'; x.fillRect(0, 0, n, n); const keep = seed; seed = 99; for (const [k, r, a] of [[260, 46, 0.13], [2600, 11, 0.22], [26000, 2.4, 0.4]]) for (let i = 0; i < k; i++) { const u = rnd() * n, v = rnd() * n, q = r * (0.4 + rnd()); x.fillStyle = rnd() < 0.55 ? `rgba(20,24,12,${a})` : `rgba(255,252,228,${a})`; for (const du of [0, u < q ? n : u > n - q ? -n : 0]) for (const dv of [0, v < q ? n : v > n - q ? -n : 0]) { x.beginPath(); x.ellipse(u + du, v + dv, q * 0.45, q, rnd() * 0.8 - 0.4, 0, 7); x.fill(); } } seed = keep; grainTex = new THREE.CanvasTexture(c); grainTex.wrapS = grainTex.wrapT = THREE.RepeatWrapping; grainTex.colorSpace = THREE.SRGBColorSpace; grainTex.anisotropy = 8; return grainTex; };
 const C0 = new THREE.Color('#8b9db0'), C1 = new THREE.Color('#f0a81e'), C2 = new THREE.Color('#d3221a'), tmp = new THREE.Color();
 /** Steel grey at rest, amber at half its limit, red at the limit. */
 const strain = (u: number) => (u < 0.5 ? tmp.lerpColors(C0, C1, u * 2) : tmp.lerpColors(C1, C2, Math.min(1, u * 2 - 1)));

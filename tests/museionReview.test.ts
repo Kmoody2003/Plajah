@@ -14,7 +14,7 @@ export function memoryStore() {
     get: async p => { const d = db.get(p); return d ? { data: structuredClone(d.data), updateTime: String(d.v) } : null; },
     commit: async ws => {
       if (ws.some(w => (w.mustNotExist && db.has(w.path)) || (w.updateTime && String(db.get(w.path)?.v) !== w.updateTime))) return { ok: false, conflict: true };
-      for (const w of ws) db.set(w.path, { data: structuredClone(w.data), v: (db.get(w.path)?.v ?? 0) + 1 });
+      for (const w of ws) db.set(w.path, { data: structuredClone(w.mask ? { ...db.get(w.path)?.data, ...w.data } : w.data), v: (db.get(w.path)?.v ?? 0) + 1 });
       return { ok: true, conflict: false };
     },
     find: async (c, f, v) => [...db].filter(([p, d]) => p.startsWith(`${c}/`) && d.data[f] === v).map(([p, d]) => ({ id: p.split('/')[1], data: d.data })),
@@ -34,10 +34,11 @@ export async function withApi(run: (call: Call, ctx: { db: Map<string, any>; clo
   const { db, store } = memoryStore(), clock = { t: 1_800_000_000_000 };
   const app = express();
   app.use(createMuseionRouter({
-    store: { ...store, ...over }, now: () => clock.t, isChild: async u => u.startsWith('kid'), plan: memoryPlan(), ...deps,
+    store: { ...store, ...over }, now: () => clock.t, isChild: async u => u.startsWith('kid'), plan: memoryPlan(),
     verify: async t => (t ? { uid: t, isAnonymous: t.startsWith('anon') } : null),
     nameOf: async u => (u === 'noname' ? null : `Dr ${u}`),
     admin: [(req, res, next) => (req.headers.authorization === 'Bearer boss' ? next() : void res.status(403).json({ error: 'no' }))],
+    ...deps,
   }));
   const s = app.listen(0);
   const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}/api/museion`;

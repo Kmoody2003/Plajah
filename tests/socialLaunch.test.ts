@@ -25,6 +25,7 @@ test('every app home and maker slug maps to a real view', () => {
   assert.equal(experienceView('lorea'), 'BOOKS');
   assert.equal(experienceView('chora_studio'), 'MELOS');
   assert.equal(experienceView('lorea_studio'), 'BOOK_STUDIO');
+  assert.equal(experienceView('museion'), 'PLAJAH_LABS'); assert.deepEqual(resolvePlace('research'), { kind: 'experience', slug: 'museion' });
 });
 
 test('home launches open the app by slug', () => {

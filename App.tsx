@@ -220,6 +220,7 @@ const NativePhotoViewer = retryLazy(() => import('./components/photo/NativePhoto
 import { onMediaFileActivated, isWindowsApp, type WindowsPickedFile } from './services/windowsBridgeService';
 import { onLaunchMedia, onLaunchExperience, onLaunchOrg, onLaunchLink } from './services/launchService';
 import { orgIdFromPath } from './services/orgAppIcon';
+import { askResearch } from './services/museion/open';
 import { experienceView, LAUNCHED_VIA_SHARE, rememberResumeView, readResumeView, parseChannelShareParams } from './src/lib/launchTarget';
 import { MediaPlajahPlayer } from './components/player/MediaPlajahPlayer';
 const PlajahMediaStage = retryLazy(() => import('./components/media/PlajahMediaStage'));
@@ -1259,9 +1260,11 @@ const App: React.FC = () => {
 
   // Periodicals: the Publication Studio (student or pro tier) and the Lorea issue reader.
   const [publicationTier, setPublicationTier] = useState<'student' | 'pro'>('pro');
+  const [publicationStart, setPublicationStart] = useState<{ kind?: string; name?: string } | undefined>();
+  const [podcastTitle, setPodcastTitle] = useState('');
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   useEffect(() => {
-    const openStudio = (e: Event) => { setPublicationTier((e as CustomEvent)?.detail?.tier === 'student' ? 'student' : 'pro'); setView('PUBLICATION_STUDIO'); };
+    const openStudio = (e: Event) => { setPublicationTier((e as CustomEvent)?.detail?.tier === 'student' ? 'student' : 'pro'); setPublicationStart((e as CustomEvent)?.detail?.start); setView('PUBLICATION_STUDIO'); };
     const openIssue = (e: Event) => { const id = (e as CustomEvent)?.detail?.issueId; if (id) { setOpenIssueId(id); setView('ISSUE_READER'); } };
     // Content HQ "Start an article with it": opens the editor on an unsaved draft (cover photo already in place).
     const openArticleEditor = (e: Event) => { const a = (e as CustomEvent)?.detail?.article; setEditingArticle(a || null); setView('ARTICLE_EDITOR'); };
@@ -1422,7 +1425,7 @@ const App: React.FC = () => {
 
   // Open the Podcast Studio (from content-upload "Produce").
   useEffect(() => {
-    const open = () => setView('PODCAST_STUDIO');
+    const open = (e: Event) => { setPodcastTitle(String((e as CustomEvent)?.detail?.title ?? '').slice(0, 120)); setView('PODCAST_STUDIO'); };
     window.addEventListener('plajah:open-podcast-studio', open);
     return () => window.removeEventListener('plajah:open-podcast-studio', open);
   }, [setView]);
@@ -3095,6 +3098,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         go(studentLike ? 'STUDENT_HOME' : 'ACADEMIA_HOME', 'academic');
         return;
       }
+      case 'research':
+        askResearch(entry.intent === 'join' ? { join: true } : {});
+        go('PLAJAH_LABS', 'academic');
+        return;
       case 'elevate': {
         persistElevateHome(u.uid, p).catch(() => {});
         if (entry.intent && entry.intent !== 'hub') {
@@ -3234,6 +3241,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   useEffect(() => onLaunchExperience(slug => {
     const target = experienceView(slug);
     if (!target) return;
+    if (slug === 'museion') askResearch();
     setIsMediaPlajahMode(false);
     setActivatedNativeFile(null);
     setView(target);
@@ -3244,8 +3252,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Social's launch router (services/social/launch.ts) opens an app by the same slugs as the launcher icons.
   useEffect(() => {
     const open = (e: Event) => {
-      const target = experienceView((e as CustomEvent<{ slug?: string }>).detail?.slug);
+      const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug, target = experienceView(slug);
       if (!target) return;
+      if (slug === 'museion') askResearch();
       setIsMediaPlajahMode(false);
       setView(target);
     };
@@ -7441,7 +7450,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 selfUid={user?.uid}
                 onFinish={async (blob, durationMs) => {
                   if (!user?.uid) return;
-                  try { await saveStudioEpisode({ uid: user.uid, blob, title: 'New Episode', durationMs }); } catch (e) { console.error('[studio] save failed', e); }
+                  try { await saveStudioEpisode({ uid: user.uid, blob, title: podcastTitle || 'New Episode', durationMs }); } catch (e) { console.error('[studio] save failed', e); }
                   setMusicInitialTab('PODCASTS'); setView('MUSIC');
                 }}
                 onClose={() => goBack(user ? 'FEED' : 'DASHBOARD')}
@@ -8877,7 +8886,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   <button onClick={() => goBack(publicationTier === 'student' ? 'JOURNALISM_SCHOOL' : 'JOURNALIST_DESK')} className="mb-4 rounded-full border border-white/10 px-4 py-2 text-xs font-black uppercase tracking-widest text-white/60">← Back</button>
                   <h1 className="mb-1 font-serif text-3xl font-black">Publication Studio</h1>
                   <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : 'Run a periodical: masthead, issues, layout in Tela, print-ready files and Lorea distribution.'}</p>
-                  <PublicationStudio tier={publicationTier} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
+                  <PublicationStudio tier={publicationTier} start={publicationStart} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
                 </div>
               </Suspense>
             )}

@@ -1,12 +1,13 @@
 // Museion's front page: pioneers, sixteen fields, questions that cross them, the museum, and a way into real research.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
 import type { AppView } from '../../../types';
 import { Button } from '../../ui';
 import type { MuseumFigure } from '../../MuseumHall';
 import { FIELD, FIELDS, QUESTIONS, TOUCHES, type StudioTab } from '../../../data/museion/fields';
 import type { Writing } from '../../../data/museion/pioneerWritings';
 import { BLUEPRINTS, blueprintImage } from '../../../data/blueprintArchive';
+import { fromBlueprint } from '../../../services/drawings/archive';
+import { DrawingViewer } from '../../drawings/DrawingViewer';
 import { museionApi } from '../../../services/museion/client';
 import { HELP, type RequestView } from '../../../services/museion/project';
 import { FieldStudio } from './FieldStudio';
@@ -55,6 +56,7 @@ export const MuseionHome: React.FC<HomeProps> = p => {
   const [ask, setAsk] = useState<Ask | null>(null), solve = (cells: TelaComputeCell[]) => { setAsk({ cells, n: Date.now() }); jump(compute); };
   const pick = useCallback((id: string) => { setStage(id); if (id) { setField(id); setSim(''); } }, []);
   useEffect(() => { let on = true; museionApi.requests().then(r => on && setAsks(r.requests), () => on && setAsks([])); return () => { on = false; }; }, []);
+  const [sheet, setSheet] = useState(false);
   const drawing = BLUEPRINTS[Math.floor(Date.now() / 604_800_000) % BLUEPRINTS.length];
   return <div className="mu">
     <nav className="mu-nav" aria-label="Museion">
@@ -72,7 +74,7 @@ export const MuseionHome: React.FC<HomeProps> = p => {
     <section className="mu-band" ref={museum} aria-label="In the museum this week"><div className="mu-split" style={{ alignItems: 'center' }}>
       <img src={blueprintImage(drawing, 1280)} alt={`Measured drawing: ${drawing.title}`} loading="lazy" style={{ flex: '2 1 460px', minWidth: 0, width: '100%', maxHeight: 460, objectFit: 'contain', background: '#f4f1ea', borderRadius: 4 }} />
       <div style={{ flex: '1 1 300px', minWidth: 0 }}><h2>In the museum this week</h2><h3 style={{ margin: '16px 0 6px' }}>{drawing.title}</h3><p className="mu-dim">{drawing.blurb}</p>
-        <div className="mu-row" style={{ marginTop: 20 }}><Button as="a" href={drawing.locUrl} target="_blank" rel="noopener noreferrer" iconRight={<ExternalLink />}>See the drawing</Button><Button variant="ghost" onClick={() => go('architecture', 'museum')}>More drawings</Button></div></div>
+        <div className="mu-row" style={{ marginTop: 20 }}><Button onClick={() => setSheet(true)}>Open the drawing</Button><Button variant="ghost" onClick={() => go('architecture', 'museum')}>More drawings</Button></div></div>
     </div></section>
 
     <section className="mu-band mu-tint" ref={part} aria-label="Take part"><div className="mu-split">
@@ -90,6 +92,7 @@ export const MuseionHome: React.FC<HomeProps> = p => {
         <div className="mu-line"><div><h3>Peer Review</h3><p className="mu-dim">Submit work, review someone else’s, or report what happened when you repeated a study.</p></div><Button onClick={() => p.onTool('review')}>Open Peer Review</Button></div>
       </div>
     </div></section>
+    {sheet && <DrawingViewer drawing={fromBlueprint(drawing)!} onClose={() => setSheet(false)} />}
     {reading && <PioneerReader work={reading.w} author={reading.author} currentUser={p.currentUser} onClose={() => setReading(null)} />}
   </div>;
 };

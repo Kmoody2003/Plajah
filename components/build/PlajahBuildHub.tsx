@@ -108,14 +108,14 @@ const ROOMS: Array<{ id: Room; size: 'wide' | 'tall' | 'std' | 'band'; kicker: s
 
 export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
   const studioAccess = useStudioAccess(auth as any);
-  const [room, setRoom] = useState<{ id: Room; prompt?: string; template?: string; starter?: string; lesson?: string } | null>(null);
+  const [room, setRoom] = useState<{ id: Room; prompt?: string; template?: string; starter?: string; lesson?: string; drawing?: BuildLaunch['drawing'] } | null>(null);
   const [idea, setIdea] = useState('');
   const [ex, setEx] = useState(0);
   useEffect(() => { const t = setInterval(() => setEx(i => (i + 1) % EXAMPLES.length), 3200); return () => clearInterval(t); }, []);
   const close = () => setRoom(null);
   // Launch requests: a 'plajah:openBuild' window event, or one left in sessionStorage before this page mounted.
   useEffect(() => {
-    const open = (l: BuildLaunch | null) => { if (l) setRoom({ id: l.room, prompt: l.prompt, template: l.template, starter: l.starter, lesson: l.lesson }); };
+    const open = (l: BuildLaunch | null) => { if (l) setRoom({ id: l.room, prompt: l.prompt, template: l.template, starter: l.starter, lesson: l.lesson, drawing: l.drawing }); };
     try { const pending = sessionStorage.getItem(PENDING_BUILD_KEY); if (pending) { sessionStorage.removeItem(PENDING_BUILD_KEY); open(parseLaunch(pending)); } } catch { /* storage blocked */ }
     const onLaunch = (e: Event) => { open(parseLaunch((e as CustomEvent).detail)); try { sessionStorage.removeItem(PENDING_BUILD_KEY); } catch { /* storage blocked */ } };
     window.addEventListener('plajah:openBuild', onLaunch); return () => window.removeEventListener('plajah:openBuild', onLaunch);
@@ -125,7 +125,7 @@ export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
   // Rooms are full-screen; a portal on <body> lifts them above the app's header and navigation.
   const layer = (label: string, node: React.ReactNode) => createPortal(<div className="fixed inset-0 z-[9990]"><Suspense fallback={<Loading label={label}/>}>{node}</Suspense></div>, document.body);
   const ws = room ? ROOM_WORKSPACE[room.id] : undefined;
-  if (room && ws) return layer('your workspace', <WorkspaceShell initial={ws} launch={{ prompt: room.prompt, template: room.template, starter: room.starter, lesson: room.lesson }} getToken={getToken} onClose={close}/>);
+  if (room && ws) return layer('your workspace', <WorkspaceShell initial={ws} launch={{ prompt: room.prompt, template: room.template, starter: room.starter, lesson: room.lesson, drawing: room.drawing }} getToken={getToken} onClose={close}/>);
 
   return <div className="pbh" data-testid="plajah-build-hub">
     <section className="pbh-hero">

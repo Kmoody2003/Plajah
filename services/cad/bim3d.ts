@@ -9,6 +9,8 @@ import { addMesh, finish } from './mesh';
 import { findJoins, wallFaces, stationOf, type Wall } from './walls';
 import { detectRooms } from './rooms';
 import { collectOpenings } from './schedules';
+import { guidFor, levelsOf, levelView, nameOf } from './levels';
+import { roofsOf, solidMesh, stairsOf } from './roofStairs';
 
 type P = [number, number];
 
@@ -40,14 +42,15 @@ export const polyArea = (pts: P[]) => { let s = 0; for (let i = 0; i < pts.lengt
 export function earcut(poly: P[]): Array<[number, number, number]> {
   const idx = poly.map((_, i) => i); const out: Array<[number, number, number]> = [];
   const cross = (a: P, b: P, c: P) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  const inTri = (p: P, a: P, b: P, c: P) => cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
+  const inTri = (p: P, a: P, b: P, c: P, e: number) => cross(a, b, p) >= e && cross(b, c, p) >= e && cross(c, a, p) >= e, slack = 1e-9 * Math.max(1e-9, ...poly.map(p => (p[0] - poly[0][0]) ** 2 + (p[1] - poly[0][1]) ** 2));
   let guard = 0;
   while (idx.length > 3 && guard++ < 10000) {
     let clipped = false;
-    for (let i = 0; i < idx.length; i++) {
+    // Corners that are only just in line can block every ear: look again allowing a hair, then take the flat ones.
+    for (let pass = 0; pass < 3 && !clipped; pass++) for (let i = 0; i < idx.length; i++) {
       const ia = idx[(i - 1 + idx.length) % idx.length], ib = idx[i], ic = idx[(i + 1) % idx.length]; const a = poly[ia], b = poly[ib], c = poly[ic];
-      if (cross(a, b, c) <= 1e-12) continue; // reflex or degenerate
-      if (idx.some(j => j !== ia && j !== ib && j !== ic && inTri(poly[j], a, b, c))) continue;
+      if (cross(a, b, c) <= (pass < 2 ? 1e-12 : -slack)) continue; // reflex or degenerate
+      if (idx.some(j => j !== ia && j !== ib && j !== ic && inTri(poly[j], a, b, c, pass ? slack : -slack))) continue;
       out.push([ia, ib, ic]); idx.splice(i, 1); clipped = true; break;
     }
     if (!clipped) break; // self-touching input: stop rather than loop
@@ -63,19 +66,22 @@ function wallPiece(w: Wall, faces: { left: [P, P]; right: [P, P] }, sa: number, 
   return [atStart ? faces.right[0] : at(sa, -1), atEnd ? faces.right[1] : at(sb, -1), atEnd ? faces.left[1] : at(sb, 1), atStart ? faces.left[0] : at(sa, 1)];
 }
 
-export function bimTo3D(m: CadModel, d: BimDefaults = BIM_DEFAULTS): CadModel {
-  const out = emptyModel(m.name.replace(/\.[^.]+$/, '') + ' (3D)', 'ifc', 'plajah-bim'); out.units = m.units; out.meta.upAxis = 'Z'; out.meta.source = 'Plajah BIM';
-  const upm = 1 / MM_PER_UNIT[m.units];
-  const walls = m.entities.filter((e): e is Wall => e.type === 'wall'); const joins = findJoins(walls);
-  const marks = new Map(collectOpenings(m).filter(o => o.opening).map(o => [o.opening!.id, o.mark]));
-  const el = (cls: string, name: string, props: CadElement['props'] = {}): CadElement => { const e: CadElement = { id: `bim_${out.elements.length + 1}`, cls, name, meshIds: [], props }; out.elements.push(e); return e; };
-  const mesh = (e: CadElement, geo: ReturnType<typeof prism>, color: string, opacity = 1) => { const mm = addMesh(out, { name: e.name, ...geo, color, opacity, elementId: e.id, layer: e.cls }); e.meshIds.push(mm.id); };
+export function bimTo3D(whole: CadModel, d: BimDefaults = BIM_DEFAULTS): CadModel {
+  const out = emptyModel(whole.name.replace(/\.[^.]+$/, '') + ' (3D)', 'ifc', 'plajah-bim'); out.units = whole.units; out.meta.upAxis = 'Z'; out.meta.source = 'Plajah BIM';
+  const upm = 1 / MM_PER_UNIT[whole.units], levels = levelsOf(whole);
+  const el = (cls: string, name: string, guid: string, props: CadElement['props'] = {}): CadElement => { const e: CadElement = { id: `bim_${out.elements.length + 1}`, cls, name, guid, meshIds: [], props }; out.elements.push(e); return e; };
+  let lift = 0;
+  const mesh = (e: CadElement, geo: ReturnType<typeof prism>, color: string, opacity = 1) => { if (lift) for (let i = 2; i < geo.positions.length; i += 3) geo.positions[i] += lift; const mm = addMesh(out, { name: e.name, ...geo, color, opacity, elementId: e.id, layer: e.cls }); e.meshIds.push(mm.id); };
   const len = (v: number) => `${Math.round(v / upm)} mm`;
 
+  for (const level of levels) {
+  const m = levelView(whole, level.id), on = levels.length > 1 ? `, ${level.name}` : '', at = level.id; lift = level.elevation;
+  const walls = m.entities.filter((e): e is Wall => e.type === 'wall'); const joins = findJoins(walls);
+  const marks = new Map(collectOpenings(m).filter(o => o.opening).map(o => [o.opening!.id, o.mark]));
   walls.forEach((w, wi) => {
     const faces = wallFaces(w, joins.get(w) ?? []); const H = w.height; const L = stationOf(w, [w.b[0], w.b[1]]).s;
     const s0 = Math.min(stationOf(w, faces.left[0]).s, stationOf(w, faces.right[0]).s), s1 = Math.max(stationOf(w, faces.left[1]).s, stationOf(w, faces.right[1]).s);
-    const wallEl = el('IfcWall', `Wall ${wi + 1}`, { Dimensions: { Length: len(L), Thickness: len(w.thickness), Height: len(H) }, Pset_WallCommon: { IsExternal: null, LoadBearing: null } });
+    const wallEl = el('IfcWall', `Wall ${wi + 1}${on}`, guidFor(nameOf.wall(at, w, wi)), { Dimensions: { Length: len(L), Thickness: len(w.thickness), Height: len(H) }, Pset_WallCommon: { IsExternal: null, LoadBearing: null } });
     const ops = [...w.openings].sort((x, y) => x.at - y.at);
     let cur = s0; const pieces: Array<{ sa: number; sb: number; z0: number; z1: number }> = [];
     for (const o of ops) {
@@ -90,10 +96,10 @@ export function bimTo3D(m: CadModel, d: BimDefaults = BIM_DEFAULTS): CadModel {
       const panel = (s: number, e2: number, th: number): P[] => [[a[0] + u[0] * s - n[0] * th, a[1] + u[1] * s - n[1] * th], [a[0] + u[0] * e2 - n[0] * th, a[1] + u[1] * e2 - n[1] * th], [a[0] + u[0] * e2 + n[0] * th, a[1] + u[1] * e2 + n[1] * th], [a[0] + u[0] * s + n[0] * th, a[1] + u[1] * s + n[1] * th]];
       const mark = marks.get(o.id) ?? '';
       if (o.kind === 'door') {
-        const de = el('IfcDoor', mark || 'Door', { Pset_DoorCommon: { Reference: o.item ?? 'door' }, Dimensions: { Width: len(o.width), Height: len(head) } });
+        const de = el('IfcDoor', `${mark || 'Door'}${on}`, guidFor(nameOf.fill(o.id)), { Pset_DoorCommon: { Reference: o.item ?? 'door' }, Dimensions: { Width: len(o.width), Height: len(head) } });
         mesh(de, prism(panel(o.at, o.at + o.width, 20 * upm), 0, head), '#b08a5a');
       } else if (o.kind === 'window') {
-        const we = el('IfcWindow', mark || 'Window', { Pset_WindowCommon: { Reference: o.item ?? 'window' }, Dimensions: { Width: len(o.width), Height: len(head - sill), Sill: len(sill) } });
+        const we = el('IfcWindow', `${mark || 'Window'}${on}`, guidFor(nameOf.fill(o.id)), { Pset_WindowCommon: { Reference: o.item ?? 'window' }, Dimensions: { Width: len(o.width), Height: len(head - sill), Sill: len(sill) } });
         mesh(we, prism(panel(o.at, o.at + o.width, 6 * upm), sill, head), '#9fd8ff', 0.35);
       }
     }
@@ -107,8 +113,18 @@ export function bimTo3D(m: CadModel, d: BimDefaults = BIM_DEFAULTS): CadModel {
 
   for (const r of detectRooms(m.entities)) {
     const name = r.name ? `${r.number ?? ''} ${r.name}`.trim() : r.id;
-    const slab = el('IfcSlab', `Floor ${name}`, { Dimensions: { Thickness: len(d.slabMm * upm) } });
+    const slab = el('IfcSlab', `Floor ${name}${on}`, guidFor(nameOf.floor(at, r)), { Dimensions: { Thickness: len(d.slabMm * upm) } });
     mesh(slab, prism(r.net, -d.slabMm * upm, 0), '#cfc8b8');
   }
+  lift = 0;
+  stairsOf(whole, at).forEach((s, i) => {
+    const e = el('IfcStair', `Stair ${i + 1}${on}`, guidFor(nameOf.stair(at, i)), { Pset_StairCommon: { NumberOfRiser: s.treads + 1, NumberOfTreads: s.treads, RiserHeight: len(s.riser), TreadLength: len(s.going) }, Dimensions: { Width: len(s.width) } });
+    for (const t of s.steps) mesh(e, prism(t.plan, t.z0, t.z1), '#d8c7a8');
+  });
+  }
+  roofsOf(whole).forEach((r, i) => {
+    const e = el('IfcRoof', `Roof${i ? ` ${i + 1}` : ''}`, guidFor(nameOf.roof(i)), { Dimensions: { Shape: r.made === 'flat' ? 'Flat' : r.made === 'gable' ? 'Gable' : 'Hip', Area: `${(r.area / upm / upm / 1e6).toFixed(1)} m²` } });
+    mesh(e, solidMesh(r.solid, earcut), '#8a5a48');
+  });
   return finish(out);
 }

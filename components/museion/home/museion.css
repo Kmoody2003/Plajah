@@ -2,7 +2,7 @@
 .mu { container-type: inline-size; color: var(--text-primary); }
 .mu h1, .mu h2, .mu h3 { font-family: Outfit, sans-serif; margin: 0; text-wrap: balance; }
 .mu h2 { font-weight: 700; font-size: clamp(26px, 4cqi, 36px); line-height: 1.08; letter-spacing: -.02em; }
-.mu h3 { font-weight: 700; font-size: 20px; line-height: 1.25; }
+.mu h3, .mu .mu-h3 { font-weight: 700; font-size: 20px; line-height: 1.25; }
 .mu p { margin: 0; text-wrap: pretty; }
 .mu-band { padding: clamp(32px, 4.5cqi, 64px) clamp(16px, 5cqi, 72px); }
 .mu-band > * { max-width: 1320px; margin-inline: auto; }
@@ -79,3 +79,23 @@ button.mu-box { border: 0; color: inherit; font: inherit; text-align: left; curs
 }
 @media (prefers-reduced-motion: reduce) { .mu-hero, .mu-node { transition: none; } }
 .mu-wide > div { max-width: 1240px !important; }
+/* Research home and project tools */
+.mu-doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px; margin-top: 14px; }
+.mu-doors button { display: grid; gap: 4px; align-content: start; min-height: 112px; }
+.mu-doors svg { color: var(--pj-cyan); margin-bottom: 6px; }
+.mu-doors span { font-size: 14px; line-height: 1.4; }
+.mu-find { position: relative; max-width: 640px; }
+.mu-find > svg { position: absolute; right: 14px; bottom: 14px; pointer-events: none; color: var(--on-surface-variant); }
+.mu-now { margin-top: 28px; padding: clamp(18px, 3cqi, 30px); border-radius: 20px; background: var(--pj-glass-2); }
+.mu-now h2 { margin: 4px 0 8px; }
+.mu-drop { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 28px; padding: 18px 20px; border: 2px dashed var(--pj-border); border-radius: 16px; }
+.mu-drop.is-over { border-color: var(--pj-cyan); background: var(--pj-glass-2); }
+.mu-link { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 24px; }
+.mu-tick { display: flex; gap: 12px; align-items: center; min-height: 44px; }
+.mu-tick input { width: 20px; height: 20px; flex: none; accent-color: var(--pj-magenta); }
+.mu-code { overflow-wrap: anywhere; }
+.mu-talk { position: fixed; inset: 0 0 0 auto; width: min(460px, 100vw); z-index: 300; display: flex; flex-direction: column; background: var(--bg-color, #0b0a0d); border-left: 1px solid var(--pj-border); box-shadow: -20px 0 60px rgb(0 0 0 / .35); }
+.mu-talk > header { flex-wrap: nowrap; padding: max(8px, env(safe-area-inset-top)) 10px 8px 16px; border-bottom: 1px solid var(--pj-border); }
+.mu-talk-in { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mu-talk-in > * { flex: 1; min-height: 0; }
+@container (max-width: 560px) { .mu-doors { grid-template-columns: 1fr 1fr; gap: 10px; } .mu-doors button { padding: 14px 12px; } }

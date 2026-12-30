@@ -1,0 +1,2 @@
+import { facing, studySun, type Pane, type Ray, type Tris } from './sun';
+self.onmessage = (e: MessageEvent<{ tris: Tris; rays: Ray[]; step: number; box: Parameters<typeof studySun>[3]; panes: Pane[] }>) => { const { tris, rays, step, box, panes } = e.data; try { const s = studySun(tris, rays, step, box, panes.map(p => facing(tris, p))); (self as unknown as Worker).postMessage(s, [s.hours.buffer]); } catch (x) { (self as unknown as Worker).postMessage({ failed: x instanceof Error ? x.message : 'The sun could not be worked out.' }); } };

@@ -43,3 +43,25 @@ test('charts, live data, sheets and Build come through', () => {
 test('mistakes are explained in plain words, with the line', () => {
   fails('x = 1;\ny = x +', /missing/, 2); fails('a = 1\nb = meen(3)', /Did you mean “mean”/, 2); fails("x = 'abc", /closing quote/); fails('x = (1 + 2', /missing/); fails('for k = 1:3\n k', /“end” is missing/); fails('zeros(1e5)', /limit is/); fails('sqrt(-1)', /not a real number/); fails('[1 2 3] + [1 2]', /sizes don’t match/); fails('x = {1}', /not supported/); fails('window', /has no value yet/); fails('constructor', /has no value yet/);
 });
+
+test('notebooks from Jupyter and Matlab open, run what they can and keep the rest word for word', async () => {
+  const { importNotebook, toJupyter } = await import('../services/compute/importNotebook');
+  const py = importNotebook('Growth.ipynb', JSON.stringify({ nbformat: 4, metadata: { language_info: { name: 'python' } }, cells: [{ cell_type: 'markdown', source: ['# Growth\n', 'Six weeks.'] }, { cell_type: 'code', source: 'x = 3\nprint(x)', outputs: [{ output_type: 'stream', text: ['3\n'] }, { output_type: 'display_data', data: { 'image/png': 'AAAA' } }] }, { cell_type: 'code', source: '', outputs: [] }] }));
+  assert.equal(py.cells.length, 2); assert.equal(py.runs, 1); assert.equal(py.kept, 0); assert.equal(py.pictures, 0); assert.equal(py.cells[1].lang, 'python'); assert.equal(py.cells[1].text, 'x = 3\nprint(x)');
+  assert.deepEqual(py.cells[1].out?.map((o: any) => o.kind), ['text', 'picture']); assert.match(py.notes[0], /earlier results/);
+  const again = importNotebook('Growth.ipynb', toJupyter('Growth', py.cells)); assert.equal(again.language, 'Python'); assert.equal(again.cells[1].text, py.cells[1].text);
+  const r = importNotebook('r.ipynb', JSON.stringify({ metadata: { kernelspec: { name: 'ir', language: 'R' } }, cells: [{ cell_type: 'code', source: "d <- read.csv('a.csv')" }] })); assert.equal(r.cells[0].lang, 'r'); assert.ok(r.notes.some(n => /opens files/.test(n)));
+  const jl = importNotebook('j.ipynb', JSON.stringify({ metadata: { language_info: { name: 'julia' } }, cells: [{ cell_type: 'code', source: 'x = 1', outputs: [{ output_type: 'stream', text: '1' }] }] })); assert.equal(jl.kept, 1); assert.match(jl.cells[0].text, /Its result\n\n1/); assert.match(jl.notes[0], /doesn’t run Julia/);
+  const m = importNotebook('beam.m', '%% Beam\n% A shelf arm\nE = 200e9;\nx = E / 2\n%% Later\nclassdef Foo\n'); assert.equal(m.runs, 1); assert.equal(m.cells[0].text, 'Beam\nA shelf arm'); assert.equal(m.cells[1].text, 'E = 200e9;\nx = E / 2');
+  const back = importNotebook('beam.ipynb', toJupyter('beam', m.cells)); assert.equal(back.runs, 1); assert.equal(back.cells[1].text, m.cells[1].text);
+  assert.throws(() => importNotebook('x.ipynb', '{oops'), /could not be read/); assert.throws(() => importNotebook('x.ipynb', '{}'), /No cells/);
+});
+
+test('Python and R cells: what they ask for, what may be shown, and sheets as tables', async () => {
+  const { asks, fitPictures } = await import('../services/compute/langs'); const { clean, sheetCsv } = await import('../services/compute/box');
+  assert.deepEqual(asks({ lang: 'python', text: "a = readings('Gauge 3')\nb = readings(\"Gauge 3\")\n# readings('no')\nc = sheet('Sheet 1')" }), { readings: ['Gauge 3'], sheets: ['Sheet 1'] });
+  assert.deepEqual(asks({ text: "x = data('Gauge 3') % data('no')" }), { readings: ['Gauge 3'], sheets: [] });
+  const out = JSON.stringify(clean([{ kind: 'picture', src: 'https://elsewhere.example/x.png', alt: '' }, { kind: 'html', text: '<script>' }, { kind: 'text', text: 'ok' }])); assert.doesNotMatch(out, /elsewhere|script/); assert.match(out, /ok/); assert.deepEqual(clean('junk'), []);
+  assert.match(sheetCsv({ A1: 'name', B1: 'n', A2: 'a, "b"', B2: 2 }), /"a, ""b""",2/);
+  const pic = { kind: 'picture', src: `data:image/png;base64,${'A'.repeat(80)}`, alt: '' } as any, two = fitPictures([{ id: '1', kind: 'CODE', text: '', out: [pic, pic] } as any], 150); assert.deepEqual(two[0].out!.map(o => o.kind), ['picture', 'text']);
+});

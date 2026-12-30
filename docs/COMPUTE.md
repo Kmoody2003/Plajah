@@ -2,6 +2,12 @@
 
 Compute is a block in Tutto documents (`TelaComputeDevice`). Museion's Compute band, each field's formulas and a research project's Compute are the same block, never a second notebook. The language is MATLAB-style. Cells run in a worker (`services/compute/worker.ts`).
 
+## Python and R
+
+A cell can be in Python (Pyodide) or R (webR), both open source and approved by Kenne on 29 December 2026. They run in a hidden sealed frame (`box.ts`, `boxPage.ts`) that can't read the reader's sign-in, storage or page. `readings('Gauge 3')` and `sheet('Sheet 1')` fetch project data. `share('x', x)` and `shared('x')` pass numbers or text between languages.
+
+The first run downloads the language. Files can be up to 200 MB. Loading stops after 240 seconds and a run after 300. Neither can use a graphics card.
+
 ## Templates
 
 A template is an ordinary cell. Comments mark the parts people can use without code (`services/compute/controls.ts`):

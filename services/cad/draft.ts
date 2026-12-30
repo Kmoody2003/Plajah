@@ -253,13 +253,14 @@ export function parsePointInput(text: string, last: P | null, cursor: P | null):
   return null;
 }
 
-export type DraftTool = 'select' | 'pan' | 'line' | 'polyline' | 'rect' | 'circle' | 'arc' | 'dimension' | 'text' | 'move' | 'copy' | 'measure' | 'rotate' | 'scale' | 'mirror' | 'offset' | 'insert' | 'wall' | 'trim' | 'extend' | 'fillet' | 'hatch' | 'roomtag';
+export type DraftTool = 'select' | 'pan' | 'line' | 'polyline' | 'rect' | 'circle' | 'arc' | 'dimension' | 'text' | 'move' | 'copy' | 'measure' | 'rotate' | 'scale' | 'mirror' | 'offset' | 'insert' | 'wall' | 'trim' | 'extend' | 'fillet' | 'hatch' | 'roomtag' | 'array' | 'chamfer' | 'ellipse' | 'leader' | 'stretch' | 'calibrate' | 'straighten';
 
 /** The command aliases AutoCAD users type without thinking. */
 export const COMMAND_ALIASES: Record<string, DraftTool | 'erase' | 'undo' | 'redo' | 'zoom' | 'escape'> = {
   L: 'line', LINE: 'line', PL: 'polyline', PLINE: 'polyline', REC: 'rect', RECTANG: 'rect', RECTANGLE: 'rect', C: 'circle', CIRCLE: 'circle', A: 'arc', ARC: 'arc',
   DIM: 'dimension', DLI: 'dimension', DAL: 'dimension', T: 'text', DT: 'text', TEXT: 'text', MT: 'text', M: 'move', MOVE: 'move', CO: 'copy', CP: 'copy', COPY: 'copy',
   E: 'erase', ERASE: 'erase', U: 'undo', UNDO: 'undo', REDO: 'redo', Z: 'zoom', ZE: 'zoom', ZOOM: 'zoom', DI: 'measure', DIST: 'measure', P: 'pan', PAN: 'pan', S: 'select', SELECT: 'select', RO: 'rotate', ROTATE: 'rotate', SC: 'scale', SCALE: 'scale', MI: 'mirror', MIRROR: 'mirror', O: 'offset', OFFSET: 'offset', W: 'wall', WALL: 'wall', TR: 'trim', TRIM: 'trim', EX: 'extend', EXTEND: 'extend', F: 'fillet', FILLET: 'fillet', H: 'hatch', HATCH: 'hatch', BH: 'hatch', RT: 'roomtag', ROOM: 'roomtag', ROOMTAG: 'roomtag',
+  AR: 'array', ARRAY: 'array', CHA: 'chamfer', CHAMFER: 'chamfer', EL: 'ellipse', ELLIPSE: 'ellipse', LE: 'leader', LEADER: 'leader', MLD: 'leader', MLEADER: 'leader', STR: 'stretch', STRETCH: 'stretch', CAL: 'calibrate', CALIBRATE: 'calibrate', STRAIGHTEN: 'straighten',
 };
 
 /** Arc through a centre, a start point and an end point, counter-clockwise. */

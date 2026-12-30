@@ -11,7 +11,7 @@ import type { TelaComputeCell } from '../../../types';
 import { SCIENCE_DISCIPLINES } from '../../../data/scienceDisciplines';
 import { FIELDS, FIELD, type StudioTab } from '../../../data/museion/fields';
 import { writingsOf } from '../../../data/museion/pioneerWritings';
-import { BLUEPRINTS, blueprintImage } from '../../../data/blueprintArchive';
+import { FIRST_LOOK } from '../../../services/drawings/archive';
 import { OPENSTAX_BOOKS, fetchArxivLatest, textbookToAlbum, type ArxivPaper, type OpenStaxBook } from '../../../services/labsApiService';
 import { searchArtifacts, type Artifact } from '../../../services/artifactsService';
 import { museionApi } from '../../../services/museion/client';
@@ -21,6 +21,7 @@ import { Tabs, safeUrl } from '../research/parts';
 const SimStage = lazy(() => import('../../build/sims/SimStage'));
 const Formulas = lazy(() => import('./Formulas'));
 const BookReader = lazy(() => import('../../BookReader'));
+const DrawingsLibrary = lazy(() => import('../../drawings/DrawingsLibrary'));
 const TABS: [StudioTab, string][] = [['explore', 'Explore'], ['study', 'Study'], ['museum', 'Museum'], ['research', 'Research']];
 /** Loads for the current field only; an answer for a field you have left is dropped. */
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]): T | null | undefined {
@@ -94,17 +95,18 @@ const Study: React.FC<StudioProps> = p => {
 };
 
 const Museum: React.FC<StudioProps> = p => {
-  const f = FIELD[p.field], people = SCIENCE_DISCIPLINES[p.field]?.figures ?? [], drawings = ['architecture', 'engineering'].includes(p.field);
+  const f = FIELD[p.field], people = SCIENCE_DISCIPLINES[p.field]?.figures ?? [], drawings = p.field !== 'default' && p.field in FIRST_LOOK, shapes = ['architecture', 'engineering'].includes(p.field);
   // Those with something to read come first.
   const shown = [...people].sort((a, b) => Number(!!writingsOf(b.wikiSlug).length) - Number(!!writingsOf(a.wikiSlug).length)).slice(0, 8);
   const things = useLoad<Artifact[]>(() => searchArtifacts(f.objects, { limit: 8, sources: ['met', 'artic', 'cleveland'] }), [p.field]);
   return <>
     {shown.length > 0 && <><h3 style={{ marginBottom: 12 }}>People</h3><div className="mu-cards" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', marginBottom: 28 }}>{shown.map(x => <Face key={x.id} f={x} onOpen={() => p.onFigure(x, p.field)} />)}</div></>}
-    {drawings && <><h3 style={{ marginBottom: 12 }}>Measured drawings</h3><div className="mu-cards" style={{ marginBottom: 28 }}>{BLUEPRINTS.filter(b => (p.field === 'engineering') === (b.survey === 'HAER')).slice(0, 4).map(b => <a key={b.id} className="mu-card" href={b.locUrl} target="_blank" rel="noopener noreferrer"><img src={blueprintImage(b, 420)} alt="" loading="lazy" /><div><b>{b.title}</b><p className="mu-dim" style={{ fontSize: 14 }}>{b.year} · Library of Congress</p></div></a>)}</div></>}
+    {shapes && <><h3 style={{ marginBottom: 12 }}>Drawings from the archives</h3><div style={{ marginBottom: 36 }}><Suspense fallback={<Quiet>Opening the drawings…</Quiet>}><DrawingsLibrary key={p.field} field={p.field} /></Suspense></div></>}
     <h3 style={{ marginBottom: 12 }}>Objects from open collections</h3>
     {things === undefined && <Quiet>Asking the museums…</Quiet>}
     {(things === null || things?.length === 0) && <Quiet>The museums are not answering right now. Try again in a moment.</Quiet>}
     {!!things?.length && <div className="mu-cards">{things.slice(0, 8).map(a => <a key={a.id} className="mu-card" href={safeUrl(a.sourceUrl)} target="_blank" rel="noopener noreferrer"><img src={a.thumbUrl || a.imageUrl} alt="" loading="lazy" /><div><b>{a.title}</b><p className="mu-dim" style={{ fontSize: 14 }}>{[a.culture, a.date].filter(Boolean).join(' · ')}</p></div></a>)}</div>}
+    {drawings && !shapes && <><h3 style={{ margin: '36px 0 12px' }}>Drawings from the archives</h3><div style={{ marginBottom: 36 }}><Suspense fallback={<Quiet>Opening the drawings…</Quiet>}><DrawingsLibrary key={p.field} field={p.field} /></Suspense></div></>}
   </>;
 };
 

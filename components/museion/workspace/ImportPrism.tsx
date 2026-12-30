@@ -1,0 +1,62 @@
+// Moving papers here from OpenAI Prism before it closes. Overleaf and other LaTeX folders open the same way.
+import React, { useEffect, useRef, useState } from 'react';
+import { ExternalLink } from 'lucide-react';
+import { Button, Input, Textarea } from '../../ui';
+import { museionApi, type Project } from '../../../services/museion/client';
+import { copyPrism, prismEntry, readPaper, readPrism, PRISM_ASK_BY, PRISM_GONE, type PrismPaper, type PrismProject } from '../../../services/museion/prism';
+import { sizeText } from '../../../services/museion/osf';
+import { sha256Hex } from '../../../services/museion/ledger';
+import { FIELDS } from '../../../data/museion/fields';
+import { Badge, Problem, Select } from '../research/parts';
+import { openDoc } from './tools';
+
+const NAMES = Object.fromEntries(FIELDS.map(f => [f.id, f.label])) as Record<string, string>, many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+interface Done { project: Project; doc?: string; missed: { path: string; why: string }[]; copied: number; note?: string }
+/** The first sentence or two of the abstract that fit. */
+const start = (s: string, title: string) => { const t = s.replace(/\s+/g, ' ').trim(); if (t.length < 10) return title.length >= 10 ? title : `Carry on the work on ${title}`; if (t.length <= 600) return t; const cut = t.slice(0, 600), e = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? ')); return e > 80 ? cut.slice(0, e + 1) : cut.slice(0, cut.lastIndexOf(' ')); };
+
+export const ImportPrism: React.FC<{ uid: string; onOpen: (p: Project) => void; onClose: () => void; first?: File }> = ({ uid, onOpen, onClose, first }) => {
+  const [list, setList] = useState<PrismProject[] | null>(null), [pick, setPick] = useState<PrismProject | null>(null), [paper, setPaper] = useState<PrismPaper | null>(null), [say, setSay] = useState(''), [err, setErr] = useState(''), [field, setField] = useState(''), [chats, setChats] = useState(false), [over, setOver] = useState(false), [done, setDone] = useState(new Map<PrismProject, Done>()), stop = useRef<AbortController | null>(null), zip = useRef<HTMLInputElement>(null), dir = useRef<HTMLInputElement>(null), now = Date.now();
+  useEffect(() => () => stop.current?.abort(), []);
+  const look = async (p: PrismProject) => { setErr(''); setChats(false); setPick(p); setPaper(null); setSay('Reading the paper…'); try { const { drawPicture } = await import('./paperDoc'); setPaper(await readPaper(p, drawPicture, setSay)); } catch (e: any) { setErr(e.message); } setSay(''); };
+  const read = async (f: File | File[] | undefined) => { if (!f || (Array.isArray(f) && !f.length)) return; setErr(''); setSay('Opening it…'); try { const all = await readPrism(f); setList(all); setSay(''); if (all.length === 1) await look(all[0]); } catch (e: any) { setErr(e.message); setSay(''); } };
+  useEffect(() => { if (first) void read(first); }, [first]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bring = async (f: { title?: unknown; question?: unknown }) => {
+    if (!pick) return; setErr(''); if (!field) return setErr('Choose a field.'); const c = (stop.current = new AbortController()), title = String(f.title ?? '').trim(); let made: Project | null = null;
+    try {
+      setSay('Starting the project…'); made = await museionApi.start({ title, question: f.question, discipline: field }); const d: Done = { project: made, missed: [], copied: 0 };
+      if (paper) { setSay('Making the Tutto document…'); try { const [{ paperDoc }, { saveTelaDoc }] = await Promise.all([import('./paperDoc'), import('../../../services/telaStore')]), doc = await paperDoc(paper.html, title, uid, made.project.id); if (!(await saveTelaDoc(doc)).ok) throw new Error('this device is out of space'); d.doc = doc.id; } catch (e: any) { d.note = `The Tutto copy could not be made: ${e.message}.`; } }
+      try {
+        setSay('Checking your Drive…'); const [{ createDriveApi }, { auth }] = await Promise.all([import('../../../services/drive/client'), import('../../../services/backendService')]), api = createDriveApi({ getToken: async () => (await auth?.currentUser?.getIdToken()) ?? null });
+        const r = await copyPrism(pick, { title: paper?.title || title, authors: paper?.authors ?? [] }, { room: async () => { const u = await api.usage(); return u.allowance - u.liveBytes - u.trashBytes - u.reservedBytes; }, folder: async (n, parent) => (await api.createFolder(undefined, n, parent)).id, put: (x, parent, s) => api.upload({ kind: 'u' }, x, parent, () => {}, s) }, { chats, signal: c.signal, say: setSay, hash: b => sha256Hex(b) });
+        d.missed = r.missed; d.copied = r.manifest.files.length; setSay('Sealing the record…'); d.project = await museionApi.act(made.project.id, 'logs', { kind: 'NOTE', text: prismEntry(r.manifest, r.seal, r.missed.length) });
+      } catch (e: any) { d.note = `${d.note ? `${d.note} ` : ''}The project is saved, but its files are not in your Drive: ${c.signal.aborted ? 'you stopped the copy' : e.message.replace(/\.$/, '')}. Keep your zip.`; if (paper) d.project = await museionApi.act(made.project.id, 'logs', { kind: 'NOTE', text: `Brought in from OpenAI Prism: “${paper.title || title}”.\nAuthors on the paper: ${paper.authors.join(', ') || 'none written in the source'}.\nThe files were not copied.` }).catch(() => made!); }
+      setDone(new Map(done).set(pick, d)); setPick(null); setPaper(null); setField('');
+    } catch (e: any) { setErr(e.message); } stop.current = null; setSay('');
+  };
+  const box = (kids: React.ReactNode) => <div className="mu-box mu-form" style={{ marginBottom: 20 }}>{kids}</div>, status = <><p role="status" className="mu-dim" style={{ overflowWrap: 'anywhere' }}>{say}</p><Problem>{err}</Problem></>;
+
+  if (!list) return box(<>
+    <div><h3>Bring in papers from Prism</h3><p className="mu-dim" style={{ marginTop: 6, maxWidth: '66ch' }}>{now < PRISM_ASK_BY + 864e5 ? 'Prism has closed. OpenAI only sends your papers if you ask by 1 January 2027.' : now < PRISM_GONE ? 'OpenAI stopped taking requests on 1 January 2027. If you asked in time, open the zip you were sent.' : 'If you kept the zip OpenAI sent you, it opens here.'} An Overleaf zip or any LaTeX folder works too.</p></div>
+    {now < PRISM_ASK_BY + 864e5 && <ol style={{ paddingLeft: 24, listStyle: 'decimal', display: 'grid', gap: 6 }}><li>Go to <a href="https://privacy.openai.com/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>privacy.openai.com</a> and choose “Make a Privacy Request”.</li><li>Sign in with the account you used for Prism and choose “Download my data”.</li><li>Within about a week an email arrives with a zip. Save it soon, because its link runs out.</li><li>Open that zip here.</li></ol>}
+    <div onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void read(e.dataTransfer.files[0]); }} style={{ border: `1px dashed ${over ? 'currentColor' : 'var(--pj-border)'}`, borderRadius: 12, padding: 20 }}>
+      <input ref={zip} type="file" accept=".zip,.tex" hidden onChange={e => { void read(e.target.files?.[0]); e.target.value = ''; }} /><input ref={dir} type="file" hidden {...({ webkitdirectory: '' } as object)} onChange={e => { void read([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <div className="mu-row"><Button variant="primary" loading={!!say} onClick={() => zip.current?.click()}>Open the zip</Button><Button variant="ghost" disabled={!!say} onClick={() => dir.current?.click()}>Choose a folder</Button></div>
+      <p className="mu-dim" style={{ marginTop: 10 }}>It is read on this device. Only its Prism folder is opened, never your ChatGPT conversations.</p></div>
+    {status}<div className="mu-row"><Button variant="ghost" onClick={onClose}>Cancel</Button></div></>);
+
+  if (pick) return <form className="mu-box mu-form" style={{ marginBottom: 20 }} onSubmit={e => { e.preventDefault(); void bring(Object.fromEntries(new FormData(e.currentTarget))); }} key={paper?.main ?? pick.name}>
+    <div><h3>{paper?.title || pick.name}</h3>{paper && paper.authors.length > 0 && <p style={{ marginTop: 6 }}>{paper.authors.slice(0, 12).join(', ')}{paper.authors.length > 12 ? ` and ${paper.authors.length - 12} more` : ''}</p>}<p className="mu-dim" style={{ marginTop: 6 }}>{[many(pick.files.length, 'file') + ` (${sizeText(pick.bytes)})`, paper && `about ${(Math.round(paper.words / 10) * 10).toLocaleString()} words`, paper && paper.pictures.length > 0 && many(paper.pictures.length, 'picture'), paper && paper.refs.length > 0 && many(paper.refs.length, 'reference')].filter(Boolean).join(', ')}</p></div>
+    {say && !stop.current ? null : <>
+      {!paper && <p>There is no LaTeX paper to turn into a document here. The files still come in.</p>}
+      {paper && (paper.blank.length > 0 || paper.missing.length > 0 || paper.lost.length > 0) && <div><b>Worth checking</b>{paper.blank.length > 0 && <p className="mu-dim" style={{ overflowWrap: 'anywhere' }}>{many(paper.blank.length, 'picture')} can’t be shown, so {paper.blank.length === 1 ? 'its' : 'their'} name appears instead: {paper.blank.slice(0, 4).join(', ')}{paper.blank.length > 4 ? '…' : ''}</p>}{paper.missing.length > 0 && <p className="mu-dim" style={{ overflowWrap: 'anywhere' }}>{many(paper.missing.length, 'citation')} not in the reference list: {paper.missing.slice(0, 6).join(', ')}{paper.missing.length > 6 ? '…' : ''}</p>}{paper.lost.length > 0 && <p className="mu-dim" style={{ overflowWrap: 'anywhere' }}>{many(paper.lost.length, 'chapter file')} missing: {paper.lost.slice(0, 4).join(', ')}</p>}</div>}
+      <Input name="title" label="Name" defaultValue={(paper?.title || pick.name).slice(0, 200)} required minLength={4} maxLength={200} /><Textarea name="question" label="What do you want to find out?" hint={paper?.abstract ? 'From the abstract' : undefined} defaultValue={start(paper?.abstract ?? '', paper?.title || pick.name)} rows={4} required minLength={10} maxLength={600} /><Select label="Field" value={field} onChange={setField} options={NAMES} placeholder="Choose a field" />
+      {pick.chats.length > 0 && <label className="mu-row" style={{ alignItems: 'center', minHeight: 44 }}><input type="checkbox" checked={chats} onChange={e => setChats(e.target.checked)} /> <span>Also keep {many(pick.chats.length, 'conversation file')} from Prism in my Drive</span></label>}
+      <p className="mu-dim" style={{ maxWidth: '66ch' }}>The project starts private. {paper ? 'The paper becomes a Tutto document you can edit; it won’t look like the PDF, and equations too complex for text stay as LaTeX. ' : ''}Your original files go to your Drive unchanged, and the authors are written into the project’s sealed record.</p></>}
+    {status}<div className="mu-row">{(!say || stop.current) && <Button type="submit" variant="primary" loading={!!say}>Bring it in</Button>}{say && stop.current ? <Button variant="ghost" onClick={() => stop.current?.abort()}>Stop copying</Button> : !say && <Button variant="ghost" onClick={() => { setErr(''); setPick(null); setPaper(null); if (list.length === 1 && !done.size) setList(null); }}>Back</Button>}</div></form>;
+
+  return box(<><div><h3>{many(list.length, 'project')} found</h3><p className="mu-dim" style={{ marginTop: 6 }}>Bring in the ones you want, one at a time.</p></div>
+    <div>{list.map((p, i) => { const d = done.get(p); return <div className="mu-line" key={i}><div style={{ minWidth: 0 }}><b style={{ overflowWrap: 'anywhere' }}>{d?.project.project.title ?? p.name}</b><p className="mu-dim">{d ? `${many(d.copied, 'file')} in your Drive` : `${many(p.files.length, 'file')}, ${sizeText(p.bytes)}`}</p>{d?.note && <p>{d.note}</p>}{d && d.missed.length > 0 && <p style={{ overflowWrap: 'anywhere' }}>Not copied: {d.missed.slice(0, 5).map(m => `${m.path} (${m.why})`).join('; ')}{d.missed.length > 5 ? ` and ${d.missed.length - 5} more` : ''}</p>}</div>
+      {d ? <div className="mu-row"><Badge tone="good">Here</Badge>{d.doc && <Button variant="ghost" onClick={() => openDoc(d.doc!)}>Read the paper</Button>}<Button onClick={() => onOpen(d.project)}>Open project</Button></div> : <Button onClick={() => void look(p)} aria-label={`Look at ${p.name}`}>Look at it</Button>}</div>; })}</div>
+    {status}<div className="mu-row"><Button variant="ghost" onClick={onClose}>{done.size ? 'Done' : 'Cancel'}</Button></div></>);
+};

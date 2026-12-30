@@ -9,6 +9,10 @@ import {
   BLUEPRINTS, BLUEPRINT_SURVEYS, HABS_COLLECTION_URL, blueprintImage,
   type Blueprint, type SurveyKind,
 } from '../../data/blueprintArchive';
+import { Button } from '../ui';
+import { fromBlueprint } from '../../services/drawings/archive';
+import DrawingViewer from '../drawings/DrawingViewer';
+import DrawingsLibrary from '../drawings/DrawingsLibrary';
 import { TYPE } from '../../src/lib/designSystem';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -57,7 +61,8 @@ const Card: React.FC<{ bp: Blueprint; accent: string; onOpen: () => void }> = ({
 };
 
 const Detail: React.FC<{ bp: Blueprint; accent: string; onClose: () => void }> = ({ bp, accent, onClose }) => {
-  const large = blueprintImage(bp, 1280);
+  const large = blueprintImage(bp, 1280), sheet = fromBlueprint(bp), [zoom, setZoom] = useState(false);
+  if (zoom && sheet) return <DrawingViewer drawing={sheet} onClose={() => setZoom(false)} />;
   const overlay = (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
@@ -140,6 +145,8 @@ const Detail: React.FC<{ bp: Blueprint; accent: string; onClose: () => void }> =
               </div>
             </div>
           )}
+
+          {sheet && <div className="mt-4"><Button variant="primary" onClick={() => setZoom(true)}>Zoom in or trace it</Button></div>}
 
           <a href={bp.locUrl} target="_blank" rel="noreferrer"
             className="mt-4 inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest hover:underline"
@@ -257,6 +264,11 @@ const BlueprintArchive: React.FC<Props> = ({ accent = '#B08968' }) => {
           ))}
         </div>
       )}
+
+      <section className="pt-8" aria-label="Search the archives">
+        <h3 className="text-xl font-black mb-4">Search the archives</h3>
+        <DrawingsLibrary field="architecture" />
+      </section>
 
       <AnimatePresence>
         {open && <Detail bp={open} accent={accent} onClose={() => setOpen(null)} />}

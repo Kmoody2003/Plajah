@@ -33,7 +33,7 @@ import { writeStl } from '../../services/mech/geometry';
 import { FILAMENTS, filamentById, RESINS } from '../../services/fab/materials';
 import { RESIN_PRINTERS, resinJob, writeSl1, type ResinJob } from '../../services/fab/resin';
 
-const DIM = 'rgba(255,255,255,.5)';
+const DIM = 'rgba(255,255,255,.62)';
 const LV: Record<string, string> = { error: '#f87171', warn: '#fbbf24', info: '#93c5fd', pass: '#4ade80' };
 const FAMILIES: Family[] = ['Plastic printing', 'Metal printing', 'Machining', 'Cutting', 'Forming'];
 const dl = (name: string, data: BlobPart, type: string) => { const u = URL.createObjectURL(new Blob([data], { type })); const a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); };

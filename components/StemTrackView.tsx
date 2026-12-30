@@ -122,7 +122,7 @@ const StemTrackView: React.FC<Props> = ({ onBack, onNavigate, user, profile }) =
           <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-white/75">{STEM_TRACK_META.blurb}</p>
           <div className="mt-6 flex flex-wrap gap-6">
             {[[counts.units, 'Units'], [counts.lessons, 'Lessons'], [counts.projects, 'Build projects'], [counts.practice, 'Keyed practice']].map(([n, l]) => (
-              <div key={l as string}><p className="text-3xl font-black tabular-nums">{n}</p><p className="text-[10px] font-black uppercase tracking-[0.25em] text-white/50">{l}</p></div>
+              <div key={l as string}><p className="text-3xl font-black tabular-nums">{n}</p><p className="text-[10px] font-black uppercase tracking-[0.25em] text-white/60">{l}</p></div>
             ))}
           </div>
         </header>
@@ -147,7 +147,7 @@ const StemTrackView: React.FC<Props> = ({ onBack, onNavigate, user, profile }) =
           <div className="grid gap-3 md:grid-cols-2" data-testid="stem-map">
             {units.map(u => (
               <button key={u.id} onClick={() => openUnit(u)} className="group text-left rounded-3xl border border-white/10 bg-white/[0.03] p-5 hover:border-[#5fd1c2]/50 hover:bg-white/[0.05]">
-                <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white/50">
+                <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-wider text-white/60">
                   <span className="rounded-md bg-white/10 px-1.5 text-white">{u.n}</span>
                   <span style={{ color: u.kind === 'electronics-math' ? STEM_ACCENT_2 : '#5fd1c2' }}>{KIND_LABEL[u.kind]}</span>
                   <span>· {u.weeks} wk</span>
@@ -155,7 +155,7 @@ const StemTrackView: React.FC<Props> = ({ onBack, onNavigate, user, profile }) =
                 </div>
                 <h3 className="text-[17px] font-black mt-2">{u.title}</h3>
                 <p className="text-[13px] text-white/65 mt-1">{u.bigIdea}</p>
-                <div className="mt-3 flex items-center justify-between"><StrandDots strands={u.strands} /><ChevronRight size={16} className="text-white/30 group-hover:text-white/70" /></div>
+                <div className="mt-3 flex items-center justify-between"><StrandDots strands={u.strands} /><ChevronRight size={16} className="text-white/60 group-hover:text-white/70" /></div>
               </button>
             ))}
           </div>
@@ -169,7 +169,7 @@ const StemTrackView: React.FC<Props> = ({ onBack, onNavigate, user, profile }) =
             <nav className="space-y-1.5" aria-label="Units">
               {units.map(u => (
                 <button key={u.id} onClick={() => { setUnitId(u.id); setLessonId(null); }} className={`w-full text-left rounded-xl px-3 py-2 text-[13px] font-bold ${unit?.id === u.id ? 'bg-[#0E8074]/30 text-white' : 'text-white/70 hover:bg-white/5'}`}>
-                  {u.n}. {u.title}{u.status === 'outline' && <span className="text-white/40 font-normal"> · outline</span>}
+                  {u.n}. {u.title}{u.status === 'outline' && <span className="text-white/60 font-normal"> · outline</span>}
                 </button>
               ))}
             </nav>
@@ -180,26 +180,26 @@ const StemTrackView: React.FC<Props> = ({ onBack, onNavigate, user, profile }) =
                   <h2 className="text-2xl font-black mt-1">{unit.title}</h2>
                   <p className="mt-2 text-[14px] text-white/75">{unit.bigIdea}</p>
                   <p className="mt-1 text-[14px] italic text-white/60">{unit.essentialQuestion}</p>
-                  <p className="mt-3 text-[11.5px] text-white/45">{[...(unit.standards.ngss || []), ...(unit.standards.ccss || []).map(c => c.replace(/^CCSS\.MATH\.CONTENT\./, 'CCSS ')), ...(unit.standards.csta || []).map(c => `CSTA ${c}`)].join(' · ')}</p>
+                  <p className="mt-3 text-[11.5px] text-white/60">{[...(unit.standards.ngss || []), ...(unit.standards.ccss || []).map(c => c.replace(/^CCSS\.MATH\.CONTENT\./, 'CCSS ')), ...(unit.standards.csta || []).map(c => `CSTA ${c}`)].join(' · ')}</p>
                 </div>
                 {unit.status === 'complete' ? unit.lessons.map((l, i) => (
                   <button key={l.id} onClick={() => setLessonId(l.id)} className="w-full text-left rounded-2xl border border-white/10 bg-white/[0.02] p-4 hover:border-[#5fd1c2]/50" data-testid="stem-lesson-row">
                     <div className="flex items-center gap-3">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-black" style={{ background: `${STEM_ACCENT}33` }}>{i + 1}</span>
                       <div className="flex-1"><p className="font-black">{l.title}</p><p className="text-[12.5px] text-white/60">{l.objectives[0]}</p></div>
-                      <span className="hidden sm:inline text-[11px] font-black uppercase text-white/45">{BUILD_ROOM_LABEL[l.build.launch.room]}</span>
-                      <ChevronRight size={16} className="text-white/30" />
+                      <span className="hidden sm:inline text-[11px] font-black uppercase text-white/60">{BUILD_ROOM_LABEL[l.build.launch.room]}</span>
+                      <ChevronRight size={16} className="text-white/60" />
                     </div>
                   </button>
                 )) : (
                   <div className="rounded-2xl border border-dashed border-white/15 p-5 text-[13.5px] text-white/70">
                     <p className="font-black text-white mb-2">Planned lessons</p>
                     <ol className="list-decimal pl-5 space-y-1">{(unit.outline || []).map(t => <li key={t}>{t}</li>)}</ol>
-                    <p className="mt-3 text-[12px] text-white/45">This unit is mapped in the scope & sequence; its lessons are being written next.</p>
+                    <p className="mt-3 text-[12px] text-white/60">This unit is mapped in the scope & sequence; its lessons are being written next.</p>
                   </div>
                 )}
                 {unit.projectIds.length > 0 && (
-                  <div className="space-y-3"><p className="text-[11px] font-black uppercase tracking-[0.2em] text-white/50">Unit project</p>
+                  <div className="space-y-3"><p className="text-[11px] font-black uppercase tracking-[0.2em] text-white/60">Unit project</p>
                     {unit.projectIds.map(id => projectById(id)).filter(Boolean).map(p => <ProjectCard key={p!.id} p={p!} user={user} profile={profile} onNavigate={onNavigate} />)}
                   </div>
                 )}

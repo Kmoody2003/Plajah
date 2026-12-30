@@ -42,6 +42,8 @@ export const EXPERIENCE_VIEWS: Record<string, AppView> = {
   elevate: 'PLAJAH_ELEVATE',
   // Social spotlight cards (services/feedSpotlightCore.ts): sneak peeks, museum pieces, the Conservatory.
   labs: 'PLAJAH_LABS',
+  // Opens Museion on Research (services/museion/open.ts). ?view=research is the older manifesto page.
+  museion: 'PLAJAH_LABS',
   museum: 'ART_GALLERY',
   conservatory: 'CHORA_CONSERVATORY',
 };

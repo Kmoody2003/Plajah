@@ -43,8 +43,8 @@ const RETURN_TTL_MS = 30 * 60_000;
  * Places off Social that aren't one of the five apps: the Front Row / Learn / Elevate / Plajah TV tabs and the Create
  * menu's New document (Tela), Make a movie or video (Fabula) and Build something real (Plajah Build).
  */
-export type SocialPlace = 'front' | 'learn' | 'elevate' | 'tv' | 'doc' | 'fabula' | 'build';
-const PLACES: Record<SocialPlace, true> = { front: true, learn: true, elevate: true, tv: true, doc: true, fabula: true, build: true };
+export type SocialPlace = 'front' | 'learn' | 'research' | 'elevate' | 'tv' | 'doc' | 'fabula' | 'build';
+const PLACES: Record<SocialPlace, true> = { front: true, learn: true, research: true, elevate: true, tv: true, doc: true, fabula: true, build: true };
 /** Where the trip went: one of the apps or one of the places. */
 export type SocialTrip = LaunchApp | SocialPlace;
 export interface SocialReturn { app: SocialTrip; at: number }
@@ -117,6 +117,7 @@ export function resolvePlace(place: SocialPlace, signedIn: boolean): LaunchStep 
     case 'front':   return { kind: 'navigate', target: 'DASHBOARD' };
     case 'learn':   return signedIn ? { kind: 'navigate', target: 'PORTAL', params: { portal: 'academia' } } : { kind: 'experience', slug: 'learn' };
     case 'elevate': return signedIn ? { kind: 'navigate', target: 'PORTAL', params: { portal: 'elevate' } } : { kind: 'experience', slug: 'elevate' };
+    case 'research': return { kind: 'experience', slug: 'museion' };
     case 'tv':      return { kind: 'navigate', target: 'LIVE_HUB' };
     case 'doc':     return { kind: 'event', name: 'plajah:openTela', detail: { newDoc: true } };
     case 'fabula':  return { kind: 'experience', slug: 'fabula' };

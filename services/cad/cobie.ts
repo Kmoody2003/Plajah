@@ -1,0 +1,64 @@
+// COBie 2.4: the workbook a building's owner gets at handover. Rooms, floors, doors, windows and fittings come from the
+// drawing. What a drawing cannot know (makers, model numbers, warranties) is typed in, and stays "n/a" until it is.
+import { MM_PER_UNIT, type CadModel } from './model';
+import { guidFor, levelsOf, levelView, nameOf, storeyHeight } from './levels';
+import { detectRooms, pointInPoly, type Room } from './rooms';
+import { collectOpenings, parseLibraryBlock } from './schedules';
+import type { Sheet } from './xlsx';
+
+export interface TypeInfo { maker?: string; model?: string; warranty?: number; cost?: number; life?: number }
+export interface Handover { facility: string; use: string; site: string; phase: string; currency: string; email: string; company: string; phone: string; given: string; family: string; types: Record<string, TypeInfo> }
+export const emptyHandover = (m: CadModel): Handover => ({ facility: m.name.replace(/\.[^.]+$/, ''), use: '', site: '', phase: '', currency: 'USD', email: '', company: '', phone: '', given: '', family: '', types: {} });
+export const readHandover = (m: CadModel): Handover => { const plain = emptyHandover(m); try { const s = JSON.parse(m.meta.handover ?? ''); if (s && typeof s === 'object') return { ...plain, ...Object.fromEntries(Object.entries(s).filter(([k, v]) => k in plain && typeof v === typeof plain[k as keyof Handover])), types: s.types && typeof s.types === 'object' ? s.types : {} }; } catch { /* nothing saved yet */ } return plain; };
+
+export interface Item { name: string; type: string; spaces: string[]; floor: string; object: string; id: string; kind: string; at: [number, number, number] }
+export interface ItemType { key: string; name: string; group: string; about: string; w: number; h: number; d: number; count: number }
+const GROUP: Record<string, string> = { Doors: 'Doors', Windows: 'Windows', Electrical: 'Electrical', Bathroom: 'Plumbing fixtures', Kitchen: 'Kitchen', Furniture: 'Furniture' };
+
+/** Every room and every fitting worth handing over. */
+export function gather(m: CadModel) {
+  const upm = 1 / MM_PER_UNIT[m.units], used = new Set<string>(), one = (n: string, extra: string) => { let t = n; if (used.has(t.toLowerCase())) t = `${n} ${extra}`; for (let i = 2; used.has(t.toLowerCase()); i++) t = `${n} ${extra} ${i}`; used.add(t.toLowerCase()); return t; }, usedRooms = new Set<string>();
+  const floors = levelsOf(m).map(l => ({ id: l.id, name: l.name, elevation: l.elevation / upm, height: storeyHeight(m, l.id) / upm })), spaces: Array<{ name: string; about: string; floor: string; net: number; gross: number; height: number; id: string; tag: string }> = [], items: Item[] = [], types = new Map<string, ItemType>();
+  for (const f of floors) {
+    const v = levelView(m, f.id), rooms = detectRooms(v.entities), named = new Map<Room, string>(); rooms.forEach((r, i) => { const base = r.number || `${floors.indexOf(f) + 1}${String(i + 1).padStart(2, '0')}`; let n = base; for (let k = 2; usedRooms.has(n.toLowerCase()); k++) n = `${base}-${k}`; usedRooms.add(n.toLowerCase()); named.set(r, n); spaces.push({ name: n, about: r.name || 'Room', floor: f.name, net: r.area / upm ** 2 / 1e6, gross: r.grossArea / upm ** 2 / 1e6, height: f.height, id: guidFor(nameOf.space(f.id, r)), tag: r.number || 'n/a' }); });
+    const inside = (p: [number, number]) => rooms.filter(r => pointInPoly(p, r.net)).map(r => named.get(r)!), add = (key: string, t: Omit<ItemType, 'key' | 'count'>, i: Omit<Item, 'type' | 'floor'>) => { const e = types.get(key); if (e) e.count++; else types.set(key, { ...t, key, count: 1 }); items.push({ ...i, type: key, floor: f.name }); };
+    for (const o of collectOpenings(v)) {
+      const door = o.kind === 'door', w = Math.round(o.widthMm), sill = door ? 0 : Number(o.params.sill ?? 900), h = Math.round(door ? Number(o.params.height ?? 2100) : Number(o.params.head ?? 2100) - sill), name = `${o.item?.name ?? (door ? 'Door' : 'Window')} ${w} x ${h}`; let sides: string[] = [], deep = 0; const wall = v.entities[o.wallIndex ?? -1];
+      if (wall?.type === 'wall') { const L = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]) || 1, n = [-(wall.b[1] - wall.a[1]) / L, (wall.b[0] - wall.a[0]) / L]; deep = Math.round(wall.thickness / upm); for (const k of [1, -1]) sides.push(...inside([o.at[0] + n[0] * k * wall.thickness, o.at[1] + n[1] * k * wall.thickness])); } else sides = inside(o.at);
+      add(name, { name, group: door ? 'Doors' : 'Windows', about: o.item?.about ?? name, w, h, d: deep }, { name: one(o.mark, f.name), spaces: [...new Set(sides)], object: o.opening ? (door ? 'IfcDoor' : 'IfcWindow') : 'Library item', id: guidFor(o.opening ? nameOf.fill(o.opening.id) : `insert/${f.id}/${o.entityIndex}`), kind: door ? 'Door' : 'Window', at: [o.at[0] / upm, o.at[1] / upm, f.elevation + sill] });
+    }
+    const counts = new Map<string, number>(); v.entities.forEach((e, i) => { if (e.type !== 'insert') return; const lib = parseLibraryBlock(e.block), group = lib && GROUP[lib.item.category]; if (!lib || !group || group === 'Doors' || group === 'Windows') return; const sizes = lib.item.params.filter(p => p.kind === 'length').map(p => Math.round(Number(lib.params[p.key]))), n = (counts.get(lib.item.id) ?? 0) + 1, name = [lib.item.name, sizes.join(' x ')].filter(Boolean).join(' '), pick = (r: RegExp) => { const p = lib.item.params.find(q => q.kind === 'length' && r.test(q.key)); return p ? Math.round(Number(lib.params[p.key])) : 0; }; counts.set(lib.item.id, n);
+      add(name, { name, group, about: lib.item.about, w: pick(/width|^w$/i), h: pick(/height|^h$/i), d: pick(/depth|length|^d$/i) }, { name: one(`${lib.item.name} ${String(n).padStart(2, '0')}`, f.name), spaces: inside([e.at[0], e.at[1]]), object: 'Library item', id: guidFor(`insert/${f.id}/${i}`), kind: lib.item.name, at: [e.at[0] / upm, e.at[1] / upm, f.elevation] }); });
+  }
+  return { floors, spaces, items, types: [...types.values()] };
+}
+/** What an owner will ask for that is still blank. */
+export function missing(m: CadModel, h: Handover, g = gather(m)): string[] {
+  const out: string[] = []; if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(h.email)) out.push('Your email. COBie signs every row with one.'); if (!h.company.trim()) out.push('Your company or institution.'); if (!h.facility.trim()) out.push('The building’s name.'); if (!g.spaces.length) out.push('Rooms. Close the walls so the rooms can be found.'); const bare = g.spaces.filter(s => s.about === 'Room').length; if (bare) out.push(`Names for ${bare} room${bare === 1 ? '' : 's'}. Add a room tag to each.`); const t = g.types.filter(x => !h.types[x.key]?.maker || !h.types[x.key]?.model).length; if (t) out.push(`Maker and model for ${t} of ${g.types.length} kinds of item.`); return out;
+}
+const NA = 'n/a', EXT = ['ExtSystem', 'ExtObject', 'ExtIdentifier'], BY = ['CreatedBy', 'CreatedOn'];
+export function cobieSheets(m: CadModel, h: Handover, now = new Date()): Sheet[] {
+  const g = gather(m), by = [h.email.trim() || NA, now.toISOString().slice(0, 19)], t = (s: string | undefined) => s?.trim() || NA, n = (v: number | undefined, d = 2) => (v && Number.isFinite(v) ? +v.toFixed(d) : NA), sys = 'Plajah BIM', ext = (o: string, id: string) => [sys, o, id], none = [NA, NA, NA], sheet = (name: string, head: string[], rows: Array<Array<string | number>> = []): Sheet => { for (const r of rows) if (r.length !== head.length) throw new Error(`${name}: ${r.length} values for ${head.length} columns`); return { name, head, rows }; }, groups = [...new Set(g.types.map(x => x.group))], info = (k: string) => h.types[k] ?? {}, multi = g.floors.length > 1;
+  const attrs = [...g.items.flatMap(i => { const k = g.types.find(x => x.key === i.type)!; return [['Width', k.w], ['Height', k.h]].filter(a => a[1]).map(([a, v]) => [a, ...by, 'As Designed', 'Component', i.name, v, 'millimeters', ...none, `${a} of the ${i.kind.toLowerCase()}`, NA]); })];
+  return [
+    sheet('Contact', ['Email', ...BY, 'Category', 'Company', 'Phone', 'ExtSystem', 'ExtObject', 'ExtIdentifier', 'Department', 'OrganizationCode', 'GivenName', 'FamilyName', 'Street', 'PostalBox', 'Town', 'StateRegion', 'PostalCode', 'Country'], [[by[0], ...by, NA, t(h.company), t(h.phone), ...none, NA, NA, t(h.given), t(h.family), NA, NA, NA, NA, NA, NA]]),
+    sheet('Facility', ['Name', ...BY, 'Category', 'ProjectName', 'SiteName', 'LinearUnits', 'AreaUnits', 'VolumeUnits', 'CurrencyUnit', 'AreaMeasurement', 'ExternalSystem', 'ExternalProjectObject', 'ExternalProjectIdentifier', 'ExternalSiteObject', 'ExternalSiteIdentifier', 'ExternalFacilityObject', 'ExternalFacilityIdentifier', 'Description', 'ProjectDescription', 'SiteDescription', 'Phase'], [[t(h.facility), ...by, t(h.use), t(h.facility), t(h.site), 'millimeters', 'square meters', 'cubic meters', t(h.currency), 'Inside face of walls', sys, 'IfcProject', NA, 'IfcSite', NA, 'IfcBuilding', NA, t(h.use), NA, NA, t(h.phase)]]),
+    sheet('Floor', ['Name', ...BY, 'Category', ...EXT, 'Description', 'Elevation', 'Height'], g.floors.map(f => [f.name, ...by, 'Floor', ...ext('IfcBuildingStorey', guidFor(nameOf.level(f.id))), f.name, Math.round(f.elevation), Math.round(f.height)])),
+    sheet('Space', ['Name', ...BY, 'Category', 'FloorName', 'Description', ...EXT, 'RoomTag', 'UsableHeight', 'GrossArea', 'NetArea'], g.spaces.map(s => [s.name, ...by, NA, s.floor, s.about, ...ext('IfcSpace', s.id), s.tag, Math.round(s.height), n(s.gross), n(s.net)])),
+    sheet('Zone', ['Name', ...BY, 'Category', 'SpaceNames', ...EXT, 'Description']),
+    sheet('Type', ['Name', ...BY, 'Category', 'Description', 'AssetType', 'Manufacturer', 'ModelNumber', 'WarrantyGuarantorParts', 'WarrantyDurationParts', 'WarrantyGuarantorLabor', 'WarrantyDurationLabor', 'WarrantyDurationUnit', ...EXT, 'ReplacementCost', 'ExpectedLife', 'DurationUnit', 'WarrantyDescription', 'NominalLength', 'NominalWidth', 'NominalHeight', 'ModelReference', 'Shape', 'Size', 'Color', 'Finish', 'Grade', 'Material', 'Constituents', 'Features', 'AccessibilityPerformance', 'CodePerformance', 'SustainabilityPerformance'],
+      g.types.map(x => { const i = info(x.key); return [x.name, ...by, NA, x.about, x.group === 'Furniture' ? 'Movable' : 'Fixed', t(i.maker), t(i.model), i.warranty ? t(i.maker) : NA, n(i.warranty), NA, NA, i.warranty ? 'year' : NA, sys, 'Type', guidFor(`type/${x.key}`), n(i.cost), n(i.life), i.life ? 'year' : NA, NA, n(x.d, 0), n(x.w, 0), n(x.h, 0), ...Array(12).fill(NA)]; })),
+    sheet('Component', ['Name', ...BY, 'TypeName', 'Space', 'Description', ...EXT, 'SerialNumber', 'InstallationDate', 'WarrantyStartDate', 'TagNumber', 'BarCode', 'AssetIdentifier'], g.items.map(i => [i.name, ...by, i.type, i.spaces.join(',') || NA, multi ? `${i.kind}, ${i.floor}` : i.kind, ...ext(i.object, i.id), NA, NA, NA, i.name, NA, NA])),
+    sheet('System', ['Name', ...BY, 'Category', 'ComponentNames', ...EXT, 'Description'], groups.map(x => { const keys = new Set(g.types.filter(k => k.group === x).map(k => k.key)); return [x, ...by, NA, g.items.filter(i => keys.has(i.type)).map(i => i.name).join(','), ...none, `${x} in the building`]; })),
+    sheet('Assembly', ['Name', ...BY, 'SheetName', 'ParentName', 'ChildNames', 'AssemblyType', ...EXT, 'Description']),
+    sheet('Connection', ['Name', ...BY, 'ConnectionType', 'SheetName', 'RowName1', 'RowName2', 'RealizingElement', 'PortName1', 'PortName2', ...EXT, 'Description']),
+    sheet('Spare', ['Name', ...BY, 'Category', 'TypeName', 'Suppliers', ...EXT, 'Description', 'SetNumber', 'PartNumber']),
+    sheet('Resource', ['Name', ...BY, 'Category', ...EXT, 'Description']),
+    sheet('Job', ['Name', ...BY, 'Category', 'Status', 'TypeName', 'Description', 'Duration', 'DurationUnit', 'Start', 'TaskStartUnit', 'Frequency', 'FrequencyUnit', ...EXT, 'TaskNumber', 'Priors', 'ResourceNames']),
+    sheet('Impact', ['Name', ...BY, 'ImpactType', 'ImpactStage', 'SheetName', 'RowName', 'Value', 'ImpactUnit', 'LeadInTime', 'Duration', 'LeadOutTime', ...EXT, 'Description']),
+    sheet('Document', ['Name', ...BY, 'Category', 'ApprovalBy', 'Stage', 'SheetName', 'RowName', 'Directory', 'File', ...EXT, 'Description', 'Reference']),
+    sheet('Attribute', ['Name', ...BY, 'Category', 'SheetName', 'RowName', 'Value', 'Unit', ...EXT, 'Description', 'AllowedValues'], attrs as Array<Array<string | number>>),
+    sheet('Coordinate', ['Name', ...BY, 'Category', 'SheetName', 'RowName', 'CoordinateXAxis', 'CoordinateYAxis', 'CoordinateZAxis', ...EXT, 'ClockwiseRotation', 'ElevationalRotation', 'YawRotation'], g.items.map(i => [`${i.name} position`, ...by, 'point', 'Component', i.name, ...i.at.map(v => Math.round(v)), ...none, NA, NA, NA])),
+    sheet('Issue', ['Name', ...BY, 'Type', 'Risk', 'Chance', 'Impact', 'SheetName1', 'RowName1', 'SheetName2', 'RowName2', 'Description', 'Owner', 'Mitigation', ...EXT]),
+  ];
+}

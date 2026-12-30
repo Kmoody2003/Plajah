@@ -14,7 +14,7 @@ const cmp: Record<string, (x: number, y: number) => boolean> = { '<': (x, y) => 
 
 export class Session {
   vars: Scope = new Map(); private funcs = new Map<string, Extract<Stmt, { k: 'func' }>>(); private steps = 0; private depth = 0; private ctx: Ctx;
-  constructor(public around: Around = NO_AROUND, private limit = STEPS) {
+  constructor(public around: Around = { ...NO_AROUND }, private limit = STEPS) {
     let s = 1; const seed = (n: number) => { s = (Math.floor(n) >>> 0) || 1; };
     // Mulberry32, always started the same way: running a notebook again gives the same numbers.
     this.ctx = { out: [], around, hold: false, seed, rng: () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, tick: () => { if (++this.steps > this.limit) throw new ComputeError('This is taking too long, so it was stopped. Look for a loop that never ends.'); } };

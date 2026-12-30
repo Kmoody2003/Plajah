@@ -8,7 +8,7 @@ import type { Shape, Tick } from '../../../services/build/sims/live';
 import type { Settings, SimId } from '../../../services/build/sims/catalog';
 import { buildRig, type Rig } from './rigs';
 
-export interface Stage { show(id: SimId, shape: Shape): void; tick(t: Tick, s: Settings): void; render(dt: number): void; turn(dx: number, dy: number): void; zoom(k: number): void; size(): void; info(): { webgpu: boolean; plajah: number; refused?: Record<string, number>; waiting?: number; draws: number; fps: number; scale: number }; dispose(): void }
+export interface Stage { show(id: SimId, shape: Shape): void; /** a scene made elsewhere; `id` tells whether to keep the view */ showRig(id: string, make: () => Rig): void; /** what is under a point of the view, 0 to 1 from the top left, among the moving things */ under(x: number, y: number): THREE.Intersection | null; tick(t: Tick, s: Settings): void; render(dt: number): void; turn(dx: number, dy: number): void; zoom(k: number): void; size(): void; info(): { webgpu: boolean; plajah: number; refused?: Record<string, number>; waiting?: number; draws: number; fps: number; scale: number }; dispose(): void }
 export async function openStage(el: HTMLElement, onLost: () => void): Promise<Stage> {
   const phone = Math.min(innerWidth, innerHeight) < 620 || (navigator.maxTouchPoints > 1 && innerWidth < 900), make = async (forceWebGL: boolean) => { const r = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', forceWebGL }); await r.init(); return r; };
   let R: THREE.WebGPURenderer; try { R = await make(false); } catch { R = await make(true); } const gpu = !!(R.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend;
@@ -21,8 +21,10 @@ export async function openStage(el: HTMLElement, onLost: () => void): Promise<St
   size();
   return {
     size, turn(dx, dy) { yaw -= dx; pitch = Math.max(-0.12, Math.min(1.35, pitch + dy)); }, zoom(k) { if (rig) dist = Math.max(rig.view.min ?? rig.view.dist * 0.3, Math.min(rig.view.max ?? rig.view.dist * 2, dist * k)); },
-    show(id, shape) {
-      const same = rig && (scene.userData.id === id), keep = [yaw, pitch, dist / (rig?.view.dist ?? 1)]; clear(); rig = buildRig(id, shape); const me = rig; scene.userData.id = id; loaded = false; frames = 0; avg = 16; slowFor = 0; void me.ready.then(() => { if (rig === me) { loaded = true; frames = 0; } });
+    under(x, y) { if (!rig) return null; aim(); cam.updateMatrixWorld(); const c = new THREE.Raycaster(); c.setFromCamera(new THREE.Vector2(x * 2 - 1, 1 - y * 2), cam); return c.intersectObject(rig.moving, true).find(h => !h.object.userData.through) ?? null; },
+    show(id, shape) { this.showRig(id, () => buildRig(id, shape)); },
+    showRig(id, make) {
+      const same = rig && (scene.userData.id === id), keep = [yaw, pitch, dist / (rig?.view.dist ?? 1)]; clear(); rig = make(); const me = rig; scene.userData.id = id; loaded = false; frames = 0; avg = 16; slowFor = 0; void me.ready.then(() => { if (rig === me) { loaded = true; frames = 0; } });
       ({ yaw, pitch, dist } = me.view); if (same) { yaw = keep[0]; pitch = keep[1]; dist = me.view.dist * keep[2]; }
       const dir = new THREE.Vector3(...(me.outdoors ? [0.62, 0.52, 0.58] : [0.45, 0.8, 0.5])).normalize(), sun = new THREE.DirectionalLight(me.outdoors ? '#ffe9c9' : '#fff1de', me.outdoors ? 3 : 2.5), hemi = new THREE.HemisphereLight(me.outdoors ? '#bcd6f2' : '#cfd3ff', me.outdoors ? '#5d5a45' : '#3b3440', me.outdoors ? 0.18 : 0.35), r = me.reach, sh = sun.shadow;
       sun.position.copy(dir).multiplyScalar(r * 3).add(new THREE.Vector3(...me.view.at)); sun.target.position.set(...me.view.at); sun.castShadow = true; sh.mapSize.setScalar(phone ? 1024 : 2048); Object.assign(sh.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.1, far: r * 6 }); sh.camera.updateProjectionMatrix(); sh.bias = -0.0004; sh.normalBias = r / 900; sh.radius = 3; scene.add(sun, sun.target, hemi, me.fixed, me.moving);
