@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Trash2, ShieldCheck, AlertTriangle, ChevronDown, ChevronUp, Mail, ExternalLink } from 'lucide-react';
 import { auth, logout } from '../services/backendService';
 import { listSocialAccounts, disconnectSocialAccount } from '../services/managerSuite/socialAccountsService';
-import { deleteUser, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
+import { deleteUser, onAuthStateChanged, type User } from 'firebase/auth';
+import DeleteAccountFlow, { deletionApi, type DeletionState } from './DeleteAccountFlow';
 
 interface Props {
   onBack?: () => void;
@@ -16,7 +17,20 @@ export default function DeleteAccountPage({ onBack }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
 
-  const currentUser = auth.currentUser;
+  const [currentUser, setCurrentUser] = useState<User | null>(auth.currentUser);
+  // Null until the server has answered. The old button never shows on a guess: it cannot be undone.
+  const [server, setServer] = useState<DeletionState | 'UNREACHABLE' | null>(null);
+
+  useEffect(() => onAuthStateChanged(auth, u => { if (u) setCurrentUser(u); }), []);
+  useEffect(() => {
+    let on = true;
+    const who = currentUser && !currentUser.isAnonymous ? currentUser : null;
+    if (who) setServer(null);
+    deletionApi(who, who ? '' : '/on').then(r => { if (on) setServer(r.status === 200 ? r.body : 'UNREACHABLE'); }).catch(() => { if (on) setServer('UNREACHABLE'); });
+    return () => { on = false; };
+  }, [currentUser]);
+  const member = !!currentUser && !currentUser.isAnonymous;
+  const serverFlow = server && server !== 'UNREACHABLE' && (server.enabled || server.request) ? server : null;
 
   const handleDelete = async () => {
     if (!currentUser) return;
@@ -30,7 +44,7 @@ export default function DeleteAccountPage({ onBack }: Props) {
       setStep('DONE');
     } catch (err: any) {
       if (err.code === 'auth/requires-recent-login') {
-        setError('For security, please sign out and sign back in, then return to this page to delete your account.');
+        setError('For security, please sign out and sign back in, then return to this page.');
       } else {
         setError(err.message || 'Something went wrong. Please try again or contact support.');
       }
@@ -39,30 +53,37 @@ export default function DeleteAccountPage({ onBack }: Props) {
     }
   };
 
+  // Shown while the server has deletion switched off.
+  // This wording describes what handleDelete does today: it removes the sign-in and the connected
+  // social accounts, nothing else. Change it only together with docs/ACCOUNT_DELETION_PLAN.md.
   const faqs = [
     {
-      q: 'What data gets deleted?',
-      a: 'All data associated with your account is permanently deleted: your profile, posts, comments, messages, uploads (music, videos, photos), playlists, world creations, club memberships, and any earned points or achievements.',
+      q: 'What does the button remove?',
+      a: 'Your Plajah sign-in, and the Facebook, Instagram, X and LinkedIn accounts you connected for posting. Nothing else is removed automatically.',
     },
     {
-      q: 'Is deletion permanent?',
-      a: 'Yes. Once your account is deleted, there is no way to recover it. All your content and data will be permanently removed from our servers within 30 days.',
+      q: 'What stays on Plajah?',
+      a: 'Everything else: your profile, posts, comments, messages, uploads, playlists, worlds, club memberships and points. Anything public stays public. Delete what you do not want to leave behind before you remove your sign-in.',
     },
     {
-      q: 'What about content I shared with others?',
-      a: 'Publicly shared posts and comments may remain visible briefly during the deletion processing period (up to 30 days) but will be fully removed afterward.',
+      q: 'How do I ask for the rest to be deleted?',
+      a: 'Email privacy@plajah.com from the address on your account and say what you want deleted. Do this before you remove your sign-in, so we can check the account is yours. Some records may have to be kept by law, such as payments.',
     },
     {
-      q: 'Will I lose my subscriptions or purchases?',
-      a: 'Any active paid subscriptions should be cancelled before deleting your account. Purchases made through third-party platforms (Apple, Google) must be cancelled separately through those platforms.',
+      q: 'Can I undo it?',
+      a: 'No. Once your sign-in is removed you cannot get back into this account, even though its content is still here.',
     },
     {
-      q: 'Can I just deactivate instead?',
-      a: 'You can stop using your account at any time without deleting it. Your data will remain on file. If you want a full removal, deletion is the only option.',
+      q: 'Will my subscriptions stop?',
+      a: 'No. Removing your sign-in does not cancel paid plans, and you could keep being charged. Cancel them first. Plans bought through Apple or Google must be cancelled with Apple or Google.',
     },
     {
-      q: 'I connected via Facebook / Google / Microsoft — does that get unlinked?',
-      a: 'Yes. Deleting your Plajah account removes the connection to all linked social login providers. Your accounts on those platforms are not affected.',
+      q: 'What about Gmail and other connections?',
+      a: 'Gmail, Bluesky, Threads and other connections are not removed by this button. Disconnect them in Plajah first. If you sign in with Google, Facebook or Microsoft, that link to Plajah ends, and your account with them is not affected.',
+    },
+    {
+      q: 'Can I just stop using my account?',
+      a: 'Yes. You can stop at any time. Your account and content stay as they are.',
     },
   ];
 
@@ -77,13 +98,12 @@ export default function DeleteAccountPage({ onBack }: Props) {
           <div className="w-16 h-16 rounded-full bg-green-500/20 flex items-center justify-center mx-auto mb-5">
             <ShieldCheck size={32} className="text-green-400" />
           </div>
-          <h1 className="text-2xl font-black mb-3">Account Deleted</h1>
+          <h1 className="text-2xl font-black mb-3">Your sign-in is removed</h1>
           <p className="text-white/60 text-sm leading-relaxed mb-6">
-            Your account and all associated data have been scheduled for permanent deletion. This process completes within 30 days.
+            You can no longer sign in to this account. Your profile, posts, messages and uploads have not been deleted. To ask for that, email us from the address that was on your account.
           </p>
           <p className="text-white/40 text-xs">
-            If you have questions, email us at{' '}
-            <a href="mailto:support@plajah.com" className="text-violet-400 underline">support@plajah.com</a>
+            <a href="mailto:privacy@plajah.com" className="text-violet-400 underline">privacy@plajah.com</a>
           </p>
         </motion.div>
       </div>
@@ -100,7 +120,7 @@ export default function DeleteAccountPage({ onBack }: Props) {
           </div>
           <div>
             <h1 className="font-black text-base leading-tight">Delete Your Account</h1>
-            <p className="text-xs text-white/40">Plajah · Data Deletion Request</p>
+            <p className="text-xs text-white/40">{serverFlow ? 'Plajah' : 'Plajah · Remove your sign-in'}</p>
           </div>
           {onBack && (
             <button
@@ -115,25 +135,31 @@ export default function DeleteAccountPage({ onBack }: Props) {
 
       <div className="max-w-2xl mx-auto px-6 py-10 space-y-8">
 
-        {step === 'INFO' && (
+        {member && !serverFlow && (server === null || server === 'UNREACHABLE') && (
+          <p role="status" className="text-sm text-white/50">{server === null ? 'Checking your account…' : 'We could not reach Plajah. Check your connection and reload the page, or email privacy@plajah.com.'}</p>
+        )}
+        {serverFlow && <DeleteAccountFlow user={member ? currentUser : null} state={serverFlow} onState={setServer} />}
+
+        {!serverFlow && (!member || (server !== null && server !== 'UNREACHABLE')) && step === 'INFO' && (
           <>
             {/* Intro */}
             <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
-              <h2 className="text-xl font-bold mb-3">How to delete your account</h2>
+              <h2 className="text-xl font-bold mb-3">What this page does</h2>
               <p className="text-white/60 text-sm leading-relaxed">
-                You can permanently delete your Plajah account and all associated data at any time. This action is <span className="text-white font-semibold">irreversible</span>.
+                The button on this page permanently removes your sign-in and the social accounts you connected for posting. <span className="text-white font-semibold">It does not delete your profile, posts, messages or uploads.</span> To have those deleted, email{' '}
+                <a href="mailto:privacy@plajah.com" className="text-violet-400 underline">privacy@plajah.com</a> before you remove your sign-in.
               </p>
             </motion.div>
 
             {/* Steps */}
             <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
-              <h3 className="text-sm font-bold uppercase tracking-widest text-white/40 mb-4">Steps to delete your account</h3>
+              <h3 className="text-sm font-bold uppercase tracking-widest text-white/40 mb-4">Before you go</h3>
               <div className="space-y-3">
                 {[
-                  { n: '1', title: 'Sign in to Plajah', body: 'Go to plajah.com and sign in with the account you wish to delete.' },
-                  { n: '2', title: 'Open your Profile', body: 'Click your avatar or name in the top navigation to open your profile.' },
-                  { n: '3', title: 'Go to Settings', body: 'Navigate to Settings → Account → Delete Account.' },
-                  { n: '4', title: 'Confirm deletion', body: 'Read the warning, check the confirmation box, and press "Delete My Account". Your data will be fully removed within 30 days.' },
+                  { n: '1', title: 'Cancel paid plans', body: 'Removing your sign-in does not stop payments.' },
+                  { n: '2', title: 'Save and delete your content', body: 'Download what you want to keep, then delete what you do not want to leave on Plajah. You cannot do either after your sign-in is gone.' },
+                  { n: '3', title: 'Ask us to delete the rest', body: 'Email privacy@plajah.com from the address on your account and say what you want deleted.' },
+                  { n: '4', title: 'Remove your sign-in', body: 'Sign in, open this page, read the warning, check the box and press "Remove my sign-in".' },
                 ].map(step => (
                   <div key={step.n} className="flex gap-4 p-4 bg-white/[0.03] border border-white/[0.06] rounded-xl">
                     <div className="w-7 h-7 rounded-full bg-violet-500/20 flex items-center justify-center shrink-0 text-violet-300 text-xs font-black">
@@ -154,16 +180,16 @@ export default function DeleteAccountPage({ onBack }: Props) {
                 <div className="p-5 bg-red-500/5 border border-red-500/20 rounded-2xl">
                   <div className="flex items-center gap-3 mb-3">
                     <AlertTriangle size={18} className="text-red-400 shrink-0" />
-                    <span className="font-bold text-sm text-red-300">Delete directly from this page</span>
+                    <span className="font-bold text-sm text-red-300">Remove your sign-in now</span>
                   </div>
                   <p className="text-xs text-white/50 leading-relaxed mb-4">
-                    You are signed in as <span className="text-white font-medium">{currentUser.email || currentUser.displayName || currentUser.uid}</span>. You can delete your account immediately using the button below.
+                    You are signed in as <span className="text-white font-medium">{currentUser.email || currentUser.displayName || currentUser.uid}</span>. The button below takes you to a last check. Your content stays on Plajah.
                   </p>
                   <button
                     onClick={() => setStep('CONFIRM')}
                     className="w-full py-3 bg-red-600/80 hover:bg-red-600 border border-red-500/40 rounded-xl font-bold text-sm transition-colors text-white"
                   >
-                    Continue to Account Deletion
+                    Continue
                   </button>
                 </div>
               </motion.div>
@@ -206,14 +232,12 @@ export default function DeleteAccountPage({ onBack }: Props) {
 
             {/* Legal notice */}
             <p className="text-[11px] text-white/25 leading-relaxed border-t border-white/[0.06] pt-6">
-              This page is provided in compliance with app store policies and platform data regulations including GDPR, CCPA, and Meta Platform Terms.
-              Deletion requests are processed within 30 days. Backup data may be retained for fraud prevention and legal obligations for up to 90 days.
-              For questions, contact <a href="mailto:support@plajah.com" className="underline">support@plajah.com</a>.
+              To see, correct or delete your personal data, contact <a href="mailto:privacy@plajah.com" className="underline">privacy@plajah.com</a>.
             </p>
           </>
         )}
 
-        {step === 'CONFIRM' && currentUser && (
+        {!serverFlow && step === 'CONFIRM' && currentUser && (
           <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="max-w-md mx-auto">
             <div className="text-center mb-8">
               <div className="w-16 h-16 rounded-full bg-red-500/15 flex items-center justify-center mx-auto mb-4">
@@ -221,17 +245,17 @@ export default function DeleteAccountPage({ onBack }: Props) {
               </div>
               <h2 className="text-xl font-black mb-2">Are you absolutely sure?</h2>
               <p className="text-white/50 text-sm leading-relaxed">
-                This will permanently delete the account for<br />
+                This permanently removes the sign-in for<br />
                 <span className="text-white font-semibold">{currentUser.email || currentUser.displayName || currentUser.uid}</span>
               </p>
             </div>
 
             <div className="space-y-3 mb-6">
               {[
-                'All your posts, comments, and messages',
-                'All uploaded music, videos, and photos',
-                'Your profile, worlds, and club memberships',
-                'All points, achievements, and unlocks',
+                'You will not be able to sign in to this account again',
+                'Your posts, comments, messages and uploads stay on Plajah',
+                'Your public profile stays public',
+                'Paid plans keep charging until you cancel them',
               ].map(item => (
                 <div key={item} className="flex items-center gap-3 text-sm text-white/60">
                   <div className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
@@ -248,7 +272,7 @@ export default function DeleteAccountPage({ onBack }: Props) {
                 className="mt-0.5 accent-red-500 w-4 h-4 shrink-0"
               />
               <span className="text-sm text-white/70 leading-relaxed">
-                I understand this action is permanent and cannot be undone. All my data will be deleted.
+                I understand I cannot undo this, and that my content and paid plans are not deleted or cancelled.
               </span>
             </label>
 
@@ -270,7 +294,7 @@ export default function DeleteAccountPage({ onBack }: Props) {
                 disabled={!understood || deleting}
                 className="flex-1 py-3 bg-red-600 hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl font-bold text-sm transition-colors"
               >
-                {deleting ? 'Deleting…' : 'Delete My Account'}
+                {deleting ? 'Removing…' : 'Remove my sign-in'}
               </button>
             </div>
           </motion.div>

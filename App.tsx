@@ -5266,6 +5266,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 <SpatialProvider initialValue={userProfile?.uiSettings?.isSpatialModeEnabled}>
         <TVNavigationLayer />
         <PartyToastHost />
+        {/* An account waiting to be deleted: set and cleared by the server (services/accountDeletion/job.ts). */}
+        {!!(userProfile as any)?.deletionPending && !/^\/delete-account/.test(window.location.pathname) && (
+          <a href="/delete-account" className="fixed inset-x-4 bottom-24 z-[9999] mx-auto max-w-md px-4 py-3 rounded-xl bg-red-700 text-white text-sm font-semibold text-center shadow-xl">
+            Your account is waiting to be deleted. Tap here to keep it.
+          </a>
+        )}
         {/* Mounted early and outside the view switch so its key listener registers once, before any
             screen's, and so an assigned duty survives navigation. Renders nothing in standby. */}
         {getPlatformInfo().isTV && <Suspense fallback={null}><TvReceiverHost /></Suspense>}

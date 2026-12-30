@@ -106,6 +106,9 @@ import { firestoreAdStore } from './services/fast/adStore';
 import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
 import { createMuseumRouter } from './routes/museum';
 import { createMuseionRouter } from './routes/museion';
+import { createAccountDeletionRouter, runDeletionTimer } from './routes/accountDeletion';
+import { createDeletionJob } from './services/accountDeletion/job';
+import { liveDeps } from './services/accountDeletion/live';
 import { createTerraLawRouter } from './routes/terraLaw';
 import { createSignOffice, createTelaSignRouter, firestoreSignStore } from './routes/telaSign';
 import { createPasskeyRouter, firestorePasskeyStore } from './routes/passkeys';
@@ -2346,7 +2349,8 @@ async function saleRouteFor(sellerUid: string, category: string, noun?: string):
   const splitDoc = await readCreatorSplits(sellerUid);
   const collaborators = activeRecipients(splitDoc?.fields?.recipients?.stringValue, splitDoc?.fields?.appliesTo?.stringValue, sellerUid, category);
   return checkSaleRoute({
-    accountOf: async uid => (await firestoreRead('users', uid))?.stripeConnectAccountId as string | undefined,
+    // Someone whose account is waiting to be deleted sells nothing more (services/accountDeletion/job.ts).
+    accountOf: async uid => { const u = await firestoreRead('users', uid); return (u?.deletionPending ? undefined : u?.stripeConnectAccountId) as string | undefined; },
     canReceive: userCanReceive,
   }, sellerUid, collaborators, noun);
 }
@@ -16744,6 +16748,20 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/hq/security', apiLimiter, express.json({ limit: '8kb' }), hqSecurityRouter);
   // One file's record, text and thread, checked against its department on every read. routes/hqFile.ts
   app.use('/api/hq/file', apiLimiter, express.json({ limit: '1mb' }), hqFileRouter);
+  // Deleting an account: ask, 14 days to change your mind, then a job that checks its own work. Off unless switched on
+  // (ACCOUNT_DELETION_LIVE / ACCOUNT_DELETION_TEST_UIDS). routes/accountDeletion.ts, docs/ACCOUNT_DELETION_PLAN.md
+  const deletionDeps = liveDeps({ stripe: () => getStripe(), vault: () => objectStoreConfigFromEnv(), email: resendEmail, staffEmail: 'privacy@plajah.com' });
+  const deletionJob = createDeletionJob(deletionDeps);
+  app.use('/api/account/deletion', apiLimiter, express.json({ limit: '4kb' }), createAccountDeletionRouter({
+    auth: authMiddleware, registered: requireRegisteredUser, staff: requireVerifiedAdmin,
+    job: deletionJob, requests: deletionDeps.requests, due: deletionDeps.due, needStaff: deletionDeps.needStaff,
+  }));
+  app.post('/api/cron/account-deletion', apiLimiter, async (req: any, res) => {
+    const key = req.get('x-cron-key');
+    if (!secretsEqual(key, process.env.CRON_SECRET) && !secretsEqual(key, process.env.ADMIN_SEED_KEY)) return res.status(401).json({ error: 'Unauthorized' });
+    try { res.json(await runDeletionTimer({ job: deletionJob, due: deletionDeps.due })); }
+    catch (e: any) { console.error('[account-deletion] timer', e?.message || e); res.status(500).json({ error: 'The deletion timer failed.' }); }
+  });
   // Media Library trash: 30 days, then gone with its Storage files. routes/mediaTrash.ts
   app.use('/api/media/trash', apiLimiter, express.json({ limit: '8kb' }), mediaTrashRouter);
   // Elevate: staff email "claim your account" invitations (address always from the org's records). routes/elevateInvites.ts
