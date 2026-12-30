@@ -6,7 +6,7 @@ import { from } from '../drawings/archive';
 export type Room = 'elec' | 'cad' | 'sew' | 'bio' | 'exchange' | 'studio' | 'game';
 export const ROOM_IDS: Room[] = ['elec', 'cad', 'sew', 'bio', 'exchange', 'studio', 'game'];
 /** A launch request from elsewhere in Plajah (an Academia lesson, a link): which room, and what to open in it. */
-export interface BuildLaunch { room: Room; prompt?: string; template?: string; starter?: string; lesson?: string; /** An archive drawing to trace, or a scanned object to open (CAD room). */ drawing?: ArchiveDrawing }
+export interface BuildLaunch { room: Room; prompt?: string; template?: string; starter?: string; lesson?: string; /** An archive drawing to trace, or a scanned object to open (CAD room). */ drawing?: ArchiveDrawing; /** Open the CAD room's assemblies: true for the start page, or the id of a starting example. */ assembly?: boolean | string }
 /** What travels with a drawing from the museum: enough to show it, scale it and credit it. */
 export interface ArchiveDrawing { name: string; full?: string; image?: string; model?: string; paper?: [number, number]; size?: [number, number]; credit: string; rights: string; pageUrl: string }
 const ARCHIVES = ['loc.gov', 'wikimedia.org', 'si.edu'];
@@ -23,8 +23,8 @@ export function parseLaunch(raw: unknown): BuildLaunch | null {
   const v = typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch { return null; } })() : raw;
   if (!v || typeof v !== 'object' || !ROOM_IDS.includes((v as BuildLaunch).room)) return null;
   const s = (k: keyof BuildLaunch) => { const x = (v as Record<string, unknown>)[k]; return typeof x === 'string' && x.length <= 2000 ? x : undefined; };
-  const drawing = parseDrawing((v as BuildLaunch).drawing);
-  return { room: (v as BuildLaunch).room, prompt: s('prompt'), template: s('template'), starter: s('starter'), lesson: s('lesson'), ...(drawing ? { drawing } : {}) };
+  const drawing = parseDrawing((v as BuildLaunch).drawing), assembly = (v as BuildLaunch).assembly === true || s('assembly');
+  return { room: (v as BuildLaunch).room, prompt: s('prompt'), template: s('template'), starter: s('starter'), lesson: s('lesson'), ...(drawing ? { drawing } : {}), ...(assembly ? { assembly } : {}) };
 }
 
 /** Open Build from anywhere in Plajah. The request waits in sessionStorage until Build is on screen. */
@@ -32,6 +32,10 @@ export function launchBuild(l: BuildLaunch): void {
   try { sessionStorage.setItem(PENDING_BUILD_KEY, JSON.stringify(l)); } catch { /* the event still carries it */ }
   window.dispatchEvent(new CustomEvent(OPEN_BUILD_EVENT, { detail: l }));
 }
+
+/** Open Build straight into putting parts together, from any button. Give an example's id ('four-bar', 'linear-stage',
+ *  'optical-post') to start with that one, or nothing for the start page. */
+export const openAssemblies = (example?: string): void => launchBuild({ room: 'cad', assembly: example || true });
 
 /** Which room an idea belongs in. Sewing words pick the pattern; buildings go to CAD. */
 export function routeIdea(text: string): { room: Room; template?: string; starter?: string } {

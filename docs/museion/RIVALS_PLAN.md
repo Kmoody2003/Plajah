@@ -8,12 +8,12 @@ Built, but not live yet and not tried by a real lab:
 
 | Step | Built | Still missing |
 |---|---|---|
-| 1. Leaving OSF | OSF importer, reviewer link that hides names, project sent to Zenodo as a draft with its DOI set aside | File previews inside the project. A real Zenodo or private OSF key has not been tried |
-| 2. Notebook | Pages in Tutto, signing and witnessing, protocols with versions, samples with barcodes and labels | DNA sequence files, freezer maps, outside check for 21 CFR Part 11 |
-| 3. Statistics | 22 curves, analysis of variance, survival, counts and correlation, checked against R | Sample size calculator, mixed models, block diagrams, exact algebra |
-| 4. References and code | Python and R, one reference list, BibTeX, RIS and Zotero, a check that each reference is real, LaTeX in through the Prism importer | Citing from the list while you type in Tutto, journal styles, LaTeX out |
-| 5. Integrity | Repeated pictures inside one paper, a review record you can save | Matching reviewers to papers |
-| 6. Engineering | Assessed separately in the CAD plan | See `docs/CAD_BIM_ENGINEERING_SUITE_PLAN.md` |
+| 1. Leaving OSF | OSF importer, reviewer link that hides names, project sent to Zenodo as a draft with its DOI set aside, file previews inside the project | A real Zenodo or private OSF key has not been tried |
+| 2. Notebook | Pages in Tutto, signing and witnessing, protocols with versions, samples with barcodes and labels, freezer maps, DNA sequence files | Outside check for 21 CFR Part 11 |
+| 3. Statistics | 22 curves, analysis of variance, survival, counts and correlation, sample size, mixed models, block diagrams and exact algebra. Statistics are checked against R | Mixed models with groups inside groups or yes/no results. Block diagrams inside block diagrams |
+| 4. References and code | Python and R, one reference list, BibTeX, RIS and Zotero, a check that each reference is real, LaTeX in through the Prism importer, citing as you type in Tutto, ten journal styles, LaTeX out | The thousands of other journal styles Zotero has |
+| 5. Integrity | Repeated pictures inside one paper, a review record you can save, reviewers matched to papers, AI use recorded | Nothing planned |
+| 6. Engineering | Assemblies with moving joints, a standard parts library, clash check and parts list | Saving STEP files. The rest is in `docs/CAD_BIM_ENGINEERING_SUITE_PLAN.md` |
 
 A Research home page, a Research door on the front page, and chat, calls and boards inside each project tie these together.
 

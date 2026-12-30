@@ -12,6 +12,8 @@ import { LiveCanvas } from './LiveCanvas';
 import { Contributors, ProjectExport } from './Credit';
 import { ImportNotebook } from './ImportNotebook';
 import { FromOsf } from './ImportOsf';
+import { AddFile, LinkLine } from '../files/ProjectFiles';
+import { AiRecord } from './AiRecord';
 import { Oversight } from './Campus';
 import { computeDocsOf, keepInNotebook, myNotes, noteText, openCompute, openDoc, openPlan, openPlanDocument, shareDoc, startDoc } from './tools';
 import { keepPlace } from '../../../services/museion/open';
@@ -87,7 +89,7 @@ const LabLog: React.FC<{ p: P; uid: string; act: Act }> = ({ p, uid, act }) => {
 };
 
 const Work: React.FC<{ p: P; can: boolean; act: Act }> = ({ p, can, act }) => {
-  const plan = p.plans[p.plans.length - 1], [editing, setEditing] = useState(false), uid = p.members.find(m => m.me)?.uid ?? '', [link, setLink] = useState('DRAFT');
+  const plan = p.plans[p.plans.length - 1], [editing, setEditing] = useState(false), uid = p.members.find(m => m.me)?.uid ?? '', [link, setLink] = useState('DRAFT'), [linking, setLinking] = useState(false);
   return <div className="mu-split">
     <section style={{ flex: '3 1 420px', minWidth: 0 }}>
       {can && <Tools p={p} uid={uid} act={act} />}
@@ -106,9 +108,11 @@ const Work: React.FC<{ p: P; can: boolean; act: Act }> = ({ p, can, act }) => {
         {plan && <Textarea name="why" label="Why is it changing?" rows={2} required />}
         <p className="mu-dim">Once fixed, a version can’t be edited. You can add a new one and say why.</p>
       </Send></div>}
-      {(can || p.links.length > 0) && <h2 style={{ marginTop: 40 }}>Drafts, code and papers</h2>}
-      {p.links.map(l => <div className="mu-line" key={l.id}><div><b>{l.label}</b><p className="mu-dim">{LINKS[l.kind]} · {l.by}, {when(l.at)}</p></div><Button as="a" variant="ghost" href={safeUrl(l.url)} target="_blank" rel="noopener noreferrer" iconRight={<ExternalLink />}>Open</Button></div>)}
-      {can && <div style={{ marginTop: 14 }}><Send label="Link it" go={f => act('links', { ...f, kind: link })}><Select label="What is it?" value={link} onChange={setLink} options={LINKS} /><Input name="label" label="Name" required /><Input name="url" label="Web address" type="url" placeholder="https://" required /></Send></div>}
+      {(can || p.links.length > 0) && <h2 style={{ marginTop: 40 }}>Files, drafts, code and papers</h2>}
+      {can && <AddFile p={p} act={act} />}
+      {p.links.map(l => <LinkLine key={l.id} l={l} />)}
+      {can && (linking ? <div style={{ marginTop: 14 }}><Send label="Link it" go={async f => { await act('links', { ...f, kind: link }); setLinking(false); }}><Select label="What is it?" value={link} onChange={setLink} options={LINKS} /><Input name="label" label="Name" required /><Input name="url" label="Web address" type="url" placeholder="https://" required /></Send></div> : <Button variant="ghost" style={{ marginTop: 10 }} onClick={() => setLinking(true)}>Link something on the web</Button>)}
+      <AiRecord p={p} can={can} act={act} />
       {p.origin && <FromOsf p={p} can={!!p.role} act={act} />}
     </section>
     {can && <section style={{ flex: '2 1 300px', minWidth: 0 }}>
@@ -149,7 +153,7 @@ const Leave: React.FC<{ p: P; onLeft: () => void }> = ({ p, onLeft }) => {
   const [sure, setSure] = useState(false), [err, setErr] = useState('');
   return <div style={{ marginTop: 24 }}>{sure ? <><p style={{ marginBottom: 10 }}>You will no longer see this project. Your credit stays, and you can still get your credit record.</p><div className="mu-row"><Button variant="danger" onClick={() => museionApi.act(p.id, 'members', { uid: p.members.find(m => m.me)?.uid, remove: true }).then(onLeft, e => setErr(e.message))}>Yes, leave</Button><Button variant="ghost" onClick={() => setSure(false)}>Stay</Button></div></> : <Button variant="ghost" onClick={() => setSure(true)}>Leave this project</Button>}<Problem>{err}</Problem></div>;
 };
-const DID: Record<string, string> = { STARTED: 'started the project', BROUGHT_IN: 'brought the project in from OSF', FILES_COPIED: 'copied its files from OSF', PLAN_FIXED: 'fixed the plan', PLAN_CHANGED: 'changed the plan', NOTE: 'added a note', DECISION: 'recorded a decision', PROBLEM: 'reported a problem', LINKED: 'linked something', SOURCE_CONNECTED: 'connected a source', SOURCE_STOPPED: 'stopped a source', SOURCE_RESTARTED: 'started a source again', KEY_REPLACED: 'replaced an instrument key', FIGURE_MADE: 'made a figure', JOINED: 'joined', LEFT: 'left', REMOVED: 'removed a person', TASK_DONE: 'finished a task', IMPORTED: 'brought in a notebook', CREDIT_CLAIMED: 'said what they did', APPROVAL_ADDED: 'added an approval', APPROVAL_ENDED: 'ended an approval', APPROVAL_CONFIRMED: 'confirmed an approval', CAMPUS_SHARED: 'shared it with a research office', CAMPUS_STOPPED: 'stopped sharing with a research office', CREDIT_AGREED: 'agreed with someone’s credit', CREDIT_QUESTIONED: 'questioned someone’s credit', ROLE: 'changed a role', DOC_SHARED: 'shared a document', DOC_REMOVED: 'took a document off the list', SIGNED: 'signed a notebook page', WITNESSED: 'witnessed a notebook page', PROTOCOL_ADDED: 'wrote a protocol', PROTOCOL_CHANGED: 'changed a protocol', SAMPLES_ADDED: 'added samples', SAMPLE_MOVED: 'moved a sample', SAMPLE_ENDED: 'marked a sample as gone', REVIEW_LINK_MADE: 'made a link for a reviewer', REVIEW_LINK_STOPPED: 'ended a reviewer’s link', MADE_PUBLIC: 'made the project public', MADE_PRIVATE: 'made the project private' };
+const DID: Record<string, string> = { STARTED: 'started the project', BOX_ADDED: 'added a freezer box', BOX_CHANGED: 'changed a freezer box', BOX_REMOVED: 'removed a freezer box', AI_USED: 'noted where AI was used', AI_CHECKED: 'checked what AI did', BROUGHT_IN: 'brought the project in from OSF', FILES_COPIED: 'copied its files from OSF', PLAN_FIXED: 'fixed the plan', PLAN_CHANGED: 'changed the plan', NOTE: 'added a note', DECISION: 'recorded a decision', PROBLEM: 'reported a problem', LINKED: 'linked something', SOURCE_CONNECTED: 'connected a source', SOURCE_STOPPED: 'stopped a source', SOURCE_RESTARTED: 'started a source again', KEY_REPLACED: 'replaced an instrument key', FIGURE_MADE: 'made a figure', JOINED: 'joined', LEFT: 'left', REMOVED: 'removed a person', TASK_DONE: 'finished a task', IMPORTED: 'brought in a notebook', CREDIT_CLAIMED: 'said what they did', APPROVAL_ADDED: 'added an approval', APPROVAL_ENDED: 'ended an approval', APPROVAL_CONFIRMED: 'confirmed an approval', CAMPUS_SHARED: 'shared it with a research office', CAMPUS_STOPPED: 'stopped sharing with a research office', CREDIT_AGREED: 'agreed with someone’s credit', CREDIT_QUESTIONED: 'questioned someone’s credit', ROLE: 'changed a role', DOC_SHARED: 'shared a document', DOC_REMOVED: 'took a document off the list', SIGNED: 'signed a notebook page', WITNESSED: 'witnessed a notebook page', PROTOCOL_ADDED: 'wrote a protocol', PROTOCOL_CHANGED: 'changed a protocol', SAMPLES_ADDED: 'added samples', SAMPLE_MOVED: 'moved a sample', SAMPLE_ENDED: 'marked a sample as gone', REVIEW_LINK_MADE: 'made a link for a reviewer', REVIEW_LINK_STOPPED: 'ended a reviewer’s link', MADE_PUBLIC: 'made the project public', MADE_PRIVATE: 'made the project private' };
 const Entry: React.FC<{ e: LedgerEntry }> = ({ e }) => {
   const [proof, setProof] = useState<PublicProof | null | undefined>(undefined), [ok, setOk] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const look = async () => { setBusy(true); setErr(''); try { const { proof: x } = await museionApi.proof(e.hash); setOk(!!x && (await proofHolds(x))); setProof(x); } catch (x: any) { setErr(x.message); } setBusy(false); };

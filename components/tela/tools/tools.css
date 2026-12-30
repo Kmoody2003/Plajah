@@ -1,0 +1,76 @@
+/* The subject row, the list of every tool, and the window a tool opens in. Colours come from the Plajah tokens. */
+.tt-row { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 4px 10px; border-bottom: 1px solid rgba(255,255,255,.08); background: #17131d; color: #fff; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+.tt-row::-webkit-scrollbar { display: none; }
+.tt-row p { margin: 0 8px 0 4px; font: 500 13px/1.3 Inter, sans-serif; color: rgba(255,255,255,.78); white-space: nowrap; }
+.tt-row p b { color: #fff; font-weight: 600; }
+.tt-btn { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 11px; border: 0; border-radius: 9px; background: transparent; color: rgba(255,255,255,.86); font: 600 13px Inter, sans-serif; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+.tt-btn:hover { background: rgba(255,255,255,.09); color: #fff; }
+.tt-btn svg { width: 15px; height: 15px; flex: none; color: #D0BCFF; }
+.tt-btn.on { background: rgba(208,188,255,.16); color: #fff; }
+.tt-btn.go { background: var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055)); color: #fff; }
+.tt-btn.end { margin-left: auto; }
+.tt-sep { width: 1px; height: 20px; background: rgba(255,255,255,.14); margin: 0 6px; flex: none; }
+.tt-row :focus-visible, .tt-win :focus-visible, .tt-chips :focus-visible { outline: 2px solid #00DAF3; outline-offset: -2px; }
+.tt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tt-chips button { min-height: 32px; padding: 0 11px; border-radius: 99px; border: 1px solid rgba(255,255,255,.16); background: transparent; color: rgba(255,255,255,.86); font: 600 12px Inter, sans-serif; cursor: pointer; }
+.tt-chips button:hover { background: rgba(255,255,255,.08); }
+.tt-chips button[aria-pressed=true] { background: #D0BCFF; border-color: #D0BCFF; color: #1b1026; }
+
+.tt-back { position: fixed; inset: 0; z-index: 330; background: rgba(4,2,8,.55); display: grid; place-items: center; }
+.tt-win:focus { outline: none; }
+.tt-win { color-scheme: dark; background: #17111f; color: #fff; border: 1px solid rgba(255,255,255,.13); display: flex; flex-direction: column; min-height: 0; font: 400 14px/1.5 Inter, sans-serif; }
+.tt-win > header { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px 18px; flex: none; }
+.tt-win > header h2 { flex: 1; margin: 0; font: 700 18px/1.2 Outfit, sans-serif; color: #fff; }
+.tt-win > header button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: rgba(255,255,255,.8); cursor: pointer; }
+.tt-win > header button:hover { background: rgba(255,255,255,.1); }
+.tt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 18px 22px; overscroll-behavior: contain; }
+.tt-all { width: min(880px, 94vw); max-height: min(720px, 88vh); border-radius: 18px; box-shadow: 0 30px 90px rgba(0,0,0,.6); }
+/* Tools that work on the page sit beside it, so the page stays in view. */
+.tt-side { position: fixed; z-index: 300; right: 12px; top: 116px; bottom: 16px; width: 340px; border-radius: 16px; box-shadow: 0 24px 70px rgba(0,0,0,.55); }
+.tt-wide { width: min(1160px, 96vw); height: min(860px, 92vh); border-radius: 18px; box-shadow: 0 30px 90px rgba(0,0,0,.6); }
+.tt-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 10px; margin: 4px 0 18px; }
+.tt-kinds button { display: grid; grid-template-columns: 34px 1fr; gap: 0 10px; align-items: center; text-align: left; padding: 9px 8px; border: 0; border-radius: 12px; background: transparent; color: #fff; cursor: pointer; font: inherit; }
+.tt-kinds button:hover { background: rgba(255,255,255,.07); }
+.tt-kinds i { grid-row: 1 / 3; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgba(208,188,255,.13); color: #D0BCFF; }
+.tt-kinds i svg { width: 17px; height: 17px; }
+.tt-kinds b { font-weight: 600; font-size: 14px; line-height: 1.3; }
+.tt-kinds span { font-size: 12.5px; line-height: 1.35; color: rgba(255,255,255,.68); }
+.tt-body h3 { margin: 14px 0 2px; font: 700 15px Outfit, sans-serif; color: #fff; }
+/* Whole desks opened in the window keep their own text, in this window's colours. */
+.tt-body .cx { --cx-bg: #17111f; --cx-ink: #fff; --cx-dim: rgba(255,255,255,.74); --cx-line: rgba(255,255,255,.2); --cx-soft: rgba(255,255,255,.07); --cx-kw: #d9a8ff; --cx-str: #ffb68a; --cx-num: #8cc8ff; --cx-note: #a5d68f; --cx-bad: #ffb4ab; --cx-go: #e3b5ff; }
+.tt-body p:where(:not(.cx *, .mu *)) { margin: 6px 0; color: rgba(255,255,255,.76); }
+.tt-body p.bad { color: #ffb4ab; }
+.tt-field { width: 100%; min-height: 42px; box-sizing: border-box; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.28); color: #fff; font: 400 15px Inter, sans-serif; }
+.tt-field::placeholder { color: rgba(255,255,255,.6); }
+select.tt-field option { background: #17111f; }
+textarea.tt-field { font: 400 15px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
+.tt-label { display: block; margin: 12px 0 5px; font-weight: 600; font-size: 13px; }
+.tt-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tt-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.tt-list li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.1); }
+.tt-list li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tt-list b { display: block; font-weight: 600; }
+.tt-list span { color: rgba(255,255,255,.7); font-size: 13px; }
+.tt-act { min-height: 36px; padding: 0 13px; border-radius: 99px; border: 1px solid rgba(255,255,255,.22); background: transparent; color: #fff; font: 600 13px Inter, sans-serif; cursor: pointer; }
+.tt-act:hover { background: rgba(255,255,255,.1); }
+.tt-act.main { border-color: transparent; background: var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055)); }
+.tt-act:disabled { opacity: .5; cursor: default; }
+.tt-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; margin: 6px 0 12px; }
+.tt-keys button { min-height: 42px; border: 0; border-radius: 9px; background: rgba(255,255,255,.06); color: #fff; font: 400 18px "STIX Two Math", Cambria, "Times New Roman", serif; cursor: pointer; }
+.tt-keys button:hover { background: rgba(208,188,255,.24); }
+.tt-show { display: grid; place-items: center; min-height: 84px; margin: 10px 0; padding: 14px; border-radius: 12px; background: #fff; color: #1b1523; font: 400 22px/1.4 "Source Serif 4", Georgia, serif; overflow-x: auto; text-align: center; }
+.tt-cite { position: fixed; z-index: 420; width: 340px; max-width: calc(100vw - 16px); max-height: 270px; overflow-y: auto; padding: 5px; border-radius: 13px; background: #1c1526; border: 1px solid rgba(255,255,255,.16); box-shadow: 0 18px 50px rgba(0,0,0,.5); font: 400 13px/1.35 Inter, sans-serif; }
+.tt-cite button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; background: transparent; color: #fff; text-align: left; cursor: pointer; font: inherit; }
+.tt-cite button[aria-selected=true] { background: rgba(208,188,255,.18); }
+.tt-cite b { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.tt-cite span { display: block; color: rgba(255,255,255,.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 1023px) {
+  .tt-btn { min-height: 40px; }
+  .tt-side { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 72dvh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); z-index: 340; }
+  .tt-back { place-items: end stretch; }
+  .tt-all, .tt-wide { width: 100%; max-width: 100%; box-sizing: border-box; max-height: 90dvh; height: 90dvh; border-radius: 18px 18px 0 0; }
+}
+@media (prefers-reduced-motion: no-preference) { .tt-win { animation: tt-in .16s ease-out; } @keyframes tt-in { from { opacity: 0; translate: 0 8px; } } }
+.tt-fits { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 4px; height: 34px; overflow: hidden; }
+.tt-slide { display: flex; gap: 4px; }

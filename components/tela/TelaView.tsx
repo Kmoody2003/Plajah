@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 import {
   BarChart3, Blend, BookHeart, BookOpen, Brush, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, Clipboard, Copy, CopyPlus, Database, Eye, EyeOff, Feather, FileDown, FilePlus2, FileText, FileUp, FlipHorizontal, Folder, FormInput,
   Grid3X3, Hand, Hexagon, Image as ImageIcon, ImagePlus, Lasso, Layers, LayoutPanelTop, Link as LinkIcon, Link2, Loader2, Maximize2, Minimize2,
-  Minus, Monitor, ShieldAlert, ShieldCheck, MousePointer2, MousePointerClick, Music2, Paintbrush, Eraser, Palette, Pencil, PenLine, PenTool, Pipette, Plus, SquarePlus, Redo2, Cpu, Images, Library as LibraryIcon, Scan, Shapes, Sliders, Sparkles, Spline, Square, Star, TextQuote, Trash2, Type, Undo2, Wand2, X, ZoomIn, History as HistoryIcon, Printer, Box as BoxIcon, MoreHorizontal, GraduationCap, LayoutTemplate, Ruler, Dna, CircuitBoard, Scissors } from 'lucide-react';
+  Atom, Minus, Monitor, ShieldAlert, ShieldCheck, MousePointer2, MousePointerClick, Music2, Paintbrush, Eraser, Palette, Pencil, PenLine, PenTool, Pipette, Plus, SquarePlus, Redo2, Cpu, Images, Library as LibraryIcon, Scan, Shapes, Sliders, Sparkles, Spline, Square, Star, TextQuote, Trash2, Type, Undo2, Wand2, X, ZoomIn, History as HistoryIcon, Printer, Box as BoxIcon, MoreHorizontal, GraduationCap, LayoutTemplate, Ruler, Dna, CircuitBoard, Scissors } from 'lucide-react';
 import { NON_PRINTING_LABEL, isNonPrinting, type SpotColor } from '../../services/print/types';
 import { defaultSpecFor } from '../../services/print/products';
 import { vehiclePlacements, type WrapJob } from '../../services/print/wrap';
@@ -85,6 +85,8 @@ import { splitDocumentIntoPages, joinPagesIntoDocument, rasterizeSvg } from './i
 import { liftGraphics, graphicsLayerDevice, type LiftedGraphic } from './import/graphicsLayer';
 import LayerTreePanel, { ImageLayerTree } from './layers/LayerTreePanel';
 import { makeCompute } from '../../services/compute/block';
+import { useTools } from './tools/useTools';
+import { SourceContext } from './writer/CiteAs';
 import { PageTypeMenu, pageTypes, type PageTypeHandlers } from './shell/pageTypes';
 import ExportDialog, { type ExportActions } from './shell/ExportDialog';
 import { GenerateMenu, PdfOpenChoice, ShareMenu } from './shell/ShellMenus';
@@ -280,11 +282,12 @@ const STUDIO_PRO_TOOLS: RailTool[] = [
 ];
 
 /** Rail groups that stay out in Simple view; the rest wait behind "More tools". */
-const SIMPLE_RAIL_SECTIONS = new Set(['select', 'text']);
+const SIMPLE_RAIL_SECTIONS = new Set(['select', 'text', 'subject']);
 
 const RAIL_SECTION_TEXT = {
   select: { title: 'Select', shortTitle: 'Select', blurb: 'Pick and move things' },
   text: { title: 'Text', shortTitle: 'Text', blurb: 'Type, boxes, and questions' },
+  subject: { title: 'For your subject', shortTitle: 'Subject', blurb: 'Research, maths, science, engineering and more' },
   draw: { title: 'Draw', shortTitle: 'Draw', blurb: 'Freehand and precise lines' },
   shapes: { title: 'Shapes', shortTitle: 'Shapes', blurb: 'Draw and combine shapes' },
   color: { title: 'Color', shortTitle: 'Color', blurb: 'Sample and apply color' },
@@ -2980,9 +2983,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     addFrame('SCREEN', 'FREE', chart, chart.name, { size:{ w:chart.width, h:chart.height } });
   };
 
-  const addComputeFrame = () => {
-    const block = makeCompute(uid('dev'));
-    addFrame('SCREEN', 'FREE', block, 'Compute', { size: { w: block.width, h: block.height } });
+  const addComputeFrame = (cells?: Parameters<typeof makeCompute>[1], name = 'Compute') => {
+    const block = makeCompute(uid('dev'), cells, name);
+    addFrame('SCREEN', 'FREE', block, name, { size: { w: block.width, h: block.height } });
   };
 
   const createHomeDocument = async (kind: TelaHomeDocumentKind) => {
@@ -4136,6 +4139,32 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.id, doc?.title]);
 
+  // Tools for what this document is (components/tela/tools): the row above the page, the full list, and the windows they open.
+  const saveLatex = async () => {
+    const cur = docRef.current, wdoc = cur && joinPagesIntoDocument(cur);
+    if (!cur || !wdoc) { setImportError('This document has no written pages to save as LaTeX.'); return; }
+    try {
+      const { latexZip } = await import('../../services/tela/toLatex');
+      const out = await latexZip(wdoc, cur.title || 'Untitled', cur.sources);
+      const url = URL.createObjectURL(new Blob([out.bytes as BlobPart], { type: 'application/zip' })), a = document.createElement('a');
+      a.href = url; a.download = `${(cur.title || 'paper').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'paper'}-latex.zip`; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      logTelaExport(cur, 'LaTeX');
+    } catch (e: any) { setImportError(e?.message || 'Tela could not save this document as LaTeX.'); }
+  };
+  const subjectDevice = activeFrame?.deviceIds.map(id => doc?.devices[id]).find(Boolean);
+  const subject = useTools({
+    doc, docRef, dispatch: dispatchOp, compact: isMobileShell, readOnly: !!doc?.locked,
+    onPage: !showHome && (subjectDevice?.type === 'WRITER' || subjectDevice?.type === 'GRID' || subjectDevice?.type === 'COMPUTE') && !activeFrame?.isComicPage,
+    others: {
+      spreadsheet: () => addGridSheet(), chart: () => addChartFrame(), form: () => addFormFrame(), notes: () => addNotesFrame(false), templates: () => { setLibraryPanel(null); setDocTemplates('open'); },
+      screenplay: () => { setWritingStudioTab('SCRIPT'); setWritingStudioOpen(true); }, lyrics: () => addSongwritingPage(), poetry: () => addPoetryPage(), comic: () => addComicPageFrame('action-4-grid'), design: () => addVectorArtboard(),
+      question: () => openAssignmentBuilder(), lessons: () => setClassworkOpen(true),
+    },
+    compute: addComputeFrame, saveLatex: () => void saveLatex(),
+    leave: async () => { const cur = docRef.current; if (cur) await saveTelaDoc(cur); },
+  });
+
   if (!doc) {
     return (
       <div className="flex-1 w-full h-full min-h-0 grid place-items-center text-white/30 text-sm" style={{ background: 'var(--bg-color, #070609)' }}>
@@ -4334,7 +4363,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   // One list of page types for every "new page" menu (components/tela/shell/pageTypes).
   const pageTypeHandlers: PageTypeHandlers = {
     document: addWriterPage, spreadsheet: addGridSheet, database: addBaseTable, form: addFormFrame, notes: () => addNotesFrame(false),
-    design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame, compute: addComputeFrame,
+    design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame, compute: () => addComputeFrame(),
     screen: addScreenFrame, lyrics: addSongwritingPage, poetry: addPoetryPage,
   };
   const exportActions: ExportActions = {
@@ -4344,6 +4373,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     printPage: exportPdf,
     printAll: () => { logTelaExport(doc, 'PDF / print (all pages)'); setPrintFrameId('ALL'); },
     documentAs: format => void exportWriterDocument(format),
+    latex: () => void saveLatex(),
     pageHtml: () => { if (activeFrame) downloadTelaHtml(doc, activeFrame.id); },
     pageSvg: () => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Vector SVG'); downloadTelaVectorSvg(v, activeFrame?.label || doc.title); } },
     pagePng: () => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Rendered page (PNG)'); void downloadTelaVectorPng(v, activeFrame?.label || doc.title); } },
@@ -4353,7 +4383,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   };
 
   return (
+    <SourceContext.Provider value={subject.sources}>
     <div className="flex-1 w-full h-full min-h-0 flex flex-col overflow-hidden select-none" style={{ background: 'var(--bg-color, #070609)' }}>
+      {subject.windows}
       {presenting && <TelaPresenter doc={doc} startFrameId={activeFrameId} render={(d) => renderDevice(d, true)} onExit={() => setPresenting(false)} />}
       {/* Hidden file inputs & global dialogs shared across desktop and mobile shells */}
       <input
@@ -5137,6 +5169,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
         const railSections: TelaRailSection[] = [
           ...railToolSections,
+          railSection('subject', [{ id: 'subject-tools', icon: <Atom size={16} />, label: subject.set ? 'More for this page' : 'Choose a subject', desc: 'Research, maths, science, engineering, teaching and creative tools for this page.', onClick: subject.openAll }]),
           // Same list and names as the header's New page menu (components/tela/shell/pageTypes).
           railSection('pages', [
             ...pageTypes(pageTypeHandlers, 16).filter(p => p.core).map(p => ({ id: `page-${p.id}`, icon: p.icon, label: p.label, desc: p.desc, onClick: p.run })),
@@ -5210,6 +5243,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             setStudioTool(prev => (prev === drawTool || prev === 'pen' ? 'select' : drawTool));
           },
           onForgeAI: openMakeForPage,
+          onSubjectTools: subject.openAll,
           onOpenLayers: () => {
             if (tuttoViewport.isTwoPane) setMobileFoldableTab('layers');
             else setMobileSheet(s => (s === 'layers' ? null : 'layers'));
@@ -5289,6 +5323,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                   </div>
                 </div>
               )}
+              {subject.row}
               {/* Tool options — desktop secondary row (hidden on < 1024px mobile/foldable) */}
               {!isMobileShell && <TelaToolOptionsBar
                 trailing={<>
@@ -5508,6 +5543,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                     </button>
                     <button onClick={() => { setWritingStudioTab('SCRIPT'); setWritingStudioOpen(true); }} className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-[#ec4899] bg-pink-500/10 border border-pink-500/25 hover:bg-pink-500/20 transition-all shadow-sm">
                       <FileText size={14} /> Screenplay
+                    </button>
+                    <button onClick={subject.openAll} data-testid="add-strip-subject" className="flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[.75rem] font-bold text-white bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 transition-all shadow-sm">
+                      <Atom size={14} className="text-[#8FF5FF]" /> Tools for your subject
                     </button>
                   </div>
                 </div>
@@ -6200,7 +6238,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           </div>
                         </div>
 
-                        <div>
+                        {/* Only for script writing. A page with another subject keeps these under More. */}
+                        {(!subject.set || subject.set === 'creative') && <div>
                           <div className={panelLbl}>Screenplay Elements</div>
                           <div className="grid grid-cols-2 gap-1.5 mt-2">
                             <button
@@ -6248,7 +6287,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                               💬 Dialogue
                             </button>
                           </div>
-                        </div>
+                        </div>}
 
                         <div>
                           <div className={panelLbl}>Document Metrics</div>
@@ -6277,19 +6316,21 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                         </div>
 
                         <div className="flex flex-col gap-2 pt-2 border-t border-white/[0.08]">
-                          <button
+                          {(!subject.set || subject.set === 'creative') && <button
                             onClick={() => setWritingStudioOpen(true)}
                             className="flex items-center justify-center gap-1.5 h-9 rounded-[10px] text-[.72rem] font-extrabold text-white"
                             style={{ background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}
                           >
                             <FileText size={14} /> Screenplay & Lorea Desk
-                          </button>
+                          </button>}
                           <button
                             onClick={() => openAssignmentBuilder()}
                             className="flex items-center justify-center gap-1.5 h-8 rounded-[9px] text-[.68rem] font-bold text-sky-300 bg-sky-500/10 border border-sky-500/25 hover:bg-sky-500/20 transition-all"
                           >
                             <CircleHelp size={13} /> Make Interactive Question
                           </button>
+                          <div className={panelLbl} style={{ marginTop: 6 }}>Tools for your subject</div>
+                          {subject.chips}
                         </div>
                       </div>
                     )}
@@ -7044,6 +7085,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         />
       )}
     </div>
+    </SourceContext.Provider>
   );
 };
 

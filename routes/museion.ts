@@ -29,6 +29,7 @@ import { addCampus, type CampusKit, type Token } from './museionCampus';
 import { livePlanNotify } from '../services/plan/liveDeps';
 import { notifyAssigned } from '../services/plan/notifyServer';
 import type { PlanKit } from '../services/museion/planLink';
+import { fitPaper, type Profile, type ReviewAsk, type Reviewer } from '../services/museion/project';
 import {
   CONCERNS, CRITERIA, DISCIPLINES, KINDS, OUTCOMES, VERDICTS, cardFor, concernIsPublic, viewFor,
   type Concern, type ContributorRecord, type Criterion, type Mark, type Paper, type PaperCard, type Replication, type Review, type Version,
@@ -64,9 +65,9 @@ const firestoreStore: MuseionStore = {
   latest: (c, field, limit) => fsQueryRange(c, [], limit, { field, direction: 'DESCENDING' }),
 };
 
-const PAPERS = 'museionPapers', CARDS = 'museionCards', CREDITS = 'museionCredits', SEALS = 'museionSeals';
+const PAPERS = 'museionPapers', CARDS = 'museionCards', CREDITS = 'museionCredits', ASKS = 'museionReviewAsks', SEALS = 'museionSeals';
 const MAX_DOC = 900_000; // Firestore's hard cap is 1 MiB per document
-const DAILY: Record<string, number> = { papers: 10, reviews: 20, replications: 20, concerns: 5, seals: 200, projects: 10, imports: 20, pieces: 800, osf: 4000, requests: 10, joins: 20, project: 1500, campusWork: 500, campus: 5, orcid: 60, other: 60 };
+const DAILY: Record<string, number> = { papers: 10, reviews: 20, replications: 20, concerns: 5, asks: 15, seals: 200, projects: 10, imports: 20, pieces: 800, osf: 4000, requests: 10, joins: 20, project: 1500, campusWork: 500, campus: 5, orcid: 60, other: 60 };
 
 function readVersion(b: any, n: number, at: number): Version {
   const seals = Array.isArray(b?.seals) ? b.seals.map(String) : [];
@@ -304,6 +305,27 @@ export function createMuseionRouter(deps: MuseionDeps = {}) {
     });
     return { ok: true };
   }));
+
+  // ── Finding a reviewer. Only people who said they will review are shown, never the author's own colleagues, and the
+  //    reasons are words: nobody is scored. An ask is between the author and that person. ──
+  const mine = async (id: string, uid: string) => { const cur = okId(id) ? await store.get(`${PAPERS}/${id}`) : null, p = cur?.data as Paper | undefined; if (!p || p.hidden || p.uid !== uid) throw new Refused(404, 'That paper is not yours.'); if (p.withdrawn) throw new Refused(409, 'This paper is withdrawn.'); return p; };
+  const reviewersFor = async (p: Paper): Promise<Reviewer[]> => {
+    const plain = (s: string) => s.normalize('NFKD').replace(/[^\p{L}\s]/gu, '').toLowerCase().replace(/^(dr|prof|professor|mr|mrs|ms)\s+/, '').trim(), v = p.versions.at(-1)!, authors = new Set([p.authorName, ...p.coauthors].map(plain));
+    const own = (await store.find('museionTeam', 'uid', p.uid)).slice(0, 60).map(x => String(x.data.id)), close = new Set((await Promise.all(own.map(id => store.find('museionTeam', 'id', id)))).flat().map(x => x.data.uid)), done = new Set(p.reviews.filter(x => x.signed).map(x => x.uid));
+    const fits = (await store.find('museionProfiles', 'open', 'YES')).map(x => x.data as Profile).filter(x => x.uid !== p.uid && !close.has(x.uid) && !done.has(x.uid) && !authors.has(plain(x.name))).flatMap(x => { const f = fitPaper(x, { discipline: p.discipline, text: `${v.title} ${v.abstract}` }); return f ? [{ x, f }] : []; }).sort((a, b) => b.f.points - a.f.points || a.x.name.localeCompare(b.x.name)).slice(0, 20);
+    const asks = new Map((await store.find(ASKS, 'paperId', p.id)).map(a => [a.data.to, a.data as ReviewAsk]));
+    return Promise.all(fits.map(async ({ x, f }) => { const n = (await store.find(CREDITS, 'uid', x.uid)).filter(c => c.data.what === 'review' && c.data.signed).length, a = asks.get(x.uid); return drop({ uid: x.uid, name: x.name, headline: x.headline, place: x.place, reasons: [...f.reasons, ...(n ? [`${n} signed ${n === 1 ? 'review' : 'reviews'} here`] : [])], asked: a && drop({ at: a.at, said: a.said }) }); }));
+  };
+  r.get('/papers/:id/reviewers', handle(async req => { const me = await member(req); return { people: await reviewersFor(await mine(param(req, 'id'), me.uid)) }; }));
+  r.post('/papers/:id/reviewers', handle(async req => {
+    const me = await member(req), p = await mine(param(req, 'id'), me.uid), to = String(req.body?.uid ?? ''), who = (await reviewersFor(p)).find(x => x.uid === to); if (!who) throw new Refused(404, 'That person is no longer taking requests.'); if (who.asked) throw new Refused(409, 'You have already asked them.');
+    if ((await store.find(ASKS, 'paperId', p.id)).filter(x => x.data.said !== 'NO').length >= 8) throw new Refused(409, 'You have asked eight people. Wait for an answer first.'); spend(me.uid, 'asks');
+    const ask: ReviewAsk = { paperId: p.id, title: titleOf(p), from: me.name, by: me.uid, to, toName: who.name, at: now() }; if (!(await store.commit([{ path: `${ASKS}/${p.id}_${to}`, data: ask as any, mustNotExist: true }])).ok) throw new Refused(409, 'You have already asked them.'); return { people: await reviewersFor(p) };
+  }));
+  r.get('/asks', handle(async req => {
+    const me = await member(req), rows = (await store.find(ASKS, 'to', me.uid)).map(x => x.data as ReviewAsk).filter(x => x.said !== 'NO'), open = await Promise.all(rows.map(async a => { const p = (await store.get(`${PAPERS}/${a.paperId}`))?.data as Paper | undefined; return p && !p.hidden && !p.withdrawn && !p.reviews.some(x => x.uid === me.uid) ? [{ paperId: a.paperId, title: titleOf(p), from: a.from, at: a.at }] : []; })); return { asks: open.flat().sort((a, b) => b.at - a.at) };
+  }));
+  r.post('/asks/:id/no', handle(async req => { const me = await member(req), path = `${ASKS}/${param(req, 'id')}_${me.uid}`, cur = okId(param(req, 'id')) ? await store.get(path) : null; if (!cur) throw new Refused(404, 'That request is gone.'); await store.commit([{ path, data: { ...cur.data, said: 'NO' } }]); return { ok: true }; }));
 
   // ── What someone has done ──
   r.get('/people/:uid', handle(async req => {

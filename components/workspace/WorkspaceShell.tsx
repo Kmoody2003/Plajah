@@ -37,7 +37,7 @@ const C = { bg: '#0d0c12', bar: '#0a0910', panel: '#15131d', line: 'rgba(255,255
 const START_TODAY: Record<string, string[]> = { landscape: ['architecture'], render: ['architecture'], automotive: ['mechanical', 'electronics'], robotics: ['studio', 'electronics', 'mechanical'], aerospace: ['mechanical', 'electronics'], compute: [], astronomy: [] };
 
 /** What the first room should open with (a Build launch: prompt, pattern, starter, lesson). */
-export interface ShellLaunch { prompt?: string; template?: string; starter?: string; lesson?: string; guided?: boolean; drawing?: CadRoomProps['drawing'] }
+export interface ShellLaunch { prompt?: string; template?: string; starter?: string; lesson?: string; guided?: boolean; drawing?: CadRoomProps['drawing']; assembly?: CadRoomProps['assembly'] }
 /** Extra props a host passes to a workspace's room: Tela's send-to-document hooks and the file it
  *  opened. The shell's own props (onClose, level, getToken) win, so a host can't break tab handling. */
 export interface ShellRoomProps {
@@ -195,8 +195,8 @@ function Room({ w, access, level, onLevel, launch, extra, getToken, onClose, onO
   // A file the host opened decides the start, so the parts library / guide don't pop over it.
   const opened = (p?: Partial<CadRoomProps>) => !!(p?.initialFile || p?.loadInitial);
   switch (w.id) {
-    case 'architecture': return <CadRoom drawing={launch?.drawing} startWith={launch?.guided && !opened(extra?.architecture) ? 'guided' : undefined} {...extra?.architecture} getToken={getToken} onClose={onClose} level={level} onLevel={onLevel}/>;
-    case 'mechanical': return <CadRoom startWith={opened(extra?.mechanical) ? undefined : 'parts'} {...extra?.mechanical} getToken={getToken} onClose={onClose} level={level} onLevel={onLevel}/>;
+    case 'architecture': return <CadRoom drawing={launch?.drawing} assembly={launch?.assembly} startWith={launch?.guided && !opened(extra?.architecture) ? 'guided' : undefined} {...extra?.architecture} getToken={getToken} onClose={onClose} level={level} onLevel={onLevel}/>;
+    case 'mechanical': return <CadRoom assembly={launch?.assembly} startWith={opened(extra?.mechanical) ? undefined : 'parts'} {...extra?.mechanical} getToken={getToken} onClose={onClose} level={level} onLevel={onLevel}/>;
     case 'electronics': return <ElecRoom initial={elecStarter.circuit} initialSim={elecStarter.sim} initialPrompt={launch?.prompt} {...extra?.electronics} getToken={getToken} onClose={onClose} level={level}/>;
     case 'sewing': return <PatternRoom initialTemplate={launch?.template} {...extra?.sewing} getToken={getToken} onClose={onClose} level={level}/>;
     case 'studio': return <BuildStudio getToken={getToken} onClose={onClose} starter={launch?.starter} lesson={launch?.lesson} level={level}/>;

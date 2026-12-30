@@ -132,6 +132,20 @@ const Answer: React.FC<{ reply?: Reply; canReply: boolean; onReply: (t: string) 
   return <div style={{ marginTop: 14 }}><Textarea label="Your answer" rows={4} value={text} onChange={e => setText(e.target.value)} hint="You can answer once. Post a new version to add more." /><Problem>{err}</Problem>
     <div style={{ ...row, marginTop: 10 }}><Button size="sm" variant="primary" loading={busy} onClick={async () => { setBusy(true); setErr(''); try { await onReply(text); } catch (e: any) { setErr(e.message); } setBusy(false); }}>Post answer</Button><Button size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button></div></div>;
 };
+/** Only the author sees this. People here said they would review; colleagues and co-authors are left out. */
+const Reviewers: React.FC<{ id: string }> = ({ id }) => {
+  const [people, setPeople] = useState<Awaited<ReturnType<typeof museionApi.reviewers>>['people'] | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState('');
+  const go = async (what: string, f: () => ReturnType<typeof museionApi.reviewers>) => { setErr(''); setBusy(what); try { setPeople((await f()).people); } catch (e: any) { setErr(e.message); } setBusy(''); };
+  return <Surface><h2 className="type-title-lg" style={{ margin: 0 }}>Find a reviewer</h2><p className="type-body-md" style={{ ...muted, margin: '6px 0 14px' }}>People who offered to review and know this subject. Your co-authors and anyone you share a project with are left out.</p>
+    {!people && <Button loading={busy === 'find'} onClick={() => void go('find', () => museionApi.reviewers(id))}>Show who fits</Button>}
+    {people?.length === 0 && <p className="type-body-md" style={{ margin: 0 }}>Nobody fits yet. Your paper stays open, and anyone here can review it.</p>}
+    {people?.map(p => <div key={p.uid} style={{ borderTop: '1px solid var(--pj-border)', padding: '14px 0' }}><div style={{ ...row, justifyContent: 'space-between' }}><div style={{ flex: '1 1 240px' }}><strong>{p.name}</strong><p className="type-body-sm" style={{ ...muted, margin: '2px 0 0' }}>{[p.headline, p.place].filter(Boolean).join(' · ')}</p></div>{p.asked ? <Badge tone={p.asked.said ? 'quiet' : 'info'}>{p.asked.said ? 'Can’t do it this time' : `Asked ${when(p.asked.at)}`}</Badge> : <Button size="sm" loading={busy === p.uid} onClick={() => void go(p.uid, () => museionApi.askReviewer(id, p.uid))} aria-label={`Ask ${p.name} to review`}>Ask</Button>}</div><div style={{ ...row, marginTop: 8 }}>{p.reasons.map(x => <Badge key={x}>{x}</Badge>)}</div></div>)}<Problem>{err}</Problem></Surface>;
+};
+/** Authors who asked this person to review. */
+const Asked: React.FC<{ uid?: string; onOpen: (id: string) => void }> = ({ uid, onOpen }) => {
+  const [asks, setAsks] = useState<Awaited<ReturnType<typeof museionApi.asks>>['asks']>([]), [err, setErr] = useState(''); useEffect(() => { let on = true; if (uid) museionApi.asks().then(r => on && setAsks(r.asks), () => {}); return () => { on = false; }; }, [uid]); if (!asks.length) return null;
+  return <Surface><h2 className="type-title-lg" style={{ margin: 0 }}>You have been asked to review</h2>{asks.map(a => <div key={a.paperId} style={{ ...row, justifyContent: 'space-between', borderTop: '1px solid var(--pj-border)', padding: '14px 0', marginTop: 12 }}><div style={{ flex: '1 1 240px' }}><strong>{a.title}</strong><p className="type-body-sm" style={{ ...muted, margin: '2px 0 0' }}>{a.from}, {when(a.at)}</p></div><div style={row}><Button size="sm" variant="primary" onClick={() => onOpen(a.paperId)} aria-label={`Read ${a.title}`}>Read it</Button><Button size="sm" variant="ghost" onClick={() => museionApi.declineAsk(a.paperId).then(() => setAsks(x => x.filter(y => y !== a)), e => setErr(e.message))} aria-label={`Say no to ${a.title}`}>Not this time</Button></div></div>)}<Problem>{err}</Problem></Surface>;
+};
 const LEDGER: Record<string, string> = { SUBMITTED: 'Submitted', NEW_VERSION: 'New version', REVIEW: 'Review', REPLICATION: 'Replication', QUESTION: 'Question', QUESTION_SETTLED: 'Question settled', AUTHOR_REPLY: 'Author answered', WITHDRAWN: 'Withdrawn', HIDDEN_BY_PLAJAH: 'Item hidden by Plajah', RESTORED_BY_PLAJAH: 'Item restored by Plajah' };
 const History: React.FC<{ p: PaperView }> = ({ p }) => {
   const [ok, setOk] = useState<boolean | null>(null);
@@ -188,6 +202,7 @@ const PaperPage: React.FC<{ id: string; uid?: string; onBack: () => void; onChec
           <Button variant="ghost" onClick={() => setForm('ask')}>Ask a question</Button>
         </div>)}
 
+      {p.mine && !p.withdrawn && <Reviewers id={p.id} />}
       {!!p.concerns.length && <Surface><h2 className="type-title-lg" style={{ margin: 0 }}>Questions</h2>{p.concerns.map(c => <article key={c.id} style={{ marginTop: 20 }}>
         <div style={row}><Badge tone={c.resolvedAt ? 'good' : c.reply ? 'info' : 'warn'}>{c.resolvedAt ? 'Settled' : c.reply ? 'Answered' : 'Waiting for the author'}</Badge><span className="type-label-lg">{CONCERNS[c.kind]}</span><span className="type-body-sm" style={muted}>{c.name}, version {c.version}, {when(c.at)}</span></div>
         {!c.isPublic && <p className="type-body-sm" style={{ ...muted, margin: '8px 0 0' }}>Only {c.mine ? 'you and the author' : 'you and the person who asked'} can see this. It becomes public when {c.mine ? 'the author answers' : 'you answer'}, or on {when(c.publicAt)}.</p>}
@@ -260,6 +275,7 @@ const PeerReview: React.FC<{ onBack: () => void; uid?: string; onCheck: () => vo
   if (open.submit) return <Page title="Submit your work" lead="Papers, datasets, study plans, replications, null results and field logs." onBack={() => setOpen({})}><SubmitForm uid={uid} onDone={p => setOpen({ paper: p.id })} onCancel={() => setOpen({})} onCheck={onCheck} /></Page>;
   const shown = papers?.filter(p => list !== 'mine' || p.mine);
   return <Page title="Peer Review" lead="Open review with a public history. See who checked the work, what they checked, and whether anyone got the same result." onBack={onBack}>
+    <div style={{ marginBottom: 20 }}><Asked uid={uid} onOpen={paper => setOpen({ paper })} /></div>
     <div style={{ ...row, marginBottom: 20 }}>
       <Button variant="primary" icon={<Plus />} disabled={!uid} onClick={() => setOpen({ submit: true })}>Submit your work</Button>
       <Button icon={<FileCheck2 />} onClick={onCheck}>Open Integrity Desk</Button>

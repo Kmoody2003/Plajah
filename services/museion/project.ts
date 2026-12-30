@@ -4,7 +4,8 @@ import { digestOf, type LedgerEntry } from './ledger';
 import { contributors, type Claim, type Contributor, type Past } from './credit';
 import type { Approval, CampusShare, Person } from './campus';
 import type { Origin } from './osf';
-import type { Protocol, ReviewerLink, Sample, SharedDoc, Sign } from './lab';
+import type { Box, Protocol, ReviewerLink, Sample, SharedDoc, Sign } from './lab';
+import type { AiWork } from './aiwork';
 
 export const STAGES = [['QUESTION', 'Question'], ['PLAN', 'Plan'], ['COLLECT', 'Collect'], ['ANALYSE', 'Analyse'], ['WRITE', 'Write'], ['REVIEW', 'Review'], ['SHARE', 'Share']] as const;
 export type Stage = (typeof STAGES)[number][0];
@@ -74,7 +75,7 @@ export interface Project {
   /** everyone who has left; never shortened */ past?: Past[]; claims?: Claim[]; /** sets of readings typed in, by person */ hand?: Record<string, number>;
   /** ethics and other approvals, kept after they end */ approvals?: Approval[]; /** research offices the lead shared this with, past ones included */ campuses?: CampusShare[];
   /** where it was before, and everyone credited there */ origin?: Origin;
-  /** the working side: see lab.ts */ room?: boolean; docs?: SharedDoc[]; signs?: Sign[]; protocols?: Protocol[]; samples?: Sample[]; sampleNo?: number; reviewer?: ReviewerLink;
+  /** the working side: see lab.ts */ room?: boolean; docs?: SharedDoc[]; signs?: Sign[]; protocols?: Protocol[]; samples?: Sample[]; boxes?: Box[]; /** what AI did here, and who checked it */ ai?: AiWork[]; sampleNo?: number; reviewer?: ReviewerLink;
 }
 export interface ProjectView extends Omit<Project, 'inviteCode' | 'members' | 'sourceIds' | 'past' | 'hand'> { role: Role | null; inviteCode?: string; /** Null when Plan could not be reached. */ tasks: Task[] | null; planId?: string; members: (Omit<Member, 'uid'> & { uid?: string; me: boolean })[]; sources: SourceView[]; people: Contributor[] }
 export interface ProjectCard { id: string; title: string; question: string; discipline: string; updatedAt: number; lead: string; people: number; stage: Stage; role?: Role }
@@ -91,7 +92,7 @@ export function stageOf(p: Pick<Project, 'plans' | 'figures' | 'links' | 'visibi
 export function projectView(p: Project, sources: Source[], uid: string | null, tasks: Task[] | null = [], about: Map<string, Person> = new Map()): ProjectView {
   const me = p.members.find(m => m.uid === uid) ?? null, { inviteCode, sourceIds: _s, past: _p, hand: _h, ...rest } = p;
   delete rest.sampleNo; if (rest.reviewer) { if (me?.role === 'LEAD') rest.reviewer = { ...rest.reviewer, hash: '' }; else delete rest.reviewer; }
-  if (!me) { delete rest.room; delete rest.docs; delete rest.signs; delete rest.samples; }
+  if (!me) { delete rest.room; delete rest.docs; delete rest.signs; delete rest.samples; delete rest.boxes; }
   // Only the team sees people OSF left out of the citation.
   if (rest.origin && !me) rest.origin = { ...rest.origin, people: rest.origin.people.filter(x => x.cited) };
   return {
@@ -113,8 +114,16 @@ export function requestView(r: HelpRequest, uid: string | null): RequestView {
   const { uid: owner, hidden: _h, answers, ...rest } = r, mine = !!uid && owner === uid, live = answers.filter(a => !a.hidden);
   return { ...rest, mine, answerCount: live.length, answers: live.filter(a => mine || r.kind === 'QUESTION' || a.uid === uid).map(({ uid: u, hidden: _x, ...a }) => ({ ...a, mine: u === uid })) };
 }
+export interface Reviewer { uid: string; name: string; headline: string; place: string; reasons: string[]; asked?: { at: number; said?: 'NO' } }
+export interface ReviewAsk { paperId: string; title: string; from: string; at: number; to: string; toName: string; by: string; said?: 'NO' }
 export interface Profile { uid: string; name: string; headline: string; place: string; disciplines: string[]; skills: string[]; helps: HelpKind[]; open: 'YES' | 'NO'; at: number }
 const words = (s: string[]) => new Set(s.flatMap(x => x.toLowerCase().split(/[^\p{L}\p{N}]+/u)).filter(x => x.length > 2));
+/** Why someone could review a paper, in words. Every word of a skill has to be in the paper's title or summary, so "data" alone never makes a match. */
+export function fitPaper(p: Profile, paper: { discipline: string; text: string }): { points: number; reasons: string[] } | null {
+  if (p.open !== 'YES' || !p.helps.includes('REVIEWER')) return null; const bare = (w: string) => w.replace(/(?<=\w{3})(es|s)$/, ''), all = new Set([...words([paper.text])].map(bare));
+  const knows = p.skills.filter(s => { const w = [...words([s])].map(bare); return w.length > 0 && w.every(x => all.has(x)); }), field = p.disciplines.includes(paper.discipline); if (!field && !knows.length) return null;
+  return { points: (field ? 3 : 0) + knows.length * 2, reasons: [...(field ? ['Works in this field'] : []), ...knows.map(k => `Knows ${k}, which your paper is about`)] };
+}
 /** Why someone fits, in words. No hidden score is ever shown as a rating of a person. */
 export function fit(p: Profile, r: Pick<HelpRequest, 'kind' | 'discipline' | 'skills'>): { points: number; reasons: string[] } | null {
   if (!p.helps.includes(r.kind)) return null;

@@ -50,6 +50,14 @@ OSF Projects become read-only on 19 February 2027. `services/museion/osf.ts` rea
 - **Statistics** (`services/stats/`): expected answers in `tests/fixtures/stats-r.json` came from R.
 - Chat, calls and shared documents need real accounts, so the lab only shows the sign-in message.
 
+## Tools for a subject in Tutto
+
+- The sets, their tools and the guess live in `services/tela/toolSets.ts`. The row, the full list and the windows are in `components/tela/tools/`.
+- Calm first. The row shows one set at a time and never cuts a tool in half. The rest is under More.
+- The guess runs on the device and says why. It only shows a set by itself when it is sure and the person has used that set before.
+- Citations are text runs that carry their source keys, so numbers and the list can be redone at any time (`services/tela/citations.ts`).
+- A reviewer match gives reasons in words, never a score, and leaves out co-authors and project teammates.
+
 ## Run it
 
 Lab: `museion-lab` in `.claude/launch.json`, then `http://127.0.0.1:3421/museion-lab.html#hub`. Its data is in memory.

@@ -28,6 +28,8 @@
 .mu-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .mu-chip { min-height: 44px; padding: 0 16px; border-radius: 99px; border: 2px solid #12080a; background: transparent; color: #12080a; font: 600 15px Inter, sans-serif; cursor: pointer; white-space: nowrap; }
 .mu-hero .mu-chip[aria-pressed=true] { background: #12080a; color: #fff; }
+.mu-chip:not(.mu-hero *) { border: 1px solid var(--pj-border); color: inherit; font-size: 14px; background: var(--pj-glass-2, rgba(255,255,255,.05)); }
+.mu-chip[aria-pressed=true]:not(.mu-hero *) { border-color: var(--pj-cyan); box-shadow: inset 0 0 0 1px var(--pj-cyan); }
 .mu :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 3px solid var(--pj-cyan, #00DAF3); outline-offset: 2px; }
 .mu-hero :is(button, a):focus-visible { outline-color: #12080a; box-shadow: 0 0 0 2px #fff; }
 
@@ -64,6 +66,13 @@ button.mu-box { border: 0; color: inherit; font: inherit; text-align: left; curs
 .mu-code { display: block; white-space: pre; overflow-x: auto; background: #020202; color: #e8e6f0; border-radius: 12px; padding: 14px; font: 13px/1.6 ui-monospace, Consolas, monospace; }
 .mu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .mu-table :is(th, td) { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--pj-border); font-weight: 400; }
+/* Freezer boxes */
+.mu-cells { display: grid; gap: 3px; margin-top: 12px; overflow-x: auto; max-width: 900px; padding: 2px; }
+.mu-cells i { display: grid; place-items: center; font: 600 12px Inter, sans-serif; color: var(--on-surface-variant); min-height: 20px; }
+.mu-cells button { min-width: 0; height: 44px; border: 1px solid color-mix(in srgb, currentColor 24%, transparent); border-radius: 8px; background: transparent; color: inherit; font: 500 11px/1.15 Inter, sans-serif; padding: 2px 3px; overflow: hidden; overflow-wrap: anywhere; cursor: pointer; }
+.mu-cells button[data-full] { background: var(--pj-glass-4); border-color: transparent; font-weight: 600; }
+.mu-cells button:hover:not(:disabled) { border-color: var(--pj-cyan); }
+.mu-cells button[aria-pressed=true], .mu-cells button[data-lit] { outline: 3px solid var(--pj-cyan); outline-offset: -1px; }
 .mu-reader { position: fixed; inset: 0; z-index: 400; background: #0b0a0d; color: #fff; display: flex; flex-direction: column; }
 .mu-reader header { display: flex; gap: 12px; align-items: center; padding: max(10px, env(safe-area-inset-top)) 16px 10px; }
 

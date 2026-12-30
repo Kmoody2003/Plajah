@@ -1,0 +1,33 @@
+/* Looking at a file: sequences, 3D models and the window they open in. Always dark, like the readers it holds. */
+.sq { color: #fff; }
+.sq h3 { margin: 0; font: 700 20px/1.2 Outfit, sans-serif; overflow-wrap: anywhere; }
+.sq-over { overflow-x: auto; margin: 12px 0; }
+.sq-map { display: block; width: 100%; max-height: 384px; }
+.sq-map text, .sq-gel text { fill: rgba(255,255,255,.82); font: 500 11.5px Inter, sans-serif; }
+.sq-map .sq-big { fill: #fff; font: 700 15px Outfit, sans-serif; }
+.sq-hit { cursor: pointer; }
+.sq-hit:hover { opacity: .75; }
+.sq-letters { overflow-x: auto; font: 14px/1.75 ui-monospace, Consolas, monospace; background: rgba(0,0,0,.35); border-radius: 12px; padding: 12px 14px; color: #fff; }
+.sq-letters div { white-space: pre; }
+.sq-letters i { display: inline-block; width: 8ch; margin-right: 2ch; text-align: right; font-style: normal; color: rgba(255,255,255,.62); user-select: none; }
+.sq-letters code { font: inherit; }
+.sq-letters span { border-bottom: 2px solid transparent; }
+.sq-letters .f0 { border-color: #8ab4ff; } .sq-letters .f1 { border-color: #ffb86b; } .sq-letters .f2 { border-color: #7ee0b8; } .sq-letters .f3 { border-color: #f49ac1; } .sq-letters .f4 { border-color: #d0bcff; } .sq-letters .f5 { border-color: #e6d36a; }
+.sq-letters .hit { background: #ffd36b; color: #1b1026; }
+.sq-letters .on { background: #00DAF3; color: #06181b; }
+.sq-sel { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.sq-sel > span { flex: 1 1 200px; }
+.sq-trace { position: relative; overflow-x: auto; background: #0b0a10; border-radius: 12px; margin: 10px 0; }
+.sq-trace canvas { position: sticky; left: 0; display: block; }
+.sq-key { display: flex; gap: 16px; }
+.sq-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.sq-cut { overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.sq-gel { width: 260px; max-width: 100%; display: block; margin-bottom: 12px; }
+.sq-drop { border: 2px dashed rgba(255,255,255,.28); border-radius: 18px; padding: 28px 22px; text-align: center; }
+.sq-drop[data-over] { border-color: #00DAF3; background: rgba(0,218,243,.08); }
+.sq-drop h3 { margin: 0; font: 700 20px Outfit, sans-serif; }
+.sq-drop p { margin: 8px 0 16px; }
+.fv { height: 100%; min-height: 300px; display: flex; flex-direction: column; }
+.fv > .fv-in { flex: 1; min-height: 0; overflow: auto; }
+.fv-3d { position: relative; height: 100%; min-height: 320px; border-radius: 14px; overflow: hidden; background: #0e0c14; touch-action: none; }
+.fv-3d p { position: absolute; left: 14px; bottom: 8px; margin: 0; }

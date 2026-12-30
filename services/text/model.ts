@@ -69,6 +69,12 @@ export interface CharAttrs {
   bookmarks?: string[];
   /** Generated inline content on a U+FFFC object: note references, page numbers, cross-references. */
   field?: FieldSpec;
+  /** A citation: keys into the document's reference list, and the words it was given. Words edited by hand no longer match and are left alone. */
+  cite?: { keys: string[]; text: string };
+  /** A line of the reference list, and the words it was given. */
+  refItem?: { key: string; text: string };
+  /** An equation's LaTeX source, with the words shown for it. */
+  tex?: { src: string; text: string };
 }
 
 /** Who changed what, when (track changes). */
@@ -442,8 +448,10 @@ export function runAt(p: Paragraph, offset: number): Run {
  *  pending deletion/format-change mark (those belong to the run, not to what is typed next). */
 export function typingFormat(r: Pick<Run, 'styleId' | 'attrs'>): Pick<Run, 'styleId' | 'attrs'> {
   const a = r.attrs;
-  if (!a || !(a.object || a.field || a.del || a.fmt)) return r;
-  const { object: _o, field: _f, del: _d, fmt: _m, ...rest } = a;
+  if (!a || !(a.object || a.field || a.del || a.fmt || a.cite || a.refItem || a.tex)) return r;
+  // What comes after a raised citation number goes back to the line.
+  const { object: _o, field: _f, del: _d, fmt: _m, cite, refItem: _r, tex: _t, ...rest } = a;
+  if (cite) delete rest.position;
   return { styleId: r.styleId, attrs: Object.keys(rest).length ? rest : undefined };
 }
 

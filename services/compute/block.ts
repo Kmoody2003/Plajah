@@ -1,5 +1,6 @@
 // What a Compute block holds inside a Tutto document, and how to run one. No screen code.
 import type { TelaComputeCell, TelaComputeDevice, TelaDoc } from '../../types';
+import { DIAGRAMS, diagramCode } from './blocks';
 import type { BoxFile } from './box';
 import { langOf, type Lang } from './langs';
 import type { Around, Output } from './run';
@@ -39,6 +40,10 @@ export function runBlock(cells: RunCell[], around: Around, on: RunOn, limitMs = 
 
 export interface Example { id: string; title: string; line: string; field: string[]; cells: () => TelaComputeCell[] }
 export const EXAMPLES: Example[] = [
+  { id: 'algebra', title: 'Exact algebra, step by step', line: 'Solve, factor, slopes and areas, with exact answers and the working.', field: ['mathematics', 'physics', 'engineering', 'chemistry'], cells: () => [
+    noteCell('Write the maths as you would by hand, inside quotes. Every answer is checked before it is shown.'), codeCell("solve('x^2 - 5x + 6 = 0')\nsolve('x + y = 10, x - y = 4')\nfactor('x^3 + 2x^2 - x - 2')"), codeCell("slope = diff('x^2 sin x')\narea = integrate('x^2 sin x')\nbetween = integrate('x^2 sin x', 0, pi)\nlimit('sin(3x)/x', 0)"), codeCell("f = tofunction('x^2 sin x');\nx = linspace(0, pi, 200);\nplot(x, f(x))\ntitle('The curve')")] },
+  { id: 'diagram', title: 'Cruise control as a block diagram', line: 'Join blocks with wires and watch a controller hold a car’s speed.', field: ['engineering', 'physics', 'mathematics', 'cs'], cells: () => [
+    noteCell('The car is set to 25 metres a second and meets a hill after 30 seconds. Tap a block to change its numbers.'), codeCell(diagramCode(DIAGRAMS[0])), codeCell("% The chart called speed has two lines: the car and its target\nslowest_on_hill = min(drive.speed(drive.t > 30, 1))\nfinal_speed = drive.speed(end, 1)")] },
   { id: 'python', title: 'Compare two groups in Python', line: 'pandas and SciPy: a table, a test and a chart.', field: ['data', 'biology', 'medicine', 'psychology'], cells: () => [
     codeCell("import pandas as pd\nfrom scipy import stats\n\nplants = pd.DataFrame({\n    'light': ['window'] * 6 + ['lamp'] * 6,\n    'height': [14.1, 15.3, 13.8, 16.0, 14.9, 15.5, 17.2, 18.1, 16.8, 17.9, 18.6, 17.4],\n})\nplants.groupby('light')['height'].agg(['mean', 'std', 'count'])", 'python'),
     codeCell("window = plants[plants.light == 'window'].height\nlamp = plants[plants.light == 'lamp'].height\ntest = stats.ttest_ind(lamp, window, equal_var=False)\nprint(f'Difference {lamp.mean() - window.mean():.2f} cm, p = {test.pvalue:.4f}')", 'python'),

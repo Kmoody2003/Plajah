@@ -27,6 +27,47 @@ The library is in `data/museion/templates/`. A block starts with `# fields | com
 
 `play(5)` plays a chart over 5 seconds, `animate(x, Y)` shows each column of Y in turn, `axis equal` keeps circles round, and `simulate('bridge')` shows a Plajah Build simulation.
 
+## Exact algebra (`algebra.ts`, `algebraCore.ts`)
+
+Maths in quotes is worked out exactly, with fractions of any size. No package, no AI, no network.
+
+```
+solve('x^2 - 5x + 6 = 0')          [t, n] = solve(…) also gives the numbers as a column
+simplify('…')  expand('…')  factor('…')
+diff('x^3')  diff('x^4', 2)        the slope; diff([1 4 9]) still means differences
+integrate('x^2')  integrate('x^2', 0, 3)      integral('…') does the same; integral(@…) is still numeric
+limit('sin(x)/x', 0)  limit('1/x', 0, 'left')  limit('(1+1/x)^x', inf)
+taylor('e^x', 0, 4)                around 0, up to the 4th power
+tonumber('sqrt 2')  tofunction('x^2 + 1')     a number, or a function to plot
+```
+
+With several letters, name one: `diff('a^2 x', 'a')`. Every answer is text, so it can go into the next function. `Output.worked` carries the typeset form, the decimal value and the steps. `Typeset.tsx` draws it with the browser's own MathML.
+
+Answers are checked before they are shown: roots are put back, integrals are differentiated, and forms are compared at many points. When it can't find or check an answer, it says so. `log` and `ln` both mean the natural logarithm; `log10` is base ten. `AlgebraDesk.tsx` is the same thing without code: `<AlgebraDesk start onInsert onKeep />`.
+
+It does not do inequalities, complex answers, equations of degree three or more with letters as coefficients, or systems with sines and cosines. Some areas have no formula, such as e^(-x^2); between two ends they come as a rounded number.
+
+## Block diagrams (`blocks.ts`, `BlockDiagram.tsx`)
+
+A diagram is text inside an ordinary cell, one block a line: name, kind, settings, `<-` inputs, `@` place.
+
+```
+loop = diagram([
+  'run 20 step 0.05 in seconds'
+  'target: constant value 1'
+  'error: sum signs +- <- target, out'
+  'control: pid p 2 i 1 d 0 <- error'
+  'out: transfer top 1 bottom 1 1 <- control'
+  'result: scope <- out, target'
+]);
+```
+
+`TelaCompute` shows the editor for any cell with such a call. The code around it is left alone. `loop.t` holds the times and `loop.result` one column for each line of that chart. A table block can take numbers from the cell: `diagram([…], wind=[t v])`.
+
+It runs fixed-step Runge-Kutta (fourth order). Steps begin and end where a source jumps, and where a switch or thermostat changes over, so no step crosses a jump. The step is halved until halving again changes nothing visible (0.1%), up to 64 times; if that is not enough, it says so. Blocks that feed each other at once are refused, with their names.
+
+Limits: 200 blocks, 100,000 steps, one signal for each wire. No diagrams inside diagrams and no sampled (discrete-time) blocks.
+
 ## Dating (`services/compute/dating.ts`)
 
 - Radiocarbon curves: IntCal20, SHCal20 and Marine20, packed in `curves.ts` from the files at intcal.org. The IntCal20 paper is CC BY. The files carry no licence of their own, so confirm the terms with intcal.org before release. The credit line under each result must stay.
@@ -35,9 +76,15 @@ The library is in `data/museion/templates/`. A block starts with `# fields | com
 - There is no curve for carbon after 1950, and no archaeomagnetic dating, which needs a regional curve.
 - Potassium-argon uses the 1977 constants (Steiger and Jäger), uranium-thorium the 2013 half-lives (Cheng), rubidium-strontium 1.3972e-11 (Villa 2015).
 
+## Statistics (`services/stats`)
+
+- `power.ts`: sample size, power and the smallest difference a study could find. Two-sided tests, equal spread.
+- `mixed.ts`: the same subjects measured many times. One level of grouping, one random slope, up to 20,000 rows. Checked against R's lme4 and lmerTest.
+- Not covered: groups inside groups, yes/no outcomes, and comparing pairs after a category.
+
 ## Tests
 
-`tests/templates.test.ts` takes about 40 seconds. Set `TEMPLATES_PART=1/4` to `4/4` to run its parts side by side. See also `compute`, `buildSims` and `liveSims`.
+`tests/templates.test.ts` takes about 40 seconds. Set `TEMPLATES_PART=1/4` to `4/4` to run its parts side by side. See also `compute`, `algebra`, `blocks`, `buildSims` and `liveSims`.
 
 ## Limits
 

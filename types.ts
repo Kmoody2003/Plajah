@@ -8831,6 +8831,8 @@ export interface TelaDoc {
   living?: import('./services/living/contracts').LivingBook;
   /** Self-description of a published picture book, comic, or graphic novel: who wrote it, under what licence, for what ages, and how it was made. */
   publication?: { kind: 'picture-book' | 'comic-book' | 'manga' | 'graphic-novel'; bookId: string; templateId: string; author: string; license: string; licenseId?: string; ageMin: number; ageMax: number; language: string; aiDisclosure: string; pageCount: number };
+  /** The works this document cites and the citation style it uses (services/tela/citations). Kept in the document so a shared copy is complete. */
+  sources?: { style: string; refs: import('./services/museion/refs').Ref[] };
   /** Print production spec (trim, bleed, press condition, binding, marks, spots). See services/print. */
   print?: import('./services/print/types').DocPrintSpec;
   /** Periodical issue this doc lays out (services/publication). */

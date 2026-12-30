@@ -63,11 +63,21 @@ The only social platform with a dedicated science layer across 15 disciplines:
 
 **Moving from OSF:** Paste an OSF project's address and its people, components, wiki, file list, history and registered plans come into a Museion project. Everyone credited on OSF stays credited, and files can be copied to Plajah Drive and matched to OSF's fingerprints.
 
-**Statistics:** Guided tests, analysis of variance, 22 fitted curves, survival curves, counts and correlation, with figures, a methods sentence and R code. Checked against R.
+**Statistics:** Guided tests, analysis of variance, 22 fitted curves, survival curves, counts and correlation, mixed models for repeated measures, and sample size planning, with figures, a methods sentence and R code. Checked against R.
+
+**Tools for your subject (Tutto):** One row above the page holds only the tools for what you are making: everyday, creative, teaching, research, maths, science or engineering. Tutto can suggest the set from the words on the page, on the device, and says why. Every other tool is under More.
+
+**Citing and LaTeX (Tutto):** Type @ to cite while writing. Ten journal styles, a reference list that keeps itself right, equations, and LaTeX out with its .bib and pictures.
+
+**Files, DNA and freezers:** Files open inside the project, including 3D models and DNA sequences. Boxes, racks and plates are drawn place by place.
+
+**Assemblies (Build, CAD room):** Standard bolts, bearings, gears, motors and frame parts, joined with moving joints, with a clash check, a parts list with weights, and STL, 3MF or GLB out.
+
+**Reviewers and AI use:** Papers are matched to people who offered to review, with reasons and no scores. AI use is recorded and turned into the statement journals ask for.
 
 **Moving from Prism:** Brings LaTeX projects from an OpenAI export or an Overleaf zip into Museion and Tutto.
 
-**Compute:** Live maths, Python and R in Tutto documents and in Museion, with 169 ready-made formulas across all 16 fields, a dating toolset (radiocarbon calibration, layers in order, tree rings, luminescence, argon, uranium, calendars) and Plajah Build simulations in 3D. See `docs/COMPUTE.md`.
+**Compute:** Live maths, exact algebra with its steps, block diagrams, Python and R in Tutto documents and in Museion, with 169 ready-made formulas across all 16 fields, a dating toolset (radiocarbon calibration, layers in order, tree rings, luminescence, argon, uranium, calendars) and Plajah Build simulations in 3D. See `docs/COMPUTE.md`.
 
 **Drawings from the archives:** Measured drawings, patents, 3D scans and NASA reports from open archives, opened at full size, traced to scale in Plajah Build and built in 3D from a floor plan, elevations or a part's views, then tested in wind, shaking or under load.
 

@@ -29,6 +29,9 @@ function bridgeHoles(outer: P2[], holes: P2[][]): P2[] {
     let best = -1, bd = Infinity;
     for (let i = 0; i < ring.length; i++) {
       const V = ring[i]; if (V[0] < M[0] - 1e-12) continue; const d = Math.hypot(V[0] - M[0], V[1] - M[1]); if (d >= bd) continue;
+      // A corner reached twice (by an earlier bridge) has two sides: take the one the hole is on.
+      const A = ring[(i - 1 + ring.length) % ring.length], B = ring[(i + 1) % ring.length], left = (p: P2, q: P2, r: P2) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 1e-12;
+      if (left(A, V, B) ? !(left(A, V, M) && left(V, B, M)) : !(left(A, V, M) || left(V, B, M))) continue;
       let blocked = false;
       for (let j = 0; j < ring.length && !blocked; j++) { const a = ring[j], b = ring[(j + 1) % ring.length]; if (j === i || (j + 1) % ring.length === i) continue; if (segCross(M, V, a, b)) blocked = true; }
       if (!blocked) { bd = d; best = i; }

@@ -64,6 +64,7 @@ import {
   Unlock,
   Users,
   X,
+  Atom,
 } from 'lucide-react';
 import type {
   TelaDocMeta,
@@ -963,6 +964,8 @@ export interface TuttoMobileToolDockProps {
   onAddShape: (kind: 'RECT' | 'CIRCLE' | 'STAR' | 'CALLOUT') => void;
   onImageTool: () => void;
   onDrawTool: () => void;
+  /** Research, maths, science and the other subject tools. */
+  onSubjectTools: () => void;
   onForgeAI: () => void;
   onOpenLayers: () => void;
   onOpenStyle: () => void;
@@ -979,6 +982,7 @@ export const TuttoMobileToolDock: React.FC<TuttoMobileToolDockProps> = ({
   onAddShape,
   onImageTool,
   onDrawTool,
+  onSubjectTools,
   onForgeAI,
   onOpenLayers,
   onOpenStyle,
@@ -1037,6 +1041,16 @@ export const TuttoMobileToolDock: React.FC<TuttoMobileToolDockProps> = ({
       onClick: () => {
         setShapesMenuOpen(false);
         onDrawTool();
+      },
+    },
+    {
+      id: 'subject',
+      label: 'Tools',
+      icon: <Atom size={18} />,
+      active: false,
+      onClick: () => {
+        setShapesMenuOpen(false);
+        onSubjectTools();
       },
     },
     {

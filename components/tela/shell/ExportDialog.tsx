@@ -13,6 +13,7 @@ export interface ExportActions {
   printPage: () => void;
   printAll: () => void;
   documentAs: (format: DocFormat) => void;
+  latex: () => void;
   pageHtml: () => void;
   pageSvg: () => void;
   pagePng: () => void;
@@ -40,6 +41,7 @@ export const ExportDialog: React.FC<{ actions: ExportActions; onClose: () => voi
         ext: f.ext, icon: <FileText size={15} />, run: () => a.documentAs(f.format),
         disabledReason: a.hasDocumentPages ? undefined : 'Add a document page to export this format',
       })),
+      { id: 'latex', label: 'LaTeX', detail: 'For Overleaf and journals: the .tex, the .bib and the pictures', ext: 'zip', icon: <FileText size={15} />, run: a.latex, disabledReason: a.hasDocumentPages ? undefined : 'Add a document page to export this format' },
       { id: 'tela', label: 'Tela file', detail: 'The whole document, to open in Tela anywhere', ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
     ]
     : [

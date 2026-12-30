@@ -1,11 +1,12 @@
 // The lab notebook: pages written in Tutto and signed here, protocols the team follows, and samples with codes that scan.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Printer } from 'lucide-react';
 import { Button, Input, Textarea } from '../../ui';
 import type { Project } from '../../../services/museion/client';
-import { DOCS, type Protocol, type Sample, type SharedDoc } from '../../../services/museion/lab';
+import { DOCS, inBox, whereIs, type Protocol, type Sample, type SharedDoc } from '../../../services/museion/lab';
+import { Boxes } from './Boxes';
 import { code128Svg } from '../../../services/code128';
-import { Badge, Problem, when, whenExact } from '../research/parts';
+import { Badge, Problem, Select, when, whenExact } from '../research/parts';
 import { openDoc, readPage, shareDoc, startDoc, writtenFor } from './tools';
 
 type P = Project['project']; type Act = (what: string, b: object) => Promise<P>;
@@ -55,21 +56,25 @@ function printLabels(list: Sample[]) {
   d.open(); d.write(`<!doctype html><title>Labels</title><style>@page{margin:10mm}body{margin:0;font:10pt system-ui,sans-serif;color:#000;display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}div{break-inside:avoid;border:1px solid #bbb;padding:3mm;text-align:center;overflow:hidden}svg{width:100%;height:12mm}b{display:block}</style>${list.map(s => `<div>${code128Svg(s.code, { height: 44, moduleW: 2 })}<b>${esc(s.code)}</b>${esc(s.name)}</div>`).join('')}`); d.close();
   f.contentWindow!.focus(); f.contentWindow!.print(); setTimeout(() => f.remove(), 60_000);
 }
-const Samples: React.FC<{ p: P; can: boolean; act: Act }> = ({ p, can, act }) => {
-  const [find, setFind] = useState(''), [adding, setAdding] = useState(''), [open, setOpen] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(''), go = run(setErr, setBusy), all = p.samples ?? [], q = find.trim().toLowerCase(), hits = useMemo(() => [...all].reverse().filter(s => !q || [s.code, s.name, s.kind, s.place, s.from].some(v => v?.toLowerCase().includes(q))), [all, q]);
+const Samples: React.FC<{ p: P; can: boolean; act: Act; onShow: (s: Sample) => void }> = ({ p, can, act, onShow }) => {
+  const boxes = p.boxes ?? [], [box, setBox] = useState(''), [find, setFind] = useState(''), [adding, setAdding] = useState(''), [open, setOpen] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(''), go = run(setErr, setBusy), all = p.samples ?? [], q = find.trim().toLowerCase(), hits = useMemo(() => [...all].reverse().filter(s => !q || [s.code, s.name, s.kind, whereIs(s, p.boxes), s.from].some(v => v?.toLowerCase().includes(q))), [all, q, p.boxes]);
   // A scanner types the code and presses Enter.
   const scan = (e: React.FormEvent) => { e.preventDefault(); const s = all.find(x => x.code.toLowerCase() === q); if (s) setOpen(s.code); };
   return <section style={{ marginTop: 44 }}><div className="mu-row" style={{ justifyContent: 'space-between' }}><h2>Samples</h2><div className="mu-row">{hits.length > 0 && <Button icon={<Printer />} variant="ghost" onClick={() => printLabels(hits.filter(s => !s.ended).slice(0, 300).reverse())}>Print labels</Button>}{can && !adding && <Button onClick={() => setAdding('new')}>Add samples</Button>}</div></div>
-    {adding && <form className="mu-box mu-form" style={{ marginTop: 12 }} onSubmit={e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)); void go('add', async () => { await act('samples', { ...f, ...(adding !== 'new' ? { from: adding } : {}) }); setAdding(''); }); }}>
-      {adding !== 'new' && <p>Taken from {adding}</p>}<Input name="name" label="Name" placeholder="Welded section" required maxLength={120} autoFocus /><Input name="count" label="How many?" type="number" min={1} max={96} defaultValue={1} /><Input name="kind" label="What is it? (optional)" placeholder="Steel, blood, soil" maxLength={80} /><Input name="place" label="Where is it? (optional)" placeholder="Freezer 2, shelf 3" maxLength={160} />
+    {adding && <form className="mu-box mu-form" style={{ marginTop: 12 }} onSubmit={e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)); void go('add', async () => { await act('samples', { ...f, ...(box ? { box } : {}), ...(adding !== 'new' ? { from: adding } : {}) }); setAdding(''); }); }}>
+      {adding !== 'new' && <p>Taken from {adding}</p>}<Input name="name" label="Name" placeholder="Welded section" required maxLength={120} autoFocus /><Input name="count" label="How many?" type="number" min={1} max={96} defaultValue={1} /><Input name="kind" label="What is it? (optional)" placeholder="Steel, blood, soil" maxLength={80} />{boxes.length > 0 && <Select label="Put them in a box?" value={box} onChange={setBox} options={{ '': 'No box', ...Object.fromEntries(boxes.map(b => [b.id, `${b.name}, ${b.rows * b.cols - inBox(all, b.id).size} free`])) }} />}{!box && <Input name="place" label="Where is it? (optional)" placeholder="Freezer 2, shelf 3" maxLength={160} />}
       <Problem>{err}</Problem><div className="mu-row"><Button type="submit" variant="primary" loading={busy === 'add'}>Add</Button><Button variant="ghost" onClick={() => setAdding('')}>Cancel</Button></div></form>}
     {all.length > 0 && <form onSubmit={scan} style={{ margin: '14px 0', maxWidth: 420 }}><Input label="Find or scan" value={find} onChange={e => setFind(e.target.value)} /></form>}
-    {hits.slice(0, 60).map(s => <div key={s.code} className="mu-line" style={{ display: 'block' }}><div className="mu-row"><div style={{ flex: '1 1 220px' }}><b>{s.name}</b> <span className="mu-dim">{s.code}</span><p className="mu-dim" style={{ fontSize: 14 }}>{[s.kind, s.place, s.from && `from ${s.from}`, s.ended && `${s.ended.end}, ${when(s.ended.at)}`].filter(Boolean).join(' · ') || `${s.by}, ${when(s.at)}`}</p></div>{can && !s.ended && <Button variant="ghost" aria-expanded={open === s.code} onClick={() => setOpen(open === s.code ? '' : s.code)} aria-label={`Change ${s.name}`}>Change</Button>}</div>
+    {hits.slice(0, 60).map(s => <div key={s.code} className="mu-line" style={{ display: 'block' }}><div className="mu-row"><div style={{ flex: '1 1 220px' }}><b>{s.name}</b> <span className="mu-dim">{s.code}</span><p className="mu-dim" style={{ fontSize: 14 }}>{[s.kind, !s.ended && whereIs(s, boxes), s.from && `from ${s.from}`, s.ended && `${s.ended.end}, ${when(s.ended.at)}`].filter(Boolean).join(' · ') || `${s.by}, ${when(s.at)}`}</p></div>{s.box && !s.ended && <Button variant="ghost" onClick={() => onShow(s)} aria-label={`Show ${s.name} in its box`}>Show</Button>}{can && !s.ended && <Button variant="ghost" aria-expanded={open === s.code} onClick={() => setOpen(open === s.code ? '' : s.code)} aria-label={`Change ${s.name}`}>Change</Button>}</div>
       {open === s.code && !s.ended && can && <div className="mu-box" style={{ marginTop: 10 }}><div style={{ background: '#fff', borderRadius: 8, padding: 8, width: 'fit-content', maxWidth: '100%', overflow: 'auto' }} dangerouslySetInnerHTML={{ __html: code128Svg(s.code, { height: 44, moduleW: 2 }) }} />
-        <form className="mu-row" style={{ alignItems: 'flex-end', marginTop: 12 }} onSubmit={e => { e.preventDefault(); const place = new FormData(e.currentTarget).get('place'); void go('move', async () => { await act('samples', { code: s.code, place }); setOpen(''); }); }}><Input name="place" label="Where is it now?" defaultValue={s.place} required /><Button type="submit" loading={busy === 'move'}>Move it</Button></form>
+        <form className="mu-row" style={{ alignItems: 'flex-end', marginTop: 12 }} onSubmit={e => { e.preventDefault(); const place = new FormData(e.currentTarget).get('place'); void go('move', async () => { await act('samples', { code: s.code, place }); setOpen(''); }); }}><Input name="place" label="Where is it now?" defaultValue={whereIs(s, boxes)} required /><Button type="submit" loading={busy === 'move'}>Move it</Button></form>
         <form className="mu-row" style={{ alignItems: 'flex-end', marginTop: 12 }} onSubmit={e => { e.preventDefault(); const end = new FormData(e.currentTarget).get('end'); void go('end', async () => { await act('samples', { code: s.code, end }); setOpen(''); }); }}><Input name="end" label="Used up, broken or thrown away?" placeholder="Used in test 4" required /><Button type="submit" loading={busy === 'end'}>Mark it</Button></form>
         <Button style={{ marginTop: 12 }} variant="ghost" onClick={() => setAdding(s.code)}>Take a sample from this one</Button><Problem>{err}</Problem></div>}</div>)}
     {hits.length > 60 && <p className="mu-dim">Showing 60 of {hits.length.toLocaleString()}. Type to narrow it down.</p>}{!all.length && !adding && <p className="mu-dim" style={{ marginTop: 10 }}>No samples yet. Each one gets a code you can print and scan.</p>}{all.length > 0 && !hits.length && <p className="mu-dim">Nothing matches.</p>}</section>;
 };
-export const Notebook: React.FC<{ p: P; uid: string; can: boolean; act: Act }> = o => <><Pages {...o} /><Protocols {...o} /><Samples {...o} /></>;
+const Kept: React.FC<{ p: P; can: boolean; act: Act }> = o => {
+  const [open, setOpen] = useState(''), [lit, setLit] = useState(''), map = useRef<HTMLDivElement>(null);
+  return <><div ref={map}><Boxes {...o} open={open} lit={lit} onOpen={id => { setOpen(id); setLit(''); }} /></div><Samples {...o} onShow={s => { setOpen(s.box!); setLit(s.code); map.current?.scrollIntoView({ block: 'nearest' }); }} /></>;
+};
+export const Notebook: React.FC<{ p: P; uid: string; can: boolean; act: Act }> = o => <><Pages {...o} /><Protocols {...o} /><Kept {...o} /></>;
 export const docKind = (d: SharedDoc) => DOCS[d.kind];

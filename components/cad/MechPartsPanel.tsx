@@ -9,7 +9,7 @@ const DIM = 'rgba(255,255,255,.5)';
 export default function MechPartsPanel({ current, params, onPick, onParams }: { current: MechPart | null; params: Record<string, number | string>; onPick: (p: MechPart) => void; onParams: (p: Record<string, number | string>) => void }) {
   const [q, setQ] = useState('');
   const groups = useMemo(() => {
-    const list = MECH_PARTS.filter(p => !q.trim() || `${p.name} ${p.category} ${p.standard ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
+    const list = MECH_PARTS.filter(p => !q.trim() || `${p.name} ${p.category} ${p.standard ?? ''} ${p.words ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
     const g = new Map<string, MechPart[]>(); for (const p of list) { const a = g.get(p.category) ?? []; a.push(p); g.set(p.category, a); } return [...g.entries()];
   }, [q]);
   return <div className="text-[12px]" data-testid="cad-parts">
@@ -21,6 +21,7 @@ export default function MechPartsPanel({ current, params, onPick, onParams }: { 
         <span className="text-[11px]" style={{ color: DIM }}>{d.label}{d.unit ? ` (${d.unit})` : ''}</span>
         {d.kind === 'choice'
           ? <select value={String(params[d.key] ?? d.default)} onChange={e => onParams({ ...params, [d.key]: e.target.value })} className="h-6 rounded bg-white/5 border border-white/10 text-[11px] text-white" aria-label={d.label}>{d.choices!.map(c => <option key={c} value={c} style={{ background: '#15131d' }}>{c}</option>)}</select>
+          : d.kind === 'text' ? <input value={String(params[d.key] ?? d.default)} onChange={e => onParams({ ...params, [d.key]: e.target.value })} className="w-40 h-6 rounded bg-white/5 border border-white/10 px-1.5 text-[11px] text-white" aria-label={d.label}/>
           : <input type="number" step="any" value={Number(params[d.key] ?? d.default)} onChange={e => { const v = +e.target.value; if (Number.isFinite(v)) onParams({ ...params, [d.key]: Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, v)) }); }} className="w-20 h-6 rounded bg-white/5 border border-white/10 px-1.5 text-[11px] text-white text-right" aria-label={d.label}/>}
       </label>)}
       <div className="text-[9.5px] mt-1.5" style={{ color: DIM }}>Our own geometry from published standard dimensions; free to use (CC0). Threads are cosmetic.</div>

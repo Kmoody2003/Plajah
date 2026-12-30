@@ -2,7 +2,7 @@
 import { auth } from '../backendService';
 import type { CreditRecord } from './credit';
 import type { ContributorRecord, PaperCard, PaperView } from './review';
-import type { Batch, Profile, ProjectCard, ProjectView, Reading, RequestView, SourceView, Stage } from './project';
+import type { Batch, Profile, ProjectCard, ProjectView, Reading, RequestView, ReviewAsk, Reviewer, SourceView, Stage } from './project';
 import type { ReviewView } from './lab';
 import type { Affiliation, CampusView, OfficeProject, Published } from './campus';
 import type { PublicProof } from '../ledger/publicProof';
@@ -52,6 +52,10 @@ export const museionApi = {
   version: (id: string, b: object): P => call(`${at(id)}/versions`, b),
   review: (id: string, b: object): P => call(`${at(id)}/reviews`, b),
   replicate: (id: string, b: object): P => call(`${at(id)}/replications`, b),
+  reviewers: (id: string) => call<{ people: Reviewer[] }>(`${at(id)}/reviewers`),
+  askReviewer: (id: string, uid: string) => call<{ people: Reviewer[] }>(`${at(id)}/reviewers`, { uid }),
+  asks: () => call<{ asks: Pick<ReviewAsk, 'paperId' | 'title' | 'from' | 'at'>[] }>('/asks'),
+  declineAsk: (paperId: string) => call(`/asks/${encodeURIComponent(paperId)}/no`, {}),
   ask: (id: string, b: object): P => call(`${at(id)}/concerns`, b),
   settle: (id: string, cid: string): P => call(`${at(id)}/concerns/${encodeURIComponent(cid)}/resolve`, {}),
   reply: (id: string, on: 'reviews' | 'replications' | 'concerns', itemId: string, text: string): P => call(`${at(id)}/reply`, { on, itemId, text }),

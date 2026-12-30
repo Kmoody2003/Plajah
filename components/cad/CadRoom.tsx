@@ -8,7 +8,7 @@ import { useRoomHost } from '../workspace/roomHost';
 import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, Grid, Line, Html } from '@react-three/drei';
-import { X, FilePlus, FolderOpen, Armchair, GraduationCap, Home, ClipboardList, Building2, Cog, Factory, Eye, EyeOff, Layers, ListTree, Download, FilePlus2, Ruler, AlertTriangle, CheckCircle2, Box, Square, Crosshair, Scissors, Info, Landmark, MessagesSquare, FileText, Undo2, Activity, Route, Sun } from 'lucide-react';
+import { X, FilePlus, FolderOpen, Armchair, GraduationCap, Home, ClipboardList, Building2, Cog, Factory, Eye, EyeOff, Layers, ListTree, Download, FilePlus2, Ruler, AlertTriangle, CheckCircle2, Box, Square, Crosshair, Scissors, Info, Landmark, MessagesSquare, FileText, Undo2, Activity, Route, Sun, Link2 } from 'lucide-react';
 import type { CadModel, CadElement } from '../../services/cad/model';
 import { MM_PER_UNIT } from '../../services/cad/model';
 import { importCadFile, CAD_ACCEPT, CAD_FORMATS, detectCadFormat } from '../../services/cad/importer';
@@ -40,7 +40,7 @@ import { SunLight, SunPanel, type Sky } from './SunStudy';
 import { readRoute } from '../../services/cad/route';
 import { SheetsDialog, ScanDialog, Dialog } from './Dialogs';
 import { BuildFromDrawing } from './BuildFromDrawing';
-const TestIt = React.lazy(() => import('./TestIt')), Handover = React.lazy(() => import('./Handover')), RouteDesigner = React.lazy(() => import('./RouteDesigner'));
+const TestIt = React.lazy(() => import('./TestIt')), Handover = React.lazy(() => import('./Handover')), RouteDesigner = React.lazy(() => import('./RouteDesigner')), AssemblyRoom = React.lazy(() => import('./assembly/AssemblyRoom'));
 import ReviewPanel from './ReviewPanel';
 import DrawingsLibrary from '../drawings/DrawingsLibrary';
 import { feetInches } from '../../services/cad/dxf';
@@ -80,6 +80,8 @@ export interface CadRoomProps {
   startWith?: 'parts' | 'guided';
   /** A drawing from the archives to trace, or a scanned object to open. */
   drawing?: ArchiveDrawing;
+  /** Open straight into assemblies: true for the start page, or an example's id. */
+  assembly?: boolean | string;
 }
 
 type ViewDir = 'iso' | 'top' | 'front' | 'right';
@@ -100,7 +102,7 @@ const fmtVol = (mm3: number, imperial: boolean, large: boolean) => imperial
   ? large ? `${(mm3 / 28316846.6).toLocaleString(undefined, { maximumFractionDigits: 2 })} ft³` : `${(mm3 / 16387.064).toLocaleString(undefined, { maximumFractionDigits: 2 })} in³`
   : large ? `${(mm3 / 1e9).toLocaleString(undefined, { maximumFractionDigits: 3 })} m³` : `${(mm3 / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} cm³`;
 
-export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFile, loadInitial, getToken, level: shellLevel, onLevel: onShellLevel, startWith, drawing }: CadRoomProps) {
+export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFile, loadInitial, getToken, level: shellLevel, onLevel: onShellLevel, startWith, drawing, assembly }: CadRoomProps) {
   const roomHost = useRoomHost();
   // The whole building; the drafting table and every panel that edits lines see one floor of it.
   const [whole, setModel] = useState<CadModel | null>(null);
@@ -108,7 +110,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
   const floors = whole?.is2D ? levelsOf(whole) : [], floor = floors.find(l => l.id === levelAt) ?? floors[0], floorId = floor?.id ?? '';
   const model = useMemo(() => (whole && floorId ? levelView(whole, floorId) : whole), [whole, floorId]);
   const below = useMemo(() => { const i = floors.findIndex(l => l.id === floorId); return whole && i > 0 ? levelView(whole, floors[i - 1].id) : null; }, [whole, floorId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [sheetId, setSheetId] = useState<string>(), [dialog, setDialog] = useState<'find' | 'sheets' | 'build' | 'test' | 'cobie' | 'route' | { scan: File } | null>(null), [changes, setChanges] = useState<DrawingChanges | null>(null);
+  const [sheetId, setSheetId] = useState<string>(), [dialog, setDialog] = useState<'find' | 'sheets' | 'build' | 'test' | 'cobie' | 'route' | 'assembly' | { scan: File } | null>(assembly ? 'assembly' : null), [asmFile, setAsmFile] = useState<File | null>(null), [asmStart, setAsmStart] = useState(assembly), [changes, setChanges] = useState<DrawingChanges | null>(null);
   const three = useRef<{ camera: THREE.PerspectiveCamera; controls: any; gl: THREE.WebGLRenderer } | null>(null);
   const [source, setSource] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [busy, setBusy] = useState<string>('');
@@ -169,7 +171,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
 
   const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i;
   /** A picture opens as a sheet to trace or build from; anything else as a CAD file. */
-  const onFile = async (f: File) => { if (PICTURE.test(f.name)) { addPicture(f, null); return; } setPart(null); await open(f.name, new Uint8Array(await f.arrayBuffer())); };
+  const onFile = async (f: File) => { if (/\.json$/i.test(f.name)) { setAsmFile(f); setDialog('assembly'); return; } if (PICTURE.test(f.name)) { addPicture(f, null); return; } setPart(null); await open(f.name, new Uint8Array(await f.arrayBuffer())); };
   /** Generate a mechanical part; regenerating keeps the camera where it is. */
   const showPart = (def: MechPart, params: Record<string, number | string>, refit: boolean) => {
     const m = mechModel(def, params); setPart({ def, params }); setModel(m); setSource({ name: `${def.id}.stl`, bytes: writeStl(m.meshes, def.name) }); setEdited(false);
@@ -340,7 +342,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
     <div className="fixed inset-0 z-[200] flex flex-col" style={{ background: C.bg, color: C.text, fontFamily: 'Inter, system-ui, sans-serif', colorScheme: 'dark' }}
       onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
       onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
-      <input ref={fileRef} type="file" accept={`${CAD_ACCEPT},image/*,.tif,.tiff`} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} data-testid="cad-file-input"/>
+      <input ref={fileRef} type="file" accept={`${CAD_ACCEPT},image/*,.tif,.tiff,.json`} className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} data-testid="cad-file-input"/>
 
       {/* Top bar */}
       <header className="flex items-center gap-2 px-3 h-12 shrink-0 overflow-x-auto cad-bar" style={{ borderBottom: `1px solid ${C.line}`, background: C.panel }}>
@@ -351,6 +353,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
         <button className="cad-btn" onClick={() => fileRef.current?.click()}><FolderOpen size={14}/><span className="cad-label">Open</span></button>
         <button className="cad-btn" onClick={startNew} data-testid="cad-new"><FilePlus size={14}/><span className="cad-label">New drawing</span></button>
         <button className={`cad-btn${part ? ' cad-on' : ''}`} onClick={() => showPart(part?.def ?? MECH_PARTS[0], part?.params ?? mechDefaults(MECH_PARTS[0]), true)} data-testid="cad-parts-open" title="Standard mechanical parts: fasteners, bearings, gears, framing"><Cog size={14}/><span className="cad-label">Parts</span></button>
+        <button className="cad-btn" onClick={() => setDialog('assembly')} data-testid="cad-assembly-open" title="Put parts together with hinges, slides and screws, and see them move"><Link2 size={14}/><span className="cad-label">Assembly</span></button>
         {!routeDesign && <button className="cad-btn" onClick={() => setDialog('route')} title="Lay out a road, railway or bridge" data-testid="cad-route-open"><Route size={14}/><span className="cad-label">Road or rail</span></button>}
         <button className="cad-btn" onClick={() => setDialog('find')} data-testid="cad-archive" title="Historic drawings and 3D scans from the Library of Congress, Wikimedia Commons, the Smithsonian and NASA"><Landmark size={14}/><span className="cad-label">Archives</span></button>
         {model && <>
@@ -433,7 +436,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
                 layers={model.layers.map(l => l.name)} onSetLayer={layer => { if (draftSel.length) commit(setLayer(model, draftSel, layer)); else setCurrentLayer(layer); }}
                 placing={placing} onStopPlacing={() => setPlacing(null)} toolRequest={toolRequest} rail={rail} onToolUsed={onToolUsed} findings={showChecks ? findings : []} showChecks={showChecks} onToggleChecks={() => setShowChecks(x => !x)} failCount={findings.filter(f => f.status === 'fail').length}/>
             : <ModelView sky={sunOn ? sky : undefined} grab={three} model={model} hiddenLayers={hiddenLayers} hiddenEls={hiddenEls} selected={selected} onSelect={setSelected} view={view} nonce={viewNonce} measuring={measuring} section={section} fmt={d => fmtLen(d * MM_PER_UNIT[model.units], imperial, large)}/>)
-            : <EmptyState onOpen={() => fileRef.current?.click()} onNew={startNew} onGuided={startGuided} onParts={() => showPart(MECH_PARTS[0], mechDefaults(MECH_PARTS[0]), true)} onArchive={() => setDialog('find')} dragging={dragging}/>}
+            : <EmptyState onOpen={() => fileRef.current?.click()} onNew={startNew} onGuided={startGuided} onParts={() => showPart(MECH_PARTS[0], mechDefaults(MECH_PARTS[0]), true)} onAssembly={() => setDialog('assembly')} onArchive={() => setDialog('find')} dragging={dragging}/>}
           {sunOn && shown3d && !!shown3d.meshes.length && (in3d || !model?.is2D) && <SunPanel sky={sky} model={shown3d} onClose={() => setSunOn(false)}/>}
           {busy && <div className="absolute inset-0 grid place-items-center" style={{ background: 'rgba(13,12,18,.6)' }}><div className="px-4 py-2.5 rounded-xl text-[13px] font-semibold" style={{ background: C.panel, border: `1px solid ${C.line}` }} data-testid="cad-busy">{busy}</div></div>}
           {error && <div role="alert" className="absolute top-3 left-1/2 -translate-x-1/2 max-w-[560px] px-4 py-2.5 rounded-xl text-[12px] flex gap-2 items-start" style={{ background: '#2a1416', border: '1px solid rgba(248,113,113,.4)', color: '#fecaca' }}><AlertTriangle size={14} className="shrink-0 mt-0.5"/><span className="flex-1">{error}</span><button onClick={() => setError('')}><X size={13}/></button></div>}
@@ -508,6 +511,7 @@ export default function CadRoom({ onClose, onSendToTela, onSendTable, initialFil
       {dialog === 'test' && whole && model && <React.Suspense fallback={null}><TestIt model={hasWalls ? whole : model} building={hasWalls} imperial={imperial || whole.units === 'in' || whole.units === 'ft'} host={roomHost} onClose={() => setDialog(null)}/></React.Suspense>}
       {dialog === 'cobie' && whole && <React.Suspense fallback={null}><Handover model={whole} host={roomHost} onFile={download} onClose={() => setDialog(null)} onSave={s => { if (s !== whole.meta.handover) { setModel({ ...whole, meta: { ...whole.meta, handover: s } }); setEdited(true); } }}/></React.Suspense>}
       {dialog === 'route' && <React.Suspense fallback={null}><RouteDesigner start={routeDesign} line={pickedLine()} host={roomHost} onClose={() => setDialog(null)} onBuild={r => void buildTheRoute(r)}/></React.Suspense>}
+      {dialog === 'assembly' && <React.Suspense fallback={null}><AssemblyRoom host={roomHost} start={asmStart} file={asmFile} model={whole && !whole.is2D ? whole : null} onFile={download} onSendTable={onSendTable} onClose={() => { setDialog(null); setAsmFile(null); setAsmStart(undefined); }} onModel={m => { setDialog(null); setAsmFile(null); setAsmStart(undefined); undoStack.current = whole ? [...undoStack.current, whole] : []; redoStack.current = []; setPart(null); setModel(m); setSource({ name: m.name, bytes: writeStl(m.meshes, m.name) }); setEdited(false); setView3d(false); setSection(null); setTab('tree'); setSelected(null); setView('iso'); setViewNonce(n => n + 1); }}/></React.Suspense>}
       {dialog === 'sheets' && whole && <SheetsDialog model={whole} imperial={imperial || whole.units === 'in' || whole.units === 'ft'} saved={whole.meta.sheet} host={roomHost} onFile={download} onClose={() => setDialog(null)} onSave={s => { if (s !== whole.meta.sheet) { setModel({ ...whole, meta: { ...whole.meta, sheet: s } }); setEdited(true); } }}/>}
       {dialog && typeof dialog === 'object' && whole && <ScanDialog file={dialog.scan} units={whole.units} host={roomHost} onClose={() => setDialog(null)} onPlace={s => { const u: Underlay = { id: newId(), name: dialog.scan.name, full: s.url, image: s.url, px: [s.w, s.h], at: [0, s.h * s.perPx], perPx: s.perPx, turn: 0, opacity: 0.8, visible: true, scaled: true, scaleNote: s.note, credit: '', rights: '', pageUrl: '', own: true }; setDialog(null); setSheets([...(whole.underlays ?? []), u]); setSheetId(u.id); setViewNonce(n => n + 1); }}/>}
       <style>{`.cad-mini{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;color:rgba(255,255,255,.7);flex-shrink:0}.cad-mini:hover{background:rgba(255,255,255,.1);color:#fff}.cad-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.8);background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)}.cad-btn:hover{background:rgba(255,255,255,.1);color:#fff}.cad-btn:disabled{opacity:.5}.cad-primary{background:linear-gradient(135deg,#0369a1,#4f46e5);border-color:transparent;color:#fff}.cad-on{background:rgba(125,211,252,.16);border-color:rgba(125,211,252,.45);color:#7dd3fc}.cad-btn{flex-shrink:0}.cad-bar{scrollbar-width:none}.cad-fresh{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#c084fc;box-shadow:0 0 8px #c084fc;animation:cad-fresh 1.6s ease-in-out infinite}@keyframes cad-fresh{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.cad-fresh{animation:none}}.cad-bar::-webkit-scrollbar{display:none}@media (max-width:1560px){.cad-title{display:none}}@media (max-width:899px){.cad-label{display:none}}`}</style>
@@ -530,7 +534,7 @@ function Row({ k, v, good }: { k: string; v: string; good?: boolean }) {
   return <div className="flex justify-between gap-3 py-0.5"><span style={{ color: C.dim }} className="shrink-0">{k}</span><span className="text-right break-words min-w-0" style={{ color: good === undefined ? C.text : good ? '#6ee7b7' : '#fca5a5' }}>{v}</span></div>;
 }
 
-function EmptyState({ onOpen, onNew, onGuided, onParts, onArchive, dragging }: { onArchive: () => void; onOpen: () => void; onNew: () => void; onGuided: () => void; onParts: () => void; dragging: boolean }) {
+function EmptyState({ onOpen, onNew, onGuided, onParts, onAssembly, onArchive, dragging }: { onAssembly: () => void; onArchive: () => void; onOpen: () => void; onNew: () => void; onGuided: () => void; onParts: () => void; dragging: boolean }) {
   const groups = Object.values(CAD_FORMATS).reduce<Record<string, typeof CAD_FORMATS[keyof typeof CAD_FORMATS][]>>((a, f) => { (a[f.family] ??= []).push(f); return a; }, {});
   return <div className="absolute inset-0 grid place-items-center p-6">
     <div className="max-w-[640px] w-full rounded-2xl p-8 text-center" style={{ border: `2px dashed ${dragging ? C.accent : 'rgba(255,255,255,.14)'}`, background: dragging ? 'rgba(125,211,252,.06)' : 'transparent' }}>
@@ -538,7 +542,7 @@ function EmptyState({ onOpen, onNew, onGuided, onParts, onArchive, dragging }: {
       <div className="text-[18px] font-bold mb-1">Drop a drawing or model here</div>
       <div className="text-[13px] mb-5" style={{ color: C.dim }}>Everything is read on your device. The original file is kept with your document.</div>
       <button className="mx-auto mb-3 flex items-center gap-3 text-left rounded-xl px-4 py-3" style={{ background: 'linear-gradient(135deg,rgba(14,165,233,.16),rgba(168,85,247,.16))', border: '1px solid rgba(125,211,252,.35)' }} onClick={onGuided} data-testid="cad-guided"><Home size={22} style={{ color: '#7dd3fc' }}/><span><span className="block text-[14px] font-bold text-white">Design a home with Aria</span><span className="block text-[12px]" style={{ color: 'rgba(255,255,255,.6)' }}>Step by step, in plain words. No experience needed.</span></span></button>
-      <div className="flex gap-2 justify-center flex-wrap"><button className="cad-btn cad-primary" onClick={onOpen}><FolderOpen size={14}/>Choose a file</button><button className="cad-btn" onClick={onNew} data-testid="cad-new-empty"><FilePlus size={14}/>Start a new drawing</button><button className="cad-btn" onClick={onParts} data-testid="cad-parts-empty"><Cog size={14}/>Mechanical parts</button><button className="cad-btn" onClick={onArchive} data-testid="cad-archive-empty"><Landmark size={14}/>Trace a historic drawing</button></div>
+      <div className="flex gap-2 justify-center flex-wrap"><button className="cad-btn cad-primary" onClick={onOpen}><FolderOpen size={14}/>Choose a file</button><button className="cad-btn" onClick={onNew} data-testid="cad-new-empty"><FilePlus size={14}/>Start a new drawing</button><button className="cad-btn" onClick={onParts} data-testid="cad-parts-empty"><Cog size={14}/>Mechanical parts</button><button className="cad-btn" onClick={onAssembly} data-testid="cad-assembly-empty"><Link2 size={14}/>Put parts together</button><button className="cad-btn" onClick={onArchive} data-testid="cad-archive-empty"><Landmark size={14}/>Trace a historic drawing</button></div>
       <div className="grid grid-cols-2 gap-3 mt-7 text-left">
         {Object.entries(groups).map(([fam, list]) => <div key={fam} className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,.03)', border: `1px solid ${C.line}` }}>
           <div className="text-[10px] font-extrabold uppercase tracking-[.12em] mb-1.5" style={{ color: C.accent }}>{fam}</div>

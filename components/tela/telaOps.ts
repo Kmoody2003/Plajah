@@ -63,6 +63,8 @@ export type TelaOp =
   | { type: 'SET_WRITER_BLOCKS'; deviceId: string; blocks: TelaBlock[] }
   /** Writer document edit (text engine): serialisable WriterOps on the story / document parts.
    *  Typing bursts in one story share `coalesce` so undo takes back a burst, not a keystroke. */
+  /** The document's own source list and citation style. */
+  | { type: 'SET_SOURCES'; sources: NonNullable<TelaDoc['sources']> }
   | { type: 'WRITER_EDIT'; deviceId: string; ops: import('../../services/text/document/ops').WriterOp[]; label?: string; coalesce?: string | null }
   | { type: 'UPDATE_NOTES_DEVICE'; deviceId: string; patch: Partial<TelaNotesDevice> }
   /** A media file replaced in place (e.g. a PDF saved from the PDF reader with answers and marks). */
@@ -139,6 +141,7 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
       for (const o of op.ops) if (o.type !== 'BATCH') d = applyTelaOp(d, o);
       return d;
     }
+    case 'SET_SOURCES': return { ...doc, sources: op.sources, updatedAt: now };
     case 'SET_TITLE':
       return { ...doc, title: op.title, updatedAt: now };
     case 'ADD_FRAME': {

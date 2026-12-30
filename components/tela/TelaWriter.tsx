@@ -27,6 +27,8 @@ import { setParagraphStyle } from '../../services/text/model';
 import { SCREENPLAY_STYLE_FOR, SCREENPLAY_TYPE_FOR } from '../../services/text/document/defaults';
 import { cycleType } from '../../services/script/loreaScript';
 import type { ScriptElementType, } from '../../types';
+import { noteCaret, WRITER_CARET_EVENT } from './writer/caret';
+import { CitePopup } from './writer/CiteAs';
 
 /** Ask a script Writer to put the caret on a line and bring it into view (Tela script mode's scene list). */
 export const WRITER_REVEAL_EVENT = 'tela:writer-reveal';
@@ -205,6 +207,19 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
   const [caretParagraph, setCaretParagraph] = useState<string | null>(null);
   const [scriptSel, setScriptSel] = useState<TextRange | undefined>(undefined);   // script pages: controlled so a scene can be revealed
   const pageRef = useRef<HTMLDivElement | null>(null);
+  // Ordinary pages: held here so a tool beside the page (cite, equation, symbol) knows where the caret was and can move it on.
+  const [caretSel, setCaretSel] = useState<TextRange | undefined>(undefined);
+  useEffect(() => {
+    if (isScript || readOnly) return;
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<{ deviceId: string; at: TextRange['focus'] }>).detail;
+      if (d?.deviceId !== device.id) return;
+      setCaretSel({ anchor: d.at, focus: d.at });
+      setTimeout(() => pageRef.current?.querySelector('textarea')?.focus({ preventScroll: true }), 30);
+    };
+    window.addEventListener(WRITER_CARET_EVENT, h);
+    return () => window.removeEventListener(WRITER_CARET_EVENT, h);
+  }, [isScript, readOnly, device.id]);
   useEffect(() => { if (isScript) onCaretParagraph?.(caretParagraph); }, [isScript, caretParagraph, onCaretParagraph]);
   useEffect(() => {
     if (!isScript) return;
@@ -495,8 +510,8 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
             frames={frames}
             readOnly={readOnly}
             onChange={handleEngineChange}
-            selection={isScript ? scriptSel : undefined}
-            onSelectionChange={isScript ? r => { setScriptSel(r); setCaretParagraph(r.focus.paragraphId); } : undefined}
+            selection={isScript ? scriptSel : caretSel}
+            onSelectionChange={isScript ? r => { setScriptSel(r); setCaretParagraph(r.focus.paragraphId); } : readOnly ? undefined : r => { setCaretSel(r); noteCaret(device.id, r); }}
             showFrames={false}
             style={{ minHeight: '100%' }}
             viewBox={pageBox ? [0, 0, pageBox.width, pageBox.height] : undefined}
@@ -549,6 +564,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
           ))}
         </div>
       )}
+      {!readOnly && !isScript && engineMode === 'platform' && <CitePopup deviceId={device.id} story={doc.story} at={caretSel?.focus} page={pageRef} />}
       {!readOnly && selectionTool && createPortal(
         <div onMouseDown={event => event.preventDefault()} style={{ position: 'fixed', left: selectionTool.x, top: selectionTool.y, transform: 'translateX(-50%)', zIndex: 420, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 3, maxWidth: 460, padding: 4, borderRadius: 11, background: 'rgba(20,13,32,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 12px 36px rgba(0,0,0,.35)' }}>
           {onTurnSelectionInto && <><button type="button" onClick={() => onTurnSelectionInto(selectionTool.selection, 'QUESTION')} style={{ display: 'flex', alignItems: 'center', gap: 5, height: 30, padding: '0 9px', border: 0, borderRadius: 8, color: '#fff', background: 'linear-gradient(135deg,#6B0099,#D40055)', fontSize: 10.5, fontWeight: 800, cursor: 'pointer' }}><CircleHelp size={13}/> Question</button>

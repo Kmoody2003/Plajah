@@ -4,7 +4,7 @@ import { LIB, callSheet, functionNames, hasSheetFn, type Around, type Ctx, type 
 import { solve } from './linear';
 import { Fn, Mat, Rec, fn, make, mat, num, show, size, times, truth, zip, type Value } from './values';
 
-export type { Around, Output, Plot, SimId, Line } from './lib';
+export type { Around, Output, Plot, SimId, Line, Worked } from './lib';
 export { functionNames } from './lib';
 export const NO_AROUND: Around = { data: {}, sheets: {} };
 type Scope = Map<string, Value>;
@@ -17,7 +17,7 @@ export class Session {
   constructor(public around: Around = { ...NO_AROUND }, private limit = STEPS) {
     let s = 1; const seed = (n: number) => { s = (Math.floor(n) >>> 0) || 1; };
     // Mulberry32, always started the same way: running a notebook again gives the same numbers.
-    this.ctx = { out: [], around, hold: false, seed, rng: () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, tick: () => { if (++this.steps > this.limit) throw new ComputeError('This is taking too long, so it was stopped. Look for a loop that never ends.'); } };
+    this.ctx = { out: [], around, hold: false, worked: new Map(), seed, rng: () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, tick: () => { if (++this.steps > this.limit) throw new ComputeError('This is taking too long, so it was stopped. Look for a loop that never ends.'); } };
   }
   run(src: string): Output[] {
     this.ctx.out = []; this.ctx.hold = false; this.steps = 0; this.depth = 0; let line = 1;
@@ -47,7 +47,7 @@ export class Session {
   }
   /** One turn of a loop. True means stop looping. */
   private pass(b: Stmt[], v: Scope, at: (line: number) => void) { this.ctx.tick(); try { this.block(b, v, at); } catch (e) { if (!(e instanceof Leave) || e.how === 'return') throw e; return e.how === 'break'; } return false; }
-  private say(name: string, x: Value) { if (this.ctx.out.length > 200) throw new ComputeError('That is a lot of printing. Add ; at the end of a line to keep it quiet.'); this.ctx.out.push({ kind: 'value', name, text: show(x), ...(x instanceof Mat && x.n > 1 && x.r <= 200 && x.c <= 12 ? { table: Array.from({ length: x.r }, (_, i) => Array.from({ length: x.c }, (_, j) => x.at(i, j))) } : {}) }); }
+  private say(name: string, x: Value) { if (this.ctx.out.length > 200) throw new ComputeError('That is a lot of printing. Add ; at the end of a line to keep it quiet.'); const w = typeof x === 'string' ? this.ctx.worked.get(x) : undefined; this.ctx.out.push({ kind: 'value', name, text: show(x), ...(w ? { worked: w } : {}), ...(x instanceof Mat && x.n > 1 && x.r <= 200 && x.c <= 12 ? { table: Array.from({ length: x.r }, (_, i) => Array.from({ length: x.c }, (_, j) => x.at(i, j))) } : {}) }); }
 
   private one(e: Expr, v: Scope, end?: number): Value { const r = this.many(e, v, 1, end); if (!r.length) throw new ComputeError('This does not give a value.', e.line); return r[0]; }
   private many(e: Expr, v: Scope, nout: number, end?: number): Value[] {
@@ -105,6 +105,8 @@ export class Session {
     }
   }
   private join(rows: Value[][]): Value {
+    // Lines of text under each other make one text of several lines, as a block diagram is written.
+    if (rows.length > 1 && rows.every(r => r.length === 1 && typeof r[0] === 'string')) return rows.map(r => r[0]).join('\n');
     if (rows.length === 1 && rows[0].some(x => typeof x === 'string') ) return rows[0].map(x => (typeof x === 'string' ? x : show(x))).join('');
     const parts = rows.map(r => { const ms = r.map(x => mat(x, 'A table')).filter(m => m.n); if (!ms.length) return new Mat(0, 0); if (ms.some(m => m.r !== ms[0].r)) throw new ComputeError(`These don’t fit side by side: ${ms.map(size).join(' and ')}.`); const o = make(ms[0].r, ms.reduce((s, m) => s + m.c, 0)); let k = 0; for (const m of ms) { o.d.set(m.d, k); k += m.n; } return o; }).filter(m => m.n);
     if (!parts.length) return new Mat(0, 0); if (parts.length === 1) return parts[0]; if (parts.some(p => p.c !== parts[0].c)) throw new ComputeError(`The rows have different lengths: ${parts.map(p => p.c).join(', ')}.`);
@@ -136,7 +138,7 @@ export class Session {
   }
   private peek(t: Expr, v: Scope): Value | undefined { if (t.k === 'id') return v.get(t.name); if (t.k === 'dot') { const a = this.peek(t.a, v); return a instanceof Rec ? a.f.get(t.field) : undefined; } return this.one(t, v); }
 }
-const NEEDS: Record<string, 1> = Object.fromEntries('abs sqrt exp log sin cos tan sum mean median max min sort plot bar scatter histogram det inv eig disp fprintf integral fzero ode45 polyfit data sheet simulate'.split(' ').map(k => [k, 1 as const]));
+const NEEDS: Record<string, 1> = Object.fromEntries('abs sqrt exp log sin cos tan sum mean median max min sort plot bar scatter histogram det inv eig disp fprintf integral fzero ode45 polyfit data sheet simulate simplify factor solve integrate limit taylor tonumber tofunction diagram'.split(' ').map(k => [k, 1 as const]));
 const pow = (x: number, y: number) => { const r = x ** y; if (Number.isNaN(r) && !Number.isNaN(x) && !Number.isNaN(y)) throw new ComputeError('A negative number to that power is not a real number. Compute works with real numbers.'); return r; };
 function distance(a: string, b: string): number { let p = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[b.length]; }
 /** Keep what a document stores small: long lines are thinned for drawing, never for the maths. */

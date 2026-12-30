@@ -488,11 +488,31 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Lab notebook, protocols and samples',
-        description: 'Open a project and choose Notebook. Today’s page opens a page in Tutto. Sign it when it is done and ask a teammate to witness it. Check tells you if the words changed since. Write a protocol once, then tick its steps as you go, and what you did or skipped goes in the lab log. Add samples to get a number and barcode for each, print labels, and record where they are.',
+        description: 'Open a project and choose Notebook. Today’s page opens a page in Tutto. Sign it when it is done and ask a teammate to witness it. Check tells you if the words changed since. Write a protocol once, then tick its steps as you go, and what you did or skipped goes in the lab log. Add samples to get a number and barcode for each, print labels, and record where they are. In Freezer map, add a box, rack or plate, then tap a place to put a sample there, move it or take it out.',
+      },
+      {
+        name: 'Tools for your subject in Tutto',
+        description: 'A new page in Tutto asks what you are making: everyday, creative, teaching, research, maths, science or engineering. Pick one and its tools stay in a row above the page. If you skip it, Tutto looks at your headings and words as you write and offers the set that fits, with the reason. It does this on your device. More shows every tool, with a search.',
+      },
+      {
+        name: 'Citations and LaTeX',
+        description: 'In Tutto, type @ and an author’s name to cite a source, or press Enter to search published papers. Numbers and the reference list update themselves. Choose a citation style in the Cite panel: APA, Harvard, Chicago, MLA, Vancouver, AMA, IEEE, Nature, Science or ACS. Save as LaTeX gives you the paper, its .bib file and its pictures in one zip.',
+      },
+      {
+        name: 'Looking inside files and DNA',
+        description: 'In a project, drop a file under Files to see it without other software: PDF, spreadsheet, picture, notebook, 3D model or DNA sequence. DNA files open from FASTA, FASTQ, GenBank and AB1, with cut sites, reading frames and primer melting temperature. Choose Keep it in this project to save it in your Plajah Drive and link it for the team.',
+      },
+      {
+        name: 'Putting parts together',
+        description: 'In Tutto, pick Engineering and choose Assembly, or choose Assembly in the CAD room. Add bolts, bearings, gears, motors and frame parts in standard sizes, or your own parts. Join them with hinges, sliders and other joints, then drag or press play to see them move. It checks for parts that hit each other and makes a parts list with weights. Save as STL, 3MF or GLB. It cannot save STEP files yet, and it does not test strength.',
+      },
+      {
+        name: 'Finding a reviewer, and recording AI use',
+        description: 'Open your own paper in Peer Review and choose Show who fits. It lists people who offered to review in your field, says why each fits, and leaves out your co-authors and project teammates. In a project, AI used in this work records which tool did what and who checked it, and your paper’s AI statement is written from that.',
       },
       {
         name: 'Statistics',
-        description: 'In Research, choose Test and fit and drop in a table. Pick your question: are groups different, what curve fits, how long until it happens, do two things move together, or do counts differ. It picks a test, says whether your data suits it, draws the figure and writes the methods sentence. It also gives the R code, so anyone can check the answer.',
+        description: 'In Research, choose Test and fit and drop in a table. Pick your question: are groups different, what curve fits, how long until it happens, do two things move together, or do counts differ. It picks a test, says whether your data suits it, draws the figure and writes the methods sentence. It also handles the same subjects measured many times, even with gaps, and How many do I need? works out a sample size before you start. It also gives the R code, so anyone can check the answer.',
       },
       {
         name: 'Papers, references and repeated pictures',

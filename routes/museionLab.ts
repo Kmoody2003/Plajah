@@ -4,7 +4,8 @@ import express from 'express';
 import type { CommitWrite } from '../services/firebaseAdminRest';
 import type { MuseionStore } from './museion';
 import type { Batch, Project, Role, Source } from '../services/museion/project';
-import { DOCS, blindView, roomOf } from '../services/museion/lab';
+import { DOCS, blindView, cellName, inBox, roomOf, type Box } from '../services/museion/lab';
+import { AI_DID, AI_END, type AiWork } from '../services/museion/aiwork';
 import { sha256Hex } from '../services/museion/ledger';
 import { Refused, drop, newId, param, pick, text } from './museionKit';
 
@@ -91,16 +92,39 @@ export function addLab(r: express.Router, k: LabKit) {
     const x = old ?? all.at(-1)!; await log(p, t, old ? 'PROTOCOL_CHANGED' : 'PROTOCOL_ADDED', me, { id: x.id, title: x.title, ...v });
   });
 
+  // ── Boxes: where each sample sits. A place holds one sample, and a box can only go when it is empty. ──
+  const boxOf = (p: Project, id: unknown): Box => { const b = p.boxes?.find(x => x.id === id); if (!b) throw new Refused(404, 'That box is not here.'); return b; };
+  act('boxes', async (p, t, me, b) => {
+    const all = p.boxes ??= [], name = b.remove ? '' : text(b.name, 'A name', 80, 1), place = text(b.place ?? '', 'Where the box is', 160) || undefined;
+    if (b.id) {
+      const x = boxOf(p, b.id);
+      if (b.remove) { if (inBox(p.samples ?? [], x.id).size) throw new Refused(409, 'Take its samples out first.'); p.boxes = all.filter(y => y !== x); return log(p, t, 'BOX_REMOVED', me, { id: x.id, name: x.name }); }
+      x.name = name; if (place) x.place = place; else delete x.place; return log(p, t, 'BOX_CHANGED', me, { id: x.id, name, place: place ?? '' });
+    }
+    if (all.length >= 80) throw new Refused(409, 'This project already has 80 boxes.'); const [rows, cols] = String(b.size ?? '9x9').split('x').map(Number); if (!(Number.isInteger(rows) && Number.isInteger(cols) && rows >= 1 && rows <= 16 && cols >= 1 && cols <= 24)) throw new Refused(400, 'A box can have up to 16 rows and 24 columns.');
+    const x = drop({ id: newId(), name, place, rows, cols, at: t, by: me.name }); all.push(x); await log(p, t, 'BOX_ADDED', me, x);
+  });
+
+  // ── What AI did, and which person checked it ──
+  act('ai', async (p, t, me, b) => {
+    const all = p.ai ??= [];
+    if (b.id) { const x = all.find(y => y.id === b.id); if (!x) throw new Refused(404, 'That entry is not here.'); if (x.check) throw new Refused(409, `${x.check.by} already checked this.`); x.check = { by: me.name, at: t, how: text(b.how, 'How you checked it', 600, 5), end: pick(b.end, AI_END, 'what you found') }; return log(p, t, 'AI_CHECKED', me, { id: x.id, tool: x.tool, ...x.check }); }
+    if (all.length >= 400) throw new Refused(409, 'This project already lists 400 uses of AI.'); const did = [...new Set((Array.isArray(b.did) ? b.did : []).map(d => pick(d, AI_DID, 'what it did')))] as AiWork['did']; if (!did.length) throw new Refused(400, 'Choose what it did.');
+    const x: AiWork = drop({ id: newId(), tool: text(b.tool, 'The tool', 80, 2), did, where: text(b.where ?? '', 'Where', 160) || undefined, by: me.name, at: t }); all.push(x); await log(p, t, 'AI_USED', me, x);
+  });
+
   // ── Samples ──
   act('samples', async (p, t, me, b) => {
     const all = p.samples ??= [];
     if (b.code) { const s = all.find(x => x.code === b.code); if (!s) throw new Refused(404, 'No sample here has that code.'); if (s.ended) throw new Refused(409, 'That sample is already marked as used up.');
-      const what = b.end ? drop({ at: t, by: me.name, end: text(b.end, 'What happened to it', 200, 2) }) : { at: t, by: me.name, place: text(b.place, 'Where it is now', 160, 1) }; if ('end' in what) s.ended = what as typeof s.ended; else s.place = (what as { place: string }).place; return log(p, t, b.end ? 'SAMPLE_ENDED' : 'SAMPLE_MOVED', me, { code: s.code, ...what }); }
+      if (b.box) { const x = boxOf(p, b.box), cell = Number(b.cell), there = inBox(all, x.id).get(cell); if (!Number.isInteger(cell) || cell < 0 || cell >= x.rows * x.cols) throw new Refused(400, 'That place is not in the box.'); if (there && there !== s) throw new Refused(409, `${there.name} is already in ${cellName(x, cell)}.`); s.box = x.id; s.cell = cell; delete s.place; return log(p, t, 'SAMPLE_MOVED', me, { code: s.code, at: t, by: me.name, box: x.name, cell: cellName(x, cell) }); }
+      const what = b.end ? drop({ at: t, by: me.name, end: text(b.end, 'What happened to it', 200, 2) }) : { at: t, by: me.name, place: text(b.place, 'Where it is now', 160, 1) }; if ('end' in what) s.ended = what as typeof s.ended; else { s.place = (what as { place: string }).place; delete s.box; delete s.cell; } return log(p, t, b.end ? 'SAMPLE_ENDED' : 'SAMPLE_MOVED', me, { code: s.code, ...what }); }
     const n = Math.floor(Number(b.count) || 1); if (n < 1 || n > 96) throw new Refused(400, 'Add between 1 and 96 at a time.'); if (all.length + n > 1500) throw new Refused(409, 'This project already has 1,500 samples. Start a follow-up project for more.');
     const from = b.from ? String(b.from) : undefined; if (from && !all.some(x => x.code === from)) throw new Refused(404, 'The sample it came from is not here.');
     const name = text(b.name, 'A name', 120, 1), kind = text(b.kind ?? '', 'What it is', 80) || undefined, place = text(b.place ?? '', 'Where it is', 160) || undefined, start = p.sampleNo ?? 0, head = p.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase();
-    const made = Array.from({ length: n }, (_, i) => drop({ code: `${head}-${String(start + i + 1).padStart(4, '0')}`, name: n > 1 ? `${name} ${i + 1}` : name, kind, from, place, at: t, by: me.name })); p.sampleNo = start + n; all.push(...made);
-    await log(p, t, 'SAMPLES_ADDED', me, { codes: made.map(x => x.code), name, kind, from, place });
+    const into = b.box ? boxOf(p, b.box) : undefined, taken = into && inBox(all, into.id), free = into ? Array.from({ length: into.rows * into.cols }, (_, i) => i).filter(i => !taken!.has(i)) : []; if (into && free.length < n) throw new Refused(409, `${into.name} has room for ${free.length} more.`);
+    const made = Array.from({ length: n }, (_, i) => drop({ code: `${head}-${String(start + i + 1).padStart(4, '0')}`, name: n > 1 ? `${name} ${i + 1}` : name, kind, from, place: into ? undefined : place, box: into?.id, cell: into ? free[i] : undefined, at: t, by: me.name })); p.sampleNo = start + n; all.push(...made);
+    await log(p, t, 'SAMPLES_ADDED', me, drop({ codes: made.map(x => x.code), name, kind, from, place: into ? into.name : place }));
   });
 
   // ── References. One list for the team, kept beside the project so a long list never fills its record. ──
