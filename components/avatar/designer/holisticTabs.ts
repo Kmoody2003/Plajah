@@ -136,6 +136,22 @@ import {
 } from '../../../services/characterRigger/voiceStudio';
 import { VOICE_EFFECTS, type VoiceEffectId } from '../../../services/voiceFX';
 import { notebookKey, saveEntry } from '../../../services/notebookService';
+import {
+  CROWD_FORMATION_PRESETS,
+  type CrowdExportPackage,
+  type CrowdFormationPresetId,
+  type CrowdWorldEventKind,
+} from '../../../playkit/crowd/crowdSimulation';
+import type { CrowdStageTelemetrySnapshot } from './crowdStage';
+import {
+  CINEMA_RENDER_PRESETS,
+  detectCinemaSiliconProfile,
+  type CinemaPresetId,
+} from '../../../playkit/render/cinema';
+import {
+  plajahCinemaEngine,
+  type UnifiedRenderSessionSummary,
+} from '../../../services/render/plajahCinemaEngine';
 
 export interface LocalEngineProbe {
   npuOnline: boolean;
@@ -222,6 +238,29 @@ export interface HolisticTabsHost {
     acting: ActingDirectorFrame | null;
     wrinkles?: readonly number[];
   };
+  /** Unified Plajah Crowd Simulation Stage controls (shared with Plajah Render & Argilla). */
+  startCrowd?(opts?: { presetId?: CrowdFormationPresetId; count?: number; includeAuthored?: boolean }): CrowdStageTelemetrySnapshot | null;
+  stopCrowd?(): void;
+  triggerCrowdEvent?(kind: CrowdWorldEventKind): { agentIndex: number; name: string; line: string; emotion: EmotionId } | null;
+  getCrowdSnapshot?(): CrowdStageTelemetrySnapshot | null;
+  exportCrowdPackage?(): CrowdExportPackage | null;
+  /** Plajah Render Cinema live filmic turntable video export (24/30/60 fps + Predictive + AgX). */
+  renderCinemaVideo?(opts: {
+    presetId: CinemaPresetId;
+    durationSec: number;
+    predictive: boolean;
+    onProgress?: (done: number, total: number, detail?: string) => void;
+  }): Promise<{
+    filename: string;
+    sizeBytes: number;
+    width: number;
+    height: number;
+    fps: number;
+    effectiveFps: number;
+    keyframesRendered: number;
+    framesSynthesized: number;
+    siliconLabel: string;
+  } | null>;
   toast(msg: string): void;
   onChange(): void;
   triggerSpeakingPulse(seconds: number): void;
@@ -382,6 +421,21 @@ export class HolisticTabsController {
   npcSimSeed = 0;
   storySyncNote = '';
   trainedPresetName = 'Signature Delivery';
+  // Plajah Crowd Simulation Stack state
+  crowdPresetId: CrowdFormationPresetId = 'race-paddock';
+  crowdCount = 80;
+  crowdIncludeAuthored = true;
+  lastCrowdBark: { agentIndex: number; name: string; line: string; emotion: EmotionId } | null = null;
+  // Plajah Render Cinema (Unified 3D + Fabula/Pixels + Multi-Device Farm + Opt-In Cloud GPU) state
+  cinemaPresetId: CinemaPresetId = 'filmic-24';
+  cinemaDurationSec = 4;
+  cinemaPredictive = true;
+  cinemaCloudEnabled = false;
+  cinemaCloudConsent = false;
+  cinemaRendering = false;
+  cinemaStatus = '';
+  cinemaSummary: UnifiedRenderSessionSummary | null = null;
+  private cinemaPlanPending = false;
   private chatDraft = '';
   private captureThumb: string | null = null;
 
@@ -930,6 +984,8 @@ export class HolisticTabsController {
           </div>
         ` : '<div class="ad-note">Click any trigger above to test how this character reacts in-game (Apex, Era Clash, Ravencrest, Rift Realm) from their story &amp; traits alone.</div>'}
 
+        ${this.crowdStudioHtml(true)}
+
         <div class="ad-eyebrow">Connected Story Bible &amp; World Lore</div>
         <div class="ad-field-row">
           <label class="ad-field" style="margin-top:0"><span>World / Project</span><input type="text" data-h-story-text="worldName" value="${esc(s.worldName)}"/></label>
@@ -1272,6 +1328,52 @@ export class HolisticTabsController {
   }
 
   /** Compact blood-flow, exertion, sweat, vascularity, SSS, muscle flex & 3D internal organ X-Ray controls (shown in Skin + Rig tabs). */
+  crowdStudioHtml(compact = false): string {
+    const snap = this.host.getCrowdSnapshot?.() ?? null;
+    const active = Boolean(snap?.active);
+    const tel = snap?.telemetry ?? null;
+    const bark = tel?.recentBark ?? this.lastCrowdBark;
+    const counts = compact ? [40, 80, 160] : [40, 80, 160, 400];
+    const events: Array<[CrowdWorldEventKind, string]> = [
+      ['cheer_wave', 'Cheer Wave'],
+      ['danger_panic', 'Panic Scatter'],
+      ['rally_gather', 'Rally Around Hero'],
+      ['player_bump', 'Bump'],
+      ['calm_resume', 'Calm'],
+    ];
+    return `
+      <div class="ad-eyebrow">Plajah Crowd Simulation Stack (Render · Argilla · Rig)</div>
+      <div class="ad-chips">
+        ${chip('data-h-crowd-toggle="1"', active ? `Live Crowd: ON (${snap?.count ?? this.crowdCount})` : 'Preview in Live Crowd', active)}
+        ${chip('data-h-crowd-include="1"', this.crowdIncludeAuthored ? 'Include Authored Char: ON' : 'Include Authored Char: OFF', this.crowdIncludeAuthored)}
+        ${!compact ? '<button type="button" class="ad-chip" data-h-export-crowd>Export .plajahcrowd.json</button>' : ''}
+      </div>
+      <div class="ad-field-row" style="margin-top:8px">
+        <label class="ad-field" style="margin-top:0"><span>Formation Preset</span>
+          <select class="ad-select" data-h-crowd-preset>
+            ${CROWD_FORMATION_PRESETS.map((pr) => `<option value="${pr.id}" ${this.crowdPresetId === pr.id ? 'selected' : ''}>${esc(pr.label)}</option>`).join('')}
+          </select>
+        </label>
+        <div class="ad-field" style="margin-top:0"><span>Crowd Density</span>
+          <div class="ad-chips" style="margin-top:4px">
+            ${counts.map((n) => chip(`data-h-crowd-count="${n}"`, `${n}`, this.crowdCount === n)).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="ad-chips" style="margin-top:8px">
+        ${events.map(([ev, label]) => chip(`data-h-crowd-event="${ev}"`, label, tel?.activeEvent === ev)).join('')}
+      </div>
+      ${active && tel ? `
+        <div class="ad-card-stack" style="margin-top:8px">
+          <div class="ad-metric"><span>Plajah Render Stage 4</span><b id="ad-crowd-stage4">${tel.visibleAgents}/${tel.totalAgents} vis · ${snap?.drawCalls ?? 9} draw calls · ${Math.round((snap?.gpuBufferBytes ?? 0) / 1024)} KB GPU</b></div>
+          <div class="ad-metric"><span>4-Tier LOD &amp; Sim CPU</span><b id="ad-crowd-lod">T0:${tel.lodCounts[0]} · T1:${tel.lodCounts[1]} · T2:${tel.lodCounts[2]} · T3:${tel.lodCounts[3]} · ${tel.stepCpuMs.toFixed(2)} ms</b></div>
+          ${!compact ? `<div class="ad-metric"><span>Behavior Breakdown</span><b id="ad-crowd-states">Walk ${tel.stateCounts.walk} · Run ${tel.stateCounts.run} · Cheer ${tel.stateCounts.cheer} · Flee ${tel.stateCounts.flee} · Idle ${tel.stateCounts.idle}</b></div>` : ''}
+        </div>
+      ` : '<div class="ad-note">Test your character inside a deterministic 40–400 agent crowd powered by the exact same engine shared across Plajah Render, Argilla 3D Scenes, and Plajah Games.</div>'}
+      ${bark ? `<div class="ad-note" style="margin-top:6px"><b>${esc(bark.name)}</b> (<em>${esc(bark.emotion.replace(/_/g, ' '))}</em>): "${esc(bark.line)}"</div>` : ''}
+    `;
+  }
+
   physiologyQuickHtml(): string {
     const tel = this.host.getPhysiologyTelemetry?.();
     const bpm = Math.round(tel?.bpm ?? (62 + this.physExertion * 92));
@@ -1349,6 +1451,7 @@ export class HolisticTabsController {
           <div class="ad-note"><b>Multi-NPC Stress Profile (${esc(this.lastBenchmark.backend.toUpperCase())}):</b> ${esc(this.lastBenchmark.summary)}</div>
           ${this.lastBenchmark.rows.map((r) => `<div class="ad-metric"><span>${r.mode === 'cutscene' ? 'Cutscene Hero (1)' : `In-Game Crowd (${r.characterCount})`}</span><b>${r.avgFrameCpuMs.toFixed(2)} ms (${r.perCharUs.toFixed(0)} µs/char · ~${r.projectedMaxFps} FPS · ${r.physicsLodCounts.full}F/${r.physicsLodCounts.reduced}R/${r.physicsLodCounts.frozen}Z)</b></div>`).join('')}
         </div>` : ''}` : ''}
+        ${this.crowdStudioHtml(false)}
         ${this.doctorPanel()}
         <div class="ad-eyebrow">Active Stage Medium</div>
         <div class="ad-chips">
@@ -1400,6 +1503,82 @@ export class HolisticTabsController {
 
   // ── 5. EXPORT & FIDELITY TAB ─────────────────────────────────────────────────────────────────────────────────
 
+  private refreshCinemaPlan(): void {
+    if (this.cinemaPlanPending) return;
+    this.cinemaPlanPending = true;
+    const d = this.host.doc();
+    void plajahCinemaEngine.planUnifiedRender({
+      title: `${d.name || 'Character'} Cinema Shot`,
+      sourceFormat: 'character-turntable',
+      presetId: this.cinemaPresetId,
+      durationSec: this.cinemaDurationSec,
+      predictiveEnabled: this.cinemaPredictive,
+      allowLocalFarm: true,
+      cloudBurstEnabled: this.cinemaCloudEnabled,
+      cloudConsentGranted: this.cinemaCloudConsent,
+      planHasCloudGpu: true,
+    }).then((summary) => {
+      this.cinemaSummary = summary;
+      this.cinemaPlanPending = false;
+      this.host.onChange();
+    }).catch(() => {
+      this.cinemaPlanPending = false;
+    });
+  }
+
+  cinemaRenderHtml(): string {
+    if (!this.cinemaSummary && !this.cinemaPlanPending) {
+      this.refreshCinemaPlan();
+    }
+    const preset = CINEMA_RENDER_PRESETS[this.cinemaPresetId];
+    const sum = this.cinemaSummary;
+    const peers = plajahCinemaEngine.listFarmPeers();
+    const presets: CinemaPresetId[] = ['instant-preview', 'filmic-24', 'filmic-30', 'master-4k', 'broadcast-60'];
+    const durations = [3, 4, 8];
+
+    return `
+      <div class="ad-eyebrow">Plajah Render Cinema (Unified 3D · Fabula · Pixels · Multi-Silicon)</div>
+      <div class="ad-chips">
+        ${presets.map((id) => chip(`data-h-cinema-preset="${id}"`, CINEMA_RENDER_PRESETS[id].label, this.cinemaPresetId === id)).join('')}
+      </div>
+      <div class="ad-chips" style="margin-top:6px">
+        ${chip('data-h-cinema-pred="1"', this.cinemaPredictive ? 'Predictive Frame Gen (2–3×): ON' : 'Predictive Frame Gen: OFF', this.cinemaPredictive)}
+        ${durations.map((sec) => chip(`data-h-cinema-dur="${sec}"`, `${sec}s`, this.cinemaDurationSec === sec)).join('')}
+      </div>
+      <div class="ad-chips" style="margin-top:8px">
+        <button type="button" class="ad-chip" data-h-cinema-render aria-pressed="${!this.cinemaRendering}" ${this.cinemaRendering ? 'disabled' : ''}>${this.cinemaRendering ? 'Rendering Filmic Video…' : `Render ${preset.label} Video`}</button>
+        <button type="button" class="ad-chip" data-h-cinema-export-plan>Export Render Graph (.plajahcinema.json)</button>
+      </div>
+      ${this.cinemaStatus ? `<div class="ad-note" id="ad-cinema-status" style="margin-top:6px">${esc(this.cinemaStatus)}</div>` : `<div class="ad-note" id="ad-cinema-status" style="margin-top:6px">${esc(preset.tagline)}</div>`}
+      ${sum ? `
+        <div class="ad-card-stack" style="margin-top:8px">
+          <div class="ad-metric"><span>Active Silicon</span><b>${esc(sum.silicon.label)}</b></div>
+          <div class="ad-metric"><span>3-Silicon Pipeline</span><b>CPU ${sum.plan.passes[0]?.estimatedMs ?? 0}ms · GPU ${sum.plan.passes[1]?.estimatedMs ?? 0}ms · NPU ${sum.plan.passes[2]?.estimatedMs ?? 0}ms</b></div>
+          <div class="ad-metric"><span>Predictive &amp; GSR Plan</span><b>${sum.plan.estimatedKeyframes} keys + ${sum.plan.estimatedSynthesizedFrames} synth · ${sum.job.internalWidth}×${sum.job.internalHeight}→${sum.job.width}×${sum.job.height} · ${sum.plan.effectiveSpeedupFactor}× boost</b></div>
+          <div class="ad-metric"><span>Estimated Render Speed</span><b>~${sum.plan.estimatedWallSec}s wall (${sum.plan.estimatedRealtimeMultiplier}× RT · ${sum.farm.combinedFps} fps farm)</b></div>
+        </div>
+        <div class="ad-eyebrow">Multi-Device Render Farm (${sum.farm.activeNodeCount} Active Node${sum.farm.activeNodeCount === 1 ? '' : 's'} · ${sum.plan.chunkCount} GOP Chunks)</div>
+        <div class="ad-card-stack">
+          ${sum.farm.nodes.map((n) => `
+            <div class="ad-metric"><span>${esc(n.name)} (${esc(n.transport)})</span><b>${n.measuredFps} fps · ${esc(n.status)}</b></div>
+          `).join('')}
+        </div>
+        <div class="ad-chips" style="margin-top:6px">
+          <button type="button" class="ad-chip" data-h-farm-pair="snapdragon">+ Pair Snapdragon Phone</button>
+          <button type="button" class="ad-chip" data-h-farm-pair="desktop">+ Pair Desktop RTX</button>
+          ${peers.length ? '<button type="button" class="ad-chip" data-h-farm-clear>Disconnect Peers</button>' : ''}
+        </div>
+        <div class="ad-eyebrow">Plajah Cloud GPU Burst (Opt-In · Consent Required)</div>
+        <div class="ad-chips">
+          ${chip('data-h-cinema-cloud="1"', this.cinemaCloudEnabled && this.cinemaCloudConsent ? `Cloud Burst: ON (${sum.cloudEstimate.cloudWorkers}× GPU)` : 'Enable Cloud GPU Burst (Opt-In)', this.cinemaCloudEnabled && this.cinemaCloudConsent)}
+        </div>
+        <div class="ad-note" style="margin-top:6px">
+          Local farm: ~${sum.cloudEstimate.estimatedWallSecLocalOnly}s → With ${esc(sum.cloudEstimate.tierLabel)}: ~${sum.cloudEstimate.estimatedWallSecWithCloud}s (~${sum.cloudEstimate.estimatedCredits} Plajah Cloud credit${sum.cloudEstimate.estimatedCredits === 1 ? '' : 's'}). Cloud workers NEVER run without explicit consent.
+        </div>
+      ` : ''}
+    `;
+  }
+
   exportHtml(): { title: string; subtitle: string; body: string } {
     const d = this.host.doc();
     const specs = this.host.mountedClothSpecs();
@@ -1409,7 +1588,8 @@ export class HolisticTabsController {
       title: 'Plajah Studio & Export',
       subtitle: 'One holistic character package usable across Games, VTuber, Fabula 2D/3D, Chora, and Profiles.',
       body: `
-        <div class="ad-eyebrow">Render in Plajah</div>
+        ${this.cinemaRenderHtml()}
+        <div class="ad-eyebrow">Render Stills &amp; USDZ</div>
         <div class="ad-chips">
           <button class="ad-chip" data-h-studio="still">4K still</button>
           <button class="ad-chip" data-h-studio="sheet">4-view sheet</button>
@@ -1446,6 +1626,7 @@ export class HolisticTabsController {
           <button class="ad-chip" data-h-export-glb="vrm">Export .VRM Bundle</button>
           <button class="ad-chip" data-h-export-2d>Export 2D Rig (.plajah2d.json)</button>
           <button class="ad-chip" data-h-export-json>Download .plajahchar.json</button>
+          <button class="ad-chip" data-h-export-crowd>Export Crowd (.plajahcrowd.json)</button>
           <button class="ad-chip" data-h-copy-prompt>Copy Persona Prompt</button>
         </div>
         <div class="ad-eyebrow">Optional external tools</div>
@@ -2210,6 +2391,210 @@ export class HolisticTabsController {
       this.host.toast('Exported holistic .plajahchar.json package.');
       return true;
     }
+    if (ds.hCinemaPreset) {
+      this.cinemaPresetId = ds.hCinemaPreset as CinemaPresetId;
+      this.cinemaPredictive = CINEMA_RENDER_PRESETS[this.cinemaPresetId].predictive.enabled;
+      this.cinemaSummary = null;
+      this.refreshCinemaPlan();
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hCinemaPred !== undefined) {
+      this.cinemaPredictive = !this.cinemaPredictive;
+      this.cinemaSummary = null;
+      this.refreshCinemaPlan();
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hCinemaDur) {
+      const sec = parseInt(ds.hCinemaDur, 10);
+      if (!Number.isNaN(sec)) {
+        this.cinemaDurationSec = sec;
+        this.cinemaSummary = null;
+        this.refreshCinemaPlan();
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hFarmPair) {
+      if (ds.hFarmPair === 'snapdragon') {
+        plajahCinemaEngine.pairFarmPeer({
+          nodeId: 'peer-snapdragon-8elite',
+          name: 'Android Snapdragon 8 Elite',
+          transport: 'lan-webrtc',
+          silicon: detectCinemaSiliconProfile({
+            platform: 'android',
+            socManufacturer: 'Qualcomm',
+            socModel: 'SM8750 Snapdragon 8 Elite',
+            gpuRenderer: 'Adreno 830',
+            cpuCores: 8,
+            hasHexagonNpu: true,
+            hasMediaCodecHevc10: true,
+            hasMediaCodecAv1: true,
+            batteryPct: 84,
+            isCharging: true,
+          }),
+          batteryPct: 84,
+          isCharging: true,
+          thermalState: 'nominal',
+        });
+        this.host.toast('Paired Snapdragon 8 Elite (Adreno + Hexagon HTP) onto LAN Render Farm.');
+      } else {
+        plajahCinemaEngine.pairFarmPeer({
+          nodeId: 'peer-desktop-rtx',
+          name: 'Studio Desktop (RTX + QSV)',
+          transport: 'lan-webrtc',
+          silicon: detectCinemaSiliconProfile({
+            platform: 'windows',
+            gpuRenderer: 'NVIDIA GeForce RTX 4080',
+            cpuCores: 16,
+            hasWebGpu: true,
+            hasNvenc: true,
+            hasIntelQsv: true,
+            hasIntelNpu: true,
+          }),
+          thermalState: 'nominal',
+        });
+        this.host.toast('Paired Studio Desktop (RTX + Intel QSV + NPU) onto LAN Render Farm.');
+      }
+      this.cinemaSummary = null;
+      this.refreshCinemaPlan();
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hFarmClear !== undefined) {
+      for (const p of plajahCinemaEngine.listFarmPeers()) plajahCinemaEngine.removeFarmPeer(p.nodeId);
+      this.cinemaSummary = null;
+      this.refreshCinemaPlan();
+      this.host.toast('Disconnected paired Render Farm peers (running local silicon only).');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hCinemaCloud !== undefined) {
+      const next = !(this.cinemaCloudEnabled && this.cinemaCloudConsent);
+      this.cinemaCloudEnabled = next;
+      this.cinemaCloudConsent = next;
+      this.cinemaSummary = null;
+      this.refreshCinemaPlan();
+      this.host.toast(next ? 'User consent granted: Plajah Cloud GPU Burst armed for this job.' : 'Plajah Cloud GPU Burst OFF (100% local + LAN silicon).');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hCinemaExportPlan !== undefined) {
+      const payload = this.cinemaSummary ?? null;
+      if (payload) {
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${(d.name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.plajahcinema.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2500);
+        this.host.toast(`Exported plajah.cinema/1 graph (${payload.plan.chunkCount} GOP chunks, ${payload.farm.activeNodeCount} farm nodes).`);
+      }
+      return true;
+    }
+    if (ds.hCinemaRender !== undefined) {
+      if (this.cinemaRendering || !this.host.renderCinemaVideo) return true;
+      this.cinemaRendering = true;
+      this.cinemaStatus = `Starting Plajah Render Cinema (${CINEMA_RENDER_PRESETS[this.cinemaPresetId].label})…`;
+      this.host.onChange();
+      void this.host.renderCinemaVideo({
+        presetId: this.cinemaPresetId,
+        durationSec: this.cinemaDurationSec,
+        predictive: this.cinemaPredictive,
+        onProgress: (done, total, detail) => {
+          const pct = Math.round((done / Math.max(1, total)) * 100);
+          this.cinemaStatus = `Rendering ${pct}% (${done}/${total})${detail ? ` · ${detail}` : ''}`;
+          const elStat = document.getElementById('ad-cinema-status');
+          if (elStat) elStat.textContent = this.cinemaStatus;
+        },
+      }).then((res) => {
+        this.cinemaRendering = false;
+        if (res) {
+          this.cinemaStatus = `Done: ${res.filename} (${(res.sizeBytes / 1048576).toFixed(2)} MB · ${res.width}×${res.height} @ ${res.fps} fps · ${res.effectiveFps} fps effective · ${res.keyframesRendered} keys / ${res.framesSynthesized} pred · ${res.siliconLabel})`;
+          this.host.toast(this.cinemaStatus);
+        } else {
+          this.cinemaStatus = 'Wait for the 3D character to load before rendering.';
+        }
+        this.host.onChange();
+      }).catch((err) => {
+        this.cinemaRendering = false;
+        this.cinemaStatus = `Cinema render error: ${err?.message ?? err}`;
+        this.host.toast(this.cinemaStatus);
+        this.host.onChange();
+      });
+      return true;
+    }
+    if (ds.hExportCrowd !== undefined) {
+      let pkg = this.host.exportCrowdPackage?.() ?? null;
+      if (!pkg) {
+        this.host.startCrowd?.({ presetId: this.crowdPresetId, count: this.crowdCount, includeAuthored: this.crowdIncludeAuthored });
+        pkg = this.host.exportCrowdPackage?.() ?? null;
+      }
+      if (pkg) {
+        const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `plajah-crowd-${pkg.presetId}-${pkg.count}.plajahcrowd.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2500);
+        this.host.toast(`Exported plajah.crowd/1 package (${pkg.count} agents, ${pkg.archetypes.length} archetypes) for Plajah Render & Argilla.`);
+      }
+      return true;
+    }
+    if (ds.hCrowdToggle !== undefined) {
+      const snap = this.host.getCrowdSnapshot?.();
+      if (snap?.active) {
+        this.host.stopCrowd?.();
+        this.lastCrowdBark = null;
+        this.host.toast('Stopped Live Crowd Simulation Stage (returned to solo hero view).');
+      } else {
+        const started = this.host.startCrowd?.({
+          presetId: this.crowdPresetId,
+          count: this.crowdCount,
+          includeAuthored: this.crowdIncludeAuthored,
+        });
+        this.host.toast(started
+          ? `Live Crowd Active: ${started.count} agents (${started.presetId}) in ${started.drawCalls} GPU draw calls.`
+          : 'Crowd Stage unavailable.');
+      }
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hCrowdCount) {
+      const c = parseInt(ds.hCrowdCount, 10);
+      if (!Number.isNaN(c)) {
+        this.crowdCount = c;
+        if (this.host.getCrowdSnapshot?.()?.active) {
+          this.host.startCrowd?.({ presetId: this.crowdPresetId, count: this.crowdCount, includeAuthored: this.crowdIncludeAuthored });
+        }
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hCrowdInclude !== undefined) {
+      this.crowdIncludeAuthored = !this.crowdIncludeAuthored;
+      if (this.host.getCrowdSnapshot?.()?.active) {
+        this.host.startCrowd?.({ presetId: this.crowdPresetId, count: this.crowdCount, includeAuthored: this.crowdIncludeAuthored });
+      }
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hCrowdEvent) {
+      const kind = ds.hCrowdEvent as CrowdWorldEventKind;
+      if (!this.host.getCrowdSnapshot?.()?.active) {
+        this.host.startCrowd?.({ presetId: this.crowdPresetId, count: this.crowdCount, includeAuthored: this.crowdIncludeAuthored });
+      }
+      const bark = this.host.triggerCrowdEvent?.(kind) ?? null;
+      this.lastCrowdBark = bark;
+      this.host.toast(bark
+        ? `Crowd ${kind.replace(/_/g, ' ')} → ${bark.name}: "${bark.line}"`
+        : `Triggered crowd wave: ${kind.replace(/_/g, ' ')}.`);
+      this.host.onChange();
+      return true;
+    }
     if (ds.hCopyPrompt !== undefined) {
       const text = buildHolisticSystemPrompt(d);
       void navigator.clipboard?.writeText(text).catch(() => {});
@@ -2748,6 +3133,14 @@ export class HolisticTabsController {
     }
     if (ds.hCueNewText !== undefined) {
       this.newCueText = el.value;
+      return true;
+    }
+    if (ds.hCrowdPreset !== undefined && el instanceof HTMLSelectElement) {
+      this.crowdPresetId = el.value as CrowdFormationPresetId;
+      if (this.host.getCrowdSnapshot?.()?.active) {
+        this.host.startCrowd?.({ presetId: this.crowdPresetId, count: this.crowdCount, includeAuthored: this.crowdIncludeAuthored });
+      }
+      this.host.onChange();
       return true;
     }
     if (ds.hCueNewEmotion !== undefined && el instanceof HTMLSelectElement) {

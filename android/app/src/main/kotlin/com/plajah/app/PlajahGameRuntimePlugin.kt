@@ -209,6 +209,33 @@ class PlajahGameRuntimePlugin : Plugin() {
         call.resolve()
     }
 
+    private fun collectGameThreadIds(): IntArray {
+        val ids = LinkedHashSet<Int>()
+        ids.add(Process.myTid())
+        try {
+            val taskDir = File("/proc/self/task")
+            val entries = taskDir.listFiles()
+            if (entries != null) {
+                for (entry in entries) {
+                    if (ids.size >= 12) break
+                    val tid = entry.name.toIntOrNull() ?: continue
+                    val comm = runCatching { File(entry, "comm").readText().trim() }.getOrNull() ?: continue
+                    if (comm.startsWith("RenderThread") ||
+                        comm.startsWith("CrRendererMain") ||
+                        comm.startsWith("Chrome_InProcGp") ||
+                        comm.startsWith("Chrome_IOThread") ||
+                        comm.startsWith("Compositor") ||
+                        comm.startsWith("VizCompositor") ||
+                        comm.startsWith("ThreadPoolForeg")
+                    ) {
+                        ids.add(tid)
+                    }
+                }
+            }
+        } catch (_: Throwable) { /* restricted procfs on some OEMs */ }
+        return ids.toIntArray()
+    }
+
     private fun openHintSession(targetFps: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val ctx = context ?: return
@@ -216,9 +243,18 @@ class PlajahGameRuntimePlugin : Plugin() {
         try {
             val mgr = ctx.getSystemService(PerformanceHintManager::class.java) ?: return
             val targetNs = (1_000_000_000L / targetFps.coerceIn(30, 120))
-            val tids = intArrayOf(Process.myTid())
-            hintSession = mgr.createHintSession(tids, targetNs)
-            Log.i(TAG, "ADPF PerformanceHintSession active (target=${targetNs / 1_000_000.0} ms)")
+            val tids = collectGameThreadIds()
+            val session = runCatching { mgr.createHintSession(tids, targetNs) }.getOrNull()
+                ?: mgr.createHintSession(intArrayOf(Process.myTid()), targetNs)
+            hintSession = session
+            // Android 15+ (API 35): opt out of power-efficiency bias during active gameplay so big/prime cores hold 60 FPS
+            if (session != null && Build.VERSION.SDK_INT >= 35) {
+                runCatching {
+                    session.javaClass.getMethod("setPreferPowerEfficiency", Boolean::class.javaPrimitiveType)
+                        .invoke(session, false)
+                }
+            }
+            Log.i(TAG, "ADPF PerformanceHintSession active (tids=${tids.size}, target=${targetNs / 1_000_000.0} ms)")
         } catch (e: Throwable) {
             Log.w(TAG, "ADPF PerformanceHintSession unavailable: ${e.message}")
         }

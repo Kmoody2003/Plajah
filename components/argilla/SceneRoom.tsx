@@ -7,13 +7,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { ArrowLeft, Check, Clapperboard, Download, Pause, Play, Video, X } from 'lucide-react';
+import { ArrowLeft, Check, Clapperboard, Download, Pause, Play, Users, Video, X } from 'lucide-react';
 import { checkScene, Scene, SceneObject } from '../../services/argilla/scene/sceneModel';
 import type { FinishedObject } from '../../services/argilla/scene/finishObject';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MATERIAL_BY_ID } from '../../services/argilla/understand/materials';
 import { CAMERA_MOVES, cameraAt, cameraMove, fitDistance, retime, sceneBounds, setKey, SHOT_LENGTHS, type MoveId, type Shot } from '../../services/argilla/shot/shot';
 import { renderShot, RenderCancelled, type RenderedShot } from '../../services/argilla/shot/renderShot';
+import {
+  CROWD_FORMATION_PRESETS,
+  type CrowdFormationPresetId,
+  type CrowdWorldEventKind,
+  type PlajahCrowdSimulation,
+} from '../../playkit/crowd/crowdSimulation';
+import { PlajahCrowdRenderer } from '../../playkit/crowd/crowdRendererThree';
+import { createArgillaSceneCrowd } from '../../services/argilla/scene/sceneCrowd';
+import { CINEMA_RENDER_PRESETS, type CinemaPresetId } from '../../playkit/render/cinema';
 
 export interface SceneRoomProps {
   scene: Scene;
@@ -96,8 +105,16 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
   const [playing, setPlaying] = useState(false);
   const [throughCamera, setThroughCamera] = useState(!!shot?.camera.length);
   drive.current.throughCamera = throughCamera && !!shot?.camera.length;
-  const [rendering, setRendering] = useState<null | { done: number; total: number; to: 'file' | 'fabula' }>(null);
+  const [rendering, setRendering] = useState<null | { done: number; total: number; to: 'file' | 'fabula'; detail?: string }>(null);
+  const [cinemaPreset, setCinemaPreset] = useState<CinemaPresetId>('filmic-24');
+  const [cinemaPredictive, setCinemaPredictive] = useState(true);
   const renderAbort = useRef<AbortController | null>(null);
+  // Plajah Crowd Simulation Stack inside Argilla SceneRoom (real-metre prop avoidance + Shot timeline sync)
+  const [crowdEnabled, setCrowdEnabled] = useState(false);
+  const [crowdPreset, setCrowdPreset] = useState<CrowdFormationPresetId>('city-promenade');
+  const [crowdCount, setCrowdCount] = useState(60);
+  const [crowdStat, setCrowdStat] = useState('');
+  const crowdRef = useRef<{ sim: PlajahCrowdSimulation; renderer: PlajahCrowdRenderer; lastBark: string } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -229,12 +246,28 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const d = drive.current;
+      const frameDt = Math.min(0.05, Math.max(1 / 240, (now - last) / 1000));
       if (d.playing) {
         d.t += Math.min(0.1, (now - last) / 1000);
         if (d.t >= d.seconds) { d.t = d.seconds; d.playing = false; setPlaying(false); }
       }
       last = now;
       if (d.playing && now - d.lastUi > 60) { d.lastUi = now; setTime(d.t); }
+      const cr = crowdRef.current;
+      if (cr) {
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        const rgt = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+        cr.sim.step(frameDt, {
+          camPos: [camera.position.x, camera.position.y, camera.position.z],
+          camForward: [fwd.x, fwd.y, fwd.z],
+          camRight: [rgt.x, rgt.y, rgt.z],
+          camUp: [upv.x, upv.y, upv.z],
+          fovYRad: (camera.fov * Math.PI) / 180,
+          aspect: camera.aspect,
+        });
+        cr.renderer.updateFromSimulation(cr.sim);
+      }
       const at = d.throughCamera ? cameraAt(d.keys, d.t) : null;
       orbit.enabled = !at;
       if (at) {
@@ -246,19 +279,48 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
       renderer.render(three, camera);
     };
     raf = requestAnimationFrame(loop);
-    onApi?.({ camera, orbit, three, scene, meshes, setSelected, drive });
+    onApi?.({ camera, orbit, three, scene, meshes, setSelected, drive, crowdRef });
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointerup', onUp);
       gizmo.dispose(); orbit.dispose();
+      crowdRef.current?.renderer.dispose();
+      crowdRef.current = null;
       disposable.forEach((d) => d.dispose());
       renderer.dispose();
       world.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene, finished]);
+
+  // Mount/update Plajah Crowd Simulation whenever enabled, preset, or count changes
+  useEffect(() => {
+    const w = world.current;
+    if (!w) return;
+    crowdRef.current?.renderer.dispose();
+    crowdRef.current = null;
+    if (!crowdEnabled) { setCrowdStat(''); return; }
+    const sim = createArgillaSceneCrowd(scene, { presetId: crowdPreset, count: crowdCount, seed: 2026 });
+    const cRenderer = new PlajahCrowdRenderer(Math.max(64, crowdCount));
+    cRenderer.syncPalettes(sim);
+    cRenderer.updateFromSimulation(sim);
+    w.three.add(cRenderer.group);
+    crowdRef.current = { sim, renderer: cRenderer, lastBark: '' };
+    setCrowdStat(`${crowdCount} agents · ${sim.obstacles.length} prop obstacles avoided`);
+    return () => {
+      cRenderer.dispose();
+      if (crowdRef.current?.renderer === cRenderer) crowdRef.current = null;
+    };
+  }, [crowdEnabled, crowdPreset, crowdCount, scene]);
+
+  const fireCrowdEvent = (kind: CrowdWorldEventKind) => {
+    const cr = crowdRef.current;
+    if (!cr) return;
+    const bark = cr.sim.triggerWorldEvent(kind, 0, 0);
+    setCrowdStat(bark ? `${kind.replace(/_/g, ' ')} — ${bark.name}: "${bark.line}"` : `${crowdCount} agents · resumed`);
+  };
 
   useEffect(() => {
     const w = world.current;
@@ -322,10 +384,21 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
     const helper = w.gizmo.getHelper();
     try {
       const rendered = await renderShot(w.three, shot, {
+        presetId: cinemaPreset,
+        predictive: cinemaPredictive,
+        filmicPost: true,
         signal: abort.signal,
-        onProgress: (done, total) => setRendering({ done, total, to }),
+        onProgress: (done, total, detail) => setRendering({ done, total, to, detail }),
         // Gizmos don't belong in the picture.
         prepare: (on) => { helper.visible = !on; },
+        // Advance Argilla's live Crowd Simulation deterministically frame-by-frame inside the rendered video!
+        onFrameStep: (_idx, _t, dtSec) => {
+          const cr = crowdRef.current;
+          if (cr) {
+            cr.sim.step(dtSec);
+            cr.renderer.updateFromSimulation(cr.sim);
+          }
+        },
       });
       if (to === 'file') {
         const link = document.createElement('a');
@@ -333,10 +406,13 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
         link.download = `${shot.title.replace(/[^\w\- ]+/g, '').trim().slice(0, 50) || 'shot'}.${rendered.mime === 'video/webm' ? 'webm' : 'mp4'}`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-        setNote(`${(rendered.blob.size / 1048576).toFixed(1)} MB, ${rendered.width}×${rendered.height}`);
+        const cInfo = rendered.cinema
+          ? ` · ${rendered.cinema.effectiveFps} fps (${rendered.cinema.keyframesRendered} keys / ${rendered.cinema.framesSynthesized} pred)`
+          : '';
+        setNote(`${(rendered.blob.size / 1048576).toFixed(1)} MB · ${rendered.width}×${rendered.height} @ ${rendered.fps} fps${cInfo}`);
       } else {
         await onSendToFabula?.(rendered);
-        setNote('Sent to Fabula');
+        setNote(`Sent to Fabula (${CINEMA_RENDER_PRESETS[cinemaPreset].label})`);
       }
     } catch (error) {
       setNote(error instanceof RenderCancelled ? 'Render stopped' : error instanceof Error ? error.message : 'Could not render the shot.');
@@ -378,6 +454,33 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
             {onReplace && <button onClick={() => replaceInput.current?.click()} className="py-1.5 rounded-lg font-semibold bg-white/10 hover:bg-white/20">Build it from a picture</button>}
           </div>
         )}
+        <div className="p-2 rounded-lg bg-white/[.05] border border-white/10 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold flex items-center gap-1.5"><Users size={13}/>Plajah Crowd Sim</span>
+            <button onClick={() => setCrowdEnabled((v) => !v)} aria-pressed={crowdEnabled} className={`px-2 py-0.5 rounded-md font-semibold ${crowdEnabled ? 'bg-gradient-to-br from-[#6B0099] to-[#D40055] text-white' : 'bg-white/10 text-white/70 hover:bg-white/20'}`}>
+              {crowdEnabled ? 'Active' : 'Add Crowd'}
+            </button>
+          </div>
+          {crowdEnabled && (
+            <>
+              <select aria-label="Crowd preset" value={crowdPreset} onChange={(e) => setCrowdPreset(e.target.value as CrowdFormationPresetId)} className="bg-white/10 rounded px-2 py-1 outline-none">
+                {CROWD_FORMATION_PRESETS.map((p) => <option key={p.id} value={p.id} className="text-black">{p.label}</option>)}
+              </select>
+              <div className="flex items-center gap-1">
+                {[24, 60, 150, 300].map((n) => (
+                  <button key={n} onClick={() => setCrowdCount(n)} className={`flex-1 py-0.5 rounded font-semibold ${crowdCount === n ? 'bg-white text-black' : 'bg-white/10 hover:bg-white/20'}`}>{n}</button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button onClick={() => fireCrowdEvent('cheer_wave')} className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20">Cheer</button>
+                <button onClick={() => fireCrowdEvent('danger_panic')} className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20">Panic</button>
+                <button onClick={() => fireCrowdEvent('rally_gather')} className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20">Rally</button>
+                <button onClick={() => fireCrowdEvent('calm_resume')} className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20">Calm</button>
+              </div>
+              {crowdStat && <p className="text-[11px] text-white/60 leading-snug">{crowdStat}</p>}
+            </>
+          )}
+        </div>
         <button onClick={exportGlb} className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-bold bg-gradient-to-br from-[#6B0099] to-[#D40055]"><Download size={13}/>Export GLB</button>
         {!!note && <p role="status" className="text-white/60">{note}</p>}
       </aside>
@@ -407,9 +510,17 @@ export default function SceneRoom({ scene, finished = {}, onBack, onSculpt, onRe
             </label>
             {!!keys.length && <button onClick={() => { updateShot({ camera: [] }); setThroughCamera(false); }} disabled={!!rendering} className="px-2.5 py-1 rounded-lg text-white/60 hover:text-white disabled:opacity-40">Clear camera</button>}
             <span className="flex-1"/>
+            <select aria-label="Plajah Render Cinema preset" value={cinemaPreset} onChange={(e) => setCinemaPreset(e.target.value as CinemaPresetId)} disabled={!!rendering} className="bg-white/10 rounded-lg px-2 py-1 outline-none font-semibold">
+              {(Object.keys(CINEMA_RENDER_PRESETS) as CinemaPresetId[]).map((id) => (
+                <option key={id} value={id} className="text-black">{CINEMA_RENDER_PRESETS[id].label}</option>
+              ))}
+            </select>
+            <button type="button" onClick={() => setCinemaPredictive((v) => !v)} disabled={!!rendering} aria-pressed={cinemaPredictive} title="Predictive Motion-Vector Frame Synthesis (2×–3× faster)" className={`px-2 py-1 rounded-lg font-semibold ${cinemaPredictive ? 'bg-fuchsia-600/80 text-white' : 'bg-white/10 text-white/65'}`}>
+              {cinemaPredictive ? 'Predictive 2–3×' : 'All Keys'}
+            </button>
             {rendering ? (
               <>
-                <span className="tabular-nums text-white/70" role="status">Rendering {Math.round((rendering.done / Math.max(rendering.total, 1)) * 100)}%</span>
+                <span className="tabular-nums text-white/70" role="status">Rendering {Math.round((rendering.done / Math.max(rendering.total, 1)) * 100)}%{rendering.detail ? ` · ${rendering.detail}` : ''}</span>
                 <button onClick={() => renderAbort.current?.abort()} className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-semibold">Stop</button>
               </>
             ) : (

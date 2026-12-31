@@ -139,8 +139,8 @@ public sealed partial class MainWindow : Window
 
         var isArm64 = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
         var additionalArgs = isArm64
-            ? "--enable-features=msWebView2EnableDraggableRegions,WebCodecs,WebGPU,CanvasOopRasterization,UseDirectCompositionVideoOverlays,AudioWorkletRealtimeThread --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-gpu-shader-disk-cache --enable-accelerated-video-decode --enable-accelerated-video-encode --enable-accelerated-2d-canvas --gpu-rasterization-msaa-sample-count=0 --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-ipc-flooding-protection"
-            : "--enable-features=msWebView2EnableDraggableRegions,WebCodecs,WebGPU,CanvasOopRasterization,D3D11VideoDecoder,PlatformHEVCDecoderSupport,AudioWorkletRealtimeThread --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required --force_high_performance_gpu --use-angle=d3d11 --enable-gpu-rasterization --enable-gpu-shader-disk-cache --enable-accelerated-2d-canvas --enable-accelerated-video-decode --enable-accelerated-video-encode --gpu-rasterization-msaa-sample-count=0 --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-ipc-flooding-protection --ignore-gpu-blocklist --js-flags=--max-old-space-size=4096";
+            ? "--enable-features=msWebView2EnableDraggableRegions,WebCodecs,WebGPU,WebMachineLearningNeuralNetwork,CanvasOopRasterization,UseDirectCompositionVideoOverlays,AudioWorkletRealtimeThread --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-gpu-shader-disk-cache --enable-accelerated-video-decode --enable-accelerated-video-encode --enable-accelerated-2d-canvas --gpu-rasterization-msaa-sample-count=0 --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-ipc-flooding-protection"
+            : "--enable-features=msWebView2EnableDraggableRegions,WebCodecs,WebGPU,WebMachineLearningNeuralNetwork,CanvasOopRasterization,D3D11VideoDecoder,PlatformHEVCDecoderSupport,AudioWorkletRealtimeThread --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required --force_high_performance_gpu --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-gpu-shader-disk-cache --enable-accelerated-2d-canvas --enable-accelerated-video-decode --enable-accelerated-video-encode --gpu-rasterization-msaa-sample-count=0 --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-ipc-flooding-protection --ignore-gpu-blocklist --js-flags=--max-old-space-size=4096";
 
         var env = await CoreWebView2Environment.CreateWithOptionsAsync(
             browserExecutableFolder: null,
@@ -238,9 +238,18 @@ public sealed partial class MainWindow : Window
             catch { }
         }
 
-        // Inject WebView2 detection flag before any page scripts run
+        // Inject WebView2 detection flag & native Windows hardware telemetry before any page scripts run
+        var totalMemMb = GetTotalPhysicalMemoryMb();
+        var winHwJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            platform = "windows",
+            nativeDesktop = true,
+            isArm64,
+            logicalCores = Environment.ProcessorCount,
+            totalMemMb
+        });
         await wv2.AddScriptToExecuteOnDocumentCreatedAsync(
-            "window.__PLAJAH_WINUI__ = true; window.__PLAJAH_PLATFORM__ = 'windows';");
+            $"window.__PLAJAH_WINUI__ = true; window.__PLAJAH_PLATFORM__ = 'windows'; window.__plajahWindowsHardware = {winHwJson};");
 
         // Register native bridge object
         _bridge = new WebBridgeService(wv2, _smtc!, _toast!, HandleBridgeCommand);
@@ -476,6 +485,12 @@ public sealed partial class MainWindow : Window
                         isMaximized = isMax
                     }));
                 });
+                return;
+            }
+            else if (type == "SET_GAME_PRIORITY")
+            {
+                var active = root.TryGetProperty("active", out var actVal) && actVal.GetBoolean();
+                ApplyGameProcessPriority(active);
                 return;
             }
             else if (type == "WINDOW_DRAG")
@@ -1060,4 +1075,117 @@ public sealed partial class MainWindow : Window
     private const int SPI_SETDESKWALLPAPER = 20;
     private const int SPIF_UPDATEINIFILE = 0x01;
     private const int SPIF_SENDCHANGE = 0x02;
+
+    // ── Windows game scheduling priority & EcoQoS throttling control ──────────
+    private const int ProcessPowerThrottling = 4;
+    private const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
+    private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+    private const uint PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION = 0x4;
+    private const uint ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000;
+    private const uint NORMAL_PRIORITY_CLASS = 0x00000020;
+    private const uint PROCESS_SET_INFORMATION = 0x0200;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_POWER_THROTTLING_STATE
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetPriorityClass(IntPtr hProcess, uint dwPriorityClass);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(
+        IntPtr hProcess,
+        int ProcessInformationClass,
+        ref PROCESS_POWER_THROTTLING_STATE ProcessInformation,
+        uint ProcessInformationSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    private static int GetTotalPhysicalMemoryMb()
+    {
+        try
+        {
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (GlobalMemoryStatusEx(ref mem) && mem.ullTotalPhys > 0)
+                return (int)(mem.ullTotalPhys / (1024UL * 1024UL));
+        }
+        catch { }
+        return 16384;
+    }
+
+    private static void SetEcoQosAndPriority(IntPtr handle, bool highPerformance)
+    {
+        try
+        {
+            SetPriorityClass(handle, highPerformance ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+        }
+        catch { }
+        try
+        {
+            var state = new PROCESS_POWER_THROTTLING_STATE
+            {
+                Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask = highPerformance ? (PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION) : 0u,
+                StateMask = 0u
+            };
+            SetProcessInformation(handle, ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
+        }
+        catch { }
+    }
+
+    private void ApplyGameProcessPriority(bool active)
+    {
+        SetEcoQosAndPriority(GetCurrentProcess(), active);
+        try
+        {
+            var wv2 = WebView?.CoreWebView2;
+            if (wv2 == null) return;
+            var pids = new System.Collections.Generic.HashSet<uint>();
+            if (wv2.BrowserProcessId != 0) pids.Add(wv2.BrowserProcessId);
+            try
+            {
+                foreach (var info in wv2.Environment.GetProcessInfos())
+                {
+                    if (info.ProcessId > 0) pids.Add((uint)info.ProcessId);
+                }
+            }
+            catch { }
+            foreach (var pid in pids)
+            {
+                var h = OpenProcess(PROCESS_SET_INFORMATION, false, pid);
+                if (h == IntPtr.Zero) continue;
+                try { SetEcoQosAndPriority(h, active); }
+                finally { CloseHandle(h); }
+            }
+        }
+        catch { }
+    }
 }

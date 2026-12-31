@@ -37,6 +37,7 @@ import { mountCharacterBuildCloth, type MountedBuildCloth } from './buildClothMo
 import { exportSceneToHolisticGlb } from './exportGlb';
 import { SplatPreviewStage } from './splatPreview';
 import { CreaturePreviewStage } from './creaturePreview';
+import { CrowdPreviewStage } from './crowdStage';
 import { getAnimalActionsForSpecies, type AnimalActionId } from '../../../playkit/avatar/animalMocap';
 import { buildProjectedGarmentTextures } from '../../../services/characterRigger/garmentTextureProjector';
 import type { PromptCharacterResult } from '../../../services/characterRigger/promptToCharacter';
@@ -132,6 +133,7 @@ let puppet2D: Puppet2DDriver | null = null;
 const foleyRig = new CharacterFoleyRig();
 let splatStage: SplatPreviewStage | null = null;
 let creatureStage: CreaturePreviewStage | null = null;
+let crowdStage: CrowdPreviewStage | null = null;
 let humanComp: HumanBodyComposition = computeHumanBodyComposition(state.sliders, state.sculpt, state.anatomy);
 let humanPhys: HumanPhysiologyLiveState = createInitialHumanPhysiology(humanComp);
 let liveExertion = 0;
@@ -313,6 +315,7 @@ function setLightingPreset(id: LightingPresetId) {
 }
 splatStage = new SplatPreviewStage(scene);
 creatureStage = new CreaturePreviewStage(scene);
+crowdStage = new CrowdPreviewStage(scene);
 
 // floor: a soft spotlit disc and a thin brand ring
 const floorTex = (() => {
@@ -328,10 +331,10 @@ floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.635, 128), new THREE.MeshBasicMaterial({ color: new THREE.Color(ctx.accent[1]), transparent: true, opacity: 0.55 }));
 ring.rotation.x = -Math.PI / 2; ring.position.y = 0.002; scene.add(ring);
 
-const camera = new THREE.PerspectiveCamera(30, 1, 0.02, 50);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.03, 140);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.08; controls.enablePan = false;
-controls.minDistance = 0.35; controls.maxDistance = 14; controls.maxPolarAngle = Math.PI * 0.62;
+controls.minDistance = 0.35; controls.maxDistance = 28; controls.maxPolarAngle = Math.PI * 0.62;
 
 const VIEWS = {
   full: { target: new THREE.Vector3(0, 0.92, 0), pos: new THREE.Vector3(0.9, 1.25, 4.1) },
@@ -724,7 +727,18 @@ function updateStat() {
   const govM = qualityGovernor.getMetrics();
   const modeTag = latestQualityBudget.mode === 'cutscene' ? 'CUTSCENE ULTRA' : latestQualityBudget.mode === 'in_game' ? 'IN-GAME FPS' : 'AUTO';
   const phyTag = `${latestPhysicsTelemetry.backend.toUpperCase()} (${latestPhysicsTelemetry.fleshLod})`;
-  $('stat').textContent = `${govM.fps} FPS (${govM.frameMs.toFixed(1)}ms) · ${modeTag} · Physics ${phyTag} · ${verts.toLocaleString()} verts${clothStat} · ${humanComp.heightCm}cm / ${humanComp.weightKg}kg`;
+  const crowdTag = crowdStage?.active && crowdStage.lastTelemetry ? ` · Crowd ${crowdStage.lastTelemetry.visibleAgents}/${crowdStage.lastTelemetry.totalAgents} (9 draws)` : '';
+  $('stat').textContent = `${govM.fps} FPS (${govM.frameMs.toFixed(1)}ms) · ${modeTag} · Physics ${phyTag}${crowdTag} · ${verts.toLocaleString()} verts${clothStat} · ${humanComp.heightCm}cm / ${humanComp.weightKg}kg`;
+  if (crowdStage?.active && crowdStage.lastTelemetry) {
+    const snap = crowdStage.getSnapshot();
+    const tel = crowdStage.lastTelemetry;
+    const e1 = document.getElementById('ad-crowd-stage4');
+    if (e1) e1.textContent = `${tel.visibleAgents}/${tel.totalAgents} vis · ${snap.drawCalls} draw calls · ${Math.round(snap.gpuBufferBytes / 1024)} KB GPU`;
+    const e2 = document.getElementById('ad-crowd-lod');
+    if (e2) e2.textContent = `T0:${tel.lodCounts[0]} · T1:${tel.lodCounts[1]} · T2:${tel.lodCounts[2]} · T3:${tel.lodCounts[3]} · ${tel.stepCpuMs.toFixed(2)} ms`;
+    const e3 = document.getElementById('ad-crowd-states');
+    if (e3) e3.textContent = `Walk ${tel.stateCounts.walk} · Run ${tel.stateCounts.run} · Cheer ${tel.stateCounts.cheer} · Flee ${tel.stateCounts.flee} · Idle ${tel.stateCounts.idle}`;
+  }
 }
 
 async function loadBody() {
@@ -2245,6 +2259,9 @@ function frame() {
     }
   }
   dresser?.update(dt, liveExertion, breathPhase, nowSec);  // pose-space muscles, soft body & foot-strike tremors, universal cloth wind, spring-bone hair, XPBD cloth
+  if (crowdStage?.active && !inCaptureRender) {
+    crowdStage.update(dt, camera, [sceneRoot?.position.x ?? 0, sceneRoot?.position.y ?? 0, sceneRoot?.position.z ?? 0]);
+  }
   qualityGovernor.recordFrame(frameDt, performance.now() - tCharStart);
   if (tCharStart - lastHudTickMs > 450) { lastHudTickMs = tCharStart; updateStat(); }
   controls.update();
@@ -2675,6 +2692,91 @@ const holisticTabs = new HolisticTabsController({
     acting: latestActingFrame,
     wrinkles: latestWrinkles,
   }),
+  startCrowd: (opts) => {
+    if (!crowdStage) return null;
+    syncHolisticDoc();
+    const wasActive = crowdStage.active;
+    const snap = crowdStage.start({
+      presetId: opts?.presetId,
+      count: opts?.count,
+      includeAuthoredDoc: opts?.includeAuthored ? holisticDoc : null,
+    });
+    if (!wasActive) {
+      camGoal = { target: new THREE.Vector3(0, 1.05, 0), pos: new THREE.Vector3(3.4, 4.1, 10.6) };
+    }
+    updateStat();
+    return snap;
+  },
+  stopCrowd: () => {
+    crowdStage?.stop();
+    setView('full');
+    updateStat();
+  },
+  triggerCrowdEvent: (kind) => crowdStage?.triggerEvent(kind, sceneRoot?.position.x ?? 0, sceneRoot?.position.z ?? 0) ?? null,
+  getCrowdSnapshot: () => crowdStage?.getSnapshot() ?? null,
+  exportCrowdPackage: () => crowdStage?.exportPackage() ?? null,
+  renderCinemaVideo: async ({ presetId, durationSec, predictive, onProgress }) => {
+    const root = creatureStage?.active ? creatureStage.root : sceneRoot;
+    if (!root) return null;
+    const { renderShot } = await import('../../../services/argilla/shot/renderShot');
+    const { CINEMA_RENDER_PRESETS } = await import('../../../playkit/render/cinema');
+    const preset = CINEMA_RENDER_PRESETS[presetId];
+    const fps = preset.defaultFps;
+    const dist = crowdStage?.active ? 9.5 : 3.85;
+    const targetY = crowdStage?.active ? 1.05 : 0.96;
+    const camY = crowdStage?.active ? 3.5 : 1.32;
+    const keys = [];
+    const steps = 8;
+    for (let k = 0; k <= steps; k++) {
+      const frac = k / steps;
+      const ang = frac * Math.PI * 2;
+      keys.push({
+        t: frac * durationSec,
+        position: [Math.sin(ang) * dist, camY, Math.cos(ang) * dist] as [number, number, number],
+        target: [0, targetY, 0] as [number, number, number],
+        fov: 32,
+      });
+    }
+    const shot = {
+      id: `rig-cinema-${Date.now()}`,
+      title: `${holisticDoc.name || 'Character'} Cinema`,
+      seconds: durationSec,
+      fps,
+      camera: keys,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const rendered = await renderShot(scene, shot, {
+      presetId,
+      fps,
+      predictive,
+      filmicPost: true,
+      onProgress,
+      onFrameStep: (_idx, _t, dtSec) => {
+        if (crowdStage?.active) {
+          crowdStage.update(dtSec, camera, [sceneRoot?.position.x ?? 0, sceneRoot?.position.y ?? 0, sceneRoot?.position.z ?? 0]);
+        }
+      },
+    });
+    const ext = rendered.mime === 'video/webm' ? 'webm' : 'mp4';
+    const filename = `${(holisticDoc.name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${presetId}.${ext}`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(rendered.blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return {
+      filename,
+      sizeBytes: rendered.blob.size,
+      width: rendered.width,
+      height: rendered.height,
+      fps: rendered.fps,
+      effectiveFps: rendered.cinema?.effectiveFps ?? rendered.fps,
+      keyframesRendered: rendered.cinema?.keyframesRendered ?? Math.round(durationSec * fps),
+      framesSynthesized: rendered.cinema?.framesSynthesized ?? 0,
+      siliconLabel: rendered.cinema?.siliconLabel ?? 'Local Silicon',
+    };
+  },
   onChange: () => renderPanel(),
   triggerSpeakingPulse: (seconds) => { speakingUntil = performance.now() * 0.001 + seconds; },
 });
@@ -2697,4 +2799,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, get teethRig() { return teethRig; }, setLightingPreset, get voiceStudio() { return holisticTabs.voiceStudio; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, get teethRig() { return teethRig; }, setLightingPreset, get voiceStudio() { return holisticTabs.voiceStudio; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, actingDirector: holisticTabs.actingDirector, qualityGovernor, physicsBridge, setQualityMode, runMultiCharacterBenchmark, getRuntimeTelemetry: () => ({ governor: qualityGovernor.getMetrics(), budget: latestQualityBudget, physics: latestPhysicsTelemetry, acting: latestActingFrame, wrinkles: latestWrinkles }), get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, get crowdStage() { return crowdStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => { dresser?.soft?.footStrike(side, g); physicsBridge.injectFootStrike(side, g); }, getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

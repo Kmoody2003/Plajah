@@ -168,6 +168,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PlajahHubPlugin::class.java)
         registerPlugin(PlajahGameRuntimePlugin::class.java)
         registerPlugin(PlajahGamePackagesPlugin::class.java)
+        registerPlugin(PlajahRenderEnginePlugin::class.java)
         registerPlugin(com.plajah.app.telecom.PlajahTelecomPlugin::class.java)
 
         PlajahLaunchPlugin.pendingMediaJson = launchMedia
