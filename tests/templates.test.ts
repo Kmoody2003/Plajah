@@ -7,7 +7,7 @@ import { calibrate, crossDate, dayNumber, fromDay, inOrder, loadCurves, middle, 
 import { Session } from '../services/compute/run';
 import { Mat } from '../services/compute/values';
 
-await loadCurves();
+await loadCurves(() => import('../services/compute/curves'));
 // TEMPLATES_PART=2/4 checks the second quarter of the inputs, so parts can run side by side.
 const [part, parts] = (process.env.TEMPLATES_PART ?? '1/1').split('/').map(Number);
 const value = (s: Session, n: string) => { const v = s.vars.get(n.replace(/\(1\)$/, '')); return v instanceof Mat ? v.d[0] : NaN; };

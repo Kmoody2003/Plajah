@@ -74,7 +74,7 @@ Limits: 200 blocks, 100,000 steps, lists but not matrices. Live readings refresh
 
 ## Dating (`services/compute/dating.ts`)
 
-- Radiocarbon curves: IntCal20, SHCal20 and Marine20, packed in `curves.ts` from the files at intcal.org. The IntCal20 paper is CC BY. The files carry no licence of their own, so confirm the terms with intcal.org before release. The credit line under each result must stay.
+- Radiocarbon curves: IntCal20, SHCal20 and Marine20, packed in `curves.ts` from the files at intcal.org. The IntCal20 paper is CC BY. The files carry no licence of their own, so confirm the terms with intcal.org before release (until then `worker.ts` does not import them, so they are not in the build). The credit line under each result must stay.
 - Results are the shortest set of years holding the chance asked for. Seven dates were checked to the year against a separate calculation on the raw files. They were not compared with OxCal or CALIB.
 - "Dates from layers in a known order" only uses the order. It has no phase boundaries or outlier model, so it does not replace OxCal for publication.
 - There is no curve for carbon after 1950, and no archaeomagnetic dating, which needs a regional curve.

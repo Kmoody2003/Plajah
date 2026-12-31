@@ -5,9 +5,9 @@ import { ComputeError } from './parse';
 export interface Curve { from: number; to: number; at: (year: number) => [age: number, error: number] }
 const CURVES = new Map<string, Curve>();
 export const NEEDS_CURVES = /\b(calibrate|dateorder|ringdate|sumdates|curveage)\s*\(/;
-/** The curves are large, so they load only when a cell uses them. */
-export async function loadCurves() {
-  if (CURVES.size) return; const c = await import('./curves');
+/** The curves are large, so they load only when a cell uses them. The caller brings the file, so a build that keeps them off leaves it out. */
+export async function loadCurves(file: () => Promise<typeof import('./curves')>) {
+  if (CURVES.size) return; const c = await file();
   for (const k of ['northern', 'southern', 'marine'] as const) {
     const { spans, ages, errs } = c[k], a: number[] = [], e: number[] = []; let s = 0;
     for (const x of ages.split(' ')) { const z = parseInt(x, 36); s += z % 2 ? -(z + 1) / 2 : z / 2; a.push(s); }
