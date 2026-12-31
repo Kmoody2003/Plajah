@@ -74,7 +74,8 @@ type ContractStatus = 'DRAFT' | 'SENT' | 'SIGNED' | 'EXPIRED' | 'CANCELLED';
 type InvoiceStatus = 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE' | 'CANCELLED';
 type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE';
-type VendorCategory = 'SOUND' | 'LIGHTING' | 'CATERING' | 'TRANSPORT' | 'SECURITY' | 'MERCH' | 'FILMING' | 'STAGING' | 'PHOTOGRAPHY' | 'OTHER';
+// Event categories (RENTALS…TENT) are shared with the Floor Plan Builder's vendor book (services/floorPlan/vendors.ts).
+type VendorCategory = 'SOUND' | 'LIGHTING' | 'CATERING' | 'TRANSPORT' | 'SECURITY' | 'MERCH' | 'FILMING' | 'STAGING' | 'PHOTOGRAPHY' | 'RENTALS' | 'LINEN' | 'DECOR' | 'FLORAL' | 'TENT' | 'OTHER';
 
 interface BandMember {
   id: string;
@@ -196,7 +197,7 @@ const STATUS_STYLE: Record<string, { bg: string; text: string; label: string }> 
 
 const VENDOR_ICONS: Record<VendorCategory, string> = {
   SOUND:'🔊', LIGHTING:'💡', CATERING:'🍽️', TRANSPORT:'🚐', SECURITY:'🛡️',
-  MERCH:'👕', FILMING:'🎥', STAGING:'🏗️', PHOTOGRAPHY:'📸', OTHER:'📦',
+  MERCH:'👕', FILMING:'🎥', STAGING:'🏗️', PHOTOGRAPHY:'📸', RENTALS:'🪑', LINEN:'🧺', DECOR:'🕯️', FLORAL:'💐', TENT:'⛺', OTHER:'📦',
 };
 
 // ─── Sub-components ────────────────────────────────────────────────────────────

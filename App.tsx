@@ -600,6 +600,8 @@ const MarketingKit = retryLazy(() => import('./components/MarketingKit'));
 const Fabula = retryLazy(() => import('./components/Fabula/Fabula'));
 const ArtistBoards = retryLazy(() => import('./components/ArtistBoards'));
 const EventProductionStudio = retryLazy(() => import('./components/EventProductionStudio'));
+const FloorPlanBuilder = retryLazy(() => import('./components/floorPlan/FloorPlanBuilder'));
+const EventWorkspaceView = retryLazy(() => import('./components/eventWorkspace/EventWorkspaceView'));
 const TicketDesigner = retryLazy(() => import('./components/TicketDesigner'));
 const LiveEventsGallery = retryLazy(() => import('./components/LiveEventsGallery'));
 const EventsHome = retryLazy(() => import('./components/events/EventsHome'));
@@ -1276,6 +1278,31 @@ const App: React.FC = () => {
     window.addEventListener('plajah:openOutlet', openOutlet);
     window.addEventListener('plajah:openArticleEditor', openArticleEditor);
     return () => { window.removeEventListener('plajah:openPublicationStudio', openStudio); window.removeEventListener('plajah:openIssue', openIssue); window.removeEventListener('plajah:openOutlet', openOutlet); window.removeEventListener('plajah:openArticleEditor', openArticleEditor); };
+  }, [setView]);
+
+  // Floor Plan Builder from anywhere (event production, Elevate facilities, planner pack, Aria):
+  // window.dispatchEvent(new CustomEvent('plajah:openFloorPlan', { detail: { brief?, templateKey?, start? } }))
+  const [floorPlanCtx, setFloorPlanCtx] = useState<{ brief?: any; templateKey?: string; start?: string; back?: AppView } | null>(null);
+  useEffect(() => {
+    const h = (event: Event) => {
+      const d = (event as CustomEvent)?.detail || {};
+      setFloorPlanCtx({ brief: d.brief, templateKey: d.templateKey, start: d.start, back: d.back });
+      setView('FLOOR_PLAN_BUILDER');
+    };
+    window.addEventListener('plajah:openFloorPlan', h as EventListener);
+    return () => window.removeEventListener('plajah:openFloorPlan', h as EventListener);
+  }, [setView]);
+
+  // Event Workspace from anywhere: window.dispatchEvent(new CustomEvent('plajah:openEventWorkspace', { detail: { id?, seed?, back? } }))
+  const [workspaceCtx, setWorkspaceCtx] = useState<{ id?: string; seed?: any; back?: AppView } | null>(null);
+  useEffect(() => {
+    const h = (event: Event) => {
+      const d = (event as CustomEvent)?.detail || {};
+      setWorkspaceCtx({ id: d.id, seed: d.seed, back: d.back });
+      setView('EVENT_WORKSPACE');
+    };
+    window.addEventListener('plajah:openEventWorkspace', h as EventListener);
+    return () => window.removeEventListener('plajah:openEventWorkspace', h as EventListener);
   }, [setView]);
 
   // Create an event from anywhere: profile, org, business, school, teacher (components/events/CreateEventButton.tsx)
@@ -8908,6 +8935,25 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 <div className="ps-shell">
                   <header><button type="button" className="pj-btn pj-btn--ghost pj-btn--md" onClick={() => goBack(publicationTier === 'student' ? 'JOURNALISM_SCHOOL' : 'ARTICLES')}>Back</button><h1>Publication Studio</h1></header>
                   <PublicationStudio key={publicationTier} tier={publicationTier} start={publicationStart} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
+                </div>
+              </Suspense>
+            )}
+            {view === 'EVENT_WORKSPACE' && (
+              <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <div className="h-full min-h-[calc(100vh-64px)]">
+                  <EventWorkspaceView key={workspaceCtx?.id || 'list'} openId={workspaceCtx?.id} seed={workspaceCtx?.seed} onBack={() => goBack(workspaceCtx?.back || 'EVENTS')} />
+                </div>
+              </Suspense>
+            )}
+            {view === 'FLOOR_PLAN_BUILDER' && (
+              <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <div className="h-full min-h-[calc(100vh-64px)]">
+                  <FloorPlanBuilder
+                    onBack={() => goBack(floorPlanCtx?.back || 'EVENT_PRODUCTION_STUDIO')}
+                    initialBrief={floorPlanCtx?.brief}
+                    templateKey={floorPlanCtx?.templateKey}
+                    startLeft={floorPlanCtx?.start === 'CAPTURE' ? 'CAPTURE' : 'EVENT'}
+                  />
                 </div>
               </Suspense>
             )}

@@ -148,8 +148,10 @@ function CommandCenter({ mine, ticketed, onManage, onCreate, onOpenEvent, onOpen
     ['Gathering', 'Potluck, BBQ, holiday', () => onCreate({ plateId: 'general/stringlights' })],
     ['Ticketed show', 'Tiers, QR, door scan', onCreateTicketed],
   ];
+  const openWorkspace = (detail: Record<string, unknown> = {}) => window.dispatchEvent(new CustomEvent('plajah:openEventWorkspace', { detail }));
   return (
     <div className="grid gap-6">
+      <button onClick={() => openWorkspace()} className="flex items-center justify-between gap-3 rounded-2xl border border-orange-400/30 bg-orange-400/[0.06] p-4 text-left hover:bg-orange-400/[0.12]"><span><b className="block">Plan the whole event</b><span className="text-xs text-white/55">One workspace: invitation, tickets, floor plan, vendors, budget, timeline, contracts</span></span><span className="text-xs font-black uppercase tracking-widest text-orange-300">Open →</span></button>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">{quick.map(([t, d, go]) => <button key={t} onClick={go} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-left hover:bg-white/[0.08]"><b className="block">{t}</b><span className="text-xs text-white/55">{d}</span></button>)}</div>
       {mine === null && <div className="h-40 rounded-3xl bg-white/5 animate-pulse" />}
       {mine && mine.length === 0 && ticketed.length === 0 && <div className="rounded-3xl border border-dashed border-white/15 p-8 text-center text-white/70">You aren’t hosting anything yet. Pick a design above and you’ll have a link to share in about two minutes.</div>}
@@ -162,6 +164,7 @@ function CommandCenter({ mine, ticketed, onManage, onCreate, onOpenEvent, onOpen
             <h3 className="text-2xl font-black italic uppercase truncate" style={{ fontFamily: 'Outfit, Inter, sans-serif' }}>{next.invite.fields.headline}</h3>
             <div className="flex gap-6 my-3">{([['Going', next.counts.yes], ['Maybe', next.counts.maybe], ['Headcount', next.counts.headcount]] as const).map(([l, n]) => <div key={l}><div className="text-2xl font-black italic">{n}</div><div className="text-[10px] font-black uppercase tracking-widest text-white/50">{l}</div></div>)}</div>
             <div className="flex flex-wrap gap-2"><button className="h-10 px-4 rounded-full bg-white text-black text-xs font-black uppercase tracking-widest" onClick={() => onManage(next.invite.id)}>Manage</button>
+              <button className="h-10 px-4 rounded-full border border-orange-400/40 text-xs font-bold text-orange-200" onClick={() => openWorkspace({ seed: { title: next.invite.fields.headline, startsAt: next.invite.fields.startsAt, guestTarget: next.counts.headcount || undefined, eviteId: next.invite.id } })}>Plan it</button>
               <button className="h-10 px-4 rounded-full border border-white/20 text-xs font-bold" onClick={() => navigator.clipboard?.writeText(`${location.origin}/i/${next.invite.id}`)}>Copy link</button></div>
           </div>
         </section>

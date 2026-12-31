@@ -1,5 +1,6 @@
 {
   "indexes": [
+    { "collectionGroup": "eventWorkspaces", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "memberUids", "arrayConfig": "CONTAINS" }, { "fieldPath": "startsAt", "order": "DESCENDING" }] },
     { "collectionGroup": "sanctuaryContent", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "accessType", "order": "ASCENDING" }, { "fieldPath": "creatorId", "order": "ASCENDING" }, { "fieldPath": "publishedAt", "order": "DESCENDING" }] },
     { "collectionGroup": "videos", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "isPrivate", "order": "ASCENDING" }, { "fieldPath": "ownerId", "order": "ASCENDING" }, { "fieldPath": "timestamp", "order": "DESCENDING" }] },
     { "collectionGroup": "videos", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "isPrivate", "order": "ASCENDING" }, { "fieldPath": "playCount", "order": "DESCENDING" }] },
