@@ -85,6 +85,8 @@ export interface PhysicalSkyInput {
   fogAmount?: number;
   /** Mie anisotropy override (default 0.80; wet/misty air drops slightly toward 0.72). */
   mieG?: number;
+  /** Optional minimum wall-clock interval (ms) between smooth-ramp LUT rebuilds (default 0 = always immediate; large jumps always bypass). */
+  minIntervalMs?: number;
 }
 
 export interface PhysicalSkySolution {
@@ -281,6 +283,7 @@ export class PhysicalSky {
   private lastCloudDark = -1;
   private lastFog = -1;
   private lastMieG = -1;
+  private lastUpdateMs = -1e9;
   private readonly tmpA: [number, number, number] = [0, 0, 0];
   private readonly tmpB: [number, number, number] = [0, 0, 0];
   private readonly tmpS: [number, number, number] = [0, 0, 0];
@@ -539,16 +542,32 @@ export class PhysicalSky {
     const fogAmt = clamp(input.fogAmount ?? 0, 0, 1);
     const mieG = clamp(input.mieG ?? p.mieAnisotropy, 0.2, 0.92);
 
-    const mediumDirty = Math.abs(turb - this.lastTurbidity) > 0.015;
+    const minInterval = input.minIntervalMs ?? 0;
+    const dTurb = Math.abs(turb - this.lastTurbidity);
+    const dSun = Math.abs(sunEl - this.lastSunEl);
+    const dAlt = Math.abs(altKm - this.lastAltKm);
+    const dCloud = Math.abs(cloud - this.lastCloud);
+    const dDark = Math.abs(cloudDark - this.lastCloudDark);
+    const dFog = Math.abs(fogAmt - this.lastFog);
+    const dMie = Math.abs(mieG - this.lastMieG);
+
+    const mediumDirty = dTurb > (minInterval > 0 ? 0.08 : 0.015);
     const skyDirty = mediumDirty
-      || Math.abs(sunEl - this.lastSunEl) > 0.0015
-      || Math.abs(altKm - this.lastAltKm) > 0.05
-      || Math.abs(cloud - this.lastCloud) > 0.008
-      || Math.abs(cloudDark - this.lastCloudDark) > 0.008
-      || Math.abs(fogAmt - this.lastFog) > 0.008
-      || Math.abs(mieG - this.lastMieG) > 0.005;
+      || dSun > (minInterval > 0 ? 0.004 : 0.0015)
+      || dAlt > 0.05
+      || dCloud > (minInterval > 0 ? 0.035 : 0.008)
+      || dDark > (minInterval > 0 ? 0.035 : 0.008)
+      || dFog > (minInterval > 0 ? 0.035 : 0.008)
+      || dMie > (minInterval > 0 ? 0.015 : 0.005);
 
     if (!skyDirty) return false;
+
+    if (minInterval > 0 && this.lastTurbidity >= 0) {
+      const bigJump = dSun > 0.03 || dTurb > 0.45 || dCloud > 0.14 || dDark > 0.14 || dFog > 0.14;
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!bigJump && nowMs - this.lastUpdateMs < minInterval) return false;
+      this.lastUpdateMs = nowMs;
+    }
 
     if (mediumDirty) {
       this.rebuildMediumTables(turb);

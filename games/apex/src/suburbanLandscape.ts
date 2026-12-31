@@ -92,6 +92,12 @@ export class SuburbanLandscape {
   private cells = new Map<number, CellData>();
   private lastX = 1e9; private lastZ = 1e9;
   private dirty = false;
+  private fillCooldown = 0;
+  private readonly _m4 = new THREE.Matrix4();
+  private readonly _q = new THREE.Quaternion();
+  private readonly _up = new THREE.Vector3(0, 1, 0);
+  private readonly _p = new THREE.Vector3();
+  private readonly _s = new THREE.Vector3();
   private brickMat: THREE.MeshStandardMaterial; private mulchMat: THREE.MeshStandardMaterial;
   private inst: Record<'bush' | 'shell' | 'flower' | 'bloom' | 'brush' | 'rock', THREE.InstancedMesh>;
   private caps = { bush: 14000, flower: 18000, bloom: 56000, brush: 18000, rock: 2600 };
@@ -113,7 +119,7 @@ export class SuburbanLandscape {
     const bloomGeo = new THREE.IcosahedronGeometry(0.07, 0);
     const rockTex = sharedPbrTex('tex-shared-24-stone-rubble', 'base');
     const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, name: string): THREE.InstancedMesh => {
-      const m = new THREE.InstancedMesh(geo, mat, cap); m.count = 0; m.name = name; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; m.userData.noCull = true;
+      const m = new THREE.InstancedMesh(geo, mat, cap); m.count = 0; m.visible = false; m.name = name; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; m.userData.noCull = true;
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); this.group.add(m); return m;
     };
     this.inst = {
@@ -129,12 +135,16 @@ export class SuburbanLandscape {
   }
 
   /** call each frame with the camera position: grows the cells coming into range (a few a frame), drops the far ones */
-  update(cam: THREE.Vector3, budgetMs = 3): void {
+  update(cam: THREE.Vector3, budgetMs = 1.6): void {
     if (Math.hypot(cam.x - this.lastX, cam.z - this.lastZ) > 12) {
       this.lastX = cam.x; this.lastZ = cam.z;
       for (const [k, c] of this.cells) {
         const ci = Math.floor(k / 65536) - 32768, cj = (k % 65536) - 32768;
-        if (Math.hypot((ci + 0.5) * CELL - cam.x, (cj + 0.5) * CELL - cam.z) > KEEP) { this.drop(c); this.cells.delete(k); this.dirty = true; }
+        if (Math.hypot((ci + 0.5) * CELL - cam.x, (cj + 0.5) * CELL - cam.z) > KEEP) {
+          const hadPlants = (c.bush.length | c.flower.length | c.bloom.length | c.brush.length | c.rock.length) > 0;
+          this.drop(c); this.cells.delete(k);
+          if (hadPlants) this.dirty = true;
+        }
       }
     }
     const t0 = performance.now();
@@ -145,14 +155,22 @@ export class SuburbanLandscape {
       if (d <= RADIUS && !this.cells.has((i + 32768) * 65536 + (j + 32768))) want.push([d, i, j]);
     }
     want.sort((a, b) => a[0] - b[0]);
-    for (const [, i, j] of want) {
-      if (performance.now() - t0 > budgetMs) break;
+    let grewMore = false;
+    for (let wi = 0; wi < want.length; wi++) {
+      if (performance.now() - t0 > budgetMs) { grewMore = true; break; }
+      const [, i, j] = want[wi];
       const tg = performance.now(), c = this.grow(i, j); this.cells.set(c.key, c); this.totals.slowestMs = Math.max(this.totals.slowestMs, Math.round(performance.now() - tg));
       if (c.mulch) this.group.add(c.mulch);
       if (c.brick) this.group.add(c.brick);
-      this.dirty = true;
+      if ((c.bush.length | c.flower.length | c.bloom.length | c.brush.length | c.rock.length) > 0) this.dirty = true;
     }
-    if (this.dirty) { this.dirty = false; this.fill(); }
+    if (this.dirty) {
+      if (budgetMs >= 1e6 || !grewMore || ++this.fillCooldown >= 8) {
+        this.dirty = false;
+        this.fillCooldown = 0;
+        this.fill();
+      }
+    }
   }
 
   /** every cell now in range, grown at once (review scripts and the pre-warm) */
@@ -163,24 +181,54 @@ export class SuburbanLandscape {
   }
 
   private fill(): void {
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
-    const put = (im: THREE.InstancedMesh, list: Plant[][], cap: number): number => {
-      let n = 0; const ca = im.instanceColor!.array as Float32Array;
-      for (const L of list) for (const a of L) {
-        if (n >= cap) break;
-        q.setFromAxisAngle(up, a[3]); p.set(a[0], a[1], a[2]); s.set(a[4], a[5], a[4]);
-        im.setMatrixAt(n, m4.compose(p, q, s)); ca[n * 3] = a[6]; ca[n * 3 + 1] = a[7]; ca[n * 3 + 2] = a[8]; n++;
+    const m4 = this._m4, q = this._q, up = this._up, p = this._p, s = this._s;
+    const upload = (im: THREE.InstancedMesh, n: number): number => {
+      im.count = n;
+      im.visible = n > 0;
+      if (n > 0) {
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.addUpdateRange(0, n * 16);
+        im.instanceMatrix.needsUpdate = true;
+        const ic = im.instanceColor!;
+        ic.clearUpdateRanges();
+        ic.addUpdateRange(0, n * 3);
+        ic.needsUpdate = true;
       }
-      im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor!.needsUpdate = true; return n;
+      return n;
     };
-    const cs = [...this.cells.values()].sort((a, b) => { const da = this.dist(a.key), db = this.dist(b.key); return da - db; });
-    const nb = put(this.inst.bush, cs.map((c) => c.bush), this.caps.bush);
-    // the leaf shell shares the cores' matrices, a shade lighter
-    put(this.inst.shell, cs.map((c) => c.bush.map((a) => [a[0], a[1], a[2], a[3] + 0.7, a[4] * 1.18, a[5] * 1.08, Math.min(1, a[6] * 1.25), Math.min(1, a[7] * 1.2), Math.min(1, a[8] * 1.2)])), this.caps.bush);
-    const nf = put(this.inst.flower, cs.map((c) => c.flower), this.caps.flower);
-    put(this.inst.bloom, cs.map((c) => c.bloom), this.caps.bloom);
-    const nr = put(this.inst.brush, cs.map((c) => c.brush), this.caps.brush);
-    put(this.inst.rock, cs.map((c) => c.rock), this.caps.rock);
+    const putField = (im: THREE.InstancedMesh, cs: CellData[], field: 'bush' | 'flower' | 'bloom' | 'brush' | 'rock', cap: number): number => {
+      let n = 0; const ca = im.instanceColor!.array as Float32Array;
+      for (let ci = 0; ci < cs.length && n < cap; ci++) {
+        const L = cs[ci][field];
+        for (let j = 0; j < L.length && n < cap; j++) {
+          const a = L[j];
+          q.setFromAxisAngle(up, a[3]); p.set(a[0], a[1], a[2]); s.set(a[4], a[5], a[4]);
+          im.setMatrixAt(n, m4.compose(p, q, s)); ca[n * 3] = a[6]; ca[n * 3 + 1] = a[7]; ca[n * 3 + 2] = a[8]; n++;
+        }
+      }
+      return upload(im, n);
+    };
+    const putShell = (im: THREE.InstancedMesh, cs: CellData[], cap: number): number => {
+      let n = 0; const ca = im.instanceColor!.array as Float32Array;
+      for (let ci = 0; ci < cs.length && n < cap; ci++) {
+        const L = cs[ci].bush;
+        for (let j = 0; j < L.length && n < cap; j++) {
+          const a = L[j];
+          q.setFromAxisAngle(up, a[3] + 0.7); p.set(a[0], a[1], a[2]); s.set(a[4] * 1.18, a[5] * 1.08, a[4] * 1.18);
+          im.setMatrixAt(n, m4.compose(p, q, s));
+          ca[n * 3] = Math.min(1, a[6] * 1.25); ca[n * 3 + 1] = Math.min(1, a[7] * 1.2); ca[n * 3 + 2] = Math.min(1, a[8] * 1.2);
+          n++;
+        }
+      }
+      return upload(im, n);
+    };
+    const cs = [...this.cells.values()].sort((a, b) => this.dist(a.key) - this.dist(b.key));
+    const nb = putField(this.inst.bush, cs, 'bush', this.caps.bush);
+    putShell(this.inst.shell, cs, this.caps.bush);
+    const nf = putField(this.inst.flower, cs, 'flower', this.caps.flower);
+    putField(this.inst.bloom, cs, 'bloom', this.caps.bloom);
+    const nr = putField(this.inst.brush, cs, 'brush', this.caps.brush);
+    putField(this.inst.rock, cs, 'rock', this.caps.rock);
     let beds = 0, walls = 0, planters = 0; for (const c of cs) { beds += c.stats.beds; walls += c.stats.walls; planters += c.stats.planters; }
     Object.assign(this.totals, { cells: cs.length, beds, walls, planters, bush: nb, flower: nf, brush: nr });
   }

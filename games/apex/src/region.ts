@@ -686,7 +686,7 @@ let csmNodeTick = 0, csmNodeFov = 0, csmNodeNear = 0, csmNodeAspect = 0;
 /** the cascades redraw on the sun map's own schedule (spatialCuller): the near cascade every time, the middle one every 2nd, the far one every 4th */
 function stepCsmNode(): void {
   if (!csmNode || !csmNode.lights.length) return;
-  if (camera.fov !== csmNodeFov || camera.near !== csmNodeNear || camera.aspect !== csmNodeAspect) {
+  if (Math.abs(camera.fov - csmNodeFov) > 1.5 || Math.abs(camera.near - csmNodeNear) > 0.02 || Math.abs(camera.aspect - csmNodeAspect) > 0.005) {
     csmNodeFov = camera.fov; csmNodeNear = camera.near; csmNodeAspect = camera.aspect;
     csmNode.updateFrustums();
   }
@@ -910,7 +910,7 @@ const workPace = new WorkPace();
 let drivePaced = false;
 const timerLine = MENU_PACED && !/[?&]timerline=0/.test(location.search) ? new TimerLine(workPace) : null;
 (window as unknown as { timerLine?: unknown }).timerLine = timerLine;
-if (MENU_PACED) { framePace.may = () => workPace.may('cars', driving ? 1 : 3); framePace.spent = (ms) => workPace.spent(ms); }
+if (MENU_PACED) { framePace.may = () => (!!driving && !driving.car.userData.scanReady) || workPace.may('cars', driving ? 1 : 3); framePace.spent = (ms) => workPace.spent(ms); }
 const nextFrameOr = (ms: number): Promise<void> => new Promise((r) => { let done = false; const go = (): void => { if (!done) { done = true; setTimeout(r, 0); } }; requestAnimationFrame(go); setTimeout(go, ms); });
 for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchmove'] as const) addEventListener(type, () => workPace.touch(performance.now()), { capture: true, passive: true });
 const menuDeferMesh = (o: THREE.Object3D, sc: unknown): boolean => sc === scene && o !== terrain && o.name !== 'sky' && o.name !== 'water';
@@ -6255,10 +6255,10 @@ function replaySpray(dt: number): void {
 /** a dirt road the rain has got into: its tyres sling mud instead of raising dust */
 const muddyDirt = (x: number, z: number, sf: SurfaceType): boolean => wx.cur.wet > 0.45 && sf === 'gravel' && (!!countryScenes?.dirtNear(x, z, 0.8) || (() => { const e = scenicEdge?.(x, z); return !!e && !e.paved && e.d <= e.half; })() || !!rallyNear?.(x, z, 5.2));
 const wetTyreV = new THREE.Vector3();
-function wetTyre(dt: number, x: number, z: number, vx: number, vz: number, spd: number, wetBase: number, pd: number, bigK: number, own: boolean, id: string): void {
+function wetTyre(dt: number, x: number, z: number, vx: number, vz: number, spd: number, wetBase: number, pd: number, bigK: number, own: boolean, id: string, knownY?: number): void {
   if (wetBase < 0.04 && pd < 0.04) return;
   if (pd > 0.03) waterWake.tyre(id, x, z, pd, spd);
-  const gy = groundH(x, z);
+  const gy = knownY !== undefined ? knownY : groundH(x, z);
   const sprayBig = Math.min(1.4, pd + bigK * (pd > 0.1 ? 1 : 0.4));
   if (gpuParticles?.enabled) {
     gpuParticles.emitSprayWheel(dt, x, gy, z, vx, vz, spd, Math.max(wetBase, pd), sprayBig);
@@ -6362,6 +6362,8 @@ function stepWeather(dt: number): void {
   if (below) { mineWxSaved ??= { wet: roadWater.wetness, pool: poolLevel }; roadWater.wetness = 0; roadWater.pooling = 0; poolLevel = 0; }
   else if (mineWxSaved) { roadWater.wetness = mineWxSaved.wet; roadWater.pooling = poolLevel = mineWxSaved.pool; mineWxSaved = null; }
   wx.covered = !mapMode && cameraUnderground();
+  // When WebGPU 3D AirVolume renders volumetric rain mist, turn off the legacy 36-sheet 2D mist billboard overdraw!
+  if (USE_WEBGPU) wx.setMistBudget(airVolume?.enabled && !mapMode ? 0 : perfTier === 'high' ? 18 : 8);
   wx.step(envFrozen && replay.paused ? 0 : dt, camera.position, mapMode, envFrozen ? Math.abs(replay.currentSample?.speed ?? 0) : driving ? driving.ps.speedMps : 0, below, envFrozen);
   if (envFrozen) { wx.windVec.set(envWind.x, envWind.z); wx.gust = envWind.gust; }     // the recorded wind, not the live gusts
   const w = wx.cur;
@@ -6398,7 +6400,8 @@ function stepWeather(dt: number): void {
     }
     const turb = 1.45 + w.fogGrey * 3.0 + w.rain * 1.0 + curTod.mistBoost * 0.95;
     const cloudCov = Math.min(1, w.cloud * 0.62);
-    if (physicalSky.update({ sunDir: [_physSun.x, _physSun.y, _physSun.z], altitudeM: Math.max(15, camera.position.y), turbidity: turb, cloudCover: cloudCov, cloudDark: w.cloudDark, fogAmount: w.fogGrey })) {
+    const quantAltM = Math.round(Math.max(15, camera.position.y) / 50) * 50;
+    if (physicalSky.update({ sunDir: [_physSun.x, _physSun.y, _physSun.z], altitudeM: quantAltM, turbidity: turb, cloudCover: cloudCov, cloudDark: w.cloudDark, fogAmount: w.fogGrey, minIntervalMs: 280 })) {
       physicalSkyTex?.sync(physicalSky);
     }
     const ps = physicalSky.solution.scene;
@@ -6586,12 +6589,14 @@ function stepWeather(dt: number): void {
   tyreSmoke.points.visible = !gpuPartsOn && !mapMode;
   if (crashSparks) crashSparks.mesh.visible = !gpuPartsOn && !mapMode;
   if (!gpuPartsOn) spray.setTint(skyFog, 1.12);
-  if (driving && !mapMode && w.rain > 0.1 && perfTier !== 'low') { // rain bouncing off the road (scaled by tier to protect FPS)
-    const bounceRate = perfTier === 'high' ? 190 : 75;
-    let n = w.rain * dt * bounceRate; n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+  if (driving && !mapMode && w.rain > 0.1 && perfTier !== 'low') { // rain bouncing off the road (capped per frame so stalls never amplify groundH queries)
+    const bounceRate = perfTier === 'high' ? 120 : 60;
+    const maxBounce = perfTier === 'high' ? 4 : 2;
+    let n = Math.min(maxBounce, w.rain * Math.min(dt, 0.034) * bounceRate); n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * 6.283, r = 2 + Math.random() * 17, x = camera.position.x + Math.cos(a) * r, z = camera.position.z + Math.sin(a) * r;
-      const gy = groundH(x, z);
+      const a = Math.random() * 6.283, r = 2 + Math.random() * 15, x = camera.position.x + Math.cos(a) * r, z = camera.position.z + Math.sin(a) * r;
+      const dCar2 = (x - driving.pos.x) ** 2 + (z - driving.pos.z) ** 2;
+      const gy = dCar2 < 121 ? driving.pos.y : groundH(x, z);
       if (gpuPartsOn && gpuParticles) {
         gpuParticles.emit({
           kind: ParticleKind.Spray,
@@ -6646,8 +6651,8 @@ function stepWeather(dt: number): void {
     }
   }
   // WebGPU: the plain standard materials among the drive surfaces (the kerbs' rumble strips, bridge and circuit decks) used to stay dry in the rain.
-  // Graded like the asphalt: damp darkens and smooths a little, the film after 0.35. Uniform writes only, and only when the wet changes.
-  if (USE_WEBGPU && Math.abs(w.wet - driveWetSeen) > 0.004) {
+  // Graded like the asphalt: damp darkens and smooths a little, the film after 0.35. Stepped at 0.04 granularity so rain onset never churns every surface every frame.
+  if (USE_WEBGPU && Math.abs(w.wet - driveWetSeen) > 0.04) {
     driveWetSeen = w.wet;
     const damp = THREE.MathUtils.smoothstep(w.wet, 0, 0.4), film = THREE.MathUtils.smoothstep(w.wet, 0.35, 0.95);
     for (const m of driveSurfaces) {
@@ -14224,12 +14229,13 @@ function stepDrive(dt: number, presentationDt: number): void {
           const wxp = ax + alx * sd - afx * 1.4, wzp = az + alz * sd - afz * 1.4, sf = surfaceAtXZ(wxp, wzp), key = 'r' + aiIdx + sd;
           if (sf === 'asphalt') tyreGround.lift(key); else tyreGround.tyre(key, wxp, wzp, looseKind(wxp, wzp, sf, true), Math.min(1, Math.abs(r.state.vel.x * alx + r.state.vel.z * alz) / 5), 0, 1, 0.14);
         }
-        // a rival on a wet road throws its own spray (and the car behind it drives into it)
-        if ((wx.cur.wet > 0.05 || poolLevel > 0.02) && Math.abs(ax - camera.position.x) + Math.abs(az - camera.position.z) < 160) {
+        // a rival on a wet road throws its own spray (capped to close rivals within 75 m & reusing posed ground Y to avoid 44 groundH queries/frame!)
+        if ((wx.cur.wet > 0.05 || poolLevel > 0.02) && Math.abs(ax - camera.position.x) + Math.abs(az - camera.position.z) < 75) {
           const avx = r.state.vel.x, avz = r.state.vel.z, asp = Math.hypot(avx, avz);
+          const aiY = m.position.y;
           for (const [ox, oz, bk] of [[0.8, -1.4, 0.4], [-0.8, -1.4, 0.4], [0.8, 1.45, 0], [-0.8, 1.45, 0]]) {
             const wxp = ax + alx * ox + afx * oz, wzp = az + alz * ox + afz * oz;
-            wetTyre(dt, wxp, wzp, avx, avz, asp, wx.cur.wet * 0.42, puddleDepth(wxp, wzp, poolLevel), bk, false, `a${aiIdx}${ox}${oz}`);
+            wetTyre(dt, wxp, wzp, avx, avz, asp, wx.cur.wet * 0.42, puddleDepth(wxp, wzp, poolLevel), bk, false, `a${aiIdx}${ox}${oz}`, aiY);
           }
         }
         (m.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly number[]) => void) | undefined)?.(
@@ -17162,9 +17168,9 @@ function governFrames(nowMs: number): void {
   // a replay is shown with the race's own quality or better: it never drops a level (fewer trees, coarser cars, softer shadows), and keeps its frames even
   // by pace (replayPacer.ts) and, a little, by resolution
   if (replayOn) {
-    if (govN < 60) return;
+    if (govN < 24) return;
     const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
-    if (replayProbeOk && avg > 21) replayProbeOk = false;
+    if (replayProbeOk && avg > 17.5) replayProbeOk = false;
     // Keep full driving renderScale & crisp TRAA during replay (dropping scale + pacing frames broke temporal AA and caused jagged edges!)
     return;
   }
@@ -17326,7 +17332,11 @@ function cullPlaces(now: number): void {
   const camX = camera.position.x, camZ = camera.position.z;
   const tierSh = tierCfg.cullShadowDist;
   const hideDowntownOffCircuit = leanDevice() && perfTier !== 'high' && driving?.circuitId === 'ironport_grand_circuit';
-  const tierChunkCap = (USE_WEBGPU && !replay.active && fastHigh && driving && driving.lock <= 0) ? Math.min(900, tierCfg.cullViewDist + 120) : (leanDevice() && perfTier !== 'high') ? (hideDowntownOffCircuit ? 680 : tierCfg.cullViewDist + 180) : Infinity;
+  const tierChunkCap = (USE_WEBGPU && fastHigh && driving && driving.lock <= 0)
+    ? Math.min(replay.active ? 1050 : 900, tierCfg.cullViewDist + (replay.active ? 220 : 120))
+    : (leanDevice() && perfTier !== 'high')
+      ? (hideDowntownOffCircuit ? 680 : tierCfg.cullViewDist + 180)
+      : (replay.active ? Math.min(1250, tierCfg.cullViewDist + 260) : Infinity);
   for (let i = 0; i < chunkList.length; i++) {
     const c = chunkList[i];
     if (mapMode) {
@@ -17550,7 +17560,12 @@ function frameBody(now: number): void {
   if ((!bootDismissed && !bootRevealing) || (USE_WEBGPU && !webgpuReady)) { if (xrPresenting) regionXr!.render(renderer, scene, camera); scheduleNextFrame(); return; }
   if (TV_MODE && now < tvNext) { if (xrPresenting) regionXr!.render(renderer, scene, camera); scheduleNextFrame(); return; }
   if (TV_MODE) tvNext = now + 1000 / 30 - 4;
-  if (replay.active !== replayOn) { replayOn = replay.active; replayPacer.reset(); replayProbeOk = govAvgMs <= 15; }
+  if (replay.active !== replayOn) {
+    replayOn = replay.active;
+    replayPacer.reset();
+    replayProbeOk = perfTier === 'high' && !IS_INTEL_IGPU && govAvgMs <= 13.5;
+    if (driving) driveHud.style.display = replayOn ? 'none' : 'block';
+  }
   if (replayOn && REPLAY_PACE && !TV_MODE && !xrPresenting && !replayPacer.frame(now)) { scheduleNextFrame(); return; }
   // When the opaque 2D interactive World Map is open, pause all 3D world updates & WebGL rendering so the map runs at locked 60+ FPS
   if (glContextLost || festMap?.isOpen() || musicVenues?.isSeated()) {
@@ -17665,13 +17680,12 @@ function frameBody(now: number): void {
   }
   if (replay.active) { replay.step(dt); syncReplayMusic(); } else if (raceMusicHeld || replayMusic) endReplayMusic();
   stepRaceDamage();
-  // a replay cut is a new place: what is in view, what casts and every shadow map are brought up to date in the frame that shows it
+  // a replay cut is a new place: what is in view, what casts and the near shadow cascade update immediately without forcing a synchronous full-cascade stall
   const replayCut = replay.active && replay.cameraCut;
   if (replayCut) {
     camera.updateMatrixWorld();
     placeNext = 0; cullPlaces(now);
-    sunShadows?.csmNode?.resetExtents();
-    sunShadows?.requestUpdate(true);
+    sunShadows?.requestUpdate(false);
     sun.shadow.needsUpdate = renderer.shadowMap.needsUpdate = true;
   }
   if (xrayWanted || xray) { syncXray(); stepXrayReplay(dt); }
@@ -17680,7 +17694,7 @@ function frameBody(now: number): void {
   if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null, camera.position);   // far from the camera, animals step less often
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   utilGridUpdate?.(dt);
-  if (landscape) { landscape.group.visible = !mapMode; if (!mapMode) landscape.update(camera.position); }
+  if (landscape) { landscape.group.visible = !mapMode; if (!mapMode) landscape.update(camera.position, driving ? 0.8 : 1.6); }
   {
     const nf = curTod.nightK;
     if (luminaBridge) {
@@ -17703,7 +17717,11 @@ function frameBody(now: number): void {
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; const c = camera.position, k = Math.min(1, 0.97 * camera.far / (l.r + Math.hypot(l.at.x - c.x, l.at.z - c.z))); l.mesh.scale.setScalar(k); l.mesh.position.copy(l.at).sub(c).multiplyScalar(k).add(c); }
   if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
   if (replay.active) {
-    driving?.car.traverse(o => { if (o.userData.cabinLiner) o.visible = true; }); if (driving) { driving.car.userData.linersHidden = false; panelFoldOf(driving.car)?.setInside(false); }
+    if (driving?.car.userData.linersHidden) {
+      driving.car.traverse(o => { if (o.userData.cabinLiner) o.visible = true; });
+      driving.car.userData.linersHidden = false;
+      panelFoldOf(driving.car)?.setInside(false);
+    }
     if (replay.cameraCut) { postCut = true; replayPrevOk = false; }
     if (!replay.paused) { updateReplayAudio(dt); replaySpray(dt); }
   } else {
@@ -17712,8 +17730,8 @@ function frameBody(now: number): void {
   if (trackKit && !mapMode && (!(leanDevice() && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((leanDevice() && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
   }
-  // Real-time shallow-water puddle/wet-road wake fluid simulation around the moving car (< 0.12 ms/frame)
-  if (!mapMode && (wx.cur.wet > 0.08 || poolLevel > 0.05)) {
+  // Real-time shallow-water puddle/wet-road wake fluid simulation (WebGL2 injectRoadPbr only; WebGPU uses WaterWake + TSL rain rings!)
+  if (!USE_WEBGPU && !mapMode && (wx.cur.wet > 0.08 || poolLevel > 0.05)) {
     const focusX = driving ? driving.pos.x : camera.position.x;
     const focusZ = driving ? driving.pos.z : camera.position.z;
     roadRipples.recenter(focusX, focusZ);
@@ -18101,8 +18119,11 @@ function frameBody(now: number): void {
   const probeStride = (fastHigh || TV_MODE || perfTier !== 'high' || IS_INTEL_IGPU) ? 24 : 6;
   // replay cameras: a face every frame (every other frame below high tier) around the replayed car, so body and glass reflect where it is now.
   // On WebGPU the probe exists only for the replay; on exit the cars go back to the scene environment.
-  syncPlayerShot(replay.active || bIntro?.active || driveIntro?.active || (gridCuts && (driving?.lock ?? 0) > 0.62) ? driving?.car : undefined);
-  if (replay.active !== replayHeroOn) { replayHeroOn = replay.active; setReplayHeroCars(replayHeroOn); }
+  // Only promote extra 2048-tex shot LOD / hero opponent swaps during replay when discrete GPU has clear headroom (avoids mid-replay GLB/damage stalls!)
+  const replayDetailOk = perfTier === 'high' && !IS_INTEL_IGPU && govAvgMs <= 16;
+  syncPlayerShot((replay.active && replayDetailOk) || bIntro?.active || driveIntro?.active || (gridCuts && (driving?.lock ?? 0) > 0.62) ? driving?.car : undefined);
+  const wantReplayHero = replay.active && replayDetailOk;
+  if (wantReplayHero !== replayHeroOn) { replayHeroOn = wantReplayHero; setReplayHeroCars(replayHeroOn); }
   // WebGPU: the probe's pipelines compile in the background while driving (mid/high; re-warmed every ~20 s as districts stream in), and a replay
   // uses the probe once they are ready; low tier (iGPUs) keeps the sky environment in replays too
   const gpuProbeTier = !USE_WEBGPU || (perfTier !== 'low' && !IS_INTEL_IGPU && (!fastHigh || liveProbeForce));

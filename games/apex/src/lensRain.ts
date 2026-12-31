@@ -23,10 +23,10 @@ interface Drop {
   hold: number;                  // how well this spot of glass grips it (0.45 slick .. 1.3 sticky): drops let go one by one, not all together
 }
 
-const SPRITE = 96;
+const SPRITE = 48;
 
 /** the ways a drop can be drawn out: its round end leads, its thin end trails. The light it bends turns with it, so each heading has its own picture */
-const HEADINGS = 24;
+const HEADINGS = 12;
 /** a drop's normal + coverage as a sprite: rg = normal (flat = 0.5), a = coverage with a soft rim. `turn`: the way it runs (0 = down the glass); `long`: how far it is drawn out */
 function dropSprite(soft: number, turn = 0, long = 1): HTMLCanvasElement {
   const ct = Math.cos(turn), st = Math.sin(turn);
@@ -106,11 +106,23 @@ export class LensRain {
   private drops: Drop[] = [];
   private films: { x: number; y: number; r: number; a: number; vy: number }[] = [];
   private film: HTMLCanvasElement;
-  /** drop pictures by focus, length and heading, each made the first time it is wanted */
+  /** drop pictures by focus, length and heading, each made lazily with a per-frame build cap so rain onset never stalls */
   private shapes = new Map<number, HTMLCanvasElement>();
+  private shapesBuiltThisPaint = 0;
   private shape(soft: boolean, long: number, way: number): HTMLCanvasElement {
     const l = long > 2.1 ? 3 : long > 1.55 ? 2 : long > 1.18 ? 1 : 0, w = l ? ((Math.round(way / (Math.PI * 2) * HEADINGS) % HEADINGS) + HEADINGS) % HEADINGS : 0, k = (soft ? 1000 : 0) + l * 100 + w;
-    let c = this.shapes.get(k); if (!c) this.shapes.set(k, c = dropSprite(soft ? 0.52 : 0.22, (w / HEADINGS) * Math.PI * 2, [1, 1.35, 1.85, 2.5][l])); return c;
+    let c = this.shapes.get(k);
+    if (!c) {
+      if (this.shapesBuiltThisPaint < 2 || l === 0) {
+        this.shapesBuiltThisPaint++;
+        this.shapes.set(k, c = dropSprite(soft ? 0.52 : 0.22, (w / HEADINGS) * Math.PI * 2, [1, 1.35, 1.85, 2.5][l]));
+      } else {
+        const baseK = soft ? 1000 : 0;
+        c = this.shapes.get(baseK);
+        if (!c) this.shapes.set(baseK, c = dropSprite(soft ? 0.52 : 0.22, 0, 1));
+      }
+    }
+    return c;
   }
   /** wet paths left on the glass by running drops: they drain and close up behind them */
   private paths: { x: number; y: number; px: number; py: number; r: number; a: number; way: number }[] = [];
@@ -125,8 +137,8 @@ export class LensRain {
   private running = false;
 
   constructor(private random: () => number = Math.random, tier: 'low' | 'mid' | 'high' = 'mid') {
-    this.W = tier === 'high' ? 768 : tier === 'mid' ? 512 : 384; this.H = Math.round(this.W * 9 / 16);
-    this.maxDrops = tier === 'high' ? 130 : tier === 'mid' ? 72 : 40;
+    this.W = tier === 'high' ? 512 : tier === 'mid' ? 384 : 320; this.H = Math.round(this.W * 9 / 16);
+    this.maxDrops = tier === 'high' ? 110 : tier === 'mid' ? 64 : 36;
     this.canvas = document.createElement('canvas'); this.canvas.width = this.W; this.canvas.height = this.H;
     this.ctx = this.canvas.getContext('2d')!;
     this.ctx.imageSmoothingEnabled = true;
@@ -239,7 +251,7 @@ export class LensRain {
       const f = Math.hypot(fx, fy);
       // (a drop already running is held far less than one at rest: it goes all the way once it goes. A shaken, wind-blown glass grips less)
       const moving = d.vx * d.vx + d.vy * d.vy > 0.0004;
-      const pin = 0.034 * d.hold * (0.6 + 0.4 * Math.min(1, d.age / 0.5)) * (moving ? 0.35 : 1) / (1 + air * 0.5);
+      const pin = 0.034 * (d.hold ?? 1) * (0.6 + 0.4 * Math.min(1, d.age / 0.5)) * (moving ? 0.35 : 1) / (1 + air * 0.5);
       if (f > pin) {
         const k = (f - pin) / f;
         d.vx += fx * k * dt * 11; d.vy += fy * k * dt * 11;
@@ -297,10 +309,11 @@ export class LensRain {
     this.uniforms.uLensWaterOn.value = this.amount;
     if (this.amount === 0 && !hadWater) return;
     this.redraw -= dt;
-    if (this.redraw <= 0) { this.paint(); this.redraw = this.running ? 1 / 40 : 1 / 20; }
+    if (this.redraw <= 0) { this.paint(); this.redraw = this.running ? 1 / 24 : 1 / 12; }
   }
 
   private paint(): void {
+    this.shapesBuiltThisPaint = 0;
     const x = this.ctx, W = this.W, H = this.H;
     x.clearRect(0, 0, W, H);
     if (this.amount > 0) {

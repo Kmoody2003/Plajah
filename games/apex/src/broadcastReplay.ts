@@ -375,12 +375,18 @@ export class Replay {
     const c = this.d.car();
     this.savedCar = c ? { pos: c.position.clone(), rot: c.rotation.clone() } : null;
     if (c && this.savedCar) {
-      // the body's box in the car's own frame, once: the action cam mounts sit on it (clamped: lamp beams and effects are children too)
-      c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.updateMatrixWorld(true);
-      const b = new THREE.Box3().setFromObject(c);
-      c.position.copy(this.savedCar.pos); c.rotation.copy(this.savedCar.rot); c.updateMatrixWorld(true);
-      const cl = (v: number, lo: number, hi: number): number => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : (lo + hi) / 2);
-      if (!b.isEmpty()) this.carBox = { x: cl(Math.max(-b.min.x, b.max.x), 0.75, 1.1), yTop: cl(b.max.y, 1.0, 1.75), zF: cl(b.max.z, 1.7, 2.6), zR: cl(b.min.z, -2.6, -1.7) };
+      // Cache the car's local bounding box once per car rig so re-entering replay never walks 50k+ vertices on the entry frame.
+      const cached = c.userData.__replayCarBox as { x: number; yTop: number; zF: number; zR: number } | undefined;
+      if (cached) {
+        this.carBox = cached;
+      } else {
+        c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.updateMatrixWorld(true);
+        const b = new THREE.Box3().setFromObject(c);
+        c.position.copy(this.savedCar.pos); c.rotation.copy(this.savedCar.rot); c.updateMatrixWorld(true);
+        const cl = (v: number, lo: number, hi: number): number => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : (lo + hi) / 2);
+        if (!b.isEmpty()) this.carBox = { x: cl(Math.max(-b.min.x, b.max.x), 0.75, 1.1), yTop: cl(b.max.y, 1.0, 1.75), zF: cl(b.max.z, 1.7, 2.6), zR: cl(b.min.z, -2.6, -1.7) };
+        c.userData.__replayCarBox = this.carBox;
+      }
     }
     this.savedOpps = (this.d.opponents?.() ?? []).map((o) => ({
       mesh: o.mesh,
@@ -1078,7 +1084,7 @@ export class Replay {
     const near = onboard ? 0.05 : cam.position.distanceTo(this.camLook) < 5 ? 0.075 : 0.35;
     // the action cam's rolling shutter: on a bump the frame skews a little (rows read out at different times), a shear in the projection
     const shear = onboard && !this.paused ? this.dashRough * 0.5 * Math.sin(this.pt * 61.0) : 0;
-    if (cam.near !== near || this.cameraCut || Math.abs(cam.fov - this.fov) > 0.001 || shear !== 0 || this.sheared) {
+    if (cam.near !== near || this.cameraCut || Math.abs(cam.fov - this.fov) > 0.03 || shear !== 0 || this.sheared) {
       cam.near = near;
       cam.fov = this.fov;
       cam.updateProjectionMatrix();

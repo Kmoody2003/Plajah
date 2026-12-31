@@ -30,6 +30,7 @@ export class GroundMemory {
   private index = new Uint8Array(RING * RING * 4);
   private squares = new Map<string, Square>(); private free: number[] = []; private queue: Square[] = [];
   private atlas: THREE.DataTexture; private map: THREE.DataTexture;
+  private tileScratch = new Uint8Array(PAD * PAD * 4);
   private clock = 0; private fadeAt: IterableIterator<Square> | null = null; private owed = 0; private round = 0;
   readonly stats = { squares: 0, strokes: 0, sent: 0, recycled: 0 };
 
@@ -113,10 +114,18 @@ export class GroundMemory {
     if (backend?.isWebGPUBackend && backend.device) {
       const gpu = backend.has && !backend.has(this.atlas) ? undefined : backend.get(this.atlas).texture; if (!gpu) return;     // nothing drawn with it yet: the first use takes the whole sheet
       const W = this.atlas.image.width * 4;
+      const tileRowBytes = PAD * 4;
+      const scratch = this.tileScratch;
       for (const s of this.queue.splice(0, most)) {
         s.dirty = false; if (this.squares.get(s.cx + ',' + s.cz) !== s) continue;
         const ox = (s.slot % this.side) * PAD, oy = Math.floor(s.slot / this.side) * PAD;
-        backend.device.queue.writeTexture({ texture: gpu, origin: [ox, oy] }, this.pixels as Uint8Array<ArrayBuffer>, { offset: this.corner(s.slot), bytesPerRow: W }, [PAD, PAD]);
+        const base = this.corner(s.slot);
+        // Copy only this 66x66 square (17.4 KB) into a tight staging slice instead of passing the full 16 MB atlas across WebGPU IPC!
+        for (let y = 0; y < PAD; y++) {
+          const srcOff = base + y * W;
+          scratch.set(this.pixels.subarray(srcOff, srcOff + tileRowBytes), y * tileRowBytes);
+        }
+        backend.device.queue.writeTexture({ texture: gpu, origin: [ox, oy] }, scratch, { offset: 0, bytesPerRow: tileRowBytes }, [PAD, PAD]);
         this.stats.sent++;
       }
     } else if (this.clock - this.sentAll > 0.5) { this.sentAll = this.clock; for (const s of this.queue) s.dirty = false; this.queue.length = 0; this.atlas.needsUpdate = true; }

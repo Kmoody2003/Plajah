@@ -93,7 +93,8 @@ export class WeatherRig {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private mistTintU: any = null;
   private mistInit = false;
-  /** how many mist sheets draw (the tier's budget, `?mist=0` none): the rest get size 0, which costs no fill */
+  private readonly mistDisabledByUrl = typeof location !== 'undefined' && location.search.includes('mist=0');
+  /** how many mist sheets draw (the tier's budget, `?mist=0` none): when 0, mistObj stays hidden and zero buffers upload */
   private mistActive = typeof location !== 'undefined' && location.search.includes('mist=0') ? 0 : 36;
 
   constructor(scene: THREE.Scene) {
@@ -235,8 +236,8 @@ export class WeatherRig {
   setAudioLevel(v: number): void { this.level = v; }
   /** how many rain drops to simulate at full rain (the graphics tier's budget): 9000 high, fewer on the lower tiers */
   setBudget(n: number): void { this.budget = Math.max(500, Math.min(this.N, Math.floor(n))); }
-  /** mist sheets for the graphics tier (36 high): each is a big blended sprite, so fewer on the GPUs that are short of fill rate */
-  setMistBudget(n: number): void { if (this.mistActive > 0) this.mistActive = Math.max(0, Math.min(this.mistCount, Math.floor(n))); }
+  /** mist sheets for the graphics tier (36 high; 0 when volumetric AirVolume handles rain mist): each is a big blended sprite */
+  setMistBudget(n: number): void { if (!this.mistDisabledByUrl) this.mistActive = Math.max(0, Math.min(this.mistCount, Math.floor(n))); }
 
   /**
    * Build the rain's GPU pipeline now (the menu / the pre-race intro), not the first frame it rains: returns the rain mesh made visible around the
@@ -352,8 +353,8 @@ export class WeatherRig {
       this.rainInitialized = true;
       (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
-    // Simulated drifting rain mist sheets across the road/city during rain & storms
-    const showMist = !mapMode && !this.covered && rain > 0.14;
+    // Simulated drifting rain mist sheets across the road/city during rain & storms (skipped completely when mistActive === 0, e.g. AirVolume active)
+    const showMist = this.mistActive > 0 && !mapMode && !this.covered && rain > 0.14;
     this.mistObj.visible = showMist;
     if (showMist) {
       if (this.mistTintU) (this.mistTintU.value as THREE.Color).setRGB(0.68 + this.flash * 0.6, 0.74 + this.flash * 0.65, 0.82 + this.flash * 0.7);

@@ -42,10 +42,10 @@ export class RoadMemory {
     this.job = null;
   }
 
-  frame(dt: number, rain: number, wet: number, renderer: unknown): void {
-    this.lay(1.5);
+  frame(dt: number, rain: number, wet: number, renderer: unknown, maxSend = 4): void {
+    this.lay(0.8);
     this.ground.update(dt, { swept: rain > 0.03 ? 0.02 + rain * 0.12 : wet < 0.03 ? 0.05 : 0, carried: 0.002 + rain * 0.03 });     // rain fills the dry line again; between showers it lasts
-    this.ground.send(renderer);
+    this.ground.send(renderer, maxSend);
   }
   clear(): void { this.ground.clear(); this.last.clear(); this.job = null; }
 }

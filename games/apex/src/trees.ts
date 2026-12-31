@@ -260,7 +260,21 @@ export class TreeField {
       v.mesh.setColorAt(buckets[vi], col.setScalar(0.78 + (((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1) * 0.4));
       buckets[vi]++; total++;
     }
-    this.variants.forEach((v, i) => { v.mesh.count = buckets[i]; v.mesh.instanceMatrix.needsUpdate = true; if (v.mesh.instanceColor) v.mesh.instanceColor.needsUpdate = true; });
+    this.variants.forEach((v, i) => {
+      const n = buckets[i];
+      v.mesh.count = n;
+      v.mesh.visible = n > 0;
+      if (n > 0) {
+        v.mesh.instanceMatrix.clearUpdateRanges();
+        v.mesh.instanceMatrix.addUpdateRange(0, n * 16);
+        v.mesh.instanceMatrix.needsUpdate = true;
+        if (v.mesh.instanceColor) {
+          v.mesh.instanceColor.clearUpdateRanges();
+          v.mesh.instanceColor.addUpdateRange(0, n * 3);
+          v.mesh.instanceColor.needsUpdate = true;
+        }
+      }
+    });
     this.count = total;
   }
 }
