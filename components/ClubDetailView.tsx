@@ -38,6 +38,7 @@ import ClubInviteLink from './ClubInviteLink';
 import ClubMembershipPaywall from './ClubMembershipPaywall';
 import ClubJoinRequests from './ClubJoinRequests';
 import ClubChannelSidebar from './ClubChannelSidebar';
+import { CallInButton } from './callers/CallIn';
 import type { ClubChannel } from '../types';
 
 interface ClubDetailViewProps {
@@ -594,6 +595,7 @@ const ClubDetailView: React.FC<ClubDetailViewProps> = ({ club: initialClub, curr
             <p className="text-xs font-bold opacity-40 uppercase tracking-widest mt-1"><Users size={10} className="inline mr-1" />{club.memberCount.toLocaleString()} Members</p>
           </div>
           <div className="shrink-0 flex items-center gap-2">
+            <CallInButton kind="club" id={club.id} name={club.name} />
             {isAdmin && onCreatePitchDeck && (
               <button
                 onClick={() => onCreatePitchDeck(generateClubDeck(club))}

@@ -49,6 +49,8 @@ import { useSavedFolders } from './ui/SavedFolders';
 import { RtcSession } from '../services/rtcCore';
 import { fetchLiveProgramFeedsForUser } from '../services/multiSiteService';
 import { TeleprompterCanvasSource } from './teleprompter/teleprompterCanvasSource';
+import { CallerDesk } from './callers/CallerDesk';
+import { callerRoom } from '../services/callers/callerRoom';
 import type { ProgramFeed } from '../types';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -95,7 +97,7 @@ export interface TVStudioProps {
   onStreamReady?: (stream: MediaStream) => void;
 }
 
-type StudioTab = 'SWITCHER' | 'AUDIO' | 'GRAPHICS_BUILDER' | 'LIGHTING' | 'SETTINGS';
+type StudioTab = 'SWITCHER' | 'CALLERS' | 'AUDIO' | 'GRAPHICS_BUILDER' | 'LIGHTING' | 'SETTINGS';
 
 // ── SourceCanvas ──────────────────────────────────────────────────────────────
 
@@ -403,7 +405,11 @@ const TVStudio: React.FC<TVStudioProps> = ({ currentUser, onBack, onStreamReady 
     };
     poll();
 
-    return () => { eng.destroy(); cancelAnimationFrame(levelRafRef.current); };
+    // Callers: heard only while on Program (or with their voice on air on purpose), and they hear the show without themselves.
+    eng.onAirChanged = ids => callerRoom.setProgram('switcher', ids);
+    const followRoom = () => { const st = callerRoom.getState(), held = st.callers.filter(c => c.voice).map(c => c.feedId), key = held.join('|'); callerRoom.setReturn(st.callers.length ? eng.callerReturnTrack() : null); if (key !== heldKey) { heldKey = key; eng.setHeldVoices(held); } };
+    let heldKey = ''; const offRoom = callerRoom.subscribe(followRoom); followRoom(); callerRoom.setProgram('switcher', eng.onAirIds());
+    return () => { offRoom(); eng.onAirChanged = undefined; callerRoom.setReturn(null); callerRoom.deskGone('switcher'); eng.destroy(); cancelAnimationFrame(levelRafRef.current); };
   }, []);
 
   // Sync CC when source selected
@@ -840,6 +846,7 @@ const TVStudio: React.FC<TVStudioProps> = ({ currentUser, onBack, onStreamReady 
           <nav className="flex items-center gap-0 ml-3">
             {([
               {id:'SWITCHER' as StudioTab,label:'Video Switcher'},
+              {id:'CALLERS'  as StudioTab,label:'Live Inputs'},
               {id:'AUDIO'    as StudioTab,label:'Audio Mixer'},
               {id:'GRAPHICS_BUILDER' as StudioTab,label:'Graphics Builder'},
               {id:'LIGHTING' as StudioTab,label:'Lighting Board'},
@@ -881,6 +888,7 @@ const TVStudio: React.FC<TVStudioProps> = ({ currentUser, onBack, onStreamReady 
           </div>
           {([
             {id:'SWITCHER' as StudioTab,icon:<Activity size={15}/>,label:'Video SW'},
+            {id:'CALLERS'  as StudioTab,icon:<Radio size={15}/>,label:'Inputs'},
             {id:'AUDIO'    as StudioTab,icon:<Sliders size={15}/>,label:'Audio'},
             {id:'GRAPHICS_BUILDER' as StudioTab,icon:<Layers size={15}/>,label:'Graphics'},
             {id:'LIGHTING' as StudioTab,icon:<Lightbulb size={15}/>,label:'Lighting'},
@@ -1299,6 +1307,9 @@ const TVStudio: React.FC<TVStudioProps> = ({ currentUser, onBack, onStreamReady 
               </div>
             </div>
           )}
+
+          {/* ════ LIVE INPUTS TAB: callers, cued and taken like any source ════ */}
+          {studioTab === 'CALLERS' && <CallerDesk className="flex-1 min-h-0" cuedId={previewId} onCue={id => engineRef.current?.setPreview(id)} onTake={handleProgramCut} />}
 
           {/* ════ LIGHTING BOARD TAB ═══════════════════════════════════════ */}
           {studioTab === 'LIGHTING' && <div className="flex-1 min-h-0"><LightingDesigner /></div>}

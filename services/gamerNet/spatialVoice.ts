@@ -7,6 +7,8 @@
 // Units are the game's own (metres in Plajah Motorsport Apex). Players without a position yet are heard at full
 // volume, centred, so voice works before the first state arrives.
 
+import { keepOffStream } from '../../playkit/live/gameSound';
+
 export interface Vec3 { x: number; y: number; z: number }
 export interface SpatialOpts {
   /** Full volume inside this distance. */
@@ -42,6 +44,7 @@ export class SpatialVoice {
     this.opts = { ...SPATIAL_DEFAULTS, ...opts };
     const AC = window.AudioContext || (window as any).webkitAudioContext;
     this.ctx = new AC();
+    keepOffStream(this.ctx);                  // other players' voices never enter a live stream by this road
     this.out = this.ctx.createGain();
     this.out.connect(this.ctx.destination);
   }

@@ -6,6 +6,7 @@ import { filterReleased } from '../services/releases/visibility';
 // Scheduled ("Release later") videos stay hidden from visitors; the owner keeps seeing their own.
 const releasedVideos = (vs?: any[]) => filterReleased(vs || [], auth.currentUser?.uid);
 import CreateEventButton from './events/CreateEventButton';
+import { CallInButton } from './callers/CallIn';
 import { gridSrc } from '../services/imageDerivatives';
 import { createPortal } from 'react-dom';
 import { 
@@ -1229,6 +1230,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
               {/* Visitor: Follow + Mailing List + Gifts + Plajah+ + Message */}
               {!isOwnProfile && (
                 <>
+                  <CallInButton kind="user" id={profile.uid} name={profile.displayName || 'this creator'} />
                   <button
                     onClick={handleFollowToggle}
                     className={`inline-flex h-[42px] items-center justify-center gap-2 rounded-full px-4 font-black text-[10px] uppercase tracking-widest transition-all ${

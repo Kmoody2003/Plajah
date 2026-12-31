@@ -108,6 +108,7 @@ import { useNetworkOutputs } from '../../services/ambo/networkOutputsRuntime';
 import { bus as audioBus, type BusTrack } from '../../services/ambo/audioBus';
 import { setProgramVideoAudible } from '../../services/ambo/audioPriority';
 import { AmboLedWallCanvas } from './AmboLedWallCanvas';
+import { StageCallers, liveInputsOnAir } from '../../services/ambo/callerAudio';
 import { AmboVideoTransportBar } from './AmboVideoTransportBar';
 import { AmboSlideStill } from './AmboSlideStill';
 import AmboPartyEventModal from './AmboPartyEventModal';
@@ -701,6 +702,11 @@ const AmboProPresenter: React.FC<AmboProPresenterProps> = ({ onBack }) => {
   const slides = activeShow.slides;
 
   const [live, setLive] = useState<LiveStack>({});
+  // Callers (Live Inputs): heard only while a live layer shows them.
+  const stageCallers = useRef<StageCallers | null>(null);
+  const callersOnAir = liveInputsOnAir(live).join('\n');
+  useEffect(() => { const c = stageCallers.current = new StageCallers(); return () => { c.dispose(); stageCallers.current = null; }; }, []);
+  useEffect(() => { stageCallers.current?.program(callersOnAir ? callersOnAir.split('\n') : []); }, [callersOnAir]);
   const [liveSlideId, setLiveSlideId] = useState<string | null>(null);
   const [liveSlideObj, setLiveSlideObj] = useState<Slide | null>(null);
   /** The last TAKE to program and its transition — every program renderer dissolves once per take. */

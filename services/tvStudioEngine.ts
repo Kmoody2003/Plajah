@@ -41,6 +41,8 @@ export interface StudioSource {
   audioLevel: number;     // 0–1
   faderGain?: number;
   isMuted: boolean;
+  /** A caller: heard only while on Program, or while their voice is put on air on purpose. */
+  onlyOnAir?: boolean;
   isSolo: boolean;
   // Color correction (applied per-source as CSS filter string on off-screen canvas)
   brightness: number;  // 0–2, default 1
@@ -124,6 +126,11 @@ export class TVStudioEngine {
 
   private audioCtx: AudioContext;
   private masterGain: GainNode;
+  /** The programme without the callers, for callers to hear. */
+  private callerReturn: MediaStreamAudioDestinationNode | null = null;
+  private heldVoices = new Set<string>();
+  /** Every change of what is on Program: callers' sound and their "you are live" follow it. */
+  onAirChanged?: (ids: string[]) => void;
   private masterAnalyser: AnalyserNode;
   private recDestination: MediaStreamAudioDestinationNode;
 
@@ -206,6 +213,7 @@ export class TVStudioEngine {
     const gainNode = this.audioCtx.createGain();
     gainNode.gain.value = 1;
     gainNode.connect(this.masterGain);
+    if (this.callerReturn) gainNode.connect(this.callerReturn);
     const analyserNode = this.audioCtx.createAnalyser();
     analyserNode.fftSize = 256;
     gainNode.connect(analyserNode);
@@ -233,7 +241,8 @@ export class TVStudioEngine {
       for (const feed of feeds) {
         const fresh = !this.sources.has(feed.id);
         this.addStreamSourceWithId(feed.id, feed.stream, feed.label);
-        if (fresh && feed.kind === 'chat' && !feed.id.endsWith(':group')) this.muteSource(feed.id, true);
+        if (fresh && feed.kind === 'chat') this.muteSource(feed.id, true);          // a call is never in the programme's sound until someone turns it on
+        if (fresh && feed.kind === 'caller') { const s = this.sources.get(feed.id)!; s.onlyOnAir = true; if (this.callerReturn) try { s.gainNode?.disconnect(this.callerReturn); } catch { /* not connected */ } this._followAir(); }
       }
       productionIds = current;
     });
@@ -366,6 +375,7 @@ export class TVStudioEngine {
     this.sources.delete(id);
     if (this.programId === id) { this.programId = null; this.onProgramChanged?.(null); }
     if (this.previewId === id) { this.previewId = null; this.onPreviewChanged?.(null); }
+    this._followAir();
     this.onSourcesChanged?.();
   }
 
@@ -376,6 +386,7 @@ export class TVStudioEngine {
   setPreview(id: string) {
     this.previewId = id;
     this.onPreviewChanged?.(id);
+    this._followAir();
   }
 
   // ── Transitions ───────────────────────────────────────────────────────────
@@ -385,6 +396,7 @@ export class TVStudioEngine {
     this._recordEdlCut('C');
     this.programId = this.previewId;
     this.onProgramChanged?.(this.programId);
+    this._followAir();
     this.programSwitchedAt = Date.now();
   }
 
@@ -403,6 +415,7 @@ export class TVStudioEngine {
       tBarManual: false,
       tBarProgress: 0,
     };
+    this._followAir();
   }
 
   setTBar(progress: number) {
@@ -416,6 +429,7 @@ export class TVStudioEngine {
         tBarManual: true,
         tBarProgress: progress,
       };
+      this._followAir();
     } else {
       this.transition.tBarProgress = progress;
     }
@@ -434,6 +448,7 @@ export class TVStudioEngine {
     this.transition.active = false;
     this.transition.tBarProgress = 0;
     this.programSwitchedAt = Date.now();
+    this._followAir();
     this.onTransitionProgress?.(0);
   }
 
@@ -821,7 +836,7 @@ ${events}
     const src = this.sources.get(id);
     if (src?.gainNode && Number.isFinite(gain)) {
       src.faderGain = Math.max(0, Math.min(2, gain));
-      src.gainNode.gain.value = src.isMuted ? 0 : src.faderGain;
+      src.gainNode.gain.value = this._heard(src) ? src.faderGain : 0;
     }
   }
 
@@ -831,7 +846,30 @@ ${events}
     const src = this.sources.get(id);
     if (!src) return;
     src.isMuted = muted;
-    if (src.gainNode) src.gainNode.gain.value = muted ? 0 : (src.faderGain ?? 1);
+    if (src.gainNode) src.gainNode.gain.value = this._heard(src) ? (src.faderGain ?? 1) : 0;
+  }
+
+  /** On Program now, both sides of a running transition included. */
+  onAirIds(): string[] {
+    const t = this.transition;
+    return [...new Set([this.programId, ...(t.active ? [t.fromId, t.toId] : [])])].filter((x): x is string => !!x);
+  }
+  private _heard(src: StudioSource): boolean {
+    return !src.isMuted && (!src.onlyOnAir || this.heldVoices.has(src.id) || this.onAirIds().includes(src.id));
+  }
+  private _followAir(): void {
+    for (const s of this.sources.values()) if (s.onlyOnAir && s.gainNode) s.gainNode.gain.value = this._heard(s) ? (s.faderGain ?? 1) : 0;
+    this.onAirChanged?.(this.onAirIds());
+  }
+  /** Callers whose voice is on air without their picture. */
+  setHeldVoices(ids: Iterable<string>): void { this.heldVoices = new Set(ids); this._followAir(); }
+  /** What callers hear: everything in the programme's sound except the callers. */
+  callerReturnTrack(): MediaStreamTrack {
+    if (!this.callerReturn) {
+      this.callerReturn = this.audioCtx.createMediaStreamDestination();
+      for (const s of this.sources.values()) if (!s.onlyOnAir) s.gainNode?.connect(this.callerReturn);
+    }
+    return this.callerReturn.stream.getAudioTracks()[0];
   }
 
   getSourceLevel(id: string): number {
@@ -962,6 +1000,7 @@ ${events}
     gain.gain.value = gainDb;
     src.connect(gain);
     gain.connect(this.masterGain);
+    if (this.callerReturn) gain.connect(this.callerReturn);
     src.start();
     src.onended = () => { this.audioCueNodes.delete(id); this.onAudioCuePlaying?.(id, false); };
     this.audioCueNodes.set(id, src);

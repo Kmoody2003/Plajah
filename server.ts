@@ -118,6 +118,8 @@ import { createGrantsRouter } from './routes/grants';
 import { createAdminKeysRouter } from './routes/adminKeys';
 import { createAdminPlatformRouter } from './routes/adminPlatform';
 import { createAdPlatformRouter } from './routes/adPlatform';
+import { createApexPlacesRouter } from './routes/apexPlaces';
+import { createCallerLineRouter } from './routes/callerLine';
 import { createCrewRouter } from './routes/crew';
 import { createSupportRouter } from './routes/support';
 import { createOnAirRouter } from './routes/onair';
@@ -194,7 +196,7 @@ import { kithSightingsRouter } from './routes/kithSightings';
 import { createAriaSpeakRouter, decideAriaVoiceAccess } from './routes/ariaSpeak';
 import { createRtcIceRouter } from './routes/rtcIce';
 import { createMeetingsSfuRouter } from './routes/meetingsSfu';
-import { livekitConfigFromEnv } from './services/meetings/livekitServer';
+import { livekitConfigFromEnv, removeParticipant } from './services/meetings/livekitServer';
 import { createPrayerCallRouter } from './routes/prayerCall';
 import { registerShuffleRoutes } from './services/shuffle/shuffleServer';
 import { createDefaultShuffleDeps } from './services/shuffle/shuffleDeps';
@@ -234,7 +236,7 @@ import { matterRouter } from './routes/matterRoutes';
 import { localAiRouter } from './routes/localAi';
 import { homeHubRouter, HOME_HUB_ORIGINS, isLoopback, requireHubLocal, requireLan, startHomeHub } from './routes/homeHubRoutes';
 import { isPrivateLanIp, pinLockKeys, signConnectState, verifyConnectState } from './services/serverGuards';
-import { createCustomToken, fsGet, fsGetStrict, fsSet, fsPatch, fsDelete, fsQueryStrict, fsList, fsGetUser } from './services/firebaseAdminRest';
+import { createCustomToken, fsGet, fsGetStrict, fsSet, fsPatch, fsDelete, fsQuery, fsQueryStrict, fsList, fsGetUser } from './services/firebaseAdminRest';
 import { sweepReleaseAnnouncements } from './services/releases/releaseAnnouncer';
 import { createReleaseIo } from './routes/releaseAnnouncements';
 // Fabula generation agent — server-side only (these carry the user's provider API key).
@@ -16648,6 +16650,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/admin/key-rotation', createAdminKeysRouter({ authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter }));
   // Real platform metrics + admin action log, and the ad platform (event recording + admin console data/actions).
   app.use('/api/admin/platform', createAdminPlatformRouter({ authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter }));
+  // Real businesses on Apex's streets: claims, approval, and the list a known adult's game may load. Off unless APEX_PLACES=on.
+  app.use(createApexPlacesRouter({ authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter }));
   app.use(createAdPlatformRouter({
     authMiddleware, requireAdmin: requireVerifiedAdmin, limiter: apiLimiter,
     eventLimiter: rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many requests' } }),
@@ -16931,6 +16935,29 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
       const [mine, theirs] = await Promise.all([gamerFsQuery('blocks', [{ field: 'blockerId', value: uid }], 200), gamerFsQuery('blocks', [{ field: 'blockedId', value: uid }], 200)]);
       return new Set([...mine.map((x: any) => String(x.data?.blockedId)), ...theirs.map((x: any) => String(x.data?.blockerId))]);
     },
+  }));
+  // Calling into a live production from a profile, organization or club page (routes/callerLine.ts, docs/LIVE_CALLERS.md).
+  app.use('/api/caller-line', rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false }), createCallerLineRouter({
+    verify: verifyGamerToken, get: fsGet, patch: fsPatch,
+    user: async uid => { const u = await fsGetUser(uid); return u ? { name: String(u.displayName || u.username || 'Caller').slice(0, 60), isChild: !!u.isChild || u.accountType === 'CHILD' } : null; },
+    canRun: async (uid, kind, id) => {
+      if (kind !== 'club') return canWriteHqScope(uid, kind, id);
+      const c = await fsGet(`clubs/${id}`); return !!c && (c.creatorId === uid || (Array.isArray(c.admins) && c.admins.includes(uid)));
+    },
+    mine: async uid => {
+      const [seats, clubs, made, owned] = await Promise.all([queryFirebase('orgMemberships', [{ field: 'userId', value: uid }], 40), fsQuery('clubs', [{ field: 'admins', value: uid, op: 'ARRAY_CONTAINS' }], 40), fsQuery('clubs', [{ field: 'creatorId', value: uid }], 40), fsQuery('organizations', [{ field: 'creatorId', value: uid }], 40)]);
+      const orgIds = [...new Set([...seats.map((s: any) => String(s.orgId || '')), ...owned.map(o => o.id)])].filter(Boolean);
+      const orgs = (await Promise.all(orgIds.map(async id => await canWriteHqScope(uid, 'org', id) ? { kind: 'org' as const, id, name: String((await fsGet(`organizations/${id}`))?.name || 'Organization') } : null))).filter(o => !!o);
+      const mineClubs = [...new Map([...clubs, ...made].map(c => [c.id, { kind: 'club' as const, id: c.id, name: String(c.data.name || 'Club') }])).values()];
+      const me = await fsGetUser(uid);
+      return [{ kind: 'user' as const, id: uid, name: String(me?.displayName || 'My profile') }, ...orgs, ...mineClubs];
+    },
+    blockedFor: async uid => {
+      const [mine, theirs] = await Promise.all([gamerFsQuery('blocks', [{ field: 'blockerId', value: uid }], 200), gamerFsQuery('blocks', [{ field: 'blockedId', value: uid }], 200)]);
+      return new Set([...mine.map((x: any) => String(x.data?.blockedId)), ...theirs.map((x: any) => String(x.data?.blockerId))]);
+    },
+    livekit: () => livekitConfigFromEnv(),
+    removeFromRoom: async (room, identity) => { const cfg = livekitConfigFromEnv(); if (cfg) await removeParticipant(cfg, room, identity).catch(() => {}); },
   }));
   // Playing together: parties, match/party/spectator chat, game voice on LiveKit (routes/gamerTogether.ts, docs/GAMER_TOGETHER.md).
   {

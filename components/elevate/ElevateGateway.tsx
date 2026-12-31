@@ -21,6 +21,7 @@ import { followOrg, unfollowOrg, isFollowing } from '../../services/orgFollowSer
 import { isElevateOrg } from '../../services/elevateTemplates';
 import { lookupProvisionedSeat, claimProvisionedSeat, resolveJoinTarget, type SeatLookup } from '../../services/elevateAccounts';
 import AuthExperience from '../AuthExperience';
+import { CallInButton } from '../callers/CallIn';
 
 const CLAIM_PROVIDERS = [
   { id: 'google.com', label: 'Google', Icon: GoogleIcon, bg: 'bg-white text-black', fn: () => loginWithGoogle() },
@@ -442,6 +443,7 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                         Following is for public updates · Membership is for staff, volunteers &amp; participants
                       </p>
                     </div>
+                    <CallInButton kind="org" id={target.id} name={target.name} />
                     <button
                       type="button"
                       onClick={handleToggleFollow}

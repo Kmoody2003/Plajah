@@ -17,6 +17,7 @@ const KithParty = React.lazy(() => import('./kithParty/KithParty'));
 const EraClashFrame = React.lazy(() => import('./games/EraClashFrame'));
 const EraClash3DFrame = React.lazy(() => import('./games/EraClash3DFrame'));
 const IframeGameFrame = React.lazy(() => import('./games/IframeGameFrame'));
+const StreamAnyGame = React.lazy(() => import('./games/StreamAnyGame'));
 const RavencrestGameFrame = React.lazy(() => import('./taleo/RavencrestGameFrame').then(m => ({ default: m.RavencrestGameFrame })));
 const CyberTicTacToe = React.lazy(() => import('./games/CyberTicTacToe'));
 const FirstlightFrame = React.lazy(() => import('./games/FirstlightFrame'));
@@ -322,6 +323,7 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
             you play is the real work in progress.
           </p>
         </details>
+        {activeTab === 'HOME_BASE' && !selectedDetailGame && user && <React.Suspense fallback={null}><StreamAnyGame onAdvanced={() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'TV_STUDIO' } }))} /></React.Suspense>}
         {activeTab === 'LEADERBOARDS' ? (
           <div className="max-w-7xl mx-auto gcx-pad">
             <React.Suspense fallback={<div className="p-8 text-white/50 text-sm">Loading leaderboards…</div>}><GamerHub /></React.Suspense>

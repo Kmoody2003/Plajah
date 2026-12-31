@@ -26,12 +26,12 @@ export function relayOrigin(): string {
   if (env) return env.replace(/\/$/, '');
   if (typeof location === 'undefined') return PROD_RELAY_ORIGIN;
   const h = location.hostname;
-  if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost')) return location.origin.replace(/^http/, 'ws');
+  if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost')) return (globalThis as { __plajahLabRelay?: string }).__plajahLabRelay ?? location.origin.replace(/^http/, 'ws');
   return PROD_RELAY_ORIGIN;
 }
 
-function pickMime(): string {
-  const c = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=h264,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4'];
+function pickMime(hardware = false): string {
+  const c = [...(hardware ? ['video/webm;codecs=h264,opus', 'video/x-matroska;codecs=avc1,opus'] : []), 'video/webm;codecs=vp8,opus', 'video/webm;codecs=h264,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4'];
   return c.find(m => (window as any).MediaRecorder?.isTypeSupported?.(m)) || '';
 }
 
@@ -50,6 +50,10 @@ export function startMuxRelay(opts: {
   videoBitsPerSecond?: number;
   /** Program frame rate (24/30/60) — the server encodes at exactly this rate (no re-timing judder). */
   fps?: number;
+  /** Encode H.264 where the browser can: usually on the graphics card, so a game keeps its processor. */
+  preferHardware?: boolean;
+  /** How often encoded video leaves (ms). Shorter = closer to live. */
+  sliceMs?: number;
 }): MuxRelayHandle {
   let ws: WebSocket | null = null;
   let rec: MediaRecorder | null = null;
@@ -68,7 +72,7 @@ export function startMuxRelay(opts: {
     const [program, token] = await Promise.all([programP, opts.getToken()]);
     if (stopped) return;
     if (!token) { status('denied', 'Sign in again to go live.'); return; }
-    const mime = pickMime();
+    const mime = pickMime(opts.preferHardware);
     let sock: WebSocket;
     try { sock = new WebSocket(`${relayOrigin()}${PATH}?streamId=${encodeURIComponent(opts.streamId)}`); }
     catch { retry(); return; }
@@ -99,7 +103,7 @@ export function startMuxRelay(opts: {
           }
           e.data.arrayBuffer().then(b => { if (sock.readyState === WebSocket.OPEN) sock.send(b); }).catch(() => {});
         };
-        rec.start(500);
+        rec.start(opts.sliceMs ?? 500);
       } else if (msg.type === 'unavailable' || msg.type === 'busy') {
         terminal = true; status('unavailable', msg.reason);
       } else if (msg.type === 'denied') {

@@ -1,7 +1,7 @@
 /** Shared live production catalog. Streams are borrowed; consumers never own call tracks. */
 import { publishAppOutput, unpublishAppOutput } from './mediaEngine/bridge';
 
-export interface ProductionFeed { id: string; label: string; stream: MediaStream; kind: 'chat' | 'live' | 'tela' | 'ambo' }
+export interface ProductionFeed { id: string; label: string; stream: MediaStream; kind: 'chat' | 'live' | 'tela' | 'ambo' | 'caller' }
 const feeds = new Map<string, ProductionFeed>();
 const listeners = new Set<(feeds: ProductionFeed[]) => void>();
 const emit = () => { const snapshot = [...feeds.values()]; listeners.forEach(fn => fn(snapshot)); };

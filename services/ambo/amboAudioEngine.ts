@@ -232,6 +232,23 @@ class AmboAudioEngine {
     return dest.stream ?? null;
   }
 
+  private callerIn: GainNode | null = null;
+  private callerRet: MediaStreamAudioDestinationNode | null = null;
+  /** Where a caller's sound enters Program: through the master and its limiter, but not into any channel, so it is not in the callers' own return. */
+  callerInput(): GainNode | null {
+    const ctx = this.ensure();
+    if (!ctx || !this.m) return null;
+    if (!this.callerIn) { this.callerIn = ctx.createGain(); this.callerIn.connect(this.m.input); }
+    return this.callerIn;
+  }
+  /** What callers hear of the show: every channel, without the callers. */
+  callerReturnTrack(): MediaStreamTrack | null {
+    const ctx = this.ensure();
+    if (!ctx) return null;
+    if (!this.callerRet) { this.callerRet = ctx.createMediaStreamDestination(); for (const st of this.strips.values()) st.mute.connect(this.callerRet); }
+    return this.callerRet.stream.getAudioTracks()[0] ?? null;
+  }
+
   private makeStrip(id: AmboChannelId): Strip {
     const ctx = this.ctx!;
     const input = ctx.createGain();

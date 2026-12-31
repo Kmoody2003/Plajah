@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExternalLink, Maximize2, Minimize2, X } from 'lucide-react';
 import { auth } from '../../services/backendService';
 import { attachGameSaveBridge } from '../../services/gameSaves';
+import type { GameLive } from '../../services/gameLive';
 import {
   detectMobileBrowserClient,
   isGameFullscreen,
@@ -19,6 +20,7 @@ import {
 export default function IframeGameFrame({ src, title, onExit, gameId }: { src: string; title: string; onExit: () => void; gameId?: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const live = useRef<GameLive | null>(null);
   const [fsActive, setFsActive] = useState<boolean>(() => isGameFullscreen());
   const [isMobileUi, setIsMobileUi] = useState<boolean>(() => {
     const c = detectMobileBrowserClient();
@@ -120,6 +122,19 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
         void (auth.currentUser?.getIdToken() ?? Promise.resolve(null)).catch(() => null)
           .then(token => target?.postMessage({ type: 'plajah.gamerToken', token }, window.location.origin));
       }
+      // One-press streaming (playkit/live/dock.ts): this page owns the account, so it makes and ends the Reello stream; the game sends the picture.
+      if (d?.type === 'plajah.live.start') {
+        const ask = e.data as { id?: string; title?: string }, target = frame.current?.contentWindow;
+        void (async () => {
+          try {
+            const { startGameLive } = await import('../../services/gameLive');
+            await live.current?.end();
+            live.current = await startGameLive({ title: String(ask.title ?? title), gameId: gameId ?? title });
+            if (!frame.current) { void live.current.end(); return; }                 // the player left while it was starting
+            target?.postMessage({ type: 'plajah.live.start.reply', id: ask.id, streamId: live.current.streamId }, window.location.origin);
+          } catch (err) { target?.postMessage({ type: 'plajah.live.start.reply', id: ask.id, error: err instanceof Error ? err.message : 'The stream could not start.' }, window.location.origin); }
+        })();
+      } else if (d?.type === 'plajah.live.end') { void live.current?.end(); live.current = null; }
       // The game's broadcast intro calls the signed-in player by their Plajah name (null for a guest; the game then uses its own driver name).
       if (d?.type === 'plajah.player.request') {
         frame.current?.contentWindow?.postMessage({ type: 'plajah.player', name: auth.currentUser?.displayName ?? null }, window.location.origin);
@@ -127,7 +142,8 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [applyHostFullscreen, handleExit]);
+  }, [applyHostFullscreen, handleExit, gameId, title]);
+  useEffect(() => () => { void live.current?.end(); live.current = null; }, []);   // leaving the game ends its stream
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -146,7 +162,7 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
         title={title}
         src={src}
         className="absolute inset-0 w-full h-full border-0"
-        allow="fullscreen; autoplay; gamepad; xr-spatial-tracking; clipboard-read; clipboard-write; web-share"
+        allow="fullscreen; autoplay; gamepad; xr-spatial-tracking; microphone; camera; display-capture; clipboard-read; clipboard-write; web-share"
         allowFullScreen
         onLoad={() => {
           frame.current?.focus();

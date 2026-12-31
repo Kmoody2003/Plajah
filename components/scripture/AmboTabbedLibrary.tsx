@@ -42,6 +42,7 @@ import { type AmboMediaSourceItem } from './AmboMediaBin';
 import { useContextMenu } from '../ui/ContextMenu';
 import { AmboLiveInputTile } from './AmboLiveInputTile';
 import { AmboDropdownPortal } from './AmboDropdownPortal';
+import { CallerDesk } from '../callers/CallerDesk';
 import { isNativeLiveInput, isLiveAudioOn, setLiveAudio } from '../../services/ambo/liveInputs';
 import { savedFolders, getFolder, addWindowsFolder, addHandleFolder, removeFolder, renameFolder, touchFolder, onFoldersChanged, type SavedFolder } from '../../services/folderRegistry';
 import { type ScriptureCue } from './AmboScriptureDock';
@@ -1818,7 +1819,7 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
     { id: 'taleo', label: 'Cinema', icon: <Film size={13} />, count: activeTaleoSeries.length },
     { id: 'visualizers', label: 'Visualizers', icon: <Sparkles size={13} />, count: visualizerItems.length },
     { id: 'assets', label: 'Assets', icon: <FileText size={13} />, count: FABULA_LOTTIE_PRESETS.length + FABULA_TRANSITIONS.length },
-    { id: 'live', label: 'Live Feeds', icon: <Radio size={13} />, count: liveFeedItems.length },
+    { id: 'live', label: 'Live Inputs', icon: <Radio size={13} />, count: liveFeedItems.length },
     { id: 'routines', label: 'Routines', icon: <Clock size={13} /> },
   ] as const;
 
@@ -3390,6 +3391,8 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                 <span>{isScanningNdi ? 'Scanning…' : 'Rescan'}</span>
               </button>
             </div>
+            <CallerDesk className="flex-none max-h-[60%] border-b border-white/10" cuedId={currentPreviewInputId}
+              onCue={(id, name) => onPreviewSource({ id, name, kind: 'LIVE', inputId: id })} onTake={(id, name) => onProgramSource({ id, name, kind: 'LIVE', inputId: id })} />
             <div className={`${SQUARE_GRID_CLASS} p-3`} style={squareGridStyle(150, 8)}>
               {liveFeedItems.map(item => {
                 const id = item.inputId || item.id;

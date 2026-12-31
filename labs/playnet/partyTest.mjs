@@ -1,0 +1,17 @@
+// Two players in one online room: camera on (mic must stay shut), unmute, voice reaches the other, stream consent on and off.   node labs/playnet/partyTest.mjs [shot.jpg]
+import { chromium } from 'playwright';
+const shot = process.argv[2], b = await chromium.launch({ args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+const open = async as => { const p = await (await b.newContext({ viewport: { width: 960, height: 540 }, permissions: ['camera', 'microphone'] })).newPage(); p.on('pageerror', e => console.log(as, 'pageerror', String(e.stack).slice(0, 300))); await p.goto(`http://127.0.0.1:4341/live-lab.html?room=1&as=${as}`); await p.waitForFunction(() => window.frames[0]?.rt?.phase === 'running', null, { timeout: 25000 }); return p.frames()[1]; };
+const [A, B] = await Promise.all([open('alice'), open('bob')]); const ok = (n, v) => console.log(v ? 'ok  ' : 'FAIL', n);
+const st = f => f.evaluate(() => { const s = voice()?.state; return s && { ...s }; }), until = (f, fn, a) => f.waitForFunction(fn, a, { timeout: 15000 }).then(() => true, () => false);
+/** loudness of the other player's voice as it arrives (before this player's own volume) */
+const hear = (f, id) => f.evaluate(async id => { const t = voice().voices.get(id); if (!t) return -999; const c = new AudioContext(), a = c.createAnalyser(); a.fftSize = 2048; c.createMediaStreamSource(new MediaStream([t])).connect(a); const d = new Float32Array(2048); let m = 0; for (let i = 0; i < 50; i++) { await new Promise(r => setTimeout(r, 40)); a.getFloatTimeDomainData(d); for (const v of d) m = Math.max(m, Math.abs(v)); } void c.close(); return Math.round(20 * Math.log10(m + 1e-6)); }, id);
+for (const f of [A, B]) { await f.click('text=CAMERA'); await f.click('text=Turn on camera'); }
+let t = Date.now(); ok('A camera on', await until(A, () => voice()?.state.camera)); ok('B camera on', await until(B, () => voice()?.state.camera));
+ok('A sees B', await until(A, () => voice().state.cameras?.includes('bob'))); ok('B sees A', await until(B, () => voice().state.cameras?.includes('alice'))); console.log('     both pictures after', Date.now() - t, 'ms');
+const a0 = await st(A); console.log('    ', a0.status, a0.error); ok('A muted by the camera button', a0.muted); ok('microphone itself is off', await A.evaluate(() => voice().mic.muted && !voice().mic.track.enabled)); ok('gate running', await A.evaluate(() => voice().mic.gated));
+console.log('     B hears A while muted (dB):', await hear(B, 'alice'));
+await A.evaluate(() => voice().setMuted(false)); await new Promise(r => setTimeout(r, 800)); const loud = await hear(B, 'alice'); console.log('     B hears A unmuted (dB):', loud); ok('voice arrives after unmuting', loud > -45);
+ok('A not on B’s stream by default', await B.evaluate(() => voice().voicesForStream().size === 0)); await A.evaluate(() => voice().setStreamOk(true)); ok('A agrees: allowed', await until(B, () => voice().voicesForStream().has('alice'))); await A.evaluate(() => voice().setStreamOk(false)); ok('A takes it back: gone', await until(B, () => voice().voicesForStream().size === 0));
+if (shot) await A.page().screenshot({ path: shot, type: 'jpeg' });
+await B.click('text=CAMERA ON'); ok('B camera off: tile gone for A', await until(A, () => !voice().state.cameras?.length)); await b.close(); process.exit(0);
