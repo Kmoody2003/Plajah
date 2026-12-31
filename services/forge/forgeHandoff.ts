@@ -117,7 +117,7 @@ export async function pushForgeAsset(
 
   const labels: Record<ForgePushTarget, string> = {
     photos: 'Photos Library',
-    tela: 'Tutto (Tela)',
+    tela: 'Tutto',
     fabula: 'Fabula',
     lorea: 'Lorea Comics',
     chora: 'Chora Studio',

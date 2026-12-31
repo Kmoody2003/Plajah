@@ -1168,7 +1168,7 @@ export const ElevateTelaOperationsSuite: React.FC<ElevateTelaOperationsSuiteProp
                   }}
                   className={`${pillBtn} bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] text-white`}
                 >
-                  <Layers size={13} /> Open TelaForm + Pipeline Base in {CANVAS_BRAND}
+                  <Layers size={13} /> Open Tutto forms + Pipeline Base in {CANVAS_BRAND}
                 </button>
               </div>
 
