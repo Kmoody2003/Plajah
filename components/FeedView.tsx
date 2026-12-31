@@ -3117,6 +3117,9 @@ const toggleFavoriteTeam = async (team: string) => {
               onPost={publishFromComposer}
               handlesFediverse
               onMakeStory={() => setShowStoryCreator(true)}
+              postingAsName={activeOrg?.name}
+              dock
+              onExpandedChange={setComposerOpen}
             />
             {fediNoticeEl}
             </>

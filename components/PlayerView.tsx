@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { cleanDescription } from '../utils/description';
-import { Album, Track, Comment, Character, IPWorld, Video } from '../types';
+import { Album, Track, Comment, Character, IPWorld, Video, Playlist } from '../types';
 import { buildShareUrl, buildShowUrl } from '../services/deepLinkService';
 import { getActiveCaption } from '../src/lib/captions';
 import WorldBadge from './WorldBadge';
@@ -79,6 +79,7 @@ const TvFxSurface = React.lazy(() => import('./tv/TvFxSurface'));
 import PlajahPlusButton from './PlajahPlusButton';
 import { thumb, onThumbError, THUMB } from '../src/lib/imageThumb';
 import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
+import { useForwardVerticalDrag } from '../hooks/useForwardVerticalDrag';
 
 type RepeatMode = 'NONE' | 'ONE' | 'ALL';
 
@@ -735,6 +736,19 @@ const PlayerView: React.FC<PlayerViewProps> = ({
     );
 
   const [isMobile, setIsMobile] = useState(detectMobile);
+  // Phone layout: ONE vertical scroller (the content below the header). The header and the bottom
+  // tab dock are pinned; a vertical swipe that starts on them is forwarded to that scroller.
+  const mobileScrollRef = useRef<HTMLDivElement>(null);
+  const mobileContentRef = useRef<HTMLDivElement>(null);
+  // Switching tabs brings that tab's content up into view (the list/lyrics move, never the chrome).
+  const showMobileTab = (id: typeof activeHUD) => {
+    setActiveHUD(id);
+    const sc = mobileScrollRef.current, el = mobileContentRef.current;
+    if (!sc || !el) return;
+    const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+    sc.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
+  const forwardDrag = useForwardVerticalDrag(mobileScrollRef);
   const [isVisualizerLayout, setIsVisualizerLayout] = useState(false);
   const [isVisualizerFullscreen, setIsVisualizerFullscreen] = useState(false);
   // FX Stage engine: 'FLOW'/'PAINT' are the built-in reactors; the rest pull the
@@ -1504,13 +1518,13 @@ const PlayerView: React.FC<PlayerViewProps> = ({
   const liveLyric = showCaptions && activeHUD !== 'LYRICS' && isCurrentTrackGlobal && currentTrack && (currentTrack.lyrics || currentTrack.timeCodedLyrics) ? getCurrentCaption() : '';
   const lyricLaneEl = (sticky: boolean) => liveLyric && liveLyric !== '...' ? (
     <div
-      className={`${sticky ? 'sticky top-0 z-30' : 'shrink-0 z-40'} w-full h-11 px-4 flex items-center gap-3 normal-case border-y border-white/10`}
-      style={{ background: 'rgba(20,12,28,0.92)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' }}
+      className={`${sticky ? 'sticky top-0 z-30 h-11 border-y' : 'shrink-0 z-40 h-9 border-b'} w-full px-4 flex items-center gap-3 normal-case border-white/10`}
+      style={sticky ? { background: 'rgba(20,12,28,0.92)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' } : undefined}
       aria-live="polite"
     >
       <Music2 size={13} className="shrink-0 text-[#FFB86B]" />
-      <span className="flex-1 min-w-0 truncate text-white" style={{ fontFamily: 'Newsreader, Georgia, serif', fontSize: 16 }}>{liveLyric}</span>
-      {globalDuration > 0 && <span className="shrink-0 font-mono text-[11px] text-white/60 tabular-nums">{formatTime(globalCurrentTime)}</span>}
+      <span className="flex-1 min-w-0 truncate text-white" style={{ fontFamily: 'Newsreader, Georgia, serif', fontSize: sticky ? 16 : 15 }}>{liveLyric}</span>
+      {globalDuration > 0 && <span className="shrink-0 font-mono text-[11px] text-[#FFB86B] tabular-nums">{formatTime(globalCurrentTime)}</span>}
     </div>
   ) : null;
   // ── Active-track timing for the track bar (countdown + end-approach visuals) ──
@@ -1671,7 +1685,12 @@ const PlayerView: React.FC<PlayerViewProps> = ({
 
   if (isMobile && !isTVMode) {
     return (
-      <div className={`h-[100dvh] bg-transparent text-primary overflow-hidden relative selection:bg-white selection:text-black font-display uppercase flex flex-col${gatefoldOn ? (choraNext.isNight ? ' chora-next chora-night' : ' chora-next') : ''}`}>
+      <div
+        className={`h-[100dvh] max-h-full flex-1 min-h-0 bg-transparent text-primary overflow-hidden overscroll-none relative selection:bg-white selection:text-black font-display uppercase flex flex-col${gatefoldOn ? (choraNext.isNight ? ' chora-next chora-night' : ' chora-next') : ''}`}
+        // Stop above the fixed transport + tab bar (published by GlobalPlayer / App) so the dock is
+        // never underneath them and nothing outside this page has to scroll to reveal it.
+        style={{ paddingBottom: 'var(--pj-phone-bottom-chrome, var(--pj-mobile-nav-h, 0px))' }}
+      >
         {/* Mobile Atmospheric Background — blurred artwork at 60%, fades into app bg at bottom */}
         <div className="fixed inset-0 z-0 pointer-events-none">
           <img
@@ -1720,7 +1739,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
 
         {/* One touch-scroll surface for everything below the header: the stage keeps a real
             height instead of splitting the screen with the list, and the tabs stick on scroll. */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain custom-scrollbar relative z-10" style={{ WebkitOverflowScrolling: 'touch' }}>
+        <div ref={mobileScrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain custom-scrollbar relative z-10" style={{ WebkitOverflowScrolling: 'touch' }}>
 
         {/* Up Next radio — when the album nears its end, preview the cross-catalog pick
             (native Chora artists first, Audius filling behind) + a radio on/off toggle. */}
@@ -1746,7 +1765,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
         )}
 
         {/* Top Media Section (Shared Placement for Cover Art & Video) */}
-        <div id="mobile-video-container" className="relative w-full shrink-0 bg-transparent overflow-hidden border-b border-white/5 z-10" style={activePartyId ? { height: 'min(72vw, 32dvh)', minHeight: 200 } : { height: 'min(100vw, 58dvh)', minHeight: 280 }}>
+        <div id="mobile-video-container" className="relative w-full shrink-0 bg-transparent overflow-hidden border-b border-white/5 z-10" style={activePartyId ? { height: 'min(72vw, 32dvh)', minHeight: 200 } : { height: 'min(100vw, 48dvh)', minHeight: 260 }}>
           {/* ── Mobile / tablet FX Stage — audio-reactive visualizers, no parameters ── */}
           {isVisualizerLayout && (
             <div className="absolute inset-0 z-30 bg-black">
@@ -2151,7 +2170,8 @@ const PlayerView: React.FC<PlayerViewProps> = ({
           <div
             ref={tabScrollRef}
             onScroll={onTabScroll}
-            className="overflow-x-auto no-scrollbar px-7 py-2"
+            className="overflow-x-auto overflow-y-hidden no-scrollbar overscroll-x-contain px-7"
+            style={{ touchAction: 'pan-x' }}
           >
             <div className="flex items-center gap-1 min-w-max">
               {([
@@ -2166,8 +2186,8 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                   <button
                     key={tab.id}
                     onClick={() => setActiveHUD(tab.id as any)}
-                    className="relative h-11 px-2.5 whitespace-nowrap shrink-0 normal-case font-sans text-[13px] font-semibold transition-colors"
-                    style={active ? { color: '#fff', boxShadow: 'inset 0 -2px 0 #FF8C00' } : { color: 'rgba(255,255,255,0.62)' }}
+                    className="relative h-10 px-2.5 whitespace-nowrap shrink-0 normal-case font-sans text-[13px] font-semibold transition-colors"
+                    style={active ? { color: '#FF8C00', boxShadow: 'inset 0 -2px 0 #FF8C00' } : { color: 'rgba(255,255,255,0.9)' }}
                   >
                     {tab.label}
                   </button>
@@ -2179,7 +2199,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
         )}
 
         {/* Content Area */}
-        <div className="p-6 pb-10 z-10 relative">
+        <div ref={mobileContentRef} className="p-5 pb-8 z-10 relative min-h-full" style={{ background: 'linear-gradient(180deg, rgba(6,4,10,0.94), #06040A 120px)' }}>
           {activeHUD === 'TRACKS' && (
             <div className="space-y-2 animate-in slide-in-from-bottom-4 duration-500">
 
@@ -2209,7 +2229,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                       <Eye size={12} className="text-small-orange" />
                       <p className="text-[8px] font-black uppercase tracking-widest text-small-orange">Hide &amp; Seek Schedule Active</p>
                     </div>
-                    <button onClick={() => setHnsShowSchedule(false)} className="text-white/20 hover:text-white"><X size={12} /></button>
+                    <button onClick={() => setHnsShowSchedule(false)} className="text-white/80 hover:text-white"><X size={12} /></button>
                   </div>
                   {album.hideNSeekConfig.windows.map((win, idx) => {
                     const DAY = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -2218,18 +2238,18 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                     return (
                       <div key={idx} className="flex items-center gap-2 text-[8px]">
                         <div className="w-1 h-1 rounded-full bg-small-orange shrink-0" />
-                        <span className="font-black text-white/60">{win.daysOfWeek.map(d => DAY[d]).join(', ')}</span>
-                        <span className="text-white/30">{fmt(hh)} – {fmt(hh + 3)} (3 hrs)</span>
+                        <span className="font-black text-white/90">{win.daysOfWeek.map(d => DAY[d]).join(', ')}</span>
+                        <span className="text-white/80">{fmt(hh)} – {fmt(hh + 3)} (3 hrs)</span>
                       </div>
                     );
                   })}
-                  <p className="text-[7px] text-white/25">Fans earn discovery points for finding hidden alternates during these windows.</p>
+                  <p className="text-[7px] text-white/80">Fans earn discovery points for finding hidden alternates during these windows.</p>
                 </div>
               ) : isOwner && hnsShowSchedule ? (
                 <div className="px-4 py-3 rounded-2xl mb-2 animate-in fade-in duration-300"
                   style={{ background: 'rgba(255,140,0,0.06)', border: '1px solid rgba(255,140,0,0.2)' }}>
                   <p className="text-[8px] font-black uppercase tracking-widest text-small-orange mb-1">Slots saved!</p>
-                  <p className="text-[8px] text-white/40">Add schedule windows in the Hide &amp; Seek Manager to activate your slots.</p>
+                  <p className="text-[8px] text-white/80">Add schedule windows in the Hide &amp; Seek Manager to activate your slots.</p>
                 </div>
               ) : null}
 
@@ -2241,9 +2261,9 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                     onClick={e => e.stopPropagation()}>
                     <div className="flex items-center justify-between">
                       <p className="text-[10px] font-black uppercase tracking-widest">Pick Track → Slot {hnsTrackPicker.slot}</p>
-                      <button onClick={() => setHnsTrackPicker(null)} className="text-white/30 hover:text-white"><X size={14} /></button>
+                      <button onClick={() => setHnsTrackPicker(null)} className="text-white/80 hover:text-white"><X size={14} /></button>
                     </div>
-                    <p className="text-[8px] text-white/30 uppercase tracking-widest">Track #1 cannot be a slot source. Each track can fill max 2 slots.</p>
+                    <p className="text-[8px] text-white/80 uppercase tracking-widest">Track #1 cannot be a slot source. Each track can fill max 2 slots.</p>
                     <div className="space-y-1.5 max-h-64 overflow-y-auto">
                       {localTracks.map((t, idx) => {
                         const isParent = t.id === hnsTrackPicker.trackId;
@@ -2260,11 +2280,11 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                             <span className="w-4 text-[9px] font-black shrink-0" style={{ color: idx === 0 ? 'rgba(255,255,255,0.2)' : '#ff8c00' }}>{idx + 1}</span>
                             <div className="flex-1 min-w-0">
                               <p className="text-[9px] font-black uppercase tracking-widest truncate">{t.title}</p>
-                              <p className="text-[7px] text-white/25">
+                              <p className="text-[7px] text-white/80">
                                 {isFirst ? '#1 — cannot be a source' : isParent ? 'Current track' : atLimit ? 'At 2-slot limit' : `${2 - usedCount} slot${2 - usedCount !== 1 ? 's' : ''} left`}
                               </p>
                             </div>
-                            {!disabled && !atLimit && <ChevronRight size={10} className="text-white/30 shrink-0" />}
+                            {!disabled && !atLimit && <ChevronRight size={10} className="text-white/80 shrink-0" />}
                           </button>
                         );
                       })}
@@ -2276,7 +2296,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
               {/* Edge-to-edge track list — break out of the content padding so rows span the full width */}
               <div className="-mx-6">
                 <div className="flex items-center justify-between px-6 py-2 border-b border-white/[0.06] bg-white/[0.02]">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-small-orange">
                     {localTracks.length} {album.type === 'BOOK' ? 'chapters' : 'tracks'}
                   </span>
                   <div className="flex items-center gap-2">
@@ -2284,7 +2304,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                       <button
                         type="button"
                         onClick={() => trackSelection.selectedIds.length === localTracks.length ? trackSelection.clear() : trackSelection.selectAll()}
-                        className="px-2.5 py-1 rounded-lg border border-white/10 bg-white/5 text-white/60 hover:text-white text-[8px] font-black uppercase tracking-widest transition-all"
+                        className="px-2.5 py-1 rounded-lg border border-white/10 bg-white/5 text-white/90 hover:text-white text-[8px] font-black uppercase tracking-widest transition-all"
                       >
                         {trackSelection.selectedIds.length === localTracks.length ? 'Clear all' : 'Select all'}
                       </button>
@@ -2342,16 +2362,16 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                             e.stopPropagation();
                             trackSelection.handleSelect(t.id, e);
                           }}
-                          className="p-1 text-white/50 hover:text-white transition-colors shrink-0 z-10"
+                          className="p-1 text-white/90 hover:text-white transition-colors shrink-0 z-10"
                         >
                           {trackSelection.selectedSet.has(t.id) ? (
                             <CheckSquare size={16} className="text-small-orange" />
                           ) : (
-                            <Square size={16} className="text-white/30" />
+                            <Square size={16} className="text-white/80" />
                           )}
                         </button>
                       ) : (
-                        isOwner && <GripVertical size={14} className="text-white/20 shrink-0 cursor-grab active:cursor-grabbing" />
+                        isOwner && <GripVertical size={14} className="text-white/80 shrink-0 cursor-grab active:cursor-grabbing" />
                       )}
                       <button
                         type="button"
@@ -2384,7 +2404,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                         <button
                           onClick={(e) => { e.stopPropagation(); setPlaylistPickerTrack(t); }}
                           title="Add this song to a playlist"
-                          className="tap hidden items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/50 hover:text-white transition-all text-[9px] font-black uppercase tracking-widest"
+                          className="tap hidden items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/90 hover:text-white transition-all text-[9px] font-black uppercase tracking-widest"
                         >
                           <ListPlus size={12} />
                           <span className="hidden sm:inline">Add</span>
@@ -2424,7 +2444,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                                 albumEmbed: album,
                               });
                             }}
-                            className="p-1.5 rounded-lg text-white/30 hover:text-white hover:bg-white/10 transition-all"
+                            className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-all"
                           />
                         </div>
                         <button
@@ -2458,18 +2478,18 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                       <div className="bg-black/40 backdrop-blur-xl rounded-b-2xl border-t border-white/5 p-4 space-y-3">
                         {/* Phone quick action — kept minimal (Breakdown / Pixels live in the full player) */}
                         <div className="flex sm:hidden flex-wrap gap-2">
-                          <button onClick={(e) => { e.stopPropagation(); setPlaylistPickerTrack(t); }} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 text-white/70 text-[10px] font-black uppercase tracking-widest"><ListPlus size={13} /> Add to playlist</button>
+                          <button onClick={(e) => { e.stopPropagation(); setPlaylistPickerTrack(t); }} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 text-white/90 text-[10px] font-black uppercase tracking-widest"><ListPlus size={13} /> Add to playlist</button>
                         </div>
                         {isOwner && (
                         <div className="space-y-3">
                         <div className="flex items-center gap-2 mb-2">
-                          {hnsOn ? <Eye size={12} className="text-small-orange" /> : <EyeOff size={12} className="text-white/30" />}
-                          <span className="text-[9px] font-black uppercase tracking-widest text-white/30">
+                          {hnsOn ? <Eye size={12} className="text-small-orange" /> : <EyeOff size={12} className="text-white/80" />}
+                          <span className="text-[9px] font-black uppercase tracking-widest text-white/80">
                             Hide & Seek Alternates — {hnsOn ? 'Active' : 'Hidden from public'}
                           </span>
                         </div>
                         {i === 0 && (
-                          <p className="text-[7px] font-black uppercase tracking-widest text-white/20 mb-1">Track #1 can receive slots · cannot be a slot source</p>
+                          <p className="text-[7px] font-black uppercase tracking-widest text-white/80 mb-1">Track #1 can receive slots · cannot be a slot source</p>
                         )}
                         {([1, 2] as const).map(slot => {
                           const slotKey = `hnsSlot${slot}` as 'hnsSlot1' | 'hnsSlot2';
@@ -2480,11 +2500,11 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                           const saved = slotSavedKey === key;
                           return (
                             <div key={slot} className={`flex items-center gap-2 p-3 rounded-xl border transition-all ${existing ? 'border-small-orange/30 bg-small-orange/5' : 'border-white/10 bg-white/5'}`}>
-                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-[9px] font-black ${existing ? 'bg-small-orange/20 text-small-orange' : 'bg-white/5 text-white/20'}`}>
+                              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-[9px] font-black ${existing ? 'bg-small-orange/20 text-small-orange' : 'bg-white/5 text-white/80'}`}>
                                 {uploading ? <Loader2 size={12} className="animate-spin" /> : saved ? <Check size={12} className="text-green-400" /> : `S${slot}`}
                               </div>
                               <div className="flex-1 min-w-0">
-                                <p className="text-[9px] font-black uppercase tracking-widest text-white/40">Slot {slot}</p>
+                                <p className="text-[9px] font-black uppercase tracking-widest text-white/80">Slot {slot}</p>
                                 <p className="text-[10px] font-display font-bold uppercase tracking-wider truncate">{saved ? 'Saved!' : existing ? existing.title : 'No track assigned'}</p>
                               </div>
                               {/* Pick from album tracks */}
@@ -2507,7 +2527,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                                     const updated = localTracks.map(tr => tr.id === t.id ? { ...tr, [`hnsSlot${slot}`]: undefined } : tr);
                                     setLocalTracks(updated); setHnsModified(true);
                                   }}
-                                  className="shrink-0 p-1 rounded-lg text-white/20 hover:text-red-400 transition-all">
+                                  className="shrink-0 p-1 rounded-lg text-white/80 hover:text-red-400 transition-all">
                                   <X size={12} />
                                 </button>
                               )}
@@ -2527,7 +2547,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                     {/* ── In This Song (mobile) ── */}
                     {t.characterIds && t.characterIds.length > 0 && worldCharacters.length > 0 && (
                       <div className={`px-4 pt-2 pb-3 border-t border-white/[0.05] ${isActive ? 'bg-gradient-to-br from-[#6B0099]/20 via-transparent to-[#FF8C00]/10 rounded-b-2xl' : 'bg-black/20 rounded-b-2xl'}`}>
-                        <p className="text-[7px] font-black uppercase tracking-[0.35em] text-white/20 mb-2">In This Song</p>
+                        <p className="text-[8px] font-black uppercase tracking-[0.3em] text-small-orange mb-2">In This Song</p>
                         <div className="flex gap-2.5 overflow-x-auto no-scrollbar">
                           {t.characterIds.map(cid => {
                             const char = worldCharacters.find(c => c.id === cid);
@@ -2545,7 +2565,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                                     onError={e => { (e.target as HTMLImageElement).src = `https://ui-avatars.com/api/?name=${encodeURIComponent(char.name)}&background=333&color=fff`; }}
                                   />
                                 </div>
-                                <p className="text-[7px] font-black text-white/35 uppercase tracking-wide truncate w-full text-center">{char.name}</p>
+                                <p className="text-[7px] font-black text-white/80 uppercase tracking-wide truncate w-full text-center">{char.name}</p>
                               </div>
                             );
                           })}
@@ -2564,7 +2584,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                <div className="flex items-center justify-between mb-6">
                  <div className="flex items-center gap-3">
                    <Music2 size={16} className="text-small-orange" />
-                   <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Synchronized Lyrics</span>
+                   <span className="text-[10px] font-black uppercase tracking-widest text-small-orange">Synchronized Lyrics</span>
                  </div>
                  {currentTrack?.timeCodedLyrics && (
                    <div className="flex items-center gap-1">
@@ -2573,11 +2593,11 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                      ) : (
                        <>
                          {renderLyricTranslate()}
-                         <button onClick={() => setLyricsOffset(o => o - 0.5)} title="Shift lyrics earlier" className="tap w-6 h-6 flex items-center justify-center bg-white/5 hover:bg-white/10 rounded text-[11px] font-black text-white/40 hover:text-white/70 transition-all">−</button>
-                         <span className="text-[8px] font-black text-white/30 w-11 text-center tabular-nums">{lyricsOffset === 0 ? '±0.0s' : `${lyricsOffset > 0 ? '+' : ''}${lyricsOffset.toFixed(1)}s`}</span>
-                         <button onClick={() => setLyricsOffset(o => o + 0.5)} title="Shift lyrics later" className="tap w-6 h-6 flex items-center justify-center bg-white/5 hover:bg-white/10 rounded text-[11px] font-black text-white/40 hover:text-white/70 transition-all">+</button>
-                         {lyricsOffset !== 0 && <button onClick={() => setLyricsOffset(0)} title="Reset offset" className="w-6 h-6 flex items-center justify-center text-white/20 hover:text-white/50 transition-all"><RotateCcw size={10} /></button>}
-                         {isOwner && <button onClick={() => setIsResyncMode(true)} className="ml-1 text-[8px] font-black uppercase tracking-widest text-white/30 hover:text-small-orange transition-all px-2 py-1 bg-white/5 hover:bg-small-orange/10 rounded">Resync</button>}
+                         <button onClick={() => setLyricsOffset(o => o - 0.5)} title="Shift lyrics earlier" className="tap w-6 h-6 flex items-center justify-center bg-white/5 hover:bg-white/10 rounded text-[11px] font-black text-white/80 hover:text-white transition-all">−</button>
+                         <span className="text-[8px] font-black text-white/80 w-11 text-center tabular-nums">{lyricsOffset === 0 ? '±0.0s' : `${lyricsOffset > 0 ? '+' : ''}${lyricsOffset.toFixed(1)}s`}</span>
+                         <button onClick={() => setLyricsOffset(o => o + 0.5)} title="Shift lyrics later" className="tap w-6 h-6 flex items-center justify-center bg-white/5 hover:bg-white/10 rounded text-[11px] font-black text-white/80 hover:text-white transition-all">+</button>
+                         {lyricsOffset !== 0 && <button onClick={() => setLyricsOffset(0)} title="Reset offset" className="w-6 h-6 flex items-center justify-center text-white/80 hover:text-white transition-all"><RotateCcw size={10} /></button>}
+                         {isOwner && <button onClick={() => setIsResyncMode(true)} className="ml-1 text-[8px] font-black uppercase tracking-widest text-white/80 hover:text-small-orange transition-all px-2 py-1 bg-white/5 hover:bg-small-orange/10 rounded">Resync</button>}
                        </>
                      )}
                    </div>
@@ -2597,14 +2617,14 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                      translations={lyricTx?.map}
                    />
                  ) : currentTrack?.lyrics ? (
-                   <div className="space-y-6 opacity-60">
+                   <div className="space-y-6">
                      {currentTrack.lyrics.split('\n').map((line, idx) => (
                        <p key={idx} className="text-xl font-display font-black uppercase tracking-tight">{line}</p>
                      ))}
                    </div>
                  ) : (
-                   <div className="flex flex-col items-center justify-center text-center p-8 gap-6 opacity-40">
-                     <Music2 size={32} className="text-white/20" />
+                   <div className="flex flex-col items-center justify-center text-center p-8 gap-6 text-white">
+                     <Music2 size={32} className="text-white/80" />
                      <p className="text-[10px] font-black uppercase tracking-[0.3em]">No lyrics available.</p>
                    </div>
                  )}
@@ -2665,7 +2685,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                   />
                 </div>
               </div>
-              <p className="text-sm font-display font-bold uppercase tracking-wider leading-relaxed text-white/60">
+              <p className="text-sm font-display font-bold uppercase tracking-wider leading-relaxed text-white/90">
                 {album.artistBio || cleanDescription(album.description)}
               </p>
 
@@ -2682,8 +2702,8 @@ const PlayerView: React.FC<PlayerViewProps> = ({
 
               {worldCharacters.length > 0 && (
                 <div className="space-y-3">
-                  <h4 className="text-[9px] font-black uppercase tracking-widest text-white/30 flex items-center gap-2">
-                    <Users size={10} className="text-white/20" /> Featured Characters
+                  <h4 className="text-[9px] font-black uppercase tracking-widest text-small-orange flex items-center gap-2">
+                    <Users size={10} className="text-small-orange" /> Featured Characters
                   </h4>
                   <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
                     {worldCharacters.slice(0, 8).map(char => (
@@ -2701,7 +2721,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                             onError={e => { (e.target as HTMLImageElement).src = `https://ui-avatars.com/api/?name=${encodeURIComponent(char.name)}&background=333&color=fff`; }}
                           />
                         </div>
-                        <p className="text-[8px] font-black text-white/40 group-hover:text-white/70 uppercase tracking-wide truncate w-full text-center transition-colors">{char.name}</p>
+                        <p className="text-[8px] font-black text-white/80 group-hover:text-white uppercase tracking-wide truncate w-full text-center transition-colors">{char.name}</p>
                       </button>
                     ))}
                   </div>
@@ -2710,7 +2730,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
 
               {worldContent && ([...worldContent.videos, ...worldContent.albums].filter(c => c.id !== album.id).length > 0) && (
                 <div className="space-y-3">
-                  <h4 className="text-[9px] font-black uppercase tracking-widest text-white/25">More From This World</h4>
+                  <h4 className="text-[9px] font-black uppercase tracking-widest text-small-orange">More From This World</h4>
                   <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
                     {[...worldContent.videos, ...worldContent.albums]
                       .filter(c => c.id !== album.id)
@@ -2732,11 +2752,11 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                                 aspectClass="h-full"
                                 roundClass="rounded-xl"
                                 hideCaption
-                                fallbackIcon={<Music2 size={14} className="text-white/15" />}
+                                fallbackIcon={<Music2 size={14} className="text-white/80" />}
                                 onClick={open}
                               />
                             </div>
-                            <p className="text-[7px] font-black text-white/35 truncate uppercase tracking-wide">{content.title}</p>
+                            <p className="text-[7px] font-black text-white/80 truncate uppercase tracking-wide">{content.title}</p>
                           </div>
                         );
                       })}
@@ -2748,49 +2768,53 @@ const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
         </div>
 
-        {/* B1 live lyric lane — its own strip between the list and the dock, never over the list */}
-        {lyricLaneEl(false)}
-
-        {/* ── Gatefold mobile dock — the HUD tabs as chips + the day/night toggle,
-              at the bottom of the flex column so nothing can overlap content. ── */}
-        {gatefoldOn && (
+        {/* ── Pinned bottom dock — the live lyric line + the HUD tabs, one thin bar that never moves.
+              It sits in the flex column above the transport (the root's bottom padding), so nothing
+              overlaps the list. Swipe it sideways to reach every tab; a vertical swipe on it scrolls
+              the content above — there is only ever one thing to scroll. ── */}
+        {(gatefoldOn || liveLyric) && (
           <div
-            className="shrink-0 z-50 px-2 pt-1.5"
-            style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))', background: 'rgba(10,6,16,0.88)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', borderTop: '1px solid rgba(255,255,255,0.08)' }}
+            {...forwardDrag}
+            className="shrink-0 z-50"
+            style={{ touchAction: 'pan-x', background: 'rgba(10,6,16,0.94)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', borderTop: '1px solid rgba(255,255,255,0.12)' }}
           >
-            <div className="flex items-center gap-[3px] overflow-x-auto no-scrollbar">
-              {([
-                { id: 'TRACKS', label: album.trackListLabel || (album.type === 'BOOK' ? 'Contents' : 'Tracks'), icon: album.type === 'BOOK' ? BookOpen : List },
-                { id: 'LYRICS', label: 'Lyrics', icon: Music2 },
-                { id: 'MEDIA', label: 'Videos', icon: VideoIcon },
-                { id: 'COMMENTS', label: 'Feed', icon: MessageSquare },
-                { id: 'INFO', label: 'Notes', icon: Sparkles },
-              ] as const).map(tab => {
-                const active = activeHUD === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveHUD(tab.id as any)}
-                    className="shrink-0 flex items-center gap-1.5 h-[30px] px-3 rounded-full text-[9px] font-black uppercase tracking-widest whitespace-nowrap transition-all"
-                    style={active
-                      ? { backgroundImage: choraNext.isNight ? 'var(--pj-grad-spatial, linear-gradient(135deg,#6B0099,#00DAF3))' : 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', color: '#fff' }
-                      : { color: 'rgba(255,255,255,0.5)' }}
-                  >
-                    <tab.icon size={11} className={active ? 'text-white' : 'text-white/40'} />
-                    {tab.label}
-                  </button>
-                );
-              })}
-              <div className="w-px h-4 bg-white/15 mx-1 shrink-0" />
-              {/* Day / Night / Auto — the same toggle as the Chora masthead */}
-              <button
-                onClick={choraNext.cycleMode}
-                title="Cycle day / night / auto"
-                className="shrink-0 flex items-center gap-1 h-[30px] px-3 rounded-full border border-white/15 bg-white/[0.06] text-[9px] font-black uppercase tracking-widest text-white/70 whitespace-nowrap"
-              >
-                {choraNext.mode === 'auto' ? (choraNext.isNight ? 'Auto ☾' : 'Auto ☀') : choraNext.mode === 'day' ? 'Day ☀' : 'Night ☾'}
-              </button>
-            </div>
+            {lyricLaneEl(false)}
+            {gatefoldOn && (
+              <div className="flex items-center gap-1 overflow-x-auto overflow-y-hidden no-scrollbar overscroll-x-contain px-2 py-1" style={{ touchAction: 'pan-x' }}>
+                {([
+                  { id: 'TRACKS', label: album.trackListLabel || (album.type === 'BOOK' ? 'Contents' : 'Tracks'), icon: album.type === 'BOOK' ? BookOpen : List },
+                  { id: 'LYRICS', label: 'Lyrics', icon: Music2 },
+                  { id: 'MEDIA', label: 'Videos', icon: VideoIcon },
+                  { id: 'COMMENTS', label: 'Feed', icon: MessageSquare },
+                  { id: 'INFO', label: 'Notes', icon: Sparkles },
+                ] as const).map(tab => {
+                  const active = activeHUD === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => showMobileTab(tab.id as any)}
+                      aria-pressed={active}
+                      className="shrink-0 flex items-center gap-1.5 h-7 px-3 rounded-full text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-colors"
+                      style={active
+                        ? { backgroundImage: choraNext.isNight ? 'var(--pj-grad-spatial, linear-gradient(135deg,#6B0099,#00DAF3))' : 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', color: '#fff' }
+                        : { color: '#fff', background: 'rgba(255,255,255,0.06)' }}
+                    >
+                      <tab.icon size={12} style={{ color: active ? '#fff' : '#FF8C00' }} />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+                <div className="w-px h-4 bg-white/20 mx-0.5 shrink-0" />
+                {/* Day / Night / Auto — the same toggle as the Chora masthead */}
+                <button
+                  onClick={choraNext.cycleMode}
+                  title="Cycle day / night / auto"
+                  className="shrink-0 flex items-center gap-1 h-7 px-3 rounded-full border border-white/20 bg-white/[0.06] text-[10px] font-black uppercase tracking-wider text-white whitespace-nowrap"
+                >
+                  {choraNext.mode === 'auto' ? (choraNext.isNight ? 'Auto ☾' : 'Auto ☀') : choraNext.mode === 'day' ? 'Day ☀' : 'Night ☾'}
+                </button>
+              </div>
+            )}
           </div>
         )}
         {showPromoModal && (
@@ -4509,7 +4533,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
             onBack={onBack}
             fxHot={!!(isFxActive || activeLiveFx)}
             onKillFx={() => resetAudioFx?.()}
-            topRight={cinemaStageNow === 'VISUALIZER' ? <div className="uppercase font-display">{fxSelectorEl}</div> : <ChoraQualityButton className="p-2" />}
+            topRight={cinemaStageNow === 'VISUALIZER' ? <div className="uppercase font-display">{fxSelectorEl}</div> : <ChoraQualityButton className="p-2 !text-white" />}
           />
 
           {shareablePlaylist && !isPreview && !activePartyId && (<>

@@ -148,6 +148,7 @@ import TVNavigationLayer from './components/TVNavigationLayer';
 import { getPlatformInfo } from './hooks/usePlatform';
 import { useViewport } from './hooks/useViewport';
 import { resolveTheme, subscribeThemePrefs, setOverallChoice, setAppPrefs } from './services/theme/themePrefs';
+import { useKeyboardAwareViewport } from './hooks/useKeyboardAwareViewport';
 import PlatformBumperPlayer from './components/tv/PlatformBumperPlayer';
 import LiveFollowPills from './components/LiveFollowPills';
 import { useLiveAlertsPref } from './hooks/useLiveAlertsPref';
@@ -602,6 +603,7 @@ const Fabula = retryLazy(() => import('./components/Fabula/Fabula'));
 const ArtistBoards = retryLazy(() => import('./components/ArtistBoards'));
 const EventProductionStudio = retryLazy(() => import('./components/EventProductionStudio'));
 const FloorPlanBuilder = retryLazy(() => import('./components/floorPlan/FloorPlanBuilder'));
+const VespersRecap = retryLazy(() => import('./components/scripture/VespersRecap'));
 const EventWorkspaceView = retryLazy(() => import('./components/eventWorkspace/EventWorkspaceView'));
 const TicketDesigner = retryLazy(() => import('./components/TicketDesigner'));
 const LiveEventsGallery = retryLazy(() => import('./components/LiveEventsGallery'));
@@ -829,7 +831,6 @@ import AccountSwitcher, { HotSwitchOverlay, LinkedAccount } from './components/A
 import { loadRoster, upsertAccount } from './services/accountRoster';
 import { buildShareUrl } from './services/deepLinkService';
 import ServiceShareChip from './components/ServiceShareChip';
-import { isWindowsApp } from './services/windowsBridgeService';
 import StartRoomModal from './components/StartRoomModal';
 import WalkieStandby from './components/WalkieStandby';
 import { initPodcastLibrarySync } from './services/podcastLibraryService';
@@ -2346,6 +2347,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     wasSharedMusicRef.current = sharedMusicRail;
   }, [sharedMusicRail, isPublicView]);
   useEffect(() => { setShellLeftRail(shellHasLeftRail); }, [shellHasLeftRail]);
+  // Phone album player (PlayerView's mobile layout) — pinned to the screen with its own single
+  // scroll surface; the shell must not scroll around it. Mixes use their own view and keep the old flow.
+  // Phones: keep the field you're typing in visible above the keyboard; hide bottom chrome meanwhile.
+  // Phones, plus touch tablets (the composer's Focus Sheet docks on top of their keyboard too).
+  const isTouchTablet = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && typeof window !== 'undefined' && window.innerWidth < 1024;
+  useKeyboardAwareViewport(isMobile || theme === 'PHONE' || isTouchTablet);
+  const isPhoneAlbumStage = (isMobile || theme === 'PHONE') && (view === 'PLAYER' || view === 'PREVIEW')
+    && !!selectedAlbum && selectedAlbum.subType !== 'MIX' && !getPlatformInfo().isTV;
   const tvLineup = useTvLineup();
   // Lineup rail's live inset (it slides away while you browse) — see useTvSpineInset.
   const tvSpineInset = useTvSpineInset(getPlatformInfo().isTV && tvLineup.enabled);
@@ -7036,6 +7045,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               <nav
                 ref={setMobileNavEl}
                 data-mobile-tabbar
+                data-hide-on-keyboard
                 onTouchStart={onNavTouchStart}
                 onTouchEnd={onNavTouchEnd}
                 className={`fixed bottom-0 left-0 right-0 z-[150] glass-nav gpu transition-all duration-300 ${DEFAULT_PERSONAS[activePersonaKey]?.haloClass || ''}`}
@@ -7298,7 +7308,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           />
 
           {/* Workstation view detection (Tela, Ambo Pro, Pixels) — keeps full screen chrome pinned without parent scrolling away */}
-          <SpatialUIRoot className={(view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS')
+          {/* The phone album player owns its own single scroll surface (and pins its tab dock above
+              the transport), so the shell must not scroll around it — otherwise the page had TWO
+              vertical scrollers and dragging on the dock moved the whole player instead of the list. */}
+          <SpatialUIRoot className={(view === 'TELA' || view === 'TELA_EMBED_DEMO' || view === 'AMBO_PRO' || view === 'PLAJAH_PIXELS' || isPhoneAlbumStage)
             ? 'flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden'
             : `flex-1 flex flex-col w-full overflow-y-auto overflow-x-hidden custom-scrollbar ${navLayout.isBar && !navLayout.isPhone ? (shellNext.enabled ? 'pt-[100px]' : 'pt-16') : ''} ${(isMobile || theme === 'PHONE') ? (isShrunk ? (isLandscape ? 'pt-2 pb-20 transition-all duration-500' : 'pt-2 pb-40 transition-all duration-500') : (isLandscape ? 'pt-2 pb-24 transition-all duration-500' : 'pt-2 pb-64 transition-all duration-500')) : 'pb-40 lg:pb-0'}`}>
             {/* World Cup temporary banner — mobile only, expires 2026-07-29 (epoch 1753747200000) */}
@@ -8933,7 +8946,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 setView((user ? 'FEED' : 'DASHBOARD') as AppView);
               }} />
             )}
-            {view === 'VESPERS' && vespersRecapId && <VespersRecap recapId={vespersRecapId} onBack={() => setView('APPS')} />}
+            {view === 'VESPERS' && vespersRecapId && <Suspense fallback={null}><VespersRecap recapId={vespersRecapId} onBack={() => setView('APPS')} /></Suspense>}
             {(view === 'CLASSROOMS' || view === 'ACADEMIA_LANDING') && (
               <Suspense fallback={null}>
                 <AcademiaLandingView profile={effectiveProfile || userProfile} onNavigate={(v) => setView(v as AppView)} onEnterCourses={() => setView('ACADEMIA_COURSES')} onOpenTour={(role) => { setDemoRole(role); setView('ACADEMIA_TOUR'); }} />

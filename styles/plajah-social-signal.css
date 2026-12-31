@@ -314,3 +314,8 @@ body:is(.theme-light, .theme-pastel) :is(.pj-social-seg button[aria-current="pag
 }
 body:is(.theme-light, .theme-pastel) :is(.pj-social-switch:not(.on), .pj-now-grab) { background: rgba(15,23,42,.2); }
 body:is(.theme-light, .theme-pastel) .pj-social-sources i span { border-color: var(--bg-color); }
+
+/* The pinned composer/timeline panel never grows past most of the visible screen (above the
+   keyboard when it's open), so the feed stays reachable and the text box stays scrollable-to. */
+.pj-signal-pinned { max-height: 62dvh; }
+.pj-kb-open .pj-signal-pinned { max-height: calc(var(--pj-vvh, 100dvh) - 72px); }

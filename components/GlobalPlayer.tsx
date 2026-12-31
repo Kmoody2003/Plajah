@@ -74,7 +74,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   // Hidden on non-music phone views. `transportForced` (set below via the context) can
   // override this at the usage site to reveal the bar (double-tap Chora / swipe-up pill).
   const hideTransportOnPhone = isPhoneSized && !MUSIC_TRANSPORT_VIEWS.includes(view || '');
-  const { isCasting, activeDevice } = useUnifiedCasting();
+  const { isCasting, activeDevice, stopCasting } = useUnifiedCasting();
   const [isCastModalOpen, setIsCastModalOpen] = useState(false);
   const { 
     currentTrack, 
@@ -222,6 +222,21 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   const [isPlaylistExpanded, setIsPlaylistExpanded] = useState(false);
   const [isEssentialMode, setIsEssentialMode] = useState(false);
   const [pulse, setPulse] = useState(1);
+  // Phones: publish how much of the screen bottom the fixed transport (and the tab bar under it)
+  // covers, as --pj-phone-bottom-chrome, so full-height surfaces (the album player's tab dock)
+  // can stop exactly above it instead of sliding underneath and needing a second page scroll.
+  const transportBarRef = useRef<HTMLDivElement>(null);
+  const publishPhoneChrome = React.useCallback(() => {
+    const root = document.documentElement;
+    const el = transportBarRef.current;
+    if (!isPhoneMode || !el || el.getClientRects().length === 0) {
+      root.style.removeProperty('--pj-phone-bottom-chrome');
+      return;
+    }
+    const gap = Math.max(0, Math.round(window.innerHeight - el.getBoundingClientRect().top));
+    root.style.setProperty('--pj-phone-bottom-chrome', `${gap}px`);
+  }, [isPhoneMode]);
+
   const [isMobileSlideshowOpen, setIsMobileSlideshowOpen] = useState(false);
   const [showVolume, setShowVolume] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -413,6 +428,22 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
   // bug. isTVMode from context exists for exactly this but is dead (settable,
   // never re-read) — call getPlatformInfo().isTV directly, same as every other
   // TV gate in App.tsx, so this can't drift out of sync again.
+  useEffect(() => {
+    publishPhoneChrome();
+    const el = transportBarRef.current;
+    const ro = el && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => publishPhoneChrome()) : null;
+    if (el) ro?.observe(el);
+    window.addEventListener('resize', publishPhoneChrome);
+    // The minimize slide is a transform (no resize event) — re-measure once it settles.
+    const t = window.setTimeout(publishPhoneChrome, 450);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', publishPhoneChrome);
+      window.clearTimeout(t);
+      document.documentElement.style.removeProperty('--pj-phone-bottom-chrome');
+    };
+  }, [publishPhoneChrome, isMinimized, isShrunk, isLandscape, view, transportForced, !!currentTrack, !!currentVideo, isPlaying]);
+
   if (shellNextGP.enabled && !isPhoneMode && !getPlatformInfo().isTV) {
     if (!currentTrack && !currentVideo && !isPlaying) return null;
     const cp = (variant: 'full' | 'nano') => (
@@ -904,6 +935,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
 
   return (
     <div
+      data-hide-on-keyboard
       className={`fixed left-0 right-0 z-[100] flex-col transition-opacity duration-1000 ${(hideTransportOnPhone && !transportForced) ? 'hidden' : 'flex'} ${(isUserActive || transportForced) ? 'opacity-100' : 'opacity-0'}`}
       style={{ bottom: topOffset ? 'auto' : bottomOffset, top: topOffset || 'auto' }}
     >
@@ -1024,6 +1056,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
       {/* Persistent Plajah restore button — always visible, never slides with the bar */}
       {isMinimized && (
         <button
+          data-hide-on-keyboard
           onClick={() => setIsMinimized(false)}
           className="fixed z-[1010] flex items-center gap-2 px-3 py-1.5 bg-black/70 backdrop-blur-xl border border-white/10 rounded-full shadow-[0_0_20px_rgba(107,0,153,0.4)] hover:scale-105 active:scale-95 transition-all"
           style={{
@@ -1046,6 +1079,8 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
       )}
 
       <motion.div
+        ref={transportBarRef}
+        onAnimationComplete={publishPhoneChrome}
         initial={{ y: 100 }}
         animate={{ y: isMinimized ? (isBigScreen ? 120 : (isPhoneMode ? (isLandscape ? 60 : 40) : 60)) : 0 }}
         className={`fixed left-0 right-0 z-[1000] w-full glass-nav shadow-[0_-8px_40px_rgba(0,0,0,0.6)] transition-all ${isPhoneMode ? (isShrunk ? 'px-4 pt-0.5' : (isLandscape ? 'px-4 py-0.5' : 'px-4 pt-2')) : (isShrunk ? 'px-6 py-1' : (isBigScreen ? 'px-12 py-3' : 'px-4 lg:px-6 py-2'))}`}
@@ -1398,7 +1433,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                 <div className={`flex items-center justify-start min-w-0 ${isLandscape ? 'hidden' : ''}`}>
                   <button
                     onClick={() => setIsShuffle(!isShuffle)}
-                    className={`p-2 transition-all rounded-full android-press ${isShuffle ? 'text-green-400' : 'text-white/20'}`}
+                    className={`p-2 transition-all rounded-full android-press ${isShuffle ? 'text-green-400' : 'text-white/70'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title={isShuffle ? 'Shuffle On' : 'Shuffle Off'}
                   >
@@ -1410,7 +1445,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                       else if (repeatMode === 'ALL') setRepeatMode('ONE');
                       else setRepeatMode('OFF');
                     }}
-                    className={`p-2 transition-all rounded-full android-press ${repeatMode !== 'OFF' ? 'text-small-orange' : 'text-white/20'}`}
+                    className={`p-2 transition-all rounded-full android-press ${repeatMode !== 'OFF' ? 'text-small-orange' : 'text-white/70'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title="Repeat Mode"
                   >
@@ -1420,7 +1455,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
 
                 {/* Center Block: Prev / Play / Next pill */}
               <div className={`flex items-center justify-center gap-1 glass rounded-m3-full ${isLandscape ? 'px-1 py-0.5' : 'px-3 py-2'}`}>
-                  <button onClick={prev} className={`p-2 text-white/40 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipBack size={18} /></button>
+                  <button onClick={prev} className={`p-2 text-white/85 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipBack size={18} /></button>
 
                   <button
                     onClick={isPlaying ? pause : resume}
@@ -1429,7 +1464,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                     {isPlaying ? <Pause size={isLandscape ? 12 : 20} fill="white" /> : <Play size={isLandscape ? 12 : 20} className={isLandscape ? 'ml-0.5' : 'ml-1'} fill="white" />}
                   </button>
 
-                  <button onClick={next} className={`p-2 text-white/40 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipForward size={18} /></button>
+                  <button onClick={next} className={`p-2 text-white/85 active:text-white android-press transition-colors ${isLandscape ? 'hidden' : 'block'}`} style={{ minWidth: 36, minHeight: 36 }}><SkipForward size={18} /></button>
               </div>
 
                 {/* Right Side: aria + share + music video + queue buttons */}
@@ -1448,7 +1483,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                   )}
                   <button
                     onClick={() => setIsCastModalOpen(true)}
-                    className={`p-2 android-press transition-all rounded-full ${isCasting ? 'text-[#00F0FF] bg-[#00F0FF]/15 shadow-[0_0_12px_rgba(0,240,255,0.4)]' : 'text-white/30 hover:text-white'}`}
+                    className={`p-2 android-press transition-all rounded-full ${isCasting ? 'text-[#00F0FF] bg-[#00F0FF]/15 shadow-[0_0_12px_rgba(0,240,255,0.4)]' : 'text-white/70 hover:text-white'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title={isCasting ? `Casting to ${activeDevice?.name || 'Device'}` : 'Cast to Device'}
                   >
