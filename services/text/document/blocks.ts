@@ -21,7 +21,7 @@ import { SCREENPLAY_STYLE_FOR, SCREENPLAY_TYPE_FOR, SCRIPT_KIND_PREFIX } from '.
 const LSEP = String.fromCharCode(0x2028);
 const OBJ = String.fromCharCode(0xfffc);
 
-const KIND_STYLE: Record<TelaBlockKind, string | undefined> = { h1: 'h1', h2: 'h2', p: undefined, li: 'list' };
+const KIND_STYLE: Record<TelaBlockKind, string | undefined> = { h1: 'h1', h2: 'h2', p: undefined, li: 'list', ol: 'list-number', quote: 'quote' };
 const ROW = '::r';
 
 export type BlockMeta = Omit<TelaBlock, 'id' | 'kind' | 'text'>;

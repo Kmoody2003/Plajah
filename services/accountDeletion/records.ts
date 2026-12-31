@@ -296,7 +296,9 @@ export const RECORDS: RecordRule[] = [
     invite_owners | @id
     invite_redemptions | @id | +mentions:inviterUid
     pulseVotes | uid
-    radio_schedules | @id`),
+    radio_schedules | @id
+    marketProducers | @id | +hide
+    marketRequests | ownerUid | +hide`),
 
   // ── Other people's: this person is taken off the list ──
   ...parse('LEAVE', 'Belongs to other people too', `
@@ -325,7 +327,8 @@ export const RECORDS: RecordRule[] = [
     planWork | by
     gamerChat | | +scan
     gamerParties | | +scan
-    gamerTourneys | | +scan`),
+    gamerTourneys | | +scan
+    callerLines | openedBy | +scan`),
 
   // ── Museion: work and credit are never deleted ──
   ...names('KEEP', 'Museion work and credit are never erased', `
@@ -373,7 +376,7 @@ export const RECORDS: RecordRule[] = [
     digital_worksheet_keys worksheet_assignments worksheet_submissions assignment_quality_events assignment_quality_feedback assignment_quality
     teacherIntegrity districtPersona assignmentTemplates templateAssignments templateSubmissions templateLibrary classJoinCodes groupJoinRequests orgCrew
     orgDrive orgIdentityIndex orgMedia orgSocialApprovals orgSocialSettings openNetworkOrgSettings nostr_orgs payrollConnections payrollPaychexApprovals
-    reelloDeptChannels shopSecrets libraryItems supportDesk museionCampuses museionDomains museionOfficers museionCampusProjects businessVenues hqCrew grantWorkspaces orgSocialAccounts`),
+    reelloDeptChannels shopSecrets libraryItems supportDesk museionCampuses museionDomains museionOfficers museionCampusProjects businessVenues hqCrew grantWorkspaces orgSocialAccounts apexPlaces`),
 
   // ── Not about a person ──
   ...names('NONE', 'Shared catalogue, public data or settings', `
@@ -427,13 +430,14 @@ export const GROUPS: GroupRule[] = [
   g('OPS', 'entries', 'ownerId', 'photoSalons'),
   g('OPS', 'ratings', 'raterId', 'community_notes'),
   g('OPS', 'bids', 'bidderId', 'garageSale'),
+  g('PROD', 'quotes', 'producerUid', 'marketRequests'),
 ];
 
 /** Every field name that has ever held an account id. The last check looks for the person under each of them. */
 export const ID_FIELDS = `uid ownerId ownerUid userId authorId authorUid creatorId creatorUid artistId hostId hostUid senderId uploaderId uploaderUid
   uploadedByUid createdBy createdByUid sellerId buyerId buyerUid fromUid toUid fromUserId toUserId followerId followingId requesterId requesterUid subscriberId
   memberId memberUid backerId donorId participantId studentId studentUid teacherUid guardianUid childUid clippedBy actorUid reviewerId ownerUserId holderUid
-  proposerUid inviterUid applicantUid adminId recipientUid`.split(/\s+/);
+  proposerUid inviterUid applicantUid adminId recipientUid producerUid`.split(/\s+/);
 export const ID_LISTS = 'participants participantUids memberUids memberIds members admins managers audienceUids recipientUids attendeeIds likedBy'.split(' ');
 
 export const HELD = 'accountHeld_';

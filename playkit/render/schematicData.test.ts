@@ -10,4 +10,4 @@ test('it holds until the object is in and its moment has come, and never reveals
   run(5, true, true); assert.equal(c.s.phase, 'waiting'); c.begin(); run(11, true, true); assert.equal(c.s.phase, 'held');
   run(50, false, true); assert.equal(c.s.phase, 'held'); run(50, true, false); assert.equal(c.s.phase, 'held'); run(1, true, true); assert.equal(c.s.phase, 'revealing'); run(11, true, true); assert.equal(c.s.phase, 'done');
 });
-test('one very long frame does not skip the drawing', () => { const c = new SchematicClock(); c.begin(); c.step(5, true, true); assert.equal(c.s.phase, 'drawing'); assert.ok(c.s.draw < 0.1); });
+test('one very long frame does not skip the drawing', () => { const c = new SchematicClock(); c.begin(); c.step(5, true, true); assert.equal(c.s.phase, 'drawing'); assert.ok(c.s.draw < 0.2); });

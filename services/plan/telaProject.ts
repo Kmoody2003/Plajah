@@ -150,7 +150,7 @@ export function briefBlocks(project: PlanProject): TelaBlock[] {
   ];
 }
 export function briefFromBlocks(blocks: TelaBlock[]): PlanBriefBlock[] {
-  return blocks.slice(0, 300).map(b => ({ id: String(b.id).slice(0, 200), kind: (['h1', 'h2', 'p', 'li'] as const).includes(b.kind) ? b.kind : 'p', text: cleanInlineHtml(b.text) }));
+  return blocks.slice(0, 300).map(b => ({ id: String(b.id).slice(0, 200), kind: b.kind === 'ol' ? 'li' : b.kind === 'quote' ? 'p' : b.kind, text: cleanInlineHtml(b.text) }));
 }
 export function planBriefWriter(project: PlanProject, prior?: TelaWriterDevice): TelaWriterDevice {
   // A Writer with a rich `story` derives its blocks from it; Plan owns the blocks, so the bound Writer stays block-based.

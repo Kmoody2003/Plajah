@@ -169,7 +169,7 @@ export function storyToHtml(s: TextStory, sheet?: StyleSheet): string {
 
 // ── Tela ────────────────────────────────────────────────────────────────────────────────────
 
-const KIND_STYLE: Record<TelaBlock['kind'], string | undefined> = { h1: 'h1', h2: 'h2', p: undefined, li: 'list' };
+const KIND_STYLE: Record<TelaBlock['kind'], string | undefined> = { h1: 'h1', h2: 'h2', p: undefined, li: 'list', ol: 'list-number', quote: 'quote' };
 
 /** Writer blocks → story (block ids become paragraph ids, so positions survive round trips). */
 export function fromTelaBlocks(blocks: TelaBlock[]): TextStory {
