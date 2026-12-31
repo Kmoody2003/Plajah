@@ -94,7 +94,7 @@ export const MidiLearnPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
                       <span className="text-[9px] uppercase tracking-[0.1em] text-[#06D6A0]/70">{deviceLabel(d.type)}</span>
                     )}
                   </div>
-                  <p className="text-[10px] text-white/35 leading-snug mt-0.5">{deviceCapabilities(d.type)}</p>
+                  <p className="text-[10px] text-white/35 leading-snug mt-0.5">{deviceCapabilities(d.type, d.name)}</p>
                 </div>
               ))}
             </div>

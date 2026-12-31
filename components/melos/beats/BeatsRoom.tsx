@@ -25,6 +25,9 @@ import { TEMPLATE_PROJECT_PENDING_KEY } from '../../../services/melos/eraClashCh
 import { kithQuestProjects, kithQuestProjectCopy, isKithQuestProjectId } from '../../../services/melos/kithQuestChoraProjects';
 import { HandDrumLibrary, type HandDrumChoice } from './machine/HandDrumLibrary';
 import { DrummerLibrary, type DrummerChoice } from './machine/DrummerLibrary';
+import { GenreLibrary } from './machine/GenreLibrary';
+import { startKitAudition, drummerKitPhrase, patternKitPhrase } from '../../../services/melos/beats/drummers/kitAudition';
+import { placePresetPatterns, canReplacePattern, type PresetPlacement } from '../../../services/melos/beats/presetPlacement';
 import { hydrateAll } from './machine/FactoryKitShelf';
 import { applyDrummerPreset, findDrummerPreset, DRUMMER_PRESETS } from '../../../services/melos/beats/drummers/library';
 import { applyUserKit } from '../../../services/melos/beats/kits/applyKit';
@@ -83,6 +86,7 @@ import { ModulatorHost } from './assist/ModulatorHost';
 import { DiagnosticsReadout } from './shared/DiagnosticsReadout';
 import { MidiLearnPanel } from './shared/MidiLearnPanel';
 import { midiStatus } from '../../../services/melos/midiInput';
+import { padInGroup } from '../../../services/melos/padControllers';
 import { MachineView } from './machine/MachineView';
 import { LibraryMenu, type LibraryAction } from './LibraryMenu';
 import { GlassView } from './glass/GlassView';
@@ -687,6 +691,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const midiNoteTokenRef = React.useRef(0);
   // Keyboard notes that are playing an instrument pad (MEKA focus): MIDI note → pad index.
   const midiPadNotes = React.useRef(new Map<number, { pad: number; semi: number }>());
+  // Held hardware pads → the MEKA pad each one started, so its release ends the same pad.
+  const midiHeldPads = React.useRef(new Map<number, number>());
   useEffect(() => {
     ensureMidi(); // request access now so the device readout populates before you play
     return subscribeMidi((e) => {
@@ -714,15 +720,21 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       noteMidiRouted(e.note);
       switch (action.kind) {
         case 'pad': {
-          const playPad = () => engine.padDown(action.pad, action.velocity);
+          // Hardware pad 1–16 → the same place on the Group you're on.
+          const pad = padInGroup(action.pad, selIdx, doc0.kit.length);
+          midiHeldPads.current.set(action.pad, pad);
+          const playPad = () => engine.padDown(pad, action.velocity);
           if (engine.isInitialized()) playPad();
           else void engine.init().then(playPad);
-          setSelectedPad(action.pad);
+          setSelectedPad(pad);
           break;
         }
-        case 'padOff':
-          engine.padUp(action.pad);
+        case 'padOff': {
+          const pad = midiHeldPads.current.get(action.pad) ?? padInGroup(action.pad, selIdx, doc0.kit.length);
+          midiHeldPads.current.delete(action.pad);
+          engine.padUp(pad);
           break;
+        }
         case 'note': {
           if (routing.padTrack && selPad) {
             const semi = action.note - ((selPad.instrumentNote ?? 60) + (selPad.pitchSemis || 0));
@@ -1085,15 +1097,21 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   // Genre drum presets — drop a ready-made pattern in and set its tempo/swing.
   const [showGenres, setShowGenres] = useState(false);
   const [ulOpen, setUlOpen] = useState(false);
-  const applyGenre = useCallback((preset: GenrePreset) => {
+  const applyGenre = useCallback((preset: GenrePreset, placement: PresetPlacement = 'new') => {
     let id = '';
-    mutate((d: GrooveDoc) => { id = applyGenrePreset(d, preset); });
+    // One undo step: the preset, and (when replacing) the copy of what the current pattern had.
+    mutate((d: GrooveDoc) => { id = placePresetPatterns(d, [applyGenrePreset(d, preset)], placement, pattern?.id)[0] ?? ''; });
     // Genre patterns play the default kit (Group A): go there and onto the kick, so the new pattern
     // shows in the pads, the step sequencer and the piano roll rather than landing out of sight.
     if (padGroup(selectedPad) !== 0) setSelectedPad(0);
     if (id) setActivePatternId(id);
     setShowGenres(false);
-  }, [mutate, selectedPad]);
+  }, [mutate, selectedPad, pattern?.id]);
+  // Preview a genre pattern on the kit loaded in MEKA (its pads are Group A's).
+  const previewGenreOnKit = useCallback((g: GenrePreset) => {
+    const written = g.make();
+    return startKitAudition(BeatsEngine.get(), () => patternKitPhrase(written), g.bpm);
+  }, []);
 
   // Hand-drum library — Amara performs a rhythm into the SOMA pad's piano roll.
   const [showHands, setShowHands] = useState(false);
@@ -1139,12 +1157,21 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       } else kit = 'era';
     }
     let ids: string[] = [];
-    mutate((d: GrooveDoc) => { ids = applyDrummerPreset(d, c.preset, { bank, seed: c.seed, bars: c.bars, bpm: c.bpm, kit, setTempo: c.setTempo }).patternIds; });
+    mutate((d: GrooveDoc) => {
+      ids = applyDrummerPreset(d, c.preset, { bank, seed: c.seed, bars: c.bars, bpm: c.bpm, kit, setTempo: c.setTempo }).patternIds;
+      ids = placePresetPatterns(d, ids, c.placement ?? 'new', pattern?.id);
+    });
     engine.syncInstruments();
     if (ids[0]) setActivePatternId(ids[0]);
     setDrummerBusy(null);
     setShowDrummers(false);
-  }, [mutate, selectedPad]);
+  }, [mutate, selectedPad, pattern?.id]);
+  // Preview a drummer on the kit loaded in MEKA: this Group's pads, a fresh take each pass.
+  const previewDrummerOnKit = useCallback((preset: DrummerChoice['preset'], bpm: number, bars: number) => {
+    const bank = padGroup(selectedPad);
+    let seed = (Math.random() * 2 ** 31) | 0;
+    return startKitAudition(BeatsEngine.get(), () => drummerKitPhrase(docRefForChoice.current, preset, bank, bars, bpm, seed++), bpm);
+  }, [selectedPad]);
 
   // Genre MIDI basslines — spawn a BAJO on the next pad and write the line into the active pattern.
   const [showBass, setShowBass] = useState(false);
@@ -1375,6 +1402,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
           onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
+          onPickInstrumentForPad={(padIdx) => setPadPickerFor(padIdx)}
+          onEditPadInstrument={(padIdx) => { const id = doc.kit[padIdx]?.instrumentTrackId; if (id) setOpenInstrumentId(id); }}
+          libraryActions={libraryActions}
           onOpenSoundGallery={() => setShowSoundGallery(true)}
           onOpenRemote={() => setShowRemote(true)}
           remoteConnectedCount={remote.status?.peers.length ?? 0}
@@ -1810,20 +1840,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             {showGenres && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowGenres(false)} />
-                <div className="absolute z-50 top-7 right-0 w-60 max-h-80 overflow-y-auto rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-1">
-                  <div className="px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.16em] text-white/30">Genre patterns</div>
-                  {GENRE_PRESETS.map(g => (
-                    <button key={g.id} onClick={() => applyGenre(g)}
-                      className="w-full text-left px-2 py-2 rounded-lg hover:bg-white/8 transition-colors">
-                      <DrumPatternThumb pattern={cachedPattern(g.id, g.make)} bpm={g.bpm} style={{ marginBottom: 6 }} />
-                      <div className="flex items-center justify-between gap-2 px-1">
-                        <span className="text-[12px] font-bold text-white">{g.name}</span>
-                        <span className="text-[9px] font-mono text-white/35 shrink-0">{g.bpm} BPM</span>
-                      </div>
-                      <div className="text-[10px] text-white/45 leading-snug mt-0.5 px-1">{g.hint}</div>
-                    </button>
-                  ))}
-                </div>
+                <GenreLibrary thumb={(g) => cachedPattern(g.id, g.make)} onPreviewKit={previewGenreOnKit}
+                  onApply={(g, placement) => applyGenre(g, placement)}
+                  replaceName={canReplacePattern(doc, pattern?.id, 0) ? pattern?.name ?? null : null}
+                  onClose={() => setShowGenres(false)} />
               </>
             )}
           </div>
@@ -1847,7 +1867,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             {showDrummers && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowDrummers(false)} />
-                <DrummerLibrary group={groupLetter(currentGroup)} busy={drummerBusy} onApply={(c) => { void applyDrummer(c); }} onClose={() => setShowDrummers(false)} />
+                <DrummerLibrary group={groupLetter(currentGroup)} busy={drummerBusy} onApply={(c) => { void applyDrummer(c); }} onClose={() => setShowDrummers(false)}
+                  onPreviewKit={previewDrummerOnKit} replaceName={canReplacePattern(doc, pattern?.id, currentGroup) ? pattern?.name ?? null : null} />
               </>
             )}
           </div>

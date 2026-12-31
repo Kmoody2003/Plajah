@@ -39,6 +39,8 @@ import {
 } from '../../../../services/melos/wirelessStudioLink';
 import type { MelosSampleRef } from '../melosSamples';
 import { PitchRoll } from '../machine/PitchRoll';
+import { GlassView } from '../glass/GlassView';
+import type { LibraryAction } from '../LibraryMenu';
 import { MixerView } from '../mixer/MixerView';
 import { TimelineView } from '../timeline/TimelineView';
 import {
@@ -104,7 +106,7 @@ export interface BeatsMobileProps {
   limiterReduction: number;
   recording: boolean;
   layoutMode?: StudioLayoutMode;
-  onMutate: (fn: (d: GrooveDoc) => void) => void;
+  onMutate: (fn: (d: GrooveDoc) => void, opts?: { coalesce?: string }) => void;
   onSelectPad: (i: number) => void;
   onSelectPattern?: (patternId: string) => void;
   onPlay: () => void;
@@ -119,6 +121,10 @@ export interface BeatsMobileProps {
   onLoadMelosSample?: (padIdx: number, ref: MelosSampleRef) => void;
   onOpenInstrument?: (id: string) => void;
   onAddInstrument?: (dest?: 'meka' | 'track') => void;
+  /** The Glass pattern workflow's browser (same as desktop Glass). */
+  onPickInstrumentForPad?: (padIdx: number) => void;
+  onEditPadInstrument?: (padIdx: number) => void;
+  libraryActions?: LibraryAction[];
   onOpenSoundGallery?: () => void;
   onOpenRemote?: () => void;
   remoteConnectedCount?: number;
@@ -212,6 +218,9 @@ export const BeatsMobileShell: React.FC<BeatsMobileProps> = (p) => {
   const [glassOctave, setGlassOctave] = useState(3);
   const [glassScaleLock, setGlassScaleLock] = useState(true);
   const [glassChordsOn, setGlassChordsOn] = useState(false);
+  // Glass on a phone: the pattern workflow (playlist, channel rack, piano roll) like desktop,
+  // with the touch instrument (XY pad + keys) one tap away.
+  const [glassSurface, setGlassSurface] = useState<'patterns' | 'play'>('patterns');
   const [morphXY, setMorphXY] = useState<{ x: number; y: number }>({ x: 0.62, y: 0.64 });
   const [heldKeys, setHeldKeys] = useState<Record<number, boolean>>({});
   const heldPadPointers = useRef<Map<number, { padIdx: number; semis?: number[] }>>(new Map());
@@ -484,6 +493,43 @@ export const BeatsMobileShell: React.FC<BeatsMobileProps> = (p) => {
       </div>
     );
   };
+
+  const renderGlass = (compactInstrument: boolean) => (
+    <div className="flex flex-col gap-2 min-h-0 flex-1 py-2">
+      <div role="group" aria-label="Glass surface" className="flex self-start rounded-full p-[3px]" style={{ background: pal.g1, border: `1px solid ${pal.bd}` }}>
+        {([['patterns', 'Patterns'], ['play', 'Play']] as const).map(([k, label]) => {
+          const on = glassSurface === k;
+          return (
+            <button key={k} onClick={() => setGlassSurface(k)} aria-pressed={on}
+              className="h-7 px-3.5 rounded-full text-[12px] font-semibold"
+              style={on ? { background: 'rgba(0,218,243,0.16)', color: pal.cyan } : { color: pal.fg2 }}>{label}</button>
+          );
+        })}
+      </div>
+      {glassSurface === 'patterns' && pattern ? (
+        <GlassView
+          compact
+          doc={p.doc}
+          pattern={pattern}
+          selectedPad={p.selectedPad}
+          beats={p.beats}
+          running={p.running}
+          playMode={p.playMode}
+          onSelectPad={p.onSelectPad}
+          onMutate={p.onMutate}
+          onPickPattern={(id) => p.onSelectPattern?.(id)}
+          onAddInstrument={p.onAddInstrument ? () => p.onAddInstrument?.('meka') : undefined}
+          onOpenInstrument={p.onOpenInstrument}
+          onLoadSampleFile={p.onLoadSampleFile}
+          melosSamples={p.melosSamples}
+          onLoadMelosSample={p.onLoadMelosSample}
+          onPickInstrumentForPad={p.onPickInstrumentForPad}
+          onEditPadInstrument={p.onEditPadInstrument}
+          libraryActions={p.libraryActions}
+        />
+      ) : renderGlassInstrument(compactInstrument)}
+    </div>
+  );
 
   // Shared Glass Instrument surface (XY Morph Pad + 8 Knobs + 2-Oct Touch Keyboard)
   const renderGlassInstrument = (compact = false) => {
@@ -1110,7 +1156,7 @@ export const BeatsMobileShell: React.FC<BeatsMobileProps> = (p) => {
               </div>
             )}
             {landscapeCenter === 'glass' && (
-              <div className="flex-1 overflow-y-auto p-3">{renderGlassInstrument(true)}</div>
+              <div className="flex-1 overflow-y-auto px-2 flex flex-col">{renderGlass(true)}</div>
             )}
           </div>
         </div>
@@ -1406,7 +1452,7 @@ export const BeatsMobileShell: React.FC<BeatsMobileProps> = (p) => {
               </div>
             )}
 
-            {foldRight === 'glass' && renderGlassInstrument(true)}
+            {foldRight === 'glass' && renderGlass(true)}
 
             {foldRight === 'mixer' && (
               <div className="flex-1 min-h-0 flex flex-col">{renderCompactMixerStrips()}</div>
@@ -1926,7 +1972,7 @@ export const BeatsMobileShell: React.FC<BeatsMobileProps> = (p) => {
         )}
 
         {/* ── MODE 3: GLASS INSTRUMENTS (Glass.dc.html / GlassLight.dc.html) ── */}
-        {mode === 'glass' && renderGlassInstrument(false)}
+        {mode === 'glass' && <div className="-mx-2 flex flex-col">{renderGlass(false)}</div>}
 
         {/* ── MODE 4: KEYS (PitchRoll) ── */}
         {mode === 'keys' && pattern && (

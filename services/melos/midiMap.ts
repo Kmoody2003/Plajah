@@ -11,6 +11,7 @@
 
 import { VJ_PAD_BY_NOTE, type DetectedDeviceType } from '../../components/plajahPixels/services/midiService';
 import type { BeatsMidiEvent } from './midiInput';
+import { drumChannelPad, padIndexForNote, padLayoutFor } from './padControllers';
 
 export type MelosMidiAction =
   | { kind: 'pad'; pad: number; velocity: number }
@@ -179,7 +180,7 @@ export function mapMidiEvent(e: BeatsMidiEvent, instrumentArmed: boolean, gridPl
       return { kind: 'macro', index: bankState.lockedBankStart === 70 ? 1 : 2, value: v };
     }
 
-    if (dev !== 'maschine' && dev !== 'komplete_kontrol' && dev !== 'maschine_jam') {
+    if (dev !== 'komplete_kontrol' && dev !== 'maschine_jam') {
       const genericIdx = autoLearnGenericCcBank(e.cc, sourceKey);
       if (genericIdx !== null) return { kind: 'macro', index: genericIdx, value: v };
     }
@@ -192,7 +193,13 @@ export function mapMidiEvent(e: BeatsMidiEvent, instrumentArmed: boolean, gridPl
 
   if (e.note === undefined) return null;
   const on = e.kind === 'noteon';
-  const pad = padForDevice(dev, e.note);
+  // Any pad controller (recognised by name, or sending on the drum channel) hits MEKA's pads in
+  // the same positions without setup: services/melos/padControllers.ts.
+  let pad = padForDevice(dev, e.note);
+  if (pad < 0) {
+    const layout = padLayoutFor(e.deviceName, dev);
+    pad = layout ? padIndexForNote(layout, e.note) : drumChannelPad(e.channel, e.note);
+  }
 
   // A grid controller (Maschine, Jam) plays the synth chromatically FROM its pads when an
   // instrument is armed — the pad grid becomes an isomorphic keyboard.
@@ -252,7 +259,8 @@ export function deviceLabel(type: DetectedDeviceType): string {
 }
 
 /** What each device drives, for the "connected" readout — honest about what's premapped. */
-export function deviceCapabilities(type: DetectedDeviceType): string {
+export function deviceCapabilities(type: DetectedDeviceType, name = ''): string {
+  if (padLayoutFor(name, type)) return 'Pads → MEKA pads in the same places, on the Group you are on (automatic) · knobs → macros · Play/Stop/Rec premapped';
   switch (type) {
     case 'maschine_studio': return 'Pads → drums · knobs → macros · pads play the synth when an instrument is armed · Play/Stop/Rec premapped';
     case 'komplete_kontrol': return 'Keys → the armed instrument · 8 knobs → macros · Play/Stop/Rec transport premapped';

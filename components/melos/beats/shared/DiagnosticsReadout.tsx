@@ -46,7 +46,7 @@ export const DiagnosticsReadout: React.FC<DiagnosticsProps> = ({ snap, hidStatus
                 {deviceLabel(d.type)}
               </span>
             </div>
-            <p className="text-[9px] text-white/25 leading-snug">{deviceCapabilities(d.type)}</p>
+            <p className="text-[9px] text-white/25 leading-snug">{deviceCapabilities(d.type, d.name)}</p>
           </div>
         ))}
         {onConnectHid && (
