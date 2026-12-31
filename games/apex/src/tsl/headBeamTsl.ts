@@ -17,9 +17,12 @@ const CONE_L = 24, POOL_Z0 = 1.9, POOL_L = 13;
 let geo: THREE.BufferGeometry | null = null;
 let mat: THREE.Material | null = null;
 const uDark = uniform(1);
+const uConeScale = uniform(1);
 
 /** how dark the air is (0 bright day .. 1 night / tunnel): a beam's scatter is lost against daylight, so wet daytime beams stay faint */
 export function setHeadBeamDarkness(k: number): void { uDark.value = Math.max(0, Math.min(1, k)); }
+/** Scale the shaped volumetric cone meshes down when the shared 3D AirVolume renders real headlight beams (keeps ground road pools untouched). */
+export function setHeadBeamConeScale(s: number): void { uConeScale.value = Math.max(0, Math.min(1, s)); }
 
 /** both cones + the road pool in one geometry (attribute beamK: 0 cone, 1 pool), in the car frame relative to the floor centre */
 function beamGeometry(): THREE.BufferGeometry {
@@ -79,7 +82,7 @@ function beamMaterial(): THREE.Material {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const poolA: any = lobe.mul(smoothstep(0, 0.18, tp)).mul(pow(float(1).sub(tp), 1.6)).mul(0.15);
   const far = float(1).sub(smoothstep(80, 200, length(positionWorld.sub(cameraPosition))));   // no shimmering slivers far away
-  const a = coneA.mul(float(1).sub(k)).add(poolA.mul(k)).mul(far).mul(userData('beam', 'float')).mul(mix(float(0.15), float(1), uDark));
+  const a = coneA.mul(uConeScale).mul(float(1).sub(k)).add(poolA.mul(k)).mul(far).mul(userData('beam', 'float')).mul(mix(float(0.15), float(1), uDark));
   m.colorNode = vec3(1.0, 0.95, 0.86);
   m.opacityNode = a;
   mat = m as unknown as THREE.Material;

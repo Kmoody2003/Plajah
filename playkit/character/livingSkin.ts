@@ -326,6 +326,10 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
   }
   (mat as unknown as { type: string }).type = 'MeshSSSNodeMaterial';
+  // Enforce physically matte, non-plastic dermal specular response (dual-lobe specular in skinLight.ts replaces car-paint clearcoat!)
+  mat.clearcoat = 0;
+  mat.specularIntensity = Math.min(mat.specularIntensity ?? 0.26, 0.28);
+  mat.envMapIntensity = Math.min(mat.envMapIntensity ?? 0.38, 0.40);
   // Handle vertexColors inside colorNode so MakeHuman's teeth texel-division vertexColor (~5-8x) NEVER multiplies teethRgb!
   const useVertCol = !!(source as THREE.MeshPhysicalMaterial).vertexColors;
   mat.vertexColors = false;
@@ -380,8 +384,9 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     const lids: N = exp(g2(ax.sub(1.0), 0.5).add(g2(y.sub(0.06), 0.13)).negate());
     const beard: N = smoothstep(-0.75, -1.15, y).mul(on).mul(float(1).sub(lips));
     const pores: N = clamp(float(0.45).add(nose.mul(0.55)).add(cheek.mul(0.4)).sub(brow.mul(0.15)).sub(lips.mul(1.2)).sub(lids.mul(1.0)), 0.0, 1.0);
-    let rough: N = float(0.5).sub(nose.mul(0.13)).sub(brow.mul(0.1)).sub(lips.mul(0.18)).sub(lids.mul(0.07)).add(beard.mul(0.08));
-    rough = mix(float(0.5), rough, on);
+    // Physically matte outdoor/broadcast skin roughness: velvety cheeks/body (0.62), subtle satin T-zone/nose (0.53-0.56), natural lips (0.45)
+    let rough: N = float(0.62).sub(nose.mul(0.09)).sub(brow.mul(0.06)).sub(lips.mul(0.17)).sub(lids.mul(0.04)).add(beard.mul(0.06));
+    rough = mix(float(0.62), rough, on);
     return vec2(mix(float(0.45), pores, on), rough);
   })().toVar();
 
@@ -435,7 +440,7 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
 
   // Subtle oral cavity bounce light on teeth (0.05 prevents dark shadow crush without glowing bright white through parted lips!)
   if (opts.teeth) mat.emissiveNode = teethRgb.mul(isTooth.mul(float(1).sub(isTongue)).mul(0.05));
-  mat.roughnessNode = mix(clamp(region.y.add(skinLightAmount.mul(0.03)).add(float(1).sub(show).mul(0.06)).add(micro.mul(1500.0)), 0.25, 0.85), mix(float(0.2), float(0.34), isTongue), isTooth);
+  mat.roughnessNode = mix(clamp(region.y.add(skinLightAmount.mul(0.03)).add(float(1).sub(show).mul(0.05)).add(micro.mul(1500.0)), 0.42, 0.88), mix(float(0.22), float(0.36), isTongue), isTooth);
 
   // inside the mouth there is no sky to mirror: wet as it is, it shone blue-grey
   if (opts.teeth) {

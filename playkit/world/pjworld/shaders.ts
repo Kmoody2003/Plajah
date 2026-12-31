@@ -8,6 +8,8 @@
 // The surface shaders are a line-by-line port of playkit/parts/photorealArchMaterials.ts (createPhotorealWebGPUArchMaterial) plus three r184's
 // MeshStandardNodeMaterial lighting for one shadowed sun and one hemisphere light, so the two renderers can be compared pixel for pixel. If a
 // constant changes there, change it here.
+import { CLOUD_NOISE_WGSL, CLOUD_SHADE_WGSL } from '../../render/cloudShade';
+import { SOFT_LOOKS, SOFT_REACH, SOFT_TAPS } from '../../render/sunWidth';
 
 /** sRGB hex -> linear WGSL vec3 */
 const C = (hex: number): string => 'vec3f(' + [16, 8, 0].map((s) => { const c = ((hex >> s) & 255) / 255; return (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).toFixed(6); }).join(', ') + ')';
@@ -78,11 +80,32 @@ fn isVisible(c: Cluster) -> bool {
   for (var b = 0u; b < 32u; b++) { let i = id.x * 32u + b; if (i < count && isVisible(clusters[i])) { bits |= 1u << b; } }
   if (id.x * 32u < count) { masks[id.x] = bits; }
 }
-// one invocation: a few thousand words at most, cheaper than a parallel scan's extra passes
-@compute @workgroup_size(1) fn scan() {
-  let count = u32(view.lod.w); var total = 0u;
-  for (var w = 0u; w * 32u < count; w++) { offsets[w] = total; total += countOneBits(masks[w]); }
-  args.instanceCount = total;
+// parallel workgroup prefix sum over the bitmask words: keeps exact cluster order while running 256 threads wide
+var<workgroup> wgSums: array<u32, 256>;
+@compute @workgroup_size(256) fn scan(@builtin(local_invocation_id) lid: vec3u) {
+  let tid = lid.x;
+  let words = (u32(view.lod.w) + 31u) >> 5u;
+  let per = (words + 255u) >> 8u;
+  let start = tid * per;
+  let end = min(start + per, words);
+  var sum = 0u;
+  for (var w = start; w < end; w++) { sum += countOneBits(masks[w]); }
+  wgSums[tid] = sum;
+  workgroupBarrier();
+  for (var stride = 1u; stride < 256u; stride <<= 1u) {
+    let idx = (tid + 1u) * (stride << 1u) - 1u;
+    if (idx < 256u) { wgSums[idx] += wgSums[idx - stride]; }
+    workgroupBarrier();
+  }
+  if (tid == 0u) { args.instanceCount = wgSums[255u]; wgSums[255u] = 0u; }
+  workgroupBarrier();
+  for (var stride = 128u; stride > 0u; stride >>= 1u) {
+    let idx = (tid + 1u) * (stride << 1u) - 1u;
+    if (idx < 256u) { let t = wgSums[idx - stride]; wgSums[idx - stride] = wgSums[idx]; wgSums[idx] += t; }
+    workgroupBarrier();
+  }
+  var base = wgSums[tid];
+  for (var w = start; w < end; w++) { offsets[w] = base; base += countOneBits(masks[w]); }
 }
 @compute @workgroup_size(64) fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let first = id.x * 32u; if (first >= u32(view.lod.w)) { return; }
@@ -125,7 +148,7 @@ export const SHADOW_WGSL = /* wgsl */`${STRUCTS}${VERTEX}
 override IDS: u32 = 0u;   // renderer.ts drawDepth: which chart is in front
 @fragment fn ids(@location(4) aux: f32) -> @location(0) u32 { return IDS * u32(aux + 0.5); }`;
 
-export const SURFACE_BODY = /* wgsl */`${STRUCTS}${VERTEX}
+export const SURFACE_BODY = /* wgsl */`${STRUCTS}${VERTEX}${CLOUD_NOISE_WGSL}${CLOUD_SHADE_WGSL}
 override CLASS: u32 = 0u;
 // the mesh surfaces (facade, cityGlass) also read: mesh = orm layer, height layer, relief depth, spare | uvT = uv scale xy, offset xy | bits = vertex colours,
 // metal trim, metres per repeat when the wall is laid out in world metres (0 = the mesh's own UVs), lean | more = aux is a city height, drawn-wall colour
@@ -151,10 +174,11 @@ struct Scene {
   shadowMatrix2: mat4x4f, // the far cascade, when the sun's shadow is two cascades (shadowMatrix is then the near one)
   breaks: vec4f,        // near cascade from, to; far cascade from, to: fractions of the shadowed depth
   csm: vec4f,           // 1 = two cascades, camera near, shadowed depth (metres), 1 = three's PCFSoftShadowMap filter
-  csm2: vec4f,          // far cascade: bias, normal bias, radius / map size
+  csm2: vec4f,          // far cascade: bias, normal bias, radius / map size; w = the sun's width, for shadows that soften with distance (0 = off, below 0 = reversed depth)
   envTurn: mat3x3f,     // turns a direction into the environment map's own frame (three's scene.environmentRotation)
   points: array<Point, 12>, // the game's point lights, fog2.y of them
   air: array<vec4f, 16>, // the game's own haze: numbers for the airColor() it supplies (PJRendererOptions.air)
+  clouds: array<vec4f, 2>, // clouds that shade the land (playkit/render/cloudShade.ts, packCloudShade); [0].w = 0: none
 };
 struct Point { at: vec4f, light: vec4f };   // position, cutoff distance (0 = none) | colour * intensity, decay
 @group(1) @binding(0) var<uniform> scene: Scene;
@@ -239,20 +263,20 @@ fn opaqueSurface(c: Common, m: Material) -> Surface {
   let run1 = fract(p.y / (4.2 + h2 * 5.8) + h1);
   let streak = select(smoothstep(0.64, 0.96, h1) * pow(run1, 1.85) * aa, smoothstep(0.34, 0.86, grimeT.g) * (0.35 + storyF * 0.65), drawn) * c.wall;
   let soot = select(0.0, smoothstep(0.44, 0.80, grimeT.r), drawn);
-  let grime = (1.0 - smoothstep(0.0, 14.0, p.y)) * 0.24 * c.wall;
+  let grime = (1.0 - smoothstep(0.0, 16.0, p.y)) * 0.30 * c.wall;
   let macro1 = sin(p.x * 0.055 + sin(p.z * 0.042)) * sin(p.z * 0.06 + p.y * 0.015) * 0.5 + 0.5;
-  let dark = clamp((1.0 - soot * ((1.0 - metal) * 0.10 + 0.04)) * (1.0 - (streak * 0.18 + grime + macro1 * 0.12) * ws), 0.54, 1.08);
+  let dark = clamp((1.0 - soot * ((1.0 - metal) * 0.22 + 0.05)) * (1.0 - (streak * 0.32 + grime + macro1 * 0.15) * ws), 0.48, 1.08);
   let raw = base * m.tint.rgb * blkVar * ledge * dark;
   let patS = smoothstep(0.32, 0.78, macro1 * 0.65 + streak * 0.7);
   let pat = mix(raw, mix(raw * 0.85 + ${C(0x569480)} * 0.22, ${C(0x30281e)}, patS * 0.48), m.phys.w);
   let top = smoothstep(0.68, 0.90, c.n.y);
   let baseCol = mix(pat, mix(${C(0x2e3033)}, ${C(0x474540)}, macro1), top * 0.78 * m.flags.x);
   let wet = scene.look.y;
-  let wallWet = wet * (0.48 + streak * 0.34 + (1.0 - smoothstep(0.0, 12.0, p.y)) * 0.18);
+  let wallWet = wet * (0.62 + streak * 0.34 + (1.0 - smoothstep(0.0, 14.0, p.y)) * 0.22);
   let surfWet = sat(mix(wallWet, wet, top));
-  s.color = baseCol * (1.0 - surfWet * 0.28 * (1.0 - metal));
-  let dry = clamp(rgh * m.phys.x + (macro1 - 0.45) * select(0.16, 0.06, drawn) * ws + soot * 0.10 + grime * 0.5, 0.12, 0.97);
-  s.roughness = mix(dry, max(0.14, dry * 0.34), surfWet); s.metalness = metal;
+  s.color = baseCol * (1.0 - surfWet * 0.36 * (1.0 - metal));
+  let dry = clamp(rgh * m.phys.x + (macro1 - 0.45) * select(0.18, 0.07, drawn) * ws + soot * 0.12 + grime * 0.5, 0.12, 0.97);
+  s.roughness = mix(dry, max(0.10, dry * 0.24), surfWet); s.metalness = metal;
 
   let tier = fract(p.y / 16.0); let cone = pow(max(sin(c.horiz * 0.74 + c.bHash * 6.283), 0.0), 4.0);
   let beam = (1.0 - smoothstep(0.0, 0.88, tier)) * smoothstep(0.0, 0.06, tier);
@@ -459,7 +483,7 @@ fn facadeSurface(in: V2F, c: Common, m: Material) -> Surface {
   let streak = sin(dot(p.xz, vec2f(1.37, 1.91)) + sweep * 3.0) * 0.5 + 0.5;
   let wall = 1.0 - smoothstep(0.35, 0.6, abs(nG.y));
   let splash = (1.0 - smoothstep(0.08, 1.65, levelY)) * wall;
-  let stain = splash * (streak * 0.13 + 0.075);
+  let stain = splash * (streak * 0.18 + 0.12);
   let canyonAO = mix(0.78, 1.0, smoothstep(0.0, 18.0, levelY));
   let lum = dot(col, LUMA); let mortarAO = smoothstep(0.06, 0.48, lum);
   col = col * (vec3f(1.0) + vec3f(0.045, 0.018, -0.015) * sweep) * (0.88 + mortarAO * 0.14) * canyonAO * (1.0 - stain);
@@ -476,10 +500,10 @@ fn facadeSurface(in: V2F, c: Common, m: Material) -> Surface {
     let dripAA = mix(0.056, drip, 1.0 - smoothstep(0.35, 1.0, colW));
     let rainBand = smoothstep(0.62, 1.0, sin(alongM * 0.83 + sin(levelY * 0.11 + bSeed * 6.2) * 1.7 + bSeed * 40.0) * 0.5 + 0.5);
     grime = sat(wall * (dripAA * (0.55 + bAge * 0.9) + rainBand * bAge * 0.5) * smoothstep(1.2, 4.0, levelY));
-    col = col * (1.0 - grime * 0.22) * mix(vec3f(1.0), vec3f(0.97, 0.95, 0.92), grime);
+    col = col * (1.0 - grime * 0.44) * mix(vec3f(1.0), vec3f(0.94, 0.91, 0.86), grime);
   }
-  let wetSurface = sat(scene.look.y * (mix(1.0, 0.44 + streak * 0.13, wall) + splash * 0.34));
-  col *= 1.0 - wetSurface * 0.22;
+  let wetSurface = sat(scene.look.y * (mix(1.0, 0.58 + streak * 0.32, wall) + splash * 0.42));
+  col *= 1.0 - wetSurface * 0.34;
   var rough = 0.80; var metal = 0.04; s.ao = 1.0;
   if (drawn) { rough = drawnRough; metal = 0.0; }
   else if (hasOrm) {
@@ -506,7 +530,7 @@ fn facadeSurface(in: V2F, c: Common, m: Material) -> Surface {
   let streetUp = (1.0 - smoothstep(1.5, 14.5, levelY)) * scene.look.x * wall;
   var em = col * vec3f(0.24, 0.15, 0.075) * streetUp;
   if (scene.hlPos.w > 0.0) { em += headlight(p, N, col) * 0.60 * (1.0 - painted); }
-  rough *= 1.0 - wetSurface * 0.48;
+  rough = mix(rough, clamp(rough * 0.26, 0.11, 0.34), wetSurface * (1.0 - painted));
   em += col * streetBounce(p, nG) * (0.8 - metal * 0.4);
   s.roughness = clamp(rough, 0.03, 0.98); s.metalness = metal; s.normal = N;
   s.emissive = em + giBounce(N, col, metal, 0.16);
@@ -612,13 +636,28 @@ fn mapVisibility(map: texture_depth_2d, m: mat4x4f, bias: f32, normalBias: f32, 
   let inside = all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0)) && z <= 1.0;
   return mix(1.0, select(1.0, lit / 5.0, inside), scene.sunDir.w);
 }
+/** playkit/render/softSun.ts, line for line: the blur grows with the distance to what throws the shadow */
+fn softMap(map: texture_depth_2d, m: mat4x4f, bias: f32, normalBias: f32, radius: f32, world: vec3f, normal: vec3f, face: vec3f, phi: f32) -> f32 {
+  let q = m * vec4f(world + normal * normalBias, 1.0); let uv = vec2f(q.x, 1.0 - q.y); let z = q.z + bias;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || z > 1.0) { return 1.0; }
+  let r0 = vec3f(m[0].x, m[1].x, m[2].x); let r1 = vec3f(m[0].y, m[1].y, m[2].y); let r2 = vec3f(m[0].z, m[1].z, m[2].z);
+  let perMetre = length(r0); let metres = 1.0 / length(r2); let steep = 4.0 / (perMetre * metres); let n = vec3f(dot(r0, face) / dot(r0, r0), dot(r1, face) / dot(r1, r1), dot(r2, face) / dot(r2, r2));
+  let c = select(n.z, 1e-4, abs(n.z) < 1e-4); let plane = clamp(vec2f(-n.x / c, n.y / c), vec2f(-steep), vec2f(steep)); let size = vec2f(textureDimensions(map)); let side = sign(scene.csm2.w);
+  var sum = 0.0; var hits = 0.0;
+  for (var i = 0; i < ${SOFT_LOOKS}; i++) { let a = f32(i) * 2.399963229728653 + phi; let o = vec2f(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / ${SOFT_LOOKS}.0) * ${SOFT_REACH} * perMetre;
+    let gap = (z + dot(o, plane) - textureLoad(map, vec2i(clamp(uv + o, vec2f(0.0), vec2f(0.99999)) * size), 0)) * side * metres; if (gap > 0.05) { sum += gap; hits += 1.0; } }
+  let blur = max(radius, min(sum / max(hits, 1.0) * abs(scene.csm2.w) * 0.5, ${SOFT_REACH}) * perMetre); var lit = 0.0;
+  for (var i = 0; i < ${SOFT_TAPS}; i++) { let a = f32(i) * 2.399963229728653 + phi; let o = vec2f(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / ${SOFT_TAPS}.0) * blur; lit += tap(map, uv + o, z + dot(o, plane)); }
+  return mix(1.0, lit / ${SOFT_TAPS}.0, scene.sunDir.w);
+}
 // depth = metres in front of the camera. Two cascades: playkit/render/csmShadows.ts (_setupFade), line for line.
-fn sunVisibility(world: vec3f, normal: vec3f, frag: vec2f, depth: f32) -> f32 {
+fn sunVisibility(world: vec3f, normal: vec3f, face: vec3f, frag: vec2f, depth: f32) -> f32 {
   let phi = fract(52.9829189 * fract(dot(frag, vec2f(0.06711056, 0.00583715)))) * 6.28318530718;
-  let near = mapVisibility(shadowMap, scene.shadowMatrix, scene.sunColor.w, scene.sky.w, scene.ground.w, world, normal, phi);
-  if (scene.csm.x < 0.5) { return near; }
-  let far = mapVisibility(shadowMap2, scene.shadowMatrix2, scene.csm2.x, scene.csm2.y, scene.csm2.z, world, normal, phi);
-  let ld = (depth - scene.csm.y) / (scene.csm.z - scene.csm.y); var ret = 1.0;
+  if (scene.csm.x < 0.5) { return mapVisibility(shadowMap, scene.shadowMatrix, scene.sunColor.w, scene.sky.w, scene.ground.w, world, normal, phi); }
+  let ld = (depth - scene.csm.y) / (scene.csm.z - scene.csm.y); var ret = 1.0; let soft = scene.csm2.w != 0.0; var near = 1.0; var far = 1.0;
+  // each map is read only where it is used (0.12: more than half the widest cross-fade, 0.22 of a break squared)
+  if (ld <= scene.breaks.y + 0.12) { if (soft) { near = softMap(shadowMap, scene.shadowMatrix, scene.sunColor.w, scene.sky.w, scene.ground.w, world, normal, face, phi); } else { near = mapVisibility(shadowMap, scene.shadowMatrix, scene.sunColor.w, scene.sky.w, scene.ground.w, world, normal, phi); } }
+  if (ld >= scene.breaks.z - 0.12 && ld <= scene.breaks.w) { if (soft) { far = softMap(shadowMap2, scene.shadowMatrix2, scene.csm2.x, scene.csm2.y, scene.csm2.z, world, normal, face, phi); } else { far = mapVisibility(shadowMap2, scene.shadowMatrix2, scene.csm2.x, scene.csm2.y, scene.csm2.z, world, normal, phi); } }
   { let x = scene.breaks.x; let y = scene.breaks.y; let c = (x + y) * 0.5; let edge = select(y, x, ld < c); let margin = max(0.22 * edge * edge, 1e-4); let hi = y + margin * 0.5;
     if (ld >= 0.0 && ld <= hi) { ret -= (1.0 - near) * select(1.0, clamp(min(ld, hi - ld) / margin, 0.0, 1.0), ld > c); } }
   { let x = scene.breaks.z; let y = scene.breaks.w; let c = (x + y) * 0.5; let edge = select(y, x, ld < c); let margin = max(0.22 * edge * edge, 1e-4); let lo = x - margin * 0.5;
@@ -694,6 +733,11 @@ struct Lit { color: vec4f, normal: vec3f, metalRough: vec2f };
 // more.y curb colour, more.z curb normal, mesh.y grass (texSmall*).
 fn gHash(p: vec2f) -> f32 { let q = fract(p * vec2f(123.34, 456.21)); let r = q + dot(q, q + 45.32); return fract(r.x * r.y); }
 fn gNoise(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); return mix(mix(gHash(i), gHash(i + vec2f(1.0, 0.0)), u.x), mix(gHash(i + vec2f(0.0, 1.0)), gHash(i + vec2f(1.0, 1.0)), u.x), u.y); }
+/** trodden chewing gum: flat dark spots 2 to 6 cm across; px = spots' cells to a pixel */
+fn gGum(p: vec2f, px: f32) -> f32 {
+  let q = p / 0.42; let c = floor(q); let at = vec2f(gHash(c + 1.3), gHash(c + 9.1)) * 0.6 + 0.2; let r = gHash(c + 5.7) * 0.05 + 0.035; let d = length(fract(q) - at);
+  return 1.0 - (1.0 - smoothstep(r - 0.012 - px, r + px, d)) * smoothstep(0.52, 0.62, gHash(c + 21.3) * 0.55 + gNoise(p / 6.1) * 0.5) * (1.0 - smoothstep(0.06, 0.16, px)) * 0.42;
+}
 fn groundSurface(in: V2F, c: Common, m: Material) -> Surface {
   let wp = c.p; let g0 = c.n; let camD = c.dist; let up = abs(g0.y) > 0.6;
   let ng = select(g0 * sign(dot(g0, view.camera.xyz - wp)), g0 * sign(g0.y), up);
@@ -703,7 +747,7 @@ fn groundSurface(in: V2F, c: Common, m: Material) -> Surface {
   let slab = floor(p / 1.7); let h = gHash(slab + 3.7); let h2 = gHash(slab + 11.3); let uv0 = p / 3.4; let uvW = uv0 + vec2f(floor(h * 2.0), floor(h2 * 2.0)) * 0.5;
   let gx = dpdx(uv0); let gy = dpdy(uv0);
   let wa = textureSampleGrad(texGround, samp, uvW, i32(m.tex.z), gx, gy).rgb; let wn = textureSampleGrad(texGroundN, samp, uvW, i32(m.tex.w), gx, gy);
-  let year = 0.90 + gHash(slab + 27.1) * 0.13 - smoothstep(0.93, 0.95, h) * 0.10; let soil = 1.0 - smoothstep(0.45, 0.95, gNoise(p / 5.3) * 0.6 + gNoise(p / 1.9) * 0.4) * 0.17;
+  let year = 0.66 + gHash(slab + 27.1) * 0.20 - smoothstep(0.93, 0.95, h) * 0.12; let soil = (1.0 - smoothstep(0.30, 0.90, gNoise(p / 5.3) * 0.6 + gNoise(p / 1.9) * 0.4) * 0.36) * gGum(p, max(length(dpdx(p)), length(dpdy(p))) / 0.42);
   let wCol = wa * year * soil * mix(vec3f(1.0, 0.985, 0.955), vec3f(0.985, 1.0, 1.01), h2);
   // cast concrete: the curb's stone grain, greyed and warmed
   let uvK = p / 1.2; let ka = textureSample(texSmall, samp, uvK, i32(m.more.y)).rgb; let kn = textureSample(texSmallN, samp, uvK, i32(m.more.z));
@@ -718,16 +762,24 @@ fn groundSurface(in: V2F, c: Common, m: Material) -> Surface {
   let n = mix(mix(wn.xy * 2.0 - 1.0, kn.xy * 2.0 - 1.0, k1), cd / max(r, 0.05) * slope * near * 0.8, k2) * (1.0 - k3);
   let t = n * (1.0 - smoothstep(60.0, 220.0, camD)) * 1.15;
   let nw = normalize(select(ng + vec3f(dir.x * t.x, t.y, dir.y * t.x), ng + vec3f(dir.x * t.x - dir.y * t.y, 0.0, dir.y * t.x + dir.x * t.y), up));
-  // rain: darker, then a film that gathers in the smooth and low places first
+  // rain: darker porous stone + glistening drainage film along curbs, gutters, and low sidewalk spots
   let wet = scene.look.y;
-  let film = smoothstep(0.35, 0.95, wet) * smoothstep(0.35, 0.75, gNoise(wp.xz / 2.3) * 0.6 + gNoise(wp.xz / 0.7) * 0.4) * select(0.3, 1.0, up) * (1.0 - k3);
-  col = col * (1.0 - wet * 0.34); rough = mix(rough * (1.0 - wet * 0.15), 0.2, film);
+  let film = smoothstep(0.12, 0.88, wet) * sat(smoothstep(0.25, 0.72, gNoise(wp.xz / 2.3) * 0.6 + gNoise(wp.xz / 0.7) * 0.4) + k1 * 0.38) * select(0.55, 1.0, up) * (1.0 - k3);
+  col = col * (1.0 - wet * 0.42); rough = mix(rough * (1.0 - wet * 0.42), 0.08, film);
   var s: Surface; s.color = col * 0.80; s.emissive = vec3f(0.0); s.normal = nw; s.roughness = rough; s.metalness = 0.0; s.ao = 1.0; return s;
 }
 
-// one colour, roughness and metalness: three's MeshStandardMaterial without maps (street furniture). A line (CLASS 8) is its colour, unlit.
+// one colour, roughness and metalness: three's MeshStandardMaterial without maps (street furniture, storm grates, manhole lids, bollards, railings).
 fn plainSurface(in: V2F, c: Common, m: Material) -> Surface {
-  var s: Surface; s.color = m.tint.rgb * mix(vec3f(1.0), in.color, m.bits.x); s.normal = c.n; s.roughness = m.phys.x; s.metalness = m.phys.y; s.ao = 1.0; s.emissive = m.emissive.rgb;
+  let wet = scene.look.y;
+  let upWet = wet * mix(0.58, 1.0, sat(c.n.y));
+  var s: Surface;
+  s.color = m.tint.rgb * mix(vec3f(1.0), in.color, m.bits.x) * (1.0 - upWet * 0.30 * (1.0 - m.phys.y));
+  s.normal = c.n;
+  s.roughness = mix(m.phys.x, clamp(m.phys.x * 0.22, 0.06, 0.22), upWet);
+  s.metalness = m.phys.y;
+  s.ao = 1.0;
+  s.emissive = m.emissive.rgb;
   return s;
 }
 // the general material: three's MeshStandardMaterial with map, normalMap and one picture for ao (r), roughness (g) and metalness (b), on the mesh's
@@ -763,7 +815,7 @@ fn lightSurface(c: Common, s: Surface, spread: f32, frag: vec2f) -> Lit {
   let vis = 0.5 / max(nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl), 1e-6); let dd = nh * nh * (a2 - 1.0) + 1.0;
   let dv = dfg(rough, nv); let dl = dfg(rough, nl); let ev = 1.0 - dv.x - dv.y; let el = 1.0 - dl.x - dl.y; let favg = f0 + (1.0 - f0) * 0.047619;
   let multi = (f0 * dv.x + dv.y) * (f0 * dl.x + dl.y) * favg / (1.0 - ev * el * favg * favg + 1e-6) * ev * el;
-  let sun = scene.sunColor.rgb * nl * sunVisibility(c.p, N, frag, dot(view.camera.xyz - c.p, view.viewZ.xyz));
+  let sun = scene.sunColor.rgb * nl * sunVisibility(c.p, N, c.n, frag, dot(view.camera.xyz - c.p, view.viewZ.xyz)) * pkCloudShade(c.p, scene.sunDir.xyz, scene.clouds[0], scene.clouds[1]);
   let hemi = mix(scene.ground.rgb, scene.sky.rgb, dot(N, vec3f(0.0, 1.0, 0.0)) * 0.5 + 0.5);
   // light from the environment map, as three's EnvironmentNode + PhysicalLightingModel.indirectSpecular: single scattering from the blurred reflection,
   // the rest of the energy and the diffuse part from the irradiance (roughness 1)

@@ -21,7 +21,7 @@ export type LuminaBuilding = PersistentTowerEntry & { y: number; front: number; 
 export interface LuminaPlan { towers: LuminaBuilding[]; lots: number[][]; drives: { kind: 'drive'; driveway: boolean; half: number; xz: number[][] }[]; pads: number[][]; /** stone paving [x, z, w, d, rot, y], from the footways to the walls */ paves: number[][]; trees: number[][] }
 export interface LuminaCity {
   group: THREE.Group; footprints: { x: number; z: number; w: number; d: number; rotY: number; h: number }[]; lamps: Lamp[]; ready: Promise<void>;
-  update(t: number, night: number, cam: { x: number; z: number }, wet?: number, overcast?: number): void;
+  update(t: number, night: number, cam: { x: number; z: number }, wet?: number, overcast?: number, overview?: boolean): void;
   /** dev, for A/B: false draws it a mesh per material per block, each with its own shadow, as it was before 12-26 */
   lean(on: boolean): void;
   /** blocks at street detail now, and waiting */
@@ -203,11 +203,31 @@ export function buildLuminaCity(o: { plan: LuminaPlan; tier: 'low' | 'mid' | 'hi
       for (const r of built) { if (!on && !r.split) split(r, r.meshes[0].geometry, { ranges: [...cells.values()].filter((c) => c.region === r).flatMap((c) => c.ranges) }); if (on) { group.remove(...r.split ?? []); group.add(...r.meshes); } else { group.remove(...r.meshes); group.add(...r.split!); } }
       for (const c of cells.values()) c.near?.forEach((m, i) => { m.castShadow = castsShadow(m.name) && (i === 0 || !on); });
     },
-    update(t, night, cam, wet = 0, overcast = 0) {
+    update(t, night, cam, wet = 0, overcast = 0, overview = false) {
       gl?.setAtmosphere?.(night, wet, overcast);
       designed.time.value = t % 3600;
       led.color.setScalar(0.12 + Math.max(0, Math.min(1, (night - 0.2) / 0.55)) * 2.2);
-      if (t - checked > 0.2 || t < checked) { checked = t; step(cam); }
+      if (t - checked > 0.2 || t < checked) {
+        checked = t;
+        // Distance-cull Lumina's 4.8M far triangles when driving > 5.2 km away (e.g. Downtown Ironport ~9-10 km east)
+        // while keeping the whole skyline visible from the 4.9 km map overview and across the Lumina Bay Bridge!
+        const cx = (MARINA.x0 + MARINA.x1) * 0.5;
+        const cz = (MARINA.z0 + MARINA.z1) * 0.5;
+        const distToLumina = Math.hypot(cam.x - cx, cam.z - cz);
+        const showCity = overview || distToLumina < 5400;
+        if (group.visible !== showCity) group.visible = showCity;
+        if (showCity) {
+          for (const r of built) {
+            for (const m of r.meshes) {
+              const bs = m.geometry.boundingSphere;
+              if (!bs) continue;
+              const edgeDist = Math.hypot(cam.x - bs.center.x, cam.z - bs.center.z) - bs.radius;
+              m.visible = overview || edgeDist < 4800;
+            }
+          }
+          step(cam);
+        }
+      }
     },
     stats: () => { const c = [...cells.values()]; return { near: c.filter((q) => q.state === 'near').length, pending: c.filter((q) => q.state === 'pending').length, far: c.length, triangles: built.reduce((n, q) => n + q.tris, 0), draws: group.children.filter((m) => m.visible).length }; },
   };

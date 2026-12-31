@@ -248,16 +248,18 @@ export class TemporalUpscaleNode extends TempNode {
 
       const previousDepth = samplePreviousDepth(historyUV);
       const isValidUV = historyUV.greaterThanEqual(0).all().and(historyUV.lessThanEqual(1).all());
+      const depthDiff = closestDepth.sub(previousDepth);
       const isEdge = farthestDepth.sub(closestDepth).greaterThan(this.edgeDepthDiff);
-      const isDisocclusion = closestDepth.sub(previousDepth).greaterThan(this.depthThreshold);
-      const hasValidHistory = isValidUV.and(isEdge.or(isDisocclusion.not())).and(this._reset.lessThan(0.5));
+      const isDisocclusion = depthDiff.greaterThan(this.depthThreshold);
+      // Strong disocclusion (e.g. sky or far towers revealed behind a turning skyscraper silhouette) MUST reject history even on silhouette edges -> eliminates building ghosting!
+      const isHardDisocclusion = depthDiff.greaterThan(this.depthThreshold * 4.5);
+      const hasValidHistory = isValidUV.and(isHardDisocclusion.not()).and(isEdge.or(isDisocclusion.not())).and(this._reset.lessThan(0.5));
 
       const historyColor = historyNode.sample(historyUV);
       const motionFactor = uvNode.sub(historyUV).mul(inSize).length().div(this.maxVelocityLength).saturate();
-      // a sample that landed squarely on this pixel (wmax near 1) carries more weight than one half a pixel away
-      // Motion raises it only so far. Raised to 1, as TRAA does, a pan or the roadside at speed kept nothing of the last frames and every edge there was
-      // a bare staircase; the velocity says where the history went, and the tighter clip below keeps it from ghosting.
-      const currentWeight = mix(float(0.05), float(0.3), wmax).add(motionFactor.mul(2)).min(0.5).toVar();
+      // Smoothly blend more current frame during rapid camera turns (up to 0.80) so skyscrapers never drag ghost trails,
+      // while slow pans and straight-line driving stay at 0.06..0.32 for silky temporal anti-aliasing!
+      const currentWeight = mix(float(0.06), float(0.30), wmax).add(motionFactor.mul(2.6)).min(0.80).toVar();
       currentWeight.assign(hasValidHistory.select(currentWeight, 1));
 
       const mean = m1.div(9);

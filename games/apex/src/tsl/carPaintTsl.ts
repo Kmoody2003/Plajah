@@ -23,7 +23,41 @@ import {
   type PlaykitGiUniforms,
 } from '../../../../playkit/render/liveLighting';
 import { microdetailVisibility } from '../../../../playkit/materials/microdetail';
+import { frameUniform } from '../../../../playkit/render/frameUniform';
 import type { ScanSpec } from '../scancar';
+
+/** Shared render-group car wetness [0..1] and elapsed seconds (sits in renderGroup so settledDraws stays intact). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const carWetU: any = frameUniform(0);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const carTimeU: any = frameUniform(0);
+
+/**
+ * Procedural raindrop micro-beading on upward body surfaces (hood/roof/decklid) + wind-sheared
+ * vertical runoff streaks on doors/fenders, anti-aliased with microdetailVisibility so distant cars never shimmer.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function carRainSurfaceTsl(posLocal: any, nWorld: any): { wetFilm: any; beads: any } {
+  const upMask = smoothstep(float(0.18), float(0.68), nWorld.y);
+  const sideMask = float(1.0).sub(upMask);
+  // Multi-scale raindrop micro-beads on horizontal panels (~2.2 cm & ~1.1 cm cells)
+  const cellA = fract(posLocal.xz.mul(46.0)).sub(0.5);
+  const hA = fract(sin(dot(floor(posLocal.xz.mul(46.0)), vec2(127.1, 311.7))).mul(43758.5453));
+  const dropA = float(1.0).sub(smoothstep(float(0.08), float(0.32), length(cellA))).mul(step(float(0.52), hA));
+  const cellB = fract(posLocal.xz.mul(88.0).add(vec2(1.7, 3.1))).sub(0.5);
+  const hB = fract(sin(dot(floor(posLocal.xz.mul(88.0).add(vec2(1.7, 3.1))), vec2(269.5, 183.3))).mul(43758.5453));
+  const dropB = float(1.0).sub(smoothstep(float(0.06), float(0.28), length(cellB))).mul(step(float(0.60), hB));
+  const beadAA = microdetailVisibility(posLocal, 88);
+  const topBeads = clamp(dropA.add(dropB.mul(0.7)), 0.0, 1.0).mul(upMask).mul(beadAA);
+  // Vertical/aft rain streaks on side bodywork
+  const streakU = posLocal.z.mul(14.0).add(posLocal.x.mul(7.0));
+  const streakV = posLocal.y.mul(10.0).add(carTimeU.mul(1.65));
+  const stWave = smoothstep(float(0.58), float(0.96), sin(streakU.mul(2.7).add(sin(streakV).mul(0.9))).mul(0.5).add(0.5));
+  const sideRun = stWave.mul(sideMask).mul(beadAA);
+  const beads = clamp(topBeads.add(sideRun.mul(0.65)), 0.0, 1.0).mul(carWetU);
+  const wetFilm = clamp(carWetU.mul(mix(float(0.74), float(1.0), upMask)).add(beads.mul(0.26)), 0.0, 1.0);
+  return { wetFilm, beads };
+}
 
 export interface ApexCarPaintUpdate {
   color?: number | string;
@@ -155,13 +189,13 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
   const wingCarbonY = spec.shader?.wingCarbonY ?? 9.0;
 
   const mat = new THREE.MeshPhysicalNodeMaterial({
-    metalness: 0.58,
-    roughness: 0.20,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.095,
-    ior: 1.48,
-    specularIntensity: 0.72,
-    envMapIntensity: isOpponent ? 0.82 : 0.96,
+    metalness: 0.60,
+    roughness: 0.18,
+    clearcoat: 0.86,
+    clearcoatRoughness: 0.065,
+    ior: 1.50,
+    specularIntensity: 0.82,
+    envMapIntensity: isOpponent ? 0.88 : 1.04,
     side: THREE.DoubleSide,
     alphaTest: 0.5,
   });
@@ -235,9 +269,9 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
     }
     const seam = float(1.0).sub(smoothstep(float(0.0012), float(0.0028), sd));
     const bevel = smoothstep(float(0.0028), float(0.0045), sd).mul(float(1.0).sub(smoothstep(float(0.0045), float(0.009), sd)));
-    colNode = mix(colNode, vec3(0.010, 0.010, 0.010), seam).mul(float(1.0).add(bevel.mul(0.16)));
+    colNode = mix(colNode, vec3(0.008, 0.008, 0.009), seam).mul(float(1.0).add(bevel.mul(0.22)));
     bodyNode = bodyNode.mul(float(1.0).sub(seam));
-    roughNode = mix(roughNode, float(0.72), seam);
+    roughNode = mix(roughNode, float(0.76), seam);
   }
 
   // Zone masks (layered lowest -> highest priority matching scancar.ts if/else-if chain)
@@ -355,13 +389,27 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
   metalNode = mix(metalNode, float(0.0), mTyre);
   roughNode = mix(roughNode, float(0.88), mTyre);
 
+  // Subtle dry road-dust grounding along lower rocker sills + dynamic rain wetness, beading & glistening wet clearcoat/trim
+  const rockerDust = float(1.0).sub(smoothstep(float(0.08), float(0.32), cp.y)).mul(float(1.0).sub(carWetU.mul(0.85)));
+  colNode = colNode.mul(float(1.0).sub(rockerDust.mul(0.09)));
+  roughNode = clamp(roughNode.add(rockerDust.mul(0.06)), 0.04, 0.96);
+
+  const rainSurf = carRainSurfaceTsl(cp, normalWorld);
+  // Wet optical response: matte trim & rubber darken richly (-30%) and drop to glistening 0.14 roughness; painted clearcoat hits razor-sharp 0.022!
+  const mattePart = float(1.0).sub(bodyNode);
+  colNode = colNode.mul(float(1.0).sub(rainSurf.wetFilm.mul(mix(float(0.10), float(0.30), mattePart))));
+  // Crisp bright Fresnel highlight glint around individual raindrop beads on clearcoat
+  colNode = colNode.mul(float(1.0).add(rainSurf.beads.mul(0.08).mul(bodyNode)));
+  roughNode = mix(roughNode, mix(float(0.055), float(0.14), mattePart), rainSurf.wetFilm.mul(0.84));
+
   // Subtle interior backface darkening
   colNode = colNode.mul(mix(float(0.88), float(1.0), isFront));
 
   mat.colorNode = colNode;
-  mat.roughnessNode = clamp(roughNode, 0.10, 0.96);
+  mat.roughnessNode = clamp(roughNode, 0.04, 0.96);
   mat.metalnessNode = clamp(metalNode, 0.0, 1.0);
-  mat.clearcoatNode = clamp(bodyNode.mul(0.72), 0.0, 0.75);
+  mat.clearcoatNode = clamp(mix(bodyNode.mul(0.86), float(1.0), rainSurf.wetFilm.mul(0.88)), 0.0, 1.0);
+  mat.clearcoatRoughnessNode = clamp(mix(float(0.065), float(0.022), rainSurf.wetFilm).sub(rainSurf.beads.mul(0.01)), 0.015, 0.25);
   mat.opacityNode = keepMask;
 
   // Disciplined clearcoat horizon/skyline sheen accent on painted body panels ONLY (never blows out curved rear fenders or matte diffusers!).
@@ -457,7 +505,11 @@ export function createShellTrimTslMaterial(params: { roughness: number; envMapIn
       : smoothstep(0.04,0.17,min(raw.r,raw.g).sub(raw.b.mul(1.6))).mul(smoothstep(-0.22,-0.12,positionLocal.z));
     rgb = mix(rgb, uniform(pigment), edge);
   }
+  const rainTrim = carRainSurfaceTsl(positionLocal, normalWorld);
+  rgb = rgb.mul(float(1.0).sub(rainTrim.wetFilm.mul(0.28)));
   mat.colorNode = vec4(rgb,delit.a);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mat.roughnessNode = clamp(mix(materialRoughness as any, float(0.14), rainTrim.wetFilm.mul(0.84)), 0.05, 0.98);
   return mat;
 }
 
@@ -509,15 +561,26 @@ export function createShellPaintTslMaterial(params: THREE.MeshPhysicalMaterialPa
     rgb = (mix as any)(rgb, delit.rgb, float(1).sub(shellPaintMask(raw, paint)).mul(paint.on));
     setMap = (t) => { baseTex.value = t; };
   }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let rghNode: any = materialRoughness;
   if (flake > 0) {
     // metallic flake (the material-zone shells, whose paint has no map): ~0.9 mm cells of slightly brighter / darker, rougher / glossier
     // pigment under the clear coat, faded out before a cell gets smaller than a pixel (no shimmer at distance); createApexCarPaintTslMaterial's flake
     const fl = h31Tsl(floor(positionLocal.mul(1100.0)));
     const vis = microdetailVisibility(positionLocal, 1100).mul(flake);
-    rgb = rgb.mul(float(1).add(fl.sub(0.5).mul(0.42).mul(vis)));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    mat.roughnessNode = clamp((materialRoughness as any).add(fl.sub(0.5).mul(0.08).mul(vis)), 0.04, 1.0);
+    rgb = rgb.mul(float(1).add(fl.sub(0.5).mul(0.46).mul(vis)));
+    rghNode = clamp((materialRoughness as any).add(fl.sub(0.5).mul(0.08).mul(vis)), 0.04, 1.0);
   }
+  // Subtle dry lower-rocker road-dust grounding + dynamic raindrop beading, wet road-spray darkening & mirror-gloss clearcoat on all hero & rival scan cars!
+  const shellRain = carRainSurfaceTsl(positionLocal, normalWorld);
+  const lowerRocker = smoothstep(float(0.56), float(0.16), positionLocal.y);
+  const dryDust = lowerRocker.mul(float(1.0).sub(carWetU)).mul(0.055);
+  const wetSpray = lowerRocker.mul(carWetU).mul(0.18);
+  rgb = mix(rgb, vec3(0.32, 0.30, 0.27), dryDust);
+  rgb = rgb.mul(float(1.0).sub(shellRain.wetFilm.mul(0.14)).sub(wetSpray)).mul(float(1.0).add(shellRain.beads.mul(0.18)));
+  mat.roughnessNode = clamp(mix(rghNode, float(0.040), shellRain.wetFilm.mul(0.86)), 0.028, 0.98);
+  mat.clearcoatNode = clamp(mix(float(params.clearcoat ?? 0.88), float(1.0), shellRain.wetFilm), 0.0, 1.0);
+  mat.clearcoatRoughnessNode = clamp(mix(float(params.clearcoatRoughness ?? 0.060), float(0.016), shellRain.wetFilm).sub(shellRain.beads.mul(0.008)), 0.012, 0.28);
   mat.colorNode = vec4(rgb, float(1));
   return { mat, setMap };
 }

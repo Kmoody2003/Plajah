@@ -84,13 +84,30 @@ export function plainLook(m: THREE.Material, average: Average): FarLook | null {
 
 /** reads a picture's average off the graphics card: its smallest copy. Works where the page no longer has the picture, and for packed ones. Not to be called while a frame is being drawn */
 export function cardAverage(rendererIn: object): Average {
-  const r = rendererIn as N, known = new WeakMap<THREE.Texture, Float32Array | null>(); let quad: N = null, rt: THREE.RenderTarget, node: N;
+  const r = rendererIn as N, known = new WeakMap<THREE.Texture, Float32Array | null>();
+  const tries = new WeakMap<THREE.Texture, { n: number; next: number }>();
+  let quad: N = null, rt: THREE.RenderTarget, node: N, busy = false;
   return (t) => {
-    const had = known.get(t); if (had !== undefined) return had; const img = t.image as { width?: number } | undefined;
+    const had = known.get(t); if (had !== undefined) return had;
+    const tr = tries.get(t); if (tr && performance.now() < tr.next) return null;
+    if (busy) return null;                                                       // serialize 1x1 readbacks so one shared RT is never overwritten in flight or stalled 4x/frame
+    const img = t.image as { width?: number } | undefined;
     if (!img?.width || (!t.generateMipmaps && !(t.mipmaps && t.mipmaps.length > 1))) return null;
     if (!quad) { rt = new THREE.RenderTarget(1, 1, { type: THREE.FloatType, depthBuffer: false }); node = texture(t, uv()).level(float(20)); const m = new THREE.MeshBasicNodeMaterial({ fog: false, toneMapped: false } as never); m.colorNode = vec4(node.rgb, 1); quad = new (THREE as N).QuadMesh(m); quad.name = 'far average'; }
-    known.set(t, null); node.value = t; const was = r.getRenderTarget(), mrt = r.getMRT();
-    try { r.setMRT(null); r.setRenderTarget(rt); quad.render(r); void (r.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1) as Promise<Float32Array>).then((p) => { if (p[0] + p[1] + p[2] > 0) known.set(t, Float32Array.of(p[0], p[1], p[2])); else known.delete(t); }, () => known.delete(t)); }
+    busy = true; known.set(t, null); node.value = t; const was = r.getRenderTarget(), mrt = r.getMRT();
+    const retryOrZero = (): void => {
+      busy = false;
+      const n = (tr?.n ?? 0) + 1;
+      if (n >= 3) known.set(t, Float32Array.of(0, 0, 0));
+      else { known.delete(t); tries.set(t, { n, next: performance.now() + 2000 }); }
+    };
+    try {
+      r.setMRT(null); r.setRenderTarget(rt); quad.render(r);
+      void (r.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1) as Promise<Float32Array>).then((p) => {
+        if (p[0] + p[1] + p[2] > 0) { busy = false; known.set(t, Float32Array.of(p[0], p[1], p[2])); }
+        else retryOrZero();
+      }, retryOrZero);
+    } catch { retryOrZero(); }
     finally { r.setRenderTarget(was); r.setMRT(mrt); }
     return null;
   };
@@ -136,12 +153,12 @@ export class FarTogether {
     return { mesh, look: slot.look, kind: `${slot.look.kind ?? 'plain'}|${m.side}|${m.isMeshStandardMaterial ? m.envMapIntensity : 1}|${m.polygonOffset ? m.polygonOffsetFactor + '|' + m.polygonOffsetUnits : ''}`, slot: slot.at, copies, verts: p.count * copies, tris, x: S.center.x, y: S.center.y, z: S.center.z, r: S.radius, near: slot.look.pictures ? this.o.nearPictures : this.o.near, vert: 0, page: null, in: false, want: false, dead: false, geometry: g, material: m, made: i.isInstancedMesh ? i.instanceMatrix.version : 0, tinted: i.instanceColor?.version ?? 0, count: copies, place: Float64Array.from(e) };
   }
   private *scan(): Generator<void, void> {
-    const stack: THREE.Object3D[] = [...this.o.roots()]; let n = 0;
+    const stack: THREE.Object3D[] = [...this.o.roots()]; let n = 0, added = 0;
     while (stack.length) {
       const x = stack.pop()!; if (x.userData.dynamicInstanced) continue; for (const c of x.children) stack.push(c); if ((++n & 63) === 0) yield;
       const m = x as THREE.Mesh; if (!m.isMesh || this.known.has(m)) continue; this.known.add(m); const t = this.fits(m); if (!t) { this.stats.left++; continue; }
       (m as Held).__farThing = t; this.stats.things++; const s = this.o.cell * (t.r > this.o.cell * 0.75 ? 8 : 1), cx = Math.floor(t.x / s), cz = Math.floor(t.z / s), k = s + ':' + cx + ',' + cz; let c = this.cells.get(k); if (!c) this.cells.set(k, c = { x: (cx + 0.5) * s, z: (cz + 0.5) * s, y: t.y, r: s * 0.71, loose: new Map() });
-      const l = c.loose.get(t.kind); if (l) l.push(t); else c.loose.set(t.kind, [t]); yield;
+      const l = c.loose.get(t.kind); if (l) l.push(t); else c.loose.set(t.kind, [t]); if ((++added & 15) === 0) yield;
     }
   }
 

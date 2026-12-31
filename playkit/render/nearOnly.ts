@@ -102,8 +102,9 @@ export class NearOnly {
     const n = m.instanceMatrix.count, spots = new Float32Array(n * 4); let made = -1, colour = m.instanceColor?.version ?? 0, count = -1;
     const read = function* (): Generator<void, void> { for (let k = 0; k < m.count; k++) { if (k % 2000 === 1999) yield; one.fromArray(m.instanceMatrix.array, k * 16).premultiply(m.matrixWorld); c.copy(ball.center).applyMatrix4(one); spots[k * 4] = c.x; spots[k * 4 + 1] = c.y; spots[k * 4 + 2] = c.z; const e = one.elements, x = across(e, 0, size.x), y = across(e, 4, size.y), z = across(e, 8, size.z), wide = x + y + z - Math.max(x, y, z) - Math.min(x, y, z); spots[k * 4 + 3] = Math.min(pieceMost, ball.radius * one.getMaxScaleOnAxis() / tiny, Math.max(250, wide / thin)); } if (made >= 0) h.moves++; made = m.instanceMatrix.version; count = m.count; };
     yield* read();
-    const stand = new THREE.InstancedMesh(g, m.material, 1); stand.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16); stand.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    if (m.instanceColor) { stand.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * m.instanceColor.itemSize), m.instanceColor.itemSize); stand.instanceColor.setUsage(THREE.DynamicDrawUsage); }
+    const stand = new THREE.InstancedMesh(g, m.material, 1); stand.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16);
+    stand.userData.staticInstances = true; // Instances are fixed world geometry merely repacked by distance: share shaders & upload strictly on needsUpdate!
+    if (m.instanceColor) { stand.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * m.instanceColor.itemSize), m.instanceColor.itemSize); }
     stand.frustumCulled = false; stand.count = 0;
     const h: Held = { place: m.matrixWorld.clone(), mesh: m, stand, at: new THREE.Vector3(), fresh: false, mask: m.layers.mask, moves: 0, bytes: n * (80 + (m.instanceColor ? 12 : 0)), full: (g.index ? g.index.count : g.attributes.position.count) / 3 * m.count,
       stale: () => m.instanceMatrix.version !== made || m.count !== count || (m.instanceColor?.version ?? 0) !== colour,
@@ -124,7 +125,8 @@ export class NearOnly {
   private *merged(m: THREE.Mesh): Generator<void, Held> {
     const { cell, perTall, least, most } = this.o, g = m.geometry, sq = yield* sortSquares(g.index?.array ?? null, g.attributes.position, m.matrixWorld, cell), near = new THREE.BufferGeometry();
     for (const [k, a] of Object.entries(g.attributes)) near.setAttribute(k, a);                         // the points are shared, only the list of triangles is its own
-    const list = g.attributes.position.count > 65535 ? new Uint32Array(sq.order.length) : new Uint16Array(sq.order.length), index = new THREE.BufferAttribute(list, 1); index.setUsage(THREE.DynamicDrawUsage); near.setIndex(index); near.boundingSphere = g.boundingSphere!.clone(); near.setDrawRange(0, 0);
+    const listLen = (sq.order.length + 1) & ~1;
+    const list = g.attributes.position.count > 65535 ? new Uint32Array(sq.order.length) : new Uint16Array(listLen), index = new THREE.BufferAttribute(list, 1); near.setIndex(index); near.boundingSphere = g.boundingSphere!.clone(); near.setDrawRange(0, 0);
     const stand = new THREE.Mesh(near, m.material), n = sq.from.length - 1, reach = new Float32Array(n); for (let s = 0; s < n; s++) reach[s] = Math.min(most, Math.max(least, (sq.box[s * 6 + 4] - sq.box[s * 6 + 1]) * perTall));
     stand.frustumCulled = false; let shape = (g.attributes.position as THREE.BufferAttribute).version;
     return { place: m.matrixWorld.clone(), mesh: m, stand, at: new THREE.Vector3(), fresh: false, mask: m.layers.mask, moves: 0, bytes: sq.order.byteLength + list.byteLength, full: sq.order.length / 3,
@@ -132,7 +134,8 @@ export class NearOnly {
       fill: (p, margin) => {
         shape = (g.attributes.position as THREE.BufferAttribute).version; let q = 0;
         for (let s = 0; s < n; s++) if (boxDistance(sq.box, s * 6, p) < reach[s] + margin) { list.set(sq.order.subarray(sq.from[s], sq.from[s + 1]), q); q += sq.from[s + 1] - sq.from[s]; }
-        near.setDrawRange(0, q); stand.visible = q > 0; index.clearUpdateRanges(); index.addUpdateRange(0, q); if (q) index.needsUpdate = true;
+        const qUpload = list instanceof Uint16Array ? Math.min(list.length, (q + 1) & ~1) : q;
+        near.setDrawRange(0, q); stand.visible = q > 0; index.clearUpdateRanges(); index.addUpdateRange(0, qUpload); if (q) index.needsUpdate = true;
       } };
   }
 

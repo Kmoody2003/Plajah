@@ -11,6 +11,12 @@ export class Ranges {
   constructor(readonly capacity: number) { this.free = capacity > 0 ? [[0, capacity]] : []; }
 
   get used(): number { return this.usedCount; }
+  /** one past the highest taken index (0 when empty): lets GPU culling skip freed tail space */
+  get high(): number {
+    if (this.usedCount === 0) return 0;
+    const last = this.free[this.free.length - 1];
+    return last && last[0] + last[1] === this.capacity ? last[0] : this.capacity;
+  }
   /** the longest run that can still be taken */
   get largest(): number { let m = 0; for (const f of this.free) if (f[1] > m) m = f[1]; return m; }
 

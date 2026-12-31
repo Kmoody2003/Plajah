@@ -114,7 +114,7 @@ export function buildMetroTrack(plans: MetroTrackPlan[], mats: { rail: THREE.Mat
         const p = at(P, from + (k + 0.5) * every / 10); v.set(p.x + p.nx * lat, p.y + part.y, p.z + p.nz * lat); cx += v.x; cz += v.z;
         im.setMatrixAt(k - a, new THREE.Matrix4().compose(v, q.setFromAxisAngle(up, Math.atan2(p.tx, p.tz)), one));
       }
-      im.receiveShadow = true; im.computeBoundingSphere(); group.add(im); near.push({ m: im, cx: cx / (b - a), cz: cz / (b - a) });
+      im.receiveShadow = true; im.userData.maxDist = 420; im.computeBoundingSphere(); group.add(im); near.push({ m: im, cx: cx / (b - a), cz: cz / (b - a) });
     }
   };
   for (const plan of plans) {

@@ -144,7 +144,8 @@ export function openOnlineMultiplayerHub(session: OnlineSessionManager, hooks: L
   };
   syncTabs();
 
-  void RealtimeClient.enabled(hooks.apiBase).then((on) => {
+  // Pressing a button before this answers waits for it: guessing "no server" put players in an empty world marked online.
+  const serverChecked = RealtimeClient.enabled(hooks.apiBase).then((on) => {
     serverAvailable = on;
     srvBadge.textContent = on ? '● PLAJAH REALTIME LIVE' : '● LOCAL MULTI-TAB SYNC';
     srvBadge.style.color = on ? '#00f5a0' : '#FF8C00';
@@ -247,6 +248,7 @@ export function openOnlineMultiplayerHub(session: OnlineSessionManager, hooks: L
 
   const startRace = async (how: ServerRaceJoin) => {
     session.setDriverName(callsignInput.value);
+    await serverChecked;
     if (!serverAvailable) {
       session.joinOnlineRace(selectedCircuit);
       el.remove();
@@ -270,11 +272,16 @@ export function openOnlineMultiplayerHub(session: OnlineSessionManager, hooks: L
 
   const startOpenWorld = async (how: ServerRaceJoin) => {
     session.setDriverName(callsignInput.value);
+    if (how === 'quick' && session.mode === 'persistent_world' && session.rt?.phase === 'running') {   // already in it (the player went back to the menu): just drive
+      el.remove(); hooks.onEnterOpenWorld?.(); return;
+    }
+    status.textContent = 'Connecting…';
+    await serverChecked;
     if (!serverAvailable) {
       session.connectPersistentWorld();
       el.remove();
       hooks.onEnterOpenWorld?.();
-      hooks.onBanner(`ONLINE OPEN WORLD · CONNECTED AS ${session.profile.driverName}`, 'ok');
+      hooks.onBanner('ONLINE IS NOT AVAILABLE RIGHT NOW · DRIVING SOLO', 'ok');
       return;
     }
     status.textContent = 'Joining Ironport 32-player Open World shard…';

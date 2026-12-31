@@ -23,7 +23,13 @@ function normalise(g: THREE.BufferGeometry, colours: boolean): THREE.BufferGeome
   const src = g.getAttribute('position'), n = src.count, out = new THREE.BufferGeometry();
   const copy = (name: string, size: number, fallback: number): THREE.BufferAttribute => {
     const a = g.getAttribute(name), arr = new Float32Array(n * size);
-    for (let i = 0; i < n; i++) for (let c = 0; c < size; c++) arr[i * size + c] = a ? a.getComponent(i, c) : fallback;
+    if (!a) {
+      if (fallback !== 0) arr.fill(fallback);
+    } else if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.itemSize === size && a.array instanceof Float32Array) {
+      arr.set(a.array.subarray(0, n * size));
+    } else {
+      for (let i = 0; i < n; i++) for (let c = 0; c < size; c++) arr[i * size + c] = a.getComponent(i, c);
+    }
     return new THREE.BufferAttribute(arr, size);
   };
   out.setAttribute('position', copy('position', 3, 0));
@@ -195,7 +201,7 @@ export class CityBatches {
 }
 
 interface Entry { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
-interface Bucket { material: THREE.Material; castShadow: boolean; maxDist: number; items: Entry[]; cx: number; cz: number; cellSize: number; drawKey: string; merge: () => void; meshes: THREE.Mesh[]; drops: (() => void)[] }
+interface Bucket { material: THREE.Material; castShadow: boolean; maxDist: number; items: Entry[]; cx: number; cz: number; cellSize: number; drawKey: string; merge: () => void; meshes: THREE.Mesh[]; drops: (() => void)[]; sortDist?: number }
 
 /**
  * WebGPU-friendly spatial-cell static city merger: instead of 100+ per-model InstancedMeshes
@@ -213,6 +219,9 @@ export class CityCellBatches {
   private merged: Bucket[] = [];
   private ref: { x: number; z: number } | null = null;
   private reach = Infinity;
+  private prevReach = Infinity;
+  private lastKeepX = 0;
+  private lastKeepZ = 0;
   private ticks = 0;
   private idleWaiters: Array<() => void> = [];
   private clearNorm: Array<() => void> = [];
@@ -414,26 +423,43 @@ export class CityCellBatches {
     if (this.pumping) return;
     this.pumping = true;
     let t0 = performance.now(), budget = budgetFor(16);
+    // Pre-sort queue descending by min distSq (closest at tail -> O(1) pop instead of O(N^2) linear scan!)
+    let sortedLen = -1, sortRx = NaN, sortRz = NaN, sortFx = NaN, sortFz = NaN, sortHasR = false, sortHasF = false;
+    const ensureSorted = (f: { x: number; z: number } | null, r: { x: number; z: number } | null): void => {
+      const hasF = !!f, hasR = !!r;
+      const moved = hasF !== sortHasF || hasR !== sortHasR
+        || (f && ((f.x - sortFx) ** 2 + (f.z - sortFz) ** 2 > 14400))
+        || (r && ((r.x - sortRx) ** 2 + (r.z - sortRz) ** 2 > 14400));
+      if (this.queue.length > sortedLen || moved) {
+        for (let i = 0; i < this.queue.length; i++) {
+          const q = this.queue[i];
+          q.sortDist = (f || r) ? Math.min(f ? this.distSq(q, f) : Infinity, r ? this.distSq(q, r) : Infinity) : 0;
+        }
+        if (f || r) this.queue.sort((a, b) => (b.sortDist ?? 0) - (a.sortDist ?? 0));
+        sortedLen = this.queue.length;
+        sortHasF = hasF; sortHasR = hasR;
+        sortFx = f ? f.x : NaN; sortFz = f ? f.z : NaN;
+        sortRx = r ? r.x : NaN; sortRz = r ? r.z : NaN;
+      }
+    };
     while (this.queue.length) {
       const f = this.focus(), r = this.ref;
-      let at = 0, best = Infinity;
-      if (f || r) for (let i = 0; i < this.queue.length; i++) {
-        const q = this.queue[i], d = Math.min(f ? this.distSq(q, f) : Infinity, r ? this.distSq(q, r) : Infinity);
-        if (d < best) { best = d; at = i; }
-      }
+      ensureSorted(f, r);
+      const b = this.queue[this.queue.length - 1];
+      const best = (f || r) ? Math.min(f ? this.distSq(b, f) : Infinity, r ? this.distSq(b, r) : Infinity) : Infinity;
       if (best > this.reach * this.reach && best !== Infinity) break;   // the nearest square left is out of reach: wait for the camera (update restarts this)
-      const b = this.queue[at];
-      this.queue[at] = this.queue[this.queue.length - 1];
       this.queue.pop();
+      sortedLen = Math.min(sortedLen, this.queue.length);
       try { b.merge(); } catch (e) { console.warn('CityCellBatches: skipped cell', e); }
-      if (this.nearWaiters.length && !this.nearLeft()) for (const r of this.nearWaiters.splice(0)) r();
       if (this.queue.length && performance.now() - t0 >= budget) {
-        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        if (this.nearWaiters.length && !this.nearLeft()) for (const w of this.nearWaiters.splice(0)) w();
+        await new Promise<void>((res) => requestAnimationFrame(() => res()));
         const now = performance.now();
         budget = budgetFor(now - t0);
         t0 = now;
       }
     }
+    if (this.nearWaiters.length && !this.nearLeft()) for (const w of this.nearWaiters.splice(0)) w();
     this.pumping = false;
     this.nearOnly.waiting = this.queue.length;
     for (const c of this.clearNorm) c();
@@ -466,8 +492,14 @@ export class CityCellBatches {
 
   update(camera: THREE.Camera, viewDist = this.viewDist, shadowDist = this.shadowDist): void {
     (this.ref ??= { x: 0, z: 0 }).x = camera.position.x; this.ref.z = camera.position.z;
+    const prevReach = this.prevReach;
     this.reach = Number.isFinite(viewDist) ? viewDist + this.keepMargin : Infinity;
-    if (++this.ticks % 20 === 0) this.keepNear();
+    this.prevReach = this.reach;
+    const dxKeep = camera.position.x - this.lastKeepX, dzKeep = camera.position.z - this.lastKeepZ;
+    if (++this.ticks % 20 === 0 || this.reach < prevReach || dxKeep * dxKeep + dzKeep * dzKeep > 400 * 400) {
+      this.lastKeepX = camera.position.x; this.lastKeepZ = camera.position.z;
+      this.keepNear();
+    }
     if (!this.cells.length && !this.paged.length) return;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);

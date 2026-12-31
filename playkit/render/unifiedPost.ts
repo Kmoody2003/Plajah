@@ -16,7 +16,7 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  colorToDirection, directionToColor, float, length, luminance, max, metalness, mix, mrt,
+  colorToDirection, directionToColor, float, length, luminance, max, metalness, min, mix, mrt,
   normalView, output, pass, reference, renderGroup, renderOutput, roughness, rtt, sample, screenUV,
   smoothstep, texture3D, uniform, vec2, vec3, vec4, velocity,
 } from 'three/tsl';
@@ -35,6 +35,9 @@ import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { contactShadow, type ContactShadowOptions } from './contactShadow';
 import { aerialPerspective, type AerialPerspectiveParams } from './aerialPerspective';
+import type { AirVolume } from './airVolume';
+import type { PlajahCameraEngine } from '../camera/cameraEngine';
+import { applyCameraDisplayAndSensorTsl, applyCameraOpticsHdrTsl } from '../camera/cameraPostTsl';
 
 export type PlaykitLutPreset = 'elderwood-still' | 'fable-warm' | 'era-clash-cinema' | 'cyber-neon' | 'neutral';
 
@@ -53,6 +56,8 @@ export interface PlaykitPostLook {
   bloomStrength?: number;
   bloomRadius?: number;
   bloomThreshold?: number;
+  /** the brightest a pixel may be for its glow (HDR, before tone mapping): the sun mirrored in a car's window holds hundreds, and lit a white ball round itself */
+  bloomCeiling?: number;
   /** how much light the corners lose, 0..1 (default 0.35) */
   vignette?: number;
 }
@@ -68,6 +73,10 @@ export interface PlaykitPostOptions {
   contactShadow?: ContactShadowOptions & { dir: THREE.Vector3 };
   /** Height fog + aerial perspective from the depth buffer (WebGPU); drive it each frame with handle.setAerial(). */
   aerial?: boolean;
+  /** Shared 3D froxel air volume (Step 3: sun shafts, headlight beams, lamp halos, fog banks; 1 trilinear 3D tap, 0 new render passes). */
+  airVolume?: AirVolume | null;
+  /** Shared Plajah Camera & Lenses + Color Science Engine (Steps 7 & 8: lens flare/starburst, cos^4 vignette, sensor noise, wide-gamut picture render; 0 new render passes). */
+  cameraEngine?: PlajahCameraEngine | null;
   /** Enable additive Screen-Space Reflections on rivers, puddles & wet stone (default false unless high/opt-in). */
   ssr?: boolean;
   ssrScale?: number;
@@ -310,6 +319,8 @@ export function createPlaykitPostPipeline(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const toInternalRtt = (node: any, scale = 1) => {
       const t = rtt(node as never);
+      // Render once per frame (matching PassNode, GTAO, GaussianBlur, TemporalUpscale) instead of re-evaluating on every nested post render!
+      t.updateBeforeType = THREE.NodeUpdateType.FRAME;
       const origUpdate = t.updateBefore.bind(t);
       t.updateBefore = (frame) => {
         const w = Math.max(1, Math.round(sceneRT.width * scale));
@@ -345,6 +356,10 @@ export function createPlaykitPostPipeline(
     if (ap) {
       lit = ap.apply(lit);
       activePasses.push('aerial');
+    }
+    if (opts.airVolume && !dbg.includes('noair')) {
+      lit = opts.airVolume.apply(lit, depthTex, camera);
+      activePasses.push('air-volume');
     }
 
     // 2. Optional Additive Screen-Space Reflections (era-clash-3d rule: additive so reflections never punch dark blobs!)
@@ -390,8 +405,10 @@ export function createPlaykitPostPipeline(
 
     // 4. Bloom (Full 5-mip UnrealBloom or Lean quarter-res iGPU Gaussian)
     let bloomStrengthControl: { value: number } | null = null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const glowIn: any = look.bloomCeiling ? vec4(c.rgb.mul((min as any)(float(1), float(look.bloomCeiling).div((max as any)(luminance(c.rgb), float(1e-3))))), 1) : c;
     if (bloomMode === 'full') {
-      const glow = bloom(c, look.bloomStrength ?? 0.45, look.bloomRadius ?? 0.5, look.bloomThreshold ?? 0.82);
+      const glow = bloom(glowIn, look.bloomStrength ?? 0.45, look.bloomRadius ?? 0.5, look.bloomThreshold ?? 0.82);
       bloomStrengthControl = glow.strength;
       c = c.add(glow.rgb);
       activePasses.push('bloom:full');
@@ -399,7 +416,7 @@ export function createPlaykitPostPipeline(
       const uLean = uniform(look.bloomStrength ?? 0.36);
       bloomStrengthControl = uLean;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const bright = vec4((max as any)(c.rgb.sub(float(look.bloomThreshold ?? 0.9)), float(0)), 1);
+      const bright = vec4((max as any)(glowIn.rgb.sub(float(look.bloomThreshold ?? 0.9)), float(0)), 1);
       // Step 1 texel, not 2: GaussianBlurNode taps at uv ± dir·i texels, so a 2-texel stride only ever lands on texel centres of one parity. A glint
       // one quarter-res texel wide then lit every other column/row: the vertical bars / checker around sun glints (period 8 internal px).
       // sigma 9 at stride 1 keeps the old reach (sd ~7 texels, 20-texel extent); 41 taps a pass at quarter res instead of 21.
@@ -425,7 +442,7 @@ export function createPlaykitPostPipeline(
     // 5b. Optional stylize stage (drawn looks: ink, paper, erasure fields, or Apex direct-texture CAS/haze/rain!)
     if (opts.stylize && !dbg.includes('nostylize')) {
       try {
-        const directTex = (!useAo && !useSsr && !rays && !bloomMode) ? colorTex : undefined;
+        const directTex = (!useAo && !useSsr && !rays && !bloomMode && !opts.airVolume) ? colorTex : undefined;
         c = opts.stylize({ color: c, depth: depthTex, normal: sceneNormal, camera, sourceTex: directTex, internalRtt: opts.stylizeInternalRtt ? (n: unknown) => toInternalRtt(n) : undefined }).rgb;
         activePasses.push(directTex ? 'stylize:direct' : 'stylize');
       } catch (err) {
@@ -433,8 +450,16 @@ export function createPlaykitPostPipeline(
       }
     }
 
-    // 6. Gentle optical vignette
-    const vig = smoothstep(float(0.95), float(0.35), length(screenUV.sub(vec2(0.5, 0.5))).mul(1.25)).mul(look.vignette ?? 0.35).add(1 - (look.vignette ?? 0.35));
+    // 5c. Plajah Camera Engine Stage A — Scene-Linear HDR Optics (depth-occluded lens flare ghosts, starburst, anamorphic streaks, halation; 0 extra render passes!)
+    const camEngine = opts.cameraEngine && !dbg.includes('nocamera') ? opts.cameraEngine : null;
+    if (camEngine) {
+      c = applyCameraOpticsHdrTsl(c, depthTex, screenUV, camEngine.uniforms);
+      activePasses.push('camera-optics');
+    }
+
+    // 6. Gentle optical vignette (yields to physical cos^4(theta) lens falloff when Plajah Camera Engine is enabled so corners never double-darken)
+    const vigRaw = smoothstep(float(0.95), float(0.35), length(screenUV.sub(vec2(0.5, 0.5))).mul(1.25)).mul(look.vignette ?? 0.35).add(1 - (look.vignette ?? 0.35));
+    const vig = camEngine ? mix(vigRaw, float(1.0), camEngine.uniforms.uEnabled) : vigRaw;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let composed: any = vec4(c.rgb.mul(vig), float(1.0));
 
@@ -486,16 +511,30 @@ export function createPlaykitPostPipeline(
       }
     }
 
-    // 8. Display-referred Tone Mapping + 33^3 Filmic 3D LUT (exact Era Clash order so HDR never clips in LUT!)
+    // 8. Display-referred Tone Mapping + 33^3 Filmic 3D LUT + Plajah Camera Color Science & Sensor Finish (0 extra render passes!)
     const initialPreset = look.lutPreset ?? opts.lutPreset ?? 'elderwood-still';
     const lutTexNode = texture3D(getPlaykitLutTexture(initialPreset));
     const lutAmount = uniform(useLut ? (look.lutStrength ?? opts.lutStrength ?? 0.52) : 0);
-    if (useLut) {
+    if (useLut || camEngine) {
       pipeline.outputColorTransform = false;
-      composed = renderOutput(composed);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      composed = lut3D(composed as any, lutTexNode as any, LUT_SIZE, lutAmount as any);
-      activePasses.push(`lut:${initialPreset}`);
+      const resolvedHdr: any = composed.rgb;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let legacyDisplay: any = renderOutput(composed);
+      if (useLut) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        legacyDisplay = lut3D(legacyDisplay as any, lutTexNode as any, LUT_SIZE, lutAmount as any);
+        activePasses.push(`lut:${initialPreset}`);
+      }
+      if (camEngine) {
+        composed = vec4(
+          applyCameraDisplayAndSensorTsl(resolvedHdr, legacyDisplay.rgb, screenUV, camEngine.uniforms),
+          float(1.0),
+        );
+        activePasses.push('camera-color');
+      } else {
+        composed = legacyDisplay;
+      }
     }
 
     pipeline.outputNode = composed;

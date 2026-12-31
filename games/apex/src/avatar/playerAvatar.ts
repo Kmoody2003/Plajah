@@ -315,7 +315,9 @@ function pose(driverGroup: THREE.Object3D, st: Seated, wheel: THREE.Object3D | n
 export function updatePlayerDriver(driverGroup: THREE.Object3D, firstPerson: boolean, wheel?: THREE.Object3D | null, dt = 1 / 60, every = 0, lean = false): boolean {
   const st = seat(driverGroup);
   if (!st) return !firstPerson;
-  figureFar(st, lean && every > 0);
+  // In chase camera (every > 0), fine facial/shoe sub-meshes behind the rear window (teeth, tongue, lashes, brows, watch, soles)
+  // are invisible yet cost ~40 skinned/morphed draw calls every frame on desktop too; cockpit/photo/countdown keep every === 0!
+  figureFar(st, every > 0 || (lean && every > 0));
   st.due = (st.due ?? 0) + dt;
   if (st.due < every && st.first === firstPerson) return true;
   pose(driverGroup, st, wheel, firstPerson);

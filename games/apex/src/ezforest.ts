@@ -748,42 +748,40 @@ export class EzTreeField {
     const actualR = cappedOut ? Math.min(R, Math.sqrt(farthestDrawnD2)) : R;
     this.coverR = actualR - ENV_LAG;
     syncEnvelope();
+    const markInst = (im: THREE.InstancedMesh, count: number): void => {
+      im.instanceMatrix.clearUpdateRanges();
+      im.instanceMatrix.addUpdateRange(0, count * 16);
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) {
+        im.instanceColor.clearUpdateRanges();
+        im.instanceColor.addUpdateRange(0, count * 3);
+        im.instanceColor.needsUpdate = true;
+      }
+    };
     for (let i = 0; i < this.sets.length; i++) {
       this.sets[i].atlas?.finish();
       for (const pair of this.sets[i].buckets) for (const im of pair) {
         im.visible = im.count > 0;
-        if (im.visible) {
-          im.instanceMatrix.needsUpdate = true;
-          if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        }
+        if (im.visible) markInst(im, im.count);
       }
       const scCount = sFill[i];
       for (const im of this.sets[i].shadowMeshes) {
         im.count = scCount;
         im.visible = scCount > 0;
-        if (scCount > 0) {
-          im.instanceMatrix.needsUpdate = true;
-          if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        }
+        if (scCount > 0) markInst(im, scCount);
       }
       const set = this.sets[i];
       const far = set.far;
       if (far) {
         far.count = set.farCount;
         far.visible = far.count > 0;
-        if (far.visible) {
-          far.instanceMatrix.needsUpdate = true;
-          if (far.instanceColor) far.instanceColor.needsUpdate = true;
-        }
+        if (far.visible) markInst(far, far.count);
       }
       for (const im of set.meshes) {
         const c = im === set.meshes[0] ? fill[i] : fill[i] - set.farCount;
         im.count = c;
         im.visible = c > 0;
-        if (c > 0) {
-          im.instanceMatrix.needsUpdate = true;
-          if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        }
+        if (c > 0) markInst(im, c);
       }
     }
     this.count = total; groveChanged();

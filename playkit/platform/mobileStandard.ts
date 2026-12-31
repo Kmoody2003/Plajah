@@ -21,6 +21,7 @@
 //      - Real-time Android thermal + `onTrimMemory` eviction hooks (`onMemoryPressure`, `onThermalChange`)
 
 import { PlaykitNpuRuntime, type NpuCapabilities } from './npuRuntime';
+import { requestWindowsGamePriority } from './workerBudget';
 
 export type SiliconClass =
   | 'desktop-discrete'
@@ -1032,6 +1033,7 @@ export const PlajahAndroidRuntimeBridge = {
   },
 
   async enterGameSession(opts: { gameId: string; targetFps?: 60 | 120 | 30; lockLandscape?: boolean; immersive?: boolean }): Promise<void> {
+    requestWindowsGamePriority(true, opts.gameId);
     const plugin = getCapacitorPlugin('PlajahGameRuntime');
     if (!plugin?.enterGameSession) return;
     try {
@@ -1061,6 +1063,7 @@ export const PlajahAndroidRuntimeBridge = {
   },
 
   async leaveGameSession(): Promise<void> {
+    requestWindowsGamePriority(false);
     const plugin = getCapacitorPlugin('PlajahGameRuntime');
     if (!plugin?.leaveGameSession) return;
     try { await plugin.leaveGameSession(); } catch { /* ignore */ }

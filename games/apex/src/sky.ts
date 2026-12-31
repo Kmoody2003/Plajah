@@ -159,6 +159,10 @@ export interface SkyState {
   /** 0..1: a clear high sun. The photograph then stands alone, without the drawn sky and wide sun glow that washed it out */
   clearDay?: number;
   city?: number; glowA?: THREE.Vector3; glowB?: THREE.Vector3;
+  /** Step 2 (physicalSky.ts): 1 = Hillaire Sky-View LUT active, 0 = legacy (?physsky=0 off switch) */
+  physLutOn?: number;
+  /** 1 = preserve photographic clouds over the physical sky, 0 = pure physical sky dome (?skyphoto=0) */
+  photoClouds?: number;
 }
 
 export class Sky {
@@ -358,6 +362,7 @@ export class Sky {
   /** use this texture for a named panorama instead of its file, and how much procedural sky is mixed over it (1 = the usual) */
   override(name: string, t: THREE.Texture): void { this.tex[name] = t; }
   setPhysicalMix(k: number): void { const u = this.tslSky?.debug.uPhysK; if (u) u.value = k; }
+  setPhysicalSkyTexture(t: THREE.Texture): void { this.tslSky?.setPhysicalSkyTexture(t); }
   private load(name: string, cb: (t: THREE.Texture) => void): void {
     if (this.tex[name]) { cb(this.tex[name]); return; }
     this.loader.load(TEX + (FILE[name] ?? name) + '.jpg', (t) => {

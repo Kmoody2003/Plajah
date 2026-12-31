@@ -68,12 +68,12 @@ export function lightAsSkin(mat: THREE.MeshPhysicalNodeMaterial, opts: { curve: 
       // (three's own light has already given up what its sheen takes: what is taken back out here must be the same, or a face loses light it never had)
       const kept: N = model.sheen === true ? float(1).sub(max((sheen as N).r, max((sheen as N).g, (sheen as N).b)).mul(max(sheenShare(dot(fine, positionViewDirection)), sheenShare(dot(fine, L))))) : float(1);
       input.reflectedLight.directDiffuse.addAssign(input.lightColor.mul(diffuseContribution).mul(lit.sub(was)).mul(kept).mul(on).div(Math.PI));
-      // the broad layer under the tight one, and the down
-      const broad: N = BRDF_GGX({ lightDirection: L, f0: vec3(0.028), f90: float(1), roughness: clamp((roughness as N).mul(1.7), 0.05, 1.0) } as never);
+      // Energy-conserving dual-lobe dermal specular (tight oil lobe + broad velvety lobe; total <= 0.72 so sunlit skin never looks plastic!)
+      const broad: N = BRDF_GGX({ lightDirection: L, f0: vec3(0.024), f90: float(0.85), roughness: clamp((roughness as N).mul(1.65), 0.35, 1.0) } as never);
       // a face's own shadow falls a whole triangle at a time, right where light grazes and shine is strongest: a saw's edge of glare down a forehead.
       // Shine is gone before the shadow line, as it is on real skin, whose roughness shades itself there
       const clear: N = smoothstep(0.08, 0.55, dot(smooth, L));
-      out.directSpecular.assign(mix(out.directSpecular, shone.add(out.directSpecular.sub(shone).mul(0.7).mul(clear)).add(input.lightColor.mul(was).mul(broad).mul(0.4).mul(clear)), on));
+      out.directSpecular.assign(mix(out.directSpecular, shone.add(out.directSpecular.sub(shone).mul(0.44).mul(clear)).add(input.lightColor.mul(was).mul(broad).mul(0.26).mul(clear)), on));
       for (const [now, was0] of more) now.assign(mix(now, was0.add(now.sub(was0).mul(clear)), on));
       const graze: N = pow(float(1).sub(clamp(dot(smooth, positionViewDirection), 0.0, 1.0)), 4.0);
       input.reflectedLight.directDiffuse.addAssign(input.lightColor.mul(max(lit.g, 0.0)).mul(graze).mul(on).mul(opts.down ?? float(0)).mul(vec3(0.05, 0.045, 0.04)));

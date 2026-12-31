@@ -174,9 +174,9 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
         }
       }
       // rain runoff from the top ridge down both faces
-      for (let i = 0; i < 26; i++) {
-        const x = rnd() * W, w = 3 + rnd() * 14, len = my(0.15 + rnd() * 0.6);
-        ctx.fillStyle = `rgba(68,66,60,${0.05 + rnd() * 0.1})`;
+      for (let i = 0; i < 42; i++) {
+        const x = rnd() * W, w = 3 + rnd() * 16, len = my(0.22 + rnd() * 0.72);
+        ctx.fillStyle = `rgba(54,50,44,${0.08 + rnd() * 0.14})`;
         ctx.fillRect(x, H * 0.5 - len, w, len * 2);
       }
       // footing grime / road-contact band above the buried apron (both faces)
@@ -186,11 +186,11 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
         ctx.fillStyle = gr; ctx.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
       }
       // tyre scuffs at wheel height
-      for (let i = 0; i < 14; i++) {
-        const x = rnd() * W, len = mx(0.3 + rnd() * 1.2), h = my(0.015 + rnd() * 0.04);
-        const side = rnd() < 0.5 ? 0.24 + rnd() * 0.14 : 0.62 + rnd() * 0.14, a = 0.08 + rnd() * 0.22;
-        ctx.fillStyle = `rgba(26,25,24,${a})`; ctx.fillRect(x, side * H, len, h);
-        rCtx.fillStyle = `rgba(150,150,150,${a * 1.4})`; rCtx.fillRect(x, side * H, len, h);
+      for (let i = 0; i < 26; i++) {
+        const x = rnd() * W, len = mx(0.35 + rnd() * 1.45), h = my(0.018 + rnd() * 0.052);
+        const side = rnd() < 0.5 ? 0.22 + rnd() * 0.16 : 0.60 + rnd() * 0.16, a = 0.14 + rnd() * 0.28;
+        ctx.fillStyle = `rgba(20,20,22,${a})`; ctx.fillRect(x, side * H, len, h);
+        rCtx.fillStyle = `rgba(115,115,115,${Math.min(1, a * 1.6)})`; rCtx.fillRect(x, side * H, len, h);
       }
       // the chamfered joint between precast sections (at u = 0) and the two lifting slots near each footing
       ctx.fillStyle = 'rgba(38,37,34,0.7)'; ctx.fillRect(0, 0, 8, H);
@@ -279,8 +279,8 @@ export function buildJerseyBarrierRibbon(
 ): THREE.Mesh | null {
   // True F-shape concrete Jersey profile: bottom root apron sinks 0.32 m into ground so barriers never hover on slopes
   const prof: [number, number][] = [
-    [-0.31, -0.32], [-0.31, 0.08], [-0.25, 0.34], [-0.12, 0.92],
-    [0.12, 0.92], [0.25, 0.34], [0.31, 0.08], [0.31, -0.32],
+    [-0.31, -0.75], [-0.31, 0.08], [-0.25, 0.34], [-0.12, 0.92],
+    [0.12, 0.92], [0.25, 0.34], [0.31, 0.08], [0.31, -0.75],
   ];
   const pn = prof.length;
   const cum = [0];
@@ -339,7 +339,7 @@ export function buildJerseyBarrierRibbon(
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = name;
   mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = true; mesh.userData.nearOnly = true;
   return mesh;
 }
 

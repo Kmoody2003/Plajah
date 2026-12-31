@@ -11,7 +11,7 @@
 // shader+material: an object with the current version holds the current values.
 // A still object that cannot skip (it is the lead, often because nothing shares its shader, or its version is old) takes a light check: everything
 // but its place and its vertex buffers.
-// Most of what gets a light check never changes either: once COAST_AFTER checks in a row found nothing, its own values are looked at every fourth picture only. What a picture shares
+// Most of what gets a light check never changes either: once COAST_AFTER checks in a row found nothing, its own values are looked at every eighth picture only. What a picture shares
 // (camera, light, shadow) is still brought up to date every time, and the first change found puts it back on a check every picture.
 //   - moved, new, re-geometried or re-buffered objects always take the full path
 //   - a shader with an update node this file does not know to be the same for all (skinning, morphs, per-object callbacks) never skips; its still objects get the light check
@@ -29,7 +29,7 @@ interface Rec {
 }
 
 export const settledDraws = {
-  installed: false, enabled: true, /** what has not changed for a while is checked every fourth picture */ coast: true,
+  installed: false, enabled: true, /** what has not changed for a while is checked every eighth picture */ coast: true,
   /** check instead of skip: what would have skipped (or been checked lightly) runs in full, and anything that did change is listed in `wrong` (by material) */
   verify: false, wrong: new Map<string, number>(),
   /** since the last read: draws that skipped, light checks, leads in full, and the reasons the others did not */
@@ -38,7 +38,7 @@ export const settledDraws = {
   unsafe: new Map<string, number>(),
 };
 
-const COAST_AFTER = 24;
+const COAST_AFTER = 16;
 const DYNAMIC = 35048;                                                  // DynamicDrawUsage: three uploads these every render, whatever their version
 const SAME_FOR_ALL = new Set<unknown>([materialEnvIntensity, materialEnvRotation, materialRefractionRatio, modelNormalMatrix, modelWorldMatrixInverse]);
 const MATRIX_SCOPES = new Set(['worldMatrix', 'position', 'scale', 'direction', 'radius']);
@@ -49,7 +49,8 @@ function perObject(node: AnyObj): string | null {
   if (SAME_FOR_ALL.has(node) || node.isTextureNode || node.type === 'VelocityNode' || node.isMaterialReferenceNode) return null;
   if (node.type === 'ModelNode') return MATRIX_SCOPES.has(node.scope) ? null : 'ModelNode ' + node.scope;
   if (node.type === 'Object3DNode') return node.object3d && MATRIX_SCOPES.has(node.scope) ? null : 'Object3DNode ' + node.scope;
-  if (node.type === 'ReferenceNode' && node.object !== null && node.object !== undefined) return null;
+  if (node.type === 'RendererReferenceNode') return null;
+  if ((node.type === 'ReferenceNode' || node.type === 'ReferenceBaseNode') && node.object !== null && node.object !== undefined) return null;
   return `${node.type} ${node.name || node.property || ''}`.trim();
 }
 
@@ -191,7 +192,7 @@ export function installSettledDraws(rendererIn: object): boolean {
       for (const group of ro._bindings) if (group.bindings[0]?.groupNode.shared !== true) for (const b of group.bindings) if (b.isStorageBuffer && b.attribute) own.push(b.attribute);
       rec.attributes = ro.attributes;
       rec.buffers = own.map((a) => (a.isInterleavedBufferAttribute ? a.data : a) as { version: number });
-      rec.dynamic = (rec.buffers as AnyObj[]).some((a) => a.usage === DYNAMIC);
+      rec.dynamic = !fastBindingsState.strictAttrVersions && (rec.buffers as AnyObj[]).some((a) => a.usage === DYNAMIC);
     }
     rec.versions = sum(rec.buffers);
     // still = the last finished draw had this matrix too, so the "where it was" matrix of the motion vectors is on the card as well

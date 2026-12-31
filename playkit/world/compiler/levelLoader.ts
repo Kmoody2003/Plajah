@@ -10,6 +10,7 @@
 //   behind a curtain:  await loader.near(x, z, 800);                       // everything within 800 m stands
 //
 // No three.js here.
+import { workerBudget } from '../../platform/workerBudget';
 import { openBlock, type Maker, type Opened, type OpenReply, type OpenRequest } from './levelWorker';
 import type { PlaceSpec } from './placeInstances';
 
@@ -28,8 +29,8 @@ export interface LoaderLimits {
 }
 /** what a device can hold. A headset or a phone keeps the country near the player; a computer the whole level */
 export function limitsFor(d: { phone?: boolean; headset?: boolean; memoryGb?: number }): LoaderLimits {
-  if (d.headset) return { reach: 1600, keep: 3600, ahead: 1 };
-  if (d.phone || (d.memoryGb ?? 8) < 6) return { reach: 2400, keep: 5200, ahead: 2 };
+  if (d.headset) return { reach: 1600, keep: 3600, ahead: 2 };
+  if (d.phone || (d.memoryGb ?? 8) < 6) return { reach: 2400, keep: 5200, ahead: (d.memoryGb ?? 8) >= 6 ? 4 : 2 };
   return { reach: Infinity, keep: Infinity, ahead: 12 };                         // each block waits for a turn of a busy game thread twice (fetched, opened): many at once, or the waiting adds up
 }
 
@@ -72,20 +73,42 @@ export class LevelLoader {
   private at: [number, number] = [0, 0];
   private last?: { x: number; z: number; t: number };
   private waits: { x: number; z: number; r: number; done: () => void }[] = [];
-  private worker?: Worker; private asked = new Map<number, { ok: (o: Opened) => void; no: (e: Error) => void }>(); private nextId = 1;
+  private workers: { w: Worker; busy: number }[] = []; private asked = new Map<number, { ok: (o: Opened) => void; no: (e: Error) => void; slot: { w: Worker; busy: number } }>(); private nextId = 1;
   private ended = false;
   /** cells that could not be loaded: the game builds those itself */
   readonly failed: { layer: string; cell: LevelCell & { id: string } }[] = [];
-  readonly stats = { cells: 0, in: 0, applyMs: 0, longestStepMs: 0, worker: false };
+  readonly stats = { cells: 0, in: 0, applyMs: 0, longestStepMs: 0, worker: false, workers: 0 };
 
-  constructor(private source: LevelSource, private manifest: LevelManifest, layers: LayerSink[], private limits: LoaderLimits = limitsFor({}), o: { /** false: open blocks on this thread; a function: the game's own worker, with its makers */ worker?: boolean | (() => Worker); onFail?: (layer: string, cell: LevelCell & { id: string }) => void } = {}) {
+  constructor(private source: LevelSource, private manifest: LevelManifest, layers: LayerSink[], private limits: LoaderLimits = limitsFor({}), o: { /** false: open blocks on this thread; a function: the game's own worker, with its makers */ worker?: boolean | (() => Worker); /** number of parallel level decode workers (defaults to hardware-aware workerBudget) */ workers?: number; onFail?: (layer: string, cell: LevelCell & { id: string }) => void } = {}) {
     this.onFail = o.onFail;
     for (const layer of layers) this.add(layer);
-    if (o.worker !== false && typeof Worker !== 'undefined') try {
-      this.worker = typeof o.worker === 'function' ? o.worker() : new Worker(new URL('./levelWorker.ts', import.meta.url), { type: 'module', name: 'playkit-level' }); this.stats.worker = true;
-      this.worker.onmessage = (e: MessageEvent<OpenReply>) => { const a = this.asked.get(e.data.id); this.asked.delete(e.data.id); if (e.data.opened) a?.ok(e.data.opened); else a?.no(new Error(e.data.error ?? 'could not open the block')); };
-      this.worker.onerror = () => { this.worker?.terminate(); this.worker = undefined; this.stats.worker = false; for (const a of this.asked.values()) a.no(new Error('level worker stopped')); this.asked.clear(); };
-    } catch { this.worker = undefined; }
+    if (o.worker !== false && typeof Worker !== 'undefined') {
+      const count = Math.max(1, o.workers ?? workerBudget('level'));
+      const mk = typeof o.worker === 'function' ? o.worker : () => new Worker(new URL('./levelWorker.ts', import.meta.url), { type: 'module', name: 'playkit-level' });
+      for (let i = 0; i < count; i++) {
+        try {
+          const w = mk(), slot = { w, busy: 0 };
+          w.onmessage = (e: MessageEvent<OpenReply>) => {
+            const a = this.asked.get(e.data.id);
+            if (!a) return;
+            this.asked.delete(e.data.id);
+            a.slot.busy = Math.max(0, a.slot.busy - 1);
+            if (e.data.opened) a.ok(e.data.opened); else a.no(new Error(e.data.error ?? 'could not open the block'));
+          };
+          w.onerror = () => {
+            slot.w.terminate();
+            const idx = this.workers.indexOf(slot);
+            if (idx >= 0) this.workers.splice(idx, 1);
+            this.stats.workers = this.workers.length;
+            this.stats.worker = this.workers.length > 0;
+            for (const [id, a] of this.asked) if (a.slot === slot) { this.asked.delete(id); a.no(new Error('level worker stopped')); }
+          };
+          this.workers.push(slot);
+        } catch { break; }
+      }
+      this.stats.workers = this.workers.length;
+      this.stats.worker = this.workers.length > 0;
+    }
   }
   /** a layer whose turn comes later than the loader's own start (its materials or its groups were not there yet) */
   add(layer: LayerSink): void {
@@ -132,9 +155,12 @@ export class LevelLoader {
   }
   private open(bytes: Uint8Array, { place, make: m }: LayerSink): Promise<Opened> {
     const make = m && { name: m.name, spec: m.spec };
-    if (!this.worker) return Promise.resolve().then(() => openBlock(bytes, place, make, m?.here).opened);
+    if (!this.workers.length) return Promise.resolve().then(() => openBlock(bytes, place, make, m?.here).opened);
+    let slot = this.workers[0];
+    for (let i = 1; i < this.workers.length; i++) if (this.workers[i].busy < slot.busy) slot = this.workers[i];
     const id = this.nextId++, own = bytes.slice();                             // a copy: the bytes may belong to the pack
-    return new Promise((ok, no) => { this.asked.set(id, { ok, no }); this.worker!.postMessage({ id, bytes: own, place, make } satisfies OpenRequest, [own.buffer]); });
+    slot.busy++;
+    return new Promise((ok, no) => { this.asked.set(id, { ok, no, slot }); slot.w.postMessage({ id, bytes: own, place, make } satisfies OpenRequest, [own.buffer]); });
   }
 
   /** put opened cells into the world for up to `ms` (at least one step, so a full frame cannot stop the level for good). Returns the ms used */
@@ -145,7 +171,7 @@ export class LevelLoader {
       const i = this.current ??= this.best('open'); if (!i) break;
       const t = performance.now();
       try {
-        if (i.state === 'open') { i.state = 'applying'; i.job = i.layer.apply(i.cell, i.opened!) ?? undefined; i.opened = undefined; }
+        if (i.state === 'open') { i.state = 'applying'; const r = i.layer.apply(i.cell, i.opened!); i.job = r || undefined; i.opened = undefined; }
         if (!i.job || i.job.next().done) { i.job = undefined; i.state = 'in'; this.stats.in++; this.current = null; this.settle(); }
       } catch (e) { console.error('[level] cell failed', i.id, e); i.job = undefined; this.lose(i); this.current = null; this.settle(); }
       const now = performance.now(); used = now - from; if (now - t > this.stats.longestStepMs) this.stats.longestStepMs = now - t;
@@ -164,5 +190,5 @@ export class LevelLoader {
   near(x: number, z: number, r: number): Promise<void> { return new Promise((done) => { this.waits.push({ x, z, r, done }); this.settle(); this.pump(); }); }
   /** nothing left to load within reach of the player */
   get idle(): boolean { return !this.current && !this.busy && !this.best('out') && !this.best('open'); }
-  dispose(): void { this.ended = true; this.worker?.terminate(); this.waits.splice(0).forEach((w) => w.done()); }
+  dispose(): void { this.ended = true; for (const s of this.workers) s.w.terminate(); this.workers.length = 0; this.stats.workers = 0; this.stats.worker = false; this.waits.splice(0).forEach((w) => w.done()); }
 }

@@ -51,7 +51,7 @@ export const apexRoadWear = uniform(1);
 if (typeof window !== 'undefined') Object.assign(window as object, { __apexRoadWear: apexRoadWear });
 /** the photo behind the wear: old asphalt with its stones, cracks and stains (tex/asphalt_cracked.jpg), and its mean linear luminance */
 let wornAsphaltMap: THREE.Texture | null = null;
-const WORN_MEAN = 0.168, WORN_TILE = 4.3;
+const WORN_MEAN = 0.168, WORN_TILE = 2.6;
 export function setApexWornAsphalt(t: unknown): void { wornAsphaltMap = t as THREE.Texture; }
 
 /** `?asphalt=old`: the road shading before the 12-17 asphalt BRDF pass (an A/B for look reviews) */
@@ -189,7 +189,13 @@ export function createApexReflectorTslMaterial(shared: ApexTslSharedUniforms, ti
   return mat;
 }
 
-/** Lightweight WebGPU/TSL Jersey Concrete Barrier material receiving full 3D dual-beam headlight illumination at zero dynamic light cost! */
+/**
+ * WebGPU/TSL Jersey Concrete Barrier material:
+ * - World-space dry weathering & tire-rubber wear modulation (eliminates 3.05 m section repetition)
+ * - Dynamic rain wetness (uWet): darkened porous concrete (-42%), wet cap/drainage splash sheen,
+ *   vertical rain runoff streaks, and glistening specular roughness (0.88 dry -> 0.11–0.22 wet)
+ * - Full 3D dual-beam xenon headlight & wet-glint reflections at zero dynamic light cost!
+ */
 export function createApexBarrierTslMaterial(opts: {
   map: THREE.Texture;
   normalMap: THREE.Texture;
@@ -199,14 +205,30 @@ export function createApexBarrierTslMaterial(opts: {
   const mat = new THREE.MeshStandardNodeMaterial({
     normalMap: opts.normalMap,
     normalScale: new THREE.Vector2(1.25, 1.25),
-    roughnessMap: opts.roughnessMap,
     roughness: 0.90,
     metalness: 0.04,
     side: THREE.DoubleSide,
   });
-  const baseCol = tslTexture(opts.map, uv()).rgb;
-  mat.colorNode = baseCol;
-  mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, baseCol);
+  const texCol = tslTexture(opts.map, uv()).rgb;
+  const texRough = tslTexture(opts.roughnessMap, uv()).g;
+  // Break up 3.05 m repeating barrier panels with lived-in dry macro weathering (14–36 m rubber/grime/salt patches)
+  const alongW = positionWorld.x.mul(0.11).add(positionWorld.z.mul(0.09));
+  const macroWear = sin(alongW).mul(sin(positionWorld.x.mul(0.037).sub(positionWorld.z.mul(0.053)))).mul(0.5).add(0.5);
+  const dryScuff = smoothstep(float(0.35), float(0.88), macroWear).mul(0.16);
+  // Vertical rain-runoff bands + upward-facing top ridge & lower road-spray splash soak
+  const runoff = smoothstep(float(0.42), float(0.92), sin(positionWorld.x.mul(1.9).add(positionWorld.z.mul(2.1)).add(sin(positionWorld.y.mul(3.5)).mul(0.7))).mul(0.5).add(0.5));
+  const topCap = smoothstep(float(0.45), float(0.85), normalWorld.y);
+  const footSplash = float(1.0).sub(smoothstep(float(0.18), float(0.46), abs(uv().y.sub(0.5)).mul(2.0).oneMinus()));
+  const wetAmt = clamp(opts.shared.uWet.mul(mix(float(0.68).add(runoff.mul(0.32)), float(1.0), topCap).add(footSplash.mul(0.24))), 0.0, 1.0);
+
+  const weatheredCol = texCol.mul(float(1.0).sub(dryScuff)).mul(mix(vec3(1.0, 1.0, 1.0), vec3(0.94, 0.92, 0.89), macroWear.mul(0.5)));
+  const finalCol = weatheredCol.mul(float(1.0).sub(wetAmt.mul(0.42)));
+  const dryRough = clamp(texRough.mul(0.94).add(float(0.04).sub(dryScuff.mul(0.18))), 0.35, 0.97);
+  const wetRough = mix(float(0.22), float(0.10), max(topCap, runoff.mul(0.85)));
+
+  mat.colorNode = finalCol;
+  mat.roughnessNode = clamp(mix(dryRough, wetRough, wetAmt), 0.08, 0.97);
+  mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, finalCol);
   return mat;
 }
 
@@ -466,7 +488,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   const streak = sin(dot(positionWorld.xz, vec2(1.37, 1.91)).add(sweep.mul(3.0))).mul(0.5).add(0.5);
   const wall = float(1).sub(smoothstep(0.35, 0.6, abs(normalWorldGeometry.y)));
   const splash = float(1).sub(smoothstep(0.08, 1.65, levelY)).mul(wall);
-  const stain = splash.mul(streak.mul(0.13).add(0.075));
+  const stain = splash.mul(streak.mul(0.18).add(0.12));
   const canyonAO = mix(float(0.78), float(1.0), smoothstep(0, 18, levelY));
   const lum = luminance(col);
   const mortarAO = smoothstep(0.06, 0.48, lum);
@@ -501,12 +523,12 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const rainBand = smoothstep(0.62, 1.0, sin(alongM.mul(0.83).add(sin(levelY.mul(0.11).add(bSeed.mul(6.2))).mul(1.7)).add(bSeed.mul(40.0))).mul(0.5).add(0.5));
     grime = wall.mul(dripAA.mul(float(0.55).add(bAge.mul(0.9))).add(rainBand.mul(bAge).mul(0.5)))
       .mul(smoothstep(1.2, 4.0, levelY)).clamp(0, 1);
-    col = col.mul(float(1).sub(grime.mul(0.22))).mul(mix(vec3(1, 1, 1), vec3(0.97, 0.95, 0.92), grime));
+    col = col.mul(float(1).sub(grime.mul(0.44))).mul(mix(vec3(1, 1, 1), vec3(0.94, 0.91, 0.86), grime));
   }
-  // Rain sheets on roofs and pools near curbs. Vertical walls drain faster.
-  const wetSurface = opts.shared.uWet.mul(mix(float(1), float(0.44).add(streak.mul(0.13)), wall)
-    .add(splash.mul(0.34))).clamp(0, 1);
-  col = col.mul(float(1).sub(wetSurface.mul(0.22)));
+  // Rain sheets on roofs, glistening damp vertical walls, rain runoff streaks, and heavy road-spray soak near curbs.
+  const wetSurface = opts.shared.uWet.mul(mix(float(1), float(0.58).add(streak.mul(0.32)), wall)
+    .add(splash.mul(0.42))).clamp(0, 1);
+  col = col.mul(float(1).sub(wetSurface.mul(0.34)));
   let rough: any = float(0.80);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let metal: any = float(0.04);
@@ -632,7 +654,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
 
   // Apply CUDA-baked vertex AO (`COLOR_0`) when present on v4 glTF models
   // NodeMaterial applies vertex colors once, including baked occlusion.
-  rough = rough.mul(float(1).sub(wetSurface.mul(0.48).mul(float(1).sub(heroGlass))));
+  rough = mix(rough, clamp(rough.mul(0.26), 0.11, 0.34), wetSurface.mul(float(1).sub(heroGlass)));
   col = col.toVar();
   mat.colorNode = col;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -883,12 +905,12 @@ export function createApexUsRoadTslMaterial(opts: {
   let stone: any = float(1.0);
   if (wornAsphaltMap && !APEX_ASPHALT_OLD && !opts.surf) {
     const at = positionWorld.xz, lum3 = vec3(0.2126, 0.7152, 0.0722);
-    const r1 = dot(tslTexture(wornAsphaltMap, at.div(WORN_TILE)).rgb, lum3).div(WORN_MEAN);
-    const r2 = dot(tslTexture(wornAsphaltMap, vec2(dot(at, vec2(0.799, 0.602)), dot(at, vec2(-0.602, 0.799))).div(WORN_TILE * 5.3)).rgb, lum3).div(WORN_MEAN);
+    const r1 = min(dot(tslTexture(wornAsphaltMap, at.div(WORN_TILE)).rgb, lum3).div(WORN_MEAN), 1.7);
+    const r2 = dot(tslTexture(wornAsphaltMap, vec2(dot(at, vec2(0.799, 0.602)), dot(at, vec2(-0.602, 0.799))).div(WORN_TILE * 8.7)).rgb, lum3).div(WORN_MEAN).min(1.6);
     const along = roadUv.y.mul(opts.tileM ?? 8), side = step(0.5, roadUv.x), len = floor(along.div(83.0).add(side.mul(0.37)));
     const age = tslHash2(vec2(len.sub(floor(len.div(997.0)).mul(997.0)), side.mul(5.0).add(2.3)));
     const isPaint = smoothstep(float(0.13), float(0.30), dot(roadTex, lum3));
-    stone = mix(float(1.0), r1, mix(float(0.45), float(0.95), age));
+    stone = mix(float(1.0), r1, mix(float(0.40), float(0.78), age));
     // oil dropped along the middle of each lane, in blots
     const lane = fract(roadUv.x.mul(2.0)), oil = float(1.0).sub(smoothstep(float(0.015), float(0.10), abs(lane.sub(0.5)))).mul(float(1.0).sub(smoothstep(float(0.55), float(1.25), r2))).mul(0.34);
     const tone = mix(vec3(0.98, 1.0, 1.04).mul(0.92), vec3(1.10, 1.03, 0.93).mul(1.75), age.mul(0.85));

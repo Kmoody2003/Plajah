@@ -26,6 +26,8 @@ export interface NightSource {
   dx?: number; dz?: number;
   /** stands still: its light on the grid is worked out once */
   fixed?: boolean;
+  /** Step 5: true ECE R112 asymmetric low-beam cutoff (+15 deg kerb kick + sharp oncoming horizontal cutoff + hot-spot) */
+  ece?: boolean;
 }
 export interface DaySun { /** towards the sun, unit */ x: number; y: number; z: number; /** its light on a face turned to it */ r: number; g: number; b: number }
 /** what the field asks the world. `top`: the height of the roof standing at a place (undefined or below ground: none). `paint`: how much light the ground sends
@@ -42,12 +44,22 @@ const N = NIGHT_GRID, C = NIGHT_CELL, CELLS = N * N;
 /** the four ways light travels: +x, -x, +z, -z */
 const STEP = [1, -1, N, -N], OPP = [1, 0, 3, 2], DX = [1, -1, 0, 0], DZ = [0, 0, 1, -1];
 
-/** what a source sends towards a point (metres from the source), 0..~1.6, before distance: the one description of each lamp's beam, mirrored in the shaders */
+/** what a source sends towards a point (metres from the source), 0..~2.3, before distance: the one description of each lamp's beam, mirrored in the shaders */
 export function lampPattern(s: NightSource, x: number, y: number, z: number, d: number): number {
   if (s.kind === 0) { const t = Math.max(0, Math.min(1, (x * s.dx! + z * s.dz!) / d / 0.5)); return t * t * (3 - 2 * t); }   // away from its own car only
   if (s.kind === 1) { const down = -y / d, t = Math.max(0, Math.min(1, (down - 0.06) / 0.34)); return t * t * (3 - 2 * t) * (1.45 - 0.45 * down) + 0.015; }
   const f = (x * s.dx! + z * s.dz!) / d; if (f <= 0) return 0;
   const h = (x * -s.dz! + z * s.dx!) / d, v = y / d;
+  if (s.ece) {
+    // Step 5: true ECE R112 asymmetric low-beam (strict -0.7 deg oncoming left cutoff, +15 deg right kerb kick, projector hot-spot below cutoff)
+    const cutV = -0.012 + Math.min(0.082, Math.max(0, h) * 0.268);
+    const tc = Math.max(0, Math.min(1, (cutV - v) / 0.013)), cut = tc * tc * (3 - 2 * tc);
+    const dv = (v - (cutV - 0.020)) / 0.032, dh = (h - 0.04) / 0.16;
+    const hot = Math.exp(-(dv * dv)) * Math.exp(-(dh * dh)) * 1.15;
+    const wide = Math.exp(-((h / 0.48) ** 2)) * 0.62 + Math.exp(-((h / 0.16) ** 2)) * 0.55;
+    const ts = Math.max(0, Math.min(1, (f - 0.35) / 0.5));
+    return f * ((wide + hot) * cut * Math.exp(-Math.max(0, -v - 0.025) * 2.8) + 0.022 * ts * ts * (3 - 2 * ts));
+  }
   const cut = Math.max(0, Math.min(1, (0.022 - v) / 0.034)), low = Math.exp(-((h / 0.42) ** 2)) * 0.6 + Math.exp(-((h / 0.12) ** 2)) * 0.9;
   return f * (low * cut * cut * (3 - 2 * cut) * Math.exp(-Math.max(0, -v - 0.02) * 3.2) + 0.07);
 }
@@ -203,7 +215,7 @@ export class NightField {
       if (n) for (let k = 0; k < 19; k++) g[o + k] /= n;
     }
     const S = this.sourceData, K = this.casterData;
-    this.sources.slice(0, NIGHT_SOURCES).forEach((s, i) => S.set([s.x, s.y, s.z, s.range, s.r, s.g, s.b, s.kind, s.dx ?? 0, s.dz ?? 0, 0, 0], i * 12));
+    this.sources.slice(0, NIGHT_SOURCES).forEach((s, i) => S.set([s.x, s.y, s.z, s.range, s.r, s.g, s.b, s.kind, s.dx ?? 0, s.dz ?? 0, s.ece ? 1 : 0, 0], i * 12));
     this.casters.slice(0, NIGHT_CASTERS).forEach((c, i) => K.set([c.x, c.y, c.z, Math.sin(c.yaw), c.halfW, c.halfH, c.halfL, Math.cos(c.yaw)], i * 8));
     this.version++;
   }
@@ -221,10 +233,20 @@ export function packNight(f: NightField, amount: number, bounce: number, out: Fl
 /** the same light for WGSL (render/nightRadiance.ts is the three.js twin): nightAt() gives each lamp's light and direction, nightBounce() the ambient part */
 export const WGSL_NIGHT = /* wgsl */`
 struct Night { count: f32, casters: f32, on: f32, bounce: f32, origin: vec2f, spare: vec2f, source: array<vec4f, ${NIGHT_SOURCES * 3}>, caster: array<vec4f, ${NIGHT_CASTERS * 2}>, grid: array<vec4f, ${CELLS * NIGHT_LAYERS}> };
-fn nightPattern(kind: f32, q: vec3f, dir: vec2f) -> f32 {
+fn nightPattern(kind: f32, q: vec3f, dir: vec2f, mode: f32) -> f32 {
   if (kind < 0.5) { return smoothstep(0.0, 0.5, dot(q.xz, dir)); }
   if (kind < 1.5) { let down = -q.y; return smoothstep(0.06, 0.40, down) * (1.45 - down * 0.45) + 0.015; }
-  let f = dot(q.xz, dir); let h = q.z * dir.x - q.x * dir.y; let v = q.y; let a = h / 0.42; let b = h / 0.12;
+  let f = dot(q.xz, dir); let h = q.z * dir.x - q.x * dir.y; let v = q.y;
+  if (mode > 0.5) {
+    let cutV = -0.012 + min(0.082, max(h, 0.0) * 0.268);
+    let cut = smoothstep(0.0, 1.0, clamp((cutV - v) / 0.013, 0.0, 1.0));
+    let dv = (v - (cutV - 0.020)) / 0.032; let dh = (h - 0.04) / 0.16;
+    let hot = exp(-dv * dv) * exp(-dh * dh) * 1.15;
+    let a = h / 0.48; let b = h / 0.16;
+    let wide = exp(-a * a) * 0.62 + exp(-b * b) * 0.55;
+    return max(f, 0.0) * ((wide + hot) * cut * exp(max(-v - 0.025, 0.0) * -2.8) + 0.022 * smoothstep(0.35, 0.85, f));
+  }
+  let a = h / 0.42; let b = h / 0.12;
   let low = exp(-a * a) * 0.6 + exp(-b * b) * 0.9;
   return max(f, 0.0) * (low * smoothstep(0.0, 1.0, clamp((0.022 - v) / 0.034, 0.0, 1.0)) * exp(max(-v - 0.02, 0.0) * -3.2) + 0.07);
 }
@@ -233,8 +255,8 @@ fn nightAt(i: u32, p: vec3f, n: vec3f) -> NightLight {
   var o: NightLight; o.light = vec3f(0.0); o.dir = vec3f(0.0, 1.0, 0.0);
   let a = night.source[i * 3u]; let to = a.xyz - p; let d2 = max(dot(to, to), 0.04); if (d2 >= a.w * a.w) { return o; }
   let L = to / sqrt(d2); let nl = dot(n, L); if (nl <= 0.0) { return o; }
-  let b = night.source[i * 3u + 1u]; let q = d2 / (a.w * a.w); let w = 1.0 - q * q;
-  var light = b.xyz * nightPattern(b.w, -L, night.source[i * 3u + 2u].xy) * w * w / (d2 + select(0.0, ${HEADLAMP_SOFT}.0, b.w > 1.5)); if (max(light.x, max(light.y, light.z)) < 0.004) { return o; }
+  let b = night.source[i * 3u + 1u]; let c = night.source[i * 3u + 2u]; let q = d2 / (a.w * a.w); let w = 1.0 - q * q;
+  var light = b.xyz * nightPattern(b.w, -L, c.xy, c.z) * w * w / (d2 + select(0.0, ${HEADLAMP_SOFT}.0, b.w > 1.5)); if (max(light.x, max(light.y, light.z)) < 0.004) { return o; }
   for (var j = 0u; j < u32(night.casters); j++) {
     let k = night.caster[j * 2u]; let h = night.caster[j * 2u + 1u]; let r0 = p - k.xyz; if (dot(r0, r0) > 500.0) { continue; }
     let e = vec3f(r0.x * h.w - r0.z * k.w, r0.y, r0.x * k.w + r0.z * h.w) / h.xyz; let r = vec3f(to.x * h.w - to.z * k.w, to.y, to.x * k.w + to.z * h.w) / h.xyz;

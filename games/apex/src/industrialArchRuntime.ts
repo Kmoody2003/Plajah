@@ -34,7 +34,7 @@ export interface IndustrialArchitectureRuntime {
     triangles: number;
     buildMs: number;
   };
-  update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState): void;
+  update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState, overview?: boolean): void;
   dispose(): void;
 }
 
@@ -352,12 +352,31 @@ export async function buildIndustrialArchitectureRuntime(opts: {
 
   let lastCheck = -1;
   const shadowCutoff = lodProfile === 'high' ? 460 : lodProfile === 'mid' ? 320 : 200;
+  // District bounding circle for ground-level distance culling (saves 54 draws + 112k tris when driving far away)
+  let distCx = 0, distCz = 0, distRadius = 1500;
+  if (entries.length) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const e of entries) {
+      if (e.x < minX) minX = e.x; if (e.x > maxX) maxX = e.x;
+      if (e.z < minZ) minZ = e.z; if (e.z > maxZ) maxZ = e.z;
+    }
+    distCx = (minX + maxX) * 0.5;
+    distCz = (minZ + maxZ) * 0.5;
+    distRadius = Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5) + 120;
+  }
 
   return {
     group,
     plan: opts.plan,
     stats: { buildingsBuilt: entries.length, draws, triangles, buildMs },
-    update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState) {
+    update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState, overview = false) {
+      if (camPos && !overview) {
+        const wantVis = Math.hypot(camPos.x - distCx, camPos.z - distCz) < distRadius + 2400;
+        if (group.visible !== wantVis) group.visible = wantVis;
+        if (!wantVis) return;
+      } else if (overview && !group.visible) {
+        group.visible = true;
+      }
       yard.lampMat.emissiveIntensity = 0.08 + nightK * 2.25;
       if (!opts.useWebGpu) {
         webglMatSet?.setNight(nightK);

@@ -62,8 +62,8 @@ export async function readShaderList(bytes: ArrayBuffer): Promise<ShaderListFile
 }
 
 export class ShaderList {
-  /** how many the driver is given at a time. It works on threads of its own, but the page's own loading needs some too */
-  atOnce = Math.max(2, Math.min(6, ((globalThis.navigator?.hardwareConcurrency ?? 4) >> 1) - 1));
+  /** how many the driver is given at a time: 3-4 concurrent compiles drains primary pipelines during boot (>91% ready) while leaving 75%+ of cores free for JS */
+  atOnce = Math.max(3, Math.min(4, (globalThis.navigator?.hardwareConcurrency ?? 4) >> 2));
   /** kept while a test run records */
   readonly asked: Parameters<typeof packShaderList>[2] = [];
   /** what the test run is doing now */

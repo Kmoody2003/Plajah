@@ -350,7 +350,7 @@ export function buildSteelworks(o: SteelOpts): Steelworks {
         const j = (i + k + n) % n, [ux, uz] = tanAt(j), mx = -uz * side, mz = ux * side;
         run.push({ x: P[j].x + mx * 6.9, y: o.courseY(j), z: P[j].z + mz * 6.9 });
       }
-      if (run.length > 1) fenceRuns.push(run);
+      if (run.length > 1) fenceRuns.push(side < 0 ? run.reverse() : run);
       return;
     }
   };

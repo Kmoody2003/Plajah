@@ -27,7 +27,7 @@ import { createApexCarPaintTslMaterial, createShellPaintTslMaterial, createShell
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { createHeadBeamMesh } from './tsl/headBeamTsl';
-import { byteMedian, carRank, ownFrame, playerCarPace } from './carLoadFast';
+import { byteMedian, carRank, ownFrame, playerCarPace, raceCarRank, StaleCarBuildError } from './carLoadFast';
 import { warmInterior } from './interiorPbrTextures';
 import { createLampGlowMesh, fitLampAnchors, setLampState, type LampAnchor } from './tsl/lampGlowTsl';
 import { contactPatch, floorUV } from '../../../playkit/render/contactPatch';
@@ -921,30 +921,43 @@ function buildSuspension(spec: ScanSpec): THREE.Group {
   return g;
 }
 
-// Class-A automotive smooth normals: area-weighted shared-vertex normals + 3-pass crease-preserving edge-adjacency fairing
-// (eliminates 7cm voxel stepping artifacts so clearcoat & skyline reflections glide cleanly across curved sheetmetal)
+// Class-A automotive smooth normals: area-weighted shared-vertex normals + 4-pass crease-preserving edge-adjacency fairing
+// (eliminates 7cm voxel stepping artifacts so clearcoat & skyline reflections glide cleanly across curved sheetmetal).
+// Uses exact integer spatial hashing + CSR flat typed-array adjacency for zero string/array GC churn.
 function smoothNormals(geo: THREE.BufferGeometry): void {
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const keyToId = new Map<string, number>();
-  const vertIds = new Int32Array(pos.count);
-  const acc: number[] = [];
+  const count = pos.count;
+  const keyToId = new Map<number, number>();
+  const vertIds = new Int32Array(count);
   let uniq = 0;
-  for (let i = 0; i < pos.count; i++) {
-    const k = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+  for (let i = 0; i < count; i++) {
+    // 0.5 mm grid, 15 bits per axis (+-8 m): exact integer key below 2^53 (zero string allocations)
+    const k = (Math.round(pos.getX(i) * 2000) + 16384) * 1073741824 + (Math.round(pos.getY(i) * 2000) + 16384) * 32768 + (Math.round(pos.getZ(i) * 2000) + 16384);
     let id = keyToId.get(k);
-    if (id === undefined) { id = uniq++; keyToId.set(k, id); acc.push(0, 0, 0); }
+    if (id === undefined) { id = uniq++; keyToId.set(k, id); }
     vertIds[i] = id;
   }
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
-  const adj: number[][] = Array.from({ length: uniq }, () => []);
-  for (let t = 0; t < pos.count; t += 3) {
+  const acc = new Float64Array(uniq * 3);
+  const deg = new Int32Array(uniq + 1);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let t = 0; t + 2 < count; t += 3) {
     a.fromBufferAttribute(pos, t); b.fromBufferAttribute(pos, t + 1); c.fromBufferAttribute(pos, t + 2);
-    n.copy(b).sub(a).cross(c.clone().sub(a));
+    e.subVectors(c, a);
+    n.subVectors(b, a).cross(e);
     const i0 = vertIds[t], i1 = vertIds[t + 1], i2 = vertIds[t + 2];
     acc[i0 * 3] += n.x; acc[i0 * 3 + 1] += n.y; acc[i0 * 3 + 2] += n.z;
     acc[i1 * 3] += n.x; acc[i1 * 3 + 1] += n.y; acc[i1 * 3 + 2] += n.z;
     acc[i2 * 3] += n.x; acc[i2 * 3 + 1] += n.y; acc[i2 * 3 + 2] += n.z;
-    adj[i0].push(i1, i2); adj[i1].push(i0, i2); adj[i2].push(i0, i1);
+    deg[i0 + 1] += 2; deg[i1 + 1] += 2; deg[i2 + 1] += 2;
+  }
+  for (let u = 0; u < uniq; u++) deg[u + 1] += deg[u];
+  const adj = new Int32Array(deg[uniq]);
+  const fill = deg.slice(0, uniq);
+  for (let t = 0; t + 2 < count; t += 3) {
+    const i0 = vertIds[t], i1 = vertIds[t + 1], i2 = vertIds[t + 2];
+    adj[fill[i0]++] = i1; adj[fill[i0]++] = i2;
+    adj[fill[i1]++] = i0; adj[fill[i1]++] = i2;
+    adj[fill[i2]++] = i0; adj[fill[i2]++] = i1;
   }
   let cur = new Float32Array(uniq * 3);
   for (let u = 0; u < uniq; u++) {
@@ -958,9 +971,8 @@ function smoothNormals(geo: THREE.BufferGeometry): void {
     for (let u = 0; u < uniq; u++) {
       const nx = cur[u * 3], ny = cur[u * 3 + 1], nz = cur[u * 3 + 2];
       let sx = nx * 1.4, sy = ny * 1.4, sz = nz * 1.4;
-      const nb = adj[u];
-      for (let k = 0; k < nb.length; k++) {
-        const v = nb[k];
+      for (let k = deg[u], end = deg[u + 1]; k < end; k++) {
+        const v = adj[k];
         const vx = cur[v * 3], vy = cur[v * 3 + 1], vz = cur[v * 3 + 2];
         const d = nx * vx + ny * vy + nz * vz;
         if (d > 0.72) {
@@ -973,8 +985,8 @@ function smoothNormals(geo: THREE.BufferGeometry): void {
     }
     const tmp = cur; cur = nxt; nxt = tmp;
   }
-  const nm = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
+  const nm = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
     const u = vertIds[i];
     nm[i * 3] = cur[u * 3]; nm[i * 3 + 1] = cur[u * 3 + 1]; nm[i * 3 + 2] = cur[u * 3 + 2];
   }
@@ -1637,7 +1649,7 @@ function loadPixels(url: string): Promise<{ d: Uint8ClampedArray; w: number; h: 
 const _texShared = new Map<string, Promise<THREE.Texture>>();
 const _pxShared = new Map<string, ReturnType<typeof loadPixels>>();
 const _palShared = new Map<string, THREE.Vector3[]>();
-async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = false, film = false): Promise<CarRig> {
+async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = false, film = false, alive?: () => boolean, raceGrid = false): Promise<CarRig> {
   const T = spec.textured!;
   const W = spec.wheels;
   const lean = !film && typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high' && !/showroom|garage|car\.html/i.test(location.pathname);
@@ -1752,8 +1764,8 @@ async function loadTexturedScanCar(spec: ScanSpec, player = false, heroRival = f
         .multiply(new THREE.Matrix4().makeRotationY((align.yawDeg ?? 0) * Math.PI / 180))
     : null;
   // a rival comes in while the player drives: each stage of its build waits for a frame of its own (carLoadFast.ts); the player's car does so behind a menu in use
-  const turnOf = player ? 0.5 : carRank();                                 // one car after another, not all of them a little at a time: twelve came in together, at the very end
-  const breathe = (): Promise<void> | undefined => (film || (player && !playerCarPace.on) ? undefined : ownFrame(turnOf));
+  const turnOf = player ? 0.5 : raceGrid ? raceCarRank() : carRank();       // active race grid rivals always run ahead of free-roam traffic
+  const breathe = (): Promise<void> | undefined => (film || (player && !playerCarPace.on) ? undefined : ownFrame(turnOf, alive));
   const loadParts = async (file: string): Promise<Record<string, THREE.BufferGeometry>> => {
     const url = `${panelDir ?? zoneDir ?? racePaint ?? T.dir}${file}.glb`;
     return carParts({ url, file, spec, align: alignMat ? alignMat.toArray() : null, coachwork, zoneDir: !!zoneDir, liveryAtlas, racePaint: !!racePaint }, breathe);
@@ -2593,7 +2605,11 @@ export async function loadScanOpponentCar(
   id: string,
   paintHex: number | string,
   quality: 'hero' | 'traffic' = 'hero',
+  opts?: { alive?: () => boolean; raceGrid?: boolean },
 ): Promise<THREE.Group> {
+  const alive = opts?.alive;
+  const raceGrid = !!opts?.raceGrid;
+  if (alive && !alive()) throw new StaleCarBuildError();
   if (!(id in SCAN_SPECS) && raceDesign(id)) {
     const rig=buildSeriesCar(id,new THREE.Group(),true);
     rig.paint?.set({color:new THREE.Color(paintHex).getHex()});
@@ -2607,16 +2623,19 @@ export async function loadScanOpponentCar(
   const texSpec = SCAN_SPECS[id];
   if (texSpec?.textured && typeof location !== 'undefined' && !location.search.includes('scanshell=1')) {
     try {
-      const rig = await takeAhead(id)?.catch(() => null) ?? await loadTexturedScanCar(texSpec, false, quality === 'hero' || CIRCUIT_OPP_CANDIDATES.includes(id));
+      const rig = await takeAhead(id)?.catch(() => null) ?? await loadTexturedScanCar(texSpec, false, quality === 'hero' || CIRCUIT_OPP_CANDIDATES.includes(id), false, alive, raceGrid);
+      if (alive && !alive()) throw new StaleCarBuildError();
       rig.group.position.set(0, 0, 0); rig.group.rotation.set(0, 0, 0); rig.group.removeFromParent();
-      await ownFrame();
+      const foldRank = raceGrid ? raceCarRank() : 0;
+      const foldBreathe = () => ownFrame(foldRank, alive);
+      await foldBreathe();
       if (leanWheels) joinWheels(rig);
-      await foldOpponentPaced(rig, getRegionTslContext() ? createWheelMetalTslMaterial : null, ownFrame);     // ~80 draws to ~25 while its doors are shut (carFold.ts)
+      await foldOpponentPaced(rig, getRegionTslContext() ? createWheelMetalTslMaterial : null, foldBreathe);     // ~80 draws to ~25 while its doors are shut (carFold.ts)
       rig.group.userData.panels = rig.panels;                                            // an online player's doors, hood and trunk: panels.set('doorL', 1)
       rig.paint?.set({ color: new THREE.Color(paintHex).getHex() });
       rig.group.userData.update = rig.update;
       return rig.group;
-    } catch { /* fall back to the scan shell below */ }
+    } catch (e) { if (e instanceof StaleCarBuildError) throw e; /* fall back to the scan shell below */ }
   }
   const tpl = await getOpponentTemplate(id, quality);
   const { spec, origin, bsz, cuts, bodyGeos, glassGeo, bakedMap, staticExtras, lampSource, wheelTemplates } = tpl;

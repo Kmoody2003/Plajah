@@ -99,6 +99,8 @@ Game thread work for the forest (development build): 4.6 s live, about 0.85 s co
 
 Not run yet: a phone or a headset, and the path for a device whose ground heights differ from the compiled ones. The frame rate just after the splash is still poor (longest frames 0.2 to 0.5 s) with or without the pack; the other builders cause it.
 
+The woods grew to 289,754 trees on December 30: `roadsideTrees` in `region.ts` plants stands beside the country roads (`?worldpack=0&roadside=0` plants the map without them).
+
 To add a layer: split its builder into "decide" and "place", return the decided rows as a table from the compile hook, and give the loader an `apply` that places one cell. Ground plants cost only 0.3 s and are not worth it.
 
 Tools: `games/apex/tools/perf/woodsWhen.mjs` (trees per second after the splash), `woodsShots.mjs` (pictures and tree list), `builderCost.mjs`. Tests: `npm run test:playkit-world`.

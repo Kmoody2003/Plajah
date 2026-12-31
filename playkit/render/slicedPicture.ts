@@ -6,7 +6,7 @@
 // began, a little wider than the screen. Every frame shows the last finished one, moved to where the camera is now: each pixel's ray is met with the ground, and the picture is read
 // where that ground was drawn. For a view from high up that is right to within a pixel between two pictures; it is not for a street seen from a car.
 import * as THREE from 'three/webgpu';
-import { float, max, min, select, texture, uniform, uv, vec2, vec4 } from 'three/tsl';
+import { float, max, min, mix, select, smoothstep, texture, uniform, uv, vec2, vec4 } from 'three/tsl';
 
 type Draw = Parameters<THREE.WebGPURenderer['setRenderObjectFunction']>[0];
 type Pass = string | null;
@@ -89,7 +89,7 @@ export class SlicedPicture {
   private lead = new CameraLead(); private startedAt = 0; private took = 0.1;
   private drawnBy = new THREE.Matrix4(); private corner = new THREE.Vector4();
 
-  constructor(private renderer: THREE.WebGPURenderer, { margin = 0.06, far = 60_000, over }: SlicedPictureOptions = {}) {
+  constructor(private renderer: THREE.WebGPURenderer, { margin = 0.10, far = 60_000, over }: SlicedPictureOptions = {}) {
     this.margin = margin; this.over = over;
     // the same kind of image three draws a tone-mapped picture into: another kind would mean every shader of the world a second time
     const image = (): THREE.RenderTarget => new THREE.RenderTarget(4, 4, { type: renderer.getOutputBufferType(), format: THREE.RGBAFormat, colorSpace: THREE.ColorManagement.workingColorSpace, depthBuffer: renderer.depth, stencilBuffer: renderer.stencil, samples: renderer.samples });
@@ -99,10 +99,16 @@ export class SlicedPicture {
     const down = u.eye.y.sub(u.ground), t = select(dir.y.lessThan(-1e-5), min(down.div(max(dir.y.negate(), 1e-5)), far), float(far));
     const spot = vec4(u.eye.add(dir.mul(t)), 1).toVar(), was = u.drawnBy.mul(spot).toVar(), high = u.aboveBy.mul(spot).toVar();
     const seen = was.xy.div(max(was.w, 1e-4)).toVar(), seenHigh = high.xy.div(max(high.w, 1e-4)).toVar();
-    this.map = texture(this.shown.texture, seen.mul(vec2(0.5, -0.5)).add(0.5));
-    this.aboveMap = texture((this.above ?? this.shown).texture, seenHigh.mul(vec2(0.5, -0.5)).add(0.5));
-    const off = max(seen.x.abs(), seen.y.abs()).greaterThan(1).or(was.w.lessThanEqual(0)), there = max(seenHigh.x.abs(), seenHigh.y.abs()).lessThan(1).and(dir.y.lessThan(-1e-5)).and(u.hasAbove.greaterThan(0.5));
-    const m = new THREE.NodeMaterial(); m.name = 'sliced-picture'; m.depthTest = false; m.depthWrite = false; m.fog = false; m.lights = false; m.fragmentNode = vec4(select(off.and(there), this.aboveMap.rgb, this.map.rgb), 1);
+    const mapUv = seen.mul(vec2(0.5, -0.5)).add(0.5).clamp(vec2(0.002, 0.002), vec2(0.998, 0.998));
+    const aboveUv = seenHigh.mul(vec2(0.5, -0.5)).add(0.5).clamp(vec2(0.002, 0.002), vec2(0.998, 0.998));
+    this.map = texture(this.shown.texture, mapUv);
+    this.aboveMap = texture((this.above ?? this.shown).texture, aboveUv);
+    // Feather any out-of-frame fallback gently past the 10% overscan border instead of a hard seam that shears 3D skyscrapers against the nadir fallback
+    const edgeDist = max(seen.x.abs(), seen.y.abs());
+    const edgeK = select(was.w.lessThanEqual(0), float(1), smoothstep(float(0.985), float(1.06), edgeDist));
+    const there = max(seenHigh.x.abs(), seenHigh.y.abs()).lessThan(1).and(dir.y.lessThan(-1e-5)).and(u.hasAbove.greaterThan(0.5));
+    const blended = mix(this.map.rgb, this.aboveMap.rgb, select(there, edgeK, float(0)));
+    const m = new THREE.NodeMaterial(); m.name = 'sliced-picture'; m.depthTest = false; m.depthWrite = false; m.fog = false; m.lights = false; m.fragmentNode = vec4(blended, 1);
     this.quad = new THREE.QuadMesh(m);
   }
 
@@ -150,6 +156,9 @@ export class SlicedPicture {
   /** true while a picture is part drawn: the scene has not moved for it, so its matrices need no second look */
   get underway(): boolean { return this.drawing; }
 
+  /** true while the user or auto-orbit is actively moving the map camera */
+  get isTurning(): boolean { return this.turning; }
+
   /** Shows the last finished picture as this camera sees it. `ground`: the height, in metres, most of the view stands on. */
   show(camera: THREE.PerspectiveCamera, ground: number): void {
     const u = this.u; camera.updateMatrixWorld(); this.lead.see(camera.matrixWorld, performance.now()); this.turning = this.lead.spin.length() > 0.05;
@@ -186,9 +195,9 @@ export class SlicedPicture {
     this.next.setSize(s.x + 2 * px, s.y + 2 * py);                                                             // whole pixels on each side: with the camera still, every pixel lands on its own
     camera.updateMatrixWorld();
     const e = this.eyeNext; e.copy(camera, false); e.matrixAutoUpdate = false; e.matrixWorldAutoUpdate = false;
-    // It is shown from when it is done until the next one is: it is drawn from where the camera will be half way through that. A turning camera also gets a wider picture in as many
-    // pixels (a little softer, which nobody sees in a turn), so that what comes in at the side is there already
-    e.matrixWorld.copy(camera.matrixWorld); const turns = this.ready ? this.lead.ahead(e.matrixWorld, this.took * 1.5) : 0, wide = turns > 0.012 ? 1 / (1 + Math.min(0.6, turns * 3)) : 1;
+    // Keep camera lead gentle (<= 0.06 rad) and projection widen minimal (<= 14%) so fast menu map panning/orbiting
+    // never overshoots or fisheye-warps 3D skyscrapers and hills during reprojection.
+    e.matrixWorld.copy(camera.matrixWorld); const turns = this.ready ? this.lead.ahead(e.matrixWorld, Math.min(0.08, this.took * 0.45), 0.06) : 0, wide = turns > 0.015 ? 1 / (1 + Math.min(0.14, turns * 1.1)) : 1;
     e.matrixWorldInverse.copy(e.matrixWorld).invert(); e.projectionMatrix.copy(camera.projectionMatrix); this.startedAt = performance.now();
     const p = e.projectionMatrix.elements, kx = wide * s.x / (s.x + 2 * px), ky = wide * s.y / (s.y + 2 * py);
     for (const c of [0, 4, 8, 12]) { p[c] *= kx; p[c + 1] *= ky; }

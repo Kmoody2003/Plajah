@@ -12,6 +12,8 @@
 
 import * as THREE from 'three/webgpu';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { softSunFilter } from './softSun';
+import { SUN_WIDTH } from './sunWidth';
 import {
   Fn,
   If,
@@ -196,6 +198,8 @@ export interface PlaykitCsmOptions {
   lightMargin?: number;
   /** Redraw cascades > 0 every Nth shadow update tick to save GPU shadow work (default 1 = every tick). */
   farCascadeStride?: number;
+  /** shadows soften with the distance to what throws them (softSun.ts) */
+  softSun?: boolean;
 }
 
 /**
@@ -216,6 +220,8 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
   private readonly pkCustomBreaks: number[] | null;
   /** cascades past the near one are redrawn with every Nth shadow update */
   farStride: number;
+  /** the sun's width in radians when shadows soften with distance, else 0 (the Plajah renderer reads it) */
+  readonly sunWidth: number;
   private pkUpdateTick = 0;
   private readonly pkBaseFar: number;
   private readonly pkSplits: number[];
@@ -255,6 +261,7 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
     this.pkBiases = opts.biases ?? [-0.00028, -0.00068, -0.00105];
     this.pkNormalBiases = opts.normalBiases ?? [0.16, 0.52, 0.88];
     this.farStride = Math.max(1, opts.farCascadeStride ?? 1);
+    this.sunWidth = opts.softSun ? SUN_WIDTH : 0;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -273,6 +280,8 @@ export class PlaykitCSMShadowNode extends CSMShadowNode {
       sh.camera.near = 1;
       sh.camera.far = Math.max(900, this.maxFar + this.lightMargin * 2.5);
       sh.camera.updateProjectionMatrix();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      if (this.sunWidth) (sh as any).filterNode = softSunFilter(sh, !!builder.renderer.reversedDepthBuffer);
       sh.needsUpdate = true;
     }
     this.updateFrustums();
@@ -481,6 +490,8 @@ export interface PlaykitSunShadowControllerOptions {
   forwardBias?: number;
   /** A discrete desktop GPU: larger cascade maps (4096 near, 2048 far), a shadow texel of about 5 cm by the car. */
   crisp?: boolean;
+  /** shadows soften with the distance to what throws them (softSun.ts); cascades only */
+  softSun?: boolean;
   /** Override map size for single-cascade mode. */
   singleMapSize?: number;
 }
@@ -543,6 +554,7 @@ export class PlaykitSunShadowController {
         fade: true,
         lightMargin: 190,
         farCascadeStride: isHigh ? 2 : 3,
+        softSun: opts.softSun,
       });
       // Attach directly to Three.js r184 WebGPU DirectionalLight shadow node slot
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

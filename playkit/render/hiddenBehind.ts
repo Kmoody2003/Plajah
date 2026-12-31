@@ -93,9 +93,19 @@ export function boxesOf(mesh: THREE.Mesh, cell = 12, pad = 1, most = 600): Float
       for (let i = 0; i < inst.count && found.size <= most; i++) { inst.getMatrixAt(i, m); b.copy(g.boundingBox!).applyMatrix4(m.premultiply(mesh.matrixWorld)); if (b.max.x - b.min.x > 0 || b.max.y - b.min.y > 0) put(b.min.x, b.max.y, b.min.z, b.max.x, b.max.z, size); }
     } else {
       const e = mesh.matrixWorld.elements, ix = g.index, n = ix ? ix.count : pos.count;
+      // huge non-instanced merged ribbons (multi-km rail/harbor meshes) cannot be hidden by a single building and burn 30+ ms to voxelize
+      if (n > 18000) return null;
+      const e0 = e[0], e1 = e[1], e2 = e[2], e4 = e[4], e5 = e[5], e6 = e[6], e8 = e[8], e9 = e[9], e10 = e[10], e12 = e[12], e13 = e[13], e14 = e[14];
+      const pArr = !(pos as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ? pos.array : null;
+      const ixArr = ix && !(ix as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute ? ix.array : null;
       for (let t = 0; t + 2 < n && found.size <= most; t += 3) {
         let x0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-        for (let c = 0; c < 3; c++) { const i = ix ? ix.getX(t + c) : t + c, px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i), x = e[0] * px + e[4] * py + e[8] * pz + e[12], y = e[1] * px + e[5] * py + e[9] * pz + e[13], z = e[2] * px + e[6] * py + e[10] * pz + e[14]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; if (y > y1) y1 = y; }
+        for (let c = 0; c < 3; c++) {
+          const i = ixArr ? ixArr[t + c] : ix ? ix.getX(t + c) : t + c;
+          const px = pArr ? pArr[i * 3] : pos.getX(i), py = pArr ? pArr[i * 3 + 1] : pos.getY(i), pz = pArr ? pArr[i * 3 + 2] : pos.getZ(i);
+          const x = e0 * px + e4 * py + e8 * pz + e12, y = e1 * px + e5 * py + e9 * pz + e13, z = e2 * px + e6 * py + e10 * pz + e14;
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; if (y > y1) y1 = y;
+        }
         if (!(x1 - x0 < 1e5)) return null;                                                                                 // corners that are not numbers
         put(x0, y1, z0, x1, z1, size);
       }

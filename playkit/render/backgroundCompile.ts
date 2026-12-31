@@ -114,7 +114,20 @@ export function installBackgroundCompile(rendererIn: object): BackgroundCompile 
         b.setBuildStage(stage);
         if (shader === SHADERS[0] && b.context.position?.isNode) b.flowNodeFromShaderStage('vertex', b.context.position);
         b.setShaderStage(shader);
-        for (const node of b.flowNodes[shader]) { if (stage === 'generate') b.flowNode(node); else node.build(b); }
+        const list = b.flowNodes[shader];
+        const cap = allowed(rank.v);
+        const sliceCap = cap < 25 ? Math.max(2.5, Math.min(6, cap)) : Infinity;
+        for (let ni = 0; ni < list.length; ni++) {
+          const node = list[ni];
+          if (stage === 'generate') b.flowNode(node); else node.build(b);
+          if ((ni & 7) === 7 && sliceCap < Infinity && performance.now() - t >= sliceCap) {
+            used(t);
+            await room(rank);
+            t = performance.now();
+            b.setBuildStage(stage);
+            b.setShaderStage(shader);
+          }
+        }
         used(t);
       }
       await room(rank); t = performance.now();

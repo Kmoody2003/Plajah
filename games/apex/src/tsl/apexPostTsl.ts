@@ -279,7 +279,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       let sharp0: any = clamp(
         s0.add(cN.add(cS).add(cE).add(cW).mul(casW)).div(max(float(1.0).add(casW.mul(4.0)), float(0.25))),
         vec3(0.0, 0.0, 0.0),
-        vec3(4.0, 4.0, 4.0),
+        vec3(24.0, 24.0, 24.0),
       );
       if (isDirect) {
         // Apply Playkit's cool shadow lift + warm highlight filmic grade inline (zero extra RTT pass!)
@@ -299,13 +299,15 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       const prevUv = vec2(prevClip.x.div(pw).mul(0.5).add(0.5), float(1.0).sub(prevClip.y.div(pw).mul(0.5).add(0.5)));
       const carL = uCarInv.mul(vec4(worldP.xyz, float(1.0)));
       const inCar = step(abs(carL.x), uCarBox.x).mul(step(abs(carL.z), uCarBox.z)).mul(step(carL.y, uCarBox.y)).mul(smoothstep(float(0.06), float(0.2), carL.y)).mul(uCarOn);
-      const velRaw = uv0.sub(prevUv).mul(uMotion).mul(float(1.0).sub(inCar)).mul(step(float(0.0), prevClip.w));
+      // Attenuate pre-TRAA motion blur on distant skyscrapers (> 45 m) and sky so turning never causes dark double-ghosting trails on buildings!
+      const nearBlurMask = float(1.0).sub(smoothstep(float(45.0), float(160.0), linDist)).mul(float(1.0).sub(isSky));
+      const velRaw = uv0.sub(prevUv).mul(uMotion).mul(nearBlurMask).mul(float(1.0).sub(inCar)).mul(step(float(0.0), prevClip.w));
       const velLen = length(vec2(velRaw.x.mul(uAspect), velRaw.y));
-      const vel = velRaw.mul(min(float(1.0), float(0.032).div(max(velLen, float(1e-5)))));
+      const vel = velRaw.mul(min(float(1.0), float(0.016).div(max(velLen, float(1e-5)))));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let mbAcc: any = s0.mul(0.2);
       for (const t of [-0.5, -0.25, 0.25, 0.5]) mbAcc = mbAcc.add(srcTex.sample(clamp(uv0.add(vel.mul(t)), 0.001, 0.999)).rgb.mul(0.2));
-      const mbMix = smoothstep(float(0.0006), float(0.004), min(velLen, float(0.032)));
+      const mbMix = smoothstep(float(0.0006), float(0.004), min(velLen, float(0.016)));
       const sharpMb = mix(sharp0, mbAcc, mbMix);
       // 1b. The vanishing-point speed streak at the edges of a chase view + high-speed peripheral chromatic aberration (reuses CAS cE/cW)
       const amt = uStreak.mul(smoothstep(float(0.2), float(0.8), rd));
@@ -432,7 +434,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?:
       const mxL = max(s0.g, max(max(cN.g, cS.g), max(cE.g, cW.g)));
       const amp = sqrt(clamp(min(mnL, float(2.0).sub(mxL)).div(max(mxL, float(1e-4))), 0.0, 1.0));
       const w = amp.mul(uSharpness).mul(-0.16);
-      let col = clamp(s0.add(cN.add(cS).add(cE).add(cW).mul(w)).div(max(float(1.0).add(w.mul(4.0)), float(0.25))), vec3(0.0, 0.0, 0.0), vec3(4.0, 4.0, 4.0));
+      let col = clamp(s0.add(cN.add(cS).add(cE).add(cW).mul(w)).div(max(float(1.0).add(w.mul(4.0)), float(0.25))), vec3(0.0, 0.0, 0.0), vec3(24.0, 24.0, 24.0));
       const grain = fract(sin(dot(uv0.mul(1000.0).add(uTime), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
       col = col.add(grain.mul(uGrain));
       return vec4(col, float(1.0));

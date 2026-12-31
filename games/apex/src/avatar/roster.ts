@@ -16,7 +16,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { createPlayerAvatar } from './playerAvatar';
+import { createAvatarFrom, createPlayerAvatar } from './playerAvatar';
 import { FOOT, footLocomotion, type FootGait } from '../../../../playkit/character/footMotor';
 import { unlocks, onUnlocks, unlocksReady } from './unlocks';
 import { FootPlant, bestLoop, restSole } from '../../../../playkit/character/footPlant';
@@ -102,6 +102,8 @@ export interface RosterAvatar {
   poser?: import('../../../../playkit/avatar/avatarPoser').ContractPoser;
   /** the Void Stalker's bat wings (Vesselbound's, rigged from his cloak): set target.open / sweep, then update(dt) */
   wings?: import('../../../../playkit/character/batWings').BatWings | null;
+  /** free the clothes and hair made for this copy (another player's figure leaving) */
+  dispose?(): void;
 }
 
 const MOCAP = (id: string) => `/games/ravencrest/assets/mocap/${id}.fbx`;
@@ -221,6 +223,8 @@ const ERA_MOCAP = (id: string) => `/games/era-clash/3d/assets/mocap/${id}.fbx`;
 export interface AvatarLoadOpts {
   /** the renderer is three's WebGPURenderer (either backend): skin with dual quaternions */
   dq?: boolean;
+  /** another player's look for the 'plajah' avatar (default: this player's own) */
+  config?: import('../../../../playkit/avatar/bodyKit').AvatarConfig;
 }
 
 /** Load one roster avatar (null if its model can't be loaded). Each call makes an independent copy. */
@@ -229,7 +233,7 @@ export async function loadRosterAvatar(id: AvatarId, opts: AvatarLoadOpts = {}):
   if (!entry?.url) return null;
   try {
     if (id === 'plajah') {
-      const av = await createPlayerAvatar();
+      const av = opts.config ? await createAvatarFrom(opts.config) : await createPlayerAvatar();
       if (!av) return null;
       let gait = entry.gait ?? { walk: FOOT.walk, run: FOOT.run };
       const model = av.root.children[0] ?? av.root;
@@ -272,7 +276,7 @@ export async function loadRosterAvatar(id: AvatarId, opts: AvatarLoadOpts = {}):
         const feet = new FootPlant(model, { sole: restSole(model) });
         console.info('[avatar] plajah captures', JSON.stringify({ natural: { walk: +natural.walk.toFixed(2), run: +natural.run.toFixed(2) }, walk: +walkL.clip.duration.toFixed(2), run: +runL.clip.duration.toFixed(2), air: !!air, feet: feet.ok }));
         return {
-          id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait, feet: feet.ok ? feet : null,
+          id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait, feet: feet.ok ? feet : null, dispose: () => av.dresser?.clear(),
           update: (dt, speed, isAir = false, turn = 0) => { feet.restore(); step(dt, speed, isAir, turn); av.tick(dt); },
         };
       } catch (e) {

@@ -25,7 +25,7 @@ export interface CulturalArchitectureRuntime {
   group: THREE.Group;
   plan: PersistentCulturalPlan;
   stats: { buildingsBuilt: number; draws: number; triangles: number; buildMs: number };
-  update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState): void;
+  update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState, overview?: boolean): void;
   dispose(): void;
 }
 
@@ -202,18 +202,37 @@ export async function buildCulturalArchitectureRuntime(opts: {
   for (const pm of res.materials) if (!pmById.has(pm.id)) pmById.set(pm.id, pm);
 
   const meshes: THREE.Mesh[] = [];
+  const shadowMeshes: Array<{ mesh: THREE.Mesh; cx: number; cz: number; r: number }> = [];
   let draws = landscape.draws;
   for (const c of res.chunks) {
-    const mesh = new THREE.Mesh(makeIndexedGeo(c), makeMat(c.matId));
+    const geo = makeIndexedGeo(c);
+    const mesh = new THREE.Mesh(geo, makeMat(c.matId));
     mesh.name = `cultural-${c.key}`;
-    mesh.castShadow = !c.matId.includes('beacon') && !c.matId.includes('shop_interior');
+    const isCaster = !c.matId.includes('beacon') && !c.matId.includes('shop_interior');
+    mesh.castShadow = isCaster;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     group.add(mesh);
     meshes.push(mesh);
+    const bs = geo.boundingSphere;
+    if (isCaster && bs) shadowMeshes.push({ mesh, cx: bs.center.x, cz: bs.center.z, r: bs.radius });
     draws++;
   }
+
+  let distCx = 0, distCz = 0, distRadius = 1200;
+  if (entries.length) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const e of entries) {
+      if (e.x < minX) minX = e.x; if (e.x > maxX) maxX = e.x;
+      if (e.z < minZ) minZ = e.z; if (e.z > maxZ) maxZ = e.z;
+    }
+    distCx = (minX + maxX) * 0.5;
+    distCz = (minZ + maxZ) * 0.5;
+    distRadius = Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5) + 120;
+  }
+  let lastShadowCheck = -1;
+  const shadowCutoff = lodProfile === 'high' ? 420 : lodProfile === 'mid' ? 280 : 180;
 
   const buildMs = Math.round(performance.now() - t0);
   console.log(`[Cultural Riverfront Architecture] READY [${lodProfile}]: ${entries.length} unique buildings -> ${draws} draws, ${res.triangles.toLocaleString()} tris in ${buildMs} ms`);
@@ -223,11 +242,27 @@ export async function buildCulturalArchitectureRuntime(opts: {
     group,
     plan: opts.plan,
     stats: { buildingsBuilt: entries.length, draws, triangles: res.triangles, buildMs },
-    update(_t: number, nightK: number, _camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState) {
+    update(t: number, nightK: number, camPos?: THREE.Vector3, atm?: PhotorealAtmosphereState, overview = false) {
+      if (camPos && !overview) {
+        const wantVis = Math.hypot(camPos.x - distCx, camPos.z - distCz) < distRadius + 2400;
+        if (group.visible !== wantVis) group.visible = wantVis;
+        if (!wantVis) return;
+      } else if (overview && !group.visible) {
+        group.visible = true;
+      }
       landscape.bollardMat.emissiveIntensity = 0.14 + nightK * 2.1;
       if (!opts.useWebGpu) {
         webglMatSet?.setNight(nightK);
         webglMatSet?.setAtmosphere?.(nightK, atm?.wet ?? 0, atm?.overcast ?? 0);
+      }
+      if (camPos && t - lastShadowCheck > 0.35) {
+        lastShadowCheck = t;
+        for (let i = 0; i < shadowMeshes.length; i++) {
+          const sm = shadowMeshes[i];
+          const d = Math.hypot(camPos.x - sm.cx, camPos.z - sm.cz);
+          const want = d < sm.r + shadowCutoff;
+          if (sm.mesh.castShadow !== want) sm.mesh.castShadow = want;
+        }
       }
     },
     dispose() {

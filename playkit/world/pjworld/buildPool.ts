@@ -2,6 +2,7 @@
 //
 // A few workers that turn mesh parts into PJWorlds (buildWorker.ts), for any game that streams geometry into the Plajah world renderer.
 // The parts' arrays are handed over, not copied: the caller must not use them afterwards. No three.js here.
+import { workerBudget } from '../../platform/workerBudget';
 import type { PJMaterial, PJWorld, PJWorldPart } from './format';
 import type { PJBuildReply, PJBuildRequest } from './buildWorker';
 import type { PJMergeSpec, PJSourceGeo } from './merge';
@@ -14,7 +15,7 @@ export class PJBuildPool {
   readonly stats = { built: 0, failed: 0, workerMs: 0, maxMs: 0, pending: 0 };
 
   /** throws where workers cannot be started; the caller then builds on its own thread */
-  constructor(count = Math.max(1, Math.min(3, (globalThis.navigator?.hardwareConcurrency ?? 4) - 2))) {
+  constructor(count = workerBudget('build')) {
     for (let i = 0; i < count; i++) {
       const w = new Worker(new URL('./buildWorker.ts', import.meta.url), { type: 'module' }), slot = { w, busy: 0, has: new Set<string>() };
       w.onmessage = (e: MessageEvent<PJBuildReply>) => {

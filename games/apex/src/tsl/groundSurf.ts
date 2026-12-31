@@ -3,7 +3,7 @@
 // they match where they meet. Colour in <name>_a; normal x, y and roughness in <name>_n.
 import * as THREE from 'three';
 import * as GPU from 'three/webgpu';
-import { attribute, abs, cameraPosition, cameraViewMatrix, dFdx, dFdy, dot, float, floor, fract, mix, normalWorldGeometry, normalize, positionWorld, select, sign, sin, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, abs, cameraPosition, cameraViewMatrix, clamp, dFdx, dFdy, dot, float, floor, fract, mix, normalWorldGeometry, normalize, positionWorld, select, sign, sin, smoothstep, texture, vec2, vec3, vec4 } from 'three/tsl';
 import { frameUniform as uniform } from '../../../../playkit/render/frameUniform';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,13 +23,16 @@ export const groundWet = uniform(0);
 const hash = (p: any): any => { const q: any = fract(p.mul(vec2(123.34, 456.21))), r: any = q.add(dot(q, q.add(45.32))); return fract(r.x.mul(r.y)); };
 const noise = (p: any): any => { const i = floor(p), f: any = fract(p), u: any = f.mul(f).mul(float(3).sub(f.mul(2))); return mix(mix(hash(i), hash(i.add(vec2(1, 0))), u.x), mix(hash(i.add(vec2(0, 1))), hash(i.add(vec2(1, 1))), u.x), u.y); };
 
+/** trodden chewing gum: flat dark spots 2 to 6 cm across, thick in some places and none in others; gone before a spot is a pixel wide */
+const gum = (p: any): any => { const q: any = p.div(0.42), c: any = floor(q), h: any = hash(c.add(5.7)), at = vec2(hash(c.add(1.3)), hash(c.add(9.1))).mul(0.6).add(0.2), r = h.mul(0.05).add(0.035), d: any = fract(q).sub(at).length();
+  const px: any = dFdx(q).length().max(dFdy(q).length()); return float(1).sub(float(1).sub(smoothstep(r.sub(0.012).sub(px), r.add(px), d)).mul(smoothstep(0.52, 0.62, hash(c.add(21.3)).mul(0.55).add(noise(p.div(6.1)).mul(0.5)))).mul(float(1).sub(smoothstep(0.06, 0.16, px))).mul(0.42)); };
 export interface GroundSample { col: any; rough: any; /** normal in the ground's plane: x along the first axis, y along the second */ n: any }
 /** sidewalk at p (metres): the 1.7 m joint grid stays put, but each slab is one of the picture's four, picked at random, so nothing repeats down the street */
 export function walkSample(p: any): GroundSample {
   const slab = floor(p.div(1.7)), h = hash(slab.add(3.7)), h2 = hash(slab.add(11.3)), uv0 = p.div(GROUND_M.walk), uv = uv0.add(vec2(floor(h.mul(2)), floor(h2.mul(2))).mul(0.5)), gx = dFdx(uv0), gy = dFdy(uv0);
   const a: any = (texture(groundTex('walk', 'a'), uv) as any).grad(gx, gy).rgb, nr: any = (texture(groundTex('walk', 'n'), uv) as any).grad(gx, gy);
   // a slab here and there was poured another year; soot and foot traffic in broad soft patches
-  const year = float(0.90).add(hash(slab.add(27.1)).mul(0.13)).sub(smoothstep(0.93, 0.95, h).mul(0.10)), soil = float(1).sub(smoothstep(0.45, 0.95, noise(p.div(5.3)).mul(0.6).add(noise(p.div(1.9)).mul(0.4))).mul(0.17));
+  const year = float(0.66).add(hash(slab.add(27.1)).mul(0.20)).sub(smoothstep(0.93, 0.95, h).mul(0.12)), soil = float(1).sub(smoothstep(0.30, 0.90, noise(p.div(5.3)).mul(0.6).add(noise(p.div(1.9)).mul(0.4))).mul(0.36)).mul(gum(p));
   return { col: a.mul(year).mul(soil).mul(mix(vec3(1.0, 0.985, 0.955), vec3(0.985, 1.0, 1.01), h2)), rough: nr.z, n: nr.xy.mul(2).sub(1) };
 }
 /** asphalt at p: wheel-polished and patched in broad areas, seams of old repairs in the tone */
@@ -78,8 +81,9 @@ function lineMaterial(kind: 'city' | 'freeway', side: THREE.Side): THREE.Materia
   }
   const near = float(1).sub(smoothstep(60, 220, camD)), t: any = n.mul(near).mul(1.15), nw: any = normalize((select as any)(up, ng.add(vec3(dir.x.mul(t.x).sub(dir.y.mul(t.y)), 0, dir.y.mul(t.x).add(dir.x.mul(t.y)))), ng.add(vec3(dir.x.mul(t.x), t.y, dir.y.mul(t.x)))));
   m.normalNode = normalize((cameraViewMatrix as any).mul(vec4(nw, 0)).xyz);
-  const film = smoothstep(0.35, 0.95, groundWet).mul(smoothstep(0.35, 0.75, noise(wp.xz.div(2.3)).mul(0.6).add(noise(wp.xz.div(0.7)).mul(0.4)))).mul(select(up, float(1), float(0.3))).mul(is(3).oneMinus());
-  col = col.mul(float(1).sub(groundWet.mul(0.34))); rough = mix(rough.mul(float(1).sub(groundWet.mul(0.15))), float(0.2), film as any);
+  const gutterWet = is(1).mul(0.38);
+  const film = smoothstep(0.12, 0.88, groundWet).mul(clamp(smoothstep(0.25, 0.72, noise(wp.xz.div(2.3)).mul(0.6).add(noise(wp.xz.div(0.7)).mul(0.4))).add(gutterWet), 0, 1)).mul(select(up, float(1), float(0.55))).mul(is(3).oneMinus());
+  col = col.mul(float(1).sub(groundWet.mul(0.42))); rough = mix(rough.mul(float(1).sub(groundWet.mul(0.42))), float(0.08), film as any);
   m.colorNode = vec4(col.mul(0.80), 1); m.roughnessNode = rough; m.name = 'ground-' + kind; return m as unknown as THREE.Material;
 }
 
@@ -92,13 +96,13 @@ export function groundMeshMaterial(kind: 'walk' | 'kerb' | 'both' | 'city' | 'fr
   const W = kind === 'kerb' ? null : walkSample(wp.xz), K = kind === 'walk' ? null : kerbSample(kp), k: any = kind === 'both' ? smoothstep(0.4, 0.6, attribute('aKerb', 'float')) : float(kind === 'kerb' ? 1 : 0);
   const pick = (a: any, b: any): any => (W && K ? mix(a, b, k) : W ? a : b);
   let col: any = pick(W?.col, K?.col), rough: any = pick(W?.rough, K?.rough); const n: any = pick(W?.n, K?.n);
-  // tyres and splash darken the foot of the stone
-  const foot = smoothstep(0.45, 0.95, noise(kp.div(vec2(1.7, 0.4)))).mul(0.22).mul(select(up, float(0), float(1))); col = col.mul(float(1).sub(foot));
+  // tyres and road splash darken the foot of the curb & drainage channel even when dry
+  const foot = smoothstep(0.38, 0.92, noise(kp.div(vec2(1.7, 0.4)))).mul(0.30).mul(select(up, float(0.14), float(1))); col = col.mul(float(1).sub(foot));
   const near = float(1).sub(smoothstep(60, 220, camD)), t: any = n.mul(near).mul(1.15);
   const nw: any = normalize((select as any)(up, ng.add(vec3(t.x, 0, t.y)), ng.add(vec3((along as any).x.mul(t.x), t.y, (along as any).y.mul(t.x)))));
   m.normalNode = normalize((cameraViewMatrix as any).mul(vec4(nw, 0)).xyz);
-  // rain: darker, then a film that gathers in the smooth and low places first
-  const film = smoothstep(0.35, 0.95, groundWet).mul(smoothstep(0.35, 0.75, noise(wp.xz.div(2.3)).mul(0.6).add(noise(wp.xz.div(0.7)).mul(0.4)))).mul(select(up, float(1), float(0.3)));
-  col = col.mul(float(1).sub(groundWet.mul(0.34))); rough = mix(rough.mul(float(1).sub(groundWet.mul(0.15))), float(0.2), film);
+  // rain: darker porous stone + glistening drainage film along curbs and low sidewalk spots
+  const film = smoothstep(0.12, 0.88, groundWet).mul(clamp(smoothstep(0.25, 0.72, noise(wp.xz.div(2.3)).mul(0.6).add(noise(wp.xz.div(0.7)).mul(0.4))).add(k.mul(0.32)), 0, 1)).mul(select(up, float(1), float(0.55)));
+  col = col.mul(float(1).sub(groundWet.mul(0.42))); rough = mix(rough.mul(float(1).sub(groundWet.mul(0.42))), float(0.08), film);
   m.colorNode = vec4(col.mul(0.80), 1); m.roughnessNode = rough; m.name = 'ground-' + kind; return m as unknown as THREE.Material;
 }

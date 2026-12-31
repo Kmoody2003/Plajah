@@ -29,6 +29,8 @@ export class CarSchematics {
   }
   /** a schematic stands for this car now: neither its stand-in nor a far copy should show */
   has(car: THREE.Object3D): boolean { return this.items.has(car); }
+  /** how many cars are still waiting on their real body to replace the loading blueprint schematic */
+  get activeCount(): number { return this.items.size; }
   /** every car's drawing is on hand (or its body is) */
   get drawn(): boolean { for (const i of this.items.values()) if (!i.view && !i.gaveUp && !i.ready()) return false; return true; }
   /** for the broadcast's graphics: how far along a car is, 0..1, or null once it is a car */

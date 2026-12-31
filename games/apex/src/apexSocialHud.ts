@@ -11,6 +11,7 @@
  */
 
 import { cleanText, QUICK_CHAT, rateCheck } from '../../../services/gamerNet/chat';
+import { LiveDock } from '../../../playkit/live/dock';
 import type { GameVoiceState } from '../../../services/gamerNet/gameVoiceCore';
 import { OnlineSessionManager, resolveGamerToken } from './onlineMultiplayer';
 
@@ -29,6 +30,8 @@ export interface ApexChatMessage {
 
 export interface ApexSocialHudOpts {
   session: OnlineSessionManager;
+  /** The game's picture, for one-press streaming. */
+  canvas: HTMLCanvasElement;
   apiBase: string;
   onOpenHub?: () => void;
 }
@@ -50,6 +53,7 @@ export class ApexSocialHud {
   private inputEl: HTMLInputElement;
   private chatBtn: HTMLButtonElement;
   private voiceBtn: HTMLButtonElement;
+  live: LiveDock | null = null;
   private badgeEl: HTMLSpanElement;
   private peerStatusEl: HTMLSpanElement;
   private voiceMetaEl: HTMLDivElement;
@@ -178,7 +182,13 @@ export class ApexSocialHud {
       'font:700 11px Outfit,sans-serif;letter-spacing:.08em;cursor:pointer';
     this.voiceBtn.textContent = '🎙 VOICE';
 
-    bar.append(this.chatBtn, this.voiceBtn);
+    // Camera and one-press streaming (playkit/live, the same dock every Playkit game uses)
+    this.live = new LiveDock({
+      canvas: this.opts.canvas, gameId: 'apex', gameName: 'Apex Elohim', getToken: () => resolveGamerToken(),
+      voice: () => this.opts.session.voice, nameOf: (uid) => this.opts.session.nameOfUid(uid),
+      openVoice: async () => { await this.opts.session.startVoice(this.opts.apiBase, () => resolveGamerToken(), (v) => this.syncVoiceUi(v), false); return this.opts.session.voice; },
+    });
+    bar.append(this.chatBtn, this.voiceBtn, this.live.camBtn, this.live.liveBtn);
     this.root.append(this.drawer, bar);
     document.body.appendChild(this.root);
 
@@ -338,6 +348,7 @@ export class ApexSocialHud {
 
   private syncVoiceUi(v: GameVoiceState): void {
     this.lastVoiceState = v;
+    this.live?.voiceChanged();
     if (v.status === 'on') {
       const talking = v.speaking.length > 0;
       this.voiceBtn.textContent = v.muted ? '🔇 MUTED (M)' : talking ? `🎙 TALKING (${v.peers.length})` : `🎙 VOICE · ${v.peers.length}`;
@@ -400,11 +411,14 @@ export class ApexSocialHud {
       try {
         const tok = await resolveGamerToken(1000);
         if (tok) {
-          await fetch(`${this.opts.apiBase}/api/gamer/chat/post`, {
+          const res = await fetch(`${this.opts.apiBase}/api/gamer/chat/${encodeURIComponent(`rt_${matchId}`)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-            body: JSON.stringify({ scope: `rt_${matchId}`, text: cleaned, quick: quickId }),
+            body: JSON.stringify({ text: cleaned, ...(quickId && QUICK_CHAT.some((q) => q.id === quickId) ? { quick: quickId } : {}) }),
           });
+          // Take the server's id, so our own line isn't shown a second time when the room's chat comes back.
+          const line = res.ok ? ((await res.json()) as { line?: { id?: string } }).line : undefined;
+          if (line?.id) msg.id = line.id;
         }
       } catch { /* fallback stays live via local/WS */ }
     }
@@ -418,7 +432,7 @@ export class ApexSocialHud {
     try {
       const tok = await resolveGamerToken(800);
       if (!tok) return;
-      const res = await fetch(`${this.opts.apiBase}/api/gamer/chat?scope=${encodeURIComponent(scope)}&since=${this.lastServerSeq}`, {
+      const res = await fetch(`${this.opts.apiBase}/api/gamer/chat/${encodeURIComponent(scope)}?since=${this.lastServerSeq}`, {
         headers: { Authorization: `Bearer ${tok}` },
       });
       if (!res.ok) return;

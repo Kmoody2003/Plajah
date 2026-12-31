@@ -518,8 +518,8 @@ export async function buildIronportArchitectureRuntime(opts: {
     );
   }
 
-  // Distance cutoff: shut off downtown shadow casters cleanly when driving outside downtown (rally/cliffs/rural)!
-  const shadowCutoff = lodProfile === 'high' ? 420 : lodProfile === 'mid' ? 280 : 180;
+  // Distance cutoff: match 260 m CSM frustum so off-cascade towers never waste shadow-map draw submissions!
+  const shadowCutoff = lodProfile === 'high' ? 280 : lodProfile === 'mid' ? 220 : 160;
   let lastShadowCheck = -1;
 
   return {

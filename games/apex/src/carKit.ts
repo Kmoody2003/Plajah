@@ -274,24 +274,29 @@ export function createDamage(root: THREE.Object3D, meshes: THREE.Mesh[], dims: {
   const contactPoint = (dx: number, dz: number): THREE.Vector3 => {
     const out = v(dx * dims.halfW, 0.55, dz * dims.halfL);
     if (!probe) return out;
-    root.updateMatrixWorld(true);
-    rootInv.copy(root.matrixWorld).invert();
     toRoot.multiplyMatrices(rootInv, probe.matrixWorld);
     const pos = probe.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const p = new THREE.Vector3();
+    const me = toRoot.elements;
+    const m0 = me[0], m1 = me[1], m2 = me[2], m4 = me[4], m5 = me[5], m6 = me[6], m8 = me[8], m9 = me[9], m10 = me[10], m12 = me[12], m13 = me[13], m14 = me[14];
     let best = -Infinity;
     const yLo = 0.28, yHi = Math.max(0.6, dims.height * 0.62);
-    for (let i = 0; i < pos.count; i++) {
-      p.fromBufferAttribute(pos, i).applyMatrix4(toRoot);
-      if (p.y < yLo || p.y > yHi) continue;
-      const d = p.x * dx + p.z * dz;
-      if (d > best) { best = d; out.copy(p); }
+    const step = pos.count > 2048 ? Math.max(1, (pos.count / 1024) | 0) : 1;
+    const arr = !pos.isInterleavedBufferAttribute && pos.array instanceof Float32Array ? pos.array : null;
+    for (let i = 0; i < pos.count; i += step) {
+      const ix = arr ? arr[i * 3] : pos.getX(i), iy = arr ? arr[i * 3 + 1] : pos.getY(i), iz = arr ? arr[i * 3 + 2] : pos.getZ(i);
+      const py = m1 * ix + m5 * iy + m9 * iz + m13;
+      if (py < yLo || py > yHi) continue;
+      const px = m0 * ix + m4 * iy + m8 * iz + m12, pz = m2 * ix + m6 * iy + m10 * iz + m14;
+      const d = px * dx + pz * dz;
+      if (d > best) { best = d; out.set(px, py, pz); }
     }
     return out;
   };
-  const pLocal = new THREE.Vector3(), dLocal = new THREE.Vector3(), q = new THREE.Vector3(), dv3 = new THREE.Vector3(), nn = new THREE.Vector3(), grad = new THREE.Vector3();
+  const pLocal = new THREE.Vector3(), dLocal = new THREE.Vector3();
   const dent = (point: THREE.Vector3, dir: THREE.Vector3, R: number, depth: number): void => {
-    for (const m of meshes) {
+    const R2 = R * R, invR = 1 / R;
+    for (let mi = 0; mi < meshes.length; mi++) {
+      const m = meshes[mi];
       if (!onCar(m, root)) continue;
       toMesh.multiplyMatrices(rootInv, m.matrixWorld).invert();     // root frame -> mesh frame
       pLocal.copy(point).applyMatrix4(toMesh);
@@ -301,38 +306,52 @@ export function createDamage(root: THREE.Object3D, meshes: THREE.Mesh[], dims: {
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
       const bs = m.geometry.boundingSphere!;
       if (bs.center.distanceTo(pLocal) > bs.radius + R) continue;
-      let t: DentTrack | null = null;
-      const R2 = R * R;
+      const px = pLocal.x, py = pLocal.y, pz = pLocal.z;
+      const dlx = dLocal.x, dly = dLocal.y, dlz = dLocal.z;
+      const pArr = !pos.isInterleavedBufferAttribute && pos.array instanceof Float32Array ? pos.array : null;
+      const nArr = nrm && !nrm.isInterleavedBufferAttribute && nrm.array instanceof Float32Array ? nrm.array : null;
+      let t: DentTrack | null = tracks.find((k) => k.mesh === m) ?? null;
+      let touched = false, minV = Infinity, maxV = -1;
       for (let i = 0; i < pos.count; i++) {
         const o = i * 3;
-        const ox = t ? t.orig[o] : pos.getX(i), oy = t ? t.orig[o + 1] : pos.getY(i), oz = t ? t.orig[o + 2] : pos.getZ(i);
-        dv3.set(ox - pLocal.x, (oy - pLocal.y) * 1.25, oz - pLocal.z);   // a little flatter than round: impacts spread along the panel
-        const r2 = dv3.lengthSq();
+        const ox = t ? t.orig[o] : (pArr ? pArr[o] : pos.getX(i));
+        const oy = t ? t.orig[o + 1] : (pArr ? pArr[o + 1] : pos.getY(i));
+        const oz = t ? t.orig[o + 2] : (pArr ? pArr[o + 2] : pos.getZ(i));
+        const dxv = ox - px, dyv = (oy - py) * 1.25, dzv = oz - pz;   // a little flatter than round: impacts spread along the panel
+        const r2 = dxv * dxv + dyv * dyv + dzv * dzv;
         if (r2 >= R2) continue;
         if (!t) t = track(m);
-        const r = Math.sqrt(r2) / R;
-        const w = (1 - r * r) * (1 - r * r);
+        touched = true;
+        if (i < minV) minV = i;
+        if (i > maxV) maxV = i;
+        const dist = Math.sqrt(r2), r = dist * invR, oneMinusR2 = 1 - r * r;
+        const w = oneMinusR2 * oneMinusR2;
         const crumple = 0.7 + 0.6 * hash3(ox * 9.1, oy * 9.1, oz * 9.1);
         const h = depth * w * crumple;
-        // accumulate along -dir, capped per vertex
-        q.set(t.disp[o], t.disp[o + 1], t.disp[o + 2]).addScaledVector(dLocal, -h);
-        if (q.length() > MAX_DENT) q.setLength(MAX_DENT);
-        t.disp[o] = q.x; t.disp[o + 1] = q.y; t.disp[o + 2] = q.z;
-        pos.setXYZ(i, t.orig[o] + q.x, t.orig[o + 1] + q.y, t.orig[o + 2] + q.z);
+        let qx = t.disp[o] - dlx * h, qy = t.disp[o + 1] - dly * h, qz = t.disp[o + 2] - dlz * h;
+        const qLen = Math.hypot(qx, qy, qz);
+        if (qLen > MAX_DENT) { const sc = MAX_DENT / qLen; qx *= sc; qy *= sc; qz *= sc; }
+        t.disp[o] = qx; t.disp[o + 1] = qy; t.disp[o + 2] = qz;
+        if (pArr) { pArr[o] = t.orig[o] + qx; pArr[o + 1] = t.orig[o + 1] + qy; pArr[o + 2] = t.orig[o + 2] + qz; }
+        else pos.setXYZ(i, t.orig[o] + qx, t.orig[o + 1] + qy, t.orig[o + 2] + qz);
         if (nrm) {
-          // tilt the normal by the dent's slope so the hollow catches light: n' = n + tangential gradient of the depth
-          const dwdr = -4 * r * (1 - r * r);
-          const len = Math.sqrt(r2) || 1;
-          grad.copy(dv3).multiplyScalar((depth * crumple * dwdr) / (R * len));
-          grad.addScaledVector(dLocal, -grad.dot(dLocal));
-          nn.fromBufferAttribute(nrm, i).add(grad).normalize();
-          nrm.setXYZ(i, nn.x, nn.y, nn.z);
+          const dwdr = -4 * r * oneMinusR2;
+          const k = (depth * crumple * dwdr) / (R * (dist || 1));
+          let gx = dxv * k, gy = dyv * k, gz = dzv * k;
+          const gd = gx * dlx + gy * dly + gz * dlz;
+          gx -= dlx * gd; gy -= dly * gd; gz -= dlz * gd;
+          const nx = (nArr ? nArr[o] : nrm.getX(i)) + gx;
+          const ny = (nArr ? nArr[o + 1] : nrm.getY(i)) + gy;
+          const nz = (nArr ? nArr[o + 2] : nrm.getZ(i)) + gz;
+          const invN = 1 / (Math.hypot(nx, ny, nz) || 1);
+          if (nArr) { nArr[o] = nx * invN; nArr[o + 1] = ny * invN; nArr[o + 2] = nz * invN; }
+          else nrm.setXYZ(i, nx * invN, ny * invN, nz * invN);
         }
       }
-      if (t) {
-        pos.needsUpdate = true;
-        if (nrm) nrm.needsUpdate = true;
-        m.geometry.computeBoundingSphere();
+      if (touched && maxV >= minV) {
+        const span = (maxV - minV + 1) * 3;
+        pos.clearUpdateRanges(); pos.addUpdateRange(minV * 3, span); pos.needsUpdate = true;
+        if (nrm) { nrm.clearUpdateRanges(); nrm.addUpdateRange(minV * 3, span); nrm.needsUpdate = true; }
       }
     }
   };
@@ -433,6 +452,7 @@ export interface CockpitDims {
 export interface Cockpit {
   group: THREE.Group;
   theme: CockpitTheme;
+  dims: CockpitDims;
   update: (o: { steer: number; rpm: number; speedMps: number; gear: number; throttle?: number; brake?: number; info?: InfotainmentSnapshot }) => void;
   /** the driver's steering wheel turns this many times the road-wheel angle */
   ratio: number;
@@ -569,6 +589,7 @@ export function buildCockpit(d: CockpitDims): Cockpit {
   // dash: top pad running from the screen base back to the cluster, fascia below it (lacquered walnut / twill carbon / brushed alloy)
   const dashTop = belt - 0.02;
   box(W * 2 - 0.04, 0.044, zB - 0.4, dashTopMat, 0, dashTop, (zB + 0.4) / 2);
+  box(W * 2.06, 0.065, 0.22, black, 0, belt - 0.015, zB + 0.06); // seals windshield-base cowl corners beside A-pillars
   box(W * 2 - 0.04, 0.34, 0.058, fasciaMat, 0, dashTop - 0.18, 0.41, 0.18);
   box(W * 2 - 0.06, 0.012, 0.014, metalMat, 0, dashTop - 0.092, 0.380, 0.18);      // brushed chrome / brass / alloy inlay trim
   // Sculpted upper center speaker grille (luxury & digital get brushed metal bezel)
@@ -647,13 +668,13 @@ export function buildCockpit(d: CockpitDims): Cockpit {
     box(theme.plush ? 0.30 : 0.25, 0.15, 0.11, seatMat, sxs, 1.16, seatZ - 0.37, -0.12);
   }
   // header, roof liner sloping down to the rear screen, rear bulkhead with parcel shelf
-  box(W * 1.46, 0.05, 0.12, headlinerMat, 0, roof - 0.02, zT - 0.04);
-  box(W * 1.46, 0.02, 1.2, headlinerMat, 0, roof - 0.05, zT - 0.64, -0.06);
+  box(W * 1.46, 0.026, 0.10, headlinerMat, 0, roof + 0.015, zT - 0.02);
+  box(W * 1.46, 0.02, 1.2, headlinerMat, 0, roof + 0.005, zT - 0.62, -0.05);
   box(W * 2, 0.75, 0.04, black, 0, floorY + 0.4, -0.95);
   box(W * 2, 0.02, 0.5, fasciaMat, 0, belt + 0.02, -1.18, -0.08);
   // rear-view mirror on its stalk
-  box(0.2, 0.05, 0.015, black, 0, roof - 0.1, zT + 0.04, 0.1);
-  strut(v(0, roof - 0.03, zT + 0.06), v(0, roof - 0.08, zT + 0.04), 0.012, 0.012, black);
+  box(0.18, 0.042, 0.014, black, 0, roof - 0.042, zT + 0.05, 0.08);
+  strut(v(0, roof + 0.01, zT + 0.06), v(0, roof - 0.035, zT + 0.05), 0.012, 0.012, black);
   for (const [mat, geos] of bins) {
     const merged = mergeGeometries(geos, false);
     if (!merged) continue;
@@ -785,6 +806,7 @@ export function buildCockpit(d: CockpitDims): Cockpit {
   return {
     group,
     theme,
+    dims: d,
     ratio,
     setAmbientHex,
     configure(o) {

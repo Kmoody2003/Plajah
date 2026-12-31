@@ -94,9 +94,9 @@ export interface PJCity {
   takeProps(root: THREE.Object3D): THREE.Object3D[];
   /** every host of the city, in no order (PJLeanShading.join) */
   hosts: PJThreeHost[];
-  /** once a frame: distance limits, weather, bounce light, headlights, and pictures that arrived since */
-  /** `curbReach`: how far curbs and sidewalks are drawn, 0 = any distance */
-  update(camera: THREE.Camera, viewDist: number, shadowDist: number, curbReach?: number): void;
+  /** once a frame: distance limits, weather, bounce light, headlights, budgeted GPU page uploads, and pictures that arrived since */
+  /** `curbReach`: how far curbs and sidewalks are drawn, 0 = any distance; `uploadBudgetMs`: max ms/frame for GPU page uploads */
+  update(camera: THREE.Camera, viewDist: number, shadowDist: number, curbReach?: number, uploadBudgetMs?: number): void;
   /** buildMs / maxBuildMs: clustering done on the game thread (0 while the workers do it); lost: pieces whose build failed after they were taken */
   stats: { taken: number; refused: number; released: number; triangles: number; clusters: number; buildMs: number; maxBuildMs: number; pictures: number; picturesRefused: number; lost: number; curbs: number; props: number; propsHeld: number; workers: PJBuildPool['stats'] | null };
 }
@@ -110,7 +110,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   const ground = new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 8, objects: 1024, materials: 8 }), groundHost = hostPJWorld(rendererIn, ground, lights);
   groundHost.object.name = 'pjworld-streets';
   const small = (vertices: number): PJWorldRenderer => new PJWorldRenderer(gpuDevice(rendererIn), null, null, { textureSize: 2048, anisotropy: 1, objects: 8192, materials: 192, arena: { vertices, triangles: vertices, clusters: Math.ceil(vertices / 40) } });
-  const props = small(600_000), propsHost = hostPJWorld(rendererIn, props, lights), paint = small(60_000), paintHost = hostPJWorld(rendererIn, paint, lights);
+  const props = small(1_000_000), propsHost = hostPJWorld(rendererIn, props, lights), paint = small(60_000), paintHost = hostPJWorld(rendererIn, paint, lights);
   propsHost.object.name = 'pjworld-props'; paintHost.object.name = 'pjworld-paint';
   // paint goes over the ground without writing depth, so it must come after everything it lies on: three draws its ground paint after its opaque
   // meshes (GROUND_PAINT_ORDER), and here the curbs and sidewalks are drawn by the streets host, last of the opaque objects. So: after that host.
@@ -121,7 +121,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   const eye = { x: 0, y: 0, z: 0 }; host.range = { eye, view: 0, shadow: 0 }; propsHost.range = host.range; paintHost.range = host.range; groundHost.range = { eye, view: 0, shadow: 0 };
   const stats: PJCity['stats'] = { taken: 0, refused: 0, released: 0, triangles: 0, clusters: 0, buildMs: 0, maxBuildMs: 0, pictures: 0, picturesRefused: 0, lost: 0, curbs: 0, props: 0, propsHeld: 0, workers: pool?.stats ?? null };
   const looks = new Set<PJCityLook>(), refusedKinds = new Set<string>();
-  let ready = false, serial = 0, tick = 0;
+  let ready = false, serial = 0, tick = 0, lastCompactReleased = 0, compacting = false;
   void pjWorldReady.then(() => { ready = true; });
 
   const pictureOf = (t: THREE.Texture, kind: PJTexKind): PJPicture | null => {
@@ -156,13 +156,38 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   let owing = false;                                                            // pictures still to send: carried on next frame
   const sent = new Map<string, string>();
 
-  /** a piece on its way back from a worker: it appears when it lands, and the returned function takes it out again (before or after) */
+  // Budgeted GPU page landing queue: worker results land smoothly across frames instead of slamming 100+ MB of writeBuffer calls in one frame!
+  interface PendingLand { world: Parameters<PJWorldRenderer['addPage']>[0]; into: PJWorldRenderer; isDropped(): boolean; onPage(p: PJPage | null): void }
+  const pendingLands: PendingLand[] = [];
+  const drainPendingLands = (budgetMs: number, maxPages: number): number => {
+    if (!pendingLands.length) return 0;
+    const until = performance.now() + budgetMs;
+    let landedCount = 0;
+    while (pendingLands.length && landedCount < maxPages) {
+      const item = pendingLands.shift()!;
+      if (item.isDropped()) continue;
+      const p = item.into.addPage(item.world);
+      item.onPage(p);
+      landedCount++;
+      if (performance.now() >= until) break;
+    }
+    return landedCount;
+  };
+
+  /** a piece on its way back from a worker: it is queued to upload within per-frame GPU budget, and the returned function takes it out again (before or after) */
   const watch = (job: Promise<Parameters<PJWorldRenderer['addPage']>[0]>, into: PJWorldRenderer): (() => void) => {
     let page: PJPage | null = null, dropped = false; stats.taken++;
     void job.then((w) => {
       if (dropped) return;
-      page = into.addPage(w);
-      if (page) { stats.triangles += page.triangles; stats.clusters += page.clusters; } else { stats.lost++; console.warn('pjcity: no room for a piece'); }
+      pendingLands.push({
+        world: w,
+        into,
+        isDropped: () => dropped,
+        onPage: (p) => {
+          page = p;
+          if (p) { stats.triangles += p.triangles; stats.clusters += p.clusters; } else { stats.lost++; console.warn('pjcity: no room for a piece'); }
+        },
+      });
     }, (e) => { stats.lost++; console.warn('pjcity: piece lost', e); });
     return () => { dropped = true; stats.released++; if (page) { stats.triangles -= page.triangles; stats.clusters -= page.clusters; into.removePage(page); page = null; } };
   };
@@ -171,17 +196,19 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   interface Prop { x: number; y: number; z: number; r: number; maxDist: number; start: () => (() => void); drop: (() => void) | null; gap: number }
   const propList: Prop[] = [], propMats = new Map<string, PJMaterial>(), v3 = new THREE.Vector3(), sph = new THREE.Sphere(), m4 = new THREE.Matrix4();
   const NO_MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'envMap', 'bumpMap', 'displacementMap', 'lightMap'];
-  /** which of the three plain surfaces an object is, or null where three must keep it */
-  const propKind = (x: AnyObj): 'plain' | 'paint' | 'line' | null => {
+  /** which of the plain surfaces an object is, or null where three must keep it */
+  const propKind = (x: AnyObj): 'plain' | 'mappedBoth' | 'paint' | 'line' | null => {
     const mat = x.material as AnyObj, g = x.geometry as THREE.BufferGeometry | undefined, pos = g?.getAttribute('position') as AnyObj | undefined;
-    if (!mat || Array.isArray(mat) || !pos || pos.isInterleavedBufferAttribute || !(pos.array instanceof Float32Array) || mat.transparent || mat.alphaTest || mat.vertexColors) return null;
+    if (!mat || Array.isArray(mat) || !pos || pos.isInterleavedBufferAttribute || !(pos.array instanceof Float32Array) || mat.transparent || mat.alphaTest) return null;
+    // colours on the corners: instanced or static meshes whose colours are plain Float32 RGB triples
+    if (mat.vertexColors && !(!mat.polygonOffset && g!.getAttribute('color')?.array instanceof Float32Array && g!.getAttribute('color').itemSize === 3)) return null;
     if (x.isLineSegments) return mat.type === 'LineBasicMaterial' ? 'line' : null;
-    if (!x.isMesh || x.isSkinnedMesh || x.isBatchedMesh || x.morphTargetInfluences || mat.type !== 'MeshStandardMaterial' || mat.side !== THREE.FrontSide || mat.flatShading || mat.envMapIntensity !== 1) return null;
+    if (!x.isMesh || x.isSkinnedMesh || x.isBatchedMesh || x.morphTargetInfluences || mat.type !== 'MeshStandardMaterial' || (mat.side !== THREE.FrontSide && mat.side !== THREE.DoubleSide) || mat.flatShading || mat.envMapIntensity !== 1) return null;
     if (NO_MAPS.some((k) => mat[k]) || !(g!.getAttribute('normal')?.array instanceof Float32Array)) return null;
-    if (!mat.polygonOffset && mat.depthWrite && !x.renderOrder) return 'plain';
-    return mat.polygonOffset && !mat.depthWrite && x.renderOrder === GROUND_PAINT_ORDER && mat.polygonOffsetFactor === -4 && mat.polygonOffsetUnits === -4 ? 'paint' : null;
+    if (!mat.polygonOffset && mat.depthWrite && !x.renderOrder) return mat.side === THREE.DoubleSide ? 'mappedBoth' : 'plain';
+    return mat.side === THREE.FrontSide && mat.polygonOffset && !mat.depthWrite && x.renderOrder === GROUND_PAINT_ORDER && mat.polygonOffsetFactor === -4 && mat.polygonOffsetUnits === -4 ? 'paint' : null;
   };
-  const propMaterial = (mat: AnyObj, kind: 'plain' | 'paint' | 'line', tinted = false): PJMaterial => {
+  const propMaterial = (mat: AnyObj, kind: 'plain' | 'mappedBoth' | 'paint' | 'line', tinted = false): PJMaterial => {
     const id = mat.uuid + ':' + kind + (tinted ? ':tinted' : ''); let m = propMats.get(id);
     if (!m) {
       m = base(id, kind, lin(mat.color), { cityHeight: false, vertexColors: tinted }); m.roughness = mat.roughness ?? 1; m.metalness = mat.metalness ?? 0;
@@ -193,7 +220,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
   const sequence = (n: number): Uint32Array => { const a = new Uint32Array(n); for (let i = 0; i < n; i++) a[i] = i; return a; };
   const takeProp = (o: THREE.Object3D): boolean => {
     const x = o as AnyObj, kind = propKind(x); if (!kind) return false;
-    const g = x.geometry as THREE.BufferGeometry, tint = x.isInstancedMesh ? x.instanceColor?.array as Float32Array | undefined : undefined, m = propMaterial(x.material, kind, !!tint), into = kind === 'paint' ? paint : props, name = `prop-${serial++}`;
+    const g = x.geometry as THREE.BufferGeometry, tint = x.isInstancedMesh ? x.instanceColor?.array as Float32Array | undefined : undefined, own = x.material.vertexColors ? g.getAttribute('color').array as Float32Array : undefined, m = propMaterial(x.material, kind, !!tint || !!own), into = kind === 'paint' ? paint : props, name = `prop-${serial++}`;
     const P = g.getAttribute('position').array as Float32Array, idx = (): Uint32Array => (g.index ? Uint32Array.from(g.index.array as ArrayLike<number>) : sequence(P.length / 3));
     // where it is and how far it shows, as the game's culler works them out (enginePerf.ts): the bounding sphere, at least 2 m, and userData.maxDist
     if (x.isInstancedMesh) { if (!x.count) return false; x.computeBoundingSphere(); sph.copy(x.boundingSphere); } else { if (!g.boundingSphere) g.computeBoundingSphere(); sph.copy(g.boundingSphere!); }
@@ -209,13 +236,13 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
         return watch(pool ? pool.build(name, [part], [m]) : Promise.resolve().then(() => buildPJWorld(name, [part], [m])), into);
       };
     } else {
-      const key = g.uuid, N = g.getAttribute('normal').array as Float32Array, geoOf = (): PJSourceGeo => ({ key, positions: P, normals: N, indices: idx() });
+      const key = g.uuid, N = g.getAttribute('normal').array as Float32Array, geoOf = (): PJSourceGeo => ({ key, positions: P, normals: N, colors: own, indices: idx() });
       start = () => {
         const placements: PJPlacement[] = [];
         if (x.isInstancedMesh) for (let i = 0; i < x.count; i++) { x.getMatrixAt(i, m4); placements.push({ key, matrix: new Float32Array(m4.premultiply(o.matrixWorld).elements), color: tint?.slice(i * 3, i * 3 + 3) }); }
         else placements.push({ key, matrix: world });
-        const spec: PJMergeSpec = { object: 'prop', level: 0, material: m.id, castShadow: kind === 'plain' && !!x.castShadow, maxDist: Number.isFinite(far) ? far : 0, colors: !!tint, placements };
-        return watch(pool ? pool.buildMerged(name, spec, [m], geoOf, !!opts.strata && kind === 'plain') : Promise.resolve().then(() => buildPJWorld(name, [mergePlacements(spec, geoOf)], [m])), into);
+        const spec: PJMergeSpec = { object: 'prop', level: 0, material: m.id, castShadow: (kind === 'plain' || kind === 'mappedBoth') && !!x.castShadow, maxDist: Number.isFinite(far) ? far : 0, colors: !!tint || !!own, placements };
+        return watch(pool ? pool.buildMerged(name, spec, [m], geoOf, !!opts.strata && (kind === 'plain' || kind === 'mappedBoth')) : Promise.resolve().then(() => buildPJWorld(name, [mergePlacements(spec, geoOf)], [m])), into);
       };
     }
     propList.push({ x: sph.center.x, y: sph.center.y, z: sph.center.z, r: Math.max(2, sph.radius), maxDist: kind === 'line' ? Infinity : far, start, drop: null, gap: 0 });
@@ -266,8 +293,19 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
       };
       const drop = (): void => { dropped = true; stats.released++; if (page) { stats.triangles -= page.triangles; stats.clusters -= page.clusters; renderer.removePage(page); page = null; } };
       if (pool) {
-        // the arrays go to a worker (the merged geometry is thrown away by the caller either way); the piece appears when it comes back
-        void pool.build(`city-${serial++}`, [part], [m], !!opts.strata && !look.ground).then((w) => { if (!landed(w)) { stats.lost++; console.warn('pjcity: no room for a piece'); } }, (e) => { stats.lost++; console.warn('pjcity: piece lost', e); });
+        // the arrays go to a worker (the merged geometry is thrown away by the caller either way); queued into budgeted per-frame GPU upload
+        void pool.build(`city-${serial++}`, [part], [m], !!opts.strata && !look.ground).then((w) => {
+          if (dropped) return;
+          pendingLands.push({
+            world: w,
+            into: renderer,
+            isDropped: () => dropped,
+            onPage: (p) => {
+              page = p;
+              if (p) { stats.triangles += p.triangles; stats.clusters += p.clusters; } else { stats.lost++; console.warn('pjcity: no room for a piece'); }
+            },
+          });
+        }, (e) => { stats.lost++; console.warn('pjcity: piece lost', e); });
         stats.taken++; return drop;
       }
       try { if (!landed(buildPJWorld(`city-${serial++}`, [part], [m]))) { stats.refused++; return null; } } catch (e) { console.warn('pjcity: piece refused', e); stats.refused++; return null; }
@@ -301,7 +339,7 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
       // no limit of their own: the streets' host has one for all of them (update's curbReach)
       return watch(pool.build(`curb-${serial++}`, [{ object: 'curb', level: 0, material: look.material.id, castShadow: false, positions: own(pos.array as Float32Array), normals: own(nrm.array as Float32Array), indices: idx, uvs, aux, colors }], [look.material]), ground);
     },
-    update(camera, viewDist, shadowDist, curbReach = 0) {
+    update(camera, viewDist, shadowDist, curbReach = 0, uploadBudgetMs = 2.5) {
       groundHost.range!.view = curbReach;
       eye.x = camera.position.x; eye.y = camera.position.y; eye.z = camera.position.z;
       host.range!.view = Number.isFinite(viewDist) ? viewDist : 0; host.range!.shadow = Number.isFinite(shadowDist) ? Math.max(shadowDist, 1e-3) : 0;
@@ -313,12 +351,17 @@ export function createPJCity(rendererIn: THREE.WebGPURenderer, lights: { sun: TH
       host.gi = gi ? { upper: lin(gi.uGiUpper.value), lower: lin(gi.uGiLower.value), interiorMix: gi.uGiInteriorMix.value,
         horizon: dir ? { color: lin(dir.horizon.value), direction: dir.direction.value.toArray(), weight: dir.weight.value } : undefined } : undefined;
       for (const h of [groundHost, propsHost, paintHost]) { h.atmosphere.night = a.night; h.atmosphere.wet = a.wet; h.atmosphere.overcast = a.overcast; h.atmosphere.sunTint = a.sunTint; }
+      const uploadedPages = drainPendingLands(uploadBudgetMs, uploadBudgetMs > 6 ? 24 : 4);
       if (tick % 20 === 7) streamProps();
-      if (due.length) startProps();
-      if (tick % 240 === 180 && !(pool?.stats.pending)) { props.compact(); paint.compact(); }
-      if (++tick % 30 === 0 || owing) { const until = performance.now() + 3; owing = false; for (const l of looks) if (!feed(l, until)) { owing = true; break; } }
-      // memory left behind as the player moves on: a little at a time, once nothing is being built
-      if (tick % 120 === 60 && !(pool?.stats.pending)) renderer.compact();
+      if (due.length && uploadedPages === 0) startProps();
+      if (tick % 180 === 45 && uploadedPages === 0 && !(pool?.stats.pending)) { props.compact(); paint.compact(); }
+      if (++tick % 30 === 0 || owing) { const until = performance.now() + 2; owing = false; for (const l of looks) if (!feed(l, until)) { owing = true; break; } }
+      // memory left behind as the player moves on (or leaves map view): compact gently only on idle frames with zero uploads
+      if (stats.released - lastCompactReleased >= 250) compacting = true;
+      if ((tick % 180 === 90 || compacting) && uploadedPages === 0 && !pendingLands.length && !(pool?.stats.pending)) {
+        const moved = renderer.compact();
+        if (moved === 0) { lastCompactReleased = stats.released; compacting = false; }
+      }
     },
   };
 }

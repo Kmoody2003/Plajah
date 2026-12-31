@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "incremental": false, "skipLibCheck": true },
+  "include": ["services/apexPlaces/core.ts", "routes/apexPlaces.ts", "games/apex/src/places/access.ts", "tests/apexPlaces.test.ts", "games/apex/src/places/*.ts", "games/apex/tests/places.test.ts"],
+  "files": []
+}

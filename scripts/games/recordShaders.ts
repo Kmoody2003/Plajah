@@ -16,12 +16,20 @@ for (const [name, query] of Object.entries(run.profiles)) {
   const g = await openGame(base + run.page + '&shaderlist=record&' + query, 'shaders-' + game);
   try {
     await g.ready(run.ready); await playSteps(g, run, async (step) => { await g.page.evaluate((s) => { (window as any).shaderList.where = s; }, step); }, async () => {
-      // stay until nothing new has been asked for in 8 s: in a fixed time a slow machine gets less far, and its list came out short (2026-12-30: 84% ready instead of 85 and more)
-      let n = -1, since = Date.now(); const from = since; while (Date.now() - since < 8000 && Date.now() - from < 75_000) { const k = await g.page.evaluate(() => (window as any).shaderList?.asked?.length ?? 0); if (k !== n) { n = k; since = Date.now(); } await new Promise((r) => setTimeout(r, 500)); }
+      // stay until nothing new has been asked for in 8 s and deferred shader builds have drained: prevents downtown shaders from leaking into later steps
+      let n = -1, since = Date.now(); const from = since; while (Date.now() - since < 8000 && Date.now() - from < 75_000) { const st = await g.page.evaluate(() => ({ k: (window as any).shaderList?.asked?.length ?? 0, p: (window as any).regionViewer?.builds?.()?.pending ?? 0 })); if (st.k !== n || st.p > 0) { n = st.k; since = Date.now(); } await new Promise((r) => setTimeout(r, 500)); }
     });
     const got = await g.page.evaluate(() => ({ asked: (window as any).shaderList?.asked ?? [], profile: (window as any).shaderProfile?.() })) as { asked: Parameters<typeof packShaderList>[2]; profile: string };
     if (got.profile !== name) throw new Error(`the game ran as "${got.profile}", not "${name}"`);
-    const f = packShaderList(game, name, got.asked), z = gzipSync(JSON.stringify(f), { level: 9 }); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `shaders-${name}.bin`), z);
+    // Prioritize boot + primary gameplay (checked) steps ahead of secondary exploration steps so ShaderList compiles
+    // menu, downtown, and first-race pipelines before distant scenic zones — preventing race-start misses on every machine.
+    const primarySteps = new Set<string>(['boot', ...run.steps.filter((s) => Boolean((s as { check?: number }).check)).map((s) => s.name)]);
+    const orderedAsked = [
+      ...got.asked.filter((a) => primarySteps.has(a.where)),
+      ...got.asked.filter((a) => !primarySteps.has(a.where)),
+    ];
+    const f = packShaderList(game, name, orderedAsked), z = gzipSync(JSON.stringify(f), { level: 9 }); fs.mkdirSync(dir, { recursive: true });
+    const dst = path.join(dir, `shaders-${name}.bin`), tmp = `${dst}.tmp-${process.pid}`; fs.writeFileSync(tmp, z); fs.renameSync(tmp, dst);
     const by = new Map<string, number>(); for (const p of f.pipelines) by.set(p.where, (by.get(p.where) ?? 0) + 1);
     console.log(`${name}: ${f.pipelines.length} pipelines, ${f.texts.length} shaders, ${(z.length / 1024).toFixed(0)} KB (${[...by].map(([w, n]) => `${w} ${n}`).join(', ')})`);
   } finally { await g.close(); }

@@ -28,7 +28,12 @@ export function installScreenSizeLod(lod: THREE.LOD): THREE.LOD {
     const force = this.userData.forceLevel as number | undefined;
     if (force !== undefined && force >= 0) {
       const k = Math.min(levels.length - 1, force);
-      for (let j = 0; j < levels.length; j++) levels[j].object.visible = j === k;
+      for (let j = 0; j < levels.length; j++) {
+        const show = j === k;
+        const was = levels[j].object.visible;
+        levels[j].object.visible = show;
+        if (show && !was) levels[j].object.updateMatrixWorld(true);
+      }
       (this as unknown as { _currentLevel: number })._currentLevel = k;
       return;
     }
@@ -36,14 +41,20 @@ export function installScreenSizeLod(lod: THREE.LOD): THREE.LOD {
     _v2.setFromMatrixPosition(this.matrixWorld);
     const cam = camera as THREE.PerspectiveCamera;
     const distance = cam.isPerspectiveCamera ? screenSizeDistance(_v1.distanceTo(_v2), cam.fov, cam.zoom) : _v1.distanceTo(_v2) / ((camera as unknown as { zoom?: number }).zoom ?? 1);
+    const was0 = levels[0].object.visible;
     levels[0].object.visible = true;
     let i = 1;
     for (; i < levels.length; i++) {
       let d = levels[i].distance;
       if (levels[i].object.visible) d -= d * levels[i].hysteresis;
-      if (distance >= d) { levels[i - 1].object.visible = false; levels[i].object.visible = true; }
-      else break;
+      if (distance >= d) {
+        const wasI = levels[i].object.visible;
+        levels[i - 1].object.visible = false;
+        levels[i].object.visible = true;
+        if (!wasI) levels[i].object.updateMatrixWorld(true);
+      } else break;
     }
+    if (i === 1 && !was0) levels[0].object.updateMatrixWorld(true);
     (this as unknown as { _currentLevel: number })._currentLevel = i - 1;
     for (; i < levels.length; i++) levels[i].object.visible = false;
   };

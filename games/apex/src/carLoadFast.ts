@@ -52,26 +52,52 @@ const nextFrame = (): Promise<void> => new Promise((done) => {
 });
 /** the player's own car is built in one go where it is waited for (a loading screen), and in stages while the menu behind which it loads is in use */
 export const playerCarPace = { on: false };
-const line: { rank: number; go: () => void }[] = [];
+const line: { rank: number; go: () => void; fail: (e: unknown) => void; alive?: () => boolean }[] = [];
 let serving = false;
+export class StaleCarBuildError extends Error { constructor() { super('stale-car-build'); } }
 /** Wait for one's turn: every caller, whichever car it builds, goes through one after another, a few milliseconds' worth in a frame. (One a frame, however small, made twelve cars
  *  wait for hundreds of frames: at the start of a race they were still not in when the show about them had ended.) */
-export function ownFrame(rank = 0): Promise<void> { return new Promise((go) => { line.push({ rank, go }); if (!serving) void serve(); }); }
+export function ownFrame(rank = 0, alive?: () => boolean): Promise<void> {
+  if (alive && !alive()) return Promise.reject(new StaleCarBuildError());
+  return new Promise((go, fail) => { line.push({ rank, go, fail, alive }); if (!serving) void serve(); });
+}
 /** the same line, but ahead of the cars: the reporter the show opens on, and the player's own figure */
 export const personFrame = (): Promise<void> => ownFrame(1);
 /** steps taken and what they cost, for the timing tools */
 export const lineStats = { who: 'car' as 'car' | 'person', person: { n: 0, ms: 0, max: 0 }, car: { n: 0, ms: 0, max: 0 }, waited: 0 };
-/** who goes next: the highest rank, and of equals the one who came first. The reporter (1), the player's car (0.5), a car that only has to be finished (0), then the grid one car after
- *  another (carRank). Cars and people in turn was tried (2026-12-27): the reporter was twenty seconds late, eleven cars were half made and none was done at the green light */
+/** who goes next: the highest rank, and of equals the one who came first. The reporter (1), the player's car (0.5), race rivals (0.25-), a car that only has to be finished (0), then traffic (carRank). */
 export function nextInLine(q: readonly { rank: number }[]): number { let k = 0; for (let i = 1; i < q.length; i++) if (q[i].rank > q[k].rank) k = i; return k; }
-let carSerial = 0;
-/** the next car's place in the line */
+let carSerial = 0, raceSerial = 0;
+/** the next car's place in the line (traffic / prebuild) */
 export const carRank = (): number => -(++carSerial) / 1000;
+/** race grid rival priority: strictly ahead of free-roam traffic, below player car (0.5) and broadcast anchor (1.0) */
+export const raceCarRank = (): number => 0.25 - (++raceSerial) / 1000;
+/** Evict any queued entries whose owning run was torn down (e.g. free-roam traffic when launching a race) so they never block the new race grid. */
+export function pruneStaleCarLine(): void {
+  raceSerial = 0;
+  for (let i = line.length - 1; i >= 0; i--) {
+    if (line[i].alive && !line[i].alive!()) {
+      const dead = line.splice(i, 1)[0];
+      dead.fail(new StaleCarBuildError());
+    }
+  }
+}
 /** the player's own figure: it sits in the car, so the first rivals go before it */
 export const figureRank = (): number => -(carSerial + 3.5) / 1000;
 async function serve(): Promise<void> {
   serving = true;
-  while (line.length) { const w0 = performance.now(); await turn(); lineStats.waited += performance.now() - w0; const k = nextInLine(line); lineStats.who = line[k].rank === 1 ? 'person' : 'car'; line.splice(k, 1)[0].go(); void hear(); }
+  while (line.length) {
+    // Drop dead/cancelled car builds before spending a frame slot on them
+    let k = nextInLine(line);
+    if (line[k].alive && !line[k].alive!()) { line.splice(k, 1)[0].fail(new StaleCarBuildError()); continue; }
+    const w0 = performance.now(); await turn(); lineStats.waited += performance.now() - w0;
+    if (!line.length) break;
+    k = nextInLine(line);
+    const item = line.splice(k, 1)[0];
+    if (item.alive && !item.alive()) { item.fail(new StaleCarBuildError()); continue; }
+    lineStats.who = item.rank === 1 ? 'person' : 'car';
+    item.go(); void hear();
+  }
   serving = false;
 }
 /** when the step just let go stopped working. It runs in this same task, between these hops; the message that follows may only be heard after a frame has been drawn and

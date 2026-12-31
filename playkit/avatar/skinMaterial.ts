@@ -573,7 +573,7 @@ if (vTooth.z > 0.5) {
   float rLips = exp(-(pow(rax / 0.62, 2.0) + pow((ry + 1.00) / 0.17, 2.0)));
   float rLids = exp(-(pow((rax - 1.00) / 0.50, 2.0) + pow((ry - 0.06) / 0.13, 2.0)));
   float rJaw  = (1.0 - smoothstep(-1.15, -0.75, ry)) * (1.0 - rLips);
-  float zoneR = clamp(roughnessFactor - rNose * 0.13 - rBrow * 0.09 - rLips * 0.18 - rLids * 0.07 + rJaw * 0.06, 0.26, 0.72);
+  float zoneR = clamp(roughnessFactor - rNose * 0.09 - rBrow * 0.06 - rLips * 0.16 - rLids * 0.04 + rJaw * 0.05, 0.42, 0.80);
   roughnessFactor = mix(roughnessFactor, zoneR, ron);
   // Exertion & athletic sweat sheen across brow, nose, collarbones, shoulders & upper chest
   if (uSweat > 0.01) {
@@ -632,9 +632,11 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   mat.normalMap = pores(); mat.normalScale = new THREE.Vector2(0.28, 0.28);
   mat.color.set(0xffffff);
   mat.vertexColors = true;
-  mat.roughness = 0.52; mat.specularIntensity = 0.42; mat.specularColor = new THREE.Color(1, 0.97, 0.95);
-  mat.sheen = 0.18; mat.sheenRoughness = 0.6; mat.sheenColor = new THREE.Color(0.62, 0.42, 0.36);   // light under the skin, a warm edge
-  mat.clearcoat = 0.06; mat.clearcoatRoughness = 0.45;
+  // Physically calibrated natural human skin (F0 ≈ 0.028, zero plastic lacquer clearcoat, velvety matte outdoor roughness)
+  mat.roughness = 0.62; mat.specularIntensity = 0.26; mat.specularColor = new THREE.Color(1, 0.96, 0.93);
+  mat.envMapIntensity = 0.38;
+  mat.sheen = 0.14; mat.sheenRoughness = 0.76; mat.sheenColor = new THREE.Color(0.62, 0.44, 0.38);   // soft peach-fuzz / warm subsurface rim
+  mat.clearcoat = 0.0; mat.clearcoatRoughness = 0.65;
   mat.needsUpdate = true;
   const teeth = new THREE.Color('#e9e3d2'), tongue = new THREE.Color('#b0505a');
   const texel = (i: number) => {

@@ -47,3 +47,23 @@ export function townPlan(b: Block): TownPlan {
   const { x, z } = b.points.columns, points = new Float64Array(b.points.count * 2); for (let i = 0; i < b.points.count; i++) { points[i * 2] = x[i]; points[i * 2 + 1] = z[i]; }
   return { points, cars: items(b.cars), dressing: Object.fromEntries(Object.entries(b).filter(([n]) => n.startsWith('dress:')).map(([n, t]) => [n.slice(6), items(t)])) };
 }
+
+export interface StreetObjectRecord { kind: string; x: number; z: number; y?: number; rot: number }
+const DEFAULT_STREET_KINDS = ['bin', 'news', 'cabinet', 'bench', 'racks', 'tub', 'meter', 'shelter'] as const;
+/** trackside / footway street objects compiled into spatial cells for zero-main-thread planning at runtime */
+export function streetObjectsLayer(list: readonly StreetObjectRecord[], itemY: Ground, probeGround: Ground, kinds: readonly string[] = DEFAULT_STREET_KINDS): LayerPlan {
+  const rows = list.map((t) => [
+    Math.round(t.x * 100) / 100,
+    Math.round(t.z * 100) / 100,
+    Math.round((t.y ?? itemY(t.x, t.z)) * 1000) / 1000,
+    Math.round(t.rot * 10000) / 10000,
+    Math.max(0, kinds.indexOf(t.kind)),
+  ]);
+  return { tables: { items: { names: ['x', 'z', 'y', 'rot', 'kind'], rows } }, info: { kinds: [...kinds], probe: probeOf(rows, probeGround) } };
+}
+export function streetObjectsFromBlock(b: Block, kinds: readonly string[] = DEFAULT_STREET_KINDS): StreetObjectRecord[] {
+  const t = b.items; if (!t || !t.count) return [];
+  const { x, z, y, rot, kind } = t.columns, out = new Array<StreetObjectRecord>(t.count);
+  for (let i = 0; i < t.count; i++) out[i] = { kind: kinds[kind[i]] ?? kinds[0], x: x[i], z: z[i], y: y[i], rot: rot[i] };
+  return out;
+}

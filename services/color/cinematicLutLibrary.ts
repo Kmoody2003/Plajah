@@ -10,6 +10,15 @@
  * 100% Native Plajah Platform: zero external cloud dependencies.
  */
 
+import {
+  colorSpaceMatrix,
+  logC4ToLinear,
+  mulMat3Vec3,
+  renderPlajahPicture,
+  sLog3ToLinear,
+  type ColorProvenance,
+} from './colorScience';
+
 export type LutCategory =
   | 'camera_profile'
   | 'film_stock'
@@ -22,6 +31,8 @@ export interface CinematicLut {
   name: string;
   category: LutCategory;
   categoryLabel: string;
+  /** Honest provenance per docs/PLAYKIT_LIGHT_AND_CAMERA.md: 'published' (spec decode), 'measured', or 'styled' (Plajah look). */
+  provenance?: ColorProvenance;
   description: string;
   accentColor: string;
   toneCurve: {
@@ -56,13 +67,47 @@ function sCurve(x: number, power = 1.3): number {
 // ── 24+ CURATED CINEMATIC & CAMERA LUTS ─────────────────────────────────────────
 
 export const CINEMATIC_LUTS: CinematicLut[] = [
-  // ── GROUP 1: CAMERA MANUFACTURER LOG & CINE CONVERSIONS ─────────────────────
+  // ── GROUP 1: PUBLISHED CAMERA LOG DECODERS & PLAJAH STUDIO LOOKS ────────────
+  // Legacy IDs (e.g. 'arri_logc_rec709') are preserved for saved project/settings compatibility,
+  // while every display name & description states honestly whether it is a published spec decode
+  // or a Plajah styled look (per docs/PLAYKIT_LIGHT_AND_CAMERA.md).
+  {
+    id: 'arri_logc4_published',
+    name: 'ARRI LogC4 (Published 2022 Spec) → Display',
+    category: 'camera_profile',
+    categoryLabel: 'Published Log Decode',
+    provenance: 'published',
+    description: 'Decodes ARRI LogC4 / AWG4 footage using the published 2022 ARRI LogC4 specification, then renders to display through Plajah Color Science.',
+    accentColor: '#38bdf8',
+    toneCurve: { contrast: 8, saturation: 0, warmth: 0, tint: 0, highlights: -6, shadows: 4, blacks: 0, whites: 0, fade: 0 },
+    rgbTransfer: (r, g, b) => {
+      const linAwg4: [number, number, number] = [logC4ToLinear(r), logC4ToLinear(g), logC4ToLinear(b)];
+      const linSrgb = mulMat3Vec3(colorSpaceMatrix('arri-wg4', 'linear-srgb'), linAwg4);
+      return renderPlajahPicture(linSrgb, { look: 'plajah-neutral', display: 'srgb' });
+    },
+  },
+  {
+    id: 'sony_slog3_published',
+    name: 'Sony S-Log3 (Published Spec) → Display',
+    category: 'camera_profile',
+    categoryLabel: 'Published Log Decode',
+    provenance: 'published',
+    description: 'Decodes Sony S-Log3 / S-Gamut3.Cine footage using the published Sony specification, then renders to display through Plajah Color Science.',
+    accentColor: '#f59e0b',
+    toneCurve: { contrast: 8, saturation: 0, warmth: 0, tint: 0, highlights: -6, shadows: 4, blacks: 0, whites: 0, fade: 0 },
+    rgbTransfer: (r, g, b) => {
+      const linSg3: [number, number, number] = [sLog3ToLinear(r), sLog3ToLinear(g), sLog3ToLinear(b)];
+      const linSrgb = mulMat3Vec3(colorSpaceMatrix('sgamut3-cine', 'linear-srgb'), linSg3);
+      return renderPlajahPicture(linSrgb, { look: 'plajah-neutral', display: 'srgb' });
+    },
+  },
   {
     id: 'arri_logc_rec709',
-    name: 'ARRI Alexa LogC → Rec.709 Master',
+    name: 'Plajah Filmic Master (Styled)',
     category: 'camera_profile',
-    categoryLabel: 'Camera Profile',
-    description: 'Official ARRI color science with natural organic contrast roll-off, soft cinematic highlights, and true-to-life skin tones.',
+    categoryLabel: 'Plajah Studio Look',
+    provenance: 'styled',
+    description: 'Plajah original styled cinema curve with gentle shadow lift, soft highlight roll-off, and balanced natural skin tones.',
     accentColor: '#38bdf8',
     toneCurve: {
       contrast: 14,
@@ -76,7 +121,7 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
       fade: 2,
     },
     rgbTransfer: (r, g, b) => {
-      // Gentle Arri curve: lifts toe slightly, smooth shoulder roll-off
+      // Gentle styled filmic lift & warm balance (legacy ID retained for saved settings)
       const rOut = Math.pow(r, 0.95) * 1.02;
       const gOut = Math.pow(g, 0.97) * 1.01;
       const bOut = Math.pow(b, 1.00) * 0.99;
@@ -85,10 +130,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'red_ipp2_film',
-    name: 'RED IPP2 Cinema Film Roll',
+    name: 'Plajah Crimson Cinema Roll (Styled)',
     category: 'camera_profile',
-    categoryLabel: 'Camera Profile',
-    description: 'RED Digital Cinema Image Processing Pipeline with highlight roll-off protection, rich midtone contrast, and crisp blacks.',
+    categoryLabel: 'Plajah Studio Look',
+    provenance: 'styled',
+    description: 'Plajah styled high-contrast digital cinema curve with highlight roll-off protection, rich midtone punch, and crisp blacks.',
     accentColor: '#ef4444',
     toneCurve: {
       contrast: 22,
@@ -110,10 +156,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'sony_slog3_venice',
-    name: 'Sony S-Log3 → Venice Cine',
+    name: 'Plajah Velvet Cinema (Styled)',
     category: 'camera_profile',
-    categoryLabel: 'Camera Profile',
-    description: 'Transforms Sony mirrorless/FX footage with the Venice flagship cinema palette: pleasing creamy skin tones and warm neutral roll-off.',
+    categoryLabel: 'Plajah Studio Look',
+    provenance: 'styled',
+    description: 'Plajah styled warm cinema palette with creamy skin rendering and smooth neutral-amber highlight roll-off.',
     accentColor: '#f59e0b',
     toneCurve: {
       contrast: 16,
@@ -135,10 +182,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'canon_clog3_warm',
-    name: 'Canon C-Log3 Warm Cinema',
+    name: 'Plajah Golden Portrait (Styled)',
     category: 'camera_profile',
-    categoryLabel: 'Camera Profile',
-    description: 'Renowned Canon portrait color science with warm golden undertones, flattering skin tonality, and soft pastel rolloff.',
+    categoryLabel: 'Plajah Studio Look',
+    provenance: 'styled',
+    description: 'Plajah styled portrait curve with warm golden undertones, flattering skin tonality, and soft pastel rolloff.',
     accentColor: '#f97316',
     toneCurve: {
       contrast: 12,
@@ -160,10 +208,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'blackmagic_film_gen5',
-    name: 'Blackmagic Film Gen5 Rich Gamut',
+    name: 'Plajah Rich Gamut Cine (Styled)',
     category: 'camera_profile',
-    categoryLabel: 'Camera Profile',
-    description: 'Blackmagic Generation 5 color science with wide dynamic range, deep organic saturation, and neutral deep blacks.',
+    categoryLabel: 'Plajah Studio Look',
+    provenance: 'styled',
+    description: 'Plajah styled rich-gamut filmic curve with deep organic saturation and neutral deep blacks.',
     accentColor: '#a855f7',
     toneCurve: {
       contrast: 18,
@@ -181,13 +230,14 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
     },
   },
 
-  // ── GROUP 2: HOLLYWOOD FILM STOCKS & CELLULOID CHEMISTRY ───────────────────
+  // ── GROUP 2: PLAJAH STYLED FILM PRINT & ANALOG LOOKS ───────────────────────
   {
     id: 'kodak_2383_print',
-    name: 'Kodak Vision 2383 Print Film',
+    name: 'Plajah Theatre Print 23 (Styled)',
     category: 'film_stock',
-    categoryLabel: 'Film Stock',
-    description: 'The definitive Hollywood print stock. Rich cyan-skewed shadow shadows, warm honey midtones, and subtle golden highlights.',
+    categoryLabel: 'Styled Film Look',
+    provenance: 'styled',
+    description: 'Plajah styled cinema print grade with cool cyan-skewed shadows, warm honey midtones, and subtle golden highlights.',
     accentColor: '#0ea5e9',
     toneCurve: {
       contrast: 24,
@@ -203,7 +253,6 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
     },
     rgbTransfer: (r, g, b) => {
       // Split toning: blue/cyan shadows, warm amber highlights
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const rOut = r > 0.5 ? r * 1.06 : r * 0.95;
       const gOut = g * 1.01;
       const bOut = b < 0.5 ? b * 1.08 + 0.02 : b * 0.92;
@@ -212,10 +261,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'kodak_portra_400',
-    name: 'Kodak Portra 400 Natural Portrait',
+    name: 'Plajah Amber Portrait 400 (Styled)',
     category: 'film_stock',
-    categoryLabel: 'Film Stock',
-    description: 'Legendary analog portrait film. Unmatched skin rendering, soft pastel highlight rolloff, fine warm grain, and gentle contrast.',
+    categoryLabel: 'Styled Film Look',
+    provenance: 'styled',
+    description: 'Plajah styled analog portrait look with soft pastel highlight rolloff, fine warm grain, and gentle contrast.',
     accentColor: '#fb923c',
     toneCurve: {
       contrast: 8,
@@ -238,10 +288,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'fuji_eterna_500t',
-    name: 'Fujifilm Eterna 500T Cine',
+    name: 'Plajah Tungsten Mist 500T (Styled)',
     category: 'film_stock',
-    categoryLabel: 'Film Stock',
-    description: 'Subdued cinematic tungsten motion picture stock. Muted organic greens, cool desaturated shadows, and refined low contrast.',
+    categoryLabel: 'Styled Film Look',
+    provenance: 'styled',
+    description: 'Plajah styled subdued tungsten cinema look with muted organic greens, cool desaturated shadows, and refined low contrast.',
     accentColor: '#10b981',
     toneCurve: {
       contrast: -8,
@@ -264,10 +315,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'fuji_provia_100f',
-    name: 'Fujifilm Provia 100F Reversal Slide',
+    name: 'Plajah Slide Clarity 100 (Styled)',
     category: 'film_stock',
-    categoryLabel: 'Film Stock',
-    description: 'Professional color reversal transparency film with vivid neutral colors, sparkling clarity, and saturated blue/magenta tones.',
+    categoryLabel: 'Styled Film Look',
+    provenance: 'styled',
+    description: 'Plajah styled reversal slide look with vivid neutral colors, sparkling clarity, and saturated cool blues.',
     accentColor: '#6366f1',
     toneCurve: {
       contrast: 26,
@@ -287,10 +339,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'fuji_velvia_50',
-    name: 'Fujifilm Velvia 50 Super-Vivid',
+    name: 'Plajah Vivid Landscape 50 (Styled)',
     category: 'film_stock',
-    categoryLabel: 'Film Stock',
-    description: 'Ultra-saturated landscape transparency film. Deep punchy greens, electric warm skies, and dramatic deep blacks.',
+    categoryLabel: 'Styled Film Look',
+    provenance: 'styled',
+    description: 'Plajah styled ultra-saturated landscape look with punchy greens, warm skies, and deep blacks.',
     accentColor: '#22c55e',
     toneCurve: {
       contrast: 34,
@@ -477,10 +530,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   // ── GROUP 4: MONOCHROME & TIMELESS NOIR ─────────────────────────────────────
   {
     id: 'kodak_tri_x_400',
-    name: 'Kodak Tri-X 400 Street Monochrome',
+    name: 'Plajah Street Silver 400 (Styled)',
     category: 'monochrome',
     categoryLabel: 'Monochrome',
-    description: 'Timeless photojournalism black and white. Punchy midtone contrast, deep velvety blacks, and classic organic film grain.',
+    provenance: 'styled',
+    description: 'Plajah styled photojournalism black and white with punchy midtone contrast, deep velvety blacks, and organic grain.',
     accentColor: '#e2e8f0',
     toneCurve: {
       contrast: 36,
@@ -503,10 +557,11 @@ export const CINEMATIC_LUTS: CinematicLut[] = [
   },
   {
     id: 'ilford_hp5_plus',
-    name: 'Ilford HP5 Plus British Silver',
+    name: 'Plajah Documentary Silver 400 (Styled)',
     category: 'monochrome',
     categoryLabel: 'Monochrome',
-    description: 'Classic British documentary film. Smooth tonal transitions, forgiving highlight retention, and gentle medium contrast.',
+    provenance: 'styled',
+    description: 'Plajah styled documentary monochrome with smooth tonal transitions, forgiving highlight retention, and gentle medium contrast.',
     accentColor: '#cbd5e1',
     toneCurve: {
       contrast: 18,

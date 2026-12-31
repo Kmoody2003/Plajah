@@ -55,12 +55,20 @@ export class NightRadianceLight extends THREE.Light {
 
 const sq = (x: N): N => x.mul(x);
 
-/** lampPattern() of nightField.ts: q = from the lamp to the point, unit */
-const pattern = (kind: N, q: N, dir: N): N => {
+/** lampPattern() of nightField.ts: q = from the lamp to the point, unit; mode > 0.5 selects Step 5 ECE R112 asymmetric low-beam */
+const pattern = (kind: N, q: N, dir: N, mode: N): N => {
   const down = q.y.negate(), street = smoothstep(0.06, 0.40, down).mul(float(1.45).sub(down.mul(0.45))).add(0.015);
   const f = dot(q.xz, dir), h = q.z.mul(dir.x).sub(q.x.mul(dir.y)), v = q.y;
-  const low = exp(sq(h.div(0.42)).negate()).mul(0.6).add(exp(sq(h.div(0.12)).negate()).mul(0.9));
-  const head = max(f, 0.0).mul(low.mul(smoothstep(0.0, 1.0, clamp(float(0.022).sub(v).div(0.034), 0.0, 1.0))).mul(exp(max(v.negate().sub(0.02), 0.0).mul(-3.2))).add(0.07));
+  // Legacy symmetric low-beam
+  const lowLegacy = exp(sq(h.div(0.42)).negate()).mul(0.6).add(exp(sq(h.div(0.12)).negate()).mul(0.9));
+  const headLegacy = max(f, 0.0).mul(lowLegacy.mul(smoothstep(0.0, 1.0, clamp(float(0.022).sub(v).div(0.034), 0.0, 1.0))).mul(exp(max(v.negate().sub(0.02), 0.0).mul(-3.2))).add(0.07));
+  // Step 5: ECE R112 asymmetric low-beam (strict left oncoming cutoff, +15 deg right kerb kick, projector hot-spot below cutoff)
+  const cutV = float(-0.012).add(min(float(0.082), max(h, 0.0).mul(0.268)));
+  const eceCut = smoothstep(0.0, 1.0, clamp(cutV.sub(v).div(0.013), 0.0, 1.0));
+  const hot = exp(sq(v.sub(cutV.sub(0.020)).div(0.032)).negate()).mul(exp(sq(h.sub(0.04).div(0.16)).negate())).mul(1.15);
+  const wide = exp(sq(h.div(0.48)).negate()).mul(0.62).add(exp(sq(h.div(0.16)).negate()).mul(0.55));
+  const headEce = max(f, 0.0).mul(wide.add(hot).mul(eceCut).mul(exp(max(v.negate().sub(0.025), 0.0).mul(-2.8))).add(smoothstep(0.35, 0.85, f).mul(0.022)));
+  const head = mode.greaterThan(0.5).select(headEce, headLegacy);
   return kind.lessThan(0.5).select(smoothstep(0.0, 0.5, f), kind.lessThan(1.5).select(street, head));
 };
 
@@ -75,12 +83,12 @@ class NightRadianceNode extends (THREE as N).AnalyticLightNode {
       If(d2.lessThan(a.w.mul(a.w)), () => {
         const b = u.source.element(i.mul(3).add(1)).toVar(), c = u.source.element(i.mul(3).add(2)), d = sqrt(d2).toVar(), L = to.div(d).toVar(), nl = dot(Nw, L).toVar();
         If(nl.greaterThan(-0.05), () => {
-          const fall = sq(float(1.0).sub(sq(d2.div(a.w.mul(a.w))))), light = b.xyz.mul(pattern(b.w, L.negate(), c.xy)).mul(fall).div(d2.add(b.w.greaterThan(1.5).select(HEADLAMP_SOFT, 0))).toVar();
+          const fall = sq(float(1.0).sub(sq(d2.div(a.w.mul(a.w))))), light = b.xyz.mul(pattern(b.w, L.negate(), c.xy, c.z)).mul(fall).div(d2.add(b.w.greaterThan(1.5).select(HEADLAMP_SOFT, 0))).toVar();
           // asphalt seen from the car that lights it sends more back than a matt surface would: grazing headlamp light is lifted
           light.mulAssign(b.w.greaterThan(1.5).select(max(nl, 0.0).add(0.25).div(max(nl, 0.03)).min(9.0), float(1.0)));
           If(max(light.x, max(light.y, light.z)).greaterThan(0.004), () => {
             const open = float(1.0).toVar();
-            Loop({ start: int(0), end: u.casters, type: 'int', condition: '<', name: 'j' }, ({ j }: N) => {
+            (Loop as N)({ start: int(0), end: u.casters, type: 'int', condition: '<', name: 'j' }, ({ j }: N) => {
               const k = u.caster.element(j.mul(2)).toVar(), h = u.caster.element(j.mul(2).add(1)).toVar(), rel = P.sub(k.xyz).toVar();
               If(dot(rel, rel).lessThan(500.0), () => {
                 // the car as an ellipsoid: how near does the ray to the lamp pass its middle, in units of its size?
@@ -99,7 +107,7 @@ class NightRadianceNode extends (THREE as N).AnalyticLightNode {
       });
     });
     builder.context.reflectedLight.directDiffuse.addAssign(diffuse);
-    builder.context.reflectedLight.directSpecular.addAssign(min(specular, vec3(3.5)));
+    builder.context.reflectedLight.directSpecular.addAssign((min as N)(specular, vec3(3.5)));
     irradiance.addAssign(Fn(() => {
       const out = vec3(0).toVar();
       If(u.on.greaterThan(0.0), () => {
@@ -113,7 +121,7 @@ class NightRadianceNode extends (THREE as N).AnalyticLightNode {
             const all = u.grid.element(cell).xyz.add(u.grid.element(cell.add(1)).xyz).add(u.grid.element(cell.add(2)).xyz).add(u.grid.element(cell.add(3)).xyz);
             // undersides and walls see the lit ground; the sky side only what the street scatters; all of it thins with height
             const sum = side.mul(1.6).add(up.xyz.mul(clamp(float(0.5).sub(Nw.y.mul(0.5)), 0.0, 1.0))).add(all.mul(w.y).mul(0.22));
-            out.addAssign(sum.mul(k).mul(exp(max(P.y.sub(up.w), 0.0).mul(u.tall).negate())));
+            out.addAssign(sum.mul(k).mul((exp as N)((max as N)(P.y.sub(up.w), 0.0).mul(u.tall).negate())));
           }
           out.mulAssign(smoothstep(0.0, 5.0, edge).mul(u.on).mul(u.bounce));
         });
@@ -135,7 +143,8 @@ export function nightCarLight(light: NightRadianceLight, albedo: N, Nw: N, V: N,
       const a = u.source.element(i.mul(3)).toVar(), b = u.source.element(i.mul(3).add(1)).toVar(), to = a.xyz.sub(P).toVar(), d2 = max(dot(to, to), 0.04).toVar();
       If(d2.lessThan(a.w.mul(a.w)).and(b.w.lessThan(0.5).or(b.w.greaterThan(1.5))), () => {
         const L = to.div(sqrt(d2)).toVar(), fall = sq(float(1.0).sub(sq(d2.div(a.w.mul(a.w)))));
-        const e = b.xyz.mul(pattern(b.w, L.negate(), u.source.element(i.mul(3).add(2)).xy)).mul(fall).div(d2.add(b.w.greaterThan(1.5).select(HEADLAMP_SOFT, 0))).toVar();
+        const c = u.source.element(i.mul(3).add(2));
+        const e = b.xyz.mul(pattern(b.w, L.negate(), c.xy, c.z)).mul(fall).div(d2.add(b.w.greaterThan(1.5).select(HEADLAMP_SOFT, 0))).toVar();
         const H = L.add(V).normalize(), nl = clamp(dot(Nw, L), 0.0, 1.0), nh = clamp(dot(Nw, H), 0.0, 1.0), nv = clamp(dot(Nw, V), 0.05, 1.0), dd = nh.mul(nh).mul(a2.sub(1.0)).add(1.0);
         const fr = float(0.04).add(float(0.96).mul(float(1.0).sub(clamp(dot(V, H), 0.0, 1.0)).pow(5.0)));
         out.addAssign(e.mul(albedo.mul(nl.add(0.05)).div(Math.PI).add(min(fr.mul(a2).div(dd.mul(dd).mul(Math.PI)).mul(nl).div(nv.mul(4.0).mul(max(nl, 0.05))), 12.0).mul(gloss))));

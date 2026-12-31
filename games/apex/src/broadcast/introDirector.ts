@@ -582,8 +582,8 @@ export class BroadcastIntro {
   carCue(at: THREE.Vector3, isPlayer: boolean): CarCue {
     const st = this.timeline.state, c = this.d.camera.position, d = Math.hypot(c.x - at.x, c.z - at.z);
     if (st.beat === 'open' || st.beat === 'track' || st.beat === 'scenic') return { draw: false, reveal: false };
-    if (st.beat === 'lineup') return { draw: d < 25 || st.beatU > 0.85, reveal: !isPlayer && (d < 11.5 || st.beatU > 0.95) };
-    if (st.beat === 'hero') return { draw: true, reveal: st.beatT > 0.35 };
+    if (st.beat === 'lineup') return { draw: d < 75 || st.beatU > 0.10, reveal: d < 36 || st.beatU > 0.45 };
+    if (st.beat === 'hero') return { draw: true, reveal: true };
     return { draw: true, reveal: true };
   }
 

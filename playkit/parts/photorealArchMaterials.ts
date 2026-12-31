@@ -1384,7 +1384,7 @@ export function createPhotorealWebGPUArchMaterial(
     const baseGrime: N = float(1.0).sub(smoothstep(float(0.0), float(14.0), p.y)).mul(0.24).mul(wallMask);
     const macro1: N = sin(p.x.mul(0.055).add(sin(p.z.mul(0.042)))).mul(sin(p.z.mul(0.06).add(p.y.mul(0.015)))).mul(0.5).add(0.5);
     const soot: N = grimeT ? smoothstep(float(0.44), float(0.80), grimeT.r) : float(0.0);
-    const dark: N = float(1.0).sub(soot.mul(uMetal.oneMinus().mul(0.10).add(0.04))).mul(float(1.0).sub(streak1.mul(0.18).add(baseGrime).add(macro1.mul(0.12)).mul(uWs))).clamp(0.54, 1.08);
+    const dark: N = float(1.0).sub(soot.mul(uMetal.oneMinus().mul(0.18).add(0.04))).mul(float(1.0).sub(streak1.mul(0.27).add(baseGrime).add(macro1.mul(0.12)).mul(uWs))).clamp(0.54, 1.08);
 
     const rawCol: N = (lum && (matId === 'b_stucco' || matId === 'b_concrete') ? baseRgb.mul(uTint).mul(lum.wall) : baseRgb.mul(uTint)).mul(blkVar).mul(underLedgeAO).mul(dark);
     const patS: N = smoothstep(float(0.32), float(0.78), macro1.mul(0.65).add(streak1.mul(0.7)));

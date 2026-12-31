@@ -200,6 +200,10 @@ export class GameCharacterDirector {
     return this.actors.get(id);
   }
 
+  list(): ManagedGameCharacter[] {
+    return [...this.actors.values()];
+  }
+
   unregister(id: string): void {
     const a = this.actors.get(id);
     if (!a) return;
@@ -355,6 +359,51 @@ export class GameCharacterDirector {
         hairLightAmount: maxHair,
       },
     };
+  }
+
+  /**
+   * Seamlessly sync Tier-0 promoted crowd agents (`PlajahCrowdSimulation` `promotedHeroes`)
+   * into live `GameCharacterDirector` NPC/crowd actors — registering newly nearby agents
+   * and demoting agents that walk back into instanced Tier 1–3 crowd bands.
+   */
+  syncCrowdPromotions(
+    promoted: ReadonlyArray<{
+      agentIndex: number;
+      archetypeId: string;
+      position: Vec3;
+      speed: number;
+      phase: number;
+      state: number;
+    }>,
+    resolveDoc?: (archetypeId: string) => PlajahCharacterDoc | undefined,
+  ): string[] {
+    const activeIds = new Set<string>();
+    const promotedIds: string[] = [];
+    for (const slot of promoted) {
+      const id = `crowd-hero-${slot.agentIndex}`;
+      activeIds.add(id);
+      promotedIds.push(id);
+      let actor = this.actors.get(id);
+      if (!actor) {
+        actor = this.register({
+          id,
+          role: 'npc',
+          position: [...slot.position],
+          enablePhysics: false,
+          characterDoc: resolveDoc?.(slot.archetypeId),
+        });
+      }
+      actor.position = [slot.position[0], slot.position[1], slot.position[2]];
+      actor.gaitPhase = slot.phase;
+      actor.motion = slot.speed > 2.2 || slot.state === 4 ? 'run' : slot.speed > 0.14 ? 'walk' : 'still';
+      actor.exertion = slot.state === 4 ? 0.72 : slot.speed > 2.2 ? 0.55 : slot.speed > 0.14 ? 0.2 : 0.05;
+    }
+    for (const id of [...this.actors.keys()]) {
+      if (id.startsWith('crowd-hero-') && !activeIds.has(id)) {
+        this.unregister(id);
+      }
+    }
+    return promotedIds;
   }
 
   dispose(): void {

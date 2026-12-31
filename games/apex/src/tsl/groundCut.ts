@@ -1,6 +1,7 @@
 // Near the player the loose roads and shoulders sink a little, so the soft ground laid over them (tyreGround.ts) can be driven into without the old surface showing.
 import * as THREE from 'three/webgpu';
-import { distance, float, modelWorldMatrix, positionLocal, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
+import { distance, float, modelWorldMatrix, positionLocal, smoothstep, vec3, vec4 } from 'three/tsl';
+import { frameUniform as uniform } from '../../../../playkit/render/frameUniform';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** player x, z; metres; how much of the soft ground shows */
 export const groundCut = uniform(new THREE.Vector4(0, 0, 0, 0));

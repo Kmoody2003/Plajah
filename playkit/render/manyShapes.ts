@@ -70,7 +70,17 @@ export class ManyShapes {
       t.set([p.shape.count, c, p.shape.first, 0, n], i * 5); n += c;
     });
     // (the other table: whoever skips the checks of things that stand still, settledDraws.ts, sees at once that this one does not)
-    this.stats.copies = n; this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = table.needsUpdate = true; (this.mesh.geometry as N).indirect = table; this.mesh.visible = n > 0; this.hold();
+    this.stats.copies = n;
+    const im = this.mesh.instanceMatrix, ic = this.mesh.instanceColor!;
+    im.clearUpdateRanges(); ic.clearUpdateRanges(); table.clearUpdateRanges();
+    if (n > 0) {
+      im.addUpdateRange(0, n * 16); im.needsUpdate = true;
+      ic.addUpdateRange(0, n * 4); ic.needsUpdate = true;
+    }
+    if (this.parts.length > 0) {
+      table.addUpdateRange(0, this.parts.length * 5); table.needsUpdate = true;
+    }
+    (this.mesh.geometry as N).indirect = table; this.mesh.visible = n > 0; this.hold();
   }
   dispose(): void { for (const m of this.sources) this.release(m); this.sources = []; this.parts = []; this.mesh.removeFromParent(); this.mesh.geometry.dispose(); this.mesh.dispose(); }
 

@@ -296,8 +296,17 @@ export class GrassField {
       }
     }
     im.count = n;
-    im.instanceMatrix.needsUpdate = true;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.visible = n > 0;
+    im.instanceMatrix.clearUpdateRanges();
+    if (n > 0) {
+      im.instanceMatrix.addUpdateRange(0, n * 16);
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) {
+        im.instanceColor.clearUpdateRanges();
+        im.instanceColor.addUpdateRange(0, n * 3);
+        im.instanceColor.needsUpdate = true;
+      }
+    }
     return n;
   }
 

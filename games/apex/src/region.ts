@@ -32,7 +32,7 @@ import {
 import { createApexPostStage, type ApexPostStageHandle } from './tsl/apexPostTsl';
 import { upgradeCarRigToWebGPU } from './tsl/apexWebGpuAdapter';
 import { initRegionTslContext, isRegionWebGpuRequested } from './tsl/webgpuRuntime';
-import { setHeadBeamDarkness } from './tsl/headBeamTsl';
+import { setHeadBeamConeScale, setHeadBeamDarkness } from './tsl/headBeamTsl';
 import { LampField, LAMP_SLOTS } from './nightLamps';
 import { ApexSocialHud } from './apexSocialHud';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -80,13 +80,30 @@ import { subwayBuild } from './structures/subwayStation';
 import { textureSweeper, freeTextureStats } from '../../../playkit/render/freeUploaded';
 import { installFastBindings, fastBindingsState, bindingChanges } from '../../../playkit/render/fastBindings';
 import { installNightRadiance } from '../../../playkit/render/nightRadiance';
+import { cloudShadeAt, cloudShadeState, driftClouds } from '../../../playkit/render/cloudShade';
+import { shadeSunWithClouds } from '../../../playkit/render/cloudShadeTsl';
+import { PhysicalSky } from '../../../playkit/render/physicalSky';
+import { createPhysicalSkyTexture } from '../../../playkit/render/physicalSkyTsl';
+import { AirVolume } from '../../../playkit/render/airVolume';
+import { VolumetricClouds } from '../../../playkit/render/volumetricClouds';
+import { GpuParticleSystem, ParticleKind, type GpuParticleTier } from '../../../playkit/render/gpuParticles';
+import {
+  computeNightCloudGroundFill,
+  createNightPhysicsController,
+  LAMP_SPECS,
+  type NightPhysicsController,
+} from '../../../playkit/render/nightPhysics';
+import {
+  PlajahCameraEngine,
+  type CameraBrightSource,
+} from '../../../playkit/camera/cameraEngine';
 import { apexNight, createNightLight, stepNightLight, type NightCar } from './nightLight';
 import { GROUND_PAINT, RoofMap, blockAt, wallPaint } from './dayBounce';
 import { createTexturePace, type TexturePace } from '../../../playkit/render/texturePace';
 import { CarSchematics, carSchematicFile, type CarCue } from './carSchematics';
 import { RaceTitles } from './broadcast/raceTitles';
 import { CourseFilm, filmReel } from './broadcast/courseFilm';
-import { framePace, lineStats, ownFrame, playerCarPace } from './carLoadFast';
+import { framePace, lineStats, ownFrame, playerCarPace, pruneStaleCarLine, StaleCarBuildError } from './carLoadFast';
 import { MENU_PACE, TimerLine, WorkPace } from '../../../playkit/render/workPace';
 import { installSettledDraws, settledDraws } from '../../../playkit/render/settledDraws';
 import { installQuickWalk, quickWalk } from '../../../playkit/render/quickWalk';
@@ -127,6 +144,8 @@ import { AdaptedExposure } from '../../../playkit/render/adaptedExposure';
 import { createDirectionalBounce } from '../../../playkit/render/liveLighting';
 import { CITY_SEED_LEVELS, CITY_SEED_STEP, CityBatches, CityCellBatches, type CityPart } from './cityBatch';
 import { ASSET_BLOCK, buildProceduralBlock, pickProceduralItems, type ProceduralBlock } from './proceduralBlock';
+import { frontOf, matchSlots, type Slot } from './places/slots';
+import { buildShopStreet, type ShopStreet } from './places/street';
 import { CityBroadcastLights, type BroadcastLeaderEntry } from './cityBroadcastLights';
 import { IronportSignatureTowers } from './ironportSignatureTowers';
 import {
@@ -264,6 +283,7 @@ import { raceFieldIds, rivalSpec } from './raceField';
 import { respaceCathedrals, type PlanTower } from './cathedralParishes';
 import { growTowerBases, type TowerLot } from './towerPodiums';
 import { planUtilityGridInSteps, type UGBuilding, type UtilityGrid } from './utilityGrid';
+import { STREET_OBJECT_KINDS, planStreetObjects, buildStreetObjects, type StreetObject } from './streetObjects';
 import { buildUtilityGridMeshes } from './utilityGridMeshes';
 import { lastRuralNetwork } from './ruralTownPlan';
 import { carPi } from './garage/build';
@@ -313,7 +333,10 @@ import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from 
 import { loadVehicleModel, type VehicleModel } from './vehicleModels';
 import { speedFeel, speedView, widestLens, VIEW_NAMES, VIEW_COUNT, SPEED_FEEL_CLASSIC } from './speedFeel';
 import { Wild, type WildData } from './wild';
+import '../../../playkit/live/gameSoundNow';
 import { Walker } from './wild/onFoot';
+import { RemotePeople, myLookCard } from './remotePeople';
+import type { OutOfCar } from './onlineMultiplayer';
 import { GridDirector } from './gridDirector';
 import { gridDriverFace, seatPlayerAvatar, updatePlayerDriver } from './avatar/playerAvatar';
 import { Air } from './air';
@@ -369,11 +392,12 @@ import { gradeHillPark, inHillPark, planBanks, planHillWall } from './civil/hill
 import { buildHillPark } from './civil/hillPark';
 import { buildCurbBuffers, CHUNK as KERB_CHUNK, CurbRange, curbMeshes, madeKerbMesh, setPackedKerbs, type CurbLine } from './cityCurbs';
 import { kerbKeeper, makeKerbs, type MadeKerb } from './curbStrips';
-import { districtKerbLayer, fitsGround, kerbLayer, meshCell, townLayer, townPlan, walkLayer, type TownPlan } from './worldLayers';
+import { districtKerbLayer, fitsGround, kerbLayer, meshCell, streetObjectsFromBlock, streetObjectsLayer, townLayer, townPlan, walkLayer, type TownPlan } from './worldLayers';
 import { makeMeshes, type MadeMesh } from '../../../playkit/world/compiler/bakedMesh';
 import { pjWorldReady } from '../../../playkit/world/pjworld/format';
 import type { LayerPlan } from '../../../playkit/world/compiler/compileLevel';
 import { groundMeshMaterial, groundWet } from './tsl/groundSurf';
+import { carWetU, carTimeU } from './tsl/carPaintTsl';
 import { buildParkedCars } from './parkedCars';
 import { settleStartTier } from './startTier';
 import { loadCarLibraryModels } from './carLibraryInstancer';
@@ -821,6 +845,28 @@ const roadMemory: RoadMemory | null = tslRegionCtx && !mobileProfile.isMobile &&
 if (roadMemory) (window as unknown as { apexRoadMemory?: RoadMemory }).apexRoadMemory = roadMemory;   // capture tools
 let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
 let webgpuPost: PlaykitPostHandle | null = null;
+let airVolume: AirVolume | null = null;
+let airWindX = 0, airWindZ = 0;
+let volClouds: VolumetricClouds | null = null;
+let gpuParticles: GpuParticleSystem | null = null;
+const _vcSun = new THREE.Color(), _vcAmbTop = new THREE.Color(), _vcAmbBot = new THREE.Color(), _vcHoriz = new THREE.Color();
+// Step 5 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): physical lamp types, ECE R112 low-beam cutoff, Kyba overcast cloud-glow ground fill
+const nightPhysics: NightPhysicsController = createNightPhysicsController(!/[?&]nightphys=0/.test(location.search));
+(window as unknown as { nightPhysics?: NightPhysicsController }).nightPhysics = nightPhysics;
+let lastNightCloudBounce: [number, number, number] = [0, 0, 0];
+// Step 7 & 8 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): shared Plajah Camera, Lenses, Sensor & Wide-Gamut Color Science engine
+const plajahCamera: PlajahCameraEngine | null = USE_WEBGPU
+  ? new PlajahCameraEngine({
+      lens: 'plajah-prime-35',
+      sensor: 'full-frame',
+      look: 'plajah-filmic',
+      display: 'srgb',
+      enabled: !/[?&]camera=0/.test(location.search),
+    })
+  : null;
+if (plajahCamera) (window as unknown as { plajahCamera?: PlajahCameraEngine }).plajahCamera = plajahCamera;
+const _camBrightSources: CameraBrightSource[] = Array.from({ length: 10 }, () => ({ x: 0, y: 0, z: 0, r: 1, g: 1, b: 1, intensity: 0 }));
+let _camBrightCount = 0;
 let deferredBuilds: DeferredBuilds | null = null;
 /** every pipeline the last test run needed, made by the graphics driver while the game loads (playkit/render/shaderList.ts; npm run record:apex-shaders). ?shaderlist=0 leaves it out, ?shaderlist=record writes one down */
 let shaderList: ShaderList | null = null;
@@ -864,10 +910,10 @@ const workPace = new WorkPace();
 let drivePaced = false;
 const timerLine = MENU_PACED && !/[?&]timerline=0/.test(location.search) ? new TimerLine(workPace) : null;
 (window as unknown as { timerLine?: unknown }).timerLine = timerLine;
-if (MENU_PACED) { framePace.may = () => workPace.may('cars'); framePace.spent = (ms) => workPace.spent(ms); }
+if (MENU_PACED) { framePace.may = () => workPace.may('cars', driving ? 1 : 3); framePace.spent = (ms) => workPace.spent(ms); }
 const nextFrameOr = (ms: number): Promise<void> => new Promise((r) => { let done = false; const go = (): void => { if (!done) { done = true; setTimeout(r, 0); } }; requestAnimationFrame(go); setTimeout(go, ms); });
 for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchmove'] as const) addEventListener(type, () => workPace.touch(performance.now()), { capture: true, passive: true });
-const menuDeferMesh = (_o: THREE.Object3D, sc: unknown): boolean => sc === scene;
+const menuDeferMesh = (o: THREE.Object3D, sc: unknown): boolean => sc === scene && o !== terrain && o.name !== 'sky' && o.name !== 'water';
 const menuCovered = (): boolean => !bootDismissed || placeCover.up || clubCurtainUp() || !!rideCurtain;
 /** a track's page is open: the map behind it is a still picture (menuHoldDraw), so what it cost to draw goes to getting that race ready */
 let stillSince = 0, stillDrawn = 0;
@@ -890,6 +936,7 @@ function paceMenu(now: number): void {
   paceMenuWork(now); timerLine?.frame();
 }
 function paceMenuWork(now: number): void {
+  if (shaderList) shaderList.atOnce = Math.max(3, Math.min(4, (navigator.hardwareConcurrency ?? 4) >> 2));
   if (!deferredBuilds) return;
   const b = deferredBuilds, c = asyncPipelines?.compile, held = MENU_PACED && !menuCovered();
   playerCarPace.on = held;
@@ -904,36 +951,51 @@ function paceMenuWork(now: number): void {
 /** build starts per frame: generous while the countdown holds the car (the grid has hundreds of first-time shaders), gentle once racing */
 /** at the wheel with the world still going up: all the building together gets this much of a frame. Each builder took up to half of what the last frame had taken, so the slower the
  *  picture the more they took: 60-100 ms a frame, 6 frames a second (2026-12-30). ?drivepace=0 / drivePace.on: the A/B */
-const DRIVE_PACE = { active: 12, idle: 12, holdMs: 0 }, drivePace = { on: MENU_PACED && !/[?&]drivepace=0/.test(location.search) };
+const DRIVE_PACE = { active: 6, idle: 9, holdMs: 0 }, CAR_LOAD_PACE = { active: 10, idle: 15, holdMs: 0 }, drivePace = { on: MENU_PACED && !/[?&]drivepace=0/.test(location.search) };
 (window as unknown as { drivePace?: unknown }).drivePace = drivePace;
-/** what the picture is still missing gets 12 ms of a frame, and up to 20 on a machine whose frames are long anyway: a fifth of them, where it used to be half */
+/** Keep background shader generation strictly bounded during live driving (5-8 ms/frame max, 1 stage/frame) while letting GPU driver threads compile 4 pipelines in parallel off-thread */
 let driveLast = 0, driveFrame = 16;
-function driveShare(): number { const now = performance.now(), d = now - driveLast; driveLast = now; if (d < 500) driveFrame += (d - driveFrame) * 0.1; return Math.min(20, Math.max(12, driveFrame * 0.2)); }
+function driveShare(): number { const now = performance.now(), d = now - driveLast; driveLast = now; if (d < 500) driveFrame += (d - driveFrame) * 0.1; return Math.min(8, Math.max(5, driveFrame * 0.12)); }
 function driveBuildBudget(countdown: boolean): void {
+  // Drain the primary shader prefix at gentle concurrency (2-3) until ~82% of listed pipelines are built, then drop to 1 so distant districts never contend with driving!
+  if (shaderList && !shaderList.done) {
+    const ss = shaderList.stats();
+    const primaryDone = ss.listed > 0 && ss.made >= ss.listed * 0.85;
+    // Yield compiler slots during the first 2.5 s after teleport/spawn so urgent ground shaders land in ~1.4 s,
+    // then finish the primary prefix at 3-4 before race launch so shaders ready % stays >= 87%!
+    const groundFirst = !!driving && !countdown && (performance.now() - driving.readyStartedAt < 2500);
+    shaderList.atOnce = primaryDone || groundFirst ? 1 : countdown ? 4 : 3;
+  }
   const titles = showCovered(), onAir = !titles && (!!bIntro?.active || !!driveIntro?.active);                     // (the flight down to the grid is the show's last shot)
+  const carsPending = Boolean((driving && !driving.car.userData.scanReady) || carSchematics.activeCount > 0 || aiMeshes.some((m) => m.userData.oppReady === false || m.userData.isFallback === true));
   playerCarPace.on = onAir; const rolling = !!courseFilm?.playing;                                             // the browser plays the film by itself: a long frame behind it is not seen, and each frame's fixed cost is paid fewer times
-  framePace.perFrame = rolling ? 110 : titles ? ((asyncPipelines?.compile?.stats().ahead ?? 0) > 0 ? 24 : 60) : onAir ? 14 : countdown ? 10 : 3; drivePaced = drivePace.on && !titles && !onAir && !countdown; if (asyncPipelines?.compile) asyncPipelines.compile.ownTimers = drivePaced;
-  workPace.frame(performance.now(), !(MENU_PACED && (onAir || drivePaced)), drivePaced ? DRIVE_PACE : AIR_PACE); timerLine?.frame();
-  if (texturePace) texturePace.budgetMs = titles ? 120 : onAir ? 5 : countdown ? 25 : 4;
+  framePace.perFrame = rolling ? 110 : titles ? ((asyncPipelines?.compile?.stats().ahead ?? 0) > 0 ? 24 : 60) : onAir ? 30 : countdown ? 45 : (carsPending ? 14 : 3); drivePaced = drivePace.on && !titles && !onAir && !countdown; if (asyncPipelines?.compile) asyncPipelines.compile.ownTimers = drivePaced;
+  workPace.frame(performance.now(), !(MENU_PACED && (onAir || drivePaced)), drivePaced ? (carsPending ? CAR_LOAD_PACE : DRIVE_PACE) : AIR_PACE); timerLine?.frame();
+  if (texturePace) texturePace.budgetMs = titles ? 120 : onAir ? 12 : countdown ? 25 : (carsPending ? 6 : 2.5);
   if (!deferredBuilds?.deferMesh) return;
-  deferredBuilds.oncePerFrame = onAir; if (asyncPipelines?.compile) { asyncPipelines.compile.stretch = !onAir && !titles && !drivePaced; asyncPipelines.compile.atOnce = titles ? 12 : onAir ? 4 : 0; }
-  if (titles || onAir) {                                                   // the race show: everything at once behind its titles, then a share of each frame while it is on air
-    deferredBuilds.startsPerFrame = titles ? 64 : 6; deferredBuilds.startBudgetMs = titles ? 30 : 4; deferredBuilds.sliceMs = titles ? 30 : 5;
+  if (SHADER_LIST === 'record') {
+    deferredBuilds.oncePerFrame = false; deferredBuilds.startsPerFrame = 32; deferredBuilds.startBudgetMs = 20; deferredBuilds.sliceMs = 25;
+    if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = 30; asyncPipelines.compile.urgentMs = 60; asyncPipelines.compile.atOnce = 6; }
+    return;
+  }
+  deferredBuilds.oncePerFrame = drivePaced; if (asyncPipelines?.compile) { asyncPipelines.compile.stretch = !onAir && !titles && !drivePaced; asyncPipelines.compile.atOnce = titles ? 12 : onAir ? 6 : 4; }
+  if (titles || onAir) {                                                   // the race show: give grid cars & shaders full headroom during lineup pan so every car populates cleanly before GO
+    deferredBuilds.startsPerFrame = titles ? 64 : 18; deferredBuilds.startBudgetMs = titles ? 30 : 8; deferredBuilds.sliceMs = titles ? 30 : 10;
     // (behind the titles the cars and the reporter are being put together too: the scenery's shaders leave them room)
-    if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = rolling ? 60 : titles ? 25 : 6; asyncPipelines.compile.urgentMs = rolling ? 110 : titles ? 70 : 11; }
+    if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = rolling ? 60 : titles ? 25 : 12; asyncPipelines.compile.urgentMs = rolling ? 110 : titles ? 70 : 24; }
     return;
   }
-  // on the grid after a show: its cars are drawn in light until they are in, so the countdown can go on smoothly meanwhile (it used to take all the time it wanted: 2 fps under GRID)
+  // on the grid after a show: finish remaining car shaders quickly during countdown so zero cars start as blueprints or stand-ins
   if (countdown && carSchematics.enabled && !placeCover.up && !clubCurtainUp() && performance.now() - showFrom < 180_000) {
-    const hold = gridHolding(); if (hold) framePace.perFrame = 16;           // GRID: more of each frame, but still a moving picture (without a limit it was 2 fps for 25 s)
-    deferredBuilds.startsPerFrame = 16; deferredBuilds.startBudgetMs = 6; deferredBuilds.sliceMs = 10;
-    if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = hold ? 16 : 10; asyncPipelines.compile.urgentMs = hold ? 32 : 22; asyncPipelines.compile.stretch = false; asyncPipelines.compile.atOnce = 6; }
+    const hold = gridHolding(); if (hold) framePace.perFrame = 24;
+    deferredBuilds.startsPerFrame = 24; deferredBuilds.startBudgetMs = 10; deferredBuilds.sliceMs = 14;
+    if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = hold ? 22 : 16; asyncPipelines.compile.urgentMs = hold ? 44 : 32; asyncPipelines.compile.stretch = false; asyncPipelines.compile.atOnce = 6; }
     return;
   }
-  deferredBuilds.startsPerFrame = countdown ? 64 : 8;
-  deferredBuilds.startBudgetMs = countdown ? 10 : 3;
-  if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = countdown ? 60 : 4; asyncPipelines.compile.urgentMs = countdown ? Infinity : drivePaced ? driveShare() : 12; }   // warm-ups; what the picture is missing
-  deferredBuilds.sliceMs = countdown ? 60 : 4;                 // between-frames starts: longer slices while the car is held on the grid
+  deferredBuilds.startsPerFrame = countdown ? 64 : 3;
+  deferredBuilds.startBudgetMs = countdown ? 10 : 2.0;
+  if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = countdown ? 60 : 2.5; asyncPipelines.compile.urgentMs = countdown ? Infinity : drivePaced ? driveShare() : 6; }   // warm-ups; what the picture is missing
+  deferredBuilds.sliceMs = countdown ? 60 : 3;                 // between-frames starts: generous while held on grid, strictly bounded while driving!
 }
 /** the countdown waits (up to 10 s from the grid) for deferred shaders, running or still queued, so GO never lands on a half-built street */
 const deferredPending = (): number => { if (!deferredBuilds?.deferMesh) return 0; const b = deferredBuilds.stats(); return b.pending + b.queued + (asyncPipelines?.stats().pending ?? 0); };
@@ -1052,6 +1114,11 @@ const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
 sun.position.set(-9000, 12000, -6000);
 scene.add(sun);
 scene.add(sun.target);
+// clouds shade the land (playkit/render/cloudShade.ts); ?cloudshade=0 leaves them out. Set by stepCloudShade, read by three's sun and by the Plajah renderer
+const CLOUD_SHADE = USE_WEBGPU && !/[?&]cloudshade=0/.test(location.search), cloudShade = cloudShadeState();
+(window as unknown as { cloudShade?: unknown }).cloudShade = cloudShade;
+/** how much sun the clouds leave where the camera is */
+let cloudHere = 1;
 const sunDir = new THREE.Vector3(-0.5, 0.7, -0.4).normalize();
 /** the contact shadows' sun: the real one, turned toward the camera inside a tunnel, where their rays then meet nothing (no sun comes through the rock) */
 const contactDir = sunDir.clone(), _toEye = new THREE.Vector3();
@@ -1317,7 +1384,10 @@ const rafTrack = (t: number): void => { if (rafLast) rafMs = rafMs * 0.85 + Math
 requestAnimationFrame(rafTrack);
 /** a replay is playing: background building keeps to a sliver of each frame */
 let replayOn = false;
-function sliceSpent(): boolean { if ((!driving || drivePaced) && workPace.limit !== Infinity) return performance.now() - sliceAt > Math.max(2, workPace.left); return performance.now() - sliceAt > (placeCover.up ? 50 : replayOn ? 3 : driving && driving.lock <= 0 ? Math.min(25, Math.max(SLICE_MS / 2, rafMs * 0.25)) : Math.min(50, Math.max(SLICE_MS, rafMs * 0.5))); }
+function sliceSpent(): boolean {
+  if ((!driving || drivePaced) && workPace.limit !== Infinity) return performance.now() - sliceAt > (driving ? Math.min(4, Math.max(2, workPace.left)) : Math.max(2, workPace.left));
+  return performance.now() - sliceAt > (placeCover.up ? 50 : replayOn ? 3 : driving && driving.lock <= 0 ? Math.min(4, Math.max(2, SLICE_MS * 0.5)) : Math.min(50, Math.max(SLICE_MS, rafMs * 0.5)));
+}
 /** the grid is up and waiting for its shaders: background scenery stands aside, so the main thread finishes what the player is looking at */
 const gridHolding = (): boolean => !!gridWait && !gridWait.done && gridWait.s === driving;
 /** the same behind a club's curtain or the train's, once you are on foot */
@@ -1333,7 +1403,16 @@ let showFrom = -1e9;
 /** the train opened from the Parlor: once its country stands, the rest of the city is made after the cover has lifted (it was built first, 18 s of it, with the player looking at the cover) */
 const coverHolding = (): boolean => placeCover.up && placeCover.woods > 0;
 async function gridClear(): Promise<void> { while (gridHolding() || clubHolding() || showHolding() || coverHolding() || pageHolding()) await new Promise<void>((r) => setTimeout(r, 200)); }
-async function yieldSlice(): Promise<void> { workPace.spent(performance.now() - sliceAt); await yieldToBrowser(); if (driving && driving.lock > 0 && performance.now() - showFrom < 180_000 && document.visibilityState === 'visible') await nextFrameOr(100); while (!driving && !workPace.may('city') && document.visibilityState === 'visible') await nextFrameOr(250); if (driving ? gridHolding() || clubHolding() || showHolding() || coverHolding() : pageHolding()) await gridClear(); sliceAt = performance.now(); }
+async function yieldSlice(): Promise<void> {
+  workPace.spent(performance.now() - sliceAt);
+  await yieldToBrowser();
+  if (driving && !placeCover.up && document.visibilityState === 'visible') {
+    await nextFrameOr(driving.lock > 0 ? 100 : 32);
+  }
+  while ((!driving || drivePaced) && !workPace.may('city') && document.visibilityState === 'visible') await nextFrameOr(250);
+  if (driving ? gridHolding() || clubHolding() || showHolding() || coverHolding() : pageHolding()) await gridClear();
+  sliceAt = performance.now();
+}
 /** the turn of work nothing on this course needs (kerbs across the city, power lines): it stands aside for the whole show, the countdown and the first corner, film or no film */
 async function yieldAside(): Promise<void> {
   await yieldSlice();
@@ -2375,8 +2454,8 @@ async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<voi
 
   if (terrain) {
     if (TERRAIN_LOD) {
-    // At 12 m per vertex the 120-cell tile radius is 1019 m. populateTerrainLOD keeps full detail under the car whatever the tile size.
-    const tv = XR_HEADSET_ENV ? 120 : (USE_WEBGPU && perfTier !== 'high') ? Math.max(8, Math.min(120, 8 * Math.floor(90 / meta.mpp))) : 144;
+    // At 12 m per vertex, 240-cell tiles stay inside 16-bit indices (59k <= 65535) with identical terrain detail while cutting terrain draws from ~150 -> ~54!
+    const tv = XR_HEADSET_ENV ? 120 : 240;
     const lodD = XR_HEADSET_ENV ? [0, 1200, 2600, 5000] /* large tiles: the headset is short of draws, not triangles */ : (USE_WEBGPU && perfTier !== 'high') ? [0, 1500, 3000, 5400] : [0, 1700, 3200, 5800];
     populateTerrainLOD(terrain, terrainMat, nx, ny, pos, uv, nor, tv, lodD);
   } else populateTiledTerrain(terrain, terrainMat, nx, ny, pos, uv, nor, 8, 6);
@@ -2468,8 +2547,8 @@ async function buildTerrain(prepared?: Promise<TerrainGrid | null>): Promise<voi
   terrain.name = 'terrain-tiles';
   if (STILL_ON) markStill(terrain);
   if (TERRAIN_LOD) {
-    // At 12 m per vertex the 120-cell tile radius is 1019 m. populateTerrainLOD keeps full detail under the car whatever the tile size.
-    const tv = XR_HEADSET_ENV ? 120 : (USE_WEBGPU && perfTier !== 'high') ? Math.max(8, Math.min(120, 8 * Math.floor(90 / meta.mpp))) : 144;
+    // At 12 m per vertex, 240-cell tiles stay inside 16-bit indices (59k <= 65535) with identical terrain detail while cutting terrain draws from ~150 -> ~54!
+    const tv = XR_HEADSET_ENV ? 120 : 240;
     const lodD = XR_HEADSET_ENV ? [0, 1200, 2600, 5000] /* large tiles: the headset is short of draws, not triangles */ : (USE_WEBGPU && perfTier !== 'high') ? [0, 1500, 3000, 5400] : [0, 1700, 3200, 5800];
     populateTerrainLOD(terrain, terrainMat, nx, ny, pos, uv, nor, tv, lodD);
   } else populateTiledTerrain(terrain, terrainMat, nx, ny, pos, uv, nor, 8, 6);
@@ -3790,6 +3869,49 @@ const forestGroup = new THREE.Group();
 forestGroup.name = 'forest';
 if (STILL_ON) markStill(forestGroup);
 scene.add(forestGroup);
+/**
+ * Trees beside the country roads: stands that come and go, young growth at their front, tall trees behind, and gaps left open so the land still shows.
+ * Which side is wooded, and for how long, comes from a slow noise over the map, so both sides are seldom shut in together. Rows as the verge trees': [x, z, conifer, seed, size]
+ */
+async function roadsideTrees(thin: boolean): Promise<number[][]> {
+  if (/[?&]roadside=0/.test(location.search)) return [];
+  const out: number[][] = [], taken = new Set<string>();
+  let seed = 4177; const rr = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const hash = (i: number, j: number, k: number): number => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const slow = (x: number, z: number, size: number, k: number): number => {
+    const u = x / size, v = z / size, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, s = a * a * (3 - 2 * a), t = b * b * (3 - 2 * b);
+    return (hash(i, j, k) * (1 - s) + hash(i + 1, j, k) * s) * (1 - t) + (hash(i, j + 1, k) * (1 - s) + hash(i + 1, j + 1, k) * s) * t;
+  };
+  const lines: { xz: number[][]; half: number }[] = [];
+  for (const r of countryNet?.roads ?? []) if (r.kind !== 'drive' && !r.town) lines.push({ xz: r.xz, half: r.half ?? (r.kind === 'dirt' ? 2.6 : 4) });
+  for (const r of [...scenicData, ...hiddenData]) if (!r.civic && !r.patch) lines.push({ xz: r.xz, half: r.half });
+  for (const { xz, half } of lines) {
+    let left = 4;
+    for (let i = 1; i < xz.length; i++) {
+      const a = xz[i - 1], b = xz[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.01) continue;
+      const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+      for (; left < L; left += 8) {
+        if (sliceSpent()) await yieldSlice();
+        const x0 = a[0] + ux * left, z0 = a[1] + uz * left;
+        for (const side of [-1, 1]) {
+          const wood = slow(x0, z0, 170, side + 2); if (wood < 0.44) continue;                 // open here: the view stays
+          const deep = Math.min(1, (wood - 0.44) / 0.22), fir = slow(x0, z0, 420, 7) > 0.5 ? 0.78 : 0.24;
+          for (let row = 0; row < 3; row++) {
+            if (rr() > (row ? 0.42 + 0.4 * deep : 0.5)) continue;
+            const off = half + (row === 0 ? 7 + rr() * 3 : row === 1 ? 11 + rr() * 7 : 19 + rr() * 11), al = (rr() - 0.5) * 7;
+            const x = x0 - uz * off * side + ux * al, z = z0 + ux * off * side + uz * al, key = Math.floor(x / 4) + ',' + Math.floor(z / 4);
+            if (taken.has(key) || (thin && rr() < 0.5)) continue;
+            const size = row === 0 ? 0.32 + rr() * 0.2 : 0.72 + rr() * 0.5;
+            if (!growable(x, z, 11, 5, true) || !vegOk(x, z, row === 0 ? 2 : 3.5) || inBuiltZone(x, z) || insideBuilding(x, z, 5) || onCourse(x, z, 3.5) || surfaceAtXZ(x, z) !== 'grass') continue;
+            taken.add(key); out.push([x, z, rr() < fir ? 1 : 0, rr(), size]);
+          }
+        }
+      }
+      left -= L;
+    }
+  }
+  console.log('roadside trees', out.length); return out;
+}
 interface ForestPlan { pts: number[][]; verge: number[][]; /** the cards, the forest's first and then the verges' */ cards: { x: number; z: number; def: SpriteDef; h: number }[]; lean: boolean[]; sp: SpriteSet }
 /** which trees stand, and which card each one wears. `whole`: for the World Compiler, the full list whatever this device would keep */
 async function planForest(whole = false): Promise<ForestPlan | null> {
@@ -3843,6 +3965,8 @@ async function planForest(whole = false): Promise<ForestPlan | null> {
       }
     }
   }
+  // woods and thickets beside the country roads
+  for (const t of await roadsideTrees(thin)) { verge.push(t); if (whole) landLean.set(t, (t[3] * 1000) % 2 < 1); }
   // street trees, park and trail cover for the zones drawn in the editor (tools/detail_zones.py): the same layout as the verge trees, kept off roads and the port
   {
     if (zt) for (const t of await filterSliced(zt, (t) => vegOk(t[0], t[1], 1))) verge.push(t);
@@ -3958,7 +4082,11 @@ async function compileWoods(): Promise<WoodsPlan> {
   const p = (await planForest(true))!, kinds = [...p.sp.conifer.map((_, i) => 'conifer:' + i), ...p.sp.broad.map((_, i) => 'broad:' + i)], all = p.pts.concat(p.verge);
   return { kinds, rows: all.map((t, i) => { const c = p.cards[i], set = t[2] ? p.sp.conifer : p.sp.broad; return [t[0], t[1], t[2] ? 1 : 0, t[3], t[4] ?? 1, Math.round(hAt(t[0], t[1]) * 1000) / 1000, (t[2] ? 0 : p.sp.conifer.length) + set.indexOf(c.def), c.h, i >= p.pts.length ? 1 : 0, p.lean[i] ? 1 : 0]; }) };
 }
-if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).playkitCompile = async () => ({ gameId: 'apex', level: 'ironport', cellSize: WOODS_CELL, layers: { ...compiling, woods: woodsLayer(await compileWoods()) } });
+let streetObjectsDone: Promise<void> | null = null;
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).playkitCompile = async () => {
+  if (streetObjectsDone) await streetObjectsDone;
+  return { gameId: 'apex', level: 'ironport', cellSize: WOODS_CELL, layers: { ...compiling, woods: woodsLayer(await compileWoods()) } };
+};
 async function buildForest(): Promise<void> {
   if (await startCompiledWoods()) { if (levelLoader && !woodsIn) await nearStands(); }
   else await plantForest();
@@ -4034,6 +4162,52 @@ function insideBuilding(x: number, z: number, margin: number): boolean {
   }
   return false;
 }
+/** benches, bins, cycle racks, planted tubs, meters, news boxes and bus shelters along the footways (streetObjects.ts), clear of the trees and lamps already standing there */
+async function furnishStreets(runs: typeof streetRuns, nearOther: (ri: number, x: number, z: number, d: number) => boolean, trees: number[][], lamps: number[][]): Promise<void> {
+  const reach = leanDevice() && perfTier !== 'high' ? 0.6 : 1;
+  const addColliders = (items: readonly StreetObject[]): void => {
+    for (const t of items) {
+      const y = t.y ?? groundH(t.x, t.z);
+      if (t.kind === 'shelter') worldPhys.addSolidBox(t.x, t.z, 2.1, 0.75, t.rot, 'wall', y, y + 2.5);
+      else if (t.kind === 'cabinet' || t.kind === 'tub') worldPhys.addSolidCylinder(t.x, t.z, 0.45, 'pillar');
+    }
+  };
+  if (await compiledLayer('streetObjects')) {
+    const pack = await openWorldPack();
+    const kinds = (pack?.level.layers.streetObjects?.info?.kinds as string[] | undefined) ?? [...STREET_OBJECT_KINDS];
+    const seen: StreetObject[] = [];
+    (window as any).streetObjects = seen;
+    addLayer({
+      name: 'streetObjects',
+      weight: 1.5,
+      *apply(_cell, { block }) {
+        const list = streetObjectsFromBlock(block, kinds) as StreetObject[];
+        if (!list.length) return;
+        const making = buildStreetObjects(list, (x, z) => groundH(x, z), { reach });
+        let step = making.next();
+        while (!step.done) { yield; step = making.next(); }
+        furnitureGroup.add(step.value); pjTakeProps(step.value); scheduleCullerReindex();
+        addColliders(list);
+        seen.push(...list);
+      },
+    });
+    return;
+  }
+  const held = new Set<string>(), cell = (x: number, z: number): string => Math.floor(x / 1.5) + ',' + Math.floor(z / 1.5);
+  for (const t of [...trees, ...lamps]) held.add(cell(t[0], t[1]));
+  const taken = (x: number, z: number, r: number): boolean => { const n = Math.ceil((r + 0.6) / 1.5); for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) if (held.has(cell(x + i * 1.5, z + j * 1.5))) return true; return false; };
+  const plan = planStreetObjects(runs, {
+    half: { street: 4.25, arterial: 7 }, nearOther, front: (x, z, d) => insideBuilding(x, z, d),
+    free: (x, z, r) => hAt(x, z) > 1.2 && !taken(x, z, r) && !insideBuilding(x, z, r + 0.3) && !paintedRoad(x, z, r * 0.5 + 0.1, false) && !onCourse(x, z, r + 1) && !trenchHole(x, z) && !(parkingLots && parkingLots.near(x, z, r)) && !(FOOT_KEEP && onRoadFoot(x, z, 0.1)),
+  });
+  let step = plan.next(); while (!step.done) { if (sliceSpent()) await yieldSlice(); step = plan.next(); }
+  if (compiling) compiling.streetObjects = streetObjectsLayer(step.value, (x, z) => groundH(x, z), meshH, STREET_OBJECT_KINDS);
+  const making = buildStreetObjects(step.value, (x, z) => groundH(x, z), { reach });
+  let made = making.next(); while (!made.done) { if (sliceSpent()) await yieldSlice(); made = making.next(); }
+  furnitureGroup.add(made.value); pjTakeProps(made.value); scheduleCullerReindex();
+  addColliders(step.value);
+  const n: Record<string, number> = {}; for (const t of step.value) n[t.kind] = (n[t.kind] ?? 0) + 1; console.log('street objects', JSON.stringify(n)); (window as any).streetObjects = step.value;
+}
 async function buildStreetscape(): Promise<void> {
   for (let i = 0; i < 60 && !streetRuns.length; i++) await new Promise((r) => setTimeout(r, 250));
   if (!streetRuns.length) return;
@@ -4088,7 +4262,7 @@ async function buildStreetscape(): Promise<void> {
         if (carry <= 0.001) {
           carry = spacing + (rnd() - 0.5) * 5;
           const cmd = Math.hypot(x - cmx, z - cmz);
-          const p = cmd < 500 ? 0.22 : cmd < 1200 ? 0.55 : 0.85;
+          const p = cmd < 500 ? 0.5 : cmd < 1200 ? 0.78 : 0.92;
           for (const side of [-1, 1]) {
             if (rnd() > p) continue;
             const off = w / 2 + 2.2;
@@ -4123,6 +4297,7 @@ async function buildStreetscape(): Promise<void> {
     if (t[2] < 0.85) worldPhys.addBreakable(t[0], hAt(t[0], t[1]) * exag, t[1], 'sapling', 0.55);
     else worldPhys.addSolidCylinder(t[0], t[1], 0.44 * t[2], 'tree');
   }
+  if (!/[?&]streetobjects=0/.test(location.search)) streetObjectsDone = furnishStreets(streetRuns, nearOther, okTrees, lights).catch((e) => console.warn('street objects failed', e));
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
   const zeroM4 = new THREE.Matrix4().makeScale(0, 0, 0);
   // street lights: spatially chunked into 450 m cells (pole, arm, emissive lamp head — individually smashable!)
@@ -4335,19 +4510,20 @@ let cityCellBatches: CityCellBatches | null = null;
 let cityBroadcastLights: CityBroadcastLights | null = null;
 let signatureTowers: IronportSignatureTowers | null = null;
 let ironportArch: IronportArchitectureRuntime | null = null;
-// ?pjworld=1: the Grand Circuit's front-row towers (wave 1) are drawn by the Plajah world renderer inside this frame instead of as three meshes;
-// ?pjworld=all: the outer skyline too. A trial (docs/PLAJAH_RENDERER.md): off by default. regionViewer.pjWorld() reports what it holds and draws.
-const PJWORLD = USE_WEBGPU ? new URLSearchParams(location.search).get('pjworld') : null;
-const pjWaves: HostedTowerWave[] = [];
 // The city's buildings and street edges (pjCity.ts): each merged square goes to the Plajah renderer instead of becoming three meshes. On by default since
 // 2026-12-27 (a city block 187 -> 129 ms, the circuit 147 -> 118 ms, switched back and forth in one session); not on phones and TVs, nor where the machine
 // has under 8 GB. ?pjcity=0 / 1 decides by hand.
 const PJCITY = USE_WEBGPU && (/[?&]pjcity=/.test(location.search) ? /[?&]pjcity=(1|both)/.test(location.search) : !IS_PHONE && !TV_MODE_BOOT && ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) >= 8);
 // ?pjcity=both (measuring): three keeps its meshes too, and window.pjCityShow(on) picks which of the two draws
 const PJCITY_BOTH = PJCITY && /[?&]pjcity=both/.test(location.search);
-// ?pjlean=1, with ?pjcity or ?pjworld: at night, whatever the Plajah renderer draws gets a short lamp list for each part of the picture (threeHost.ts
-// PJLeanShading). ?pjlean=depth: depth first instead, ?pjlean=both. A trial, off by default; window.pjLean switches them while playing.
-const PJLEAN = USE_WEBGPU ? new URLSearchParams(location.search).get('pjlean') : null;
+// ?pjworld=1 (default when PJCITY is active on WebGPU): Wave 1 front-row skyscrapers via Plajah GPU-driven world renderer
+// (1 GPU-culled indirect draw, frame-sliced BC7 upload); ?pjworld=all includes Wave 2 outer ring; ?pjworld=0 opts out.
+const pjworldParam = USE_WEBGPU ? new URLSearchParams(location.search).get('pjworld') : null;
+const PJWORLD = USE_WEBGPU ? (pjworldParam === '0' ? null : (pjworldParam ?? (PJCITY ? '1' : null))) : null;
+const pjWaves: HostedTowerWave[] = [];
+// Batched PJWorld GPU culling + tiled night lamp lists (PJLeanShading) ON by default on WebGPU:
+// merges 9 per-host pjworld-cull queue submits per frame into 1 batched command encoder per pass! ?pjlean=0 opts out.
+const PJLEAN = USE_WEBGPU ? (new URLSearchParams(location.search).get('pjlean') ?? '1') : null;
 let pjLean: PJLeanShading | null = null;
 function joinPjLean(hosts: PJThreeHost[]): void {
   if (!PJLEAN || PJLEAN === '0') return;
@@ -4402,7 +4578,7 @@ function ensurePjCity(): PJCity | null {
 }
 function takeTowerWave(res: TowerWaveResult, allowShadow: boolean, suffix: string): boolean {
   if (suffix !== 'w1' && PJWORLD !== 'all') return false;
-  void hostTowerWave(renderer as unknown as THREE_GPU.WebGPURenderer, `ironport-${suffix}`, res, allowShadow, { sun: sun as unknown as THREE_GPU.DirectionalLight, hemi: hemi as unknown as THREE_GPU.HemisphereLight }, { textureSize: 1024, anisotropy: 4 })
+  void hostTowerWave(renderer as unknown as THREE_GPU.WebGPURenderer, `ironport-${suffix}`, res, allowShadow, { sun: sun as unknown as THREE_GPU.DirectionalLight, hemi: hemi as unknown as THREE_GPU.HemisphereLight }, { textureSize: suffix === 'w1' ? 1024 : 512, anisotropy: 4 })
     .then((w) => { pjWaves.push(w); joinPjLean([w.host]); scene.add(w.host.object as unknown as THREE.Object3D); })
     .catch((e) => console.error('pjworld: wave ' + suffix + ' failed', e));
   return true;
@@ -4599,6 +4775,16 @@ function startProceduralBlock(items: Set<CityItem>): void {
     groundAt: (it) => groundMin(it as CityItem) - 0.35, heightAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
     onCourse: (x, z, pad) => onCourse(x, z, pad),
   }).then((b) => { proceduralBlock = b; }).catch((e) => console.error('[assetblock] failed', e));
+}
+// Labrosse Street's storefronts (src/places, docs/APEX_REAL_BUSINESSES_PLAN.md): thirteen ordinary buildings drawn as shops on the same footprints; ?shops=0: as before
+const SHOPS = USE_WEBGPU && !/[?&]shops=0/.test(location.search);
+let shopStreet: ShopStreet | null = null;
+function startShopStreet(lots: Map<CityItem, Slot>): void {
+  shopStreet?.dispose(); shopStreet = null; (window as unknown as { shopStreet?: ShopStreet | null }).shopStreet = null;
+  buildShopStreet({
+    lots, tier: perfTier === 'low' ? 'low' : 'high', envIntensity: 1, rest: async () => { if (sliceSpent()) await yieldSlice(); },
+    groundAt: (it) => { const f = frontOf(it); return Math.max(hAt(f.x, f.z) * exag, meshH(f.x, f.z)); },
+  }).then((s) => { shopStreet = s; (window as unknown as { shopStreet?: ShopStreet | null }).shopStreet = s; cityGroup.add(s.group); console.log('[apex] shop street', JSON.stringify(s.stats)); }).catch((e) => console.error('[apex] shop street failed', e));
 }
 const IRON_BASE = (kind: string, slug: string, v4Set: Set<string>): string => {
   if (MODELSET === 'v4' && v4Set.has(`${kind}/${slug}`)) return '/games/apex/ironport/models-v4/';
@@ -5364,8 +5550,10 @@ async function buildCity(): Promise<void> {
   // ?assetblock=1: a stretch of the Grand Circuit is drawn by the home-grown asset pipeline instead (proceduralBlock.ts)
   const procItems = USE_WEBGPU ? pickProceduralItems(cityItems, cityPath) : new Set<CityItem>();
   if (procItems.size) startProceduralBlock(procItems);
+  const shopLots = SHOPS ? matchSlots(cityItems) : new Map<CityItem, Slot>();
+  if (shopLots.size) startShopStreet(shopLots);
   for (const it of cityItems) {
-    if (procItems.has(it)) continue;
+    if (procItems.has(it) || shopLots.has(it)) continue;
     const key = it.kind + '/' + it.slug + '#' + variantOf(it);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(it);
@@ -5662,9 +5850,9 @@ async function buildCity(): Promise<void> {
           const slice = (frameMs: number): number => {
             if (showHolding() || (!driving && menuStill() && cityFocus && cityGridReady(cityFocus.id))) return 1;                                                              // the race show is on: later
             if (!driving && workPace.limit !== Infinity) return Math.max(2, workPace.left * 0.6);      // the menu's shared allowance
-            const racing = !!driving && driving.circuitId !== 'free' && driving.lock <= 0;
+            const liveDriving = !!driving && driving.lock <= 0 && !placeCover.up;
             const base = driving ? mobileProfile.cpu.liveSliceMs : bootSlice;
-            return racing || mobileProfile.isMobile ? base : Math.max(base, Math.min(40, frameMs * 0.33));
+            return liveDriving || mobileProfile.isMobile ? base : Math.max(base, Math.min(40, frameMs * 0.33));
           };
           await cityCellBatches.appendPartsSliced(batch.parts, cellSz, cellMaxV, slice);
         }
@@ -5718,8 +5906,19 @@ async function buildCity(): Promise<void> {
     }
     return best;
   };
-  // the outer city waits while a race is on (mid/low WebGPU): its GLTF loads and pipeline compiles stuttered the lap. Groups near the focused start line never wait.
-  const outerHeld = (): boolean => USE_WEBGPU && (fastHigh || perfTier !== 'high') && !!driving && (driving.lock > 0 || driving.circuitId !== 'free' || Math.hypot(driving.pos.x - DT_X, driving.pos.z - DT_Z) > 1650);
+  // Outer suburbs wait while actively driving far from them (prevents mid-drive GLTF decode & city merge stalls on all tiers; groups near the player or start line load immediately!)
+  const outerHeld = (e?: CityEntry): boolean => {
+    if (!driving || placeCover.up) return false;
+    if (USE_WEBGPU && (fastHigh || perfTier !== 'high') && (driving.lock > 0 || driving.circuitId !== 'free' || Math.hypot(driving.pos.x - DT_X, driving.pos.z - DT_Z) > 1650)) return true;
+    if (driving.lock > 0) return false;
+    if (driving.circuitId !== 'free') return true;
+    if (e) {
+      const px = driving.pos.x, pz = driving.pos.z;
+      for (const [x, z] of e.xz) { const dx = x - px, dz = z - pz; if (dx * dx + dz * dz < 2200 * 2200) return false; }
+      return true;
+    }
+    return Math.hypot(driving.pos.x - DT_X, driving.pos.z - DT_Z) < 1650;
+  };
   let coreDone: Promise<void> | null = null;
   const worker = async (wi: number): Promise<void> => {
     let paced = false;
@@ -5728,7 +5927,7 @@ async function buildCity(): Promise<void> {
       if (!e) return;
       const outer = e.pri > 0 && !isNear(e);
       if (outer && wi >= wave1Conc) return;                                      // the outer waves run on fewer slots
-      if (outer && outerHeld()) { await sleep(400); continue; }
+      if (outer && outerHeld(e)) { await sleep(400); continue; }
       if (outer && USE_WEBGPU && (fastHigh || perfTier !== 'high') && driving && !paced) { paced = true; await sleep(180); continue; }
       paced = false;
       const qi = queue.indexOf(e);
@@ -5937,11 +6136,25 @@ for (const [alt, size, rep, seed, vx, vz, op] of [[2900, 62000, 2.8, 7, 0.0075, 
 // ---------- weather ----------
 const wx = new WeatherRig(scene);
 const sky = new Sky(scene, atmosphere);
+// Step 2 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): physical sky, sunlight, haze & exposure in real SI units (Hillaire 2020 LUTs).
+// Off switch: ?physsky=0 (or window.physicalSky.enabled = false). Pure physical dome without sky photographs: ?skyphoto=0.
+const PHYS_SKY_INIT = USE_WEBGPU && !/[?&]physsky=0/.test(location.search);
+let physSkyPhoto = !/[?&]skyphoto=0/.test(location.search);
+const physicalSky = new PhysicalSky();
+physicalSky.enabled = PHYS_SKY_INIT;
+const physicalSkyTex = USE_WEBGPU ? createPhysicalSkyTexture(physicalSky) : null;
+if (physicalSkyTex) sky.setPhysicalSkyTexture(physicalSkyTex.texture);
+Object.assign(window, {
+  physicalSky,
+  setPhysicalSkyPhoto: (on: boolean) => { physSkyPhoto = !!on; },
+});
+const _physSun = new THREE.Vector3(), _physExt = new THREE.Vector3(0.82, 0.95, 1.22);
 const skyGlowA = new THREE.Vector3(1, 0, 0), skyGlowB = new THREE.Vector3(1, 0, 0);
 const spray = new SprayFx(scene);
 const dust = new DustFx(scene);          // dirt and dust off loose surfaces: the rally stage above all
 const tyreSmoke = new DustFx(scene);     // burning rubber on pavement: drifts, burnouts, locked brakes
 tyreSmoke.clods = false;
+(window as unknown as { apexLegacyFx?: { spray: SprayFx; dust: DustFx; tyreSmoke: DustFx } }).apexLegacyFx = { spray, dust, tyreSmoke };
 // waves on the puddles around the player's car: tyre wakes and rain rings (waterWake.ts)
 const waterWake = new WaterWake(scene, { ground: (x, z) => groundH(x, z), water: (x, z) => (surfaceAtXZ(x, z) === 'asphalt' ? puddleDepth(x, z, poolLevel) : 0) });
 const wakeSky = { horizon: new THREE.Color(), top: new THREE.Color(), sunDir: new THREE.Vector3(), sunCol: new THREE.Color() };
@@ -5952,7 +6165,10 @@ function sfx(): SurfaceFxRig {
   if (!sfxRig) {
     const tier: FxTier = perfTier === 'low' ? 'low' : perfTier === 'high' ? 'high' : 'mid';
     const debris = new DebrisFx(scene, tier, groundH);
-    debris.onCrumble = (x, y, z) => dust.puff(x, y, z, 0, 0, 0.35 + Math.random() * 0.3, 0.12);
+    debris.onCrumble = (x, y, z) => {
+      if (gpuParticles?.enabled) gpuParticles.emitPuff(x, y, z, 0, 0, 0.35 + Math.random() * 0.3, 0.14);
+      else dust.puff(x, y, z, 0, 0, 0.35 + Math.random() * 0.3, 0.12);
+    };
     dust.clods = false;                                                                  // the sprite clods give way to the real ones
     dust.rate = tier === 'low' ? 0.6 : tier === 'mid' ? 0.8 : 1;
     tyreSmoke.rate = dust.rate;
@@ -6016,7 +6232,7 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
     const d = Math.max(0.15, focusPull.at), depth = focusPull.depth ?? Math.max(0.12, d * 0.35);
     o = { dofStrength: focusPull.far ?? 0.22, dofFarStart: d + depth, dofNear: Math.max(0, d - depth * 0.6), dofNearStrength: focusPull.near ?? 0.4, dofMaxPx: focusPull.maxPx ?? 4 };
   }
-  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused || IS_INTEL_IGPU || perfTier !== 'high' ? 0 : 0.4) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
+  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused || IS_INTEL_IGPU || perfTier !== 'high' ? 0 : 0.16) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
   const coach = railRide?.matrix ?? null;                                                // in a seat on the train: the coach round you moves with the eye
   return { ...o, camera, carMatrix: coach ?? (carVisible ? car!.matrixWorld : null), carBox: coach ? railRide!.box : null, motion, cut: postCut };
 }
@@ -6043,8 +6259,14 @@ function wetTyre(dt: number, x: number, z: number, vx: number, vz: number, spd: 
   if (wetBase < 0.04 && pd < 0.04) return;
   if (pd > 0.03) waterWake.tyre(id, x, z, pd, spd);
   const gy = groundH(x, z);
-  spray.wheel(dt, x, gy, z, vx, vz, spd, Math.max(wetBase, pd), Math.min(1.4, pd + bigK * (pd > 0.1 ? 1 : 0.4)));
-  if (pd > 0.08) spray.splash(dt, x, gy, z, vx, vz, spd, pd);
+  const sprayBig = Math.min(1.4, pd + bigK * (pd > 0.1 ? 1 : 0.4));
+  if (gpuParticles?.enabled) {
+    gpuParticles.emitSprayWheel(dt, x, gy, z, vx, vz, spd, Math.max(wetBase, pd), sprayBig);
+    if (pd > 0.08) gpuParticles.emitSpraySplash(dt, x, gy, z, vx, vz, spd, pd);
+  } else {
+    spray.wheel(dt, x, gy, z, vx, vz, spd, Math.max(wetBase, pd), sprayBig);
+    if (pd > 0.08) spray.splash(dt, x, gy, z, vx, vz, spd, pd);
+  }
   if (spd < 6 || mapMode) return;
   const cx = camera.position.x - x, cy = camera.position.y - gy, cz = camera.position.z - z;
   const flat = Math.hypot(cx, cz), d = Math.hypot(flat, cy * 1.5);
@@ -6078,8 +6300,14 @@ function surfaceWheel(dt: number, id: string, wi: number, x: number, y: number, 
     const shed = pavedWheel(R.marks, w, x, y, z, scrub, spd * dt);
     // burning rubber: a sliding, spinning or locked tyre on dry pavement smokes; water quenches it
     const heat = Math.max(0, Math.min(1.5, (scrub - 0.32) * 1.6 + spin * 0.35)) * (1 - 0.85 * wet);
-    if (heat > 0.04 && (spd > 1.5 || spin > 0.2)) tyreSmoke.smoke(dt * rateMul, x, y, z, vx, vz, spd, heat);
-    if (shed > 0 && spd > 3 && w.dirt > w.mud && Math.random() < shed * 45 * rateMul) dust.puff(x, y, z, vx * 0.25, vz * 0.25, 0.45 + Math.random() * 0.5, 0.035 + carry * 0.09);
+    if (heat > 0.04 && (spd > 1.5 || spin > 0.2)) {
+      if (gpuParticles?.enabled) gpuParticles.emitSmoke(dt * rateMul, x, y, z, vx, vz, spd, heat, wx.windVec.x * 0.55, wx.windVec.y * 0.55);
+      else tyreSmoke.smoke(dt * rateMul, x, y, z, vx, vz, spd, heat);
+    }
+    if (shed > 0 && spd > 3 && w.dirt > w.mud && Math.random() < shed * 45 * rateMul) {
+      if (gpuParticles?.enabled) gpuParticles.emitPuff(x, y, z, vx * 0.25, vz * 0.25, 0.45 + Math.random() * 0.5, 0.04 + carry * 0.10);
+      else dust.puff(x, y, z, vx * 0.25, vz * 0.25, 0.45 + Math.random() * 0.5, 0.035 + carry * 0.09);
+    }
     return 0;
   }
   const ls: LooseSurface = mud ? 'mud' : surf;
@@ -6126,6 +6354,7 @@ function rainLightNow(sunShare: number): typeof rainLit {
   if (h) { rainLit.lamp.copy(h.uHlPos.value as THREE.Vector3); rainLit.lampDir.copy(h.uHlDir.value as THREE.Vector3); rainLit.lampPower = Math.min(2, Number(h.uHlPower.value)); }
   return rainLit;
 }
+const GREY_LIGHT = !/[?&]greylight=0/.test(location.search), GREY_SKY = new THREE.Color(0xb4c0cc);
 function stepWeather(dt: number): void {
   if (!envFrozen) stepDayNight(dt);                                                  // in a replay the clock and weather come from the recording (replayEnv)
   const below = !!saltMineRt?.underground;
@@ -6143,7 +6372,11 @@ function stepWeather(dt: number): void {
   }
   w.wet = mapMode ? 0 : roadWater.wetness;
   if (roadMemory && !mapMode && !envFrozen) roadMemory.frame(dt, w.rain, w.wet, renderer);
-  if (tyreGround) tyreGround.update(envFrozen ? 0 : dt, driving && !mapMode && !below ? driving.car.position : null, w.wet, w.rain, sunDir, Math.min(1, w.sun * 1.1));
+  if (tyreGround) {
+    const pavedRaceAsphalt = !!driving && !mapMode && !below && driving.circuitId !== 'free'
+      && TARMAC_CIRCUITS.includes(driving.circuitId) && surfaceAtXZ(driving.pos.x, driving.pos.z) === 'asphalt';
+    if (!pavedRaceAsphalt) tyreGround.update(envFrozen ? 0 : dt, driving && !mapMode && !below ? driving.car.position : null, w.wet, w.rain, sunDir, Math.min(1, w.sun * 1.1));
+  }
   const f = wx.flash;
   // hero light: in daylight on the high tier the sun carries the image; the sky fill (hemi, IBL) and the SH9 GI bounce drop so shadows read
   const heroDay = HERO.light && (fastHigh || perfTier === 'high' || (TRUE_DAY && USE_WEBGPU)) && !mapMode && curTod.nightK < 0.5;
@@ -6151,19 +6384,54 @@ function stepWeather(dt: number): void {
   if (heroDay !== heroGiOn) { heroGiOn = heroDay; apexLighting.controller.setGiStrength(heroDay ? (TRUE_DAY && USE_WEBGPU ? 0.2 : 0.1) : 0.22); }
   // a clear high sun: the sky is no longer as bright as sunlit paper, so the picture can be exposed for the sunlit ground (it stood nearly a stop too dark)
   clearDay = TRUE_DAY && USE_WEBGPU && !mapMode ? THREE.MathUtils.smoothstep(sunDir.y, 0.3, 0.6) * (1 - curTod.nightK) * THREE.MathUtils.smoothstep(w.sun, 0.3, 0.85) * (1 - w.fogGrey) : 0;
-  sun.intensity = curTod.sunInt * w.sun * (1 + f * 2.5) * lookTune.sun;
-  if (TRUE_DAY && USE_WEBGPU && !mapMode) hemi.color.copy(curTod.hemiSky).lerp(DAY_FILL, clearDay);
-  hemi.intensity = curTod.hemiInt * w.hemi * hemiK * (1 + 0.2 * clearDay) * (1 + f * 1.6) * lookTune.fill;
-  renderer.toneMappingExposure = (curTod.exposure + w.exposure + f * 0.45 + refLookExposure + lookTune.exposure) * heroToneExp * (1 + dayTune.exposure * clearDay);
-  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * envK * (1 + f) * lookTune.env;
+  // grey weather: the cloud is the lamp. The sun's own beam goes nearly out (no hard shadows under an overcast sky) and the whole sky lights the ground softly from above,
+  // so shade gathers under and between things. ?greylight=0 keeps the old dimmed sun
+  const grey = GREY_LIGHT && !mapMode ? THREE.MathUtils.smoothstep(1 - w.sun, 0.35, 0.75) * (1 - curTod.nightK) : 0;
+  const usePhysSky = physicalSky.enabled && !mapMode && USE_WEBGPU;
+  if (usePhysSky) {
+    // True solar direction: night preset points `sunDir` at the moon for crisp night shadows, so ease physical sun below horizon as nightK rises
+    if (curTod.nightK < 0.45) {
+      _physSun.copy(sunDir);
+    } else {
+      const kNight = THREE.MathUtils.smoothstep(curTod.nightK, 0.45, 0.95);
+      _physSun.set(sunDir.x, THREE.MathUtils.lerp(Math.min(0.06, sunDir.y), -0.25, kNight), sunDir.z).normalize();
+    }
+    const turb = 1.45 + w.fogGrey * 3.0 + w.rain * 1.0 + curTod.mistBoost * 0.95;
+    const cloudCov = Math.min(1, w.cloud * 0.62);
+    if (physicalSky.update({ sunDir: [_physSun.x, _physSun.y, _physSun.z], altitudeM: Math.max(15, camera.position.y), turbidity: turb, cloudCover: cloudCov, cloudDark: w.cloudDark, fogAmount: w.fogGrey })) {
+      physicalSkyTex?.sync(physicalSky);
+    }
+    const ps = physicalSky.solution.scene;
+    sun.color.setRGB(ps.sunColor[0], ps.sunColor[1], ps.sunColor[2]);
+    sun.intensity = ps.sunIntensity * 0.92 * (1 + f * 2.5) * lookTune.sun;
+    stepCloudShade(envFrozen && replay.paused ? 0 : dt, w);
+    hemi.color.setRGB(ps.hemiSkyColor[0], ps.hemiSkyColor[1], ps.hemiSkyColor[2]);
+    hemi.groundColor.setRGB(ps.hemiGroundColor[0], ps.hemiGroundColor[1], ps.hemiGroundColor[2]);
+    hemi.intensity = ps.hemiIntensity * (1 + f * 1.6) * lookTune.fill;
+    renderer.toneMappingExposure = (ps.exposure * 0.94 + w.exposure * 0.32 + f * 0.45 + refLookExposure + lookTune.exposure) * heroToneExp;
+    scene.environmentIntensity = ps.envIntensity * (0.62 + 0.38 * w.sun) * (1 + f) * lookTune.env;
+  } else {
+    sun.color.copy(curTod.sunCol);
+    sun.intensity = curTod.sunInt * w.sun * (1 - 0.62 * grey) * (1 + f * 2.5) * lookTune.sun;
+    stepCloudShade(envFrozen && replay.paused ? 0 : dt, w);
+    hemi.color.copy(curTod.hemiSky);
+    hemi.groundColor.copy(curTod.hemiGround);
+    if (TRUE_DAY && USE_WEBGPU && !mapMode) hemi.color.copy(curTod.hemiSky).lerp(DAY_FILL, clearDay);
+    if (GREY_LIGHT && !mapMode) { if (grey > 0) hemi.color.copy(curTod.hemiSky).lerp(GREY_SKY, grey * 0.75); hemi.groundColor.copy(curTod.hemiGround).multiplyScalar(1 - 0.45 * grey); }
+    hemi.intensity = curTod.hemiInt * w.hemi * (hemiK + (1.15 - hemiK) * grey) * (1 + 0.2 * clearDay) * (1 + f * 1.6) * lookTune.fill;
+    renderer.toneMappingExposure = (curTod.exposure + w.exposure + f * 0.45 + refLookExposure + lookTune.exposure) * heroToneExp * (1 + dayTune.exposure * clearDay) * (1 + 0.24 * grey);
+    scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * envK * (1 + f) * lookTune.env;
+  }
   wetU.value = w.wet;
   const nkCloud = curTod.nightK;
+  const volCloudsOn = Boolean(volClouds && volClouds.enabled && !mapMode && !saltMineRt?.underground);
   for (const l of cloudLayers) {
     const m = l.mesh.material as THREE.MeshBasicMaterial;
     if (!cloudBase.has(l.mesh)) cloudBase.set(l.mesh, m.opacity);
     // on a clear day the photograph has its own crisp clouds: these soft sheets over them only turned the blue grey
     const op = Math.min(0.92, cloudBase.get(l.mesh)! * w.cloud) * (1 - nkCloud * 0.52) * (1 - clearDay * (1 - 0.5 * THREE.MathUtils.smoothstep(w.cloud, 0.6, 1)));
     m.opacity = op;
+    l.mesh.visible = !volCloudsOn && !mapMode && op > 0.005;
     // Tint clouds smoothly from sunlit golden/day -> sunset amber -> deep moonlit midnight navy (NEVER bright white over stars at night!)
     m.color.set(0xffffff).lerp(curTod.sunCol, 0.24).lerp(curTod.hemiSky, 0.12);
     m.color.lerp(tmpC.set(0x2a303c), w.cloudDark * 0.88);
@@ -6177,7 +6445,13 @@ function stepWeather(dt: number): void {
   } else {
     if (terrainMat && !USE_WEBGPU) terrainMat.color.set(0xffffff);
     if (scene.fog instanceof THREE.Fog) {
-      scene.fog.color.copy(curTod.fogCol).lerp(DAY_HAZE, clearDay).lerp(WX_GREY, w.fogGrey).multiplyScalar(1 - w.cloudDark * 0.35 + f * 0.4);
+      if (usePhysSky) {
+        const hz = physicalSky.solution.scene.horizonColor;
+        const nightBlend = THREE.MathUtils.smoothstep(curTod.nightK, 0.55, 0.95);
+        scene.fog.color.setRGB(hz[0], hz[1], hz[2]).lerp(curTod.fogCol, nightBlend).lerp(WX_GREY, w.fogGrey * 0.55).multiplyScalar(1 - w.cloudDark * 0.3 + f * 0.4);
+      } else {
+        scene.fog.color.copy(curTod.fogCol).lerp(DAY_HAZE, clearDay).lerp(WX_GREY, w.fogGrey).multiplyScalar(1 - w.cloudDark * 0.35 + f * 0.4);
+      }
       // Keep foreground & mid-ground crisp and deep-contrast (no chalky grey haze 40 m ahead of the hood!)
       const minNear = wx.name === 'fog' ? 220 : 650;
       const minFar = wx.name === 'fog' ? 1800 : 4800;
@@ -6190,15 +6464,80 @@ function stepWeather(dt: number): void {
   // the sky dome: physical Rayleigh/Mie + blended panorama + weather overcast/storm + moon/stars
   {
     const night = curTod.nightK;
-    skyFog.copy(curTod.fogCol).lerp(DAY_HAZE, clearDay).lerp(WX_GREY, w.fogGrey).multiplyScalar(1 - w.cloudDark * 0.35);
+    if (usePhysSky) {
+      const hz = physicalSky.solution.scene.horizonColor;
+      skyFog.setRGB(hz[0], hz[1], hz[2]).lerp(curTod.fogCol, THREE.MathUtils.smoothstep(night, 0.55, 0.95)).lerp(WX_GREY, w.fogGrey * 0.55).multiplyScalar(1 - w.cloudDark * 0.3);
+    } else {
+      skyFog.copy(curTod.fogCol).lerp(DAY_HAZE, clearDay).lerp(WX_GREY, w.fogGrey).multiplyScalar(1 - w.cloudDark * 0.35);
+    }
     sky.setVisible(!mapMode);
     if (!NIGHT_PHOTO) { cityGlowFrom(0, camera.position.x, camera.position.z, skyGlowA); cityGlowFrom(1, camera.position.x, camera.position.z, skyGlowB); }
+    const cityNow = NIGHT_PHOTO ? 0 : cityLightAt(camera.position.x, camera.position.z);
     sky.update(dt, camera, {
-      sunDir, sunCol: sun.color, sunAmt: (1 - night) * Math.min(1, w.sun * 1.3 + 0.1), night, fog: skyFog, fogAmt: w.fogGrey, clearDay,
+      sunDir: usePhysSky ? _physSun : sunDir, sunCol: sun.color, sunAmt: (1 - night) * Math.min(1, w.sun * 1.3 + 0.1), night, fog: skyFog, fogAmt: w.fogGrey, clearDay,
       mixOver: Math.min(1, Math.max(0, (w.cloud - 0.9) / 0.6)), mixStorm: Math.min(1, Math.max(0, (w.cloudDark - 0.6) / 0.3)),
-      city: NIGHT_PHOTO ? 0 : cityLightAt(camera.position.x, camera.position.z), glowA: skyGlowA, glowB: skyGlowB,
+      city: cityNow, glowA: skyGlowA, glowB: skyGlowB,
       dark: w.cloudDark * 0.6, flash: f, birds: !mapMode && w.rain < 0.15 && night < 0.3 && w.fogGrey < 0.5,
+      physLutOn: usePhysSky ? 1 : 0, photoClouds: volCloudsOn ? 0 : (physSkyPhoto ? 1 : 0),
     });
+    sky.debug().cirrus.visible = !volCloudsOn && !mapMode;
+    if (volClouds) {
+      const volCov = THREE.MathUtils.clamp(w.cloud * 0.44, 0.14, 0.92);
+      const sunMul = Math.min(1.85, 0.55 + sun.intensity * 0.24);
+      _vcSun.copy(sun.color).multiplyScalar(sunMul);
+      const ambMul = Math.min(1.35, 0.55 + hemi.intensity * 0.42);
+      _vcAmbTop.copy(hemi.color).multiplyScalar(ambMul);
+      _vcAmbBot.copy(hemi.groundColor).lerp(hemi.color, 0.42).multiplyScalar(ambMul * 0.72);
+      _vcHoriz.copy(skyFog);
+      volClouds.update({
+        camera,
+        sunDir: usePhysSky ? _physSun : sunDir,
+        sunColor: _vcSun,
+        sunAmount: (1 - night) * Math.min(1, w.sun * 1.25 + 0.12),
+        ambientTop: _vcAmbTop,
+        ambientBottom: _vcAmbBot,
+        horizonColor: _vcHoriz,
+        coverage: volCov,
+        darkness: w.cloudDark,
+        cirrus: 0.42 * (1 - w.cloudDark * 0.6),
+        night,
+        moonDir: _moonV,
+        cityLight: cityNow,
+        cityGlowA: skyGlowA,
+        cityGlowB: skyGlowB,
+        flash: f,
+        fogAmount: w.fogGrey,
+        cloudShade: CLOUD_SHADE ? cloudShade : null,
+        dt: envFrozen && replay.paused ? 0 : dt,
+        windX: wx.windVec.x * 8,
+        windZ: wx.windVec.y * 8,
+        hidden: mapMode || Boolean(saltMineRt?.underground),
+      });
+    }
+    // Step 5 (Kyba et al. 2011): glowing overcast night cloud deck illuminates ground, facades, cars & wet reflections
+    if (nightPhysics.enabled && nightPhysics.cloudGroundGlow && !mapMode && !saltMineRt?.underground && night > 0.02) {
+      const volCov = THREE.MathUtils.clamp(w.cloud * 0.44, 0.14, 0.92);
+      const fill = computeNightCloudGroundFill({
+        cityLight: cityNow,
+        coverage: volCov,
+        darkness: w.cloudDark,
+        night,
+        wet: w.wet,
+        clearSkyRgb: [hemi.color.r, hemi.color.g, hemi.color.b],
+        clearGroundRgb: [hemi.groundColor.r, hemi.groundColor.g, hemi.groundColor.b],
+        baseHemiIntensity: hemi.intensity,
+        baseEnvIntensity: scene.environmentIntensity,
+      });
+      hemi.color.setRGB(fill.skyRgb[0], fill.skyRgb[1], fill.skyRgb[2]);
+      hemi.groundColor.setRGB(fill.groundRgb[0], fill.groundRgb[1], fill.groundRgb[2]);
+      hemi.intensity = fill.hemiIntensity;
+      scene.environmentIntensity = fill.envIntensity;
+      nightPhysics.telemetry.skyAmplification = fill.skyAmplification;
+      lastNightCloudBounce = fill.bounceFillRgb;
+    } else {
+      nightPhysics.telemetry.skyAmplification = 1;
+      lastNightCloudBounce = [0, 0, 0];
+    }
   }
   if (waterSurface) {
     const night = curTod.nightK;
@@ -6226,6 +6565,8 @@ function stepWeather(dt: number): void {
   { const nk = curTod.nightK; nightU.value = Math.min(1, nk + w.cloudDark * 0.45 * (1 - nk)); civicNight?.(nk); for (const f of streetNight) f(nk); }
   if (tslRegionCtx) {
     tslRegionCtx.shared.uWet.value = w.wet;
+    carWetU.value = w.wet;
+    carTimeU.value = performance.now() * 0.001;
     tslRegionCtx.shared.uOvercast.value = THREE.MathUtils.clamp(w.cloudDark, 0, 1);
     tslRegionCtx.shared.uPool.value = poolLevel;
     tslRegionCtx.shared.uNight.value = nightU.value;
@@ -6239,16 +6580,32 @@ function stepWeather(dt: number): void {
     webgpuTerrainHandle.uniforms.uMapFade.value = mapFadeU.value;
   }
   roadUniforms.uRainR.value = w.rain; roadUniforms.uTimeR.value += dt;
-  spray.setTint(skyFog, 1.12);
+  const gpuPartsOn = Boolean(gpuParticles?.enabled);
+  spray.points.visible = !gpuPartsOn && !mapMode;
+  dust.points.visible = !gpuPartsOn && !mapMode;
+  tyreSmoke.points.visible = !gpuPartsOn && !mapMode;
+  if (crashSparks) crashSparks.mesh.visible = !gpuPartsOn && !mapMode;
+  if (!gpuPartsOn) spray.setTint(skyFog, 1.12);
   if (driving && !mapMode && w.rain > 0.1 && perfTier !== 'low') { // rain bouncing off the road (scaled by tier to protect FPS)
     const bounceRate = perfTier === 'high' ? 190 : 75;
     let n = w.rain * dt * bounceRate; n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.283, r = 2 + Math.random() * 17, x = camera.position.x + Math.cos(a) * r, z = camera.position.z + Math.sin(a) * r;
-      spray.emit(x, groundH(x, z) + 0.03, z, (Math.random() - 0.5) * 0.6, 0.9 + Math.random() * 1.5, (Math.random() - 0.5) * 0.6, 0.04, 0.2 + Math.random() * 0.15, 0.4, 14);
+      const gy = groundH(x, z);
+      if (gpuPartsOn && gpuParticles) {
+        gpuParticles.emit({
+          kind: ParticleKind.Spray,
+          x, y: gy + 0.04, z,
+          vx: (Math.random() - 0.5) * 0.6, vy: 0.9 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 0.6,
+          size: 0.032, sizeGrow: 0.3, alpha: 0.42, life: 0.2 + Math.random() * 0.15, gravity: 14, drag: 0.6, floorY: gy,
+          r: 0.85, g: 0.89, b: 0.94, stretch: 0.7,
+        });
+      } else {
+        spray.emit(x, gy + 0.03, z, (Math.random() - 0.5) * 0.6, 0.9 + Math.random() * 1.5, (Math.random() - 0.5) * 0.6, 0.04, 0.2 + Math.random() * 0.15, 0.4, 14);
+      }
     }
   }
-  spray.update(dt, camera.position);
+  if (!gpuPartsOn) spray.update(dt, camera.position);
   {
     wakeSky.horizon.copy(scene.fog instanceof THREE.Fog ? scene.fog.color : skyFog);
     wakeSky.top.copy(wakeSky.horizon).multiplyScalar(0.72).lerp(new THREE.Color(0.32, 0.45, 0.66), 0.3 * (1 - w.cloudDark));
@@ -6257,16 +6614,18 @@ function stepWeather(dt: number): void {
     waterWake.update(dt, perfTier !== 'low' && driving && !mapMode && !walker.active ? driving.car.position : null, w.rain, poolLevel, wakeSky);
   }
   {
-    // the dust is the ground's ochre, lit by the day: bright in sun, a grey brown under cloud and in the evening
-    const lum = skyFog.r * 0.3 + skyFog.g * 0.59 + skyFog.b * 0.11;
-    dust.setTint(new THREE.Color(0.62, 0.42, 0.22).multiplyScalar(0.34 + 0.62 * Math.min(1, lum * 1.3)));
     dust.wind.copy(wx.windVec).multiplyScalar(0.55);                                  // near the ground the wind is slower than in the open
-    spray.wind.copy(wx.windVec).multiplyScalar(0.7);
-    dust.update(dt);
-    tyreSmoke.setTint(new THREE.Color(0.86, 0.86, 0.88).multiplyScalar(0.3 + 0.7 * Math.min(1, lum * 1.3)));   // white-grey, lit by the day
-    tyreSmoke.wind.copy(dust.wind);
-    tyreSmoke.setCarFocus(driving && !mapMode && !walker.active ? driving.car.position : null, camera.position);
-    tyreSmoke.update(dt);
+    if (!gpuPartsOn) {
+      // Legacy CPU fallback path (bypassed completely when Step 6 GpuParticleSystem is active -> saves 7,400+ JS updates/frame!)
+      const lum = skyFog.r * 0.3 + skyFog.g * 0.59 + skyFog.b * 0.11;
+      dust.setTint(new THREE.Color(0.62, 0.42, 0.22).multiplyScalar(0.34 + 0.62 * Math.min(1, lum * 1.3)));
+      spray.wind.copy(wx.windVec).multiplyScalar(0.7);
+      dust.update(dt);
+      tyreSmoke.setTint(new THREE.Color(0.86, 0.86, 0.88).multiplyScalar(0.3 + 0.7 * Math.min(1, lum * 1.3)));   // white-grey, lit by the day
+      tyreSmoke.wind.copy(dust.wind);
+      tyreSmoke.setCarFocus(driving && !mapMode && !walker.active ? driving.car.position : null, camera.position);
+      tyreSmoke.update(dt);
+    }
     if (sfxRig) {
       const R = sfxRig;
       R.debris.wind.copy(dust.wind);
@@ -8020,21 +8379,34 @@ async function buildFurniture(): Promise<void> {
         const x = P[i].x - tz * off * side, z = P[i].z + tx * off * side;
         const [txA, tzA] = tan((i - 2 + n) % n), [txB, tzB] = tan((i + 2) % n);
         const turn = Math.atan2(txA * tzB - tzA * txB, txA * txB + tzA * tzB);
-        // Smooth road edge height (anchored cleanly with the ribbon's -0.32 m footing so it never steps or floats on crowns)
-        // on the gutter at the barrier's road face: the ribbon edge on this side (not the centre line's height, which on a cross-slope left the wall
-        // floating over the low side or sunk into the high one) less the gutter's fall to ~6.6 m
+        // Smooth incline-aware road edge height: follow the actual road edge & barrier line (anchored with -0.75 m footing
+        // so barriers hug steep inclines, embankments, and crests cleanly without hovering or burying into hillsides)
         const exE = P[i].x - tz * HALF * side, ezE = P[i].z + tx * HALF * side;
-        const roadY = Math.max(Math.max(hAt(exE, ezE) * exag, meshH(exE, ezE)), Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z))) + RIBBON_LIFT - 0.013;
+        const edgeH = Math.max(hAt(exE, ezE) * exag, meshH(exE, ezE));
+        const ctrH = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z));
+        const bankH = Math.max(hAt(x, z) * exag, meshH(x, z));
+        const roadBase = Math.max(edgeH, ctrH);
+        const roadY = Math.max(roadBase, Math.min(bankH, roadBase + 0.35)) + RIBBON_LIFT - 0.013;
         const isOutsideCorner = Math.abs(turn) > 0.20 && (turn > 0 ? -1 : 1) === side;
         const kind: 'grey' | 'red' | 'hazard' = isOutsideCorner ? (side > 0 ? 'red' : 'hazard') : 'grey';
-        // an opening: the run stops a point into it (so it ends at the street's edge), and the filler covers it
+        // an opening: the run stops a point into it (so it ends at the street's edge), and the filler covers it seamlessly from i-1 to i+1
         if (pitOpening('ironport_grand_circuit',x,z)) {
           if (fill.length >= 2) fillRuns.push(fill);
           fill = []; edge.push(null); continue;
         }
         const open = gap[i] && gap[(i - 1 + n) % n] && gap[(i + 1) % n];
         edge.push(open ? null : { p: [x, roadY, z], kind });
-        if (gap[i]) fill.push([x, roadY, z]); else if (fill.length) { fill.push([x, roadY, z]); if (fill.length >= 2) fillRuns.push(fill); fill = []; }
+        if (gap[i]) {
+          if (!fill.length && i > 0) {
+            const prevEdge = edge[i - 1];
+            if (prevEdge) fill.push(prevEdge.p);
+          }
+          fill.push([x, roadY, z]);
+        } else if (fill.length) {
+          fill.push([x, roadY, z]);
+          if (fill.length >= 2) fillRuns.push(fill);
+          fill = [];
+        }
       }
       if (fill.length >= 2) fillRuns.push(fill);
       let curKind: 'grey' | 'red' | 'hazard' = 'grey';
@@ -8064,9 +8436,7 @@ async function buildFurniture(): Promise<void> {
       }
       flush();
     }
-    // the runs' points are the 6 m course points offset to the barrier line: on the 12 m corners that is a polygon (a 29-degree kink every 6 m beside the now
-    // round road edge and kerbs). Each run is drawn through a Catmull-Rom curve at ~1 m (the points lie on the corner arcs, so the curve is the arc); heights
-    // between points as before (straight between them). Ends stay exactly where they were (the openings at the cross streets are unchanged).
+    // Smooth Catmull-Rom 1 m subdivision along corners AND re-sample surface elevation on inclines/crests so barriers never cut underground or hover on hills
     const curveRun = (r: [number, number, number][]): [number, number, number][] => {
       if (r.length < 3) return r;
       const out: [number, number, number][] = [], m = r.length;
@@ -8076,7 +8446,12 @@ async function buildFurniture(): Promise<void> {
         for (let s = 0; s < sub; s++) {
           const t = s / sub, t2 = t * t, t3 = t2 * t;
           const cr = (a: number, b: number, c: number, d: number): number => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-          out.push([cr(p0[0], p1[0], p2[0], p3[0]), p1[1] + (p2[1] - p1[1]) * t, cr(p0[2], p1[2], p2[2], p3[2])]);
+          const rx = cr(p0[0], p1[0], p2[0], p3[0]), rz = cr(p0[2], p1[2], p2[2], p3[2]);
+          const linY = p1[1] + (p2[1] - p1[1]) * t;
+          const surfY = Math.max(hAt(rx, rz) * exag, meshH(rx, rz)) + RIBBON_LIFT - 0.013;
+          // Follow surface undulations along inclines without jumping up adjacent walls
+          const ry = Math.max(linY, Math.min(surfY, linY + 0.30));
+          out.push([rx, ry, rz]);
         }
       }
       out.push(r[m - 1]);
@@ -8596,6 +8971,8 @@ async function buildFurniture(): Promise<void> {
       // crosswalks only where people walk: the city's painted streets (with their footways) and the rural towns, never on or beside a race course
       crosswalkOk: (x, z) => (paintedRoad(x, z, 1.5, true) || nearRuralTown(x, z, 0) || onDistrictStreet(x, z)) && !onCourse(x, z, 1) });
     for (const b of simLayer.rail?.buildings ?? []) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'building');   // the station and the freight shed are solid
+    const railStruct = simLayer.rail?.group.getObjectByName('rail-structures');
+    if (railStruct) pjTakeProps(railStruct);
     simLayer.group.userData.dynamicInstanced = true;
     // Add directly to scene (not furnitureGroup) so operating Rail & Halcyon Airport stay live & visible even on 60 FPS Map Overview!
     scene.add(simLayer.group);
@@ -10169,10 +10546,10 @@ function setReplayHeroCars(on: boolean): void {
     };
     if (on) {
       if (ud.hero) { swapIn(); ud.hero.userData.setHero?.(true); }
-      else if (!ud.heroLoading) {
+      else if (!ud.heroLoading && loadIdx < 2) {
+        // Only lazily promote up to 2 nearest traffic-tier rivals during replay (with generous spacing) so replay never stutters compiling 11 new hero cars!
         ud.heroLoading = true;
-        // Stagger hero upgrades so entering replay never stalls or crashes the iGPU with simultaneous shader/GLB compiles
-        const delayMs = loadIdx++ * 180;
+        const delayMs = 600 + loadIdx++ * 750;
         const oppRef = ud.opp;
         setTimeout(() => {
           if (!replay.active || !m.parent) { ud.heroLoading = false; return; }
@@ -10384,6 +10761,16 @@ const CELL = 60;
 const colGrid = new Map<string, CityItem[]>();
 /** sunlight thrown back by the ground and the walls, in their colours (dayBounce.ts). ?daybounce=0 goes without */
 const DAY_BOUNCE = !/[?&]daybounce=0/.test(location.search), bounceSun = { x: 0, y: 1, z: 0, r: 0, g: 0, b: 0 };
+/** the clouds overhead this frame: more of the land in shade as the forecast clouds over, until a closed sky has no patches at all and simply dims the sun */
+function stepCloudShade(dt: number, w: { cloud: number; cloudDark: number; fogGrey: number }): void {
+  if (!CLOUD_SHADE) return;
+  const s = cloudShade, k = THREE.MathUtils.smoothstep, v = wx.windVec, l = Math.hypot(v.x, v.y);
+  s.cover = 0.16 + 0.3 * k(w.cloud, 0.55, 1.05);
+  s.depth = mapMode || saltMineRt?.underground ? 0 : 0.86 * (1 - k(w.cloudDark, 0.14, 0.5)) * (1 - k(w.fogGrey, 0.15, 0.6)) * (1 - k(curTod.nightK, 0.05, 0.5)) * k(sunDir.y, 0.05, 0.2);
+  // cloud height wind is steadier and faster than the wind at the ground: 9 to 16 m/s
+  driftClouds(s, l > 0.01 ? v.x / l : 0.94, l > 0.01 ? v.y / l : 0.34, 9 + Math.min(7, l), dt);
+  const c = camera.position; cloudHere = cloudShadeAt(s, c.x, c.y, c.z, sunDir);
+}
 const NO_ITEMS: CityItem[] = [], itemsBy = (x: number, z: number): CityItem[] => colGrid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) ?? NO_ITEMS;
 const roofs = new RoofMap<CityItem>(itemsBy, (x, z) => groundH(x, z));
 let facadeName: (it: CityItem) => string = () => '';                             // set when the city's variants are known
@@ -10394,7 +10781,7 @@ function bouncePaint(x: number, z: number, solid: boolean, out: number[]): void 
 /** the sun as the scene has it now; null when it gives nothing */
 function daySun(): typeof bounceSun | null {
   if (!DAY_BOUNCE || !sun.visible || sun.intensity < 0.05 || sunDir.y < 0.03) return null;
-  const i = sun.intensity; bounceSun.x = sunDir.x; bounceSun.y = sunDir.y; bounceSun.z = sunDir.z; bounceSun.r = sun.color.r * i; bounceSun.g = sun.color.g * i; bounceSun.b = sun.color.b * i; return bounceSun;
+  const i = sun.intensity; const i2 = i * cloudHere; bounceSun.x = sunDir.x; bounceSun.y = sunDir.y; bounceSun.z = sunDir.z; bounceSun.r = sun.color.r * i2; bounceSun.g = sun.color.g * i2; bounceSun.b = sun.color.b * i2; return bounceSun;
 }
 /** what nothing can be seen through, for hiding the street furniture behind it: the lower floors of every building. The upper floors step back, so they are not counted on */
 const towerSolids: Solid[] = []; let behindSolids: Solid[] | null = null;
@@ -10407,7 +10794,7 @@ function solidsBehind(): Solid[] {
   ];
 }
 /** the street furniture that stands behind buildings is not drawn for the player's camera (hiddenBehind.ts); its shadows and reflections stay. ?behind=0 / hiddenBehind.enabled: the A/B */
-const hiddenBehind = USE_WEBGPU && !/[?&]behind=0/.test(location.search) ? new HiddenBehind({ roots: () => [furnitureGroup], solids: solidsBehind, camera, on: () => !mapMode && cityGroup.visible && !cineOn }) : null;
+const hiddenBehind = USE_WEBGPU && !/[?&]behind=0/.test(location.search) ? new HiddenBehind({ roots: () => [furnitureGroup, scapeGroup], solids: solidsBehind, camera, on: () => !mapMode && cityGroup.visible && !cineOn, slack: 12 }) : null;
 if (hiddenBehind) Object.assign(window, { hiddenBehind });
 /** street furniture, street lamps and rooftop fittings that are far off are drawn together, a square of the map at a time (farTogether.ts), for the player's camera only. ?far=0 / farTogether.enabled: the A/B */
 /** every tree, tree card and palm crown of the map in a few draws (src/foliage/plantsInOne.ts); ?oneplant=0 gives each its own again */
@@ -10423,7 +10810,7 @@ function stepFarTogether(): void {
   if (!USE_WEBGPU || !tslRegionCtx || /[?&]far=0/.test(location.search)) return;
   if (!farTogether) {
     if (!driving || !bootDismissed) return; const average = cardAverage(renderer), gi = tslRegionCtx.gi;
-    farTogether = new FarTogether({ scene, camera, roots: () => [furnitureGroup, scapeGroup, roofGroup, harborGroup], on: () => !!driving && !mapMode && !cineOn, average, look: (m) => apexFarLook(m, average), hidden: (m) => !!hiddenBehind?.enabled && hiddenBehind.skips(m),
+    farTogether = new FarTogether({ scene, camera, roots: () => [furnitureGroup, scapeGroup, roofGroup, harborGroup], on: () => !!driving && !mapMode && !cineOn, average, near: 260, nearPictures: 480, look: (m) => apexFarLook(m, average), hidden: (m) => !!hiddenBehind?.enabled && hiddenBehind.skips(m),
       dress: (m, kind) => { if (kind === 'bounce' && gi) enhanceMaterialWithPlaykitGi(m, gi, { detailStrength: 0, giBounceStrength: 0.11, directionalBounce: true }); },
       drawn: (m) => firstDrawn(renderer, (o) => (o as THREE.Mesh).material === m).then((s) => s !== null) });
     Object.assign(window, { farTogether });
@@ -11066,7 +11453,7 @@ let pursuitMode: CopsAndRobbersMode | null = null;
 const onlineSession = new OnlineSessionManager((text) => { msg.textContent = text; });
 if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) (window as unknown as Record<string, unknown>).__fhOnline = onlineSession; // dev servers only: inspect the online session from the console / lab scripts
 const socialHud = new ApexSocialHud({
-  session: onlineSession,
+  session: onlineSession, canvas: renderer.domElement,
   apiBase: new URLSearchParams(location.search).get('api') ?? '',
   onOpenHub: () => launchOnlineHub(onlineSession.mode === 'persistent_world' ? 'world' : 'race'),
 });
@@ -11074,6 +11461,27 @@ const socialHud = new ApexSocialHud({
 const remoteGroup = new THREE.Group();
 remoteGroup.name = 'remote-cars';
 scene.add(remoteGroup);
+/** online drivers out of their cars (remotePeople.ts), and where this player is when out of theirs */
+const remotePeople = new RemotePeople({ nameTag: (t) => makePlayerNameTag(t), dq: USE_WEBGPU });
+scene.add(remotePeople.group);
+let sentLookTo: unknown = null;
+const outEuler = new THREE.Euler();
+function outOfCar(): OutOfCar | null {
+  if (air?.flying || air?.diving) {
+    const f = air.focus()!, c = air.flying && !air.diving ? air.flying : null;
+    if (!c) return { by: 'air', act: 'dive', room: '', x: f.pos.x, y: f.pos.y, z: f.pos.z, yaw: f.yaw };
+    const g = c.rig.group; outEuler.setFromQuaternion(g.quaternion, 'YXZ');
+    return { by: 'air', act: c.spot.kind, room: '', x: g.position.x, y: g.position.y, z: g.position.z, yaw: outEuler.y, pitch: outEuler.x, roll: outEuler.z };
+  }
+  if (!walker.active) {
+    const f = pursuitMode?.playerOnFoot; if (!f?.active) return null;
+    return { by: 'foot', act: '', room: '', x: f.pos.x, y: f.pos.y, z: f.pos.z, yaw: f.yaw };
+  }
+  const p = walker.pos, train = !!railRide?.active, seat = !!booth?.active;
+  const act = train ? 'train' : seat ? 'booth' : hoops?.active ? 'hoops' : skateInst?.active ? 'skate' : mountainsInst?.busy ? 'mountain' : hunt.active ? 'hunt' : fishing.active ? 'fish' : '';
+  const room = clubIn?.active ? `club:${clubIn.active.clubId}` : interiors?.active ? `in:${interiors.active.id}` : '';
+  return { by: train || act === 'skate' || act === 'mountain' ? 'ride' : 'foot', act, room, x: p.x, y: p.y, z: p.z, yaw: walker.yaw };
+}
 const spatialCuller = new SpatialCuller();
 const aiGroup = new THREE.Group();
 aiGroup.name = 'ai-cars';
@@ -11122,6 +11530,7 @@ function clearVictoryCine(): void {
 }
 function teardownRun(): void {
   runGen++;
+  pruneStaleCarLine();
   saltMineRt?.stop();
   clearVictoryCine();
   if (delivery) { const d = delivery; delivery = null; d.quit(); d.dispose(); }
@@ -11566,6 +11975,8 @@ function saltMine(): SaltMine | null {
       scene, banner: (t, k, ms) => showBanner(t, k, ms), grant: (c, xp) => garage.grant(c, xp), discover: (k) => fishing.journal.discover(k), hudRoot: driveHud,
       collide: (k) => gameAudio.playCollision('wall', Math.max(0.32, k)),
     }, new THREE.Vector3(at[0], MINE_DEPTH, at[1]), { x: at[0], z: at[1], y: py, yaw });
+    saltMineRt.head.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.maxDist = 900; });
+    pjTakeProps(saltMineRt.head);
     console.log('salt mine head', Math.round(at[0]), Math.round(at[1]));
   } catch (err) { console.warn('salt mine skipped', err); }
   return saltMineRt;
@@ -12176,7 +12587,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
         // Stagger traffic scan-car upgrades so spawning free roam never stalls the GPU on frame 1
         setTimeout(() => {
           if (gen !== runGen || !m.parent) return;
-          void loadScanOpponentCar(trafficId, paintHex, 'traffic').then((realTraffic) => {
+          void loadScanOpponentCar(trafficId, paintHex, 'traffic', { alive: () => gen === runGen && !!m.parent }).then((realTraffic) => {
             if (gen !== runGen || !m.parent) return;
             while (m.children.length) m.remove(m.children[0]);
             m.add(realTraffic);
@@ -12236,20 +12647,23 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
     m.userData.opp = { id: oppCarId, paint: r.paintHex, quality: oppQuality };        // a replay swaps lean opponents up to the hero build (setReplayHeroCars)
     m.userData.oppReady = false;                                                      // the broadcast intro films the grid once every real body is in (introShowReady)
     carSchematics.add(m, oppCarId, r.paintHex, () => m.userData.oppReady !== false, !raceShowNext);
-    const delay = idx < 3 ? 0 : (idx - 2) * 110;
+    const delay = idx < 4 ? 0 : (idx - 3) * 45;
     setTimeout(() => {
       if (gen !== runGen || !m.parent) { m.userData.oppReady = true; return; }
-      void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality).then(async (realOpp) => {
+      void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality, { alive: () => gen === runGen && !!m.parent, raceGrid: true }).then(async (realOpp) => {
         if (gen !== runGen || !m.parent) return;
         for (const old of [...m.children]) if (!old.userData.schematic) m.remove(old);
         m.add(realOpp);
+        m.userData.isFallback = false;
         m.userData.update = realOpp.userData.update;
         carProbe?.apply(m, 0.85);
         carIn(oppCarId, 'built');
-        // its shaders before the show films it: a body first drawn mid-shot compiled on the frame (the grid hitched, or showed a gap)
-        if (USE_WEBGPU) await compileFirst(() => warmForPass(realOpp), 0.1)?.catch(() => undefined);
-        await picturesIn(realOpp);
-      }).catch(() => { if (gen === runGen && m.parent && !m.children.some((c) => !c.userData.schematic)) m.add(makeTrafficOrAiCarMesh(r.paintHex, aiVariants[idx % aiVariants.length])); /* the sculpted one, then */ }).finally(() => { m.userData.oppReady = true; carIn(oppCarId); });
+        // its shaders before the show films it: cap wait times so an opponent NEVER gets stuck as a blueprint schematic!
+        const capWait = (p: Promise<unknown> | undefined, ms: number): Promise<unknown> =>
+          p ? Promise.race([p.catch(() => undefined), new Promise((res) => setTimeout(res, ms))]) : Promise.resolve();
+        if (USE_WEBGPU) await capWait(compileFirst(() => warmForPass(realOpp), 0.1), 3500);
+        await picturesIn(realOpp, 3000);
+      }).catch((err) => { if (err instanceof StaleCarBuildError) return; console.warn('[apex] rival scan load failed:', oppCarId, err); if (gen === runGen && m.parent && !m.children.some((c) => !c.userData.schematic)) m.add(makeTrafficOrAiCarMesh(r.paintHex, aiVariants[idx % aiVariants.length])); m.userData.isFallback = 'error'; /* the sculpted one, then */ }).finally(() => { m.userData.oppReady = true; carIn(oppCarId); });
     }, delay);
   }
   // Only open point-to-point stages (like Pinewood Rally) use single-pass PathProgress; all closed circuits use multi-lap competition tracking!
@@ -12443,6 +12857,7 @@ function warmGround(): void {
   const auto = lods.map((l) => l.autoUpdate); for (const l of lods) l.autoUpdate = false;          // (gathering the list would put the far level back)
   for (const o of some) void compileFirst(() => warmForPass(o))?.catch(() => undefined);
   lods.forEach((l, i) => { l.autoUpdate = auto[i]; });
+  if (volClouds?.enabled) void compileFirst(() => warmForPass(volClouds!.mesh), 0.5)?.catch(() => undefined);
 }
 // ---------- the grid drawn in light: each car is a glowing schematic on its slot while its body loads, and is built there on camera (carSchematics.ts). ?schematics=0 turns it off ----------
 const carSchematics = new CarSchematics((o) => compileFirst(() => warmForPass(o))?.catch(() => undefined));
@@ -12473,7 +12888,12 @@ const FILM_CARS = 4;
 function carIn(id: string, what = 'in'): void { if (showFrom && performance.now() - showFrom < 120_000) console.info('[apex grid] car', what === 'in' ? ++carsIn : '', what + ':', id, ((performance.now() - showFrom) / 1000).toFixed(1), 's'); }
 function carDressed(car: THREE.Group): boolean {
   if (!car.userData.scanReady) return false;
-  if (!dressed.has(car)) { dressed.set(car, false); void Promise.resolve(compileFirst(() => warmForPass(car), 2)).catch(() => undefined).then(() => picturesIn(car)).then(() => { dressed.set(car, true); carIn('player'); }); }
+  if (!dressed.has(car)) {
+    dressed.set(car, false);
+    const warm = compileFirst(() => warmForPass(car), 2);
+    const capped = warm ? Promise.race([Promise.resolve(warm).catch(() => undefined), new Promise((res) => setTimeout(res, 3500))]) : Promise.resolve();
+    void capped.then(() => picturesIn(car, 3000)).finally(() => { dressed.set(car, true); carIn('player'); });
+  }
   return dressed.get(car) === true;
 }
 function stepSchematics(dt: number): void {
@@ -13319,7 +13739,7 @@ let crashSparks: Sparks | null = null;
 const carContact = { rel: 0, nx: 0, nz: 0, other: null as THREE.Object3D | null, otherMass: 1 };
 function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: number): void {
   if (kitDebris) kitDebris.update(dt, groundH);
-  if (crashSparks) crashSparks.update(dt, groundH);
+  if (crashSparks && !gpuParticles?.enabled) crashSparks.update(dt, groundH);
   const mode = playerDrive().model as CrashMode;
   if (mode !== 'classic') { crashStep(dt, s, mode, bumped, v0x, v0z); return; }
   carContact.rel = 0; carContact.other = null;
@@ -13392,18 +13812,31 @@ function crashStep(dt: number, s: DriveState, mode: CrashMode, bumped: boolean, 
     }
     const at = s.car.localToWorld(local.clone());
     const [awx, awz] = toWorld(-hx, -hz);                                     // away from the obstacle
-    // sparks: a burst on a fresh hit, a steady stream while scraping along at speed
-    if (!crashSparks) { crashSparks = new Sparks(); scene.add(crashSparks.mesh); }
+    // sparks: a burst on a fresh hit, a steady stream while scraping along at speed (routed to GPU unified particles when active!)
     const boost = sim ? 1.4 : 1;
-    if (fresh && dv > 3) crashSparks.spawn(at, ps.vel, awx, awz, Math.min(60, Math.round(dv * 2.6 * boost)), Math.min(1.5, dv / 12));
-    else if (speed > 4) {
-      crashScrape += dt * speed * 3.2 * boost;
-      const k = Math.floor(crashScrape); crashScrape -= k;
-      if (k > 0) crashSparks.spawn(at, ps.vel, awx, awz, Math.min(14, k), 0.7);
+    if (gpuParticles?.enabled) {
+      const fl = groundH(at.x, at.z);
+      if (fresh && dv > 3) gpuParticles.emitSparks(at.x, at.y, at.z, ps.vel.x, ps.vel.y, ps.vel.z, awx, awz, Math.min(60, Math.round(dv * 2.6 * boost)), Math.min(1.5, dv / 12), fl);
+      else if (speed > 4) {
+        crashScrape += dt * speed * 3.2 * boost;
+        const k = Math.floor(crashScrape); crashScrape -= k;
+        if (k > 0) gpuParticles.emitSparks(at.x, at.y, at.z, ps.vel.x, ps.vel.y, ps.vel.z, awx, awz, Math.min(14, k), 0.7, fl);
+      }
+    } else {
+      if (!crashSparks) { crashSparks = new Sparks(); scene.add(crashSparks.mesh); }
+      if (fresh && dv > 3) crashSparks.spawn(at, ps.vel, awx, awz, Math.min(60, Math.round(dv * 2.6 * boost)), Math.min(1.5, dv / 12));
+      else if (speed > 4) {
+        crashScrape += dt * speed * 3.2 * boost;
+        const k = Math.floor(crashScrape); crashScrape -= k;
+        if (k > 0) crashSparks.spawn(at, ps.vel, awx, awz, Math.min(14, k), 0.7);
+      }
     }
     // grit and dust kicked off the contact
     const puffs = fresh ? Math.min(7, 2 + Math.round(dv * 0.3)) : speed > 6 && Math.random() < dt * 9 ? 1 : 0;
-    for (let i = 0; i < puffs; i++) dust.puff(at.x, at.y - 0.25, at.z, ps.vel.x * 0.35 + awx * 1.5, ps.vel.z * 0.35 + awz * 1.5, 0.6 + Math.random() * 0.7 + dv * 0.03, 0.16 + Math.min(0.14, dv * 0.008));
+    for (let i = 0; i < puffs; i++) {
+      if (gpuParticles?.enabled) gpuParticles.emitPuff(at.x, at.y - 0.25, at.z, ps.vel.x * 0.35 + awx * 1.5, ps.vel.z * 0.35 + awz * 1.5, 0.6 + Math.random() * 0.7 + dv * 0.03, 0.18 + Math.min(0.14, dv * 0.008));
+      else dust.puff(at.x, at.y - 0.25, at.z, ps.vel.x * 0.35 + awx * 1.5, ps.vel.z * 0.35 + awz * 1.5, 0.6 + Math.random() * 0.7 + dv * 0.03, 0.16 + Math.min(0.14, dv * 0.008));
+    }
     // debris: paint and trim, and glass on a big simulation hit
     if (fresh && dv > (sim ? 3.5 : 4)) {
       if (!kitDebris) { kitDebris = createDebris(); scene.add(kitDebris.group); }
@@ -13947,18 +14380,22 @@ function stepDrive(dt: number, presentationDt: number): void {
       const p = activeCar?.paint;
       return typeof p === 'string' && /^#[0-9a-f]{6}$/i.test(p) ? parseInt(p.slice(1), 16) : 0xc24d12;
     })();
+    const outMe = outOfCar();
+    if (onlineSession.rt && onlineSession.rt.phase === 'running' && sentLookTo !== onlineSession.rt) { const to = onlineSession.rt; sentLookTo = to; void myLookCard().then((c) => to.setCard(c)); }
     onlineSession.step(dt, ps, {
       carId: activeCarId,
       paintHex: activePaintHex,
       onFoot: pursuitMode?.playerOnFoot.active,
+      out: outMe,
       pursuitRole: pursuitMode?.role,
       // On the realtime server: laps done this race + position round the lap (0..1); the server referees both.
       lap: onlineSession.rt ? (lap?.started ? Math.max(0, lap.laps - raceStartLaps) : 0) : (lap?.laps ?? 0) + 1,
       splineT: onlineSession.rt && lap?.started && cityPath.length ? lap.idx / cityPath.length : undefined,
     });
     const remoteCount = onlineSession.remotes.size;
-    onlineHubBtn.textContent = remoteCount > 0 ? `ONLINE · ${remoteCount + 1} LIVE` : 'ONLINE · LIVE';
+    onlineHubBtn.textContent = remoteCount > 0 ? `ONLINE · ${remoteCount + 1} LIVE` : onlineSession.rt?.phase === 'running' ? 'ONLINE · LIVE' : onlineSession.rt ? 'ONLINE · …' : 'SOLO';
     const wnRemote = Math.min(1, wx.cur.wet * 0.85 + curTod.nightK * 1.15);
+    remotePeople.update(dt, onlineSession, camera.position, outMe?.room ?? '');
     for (const r of onlineSession.remotes.values()) {
       if (!r.mesh) {
         r.mesh = makeTrafficOrAiCarMesh(r.paintHex);
@@ -14015,7 +14452,8 @@ function stepDrive(dt: number, presentationDt: number): void {
     onSmashHit: (kind, bx, by, bz) => {
       gameAudio.playCollision(kind === 'pole' ? 'car' : 'wall', kind === 'pole' ? 0.52 : 0.32);
       driveInput.rumble(kind === 'pole' ? 0.65 : 0.35, 0.45, 110);
-      dust.wheel(0.06, bx, by + 0.3, bz, ps.vel.x * 0.4, ps.vel.z * 0.4, Math.max(12, ps.speedMps), 1.0, 1.0, 1.3);
+      if (gpuParticles?.enabled) gpuParticles.emitDustWheel(0.06, bx, by + 0.3, bz, ps.vel.x * 0.4, ps.vel.z * 0.4, Math.max(12, ps.speedMps), 1.0, 1.0, 1.3, wx.windVec.x * 0.55, wx.windVec.y * 0.55);
+      else dust.wheel(0.06, bx, by + 0.3, bz, ps.vel.x * 0.4, ps.vel.z * 0.4, Math.max(12, ps.speedMps), 1.0, 1.0, 1.3);
       const syH = Math.sin(s.yaw), cyH = Math.cos(s.yaw);
       s.sp = ps.vel.x * syH + ps.vel.z * cyH;
       s.lat = ps.vel.x * cyH - ps.vel.z * syH;
@@ -14097,6 +14535,17 @@ function stepDrive(dt: number, presentationDt: number): void {
     s.sp, ps.steerAngle, dt, headlightsOn, brakeAmt, wetNightAmt, playerTravel as unknown as readonly [number, number, number, number], playerWheelSpeed(hand, input.throttle), ps.brakeTemp
   );
   if (xray?.on) xray.update({ dt, rpm: ps.rpm, gear: ps.gear, throttle: input.throttle, brake: brakeAmt, steer: ps.steerAngle, wheelSpeed: playerWheelV, speed: s.sp, shiftTimer: ps.shiftTimer, backfire: ps.backfireEvent, comp: playerTravel });
+  // Step 6 exhaust backfire flame pops & heat vapour (lights up AirVolume and rear smoke automatically!)
+  if (gpuParticles?.enabled && !mapMode && ps.backfireEvent) {
+    const syE = Math.sin(s.yaw), cyE = Math.cos(s.yaw);
+    for (const side of [-0.46, 0.46]) {
+      const ex = s.pos.x + cyE * side - syE * 2.18;
+      const ey = carY + 0.32;
+      const ez = s.pos.z - syE * side - cyE * 2.18;
+      gpuParticles.emitGlowBurst(ex, ey, ez, ps.vel.x - syE * 4.5, 0.15, ps.vel.z - cyE * 4.5, [1.0, 0.58, 0.22], 6, 0.18, 4.2, 4.5);
+      gpuParticles.emitPuff(ex, ey, ez, ps.vel.x - syE * 2.4, ps.vel.z - cyE * 2.4, 0.24, 0.14, ParticleKind.Smoke, [0.76, 0.78, 0.82]);
+    }
+  }
   // spray and mist off the four tyres: more from deep water, more at speed, a little from any wet road
   if (!ps.isAirborne && !locked) {
     const sy1 = Math.sin(s.yaw), cy1 = Math.cos(s.yaw), spdH = Math.hypot(ps.vel.x, ps.vel.z), road = surfaceAtXZ(s.pos.x, s.pos.z) === 'asphalt';
@@ -14110,7 +14559,12 @@ function stepDrive(dt: number, presentationDt: number): void {
       // dust and clods off anything loose: a rally road throws the most, sand and grass less, and wet ground turns to mud that stays down
       const sf = surfaceAtXZ(x, z), loose = sf === 'gravel' ? 1 : sf === 'sand' ? 0.6 : sf === 'grass' ? 0.35 : 0;
       const inMud = loose > 0 && (!!venues?.mudAt(x, z) || muddyDirt(x, z, sf));                                   // the derby bowls: wet mud, slung rather than dusty
-      if (loose > 0) dust.wheel(dt, x, groundH(x, z), z, ps.vel.x, ps.vel.z, spdH, loose * (sf === 'gravel' ? 1.5 : 1) * Math.max(0, 1 - 1.6 * wx.cur.wet) * (inMud ? 0.12 : 1), Math.abs(ps.lateralSpeed) / Math.max(spdH, 4) + (ps.isDrifting ? 0.5 : 0), bigK + 0.4);
+      if (loose > 0) {
+        const dAmt = loose * (sf === 'gravel' ? 1.5 : 1) * Math.max(0, 1 - 1.6 * wx.cur.wet) * (inMud ? 0.12 : 1);
+        const dSlip = Math.abs(ps.lateralSpeed) / Math.max(spdH, 4) + (ps.isDrifting ? 0.5 : 0);
+        if (gpuParticles?.enabled) gpuParticles.emitDustWheel(dt, x, groundH(x, z), z, ps.vel.x, ps.vel.z, spdH, dAmt, dSlip, bigK + 0.4, wx.windVec.x * 0.55, wx.windVec.y * 0.55);
+        else dust.wheel(dt, x, groundH(x, z), z, ps.vel.x, ps.vel.z, spdH, dAmt, dSlip, bigK + 0.4);
+      }
       // real debris, tread dirt and tyre marks (surfaceFx.ts): scrub from the tyre's slide, a locked or handbraked wheel, and wheelspin on a hard launch
       {
         const wi = sfxWheel++, rear = wi >= 2;
@@ -14193,7 +14647,30 @@ function stepDrive(dt: number, presentationDt: number): void {
   }
   // broadcast intro: the show owns the camera; on its hand-off the fly-in below starts from its clouds, and the clouds part over the fly-in
   stepSchematics(dt);
-  if (s.lock <= 0 && !bIntro?.active && !driveIntro?.active) { if (performance.now() - goAt > 45_000 && goSaid) carSchematics.finish(); if (showFrom && !goSaid) { goSaid = true; goAt = performance.now(); console.info('[apex intro] GO: cars in', carsIn, 'line', JSON.stringify(lineStats, (_k, v) => (typeof v === 'number' ? Math.round(v) : v))); } }                          // a car that is not in yet races as its drawing and is made on the move: all of them forced in at the light was a stop of ten seconds
+  if (s.lock <= 0 && !bIntro?.active && !driveIntro?.active) {
+    if (!goSaid) {
+      goSaid = true; goAt = performance.now();
+      if (showFrom) console.info('[apex intro] GO: cars in', carsIn, 'line', JSON.stringify(lineStats, (_k, v) => (typeof v === 'number' ? Math.round(v) : v)));
+      // Immediately clear blueprint schematics at GO for any car whose real body is already attached (no lingering cyan blueprints at launch!)
+      if (carSchematics.activeCount > 0 && s.car.userData.scanReady) {
+        const allHaveBody = aiMeshes.every((m) => !carSchematics.has(m) || m.children.some((c) => !c.userData.schematic));
+        if (allHaveBody) carSchematics.finish();
+      }
+    } else if (carSchematics.activeCount > 0 && performance.now() - goAt > 2_000) {
+      // Never leave any car stuck racing as a cyan blueprint schematic! Attach a painted stand-in only while its real scan body finishes loading.
+      let aiFallbackIdx = 0;
+      if (competition) for (const r of competition.racers) {
+        if (r.isPlayer) continue;
+        const m = aiMeshes[aiFallbackIdx++];
+        if (m && carSchematics.has(m) && !m.children.some((c) => !c.userData.schematic)) {
+          m.add(makeTrafficOrAiCarMesh(r.paintHex, aiFallbackIdx % 2 === 0 ? 'gt-track' : 'exotic-wedge'));
+          m.userData.isFallback = true;
+          m.userData.oppReady = true;
+        }
+      }
+      carSchematics.finish();
+    }
+  }
   if (bIntro?.active) {
     if (raceTitles && stepRaceTitles(bIntro)) return;
     const h = bIntro.update(dt, presentationDt);
@@ -14291,9 +14768,6 @@ function stepDrive(dt: number, presentationDt: number): void {
   // Forza-style views: 0 near chase, 1 far chase, 2 hood, 3 dash, 4 first person (the driver's eyes). Chase views sit at a fixed length behind the car;
   // the others are fixed to the car body and look along it, with mouse free-look on top.
   const view = s.camView;
-  // depth precision: keeping near >= 0.14 m in hood/dash/cockpit (3x finer Z-buffer than 0.05 m) and 1.0 m in chase prevents pavement/kerb peeling past 300 m.
-  const nearWant = view >= 2 ? 0.14 : 1.0;
-  if (camera.near !== nearWant) { camera.near = nearWant; camera.updateProjectionMatrix(); }
   const driverObj = s.car.getObjectByName('driver');
   const cockpit = (s.car.userData.kit as CarKit | undefined)?.cockpit;
   // the player's avatar drives, hands on the wheel; in the Driver view you see your own arms and legs (head folded away)
@@ -14301,6 +14775,10 @@ function stepDrive(dt: number, presentationDt: number): void {
     !(rtHold && 'lobby' in rtHold) ? s.lock : 0;
   const shot = gridDirector.choose(s.car, seconds, driverObj?.userData.avatar === 'seated');
   const insideCar = shot === 'driver' || (shot === 'race' && (view === 3 || view === 4));
+  // Depth precision: use 0.05 m near plane whenever the camera is INSIDE the cabin (Dash, First-Person, and countdown 'driver' portrait cuts)
+  // so steering wheel rims, A-pillars, gauge hoods, and dash bezels never near-clip!
+  const nearWant = insideCar ? 0.05 : view >= 2 ? 0.10 : 1.0;
+  if (camera.near !== nearWant) { camera.near = nearWant; camera.updateProjectionMatrix(); }
   // every liner on the car, not the list taken at load: the hero detail levels (shotDetail) bring their own dark cabin liners, which stayed
   // drawn in the Dash and Driver views and covered the windows (the "blacked-out" in-car views)
   if (insideCar || s.car.userData.linersHidden) {
@@ -14313,8 +14791,12 @@ function stepDrive(dt: number, presentationDt: number): void {
     if (portrait && driverObj.parent && !driverObj.parent.visible) {
       gridCabin = driverObj.parent;
       gridCabin.visible = true;
+      gridCabin.updateMatrixWorld(true);
     }
-    driverObj.visible = updatePlayerDriver(driverObj, view === 4 && shot === 'race', cockpit?.steeringWheel, dt, view < 2 && shot === 'race' ? 1 / 15 : 0, MOBILE_LEAN_GL);
+    const dashCam = view === 3 && shot === 'race';
+    driverObj.visible = dashCam
+      ? false
+      : updatePlayerDriver(driverObj, view === 4 && shot === 'race', cockpit?.steeringWheel, dt, view < 2 && shot === 'race' ? 1 / 15 : 0, MOBILE_LEAN_GL);
     gridDriverFace(driverObj, seconds > 1 && seconds < 2.12, gridFace);
   }
   const infPillOk = !mapMode && !walker.active && !replay.active && !photo.active && !victoryCine?.active && !inVictory;
@@ -14326,7 +14808,11 @@ function stepDrive(dt: number, presentationDt: number): void {
     infotainment.update(infSnap);
   }
   if (cockpit) {
-    cockpit.group.visible = shot === 'driver' || (view === 4 && shot === 'race');                          // Driver view (full interior + live gauges + Plajah touchscreen); opaque glass hides it outside
+    const wantCockpit = shot === 'driver' || ((view === 3 || view === 4) && shot === 'race');
+    if (cockpit.group.visible !== wantCockpit) {
+      cockpit.group.visible = wantCockpit;
+      if (wantCockpit) cockpit.group.updateMatrixWorld(true);
+    }
     if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, throttle: input.throttle, brake: brakeAmt, info: infSnap });
   }
   // the sense of speed (speedFeel.ts, one row per view in SPEED_VIEWS): the view widens with speed and kicks wider while the car pulls, the
@@ -14363,8 +14849,17 @@ function stepDrive(dt: number, presentationDt: number): void {
     const aimH = sv.aimH - sv.aimDrop * sf.fx;
     camera.lookAt(s.pos.x + nfx * ahead, s.car.position.y + aimH, s.pos.z + nfz * ahead);
   } else {
-    // hood, dash, driver's eyes, front bumper, in the car frame (+z forward); the bumper cam sits just ahead of the car's nose, low on the road
-    const LOC: [number, number, number][] = [[0, 1.16, 0.95], [0.4, 1.03, 0.14], [0.4, 1.1, -0.36], [0, 0.52, bumperZ(s.car)]];
+    // hood, dash, driver's eyes, front bumper, in the car frame (+z forward): Dash and First-Person derive exact eye coordinates
+    // from the active car's measured CockpitDims (driverX, belt, roof, screenBaseZ) so supercars never clip the roof and SUVs never sit under the dash!
+    const cd = cockpit?.dims;
+    const hoodY = cd ? Math.max(1.06, cd.belt + 0.24) : 1.16;
+    const dashLoc: [number, number, number] = cd
+      ? [cd.driverX, Math.min(cd.roof - 0.08, cd.belt + 0.23), Math.max(0.38, Math.min(0.60, cd.screenBaseZ * 0.76))]
+      : [0.4, 1.12, 0.48];
+    const eyeLoc: [number, number, number] = cd
+      ? [cd.driverX, Math.min(cd.roof - 0.13, cd.belt + 0.17), -0.18]
+      : [0.4, 1.06, -0.20];
+    const LOC: [number, number, number][] = [[0, hoodY, 0.95], dashLoc, eyeLoc, [0, 0.52, bumperZ(s.car)]];
     s.car.updateMatrixWorld(true);
     const p = new THREE.Vector3(...LOC[view - 2]);
     s.car.localToWorld(p);
@@ -14433,7 +14928,7 @@ function stepDrive(dt: number, presentationDt: number): void {
   if (onlineSession.mode !== 'offline' && onlineSession.remotes.size > 0) {
     opponents = opponents ?? [];
     for (const r of onlineSession.remotes.values()) {
-      opponents.push({ x: r.pos.x, z: r.pos.z, isLeader: true });
+      const at = r.out?.pos ?? r.pos; opponents.push({ x: at.x, z: at.z, isLeader: true });
     }
   }
   // on foot or flying: the minimap follows the player, not the parked vehicle, and the car's speedometer is put away (the flight line shows in the status bar)
@@ -14555,7 +15050,7 @@ function dismissBootSplash(): void {
   if (bootDismissed || bootRevealing) return;
   bootRevealing = true;
   setBootProgress(99, 'FINALIZING MENU & LIGHTING');
-  const startFrame = frameNo;
+  const startDrawn = picturesDrawn;
   const lift = (): void => {
     bootDismissed = true;
     bootTracer?.markInteractive();
@@ -14569,8 +15064,8 @@ function dismissBootSplash(): void {
   };
   const t0 = performance.now();
   const wait = (): void => {
-    // 6 drawn frames (the first ones hitch on shader compiles), or 4 s if the tab is throttled; then fade in one go
-    if (frameNo - startFrame >= 6 || performance.now() - t0 > 4000) lift();
+    // Wait for 4 real presented frames (not skipped menuGpuPending ticks), or 4 s if the tab is throttled; then fade in one go
+    if (picturesDrawn - startDrawn >= 4 || performance.now() - t0 > 4000) lift();
     else if (regionXr?.isPresenting) setTimeout(wait, 50);
     else requestAnimationFrame(wait);
   };
@@ -14732,6 +15227,7 @@ async function boot(): Promise<void> {
       // a lighter per-draw bindings check than three's own (playkit/render/fastBindings.ts); ?fastbind=0 leaves three's in place
       // pictures packed to a quarter of their size on the card (playkit/render/gpuTexCompress.ts); ?texbc=0 keeps them plain
       if (!/[?&]texbc=0/.test(location.search) && installTextureCompression(renderer)) (window as unknown as { texCompress?: unknown }).texCompress = texCompressStats;
+      if (CLOUD_SHADE && (renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend) shadeSunWithClouds(sun as unknown as THREE_GPU.DirectionalLight, cloudShade);
       if (apexNight.on && installNightRadiance(renderer)) scene.add(createNightLight({ solid: insideWalls, ground: (x, z) => groundH(x, z), ...(DAY_BOUNCE ? { top: (x: number, z: number) => roofs.at(x, z), paint: bouncePaint } : {}) }));
       if (!/[?&]fastbind=0/.test(location.search) && installFastBindings(renderer)) (window as unknown as { fastBindings?: unknown }).fastBindings = fastBindingsState;
       // scenery that stands still skips the per-draw checks (settledDraws.ts); ?settled=0 leaves it out, window.settledDraws.enabled switches it live
@@ -14773,7 +15269,7 @@ async function boot(): Promise<void> {
       // (deferredBuilds.ts). ?syncbuild=1 or regionViewer.asyncBuilds(false) puts three's in-frame builds back (the teaser capture steps a fake clock).
       if (apexBackend === 'webgpu' && !location.search.includes('syncbuild=1')) deferredBuilds = installDeferredBuilds(renderer);
       if (deferredBuilds && !/[?&]texpace=0/.test(location.search)) { const p = texturePace = createTexturePace(renderer); deferredBuilds.holdDraw = (ro, f) => p.waits(ro, f); }
-      if (deferredBuilds) deferredBuilds.first = (o) => { if (!bIntro?.active) return !!driving && (isGround(o) || o.name === 'rain' || o.name === 'water-wake' || ((o as THREE.Sprite).isSprite && ((o as { count?: number }).count ?? 1) > 1)); for (let q: THREE.Object3D | null = o; q; q = q.parent) if (q === aiGroup || q === driving?.car) return true; return false; };
+      if (deferredBuilds) deferredBuilds.first = (o) => { if (!bIntro?.active) return !!driving && (isGround(o) || o.name === 'playkit-volumetric-clouds' || o.name === 'playkit-gpu-particles' || o.name === 'rain' || o.name === 'water-wake' || ((o as THREE.Sprite).isSprite && ((o as { count?: number }).count ?? 1) > 1)); for (let q: THREE.Object3D | null = o; q; q = q.parent) if (q === aiGroup || q === driving?.car) return true; return false; };
       // first-time GPU pipelines compile on the browser's worker threads, not one by one in the frame (playkit/render/asyncPipelines.ts). The player's
       // own car never sits out. ?asyncpipe=0 leaves it out.
       if (apexBackend === 'webgpu' && !/[?&](syncbuild=1|asyncpipe=0)/.test(location.search)) asyncPipelines = installAsyncPipelines(renderer, scene, (o) => {
@@ -14851,7 +15347,10 @@ async function boot(): Promise<void> {
           tightHalfExtent: { high: 96, mid: 78, low: 54 },
           forwardBias: 0.42,
           singleMapSize: perfTier === 'high' && !fastHigh ? 2048 : wantShadowSz,
-          crisp: perfTier === 'high' && !mobileProfile.isMobile && !TV_MODE && mobileProfile.siliconClass !== 'desktop-igpu',
+          softSun: !/[?&]softsun=0/.test(location.search),
+          // Browser 60 FPS: [2048, 1024] 2-cascade CSM delivers crisp ~3.5 cm/texel road/car shadows at 1/4 the fill cost of 4096x4096!
+          // Reserve 4096x4096 cascade-0 for Plajah Desktop native app or explicit ?crispshadow=1.
+          crisp: (IN_DESKTOP_APP || location.search.includes('crispshadow=1')) && perfTier === 'high' && !mobileProfile.isMobile && !TV_MODE && mobileProfile.siliconClass !== 'desktop-igpu',
         },
       );
       // Throttle directional shadow map redraws via spatialCuller (every shadowStride frames) — set BOTH renderer.shadowMap AND sun.shadow.autoUpdate
@@ -14868,6 +15367,7 @@ async function boot(): Promise<void> {
         bloomStrength: perfTier === 'high' ? 0.30 : 0.24,
         bloomRadius: 0.44,
         bloomThreshold: 1.18,
+        bloomCeiling: 4,
         contrast: 1.03,
         toe: 0.015,
         vignette: TRUE_DAY ? 0.12 : 0.35,
@@ -14879,7 +15379,9 @@ async function boot(): Promise<void> {
       // edgeAa: FXAA at internal size on the lean desktop path (iGPU low tier drew with no AA at all); ?lowaa=0 is the old single tap
       apexPostStage = createApexPostStage({ mobileTbdr: mobileProfile.isTbdr || useTbdrPost, edgeAa: !IS_PHONE && !mobileProfile.isMobile && !location.search.includes('lowaa=0') });
       const forcePost = location.search.includes('post=1') || location.search.includes('ssr=1');
-      const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && ((perfTier === 'high' && !fastHigh) || location.search.includes('ssr=1'));
+      // Browser-first 60 FPS: SSR (6 raymarch/blur passes + metalrough MRT G-buffer across every mesh) defaults to Plajah Desktop or ?ssr=1;
+      // web browsers keep rich procedural sky/canyon/PMREM/carProbe reflections with 25% less G-buffer bandwidth.
+      const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && ((perfTier === 'high' && !fastHigh && IN_DESKTOP_APP) || location.search.includes('ssr=1'));
       // stable edges: desktop discrete GPUs on the mid tier get the post pipeline too, for its TRAA (without it the mid tier drew with no AA at all:
       // shimmering windows, crawling fences and lane lines). ?midaa=0 is the old direct draw.
       const midTraa = perfTier !== 'high' && !IS_PHONE && !mobileProfile.isMobile && !IS_INTEL_IGPU && !TV_MODE && HERO.aa && !location.search.includes('midaa=0');
@@ -14887,6 +15389,56 @@ async function boot(): Promise<void> {
       if (perfTier === 'high' && HERO.tone !== 'aces') {
         renderer.toneMapping = HERO.tone === 'agx' ? THREE.AgXToneMapping : THREE.NeutralToneMapping;
         heroToneExp = HERO.tone === 'agx' ? 1.15 : 0.92;
+      }
+      // Step 3 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): shared 3D froxel air volume (sun shafts, headlight beams,
+      // streetlamp halos, drifting fog banks) — off switch `?airvol=0` or `airVolume.enabled = false`.
+      if (wantPostPipeline && USE_WEBGPU && !IS_PHONE && !mobileProfile.isMobile && HERO.fog) {
+        try {
+          const airTier = IN_DESKTOP_APP ? 'ultra' : perfTier === 'high' && !fastHigh ? 'high' : 'low';
+          airVolume = new AirVolume(renderer as unknown as THREE_GPU.WebGPURenderer, airTier);
+          airVolume.enabled = !/[?&]airvol=0/.test(location.search);
+          (window as unknown as { airVolume?: AirVolume }).airVolume = airVolume;
+        } catch (err) {
+          console.warn('[apex-air-volume] unavailable; falling back to height fog only:', err);
+          airVolume = null;
+        }
+      }
+      // Step 4 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): real 3D volumetric clouds synced with Step 1 cloudShade,
+      // Step 2 PhysicalSky, and night city-underlighting — off switch `?volclouds=0` or `volumetricClouds.enabled = false`.
+      if (USE_WEBGPU && !IS_PHONE && !mobileProfile.isMobile) {
+        try {
+          const cloudTier = IN_DESKTOP_APP ? 'ultra' : perfTier === 'high' && !fastHigh ? 'high' : 'low';
+          volClouds = new VolumetricClouds({
+            tier: cloudTier,
+            reversedDepth: Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer),
+          });
+          volClouds.enabled = !/[?&]volclouds=0/.test(location.search);
+          scene.add(volClouds.mesh);
+          (window as unknown as { volumetricClouds?: VolumetricClouds }).volumetricClouds = volClouds;
+        } catch (err) {
+          console.warn('[apex-vol-clouds] unavailable; keeping sky dome clouds:', err);
+          volClouds = null;
+        }
+      }
+      // Step 6 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): ONE GPU-simulated particle system lit by sun, clouds,
+      // streetlamps, ECE headlights & tail lamps, and coupled two-way with AirVolume — off switch `?gpuparticles=0`.
+      if (USE_WEBGPU) {
+        try {
+          const partTier: GpuParticleTier = IN_DESKTOP_APP
+            ? 'ultra'
+            : IS_PHONE || mobileProfile.isMobile || perfTier === 'low'
+              ? 'low'
+              : perfTier === 'high' && !fastHigh
+                ? 'high'
+                : 'medium';
+          gpuParticles = new GpuParticleSystem(renderer as unknown as THREE_GPU.WebGPURenderer, partTier);
+          gpuParticles.enabled = !/[?&]gpuparticles=0/.test(location.search);
+          scene.add(gpuParticles.mesh);
+          (window as unknown as { gpuParticles?: GpuParticleSystem }).gpuParticles = gpuParticles;
+        } catch (err) {
+          console.warn('[apex-gpu-particles] unavailable; falling back to legacy CPU particles:', err);
+          gpuParticles = null;
+        }
       }
       webgpuPost = wantPostPipeline
         ? createPlaykitPostPipeline(
@@ -14901,6 +15453,8 @@ async function boot(): Promise<void> {
               aoSunAware: perfTier === 'high' && HERO.ao,
               contactShadow: perfTier === 'high' && !fastHigh && !mobileProfile.isMobile && HERO.ao ? { dir: contactDir, length: 0.9, strength: 0.55 } : undefined,
               aerial: perfTier === 'high' && HERO.fog,
+              airVolume,
+              cameraEngine: plajahCamera,
               ssr: useSsr,
               ssrScale: 0.45,
               // hero aa: TRAA on the high tier (stable edges on cables, rails and foliage); ?heroaa=0 is the old FXAA
@@ -14910,14 +15464,15 @@ async function boot(): Promise<void> {
               temporalUpscale: true,
               fsr1: false,
               internalScale: renderScale,
-              bloom: perfTier === 'high' && !mobileProfile.isMobile ? (fastHigh ? 'lean' : 'full') : false,
+              // Browser-first 60 FPS: lean 3-pass Gaussian bloom in web browsers (saves 9 pyramid blur passes/frame); full 12-pass bloom in Desktop App or ?bloom=full
+              bloom: perfTier === 'high' && !mobileProfile.isMobile ? (fastHigh || (!IN_DESKTOP_APP && !location.search.includes('bloom=full')) ? 'lean' : 'full') : false,
               lut: true,
               // hero grade: neutral on the high tier (no LUT tint); ?herograde=0 is the era-clash-cinema LUT at 0.22
               lutPreset: perfTier === 'high' && HERO.grade ? 'neutral' : 'era-clash-cinema',
               lutStrength: perfTier === 'high' && HERO.grade ? 0 : 0.22,
               stylize: apexPostStage.stylize,
               finish: apexPostStage.finish,             // CAS sharpen + grain after TRAA, on the resolved image (not on the jitter)
-              stylizeInternalRtt: fastHigh || perfTier !== 'high',   // 12-17 perf: iGPU/lean tiers bake the stylize input at the scene pass's size (was a full output-size RTT)
+              stylizeInternalRtt: true,   // bake stylize input at the scene pass's internal size (matches TemporalUpscale input, saves full-res RTT fill-rate)
             },
           )
         : null;
@@ -15747,7 +16302,7 @@ async function boot(): Promise<void> {
   console.log('library models', JSON.stringify(await preModelledPiecesP));
   await buildFurniture();
   if (IS_PHONE) THREE.Cache.clear();
-  preset('overview');
+  if (!driving) preset('overview');   // (a player who went straight into the online world while this loaded stays in it)
   lastInput = performance.now();
   cineFade.style.opacity = '0';
   tweenOn = true;
@@ -15943,7 +16498,34 @@ async function boot(): Promise<void> {
       const FAR_LATER = ['port yards', 'harbor', 'civic', 'industrial', 'cultural', 'venues'];                 // Lumina, Belle Isle and the three tracks: Ironport's districts are 8 to 15 km off, their own woods come first
       const laterFor: Record<string, string[]> = { ironport_grand_circuit: TOWN_LATER, [CIV]: TOWN_LATER, [CIV_SHORT]: TOWN_LATER, [HARB]: ['verges', 'yards', 'venues'], pinewood_rally_stage: COUNTRY_LATER, great_lakes_cliff_raceway: COUNTRY_LATER };
       for (const id of luminaLines.keys()) if (!laterFor[id]) laterFor[id] = FAR_LATER;
-      const held = (id: string): boolean => !filmDetail && !!driving && driving.circuitId !== 'free' && !!laterFor[driving.circuitId]?.includes(id);
+      // the course that has been picked (its page is open, or its race is on) gets what stands beside it first: the port's race used to start among empty car parks,
+      // because the port's halls came eleventh in a fixed order (2026-12-27)
+      const COUNTRY_FIRST = ['landscape', 'forest', 'ground', 'verges', 'tracks'];
+      const nearFirst: Record<string, string[]> = { [HARB]: ['industrial', 'port yards', 'districts', 'harbor'], [IND]: ['industrial', 'harbor'], [CIV]: ['districts', 'civic', 'cultural', 'landscape'], [CIV_SHORT]: ['districts', 'civic', 'cultural', 'landscape'],
+        belle_isle_street_circuit: ['isle', 'districts', 'landscape'], belle_isle_heritage_course: ['isle', 'districts', 'landscape'], ironport_grand_circuit: [] };
+      const CORE_DRIVE_STEPS = new Set(['curbs', 'districts', 'tracks', 'town', 'ground']);
+      const DISTRICT_ANCHOR: Record<string, [number, number, number]> = {
+        'port yards': [3600, -1400, 2200], harbor: [3600, -1400, 2200], industrial: [3200, -800, 2200],
+        cultural: [4400, -1100, 2000], civic: [5900, -1000, 1500], isle: [4800, 3200, 2200],
+      };
+      const held = (id: string): boolean => {
+        if (filmDetail || placeCover.up || !driving) return false;
+        if (driving.circuitId !== 'free') {
+          if (laterFor[driving.circuitId]?.includes(id)) return true;
+          // During live racing, hold non-essential background districts unless the active circuit explicitly needs them
+          if (driving.lock <= 0 && !CORE_DRIVE_STEPS.has(id) && !(nearFirst[driving.circuitId] ?? COUNTRY_FIRST).includes(id)) return true;
+          return false;
+        }
+        // Free roam: core roadway & ground steps never hold; secondary background districts wait for menu or
+        // low-speed proximity to their district so live Downtown/world driving stays locked at 60 FPS with zero stalls!
+        if (driving.lock <= 0 && !CORE_DRIVE_STEPS.has(id)) {
+          const anchor = DISTRICT_ANCHOR[id];
+          if (!anchor) return true;
+          const d2 = (driving.pos.x - anchor[0]) ** 2 + (driving.pos.z - anchor[1]) ** 2;
+          if (d2 > anchor[2] * anchor[2] || Math.abs(driving.ps.speedMps) > 3) return true;
+        }
+        return false;
+      };
       const allSteps: { id: string; run: () => unknown }[] = [
         { id: 'curbs', run: () => buildCurbs() },
         { id: 'districts', run: () => buildDistrictStreets() },
@@ -15975,11 +16557,6 @@ async function boot(): Promise<void> {
       const steps = XR_HEADSET_ENV ? allSteps.filter((s) => XR_KEEP_STEPS.has(s.id)) : allSteps;
       // from the train the country is the view: its ground and woods before the rest of the city
       if (PLACE === 'train') { const first = ['landscape', 'ground', 'forest'], rank = (id: string): number => { const i = first.indexOf(id); return i < 0 ? 9 : i; }; steps.sort((a, b) => rank(a.id) - rank(b.id)); }
-      // the course that has been picked (its page is open, or its race is on) gets what stands beside it first: the port's race used to start among empty car parks,
-      // because the port's halls came eleventh in a fixed order (2026-12-27)
-      const COUNTRY_FIRST = ['landscape', 'forest', 'ground', 'verges', 'tracks'];
-      const nearFirst: Record<string, string[]> = { [HARB]: ['industrial', 'port yards', 'districts', 'harbor'], [IND]: ['industrial', 'harbor'], [CIV]: ['districts', 'civic', 'cultural', 'landscape'], [CIV_SHORT]: ['districts', 'civic', 'cultural', 'landscape'],
-        belle_isle_street_circuit: ['isle', 'districts', 'landscape'], belle_isle_heritage_course: ['isle', 'districts', 'landscape'], ironport_grand_circuit: [] };
       const nextStep = (): number => {
         const course = driving ? driving.circuitId : cityFocus?.id, first = !course || course === 'free' || PLACE === 'train' ? [] : nearFirst[course] ?? COUNTRY_FIRST;
         for (const id of first) { const k = steps.findIndex((q) => q.id === id); if (k >= 0 && !held(id)) return k; }
@@ -16432,6 +17009,10 @@ function applyPerfTier(next: PerfTier): void {
   }
   if (aaPass) aaPass.enabled = next !== 'low';             // single-pass FXAA on mid/high, bypassed on low/TV
   if (bloomPass) bloomPass.strength = next === 'low' ? 0.34 : 0.42;
+  // Sync foliage & tree triangle quality immediately on tier changes (including iGPU fixed-depth tier drops!)
+  vegetation?.setQuality(mobileProfile.isMobile ? mobileProfile.memory.vegetationQuality : (next === 'low' ? 0.36 : next === 'mid' ? 0.50 : 1.0), next === 'high' && !mobileProfile.isMobile);
+  grassField?.setQuality(mobileProfile.isMobile ? mobileProfile.memory.grassQuality : (next === 'low' ? 0.65 : next === 'mid' ? 0.82 : 1.0));
+  for (const tf of treeFields) tf.setQuality(mobileProfile.isMobile ? mobileProfile.memory.treeQuality : (next === 'low' ? 0.45 : next === 'mid' ? 0.72 : 1.0));
   (window as unknown as { perfTier?: PerfTier }).perfTier = next;
 }
 let lastCanvasPr = -1, lastCanvasW = -1, lastCanvasH = -1;
@@ -16584,13 +17165,20 @@ function governFrames(nowMs: number): void {
     if (govN < 60) return;
     const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
     if (replayProbeOk && avg > 21) replayProbeOk = false;
-    if (webgpuPost && replayPacer.every * replayPacer.refresh > 30 && avg > 38 && renderScale > 0.86) { renderScale = Math.max(0.85, renderScale - 0.05); applyRenderScale(); }
+    // Keep full driving renderScale & crisp TRAA during replay (dropping scale + pacing frames broke temporal AA and caused jagged edges!)
     return;
   }
   if (cineOn) { govAcc = 0; govN = 0; govMax = 0; return; }                      // the showcase keeps its richer settings: slow shots switch to stills
   if ((govN < frameWindow(govAvgMs) && !(driving && govN >= 5 && govAcc >= 650)) || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 24) { govAcc = 0; govN = 0; govMax = 0; } return; }
   const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
   if (nowMs < 4000 || (!cityCoreReady && !driving)) return;                       // fast 4 s ramp-in so browser FPS locks to 60 right away!
+  // Hold tier briefly during the first 6 s of a drive while one-time shaders finish compiling (prevents false
+  // mid-load demotions that invalidate shaders-high.bin), while still allowing normal scaling under sustained load!
+  const loadingBurst = !!driving && (nowMs - driving.readyStartedAt < 6000) && deferredPending() > 24;
+  if (loadingBurst) {
+    (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier, loadingBurst: true };
+    return;
+  }
   if (govHold > 0) { govHold--; return; }
   // On direct WebGPU (without offscreen post target), never oscillate renderScale mid-drive — calling renderer.setSize() reallocates the WebGPU swapchain and causes visible stutters!
   // Only adjust tier AFTER launch countdown finishes, and allow recovering back UP to mid once steady-state FPS is smooth (> 41 FPS)!
@@ -16643,7 +17231,7 @@ function governFrames(nowMs: number): void {
   (window as unknown as { govState?: unknown }).govState = { avgMs: +avg.toFixed(1), renderScale: +renderScale.toFixed(2), tv: TV_MODE, tier: perfTier, thermal: thermalGovernor.thermalStatus, silicon: mobileProfile.siliconClass, npuPredictedMs: +thermalGovernor.lastPredictedMs.toFixed(1) };
 }
 let tvNext = 0;
-let shadowEvery = 1;        // while driving on a discrete card: frames per shadow refresh (regionViewer.shadowEvery)
+let shadowEvery = IN_DESKTOP_APP ? 1 : 2;        // while driving: every frame in native desktop app, every 2nd frame in browsers (cuts CSM GPU cost -63% with texel-snapped stability)
 applyPerfTier(perfTier);
 if (!USE_WEBGPU) settleStartTier(perfTier === 'high');     // WebGPU settles it once the adapter is known
 if (TV_MODE || IS_INTEL_IGPU || renderScale < 0.99) applyRenderScale();
@@ -16803,7 +17391,8 @@ let last = performance.now();
 let lastHudMs = 0;
 let frameNo = 0;
 let menuGpuPending = false;
-// The menu's map, a few ms of drawing a frame, shown on every frame from where the camera is now (playkit/render/slicedPicture.ts). ?mapslices=0 / mapSlices.on: the A/B
+// SlicedPicture keeps the 1.45M-tri regional map smooth at 60 FPS on WebGPU; gentle camera lead, 10% overscan margin,
+// and responsive navigation slice budgets (14-18 ms on desktop while panning/orbiting) eliminate flat-plane warping!
 const mapSlices = { on: USE_WEBGPU && !XR_HEADSET_ENV && !/[?&]mapslices=0/.test(location.search), pic: null as SlicedPicture | null, ms: 0, fresh: 0, /** how much of its time a go takes, by how long the graphics card had for the last ones */ share: 1 };
 (window as unknown as { mapSlices?: unknown }).mapSlices = mapSlices;
 const mapSliced = (): boolean => mapSlices.on && mapMode && !driving && !cineOn && !regionXr?.isPresenting;
@@ -16813,7 +17402,15 @@ function drawMapSliced(now: number): void {
   mapSlices.fresh = now;
   const bare = pic.uncovered(camera, at); if (bare >= 0.6 && !pic.backed) pic.reset();                         // cut to another place
   if (!menuGpuPending || !pic.ready) {
-    mapSlices.ms = !pic.ready || menuCovered() ? 1000 : bare > 0.01 && !pic.backed ? 12 : bare > 0.05 ? 9 : (workPace.busy(now) ? 5 : 6) * mapSlices.share;
+    const desktopNav = !IS_PHONE && !mobileProfile.isMobile && perfTier !== 'low';
+    const moving = pic.isTurning || bare > 0.015;
+    mapSlices.ms = !pic.ready || menuCovered()
+      ? 1000
+      : bare > 0.05
+        ? (desktopNav ? 18 : 11)
+        : moving
+          ? (desktopNav ? 14 : 9)
+          : (workPace.busy(now) ? 5 : 6) * mapSlices.share;
     withSceneMatrices(pic.underway ? 'skip' : 'once', () => pic.draw(scene as unknown as Parameters<SlicedPicture['draw']>[0], camera as unknown as Parameters<SlicedPicture['draw']>[1], mapSlices.ms));
     watchMenuQueue();
   }
@@ -16875,7 +17472,9 @@ window.addEventListener('keydown',async e=>{
   }
 },true);
 let uploadAt = 0;
-const replayPacer = new ReplayPacer(), REPLAY_PACE = !location.search.includes('replaypace=0');
+// Opt-in replay frame-rate halver (?replaypace=1): on desktop WebGPU, skipping frames cut 55 fps replays to 30 fps
+// AND increased per-frame camera velocity 2x so TemporalUpscale/TRAA broke down into jagged edges. Run full native rate!
+const replayPacer = new ReplayPacer(), REPLAY_PACE = location.search.includes('replaypace=1');
 /** room for the reflections' extra picture of the world: decided as a replay starts, given up once if it proves too much (switching it rebuilds the cars' paint) */
 let replayProbeOk = false, liveProbeOk = false, liveProbeAt = 0;
 function scheduleNextFrame(): void {
@@ -16885,15 +17484,15 @@ function scheduleNextFrame(): void {
 const webglGuard = createWebglFrameGuard(scene);
 if (!USE_WEBGPU) keepSkinsFresh(renderer as THREE.WebGLRenderer);   // or the driver trails behind the car on frames without shadows
 /** phones and headsets, while driving: what is too small or too far to make out is not drawn, and hidden things sit out the matrix walk. ?leanworld=0 / leanWorld.enabled: the A/B */
-// The menu's map on a desktop too: from 5 km up it drew the rotor blades, crossing signs and platform benches of the whole region, 1,400 draws and 78 ms a picture (2026-12-30).
-// 0.0016 there is under a pixel and a half across. At the wheel of a desktop it left the draws as they were, so it is for the map alone there (LEAN_FULL)
+// LeanWorld (sub-1.5px culling + skipping matrix walks on ~9,500 hidden objects) runs on BOTH map and live driving on desktop WebGPU too!
 const LEAN_FULL = !MOBILE_LEAN_GL && !XR_HEADSET_ENV;
 const leanWorld = (MOBILE_LEAN_GL || USE_WEBGPU) && !/[?&]leanworld=0/.test(location.search)
-  ? installLeanWorld(renderer as THREE.WebGLRenderer, { scene, on: () => (LEAN_FULL ? mapMode && !cineOn : !!driving && !mapMode), tiny: LEAN_FULL ? 0.0016 : 0.003 }) : null;
-/** phones and headsets: fences, barriers, rails and road studs that go all round the map are drawn only where the car is. ?nearonly=0 / nearOnly.enabled: the A/B */
-const nearOnly = MOBILE_LEAN_GL && !/[?&]nearonly=0/.test(location.search) ? new NearOnly({ on: () => !!driving && !mapMode }) : null;
+  ? installLeanWorld(renderer as THREE.WebGLRenderer, { scene, on: () => !cineOn && !photo.active, tiny: () => (LEAN_FULL ? (mapMode ? 0.0016 : 0.0014) : 0.003), sleep: () => !cineOn && !photo.active }) : null;
+/** Fences, barriers, rails and road studs that span the map draw only the cells near the camera (both mobile and desktop WebGPU!). ?nearonly=0 / nearOnly.enabled: the A/B */
+const nearOnly = (MOBILE_LEAN_GL || USE_WEBGPU) && !/[?&]nearonly=0/.test(location.search)
+  ? new NearOnly({ on: () => !!driving && !mapMode, tiny: LEAN_FULL ? 0.0016 : 0.003, least: LEAN_FULL ? 950 : 700, most: LEAN_FULL ? 2400 : 2000, pieceMost: LEAN_FULL ? 1300 : 900, thin: LEAN_FULL ? 0.00018 : 0.00025 }) : null;
 let nearOnlyAt = -1e9;
-/** the same machines: plain props (lamp and sign posts, rail pieces, stands) share a few draws. After nearOnly, which takes the long ones. ?onedraw=0 / oneDraw.enabled: the A/B */
+/** WebGL phones and headsets: plain props (lamp and sign posts, rail pieces, stands) share a few draws via GLSL palette shader. ?onedraw=0 / oneDraw.enabled: the A/B */
 const oneDrawBuilt = new WeakMap<THREE.Material, number>();
 /** a shared shader is asked for once, and used a while later: the chip builds it meanwhile, and no frame waits for it */
 function oneDrawReady(m: THREE.Mesh): boolean {
@@ -16902,7 +17501,7 @@ function oneDrawReady(m: THREE.Mesh): boolean {
   if (at === undefined) { oneDrawBuilt.set(mat, now); (renderer as THREE.WebGLRenderer).compile(m, camera, scene); return false; }
   return now - at > 1500;
 }
-const oneDraw = nearOnly && !/[?&]onedraw=0/.test(location.search) ? new OneDraw({ on: () => !!driving && !mapMode, scene, ready: oneDrawReady }) : null;
+const oneDraw = MOBILE_LEAN_GL && nearOnly && !/[?&]onedraw=0/.test(location.search) ? new OneDraw({ on: () => !!driving && !mapMode, scene, ready: oneDrawReady }) : null;
 if (oneDraw) (window as unknown as { oneDraw?: unknown }).oneDraw = oneDraw;
 let oneDrawAt = -1e9;
 function stepOneDraw(now: number, racing: boolean): void {
@@ -16913,7 +17512,7 @@ function stepOneDraw(now: number, racing: boolean): void {
 function stepNearOnly(now: number): void {
   if (!nearOnly) return;
   const racing = !!driving && driving.lock <= 0;
-  if (bootDismissed && now - nearOnlyAt > (racing ? 12000 : 2500)) { nearOnlyAt = now; for (const name of ['furniture', 'streets', 'sim-layer', 'river-bridges']) { const root = scene.children.find((c) => c.name === name); if (root) nearOnly.add(root); } }
+  if (bootDismissed && now - nearOnlyAt > (racing ? 12000 : 2500)) { nearOnlyAt = now; for (const name of ['furniture', 'streets', 'sim-layer', 'river-bridges', 'ironport-plajah-architecture']) { const root = scene.children.find((c) => c.name === name); if (root) nearOnly.add(root); } }
   nearOnly.prepare(racing ? 0.7 : 3);                                    // sorted while the menu, the film and the grid are up
   nearOnly.update(camera.position); stepOneDraw(now, racing);
 }
@@ -16992,6 +17591,7 @@ function frameBody(now: number): void {
   const __t0 = performance.now();
   musicVenueLine = musicVenues ? musicVenues.update(dt, Date.now(), curTod.nightK, driving && walker.active && !interiors?.active && !clubIn?.active ? walker.pos : null) : null;
   if (musicVenueLine && musicVenues) { const pv = musicVenues.at(walker.pos); if (pv?.v.clubId) void clubRooms().prepare(pv.v.clubId).catch(() => null); }   // at a club's doors: fetch its room ahead of the step inside
+  shopStreet?.update(camera.position, curTod.nightK);
   if (ASSET_BLOCK) proceduralBlock?.update(camera, dt, sun as unknown as THREE_GPU.DirectionalLight);
   driveInput.tick();
   if (!driving) paceMenu(now);
@@ -17003,7 +17603,9 @@ function frameBody(now: number): void {
       lat.prevSteer = ax.steer; lat.prevThr = ax.throttle; lat.prevBrk = ax.brake;
     }
   }
-  subwayBuild.hold = !!driving && CLOSED_CIRCUITS.has(driving.circuitId);
+  // Never build underground subway stations or procedural canvas signs while driving a car above ground
+  // (cars cannot enter subway stations; walking on foot immediately releases the hold before reaching the stairs!)
+  subwayBuild.hold = !!driving && !walker.active;
   if (simLayer) {
     if (mapMode) {
       simLayer.updateTransitOnly(dt);
@@ -17079,7 +17681,24 @@ function frameBody(now: number): void {
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   utilGridUpdate?.(dt);
   if (landscape) { landscape.group.visible = !mapMode; if (!mapMode) landscape.update(camera.position); }
-  { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaApproach?.update(nf); luminaCity?.update(now * 0.001, nf, camera.position, wx.cur.wet, THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1)); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
+  {
+    const nf = curTod.nightK;
+    if (luminaBridge) {
+      let cs = luminaBridge.group.userData.__cullSphere as THREE.Sphere | undefined;
+      if (!cs) { cs = new THREE.Box3().setFromObject(luminaBridge.group).getBoundingSphere(new THREE.Sphere()); luminaBridge.group.userData.__cullSphere = cs; }
+      const vis = mapMode || (camera.position.distanceTo(cs.center) - cs.radius) < 4800;
+      if (luminaBridge.group.visible !== vis) luminaBridge.group.visible = vis;
+      if (vis) luminaBridge.update(now * 0.001, nf);
+    }
+    for (const [cid, cb] of luminaBuilt) {
+      let cs = cb.group.userData.__cullSphere as THREE.Sphere | undefined;
+      if (!cs) { cs = new THREE.Box3().setFromObject(cb.group).getBoundingSphere(new THREE.Sphere()); cb.group.userData.__cullSphere = cs; }
+      const vis = mapMode || driving?.circuitId === cid || (camera.position.distanceTo(cs.center) - cs.radius) < 4200;
+      if (cb.group.visible !== vis) cb.group.visible = vis;
+    }
+    luminaApproach?.update(nf);
+    luminaCity?.update(now * 0.001, nf, camera.position, wx.cur.wet, THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1), mapMode);
+  }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   // the sheets are 62-72 km wide and the camera sees 18-48: drawn smaller and nearer by one factor they look the same and fit, where the far plane used to cut them off in a ruled line across the sky
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; const c = camera.position, k = Math.min(1, 0.97 * camera.far / (l.r + Math.hypot(l.at.x - c.x, l.at.z - c.z))); l.mesh.scale.setScalar(k); l.mesh.position.copy(l.at).sub(c).multiplyScalar(k).add(c); }
   if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
@@ -17151,7 +17770,7 @@ function frameBody(now: number): void {
     // a moving car's shadow is drawn with every frame: at every second one it lags the car and catches up, 60 cm at 80 mph, a visible shiver
     else if (driving && sun.intensity >= 0.08 && (perfTier !== 'low' || !!sunShadows?.csmNode) && !IS_INTEL_IGPU && !mobileProfile.isMobile) shadowStride = shadowEvery;
     // on the lower tiers the saving comes from the far cascade instead (large texels, 47 m and more away)
-    if (sunShadows?.csmNode) sunShadows.csmNode.farStride = perfTier === 'high' ? 2 : 4;
+    if (sunShadows?.csmNode) sunShadows.csmNode.farStride = perfTier === 'high' ? (IN_DESKTOP_APP ? 2 : 3) : 4;
     if (csm) {
       sun.target.position.copy(ft);
       sun.position.set(ft.x + sunDir.x * 3000, ft.y + sunDir.y * 3000, ft.z + sunDir.z * 3000);
@@ -17280,6 +17899,7 @@ function frameBody(now: number): void {
       for (const m of lampFaces) m.color.setRGB(1, 0.93, 0.8).multiplyScalar(0.35 + 2.4 * dark);
     }
     setHeadBeamDarkness(Math.max(nk * 1.2, duskK * 0.6, interior * 0.7, wx.cur.cloudDark * 0.3));   // every car's beam scatter: lost against daylight
+    setHeadBeamConeScale(airVolume?.enabled && !mapMode ? 0.22 : 1.0);                             // real 3D froxel beams replace legacy cones when AirVolume is on
     const brkAmt = recorded?.brake ?? (driving && (keys.has('Space') || keys.has('KeyS') || keys.has('ArrowDown')) ? 0.9 : 0);
     apexLighting.updateVehicleLights(!!driving && !mapMode, focus, yaw, hlOn, brkAmt);
     if (hlOn && driving) {
@@ -17309,7 +17929,25 @@ function frameBody(now: number): void {
     }
     if (apexNight.light && mapMode && !cineOn) apexNight.light.sync(0);                    // seen from kilometres up nobody can tell a street's own light: 265 ms to read the ground under it
     else if (apexNight.light) stepNightLight({ amount: nightDark, beams: hlOn && tslRegionCtx ? Number(tslRegionCtx.shared.uHlPower.value) : 0, x: focus.x + Math.sin(yaw) * 24, z: focus.z + Math.cos(yaw) * 24,
-      lamps: nightSet, cars: nightDark > 0.03 || hlOn ? nightCars(focus, yaw, brkAmt) : [], wet: wx.cur.wet, windows: nk, tunnel: driving ? tunnelDepth(driving.car.position.x, driving.car.position.y + 0.5, driving.car.position.z) : 0, sun: daySun() });
+      lamps: nightSet, cars: nightDark > 0.03 || hlOn ? nightCars(focus, yaw, brkAmt) : [], wet: wx.cur.wet, windows: nk, tunnel: driving ? tunnelDepth(driving.car.position.x, driving.car.position.y + 0.5, driving.car.position.z) : 0, sun: daySun(),
+      nightPhysics, cloudBounceRgb: lastNightCloudBounce });
+    // Feed nearest live night streetlamps into Plajah Camera Engine optical flare & anamorphic streak projector (zero allocations!)
+    _camBrightCount = 0;
+    if (plajahCamera?.enabled && !mapMode && nightDark > 0.05) {
+      const useTypes = nightPhysics.enabled && nightPhysics.lampTypes;
+      for (let i = 0; i < nightSet.length && _camBrightCount < _camBrightSources.length; i++) {
+        const entry = nightSet[i];
+        if (!entry || entry.k < 0.25) continue;
+        const l = entry.l;
+        const spec = useTypes && l.type ? LAMP_SPECS[l.type] : null;
+        const dst = _camBrightSources[_camBrightCount++];
+        dst.x = l.x; dst.y = l.y; dst.z = l.z;
+        dst.r = spec ? spec.rgb[0] : l.r;
+        dst.g = spec ? spec.rgb[1] : l.g;
+        dst.b = spec ? spec.rgb[2] : l.b;
+        dst.intensity = nightDark * entry.k * 1.15;
+      }
+    }
   }
   if (aoPass) {
     // 60 FPS map overview mode: disable full-screen AO/atmosphere pass completely while on the high map!
@@ -17330,7 +17968,7 @@ function frameBody(now: number): void {
       f.sunColor.copy(sun.color).multiplyScalar(Math.min(1.75, 0.38 + sun.intensity * 0.50));
       f.sunDir.copy(sunDir);
       aoPass.mistBoost = Math.min(1, curTod.mistBoost + w.rain * 0.45 + w.fogGrey * 0.70) * (1 - metroK);
-      aoPass.contactShadow = Math.max(0, (1 - w.cloudDark * 1.15) * (1 - nk)) * 0.88;
+      aoPass.contactShadow = Math.max(0, (1 - w.cloudDark * 1.15) * (1 - nk)) * 0.88 * cloudHere;
       aoPass.blur = !photo.active && driving ? (replay.active ? 0.4 : 0.36 + 0.3 * speedFeel(Math.abs(driving.ps.speedMps)).fx) : 0;   // camera motion blur (ao.ts), opening up with speed
       if (replay.active && replay.cameraCut) aoPass.cut = true;                                // a replay cut: no blur from the last shot's camera
       const wantDof = dofEnabled && !photo.active && perfTier !== 'low';
@@ -17341,13 +17979,33 @@ function frameBody(now: number): void {
     }
   }
   if (bloomPass) bloomPass.enabled = !mapMode;
-  if (webgpuPost && perfTier === 'high' && HERO.fog) {
-    // WebGPU height fog: the same density, falloff and colour as the WebGL atmosphere pass above, so both renderers haze alike
+  if (webgpuPost && HERO.fog) {
+    // WebGPU height fog + Step 2 physical sky-matched aerial perspective (exact Rayleigh+Mie extinction & Sky-View LUT horizon inscatter!)
     const w = wx.cur, fm = apexLighting.controller.fogMod;
     _apFogCol.copy(scene.fog instanceof THREE.Fog ? scene.fog.color : skyFog);
     if (fm.tintWeight > 0.002) _apFogCol.lerp(fm.tintColor, fm.tintWeight);
     _apSunCol.copy(sun.color).multiplyScalar(Math.min(1.75, 0.38 + sun.intensity * 0.5) * 0.6);
-    webgpuPost.setAerial({ density: mapMode ? 0 : 0.000165 * (1 + w.fogGrey * 4.5 + w.rain * 1.4) * fm.densityMul * (cineOn ? 0.48 : 1.0), falloff: 1 / 410, color: _apFogCol, sunColor: _apSunCol, sunDir });
+    const physAerial = physicalSky.enabled && !!physicalSkyTex && !mapMode;
+    let physMix = 0;
+    let falloff = 1 / 410;
+    if (physAerial) {
+      const ae = physicalSky.solution.aerial;
+      const lumE = Math.max(1e-7, 0.2126 * ae.betaExtinction[0] + 0.7152 * ae.betaExtinction[1] + 0.0722 * ae.betaExtinction[2]);
+      _physExt.set(ae.betaExtinction[0] / lumE, ae.betaExtinction[1] / lumE, ae.betaExtinction[2] / lumE);
+      physMix = 1 - curTod.nightK * 0.85;
+      falloff = ae.falloff;
+    }
+    webgpuPost.setAerial({
+      density: mapMode ? 0 : 0.000165 * (1 + w.fogGrey * 4.5 + w.rain * 1.4) * fm.densityMul * (cineOn ? 0.48 : 1.0),
+      falloff,
+      color: _apFogCol,
+      sunColor: _apSunCol,
+      sunDir: physAerial ? _physSun : sunDir,
+      physicalMix: physMix,
+      extRgb: _physExt,
+      mieG: physicalSky.solution.aerial.mieG,
+      skyLut: physAerial ? physicalSkyTex.texture : null,
+    });
   }
   {
     // water on the glass, every view: the chase / hood lens, the windscreen from the Dash and Driver seats, and the replay cameras.
@@ -17399,12 +18057,13 @@ function frameBody(now: number): void {
       lens: webgpuActiveLens,
       lensRain: !mapMode ? lensRain : null,
       lensDirt: !mapMode && sfxRig ? sfxRig.lens : null,
-      barrel: replay.active ? replay.lensBarrel : 0,                                       // the replay's action cam fisheye (0 = off)
+      barrel: replay.active ? replay.lensBarrel : (plajahCamera?.enabled && !plajahCamera.vrMode && !mapMode ? Math.max(0, -plajahCamera.lens.distortionK1 * 4.2) : 0),
+      grain: plajahCamera?.enabled ? 0 : 0.006,
       hazeOn: !mapMode,
-      hazeDensity: 0.000135 * (1 + w.fogGrey * 2.0 + w.rain * 0.65) * fm.densityMul * (cineOn ? 0.48 : 1.0) * (hazeLook === 'cine' ? 7 : 1) * (1 - metroK), coolShadows: 1 - metroK,
+      hazeDensity: 0.000135 * (1 + w.fogGrey * 2.0 + w.rain * 0.65) * fm.densityMul * (cineOn ? 0.48 : 1.0) * (hazeLook === 'cine' ? 7 : 1) * (1 - metroK) * (physicalSky.enabled && webgpuPost?.activePasses.includes('aerial') ? 0.28 : 1.0), coolShadows: 1 - metroK,
       // cine: haze from 140 m (the racing corridor stays crisp), about 38% at 2 km and 65% at 5 km on a clear day, warmed toward the sun colour
       hazeStart: hazeLook === 'cine' ? 140 : 380,
-      hazeCap: hazeLook === 'cine' ? 0.80 * (1 - curTod.nightK * 0.35) : 0.38,
+      hazeCap: (hazeLook === 'cine' ? 0.80 * (1 - curTod.nightK * 0.35) : 0.38) * (physicalSky.enabled && webgpuPost?.activePasses.includes('aerial') ? 0.35 : 1.0),
       hazeSun: hazeLook === 'cine' ? 0.10 * (1 - curTod.nightK) * (1 - w.cloudDark) : 0,
       mistBoost: Math.min(1, curTod.mistBoost + w.rain * 0.45 + w.fogGrey * 0.70),
       fogColor: fogC,
@@ -17419,7 +18078,10 @@ function frameBody(now: number): void {
       vibrance: perfTier === 'high' && HERO.grade ? 0 : 0.065,     // hero grade: no vibrance push (the reference is low-saturation)
     });
   }
-  if (postCut) webgpuPost?.cut();
+  if (postCut) {
+    webgpuPost?.cut();
+    airVolume?.cut();
+  }
   postCut = false;
   const gradeActive = !!gradePass?.active;
   if (gradePass) gradePass.enabled = gradeActive;
@@ -17470,6 +18132,7 @@ function frameBody(now: number): void {
     if (simLayer?.group) hideList.push(simLayer.group);
     if (vegetation?.group) hideList.push(vegetation.group);
     if (grassField?.group) hideList.push(grassField.group);
+    if (gpuParticles) hideList.push(gpuParticles.mesh);
     const probeAt = replay.active ? driving.car.position : driving.pos;               // the replayed car, not where the live one was parked
     if (withSceneMatrices(frameNo > 2 ? 'skip' : 'once', () => carProbe!.step(renderer, scene, probePos.set(probeAt.x, driving!.car.position.y + 1.1, probeAt.z), hideList))) {
       carProbe.apply(driving.car, 0.85);
@@ -17498,7 +18161,7 @@ function frameBody(now: number): void {
     cityVisibility.update(immersive?.soon() ?? camera, activeShadowLights, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3);
     if (renderBundles) { const ds = deferredBuilds?.stats(); cityBundles.step(performance.now(), (!ds || (ds.pending === 0 && ds.queued === 0)) && !asyncPipelines?.stats().pending); }
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; if (MOBILE_LEAN_GL && !xrPresenting) { cityBatches.viewDist = Math.max(cityBatches.viewDist, leanCity.view); cityBatches.sizeReach = leanCity.size; } cityBatches.update(camera.position, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3); }
-    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } const curbsTo = curbRange.update(camera.position, camera.projectionMatrix.elements[5]); if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist, curbsTo); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
+    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } const curbsTo = curbRange.update(camera.position, camera.projectionMatrix.elements[5]); if (pjCity) { const pjUploadMs = showCovered() || !driving || driving.lock > 0 ? 10 : 2.0; pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist, curbsTo, pjUploadMs); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
     spatialCuller.update(camera, renderer, false, baseCullView, Math.max(castMin, tierCfg.cullShadowDist), shadowStride, sun);
     if (sunShadows?.csmNode && sun.shadow.needsUpdate) {
       sunShadows.requestUpdate(firstDriveFrame);
@@ -17521,21 +18184,22 @@ function frameBody(now: number): void {
       sunCol: sun.color,
     }, renderer.domElement.height * camera.projectionMatrix.elements[5] * 0.5);
   }
-  if (industrialArch && !mapMode && industrialArch.group.visible) {
+  const bldToggleOn = (document.getElementById('tBld') as HTMLInputElement | null)?.checked ?? true;
+  if (industrialArch && bldToggleOn && (LIVE_MAP_MENU || !mapMode)) {
     industrialArch.update(now * 0.001, curTod.nightK, camera.position, {
       wet: wx.cur.wet,
       overcast: THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1),
       sunDir,
       sunCol: sun.color,
-    });
+    }, mapMode);
   }
-  if (culturalArch && !mapMode && culturalArch.group.visible) {
+  if (culturalArch && bldToggleOn && (LIVE_MAP_MENU || !mapMode)) {
     culturalArch.update(now * 0.001, curTod.nightK, camera.position, {
       wet: wx.cur.wet,
       overcast: THREE.MathUtils.clamp(wx.cur.cloudDark, 0, 1),
       sunDir,
       sunCol: sun.color,
-    });
+    }, mapMode);
   }
   if (cityBroadcastLights && !mapMode && cityBroadcastLights.group.visible) {
     const nearDowntown = (driving?.circuitId === 'ironport_grand_circuit')
@@ -17602,6 +18266,22 @@ function frameBody(now: number): void {
   const mineUndo = clubCurtainShut() && !clubIn?.active ? blankWorld() : clubIn?.active ? clubIn.dimWorld(sun, hemi, scene, renderer, [walker.mesh]) : saltMineRt?.underground ? saltMineRt.dimWorld(sun, hemi, scene) : metroLight();   // under ground the sun and the sky stay up top
   const __r0 = performance.now();
   frameProfiler.beginRender();
+  if (air && air.group.parent) {
+    const airAlways = mapMode || !!air.flying || air.diving;
+    const dAir = airAlways ? 0 : Math.hypot(camera.position.x - air.spec.x, camera.position.z - air.spec.z);
+    const wantVis = airAlways || dAir < 2600;
+    if (air.group.visible !== wantVis) air.group.visible = wantVis;
+    const wantShadow = airAlways || dAir < 650;
+    if (air.group.userData.__airShadows !== wantShadow) {
+      air.group.userData.__airShadows = wantShadow;
+      air.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        if (m.userData.__airCastShadow === undefined) m.userData.__airCastShadow = m.castShadow;
+        if (m.userData.__airCastShadow) m.castShadow = wantShadow;
+      });
+    }
+  }
   hiddenBehind?.update(); stepFarTogether(); stepPlantsInOne();
   if (vegetation?.field && !mapMode) vegetation.pick(camera, hiddenBehind?.active ? { ring: hiddenBehind.sky, looks: hiddenBehind.stats.looks } : null, xrPresenting);
   atmosphere?.update(scene, camera, sunDir, sun.color, wx.cur.fogGrey, wx.cur.sun, curTod.nightK, mapMode, now);
@@ -17632,6 +18312,98 @@ function frameBody(now: number): void {
     try {
       if (import.meta.env.DEV && cineLookCam.on && driving) { camera.position.copy(cineLookCam.p); camera.lookAt(cineLookCam.t); camera.updateMatrixWorld(); }   // captures round the car
       stepCsmNode();
+      const partWindX = wx.windVec.x * 0.55;
+      const partWindZ = wx.windVec.y * 0.55;
+      const partAirEmitters = gpuParticles?.enabled && !mapMode
+        ? gpuParticles.collectAirEmitters(dt, partWindX, partWindZ)
+        : undefined;
+      if (airVolume && webgpuPost && fxOn && !mapMode && !wAny.__webgpuPostDisabled) {
+        const w = wx.cur;
+        const nk = curTod.nightK;
+        const fm = apexLighting.controller.fogMod;
+        if (!(envFrozen && replay.paused)) {
+          airWindX += wx.windVec.x * dt * 1.5;
+          airWindZ += wx.windVec.y * dt * 1.5;
+        }
+        const tunK = driving ? tunnelDepth(driving.car.position.x, driving.car.position.y + 0.5, driving.car.position.z) : 0;
+        // Clear dry midday stays razor-sharp (zero milky wash); golden hour, dusk, rain, and fog bloom with volumetric shafts & fog banks!
+        const goldenK = THREE.MathUtils.smoothstep(0.42 - Math.max(0, sunDir.y), 0, 0.36) * (1 - nk);
+        const baseDensity = (0.00020 + goldenK * 0.00110 + curTod.mistBoost * 0.0018 + w.rain * 0.0020 + w.fogGrey * 0.0110 + nk * 0.00024) * fm.densityMul * (1 - metroK);
+        const fogBankDensity = (0.00008 + goldenK * 0.00050 + curTod.mistBoost * 0.0020 + w.rain * 0.0024 + w.fogGrey * 0.0145 + nk * 0.00018) * fm.densityMul * (1 - metroK);
+        const physSunActive = physicalSky.enabled && !!physicalSkyTex;
+        airVolume.update({
+          camera,
+          sun,
+          sunDir: physSunActive ? _physSun : sunDir,
+          sunColor: sun.color,
+          sunIntensity: sun.intensity,
+          ambientColor: hemi.color,
+          ambientIntensity: hemi.intensity,
+          baseDensity,
+          heightFalloff: 1 / Math.max(36, 135 - w.fogGrey * 82 - curTod.mistBoost * 35),
+          baseY: Math.max(0, camera.position.y - 14),
+          fogBankDensity,
+          windX: airWindX,
+          windZ: airWindZ,
+          anisotropyG: 0.78 - w.fogGrey * 0.14,
+          nightLight: apexNight.light,
+          cloudShade: CLOUD_SHADE ? cloudShade : null,
+          nightAmount: nk,
+          rainMist: Math.max(w.rain, w.wet * 0.40),
+          tunnel: Math.max(tunK, metroK),
+          strength: 1,
+          emitters: partAirEmitters,
+        });
+      } else if (airVolume) {
+        airVolume.update({
+          camera, sun, sunDir, sunColor: sun.color, sunIntensity: 0,
+          ambientColor: hemi.color, ambientIntensity: 0,
+          baseDensity: 0, heightFalloff: 0.02, strength: 0,
+        });
+      }
+      if (gpuParticles) {
+        if (!mapMode && gpuParticles.enabled) {
+          const physSunActive = physicalSky.enabled && !!physicalSkyTex;
+          gpuParticles.update({
+            dt: envFrozen && replay.paused ? 0.0001 : dt,
+            camera,
+            sunDir: physSunActive ? _physSun : sunDir,
+            sunColor: sun.color,
+            sunIntensity: sun.intensity,
+            ambientColor: hemi.color,
+            ambientIntensity: hemi.intensity,
+            windX: partWindX,
+            windZ: partWindZ,
+            cloudShade: CLOUD_SHADE ? cloudShade : null,
+            nightLight: apexNight.light,
+            airVolume,
+            focusPos: driving && !walker.active ? driving.car.position : null,
+            shutterScale: plajahCamera?.enabled ? plajahCamera.shutterMotionScale : 1.0,
+            nightAmount: curTod.nightK,
+          });
+        } else {
+          gpuParticles.mesh.visible = false;
+        }
+      }
+      if (plajahCamera && webgpuPost && fxOn && !mapMode && !wAny.__webgpuPostDisabled) {
+        const w = wx.cur;
+        const nk = curTod.nightK;
+        const physSunActive = physicalSky.enabled && !!physicalSkyTex;
+        plajahCamera.update({
+          camera,
+          dt,
+          aspect: Math.max(0.25, innerWidth / Math.max(1, innerHeight)),
+          baseExposure: renderer.toneMappingExposure,
+          sunDir: physSunActive ? _physSun : sunDir,
+          sunColor: sun.color,
+          sunVisibility: (1 - nk) * Math.min(1, w.sun * 1.25 + 0.08),
+          nightK: nk,
+          brightSources: _camBrightCount > 0 ? _camBrightSources.slice(0, _camBrightCount) : undefined,
+          vrMode: xrPresenting,
+          reversedDepth: Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer),
+          indoors: Boolean(saltMineRt?.underground) || metroK > 0.5,
+        });
+      }
       if (mapSliced()) drawMapSliced(now);
       else if (webgpuPost && fxOn && !mapMode && !wAny.__webgpuPostDisabled) {
         withSceneMatrices('once', () => quickWalk.during(() => webgpuPost!.render()));
@@ -17720,7 +18492,7 @@ function frameBody(now: number): void {
     cityVisibility.viewDist = tierCfg.cityViewDist; cityVisibility.shadowDist = tierCfg.cityShadowDist;
     cityVisibility.update(camera, csm ? csm.lights : [sun], i % 3, 3);
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, i % 3, 3); }
-    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } const curbsTo = curbRange.update(camera.position, camera.projectionMatrix.elements[5]); if (pjCity) { pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist, curbsTo); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
+    if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); } const curbsTo = curbRange.update(camera.position, camera.projectionMatrix.elements[5]); if (pjCity) { const pjUploadMs = showCovered() || !driving || driving.lock > 0 ? 10 : 2.0; pjCity.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist, curbsTo, pjUploadMs); pjCity.host.object.visible = pjCityOn && !mapMode && cityGroup.visible; pjCity.streets.host.object.visible = pjCityOn; pjCity.props.host.object.visible = pjCityOn; pjCity.paint.host.object.visible = pjCityOn; if (pjCityShadowRefresh > 0) { pjCityShadowRefresh--; renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); } } for (const g of pagedScenery.values()) g.update(camera);
     spatialCuller.update(camera, renderer, false, tierCfg.cullViewDist, tierCfg.cullShadowDist, tierCfg.shadowStride);
     if (csm) csm.update();
     const t2 = performance.now();

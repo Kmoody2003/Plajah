@@ -123,7 +123,7 @@ export function createPlajahScenery(o: PlajahSceneryOptions): PlajahScenery {
   host.object.name = 'plajah-scenery'; host.ambient = o.ambient; host.points = o.points; host.air = o.air?.numbers;
   o.scene.add(host.object);
   let pool: PJBuildPool | null = null;
-  try { pool = new PJBuildPool(2); } catch (e) { console.warn('[plajah] no build workers: clustering on the game thread', e); }
+  try { pool = new PJBuildPool(); } catch (e) { console.warn('[plajah] no build workers: clustering on the game thread', e); }
 
   const stats: PlajahScenery['stats'] = { taken: 0, waiting: 0, givenBack: 0, refused: {}, triangles: 0, clusters: 0, pictures: 0, lastGivenBack: '' };
   const list: Taken[] = [], seen = new WeakSet<THREE.Object3D>(), looks = new Map<string, Look>(), sent = new Set<string>(), roots = new Set<THREE.Object3D>(), v = new THREE.Matrix4();

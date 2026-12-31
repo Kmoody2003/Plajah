@@ -44,6 +44,7 @@ import {
 import { streetSample, walkSample } from './groundSurf';
 import { sinkNear } from './groundCut';
 import { cityDomeTsl, citySkyTsl, glowUniformValue, nightStarsTsl } from './nightSkyTsl';
+import { samplePhysicalSkyTsl } from '../../../../playkit/render/physicalSkyTsl';
 import type { SkyState } from '../sky';
 import type { WaterState } from '../water';
 
@@ -97,6 +98,7 @@ export interface ApexSkyTslHandle {
   setNightStormTexture(t: THREE.Texture): void;
   /** which of the base / next panoramas is the clear night (it gives way to city light; a photograph the player picked does not) */
   setEyeNight(base: boolean, next: boolean): void;
+  setPhysicalSkyTexture(t: THREE.Texture): void;
   setMoonDir(v: THREE.Vector3): void;
   update(dt: number, st: SkyState): void;
   /** review hook: the dome's live uniforms (detail noise, physical sky mix) for A/B in scripts */
@@ -116,6 +118,22 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const stormTexNode = tslTexture(blank);
   const nightOverTexNode = tslTexture(blank);
   const nightStormTexNode = tslTexture(blank);
+  const blankHalf = new THREE.DataTexture(
+    new Uint16Array([
+      THREE.DataUtils.toHalfFloat(0.25),
+      THREE.DataUtils.toHalfFloat(0.45),
+      THREE.DataUtils.toHalfFloat(0.85),
+      THREE.DataUtils.toHalfFloat(1.0),
+    ]),
+    1,
+    1,
+    THREE.RGBAFormat,
+    THREE.HalfFloatType,
+  );
+  blankHalf.minFilter = THREE.LinearFilter;
+  blankHalf.magFilter = THREE.LinearFilter;
+  blankHalf.needsUpdate = true;
+  const physSkyTexNode = tslTexture(blankHalf);
 
   const uBaseBlend = uniform(0);
   const uMixOver = uniform(0);
@@ -126,6 +144,10 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const uFogAmt = uniform(0);
   const uDark = uniform(0);
   const uFlash = uniform(0);
+  // Step 2 (physicalSky.ts): 1 = Hillaire Sky-View LUT physical atmosphere, 0 = legacy panorama/ramp (?physsky=0 off switch)
+  const uPhysLutOn = uniform(0);
+  // 1 = preserve photographic cloud formations relit over the physical sky, 0 = pure physical sky dome (?skyphoto=0)
+  const uPhotoClouds = uniform(1);
   // 0: the procedural cloud 'detail' on top of the panorama drew faceted diagonal streaks across clear skies (tslHash21 is correlated
   // on integer cells, and at this scale its value-noise cells read as flat planes). The photographic panorama already holds the clouds.
   const uDetail = uniform(0);
@@ -158,8 +180,10 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   col = mix(col, mix(nextTexNode.sample(eqUv).rgb, citySky, uEyeNext.mul(uCity)), uBaseBlend);
   const overSample = mix(overTexNode.sample(eqUv).rgb, nightOverTexNode.sample(eqUv).rgb, nightWeatherK);
   const stormSample = mix(stormTexNode.sample(eqUv).rgb, nightStormTexNode.sample(eqUv).rgb, nightWeatherK);
-  col = mix(col, overSample, uMixOver);
-  col = mix(col, stormSample, uMixStorm);
+  const photoOver = uMixOver.mul(uPhotoClouds);
+  const photoStorm = uMixStorm.mul(uPhotoClouds);
+  col = mix(col, overSample, photoOver);
+  col = mix(col, stormSample, photoStorm);
 
   // Physical Rayleigh-Mie solar sky grounding matching true sun elevation, color temperature & exposure.
   // Preserve 88% of user's real photographic night panoramas (Milky Way, Moonlit Clouds, Aurora, Urban Night Clouds & Night Lightning)!
@@ -186,11 +210,33 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
     uSunCol.mul(pow(sd, float(5.0))).mul(float(1.0).sub(smoothstep(float(0.0), float(0.44), up)))
       .mul(float(0.26).add(goldenFactor.mul(0.62))).mul(dayFactor).mul(float(1.0).sub(uMixOver.mul(0.82))),
   );
+  const photoCol = col;
+  const photoLum = luminance(photoCol);
   const physMix = mix(float(0.32).add(goldenFactor.mul(0.24)), float(0.10), nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.65))).mul(uPhysK);
-  col = mix(col, physSky, physMix.mul(float(1.0).sub(uClearDay)));
-  col = col.mul(mix(mix(float(1.0), float(1.10), dayFactor.mul(float(1.0).sub(uMixOver.mul(0.75))).mul(float(1.0).sub(uNight))), uClearSky, uClearDay));
+  let legacyCol = mix(photoCol, physSky, physMix.mul(float(1.0).sub(uClearDay)));
+  legacyCol = legacyCol.mul(mix(mix(float(1.0), float(1.10), dayFactor.mul(float(1.0).sub(uMixOver.mul(0.75))).mul(float(1.0).sub(uNight))), uClearSky, uClearDay));
   // Keep night sky panorama crisp & luminous (Milky Way, Aurora, Moonlit clouds & lightning)
-  col = col.mul(mix(float(1.0), float(1.15), nightWeatherK));
+  legacyCol = legacyCol.mul(mix(float(1.0), float(1.15), nightWeatherK));
+
+  // Step 2: Hillaire (2020) physical sky from 64x32 Sky-View LUT (1 bilinear tap, exact horizon & twilight ozone physics!)
+  const lutSky = samplePhysicalSkyTsl(physSkyTexNode, dir, uSunDir);
+  // Separate bright low-saturation photographic clouds from blue panorama sky so clear sky is 100% physical LUT while clouds stay crisp
+  const pMax = max(photoCol.r, max(photoCol.g, photoCol.b));
+  const pMin = min(photoCol.r, min(photoCol.g, photoCol.b));
+  const pSat = pMax.sub(pMin).div(max(pMax, float(0.05)));
+  const pCloud = smoothstep(float(0.30), float(0.72), photoLum)
+    .mul(float(1.0).sub(smoothstep(float(0.20), float(0.56), pSat)))
+    .mul(smoothstep(float(0.01), float(0.14), dir.y));
+  const cloudRelit = lutSky.mul(0.42).add(uSunCol.mul(0.62).add(lutSky.mul(0.48)).mul(photoLum));
+  const overDeckW = max(uMixOver, uMixStorm);
+  let physLutCol = mix(lutSky, cloudRelit, pCloud.mul(uPhotoClouds).mul(0.84).mul(float(1.0).sub(overDeckW.mul(0.75))));
+  // Weather overcast/storm panoramas blend over the physical sky while inheriting its physical luminance
+  const overDeckLit = photoCol.mul(clamp(luminance(lutSky).mul(1.08), float(0.28), float(1.35)));
+  physLutCol = mix(physLutCol, overDeckLit, overDeckW.mul(0.80).mul(uPhotoClouds));
+  // Night transitions cleanly to the user's real Milky Way / Aurora / Moonlit clouds panorama
+  physLutCol = mix(physLutCol, photoCol.mul(1.15), nightWeatherK.mul(0.92));
+
+  col = mix(legacyCol, physLutCol, uPhysLutOn.mul(uPhysK));
 
   const lum = luminance(col);
   const cloudy = smoothstep(float(0.26), float(0.76), lum.add(float(1.0).sub(uSunAmt).mul(0.14)));
@@ -207,16 +253,17 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const alpenglow = goldenFactor.mul(smoothstep(float(0.35), float(0.74), n1)).mul(float(1.0).sub(smoothstep(float(0.05), float(0.55), up))).mul(detailMask);
   col = col.add(uSunCol.mul(silver.mul(0.56).add(alpenglow.mul(0.30))).mul(uSunAmt).mul(float(1.0).sub(uNight)).mul(float(1.0).sub(uMixOver.mul(0.72))));
 
-  // Sun disc + corona glow
+  // Sun disc + corona glow (physical mode already has Mie aureole in LUT, so keep crisp solar disc + tight corona!)
   const disc = smoothstep(float(0.99935), float(0.99975), sd);
-  const glow = pow(sd, float(120.0)).mul(0.68).add(pow(sd, float(14.0)).mul(0.22).add(pow(sd, float(3.0)).mul(0.07)).mul(float(1.0).sub(uClearDay.mul(0.8))));
+  const coronaScale = mix(float(1.0), float(0.38), uPhysLutOn);
+  const glow = pow(sd, float(120.0)).mul(0.68).mul(coronaScale).add(pow(sd, float(14.0)).mul(0.22).add(pow(sd, float(3.0)).mul(0.07)).mul(float(1.0).sub(uClearDay.mul(0.8))).mul(float(1.0).sub(uPhysLutOn.mul(0.85))));
   const vis = uSunAmt.mul(float(1.0).sub(uMixOver.mul(0.88)));
   col = col.add(uSunCol.mul(disc.mul(10.5).add(glow.mul(2.5))).mul(vis).mul(float(1.0).sub(uNight)));
 
-  // Stars as the eye sees them (nightSkyTsl.ts). The moon and aurora photographs hold their own, so they get only a hint
+  // Stars as the eye sees them (nightSkyTsl.ts). When 3D volumetric clouds are active (uPhotoClouds=0), stars stay behind the 3D clouds so gaps reveal real stars!
   const starVis = smoothstep(float(0.55), float(0.94), uNight)
-    .mul(float(1.0).sub(uMixOver))
-    .mul(float(1.0).sub(uMixStorm));
+    .mul(float(1.0).sub(photoOver))
+    .mul(float(1.0).sub(photoStorm));
   const eyeNight = mix(uEyeBase, uEyeNext, uBaseBlend);
   col = col.add(nightStarsTsl(dir, uCity, uTime).mul(starVis).mul(mix(float(0.35), float(1.0), eyeNight)));
 
@@ -224,13 +271,13 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const moonGlow = smoothstep(float(0.9994), float(0.99985), md).mul(1.8)
     .add(pow(md, float(180.0)).mul(0.28))
     .add(pow(md, float(12.0)).mul(0.05));
-  col = col.add(vec3(0.88, 0.93, 1.0).mul(moonGlow).mul(uNight).mul(float(1.0).sub(uMixOver.mul(0.88))).mul(float(1.0).sub(uMixStorm)));
+  col = col.add(vec3(0.88, 0.93, 1.0).mul(moonGlow).mul(uNight).mul(float(1.0).sub(photoOver.mul(0.88))).mul(float(1.0).sub(photoStorm)));
 
   // Weather darkening + lightning flash
   col = col.mul(float(1.0).sub(uDark.mul(0.30).mul(notNight)));
   col = col.add(vec3(0.62, 0.72, 1.0).mul(uFlash).mul(cloudy.mul(0.9).add(0.25)));
 
-  // Rayleigh + Mie horizon aerial perspective
+  // Rayleigh + Mie horizon aerial perspective (in physical LUT mode, clear horizon scatter already lives in lutSky!)
   const hzBase = clamp(float(1.0).sub(clamp(dir.y, 0.0, 1.0)), 0.0, 1.0);
   const hz2 = hzBase.mul(hzBase);
   const hz = hz2.mul(hz2);
@@ -238,9 +285,10 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const sd12 = sd3.mul(sd3).mul(sd3).mul(sd3);
   const mieHz = clamp(sd3.mul(0.30).add(sd12.mul(0.58)), 0.0, 0.86).mul(vis).mul(float(1.0).sub(uNight)).mul(float(1.0).sub(uClearDay.mul(0.75)));
   const hzCol = mix(uFog, uSunCol.mul(1.22), mieHz);
-  col = mix(col, hzCol, clamp(hz.mul(float(0.34).add(uFogAmt.mul(0.66))), 0.0, 1.0));
+  const hzWeight = mix(float(0.34).add(uFogAmt.mul(0.66)), float(0.08).add(uFogAmt.mul(0.84)), uPhysLutOn);
+  col = mix(col, hzCol, clamp(hz.mul(hzWeight), 0.0, 1.0));
   col = col.add(cityDomeTsl(dir, uGlowA).add(cityDomeTsl(dir, uGlowB)).mul(nightWeatherK).mul(float(1.0).sub(uMixOver.mul(0.6))));
-  col = mix(col, hzCol, smoothstep(float(0.0), float(-0.10), dir.y));
+  col = mix(col, mix(hzCol, lutSky, uPhysLutOn.mul(float(1.0).sub(uFogAmt)).mul(notNight)), smoothstep(float(0.0), float(-0.10), dir.y));
 
   const mat = new THREE.MeshBasicNodeMaterial({
     side: THREE.BackSide,
@@ -262,8 +310,9 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
     setNightOvercastTexture(t: THREE.Texture) { nightOverTexNode.value = t; },
     setNightStormTexture(t: THREE.Texture) { nightStormTexNode.value = t; },
     setEyeNight(base: boolean, next: boolean) { uEyeBase.value = base ? 1 : 0; uEyeNext.value = next ? 1 : 0; },
+    setPhysicalSkyTexture(t: THREE.Texture) { physSkyTexNode.value = t; },
     setMoonDir(v: THREE.Vector3) { uMoonDir.value.copy(v).normalize(); },
-    debug: { uClearSky, uDetail, uSunAmt, uFogAmt, uMixOver, uPhysK, uCity, uGlowA, uGlowB, uEyeBase } as unknown as Record<string, { value: unknown }>,
+    debug: { uClearSky, uDetail, uSunAmt, uFogAmt, uMixOver, uPhysK, uPhysLutOn, uPhotoClouds, uCity, uGlowA, uGlowB, uEyeBase } as unknown as Record<string, { value: unknown }>,
     update(dt: number, st: SkyState) {
       elapsed += dt;
       uTime.value = elapsed;
@@ -279,6 +328,8 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
       uDark.value = st.dark;
       uFlash.value = st.flash;
       uCity.value = st.city ?? 0;
+      uPhysLutOn.value = st.physLutOn ?? 0;
+      uPhotoClouds.value = st.photoClouds ?? 1;
       if (st.glowA) uGlowA.value.copy(st.glowA); else uGlowA.value.z = 0;
       if (st.glowB) uGlowB.value.copy(st.glowB); else uGlowB.value.z = 0;
     },

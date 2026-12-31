@@ -26,7 +26,7 @@ type Bindings = {
 };
 const STORAGE = 3, INDIRECT = 4;                                        // AttributeType in three's renderers/common/Constants.js
 
-export const fastBindingsState = { installed: false, enabled: true };
+export const fastBindingsState = { installed: false, enabled: true, strictAttrVersions: false };
 /** own: something in the drawn object's own group (not shared by the render) changed since this was last cleared; read by settledDraws.ts */
 export const bindingChanges = { own: false,
   /** set while a still object is checked: the uniform nodes that hold only its place, which need no comparing */
@@ -105,6 +105,29 @@ export function installFastBindings(renderer: unknown): boolean {
   if (REVISION !== '184') return false;
   const original = Object.getPrototypeOf(b)._update as Bindings['_update'];
   b._update = function (this: Bindings, g, all) { if (fastBindingsState.enabled) update.call(this, g, all); else original.call(this, g, all); };
+  // three r184 WebGPU Attributes.update() checks `data.version < attr.version || attr.usage === DynamicDrawUsage`,
+  // unconditionally calling queue.writeBuffer on 100% of every DynamicDrawUsage buffer on EVERY scene & shadow pass
+  // even when needsUpdate was never set (13.3 MB/frame in Apex!). Match WebGL2 by uploading strictly on version++!
+  const attrs = b.attributes as unknown as {
+    get?(a: unknown): { version?: number };
+    _getBufferAttribute?(a: unknown): { version: number };
+    backend?: { updateAttribute?(a: unknown): void };
+    update(a: unknown, type: number): void;
+  };
+  if (typeof attrs.get === 'function' && typeof attrs._getBufferAttribute === 'function' && typeof attrs.backend?.updateAttribute === 'function') {
+    const origAttrUpdate = attrs.update.bind(attrs);
+    attrs.update = function (a: unknown, type: number) {
+      if (!fastBindingsState.enabled) { origAttrUpdate(a, type); return; }
+      const data = attrs.get!(a);
+      if (data.version === undefined) { origAttrUpdate(a, type); return; }
+      const ba = attrs._getBufferAttribute!(a);
+      if (data.version < ba.version) {
+        attrs.backend!.updateAttribute!(a);
+        data.version = ba.version;
+      }
+    };
+    fastBindingsState.strictAttrVersions = true;
+  }
   fastBindingsState.installed = true;
   return true;
 }

@@ -12,6 +12,8 @@ export interface LeanWorldOptions {
   on: () => boolean;
   /** leave out what is smaller than this: radius over distance. 0.003 is about 5 pixels across at 1,000 pixels wide */
   tiny?: number | (() => number);
+  /** optional override for skipping matrix walks on hidden objects (defaults to `on`) */
+  sleep?: () => boolean;
 }
 export interface LeanWorld { enabled: boolean; /** left out in the last render */ readonly small: number; /** objects the matrix walk passed over in the last render */ readonly asleep: number }
 
@@ -27,20 +29,25 @@ export function placeForDrawing(scene: THREE.Object3D): void { ahead = true; try
 
 function install(): void {
   if (installed) return; installed = true;
-  const stock = THREE.Frustum.prototype.intersectsObject;
-  THREE.Frustum.prototype.intersectsObject = function (object: THREE.Object3D): boolean {
-    if (!eye) return stock.call(this, object);
+  const proto = THREE.Frustum.prototype as unknown as { intersectsObject(o: THREE.Object3D, c?: THREE.Camera): boolean };
+  const stock = proto.intersectsObject;
+  proto.intersectsObject = function (this: THREE.Frustum, object: THREE.Object3D, camera?: THREE.Camera): boolean {
+    if (!eye) return stock.call(this, object, camera);
     const o = object as Node3;
     if (o.boundingSphere !== undefined) { if (o.boundingSphere === null) o.computeBoundingSphere!(); sphere.copy(o.boundingSphere!); }
     else { if (o.geometry.boundingSphere === null) o.geometry.computeBoundingSphere(); sphere.copy(o.geometry.boundingSphere!); }
     sphere.applyMatrix4(o.matrixWorld);
     const d = sphere.center.distanceTo(eye), cut = o.userData.farCut as number | undefined;
     if (sphere.radius < d * limit || (cut !== undefined && d - sphere.radius > cut)) { small++; return false; }
-    return this.intersectsSphere(sphere);
+    if (!this.intersectsSphere(sphere)) return false;
+    return stock.call(this, object, camera);
   };
   const walk = THREE.Object3D.prototype.updateMatrixWorld;
   THREE.Object3D.prototype.updateMatrixWorld = function (this: Node3, force?: boolean): void {
-    if (sleeping && !this.visible && this.__pkSeen) {                       // placed once already: rays and look-ups on hidden things keep working
+    // Never sleep on THREE.LOD children: LOD.update(camera) toggles level visibility mid-render AFTER scene.updateMatrixWorld,
+    // so skipping a hidden LOD level leaves moving bodies (e.g. car shells) frozen behind their moving chassis!
+    const isLodChild = Boolean((this.parent as THREE.LOD | null)?.isLOD);
+    if (sleeping && !this.visible && this.__pkSeen && !isLodChild) {          // placed once already: rays and look-ups on hidden things keep working
       if (force || this.matrixWorldNeedsUpdate) this.__pkStale = true;
       asleep++; return;
     }
@@ -51,17 +58,20 @@ function install(): void {
 }
 
 /** Call once, after the renderer and the scene exist. `userData.farCut` on a mesh: metres beyond which it is left out whatever its size. */
-export function installLeanWorld(renderer: THREE.WebGLRenderer, { scene, on, tiny = 0.003 }: LeanWorldOptions): LeanWorld {
+export function installLeanWorld(renderer: THREE.WebGLRenderer, { scene, on, tiny = 0.003, sleep }: LeanWorldOptions): LeanWorld {
   install();
   const state = { enabled: true, small: 0, asleep: 0 }, at = new THREE.Vector3(), draw = renderer.render, place = scene.updateMatrixWorld;
+  const canSleep = sleep ?? on;
   let rendering = false;
   scene.updateMatrixWorld = function (force?: boolean): void {
-    sleeping = !force && (rendering || (ahead && state.enabled && on())); asleep = 0;
+    sleeping = !force && ((rendering || ahead) && state.enabled && canSleep()); asleep = 0;
     try { place.call(scene, force); } finally { if (sleeping) state.asleep = asleep; sleeping = false; }
   };
   renderer.render = function (this: THREE.WebGLRenderer, s: THREE.Object3D, camera: THREE.Camera): void {
-    if (s !== scene || eye || !state.enabled || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera || !on()) { draw.call(renderer, s, camera); return; }
-    eye = at.setFromMatrixPosition(camera.matrixWorld); limit = typeof tiny === 'function' ? tiny() : tiny; small = 0; rendering = true;
+    if (s !== scene || eye || !state.enabled || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) { draw.call(renderer, s, camera); return; }
+    const cullTiny = on();
+    if (cullTiny) { eye = at.setFromMatrixPosition(camera.matrixWorld); limit = typeof tiny === 'function' ? tiny() : tiny; }
+    small = 0; rendering = true;
     try { draw.call(renderer, s, camera); } finally { eye = null; rendering = false; state.small = small; }
   };
   return state;

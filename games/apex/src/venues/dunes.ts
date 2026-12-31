@@ -75,6 +75,7 @@ export function buildDuneField(D: MotoDesign, meshH: (x: number, z: number) => n
   for (let j = 0; j < nz - 1; j++) s.join(rows[j], rows[j + 1], nx, false);           // rows run +z, columns +x: this winding faces up
   const mesh = s.mesh(venueMats().sand, 'Dune Sea dune field');
   mesh.castShadow = true;
+  mesh.userData.maxDist = 4200;
   return {
     mesh, surface: sheetY, dune: (x, z) => (x < x0 || x > x1 || z < z0 || z > z1 ? 0 : dune(x, z)),
     onSand: (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1 && env(x, z) > 0.34,

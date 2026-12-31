@@ -155,7 +155,12 @@ export class SimLayer {
     this.t += dt;
     streetCars()?.updateParked(cam);
     this.rail?.update(this.t, dt, cam);
-    this.airport?.update(this.t, dt, cam);
+    if (this.airport) {
+      // Distance-cull Halcyon Airport's terminals, hangars & parked jets when driving > 3.2 km away (e.g. Downtown Ironport)
+      const airportNear = Math.hypot(cam.x - CENTRE[0], cam.z - CENTRE[1]) < 3200;
+      if (this.airport.group.visible !== airportNear) this.airport.group.visible = airportNear;
+      if (airportNear) this.airport.update(this.t, dt, cam);
+    }
     // During closed-circuit races when public traffic is hidden, throttle background traffic stepping to 15 Hz so it never competes with race-start frame times
     if (!this.trafficVisible || this.carBuckets.size === 0) {
       this.stepAcc += dt;

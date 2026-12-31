@@ -72,7 +72,7 @@ const lookKey = (mat: THREE.Material): string => {
   return ['std', s.color.getHex(), s.roughness, s.metalness, s.emissive.getHex(), s.emissiveIntensity, s.vertexColors, s.side, s.envMapIntensity].join();
 };
 
-interface Shell { mesh: THREE.Mesh; src: THREE.Mesh[]; m: THREE.Matrix4[]; used: number[][] }
+interface Shell { mesh: THREE.Mesh; src: THREE.Mesh[]; m: THREE.Matrix4[]; used: number[][]; off: number[]; ver: number[] }
 
 /** `meshes` as one mesh per material (and flags), in `frame`'s space */
 function* joinMeshes(meshes: THREE.Mesh[], frame: THREE.Object3D): Generator<void, Shell[]> {
@@ -89,7 +89,11 @@ function* joinMeshes(meshes: THREE.Mesh[], frame: THREE.Object3D): Generator<voi
     const a = src[0], mesh = new THREE.Mesh(j.geo, a.material);
     mesh.name = 'shut-shell'; mesh.castShadow = a.castShadow; mesh.receiveShadow = a.receiveShadow; mesh.renderOrder = a.renderOrder; mesh.frustumCulled = a.frustumCulled;
     for (const f of ['lining', 'cabinLiner', 'zone']) if (a.userData[f] !== undefined) mesh.userData[f] = a.userData[f];
-    out.push({ mesh, src, m, used: j.used });
+    const off: number[] = [];
+    let curOff = 0;
+    for (let i = 0; i < j.used.length; i++) { off.push(curOff); curOff += j.used[i].length; }
+    const ver = src.map((x) => (x.geometry.getAttribute('position') as THREE.BufferAttribute).version);
+    out.push({ mesh, src, m, used: j.used, off, ver });
   }
   return out;
 }
@@ -155,30 +159,91 @@ export class PanelFold {
   /** a view that works on the real panels (the x-ray) keeps them out while it is on */
   hold(on: boolean): void { this.held = on; if (on && this.joined) this.show(false); }
 
-  /** dents (carKit), the simulation's crush (crashFx) and a repair all write the real panels' vertices: when any has, the joined shell takes them over */
+  /** dents (carKit), the simulation's crush (crashFx) and a repair all write the real panels' vertices: when any has, only the changed panel slice is copied over */
   private follow(): void {
     let v = 0;
-    for (const s of this.shells) for (const m of s.src) v += (m.geometry.getAttribute('position') as THREE.BufferAttribute).version;
+    for (let si = 0; si < this.shells.length; si++) {
+      const src = this.shells[si].src;
+      for (let k = 0; k < src.length; k++) v += (src[k].geometry.getAttribute('position') as THREE.BufferAttribute).version;
+    }
     if (v === this.seen) return;
     const first = this.seen < 0; this.seen = v;
-    if (!first) this.refresh();
+    if (first) {
+      for (const s of this.shells) for (let k = 0; k < s.src.length; k++) s.ver[k] = (s.src[k].geometry.getAttribute('position') as THREE.BufferAttribute).version;
+      return;
+    }
+    this.refreshDirty();
   }
 
-  private refresh(): void {
-    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
-    for (const s of this.shells) {
-      const P = s.mesh.geometry.getAttribute('position') as THREE.BufferAttribute, N = s.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
-      let o = 0;
-      s.src.forEach((m, k) => {
-        const p = m.geometry.getAttribute('position'), n = N && m.geometry.getAttribute('normal'); nm.getNormalMatrix(s.m[k]);
-        for (const i of s.used[k]) {
-          v.fromBufferAttribute(p, i).applyMatrix4(s.m[k]); P.setXYZ(o, v.x, v.y, v.z);
-          if (N && n) { v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize(); N.setXYZ(o, v.x, v.y, v.z); }
-          o++;
+  private refreshDirty(): void {
+    const nm = new THREE.Matrix3();
+    for (let si = 0; si < this.shells.length; si++) {
+      const s = this.shells[si];
+      let minVert = Infinity, maxVert = -1;
+      let P: THREE.BufferAttribute | null = null, N: THREE.BufferAttribute | undefined;
+      let pDst: Float32Array | null = null, nDst: Float32Array | null = null;
+      for (let k = 0; k < s.src.length; k++) {
+        const m = s.src[k];
+        const p = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+        if (p.version === s.ver[k]) continue;
+        s.ver[k] = p.version;
+        if (!P) {
+          P = s.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+          N = s.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+          pDst = P.array instanceof Float32Array ? P.array : null;
+          nDst = N && N.array instanceof Float32Array ? N.array : null;
         }
-      });
-      P.needsUpdate = true; if (N) N.needsUpdate = true;
-      s.mesh.geometry.computeBoundingSphere();
+        const used = s.used[k];
+        const off = s.off[k];
+        if (!used.length) continue;
+        if (off < minVert) minVert = off;
+        if (off + used.length - 1 > maxVert) maxVert = off + used.length - 1;
+        const me = s.m[k].elements;
+        const m0 = me[0], m1 = me[1], m2 = me[2], m4 = me[4], m5 = me[5], m6 = me[6], m8 = me[8], m9 = me[9], m10 = me[10], m12 = me[12], m13 = me[13], m14 = me[14];
+        const n = N ? (m.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined) : undefined;
+        let n0 = 1, n1 = 0, n2 = 0, n3 = 0, n4 = 1, n5 = 0, n6 = 0, n7 = 0, n8 = 1;
+        if (N && n) {
+          nm.getNormalMatrix(s.m[k]);
+          const ne = nm.elements;
+          n0 = ne[0]; n1 = ne[1]; n2 = ne[2]; n3 = ne[3]; n4 = ne[4]; n5 = ne[5]; n6 = ne[6]; n7 = ne[7]; n8 = ne[8];
+        }
+        const pSrc = !p.isInterleavedBufferAttribute && p.array instanceof Float32Array ? p.array : null;
+        const nSrc = n && !n.isInterleavedBufferAttribute && n.array instanceof Float32Array ? n.array : null;
+        if (pDst && pSrc && (!N || !n || (nDst && nSrc))) {
+          for (let j = 0; j < used.length; j++) {
+            const idx3 = used[j] * 3, dst3 = (off + j) * 3;
+            const px = pSrc[idx3], py = pSrc[idx3 + 1], pz = pSrc[idx3 + 2];
+            pDst[dst3] = m0 * px + m4 * py + m8 * pz + m12;
+            pDst[dst3 + 1] = m1 * px + m5 * py + m9 * pz + m13;
+            pDst[dst3 + 2] = m2 * px + m6 * py + m10 * pz + m14;
+            if (nDst && nSrc) {
+              const nx = nSrc[idx3], ny = nSrc[idx3 + 1], nz = nSrc[idx3 + 2];
+              let rx = n0 * nx + n3 * ny + n6 * nz;
+              let ry = n1 * nx + n4 * ny + n7 * nz;
+              let rz = n2 * nx + n5 * ny + n8 * nz;
+              const invLen = 1 / (Math.hypot(rx, ry, rz) || 1);
+              nDst[dst3] = rx * invLen; nDst[dst3 + 1] = ry * invLen; nDst[dst3 + 2] = rz * invLen;
+            }
+          }
+        } else {
+          for (let j = 0; j < used.length; j++) {
+            const i = used[j], o = off + j;
+            const px = p.getX(i), py = p.getY(i), pz = p.getZ(i);
+            P.setXYZ(o, m0 * px + m4 * py + m8 * pz + m12, m1 * px + m5 * py + m9 * pz + m13, m2 * px + m6 * py + m10 * pz + m14);
+            if (N && n) {
+              const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+              const rx = n0 * nx + n3 * ny + n6 * nz, ry = n1 * nx + n4 * ny + n7 * nz, rz = n2 * nx + n5 * ny + n8 * nz;
+              const invLen = 1 / (Math.hypot(rx, ry, rz) || 1);
+              N.setXYZ(o, rx * invLen, ry * invLen, rz * invLen);
+            }
+          }
+        }
+      }
+      if (P && maxVert >= minVert) {
+        const span = (maxVert - minVert + 1) * 3;
+        P.clearUpdateRanges(); P.addUpdateRange(minVert * 3, span); P.needsUpdate = true;
+        if (N) { N.clearUpdateRanges(); N.addUpdateRange(minVert * 3, span); N.needsUpdate = true; }
+      }
     }
   }
 }

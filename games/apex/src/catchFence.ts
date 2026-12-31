@@ -36,7 +36,9 @@ function fenceParts(runs: FencePoint[][]): THREE.Group {
     for (let i = 0; i < run.length; i++) {
       const p = run[i], next = run[Math.min(i + 1, run.length - 1)], prev = run[Math.max(0, i - 1)];
       const tangent = new THREE.Vector3(next.x - prev.x, 0, next.z - prev.z).normalize();
-      const normal = new THREE.Vector3(-tangent.z, 0, tangent.x);
+      // Left-hand normal of run direction points INWARD over the racing surface (FIA/IndyCar debris catch-fence standard:
+      // angled top cant deflects airborne debris back down onto the track, never outward into spectators).
+      const normal = new THREE.Vector3(tangent.z, 0, -tangent.x);
       const foot = [p.x, p.y + 0.85, p.z];
       const shoulder = [p.x, p.y + 3.65, p.z];
       const tip = [p.x + normal.x * 0.5, p.y + 4.4, p.z + normal.z * 0.5];
@@ -87,6 +89,9 @@ function fenceParts(runs: FencePoint[][]): THREE.Group {
   // blended, not alpha-tested: a 3 px wire cut at 0.45 aliased into moire close up and, once the mips averaged the mesh under the cut, the fence
   // blinked out in a crawling band. Blended, the mipmapped wire fades to the faint grey veil a real catch fence is at distance.
   const cut = typeof location !== 'undefined' && location.search.includes('fenceaa=0');   // ?fenceaa=0: the old alpha-tested mesh
-  group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture, transparent: !cut, depthWrite: cut, forceSinglePass: true, alphaTest: cut ? 0.45 : 0.02, side: THREE.DoubleSide, roughness: 0.58, metalness: 0.65 })));
+  const wireMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture, transparent: !cut, depthWrite: cut, forceSinglePass: true, alphaTest: cut ? 0.45 : 0.02, side: THREE.DoubleSide, roughness: 0.58, metalness: 0.65 }));
+  group.add(wireMesh);
+  // Keep circuit catch-fencing & footings permanently resident (exempt from NearOnly mid-race slicing/swapping so fences never pop in or out!)
+  group.traverse((o) => { o.userData.nearOnly = true; });
   return group;
 }

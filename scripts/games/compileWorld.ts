@@ -28,8 +28,11 @@ try {
   const { manifest, files } = compileLevel({ gameId: plan.gameId, level: plan.level, cellSize: plan.cellSize, key, inputs }, plan.layers);
   const { pointer, pack } = buildStreamPack({ gameId: plan.gameId, files, bootGlobs: ['world/**/level.json'] });
   fs.mkdirSync(out, { recursive: true });
-  // on Windows a server that is reading a file can hold it for a moment; the old pack goes last, so a compile that stops half way leaves a level that works
-  const put = async (name: string, data: string | Uint8Array): Promise<void> => { for (let k = 0; ; k++) try { fs.writeFileSync(path.join(out, name), data); return; } catch (e) { if (k > 40) throw e; await new Promise((r) => setTimeout(r, 500)); } };
+  // on Windows a mapped file cannot be opened O_TRUNC in place (errno -4094); write to a sibling temp file and rename atomically
+  const put = async (name: string, data: string | Uint8Array): Promise<void> => {
+    const dest = path.join(out, name), tmp = `${dest}.tmp-${process.pid}`;
+    for (let k = 0; ; k++) try { fs.writeFileSync(tmp, data); fs.renameSync(tmp, dest); return; } catch (e) { try { fs.unlinkSync(tmp); } catch { /* ignore */ } if (k > 40) throw e; await new Promise((r) => setTimeout(r, 500)); }
+  };
   await put(pointer.pack, pack); await put('level.json', JSON.stringify(manifest)); await put('stream.json', JSON.stringify(pointer));
   for (const f of fs.readdirSync(out)) if (/^[0-9a-f]{32}\.pjpk$/.test(f) && f !== pointer.pack) try { fs.unlinkSync(path.join(out, f)); } catch { console.log('the last pack is in use, left in place:', f); }
   if (arg('plan')) fs.writeFileSync(arg('plan'), JSON.stringify(plan));

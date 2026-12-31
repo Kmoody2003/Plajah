@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import { getArchWallTint, getPhotorealTexSpec, getWallSet, WALL_SETS } from '../../../playkit/parts/photorealArchMaterials';
 import type { PartMaterial } from '../../../playkit/parts/materials';
 import { buildPJWorld, pjWorldReady, type PJMaterial, type PJWorld, type PJWorldPart } from '../../../playkit/world/pjworld/format';
+import { PJBuildPool } from '../../../playkit/world/pjworld/buildPool';
 import { PJWorldRenderer, type PJTextureSet } from '../../../playkit/world/pjworld/renderer';
 import { gpuDevice, hostPJWorld, type PJThreeHost } from '../../../playkit/world/pjworld/threeHost';
 import type { TowerWaveResult } from './ironportTowerMeshBuilder';
@@ -41,18 +42,41 @@ export function releaseArchImages(): void { for (const p of images.values()) voi
 
 export interface HostedTowerWave { host: PJThreeHost; world: PJWorld; renderer: PJWorldRenderer; buildMs: number }
 
+let towerPool: PJBuildPool | null = null;
+let towerPoolRefs = 0;
+
 /**
  * One wave of tower chunks (ironportTowerMeshBuilder.ts: one chunk per material per cell) drawn by the Plajah renderer inside three's frame instead of
  * as three meshes. Each chunk is one object; its clusters are culled one by one on the GPU.
+ * Clustering runs off the main thread in a PJBuildPool worker in parallel with texture decoding, avoiding multi-second boot freezes.
  */
 export async function hostTowerWave(renderer: THREE.WebGPURenderer, name: string, res: TowerWaveResult, allowShadow: boolean, lights: { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight },
   opts: { textureSize: number; anisotropy: number }): Promise<HostedTowerWave> {
-  await pjWorldReady;
   const t0 = performance.now(), pm = new Map(res.materials.map((m) => [m.id, m]));
   const parts: PJWorldPart[] = res.chunks.map((c) => ({ object: `${c.suffix}-${c.key}`, level: 0, material: c.matId, castShadow: allowShadow && archCastsShadow(c.matId), positions: c.positions, normals: c.normals, indices: c.indices }));
-  const used = [...new Set(parts.map((p) => p.material))], world = buildPJWorld(name, parts, used.map((id) => toPJMaterial(id, pm.get(id))));
-  const sets = new Map(await Promise.all([...new Set(world.materials.map((m) => m.textureSet))].map(async (s) => [s, await loadArchTextureSet(s, opts.textureSize)] as const)));
-  const ours = new PJWorldRenderer(gpuDevice(renderer), world, sets, opts), host = hostPJWorld(renderer, ours, lights);
-  host.object.name = `pjworld-${name}`;
-  return { host, world, renderer: ours, buildMs: Math.round(performance.now() - t0) };
+  const used = [...new Set(parts.map((p) => p.material))], mats = used.map((id) => toPJMaterial(id, pm.get(id)));
+  const texPromise = Promise.all([...new Set(mats.map((m) => m.textureSet))].map(async (s) => [s, await loadArchTextureSet(s, opts.textureSize)] as const));
+  let world: PJWorld;
+  try {
+    if (!towerPool) towerPool = new PJBuildPool(1);
+    towerPoolRefs++;
+    try {
+      const [w, entries] = await Promise.all([towerPool.build(name, parts, mats), texPromise]);
+      world = w;
+      const sets = new Map(entries);
+      const ours = await PJWorldRenderer.createAsync(gpuDevice(renderer), world, sets, opts, 2), host = hostPJWorld(renderer, ours, lights);
+      host.object.name = `pjworld-${name}`;
+      return { host, world, renderer: ours, buildMs: Math.round(performance.now() - t0) };
+    } finally {
+      towerPoolRefs--;
+      if (towerPoolRefs === 0 && towerPool) { towerPool.dispose(); towerPool = null; }
+    }
+  } catch {
+    await pjWorldReady;
+    world = buildPJWorld(name, parts, mats);
+    const sets = new Map(await texPromise);
+    const ours = await PJWorldRenderer.createAsync(gpuDevice(renderer), world, sets, opts, 2), host = hostPJWorld(renderer, ours, lights);
+    host.object.name = `pjworld-${name}`;
+    return { host, world, renderer: ours, buildMs: Math.round(performance.now() - t0) };
+  }
 }

@@ -21,13 +21,28 @@ export interface PJView {
   range?: { eye: [number, number, number]; view: number; shadow: number };
 }
 
+/** six inward planes (xyz normal, w distance) of a WebGPU clip volume; normalised, written into `out` at `offset` */
+export function frustumPlanesInto(m: ArrayLike<number>, out: Float32Array, offset = 0): Float32Array {
+  const m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+  const m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7];
+  const m8 = m[8], m9 = m[9], m10 = m[10], m11 = m[11];
+  const m12 = m[12], m13 = m[13], m14 = m[14], m15 = m[15];
+  const put = (k: number, a: number, b: number, c: number, d: number): void => {
+    const l = Math.hypot(a, b, c) || 1, o = offset + k * 4;
+    out[o] = a / l; out[o + 1] = b / l; out[o + 2] = c / l; out[o + 3] = d / l;
+  };
+  put(0, m3 + m0, m7 + m4, m11 + m8, m15 + m12);
+  put(1, m3 - m0, m7 - m4, m11 - m8, m15 - m12);
+  put(2, m3 + m1, m7 + m5, m11 + m9, m15 + m13);
+  put(3, m3 - m1, m7 - m5, m11 - m9, m15 - m13);
+  put(4, m2, m6, m10, m14);
+  put(5, m3 - m2, m7 - m6, m11 - m10, m15 - m14);
+  return out;
+}
+
 /** six inward planes (xyz normal, w distance) of a WebGPU clip volume; normalised */
 export function frustumPlanes(m: ArrayLike<number>): Float32Array {
-  const r = (i: number): number[] => [m[i], m[4 + i], m[8 + i], m[12 + i]], x = r(0), y = r(1), z = r(2), w = r(3), out = new Float32Array(24);
-  const put = (k: number, p: number[]): void => { const l = Math.hypot(p[0], p[1], p[2]) || 1; out.set(p.map((v) => v / l), k * 4); };
-  put(0, w.map((v, i) => v + x[i])); put(1, w.map((v, i) => v - x[i])); put(2, w.map((v, i) => v + y[i])); put(3, w.map((v, i) => v - y[i]));
-  put(4, z); put(5, w.map((v, i) => v - z[i]));
-  return out;
+  return frustumPlanesInto(m, new Float32Array(24), 0);
 }
 
 /** the coarsest level whose error stays under the limit; the same answer for every cluster of the object, so levels never mix */

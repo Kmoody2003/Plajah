@@ -38,5 +38,5 @@ try {
   for (const x of v) console.log(`${x.ok ? 'ok    ' : 'FAILED'} ${x.name}: ${x.got ?? 'not measured'} (${x.limit}${x.goal !== undefined ? `; goal ${x.goal}` : ''})`);
   for (const [n, x] of Object.entries(numbers)) if (!limits[n]) console.log(`       ${n}: ${x}`);
   const failed = v.filter((x) => !x.ok).map((x) => `${x.name} ${x.got ?? 'not measured'}, ${x.limit}`), receipt: Receipt = { game, files, passed: !failed.length, at: new Date().toISOString(), numbers, failed };
-  if (extra) console.log('a trial with ' + extra + ': no receipt'); else fs.writeFileSync(receiptPath(game), JSON.stringify(receipt, null, 2) + '\n'); console.log(failed.length ? `${game} may not be published yet` : `${game} may be published`); process.exitCode = failed.length ? 1 : 0;
+  if (extra) console.log('a trial with ' + extra + ': no receipt'); else { const dest = receiptPath(game), tmp = `${dest}.tmp-${process.pid}`; fs.writeFileSync(tmp, JSON.stringify(receipt, null, 2) + '\n'); fs.renameSync(tmp, dest); } console.log(failed.length ? `${game} may not be published yet` : `${game} may be published`); process.exitCode = failed.length ? 1 : 0;
 } finally { closeServer(); }
