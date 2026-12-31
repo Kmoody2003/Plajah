@@ -154,7 +154,7 @@ export const ProductionRoomView: React.FC<ProductionRoomViewProps> = ({
   const TABS: Array<{ id: ProductionRoomTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: string }> = [
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
     { id: 'ASSETS', label: 'Assets & Review', icon: FolderKanban },
-    { id: 'BOARD', label: 'Tela Board', icon: PenTool, badge: detail.boards.length > 1 ? String(detail.boards.length) : undefined },
+    { id: 'BOARD', label: 'Tutto Board', icon: PenTool, badge: detail.boards.length > 1 ? String(detail.boards.length) : undefined },
     { id: 'STAGE', label: 'Studio & Live', icon: Radio, badge: room.activeSession ? 'LIVE' : undefined },
     { id: 'PEOPLE', label: 'People & Scope', icon: Users, badge: String(room.memberUids?.length || 1) },
   ];
@@ -306,7 +306,7 @@ export const ProductionRoomView: React.FC<ProductionRoomViewProps> = ({
         )}
 
         {tab === 'BOARD' && (
-          <Suspense fallback={<div className="h-full flex items-center justify-center text-xs text-white/50"><Loader2 className="w-4 h-4 animate-spin mr-2" /> Opening Tela board...</div>}>
+          <Suspense fallback={<div className="h-full flex items-center justify-center text-xs text-white/50"><Loader2 className="w-4 h-4 animate-spin mr-2" /> Opening Tutto board...</div>}>
             <RoomBoardTab
               room={room}
               boards={detail.boards}

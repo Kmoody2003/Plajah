@@ -354,7 +354,7 @@ function TeamTab({ ws, commit, uid }: { ws: WS; commit: (n: EventWorkspace) => P
 function ContractsTab({ ws }: { ws: WS }) {
   return (
     <div className="mx-auto max-w-2xl space-y-3 p-4">
-      {ws.contracts.length ? <ul className="space-y-1.5">{ws.contracts.map(c => <li key={c.id} className="flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-[12px]"><FileSignature size={12} className="text-white/45" />{c.title}<span className="text-white/40">· {c.party}</span><span className="ml-auto text-[10px] font-bold text-white/60">{c.status.toLowerCase()}</span></li>)}</ul> : <Empty>Venue, vendor and client contracts for this event will be sent and signed here with Tela Sign (audit trail, passkey seal, public verification), with deposits tied to the budget.</Empty>}
+      {ws.contracts.length ? <ul className="space-y-1.5">{ws.contracts.map(c => <li key={c.id} className="flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-[12px]"><FileSignature size={12} className="text-white/45" />{c.title}<span className="text-white/40">· {c.party}</span><span className="ml-auto text-[10px] font-bold text-white/60">{c.status.toLowerCase()}</span></li>)}</ul> : <Empty>Venue, vendor and client contracts for this event will be sent and signed here with Tutto Sign (audit trail, passkey seal, public verification), with deposits tied to the budget.</Empty>}
     </div>
   );
 }

@@ -33,7 +33,7 @@ export interface ForgePushDescriptor {
 
 export const FORGE_PUSH_TARGETS: ForgePushDescriptor[] = [
   { id: 'photos', label: 'Photos Library', blurb: 'Save to private archive', supports: ['image', 'video'] },
-  { id: 'tela', label: 'Tutto (Tela)', blurb: 'Open as editable layers', supports: ['image'] },
+  { id: 'tela', label: 'Tutto', blurb: 'Open as editable layers', supports: ['image'] },
   { id: 'lorea', label: 'Lorea Comics', blurb: 'Drop into comic panel', supports: ['image'] },
   { id: 'fabula', label: 'Fabula Timeline', blurb: 'Add clip to video track', supports: ['image', 'video', 'audio'] },
   { id: 'chora', label: 'Chora Studio', blurb: 'Cover art or audio stem', supports: ['image', 'audio'] },
@@ -81,7 +81,7 @@ export async function pushForgeAsset(
 
   if (target === 'tela') {
     startTelaProject(output, title);
-    return { ok: true, message: 'Opening in Tutto (Tela)…' };
+    return { ok: true, message: 'Opening in Tutto…' };
   }
 
   if (target === 'fabula') {

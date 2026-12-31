@@ -61,7 +61,7 @@ export default function ReviewPanel({ plan, onChange, signedIn, onStartMeeting, 
           <Section title="Share a version">
             <input className={inputCls} placeholder="What changed? (e.g. moved bar, 12 more seats)" value={note} onChange={e => setNote(e.target.value)} />
             <Btn kind="primary" className="w-full" disabled={!!busy || (!!st.latest && !dirty)} onClick={() => run('Publishing…', async () => { const s = await svc(); await s.publishVersion(roomId, plan, note, st.latest); setNote(''); })}><GitCommit size={12} /> Publish v{(st.latest?.number || 0) + 1} to the thread</Btn>
-            <p className="text-[10px] text-white/35">Posts a native Tela document (plan + materials + rule check) and the change list. Everyone in the thread can open it in Tela.</p>
+            <p className="text-[10px] text-white/35">Posts a native Tutto document (plan + materials + rule check) and the change list. Everyone in the thread can open it in Tutto.</p>
           </Section>
 
           <Section title="Files">

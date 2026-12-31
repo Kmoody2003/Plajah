@@ -56,7 +56,7 @@ export function CheckPanel({ report, onFocus, consistency }: { report: CheckRepo
         <Section title="Consistency" right={<span className="font-mono text-[10px] text-white/40" title="Plan fingerprint — versions, exports and renders carry it">#{consistency.fingerprint}</span>}>
           <div className={`rounded-xl border p-2.5 text-[11px] ${consistency.mismatches.length || consistency.errors.length ? 'border-red-500/30 bg-red-500/5 text-red-200' : 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200'}`}>
             {consistency.mismatches.length === 0 && consistency.errors.length === 0
-              ? 'One source of truth: crew sheet, materials list, Tela document and 3D all match the plan.'
+              ? 'One source of truth: crew sheet, materials list, Tutto document and 3D all match the plan.'
               : <ul className="space-y-0.5">{consistency.errors.map((e, k) => <li key={`e${k}`}>{e}</li>)}{consistency.mismatches.map((m, k) => <li key={k}>{m.artifact}: {m.detail} ({m.found} vs {m.expected})</li>)}</ul>}
           </div>
           {consistency.repairs.length > 0 && <p className="text-[10px] text-white/45">Auto-repaired on the last change: {consistency.repairs.slice(0, 3).join(' · ')}</p>}

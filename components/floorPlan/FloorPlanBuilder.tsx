@@ -207,7 +207,7 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
         <Btn onClick={() => download(`${slug(plan)}.svg`, planToSvg(plan, { width: 2000 }), 'image/svg+xml')} title="To-scale diagram"><Download size={12} /> SVG</Btn>
         <Btn onClick={() => download(`${slug(plan)}.dxf`, planToDxf(plan), 'application/dxf')} title="CAD drawing (DXF, feet, AIA layers) for AutoCAD / Vectorworks / Vivien"><Download size={12} /> DXF</Btn>
         {view !== '2D' && <Btn onClick={async () => { try { if (glb.current) download(`${slug(plan)}.glb`, await glb.current(), 'model/gltf-binary'); } catch (e: any) { setToast(e?.message || 'GLB export failed.'); } }} title="3D model (glTF binary) for Blender, Unreal, Vectorworks, AR"><Download size={12} /> GLB</Btn>}
-        <Btn onClick={openInTela} title="Open as a Tela document"><FileText size={12} /> Tela</Btn>
+        <Btn onClick={openInTela} title="Open as a Tutto document"><FileText size={12} /> Tutto</Btn>
         <button type="button" onClick={() => setRight('CHECK')} className={`rounded-full px-2.5 py-1 text-[10px] font-black ${errors ? 'bg-red-500/20 text-red-300' : warns ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}`}>{errors ? `${errors} issue${errors > 1 ? 's' : ''}` : warns ? `${warns} warning${warns > 1 ? 's' : ''}` : 'All checks pass'}</button>
       </header>
 

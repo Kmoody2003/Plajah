@@ -239,7 +239,7 @@ export const RoomScopePanel: React.FC<RoomScopePanelProps> = ({
               <UserPlus className="w-4 h-4 text-small-orange" /> Invite Collaborators
             </h3>
             <p className="text-xs text-white/50 mt-0.5">
-              Invited people (including external guests) can chat, upload, record, edit the Tela board, and review inside this room only—isolated from the rest of your org.
+              Invited people (including external guests) can chat, upload, record, edit the Tutto board, and review inside this room only—isolated from the rest of your org.
             </p>
           </div>
           <div className="relative">
@@ -354,7 +354,7 @@ export const RoomScopePanel: React.FC<RoomScopePanelProps> = ({
             Your Content Alerts
           </h3>
           <p className="text-xs text-white/50">
-            Get notified when teammates upload assets, save recordings, share Tela board checkpoints, or request reviews.
+            Get notified when teammates upload assets, save recordings, share Tutto board checkpoints, or request reviews.
           </p>
           <div className="flex flex-col gap-1.5">
             {([

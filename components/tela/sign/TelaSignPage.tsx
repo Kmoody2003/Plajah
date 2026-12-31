@@ -141,7 +141,7 @@ function documentPages(v: SignerView): React.ReactNode[] {
     <div key={i} className="h-full flex flex-col">
       <div className="flex items-center justify-between gap-3 border-b border-black/10 pb-[2%]"><b>{v.sender.org || v.sender.name}</b><span className="text-black/50">{all.length > 1 ? `Page ${i + 1} of ${all.length}` : v.title}</span></div>
       <p className="mt-[2.5%] whitespace-pre-line" style={{ lineHeight: 1.45 }}>{t}</p>
-      <p className="mt-auto text-black/35" style={{ fontSize: '0.7em' }}>Document {v.docHash.slice(0, 16)}… · Tela Sign</p>
+      <p className="mt-auto text-black/35" style={{ fontSize: '0.7em' }}>Document {v.docHash.slice(0, 16)}… · Tutto Sign</p>
     </div>
   ));
   const paras = (v.body?.text ?? '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);

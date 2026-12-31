@@ -134,7 +134,7 @@ export const ArticleDesk: React.FC<Props> = (p) => {
           <>
             <section className="flex flex-col gap-2">
               <h3 className="pj-eyebrow">Page layout</h3>
-              {noTemplates && <p className="text-xs rounded-xl p-2" style={{ background: 'rgba(255,255,255,.05)', color: 'var(--on-surface-variant)' }}>No article templates are in the Tela gallery yet, so this article uses the built-in masthead. When article templates are added they appear here automatically.</p>}
+              {noTemplates && <p className="text-xs rounded-xl p-2" style={{ background: 'rgba(255,255,255,.05)', color: 'var(--on-surface-variant)' }}>No article templates are in the Tutto gallery yet, so this article uses the built-in masthead. When article templates are added they appear here automatically.</p>}
               <div className="grid grid-cols-2 gap-2">
                 <TemplateCard label="Built-in masthead" palette={['#FBF8F2', '#16130F', '#B3261E']} selected={!p.templateId} onClick={() => p.setTemplateId('')} />
                 {catalog.map(t => <TemplateCard key={t.id} label={t.name} palette={t.palette} t={t} selected={p.templateId === t.id} onClick={() => p.setTemplateId(t.id)} />)}

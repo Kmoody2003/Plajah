@@ -498,7 +498,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
           <Layers size={44} className="text-small-orange mb-4" />
           <h2 className="text-2xl font-black uppercase tracking-tighter mb-2">Production Rooms</h2>
           <p className="text-[11px] font-bold text-white/40 max-w-sm leading-relaxed">
-            Pick a Production Room on the left—or open your default private room to chat, manage assets with Content HQ review, sketch on a Tela board, and record audio or video.
+            Pick a Production Room on the left—or open your default private room to chat, manage assets with Content HQ review, sketch on a Tutto board, and record audio or video.
           </p>
         </div>
       );
@@ -743,7 +743,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
           <Layers size={44} className="text-small-orange mb-4" />
           <h2 className="text-2xl font-black uppercase tracking-tighter mb-2">Production Rooms</h2>
           <p className="text-[11px] font-bold text-white/40 max-w-sm leading-relaxed">
-            Pick a Production Room on the left—or open your default private room to chat, manage assets with Content HQ review, sketch on a Tela board, and record audio or video.
+            Pick a Production Room on the left—or open your default private room to chat, manage assets with Content HQ review, sketch on a Tutto board, and record audio or video.
           </p>
         </div>
       );

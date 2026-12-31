@@ -649,7 +649,7 @@ export const ProductionLiveStage: React.FC<ProductionLiveStageProps> = ({
                 {mode === 'VIDEO' ? 'Live Video Discussion Stage' : 'Live Audio Discussion Podium'}
               </h3>
               <p className="text-xs text-white/55 mt-1 leading-relaxed">
-                Scoped directly to <strong>{room.title}</strong> ({room.visibility.replace('_', ' ')}). Present live Tela documents, share your screen, raise hands, and record straight into Room Assets.
+                Scoped directly to <strong>{room.title}</strong> ({room.visibility.replace('_', ' ')}). Present live Tutto documents, share your screen, raise hands, and record straight into Room Assets.
               </p>
             </div>
             {room.activeSession && (
@@ -699,7 +699,7 @@ export const ProductionLiveStage: React.FC<ProductionLiveStageProps> = ({
             <div className={`flex-1 min-h-0 grid gap-4 ${liveDoc.active ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
               {liveDoc.active && (
                 <div className="min-h-[340px] rounded-3xl overflow-hidden border border-white/15 flex flex-col">
-                  <Suspense fallback={<div className="p-6 text-xs text-white/50">Loading live Tela document...</div>}>
+                  <Suspense fallback={<div className="p-6 text-xs text-white/50">Loading live Tutto document...</div>}>
                     <LiveDocStage src={liveDoc} />
                   </Suspense>
                 </div>
@@ -803,7 +803,7 @@ export const ProductionLiveStage: React.FC<ProductionLiveStageProps> = ({
                   onClick={() => setShowDocPicker(true)}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white"
                 >
-                  <FileText className="w-4 h-4 text-small-orange" /> Present Tela Doc
+                  <FileText className="w-4 h-4 text-small-orange" /> Present Tutto Doc
                 </button>
               )}
 

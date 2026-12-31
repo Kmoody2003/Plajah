@@ -165,7 +165,7 @@ export const ProductionRoomPicker: React.FC<ProductionRoomPickerProps> = ({
               {subgroupLabel ? `${subgroupLabel} Production Rooms` : ownerLabel ? `${ownerLabel} Production Rooms` : 'Production Rooms'}
             </h3>
             <p className="text-[11px] text-white/50">
-              Persistent room with dedicated chat, scoped Content HQ assets &amp; review, Tela board, and live audio/video recording.
+              Persistent room with dedicated chat, scoped Content HQ assets &amp; review, Tutto board, and live audio/video recording.
             </p>
           </div>
         </div>

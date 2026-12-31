@@ -38,7 +38,7 @@ function originBadge(asset: OrgAsset) {
     return { label: 'Audio Take', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30' };
   }
   if (asset.productionAssetOrigin === 'TELA_EXPORT') {
-    return { label: 'Tela Export', cls: 'bg-amber-500/15 text-amber-300 border-amber-400/30' };
+    return { label: 'Tutto Export', cls: 'bg-amber-500/15 text-amber-300 border-amber-400/30' };
   }
   return null;
 }

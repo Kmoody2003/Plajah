@@ -577,7 +577,7 @@ export const HOME_SPOTLIGHTS: readonly HomeSpotlightSpec[] = [
   { key: 'reello', home: 'VIDEOS', picks: ['film'], kicker: 'On Reello', title: 'Shorts and channels from creators', pitch: 'Quick videos, full channels and creators going live.', cta: 'Open Reello' },
   { key: 'live', home: 'LIVE_HUB', picks: ['film', 'sports'], kicker: 'FAST channels', title: 'Lean back — it\'s always on', pitch: 'Free, always-on channels programmed by creators. Flip through like TV.', cta: 'Tune in' },
   { key: 'lorea', home: 'BOOKS', picks: ['books'], kicker: 'In Lorea', title: 'Find your next read', pitch: 'Novels, comics and manga from independent writers.', cta: 'Open Lorea' },
-  { key: 'tela', home: 'TELA', picks: ['books'], kicker: 'In Tela', title: 'Start writing — it publishes where you read', pitch: 'A writing and design canvas that sends your work straight to Lorea.', cta: 'Open Tela' },
+  { key: 'tela', home: 'TELA', picks: ['books'], kicker: 'In Tutto', title: 'Start writing — it publishes where you read', pitch: 'A writing and design canvas that sends your work straight to Lorea.', cta: 'Open Tutto' },
   { key: 'academia', home: 'CLASSROOMS', picks: ['learn'], kicker: 'In Academia', title: 'Learn something this week', pitch: 'Courses, classrooms and live lessons — with a record that follows you.', cta: 'Open Academia' },
   { key: 'sports', home: 'PLAJAH_SPORTS', picks: ['sports'], kicker: 'Sports', title: 'Your teams, scores and highlights', pitch: 'Follow teams and their games show up right here in your feed.', cta: 'Open Sports' },
   { key: 'games', home: 'GAMES', picks: ['games'], kicker: 'Games', title: 'Play right in the browser', pitch: 'Jump into a game with friends — nothing to download.', cta: 'Play now' },

@@ -2529,7 +2529,7 @@ const toggleFavoriteTeam = async (team: string) => {
       return;
     }
     setHashtagView(null);
-    if (lens === 'NEWS') setActiveTab('NEWS');
+    if (lens === 'NEWS' || lens === 'WATCH') setActiveTab(lens);
     else { setActiveTab('GLOBAL'); setPlajahFilter(lens); }
     scrollFeedTop();
   };
