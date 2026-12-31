@@ -8,6 +8,7 @@ import {
   Building2, Calendar, Check, ExternalLink, Flag, MapPin, Megaphone,
   Repeat, Search, Send, ShieldCheck, Sparkles, Sprout, Store, X,
 } from 'lucide-react';
+import { ComingSoonNote } from '../../ui/ComingSoonNote';
 import { marketApi, type MarketApi } from '../../../services/market/client';
 import {
   extractIngredientTerms,
@@ -454,6 +455,7 @@ export const LocalMarketPanel: React.FC<Props> = ({
         </div>
       </div>
 
+      {!previewBanner && <ComingSoonNote className={muted}>We are signing up the first farms and shops. You can look around and list yours today.</ComingSoonNote>}
       <p className={`text-xs leading-relaxed ${muted}`}>{MARKET_DISCLAIMER}</p>
 
       {/* ── BROWSE MARKET VIEW ──────────────────────────────────────────── */}

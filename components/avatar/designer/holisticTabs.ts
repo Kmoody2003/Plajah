@@ -430,8 +430,6 @@ export class HolisticTabsController {
   cinemaPresetId: CinemaPresetId = 'filmic-24';
   cinemaDurationSec = 4;
   cinemaPredictive = true;
-  cinemaCloudEnabled = false;
-  cinemaCloudConsent = false;
   cinemaRendering = false;
   cinemaStatus = '';
   cinemaSummary: UnifiedRenderSessionSummary | null = null;
@@ -1514,9 +1512,8 @@ export class HolisticTabsController {
       durationSec: this.cinemaDurationSec,
       predictiveEnabled: this.cinemaPredictive,
       allowLocalFarm: true,
-      cloudBurstEnabled: this.cinemaCloudEnabled,
-      cloudConsentGranted: this.cinemaCloudConsent,
-      planHasCloudGpu: true,
+      cloudBurstEnabled: false,          // no cloud render service exists yet
+      planHasCloudGpu: false,
     }).then((summary) => {
       this.cinemaSummary = summary;
       this.cinemaPlanPending = false;
@@ -1532,7 +1529,6 @@ export class HolisticTabsController {
     }
     const preset = CINEMA_RENDER_PRESETS[this.cinemaPresetId];
     const sum = this.cinemaSummary;
-    const peers = plajahCinemaEngine.listFarmPeers();
     const presets: CinemaPresetId[] = ['instant-preview', 'filmic-24', 'filmic-30', 'master-4k', 'broadcast-60'];
     const durations = [3, 4, 8];
 
@@ -1563,18 +1559,12 @@ export class HolisticTabsController {
             <div class="ad-metric"><span>${esc(n.name)} (${esc(n.transport)})</span><b>${n.measuredFps} fps · ${esc(n.status)}</b></div>
           `).join('')}
         </div>
-        <div class="ad-chips" style="margin-top:6px">
-          <button type="button" class="ad-chip" data-h-farm-pair="snapdragon">+ Pair Snapdragon Phone</button>
-          <button type="button" class="ad-chip" data-h-farm-pair="desktop">+ Pair Desktop RTX</button>
-          ${peers.length ? '<button type="button" class="ad-chip" data-h-farm-clear>Disconnect Peers</button>' : ''}
-        </div>
-        <div class="ad-eyebrow">Plajah Cloud GPU Burst (Opt-In · Consent Required)</div>
+        <div class="ad-eyebrow">Coming soon</div>
         <div class="ad-chips">
-          ${chip('data-h-cinema-cloud="1"', this.cinemaCloudEnabled && this.cinemaCloudConsent ? `Cloud Burst: ON (${sum.cloudEstimate.cloudWorkers}× GPU)` : 'Enable Cloud GPU Burst (Opt-In)', this.cinemaCloudEnabled && this.cinemaCloudConsent)}
+          <button type="button" class="ad-chip" disabled>Pair another device</button>
+          <button type="button" class="ad-chip" disabled>Cloud rendering</button>
         </div>
-        <div class="ad-note" style="margin-top:6px">
-          Local farm: ~${sum.cloudEstimate.estimatedWallSecLocalOnly}s → With ${esc(sum.cloudEstimate.tierLabel)}: ~${sum.cloudEstimate.estimatedWallSecWithCloud}s (~${sum.cloudEstimate.estimatedCredits} Plajah Cloud credit${sum.cloudEstimate.estimatedCredits === 1 ? '' : 's'}). Cloud workers NEVER run without explicit consent.
-        </div>
+        <div class="ad-note" style="margin-top:6px">Videos render on this device today. Sharing the work with your other devices or the cloud is not ready yet.</div>
       ` : ''}
     `;
   }
@@ -2414,70 +2404,6 @@ export class HolisticTabsController {
         this.refreshCinemaPlan();
         this.host.onChange();
       }
-      return true;
-    }
-    if (ds.hFarmPair) {
-      if (ds.hFarmPair === 'snapdragon') {
-        plajahCinemaEngine.pairFarmPeer({
-          nodeId: 'peer-snapdragon-8elite',
-          name: 'Android Snapdragon 8 Elite',
-          transport: 'lan-webrtc',
-          silicon: detectCinemaSiliconProfile({
-            platform: 'android',
-            socManufacturer: 'Qualcomm',
-            socModel: 'SM8750 Snapdragon 8 Elite',
-            gpuRenderer: 'Adreno 830',
-            cpuCores: 8,
-            hasHexagonNpu: true,
-            hasMediaCodecHevc10: true,
-            hasMediaCodecAv1: true,
-            batteryPct: 84,
-            isCharging: true,
-          }),
-          batteryPct: 84,
-          isCharging: true,
-          thermalState: 'nominal',
-        });
-        this.host.toast('Paired Snapdragon 8 Elite (Adreno + Hexagon HTP) onto LAN Render Farm.');
-      } else {
-        plajahCinemaEngine.pairFarmPeer({
-          nodeId: 'peer-desktop-rtx',
-          name: 'Studio Desktop (RTX + QSV)',
-          transport: 'lan-webrtc',
-          silicon: detectCinemaSiliconProfile({
-            platform: 'windows',
-            gpuRenderer: 'NVIDIA GeForce RTX 4080',
-            cpuCores: 16,
-            hasWebGpu: true,
-            hasNvenc: true,
-            hasIntelQsv: true,
-            hasIntelNpu: true,
-          }),
-          thermalState: 'nominal',
-        });
-        this.host.toast('Paired Studio Desktop (RTX + Intel QSV + NPU) onto LAN Render Farm.');
-      }
-      this.cinemaSummary = null;
-      this.refreshCinemaPlan();
-      this.host.onChange();
-      return true;
-    }
-    if (ds.hFarmClear !== undefined) {
-      for (const p of plajahCinemaEngine.listFarmPeers()) plajahCinemaEngine.removeFarmPeer(p.nodeId);
-      this.cinemaSummary = null;
-      this.refreshCinemaPlan();
-      this.host.toast('Disconnected paired Render Farm peers (running local silicon only).');
-      this.host.onChange();
-      return true;
-    }
-    if (ds.hCinemaCloud !== undefined) {
-      const next = !(this.cinemaCloudEnabled && this.cinemaCloudConsent);
-      this.cinemaCloudEnabled = next;
-      this.cinemaCloudConsent = next;
-      this.cinemaSummary = null;
-      this.refreshCinemaPlan();
-      this.host.toast(next ? 'User consent granted: Plajah Cloud GPU Burst armed for this job.' : 'Plajah Cloud GPU Burst OFF (100% local + LAN silicon).');
-      this.host.onChange();
       return true;
     }
     if (ds.hCinemaExportPlan !== undefined) {

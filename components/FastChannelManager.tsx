@@ -43,6 +43,7 @@ import { useUpload } from '../contexts/UploadContext';
 import PlayoutScheduler, { type LiveAudioSource } from './PlayoutScheduler';
 import WeekPlanner from './broadcast/WeekPlanner';
 import AdDesk from './broadcast/AdDesk';
+import { ComingSoonNote } from './ui/ComingSoonNote';
 import { adDeskOf, stationCrm, stationBilling } from '../services/fast/adSalesClient';
 import ChannelKeyCard from './broadcast/ChannelKeyCard';
 import { filmsFrom, weekPlanStore } from '../services/fast/weekPlanStore';
@@ -1082,7 +1083,7 @@ const FastChannelManager: React.FC<FastChannelManagerProps> = ({ user, onBack, i
 
             {/* ── ADS TAB ───────────────────────────────────────────────────── */}
             {activeTab === 'ADS' && (<>
-              {schedule && <div className="-mx-6 -mt-8 mb-10"><AdDesk desk={adDesk} schedule={schedule} name={meta.name} films={planFilms} crm={adCrm} billing={adBilling} /></div>}
+              {schedule && <div className="-mx-6 -mt-8 mb-10"><div className="px-6 pt-4 text-white/70"><ComingSoonNote>The ad desk is new. Check each order and invoice before you rely on it.</ComingSoonNote></div><AdDesk desk={adDesk} schedule={schedule} name={meta.name} films={planFilms} crm={adCrm} billing={adBilling} /></div>}
               <div className="space-y-8 max-w-2xl">
                 <div>
                   <h2 className="text-2xl font-black uppercase tracking-tight mb-1">Ad & Break Settings</h2>

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Ear, Lock, MessageSquare, Mic, MicOff, PhoneOff, Radio, Send, UserX, Volume2 } from 'lucide-react';
 import { callerRoom, lineApi, type CallerView, type LineRef } from '../../services/callers/callerRoom';
 import { getAppOutputStream } from '../../services/mediaEngine/bridge';
+import { ComingSoonNote } from '../ui/ComingSoonNote';
 
 export const useCallerRoom = () => useSyncExternalStore(callerRoom.subscribe, callerRoom.getState, callerRoom.getState);
 
@@ -34,6 +35,7 @@ export const CallerDesk: React.FC<{ cuedId?: string | null; onCue: (feedId: stri
     <div className={`p-4 text-white ${className}`}>
       <h3 className="text-[14px] font-bold">Live callers</h3>
       <p className="text-[12px] text-white/70 mt-1 mb-3 max-w-xl">Join a call room and people can call in from that page while the line is open. Nobody is seen or heard on air until you take them.</p>
+      <ComingSoonNote className="mb-3 text-white/70">Try it in a rehearsal before you use it in a show.</ComingSoonNote>
       {(s.error || failed) && <p role="alert" className="text-[12px] text-[#FFB27A] mb-3">{s.error || failed}</p>}
       {!lines && <p className="text-[12px] text-white/60">Loading your pages…</p>}
       <div className="flex flex-wrap gap-2">

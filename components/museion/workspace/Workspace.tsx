@@ -8,6 +8,7 @@ import { FIELDS } from '../../../data/museion/fields';
 import { Badge, Page, Problem, Select, Tabs, when } from '../research/parts';
 import { ProjectScreen } from './ProjectScreen';
 import { PastProjects } from './Credit';
+import { ComingSoonNote } from '../../ui/ComingSoonNote';
 import { ImportOsf } from './ImportOsf';
 import { ImportPrism } from './ImportPrism';
 import { You } from './Campus';
@@ -41,6 +42,7 @@ const Projects: React.FC<{ uid?: string; how?: How; prism?: File; onOpen: (id: s
   return <>
     {!uid && <p>Sign in to start or join a project. Public projects are open to everyone.</p>}
     {uid && <><div className="mu-row" style={{ justifyContent: 'space-between', marginBottom: 14 }}><h2>Your projects</h2>{!making && <div className="mu-row"><Button onClick={() => setMaking('osf')}>Bring one from OSF</Button><Button onClick={() => setMaking('prism')}>Bring papers from Prism</Button><Button variant="primary" icon={<Plus />} onClick={() => setMaking('new')}>Start a project</Button></div>}</div>
+      {(making === 'osf' || making === 'prism') && <div style={{ marginBottom: 14 }}><ComingSoonNote>Importing is new. Keep your original until you have checked the copy.</ComingSoonNote></div>}
       {making === 'osf' && <ImportOsf onMade={p => onOpen(p.project.id, p)} onClose={() => setMaking(false)} />}
       {making === 'prism' && <ImportPrism uid={uid} first={prism} onOpen={p => onOpen(p.project.id, p)} onClose={() => { setMaking(false); museionApi.projects().then(r => setMine(r.projects), () => {}); }} />}
       {making === 'new' && <NewProject onMade={p => onOpen(p.project.id, p)} onClose={() => setMaking(false)} />}
