@@ -22,6 +22,7 @@ import { NON_PRINTING_LABEL, isNonPrinting, type SpotColor } from '../../service
 import { defaultSpecFor } from '../../services/print/products';
 import { vehiclePlacements, type WrapJob } from '../../services/print/wrap';
 import { translatePath } from '../../services/print/paths';
+import { firestoreShopLibrary } from '../../services/print/shopTemplates';
 import type {
   TelaAssignmentAudienceRole, TelaBaseDevice, TelaBinding, TelaBlock, TelaDevice, TelaDoc, TelaDocMeta, TelaField,
   TelaFormDevice, TelaFrame, TelaFramePreset, TelaGridDevice, TelaImageDevice, TelaImageLayer, TelaMediaDevice, TelaMediaKind, TelaNotesDevice, TelaCadRef, TelaBioStructureRef, TelaBioSimulationRef, TelaElecRef,
@@ -7035,6 +7036,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             onSetSpec={(spec, resizeFrameIds) => dispatchOp({ type: 'SET_PRINT_SPEC', spec, resizeFrameIds })}
             onAddBlankPages={addBlankPrintPages}
             onCreateWrapBoard={createWrapBoard}
+            shopLibrary={firestoreShopLibrary}
             onClose={() => setPrepressOpen(false)}
           />
         </React.Suspense>
