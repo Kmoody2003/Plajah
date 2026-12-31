@@ -95,7 +95,24 @@ export const GROUND_TIERS: Record<GroundTier['key'], GroundTier> = {
 /** the tier for a device class of playkit/platform/mobileStandard.ts */
 export function groundTierFor(silicon: string): GroundTier {
   if (silicon === 'desktop-discrete' || silicon === 'desktop-spark-gb10') return GROUND_TIERS.high;
-  if (silicon === 'desktop-igpu' || silicon === 'apple-silicon' || silicon === 'console-xbox-series' || silicon === 'windows-arm-adreno') return GROUND_TIERS.mid;
-  if (silicon === 'mobile-low' || silicon === 'mobile-adreno-6xx' || silicon === 'console-xbox-one' || silicon === 'software') return GROUND_TIERS.low;
+  if (
+    silicon === 'desktop-igpu' ||
+    silicon === 'apple-silicon' ||
+    silicon === 'console-xbox-series' ||
+    silicon === 'console-playstation-5' ||
+    silicon === 'windows-arm-adreno'
+  ) return GROUND_TIERS.mid;
+  if (
+    silicon === 'mobile-low' ||
+    silicon === 'mobile-powervr-low' ||
+    silicon === 'mobile-adreno-6xx' ||
+    silicon === 'console-xbox-one' ||
+    silicon === 'console-playstation-4' ||
+    silicon === 'tv-fire-cube' ||
+    silicon === 'tv-fire-stick' ||
+    silicon === 'tv-android-ultra-low' ||
+    silicon === 'xr-quest-xr2g1' ||
+    silicon === 'software'
+  ) return GROUND_TIERS.low;
   return GROUND_TIERS.phone;
 }

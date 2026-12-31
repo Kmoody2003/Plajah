@@ -8,11 +8,42 @@ export class WorkPace {
   /** ms the work may take in this frame */
   limit = Infinity;
   private used = 0; private frameNo = 0; private denied = new Map<string, { frame: number; times: number }>(); private touchedAt = -Infinity;
+  private urgentAt = -Infinity; private emaFrameMs = 16.67; private targetFrameMs = 16.67;
   /** the player did something */
   touch(now: number): void { this.touchedAt = now; }
+  /** Record live gameplay/menu input from controller, keyboard, mouse, touch, or TV remote.
+   *  `urgency: 'high'` (steering, braking, throttle, action press) immediately slashes background work budgets when frames are tight. */
+  noteInput(now: number, urgency: 'normal' | 'high' = 'normal'): void {
+    this.touchedAt = now;
+    if (urgency === 'high') this.urgentAt = now;
+  }
+  /** Feed recent frame duration vs. device target (16.67 ms @ 60 FPS, 33.33 ms @ 30 FPS) so background builders yield BEFORE frame rate or input latency degrades. */
+  noteFrameTime(frameMs: number, targetMs = 16.67): void {
+    if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return;
+    this.targetFrameMs = Math.max(8, targetMs);
+    this.emaFrameMs = this.emaFrameMs * 0.85 + frameMs * 0.15;
+  }
+  /** True when smoothed frame time exceeds device budget by > 15% (responsiveness-first yield threshold). */
+  get underPressure(): boolean { return this.emaFrameMs > this.targetFrameMs * 1.15; }
+  /** True while high-urgency steering/braking/action input is active within `holdMs`. */
+  isInputUrgent(now: number, holdMs = 240): boolean { return now - this.urgentAt < holdMs; }
   busy(now: number, holdMs = MENU_PACE.holdMs): boolean { return now - this.touchedAt < holdMs; }
-  /** a new frame begins. `covered`: nothing behind the curtain can be seen, so nothing is held back */
-  frame(now: number, covered: boolean, limits: PaceLimits = MENU_PACE): number { this.used = 0; this.frameNo++; return (this.limit = covered ? Infinity : this.busy(now, limits.holdMs) ? limits.active : limits.idle); }
+  /** a new frame begins. `covered`: nothing behind the curtain can be seen, so nothing is held back.
+   *  `enforcePressure`: set true during live gameplay so frame-pressure + urgent steering/action input immediately yields background builds without slowing menus or loading screens. */
+  frame(now: number, covered: boolean, limits: PaceLimits = MENU_PACE, enforcePressure = false): number {
+    this.used = 0; this.frameNo++;
+    if (covered) return (this.limit = Infinity);
+    let allow = this.busy(now, limits.holdMs) ? limits.active : limits.idle;
+    if (enforcePressure) {
+      const urgent = this.isInputUrgent(now);
+      if (this.underPressure) {
+        allow = Math.min(allow, urgent ? 0.8 : 1.8);
+      } else if (urgent && this.emaFrameMs > this.targetFrameMs * 1.02) {
+        allow = Math.min(allow, 2.5);
+      }
+    }
+    return (this.limit = allow);
+  }
   spent(ms: number): void { this.used += ms; }
   /** may this worker take its next step in this frame? While there is allowance left, yes. Each worker's smallest step can be longer than the whole allowance (a car's panel, a
    *  shader's stage), and four of them each taking one a frame made frames of a tenth of a second: so they take turns. One that has stood aside for `patience` frames goes next. */

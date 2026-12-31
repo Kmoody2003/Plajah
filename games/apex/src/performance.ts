@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 
-export type GpuFamily = 'intel-arc' | 'intel' | 'nvidia' | 'amd' | 'qualcomm' | 'apple' | 'software' | 'unknown';
+export type GpuFamily = 'intel-arc' | 'intel' | 'nvidia' | 'amd' | 'qualcomm' | 'arm-mali' | 'powervr' | 'apple' | 'software' | 'unknown';
 export function gpuPreference(value: string | null): WebGLPowerPreference {
   return value === 'low-power' || value === 'high-performance' ? value : 'default';
 }
@@ -8,8 +8,10 @@ export function gpuFamily(name: string): GpuFamily {
   const n = name.toLowerCase();
   if (/swiftshader|llvmpipe|software|microsoft basic/.test(n)) return 'software';
   if (/adreno|qualcomm|snapdragon/.test(n)) return 'qualcomm';
+  if (/immortalis|mali|dimensity/.test(n)) return 'arm-mali';
+  if (/powervr|rogue|img\s*bxm/.test(n)) return 'powervr';
   if (/nvidia|geforce|quadro/.test(n)) return 'nvidia';
-  if (/radeon|\bamd\b|ati technologies/.test(n)) return 'amd';
+  if (/radeon|\bamd\b|ati technologies|xclipse/.test(n)) return 'amd';
   if (/intel/.test(n)) return /\barc\b/.test(n) ? 'intel-arc' : 'intel';
   if (/apple/.test(n)) return 'apple';
   return 'unknown';
@@ -232,10 +234,22 @@ export function governorFrameMs(total: number, count: number, peak: number): num
 // tier still keeps its lighting, paint and building assets on integrated GPUs.
 export function racingBudget(silicon: string, adapter: string, mode: string | null) {
   const discrete = /geforce|quadro|nvidia|arc[ (]+[ab]\d{3}|radeon.*rx\s*\d/i.test(adapter);
-  const integrated = !discrete && (silicon === 'desktop-igpu' || silicon === 'windows-arm-adreno' ||
-    /intel|iris|xe-lpg|adreno|snapdragon/i.test(adapter));
+  const ultraLow =
+    silicon === 'tv-android-ultra-low' ||
+    silicon === 'tv-fire-stick' ||
+    silicon === 'mobile-powervr-low' ||
+    silicon === 'software';
+  const integrated = !discrete && (
+    ultraLow ||
+    silicon === 'desktop-igpu' ||
+    silicon === 'windows-arm-adreno' ||
+    silicon.startsWith('console-') ||
+    silicon.startsWith('tv-') ||
+    silicon.startsWith('xr-') ||
+    /intel|iris|xe-lpg|xe2-lpg|adreno|snapdragon|mali|immortalis|powervr|radeon\s*[678]\d0m/i.test(adapter)
+  );
   const lean = mode === '1' || (mode !== '0' && integrated);
-  return { integrated, lean, minScale: lean ? 0.55 : 0.65, startScale: lean ? 0.78 : 1 };
+  return { integrated, lean, minScale: ultraLow ? 0.42 : lean ? 0.55 : 0.65, startScale: ultraLow ? 0.58 : lean ? 0.78 : 1 };
 }
 
 export function frameWindow(ms: number): number {

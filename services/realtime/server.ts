@@ -38,14 +38,15 @@ export interface RealtimeServer {
   close(): Promise<void>;
 }
 
-const HELLO_TIMEOUT_MS = 5000;
+/** Generous: a slow computer can freeze for several seconds while a game loads right after the socket opens. */
+const HELLO_TIMEOUT_MS = 20_000;
 const HEARTBEAT_MS = 10_000;
 
 export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServer> {
   const now = o.now ?? Date.now;
   const log = o.log ?? (() => {});
   const rooms = new Map<string, RelayRoom>();
-  const timers = new Map<string, ReturnType<typeof setInterval>>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   const http = createServer((req, res) => {
     if (req.url === '/health' || req.url === '/healthz' || req.url === '/') {
@@ -59,7 +60,7 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
   const wss = new WebSocketServer({ server: http, maxPayload: 512 * 1024 });
 
   function dropRoom(id: string): void {
-    const t = timers.get(id); if (t) clearInterval(t);
+    const t = timers.get(id); if (t) clearTimeout(t);
     timers.delete(id); rooms.delete(id);
   }
 
@@ -72,16 +73,23 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
       id, def, min: Math.max(def.minPlayers, Math.min(def.maxPlayers, min)), rated, meta, now,
       idleMs: o.idleMs, lingerMs: o.lingerMs,
       resume: t => resumeTicket(t, o.ticketSecret, now()),
+      onSuspicion: s => log(`room ${id} fair-play ${JSON.stringify(s)}`),
       onResult: r => {
         log(`room ${id} finished: ${r.standings.map(s => `${s.place}.${s.uid}`).join(' ')}`);
         o.postResult(r).then(ok => room.recorded(ok), () => room.recorded(false));
       },
     });
     rooms.set(id, room);
-    timers.set(id, setInterval(() => {
+    // Aim each tick at its own due time: a plain interval drifts, and a 60 Hz room would run nearer 50.
+    let due = performance.now() + room.tickMs;
+    const loop = () => {
       try { room.tick(); } catch (e) { log(`room ${id} tick error: ${String(e)}`); }
-      if (room.phase === 'closed') dropRoom(id);
-    }, room.tickMs));
+      if (room.phase === 'closed') { if (rooms.get(id) === room) dropRoom(id); return; }
+      const t = performance.now();
+      due = Math.max(due + room.tickMs, t - room.tickMs);
+      timers.set(id, setTimeout(loop, Math.max(0, due - t)));
+    };
+    timers.set(id, setTimeout(loop, room.tickMs));
     return room;
   }
 
@@ -103,6 +111,8 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
         const decoded = decodeBinaryFrame(rawBytes);
         if (decoded?.kind === 'state') {
           bound.room.message(bound.seat, peer, { t: 'state', s: decoded.state });
+        } else if (decoded?.kind === 'state2') {
+          bound.room.message(bound.seat, peer, { t: 'state', s: decoded.state, at: decoded.at, ack: decoded.ack });
         }
         return;
       }
@@ -120,6 +130,7 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
       if (!room) { peer.send({ t: 'error', code: 'game', msg: 'Unknown game' }); peer.close(4004, 'game'); return; }
       if (msg.bin === true) {
         peer.sendBinary = (buf) => { if (ws.readyState === WebSocket.OPEN) ws.send(buf, { binary: true }); };
+        peer.v2 = msg.v === 2;
       }
       const joined = room.join(t, peer);
       if (joined.ok === false) { peer.send({ t: 'error', code: joined.code, msg: joined.msg }); peer.close(4009, joined.code); return; }

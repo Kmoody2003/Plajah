@@ -4,6 +4,9 @@
 
 import { PlacingReferee, DuelReferee, OpenWorldReferee, RaceReferee, type Referee } from './referee';
 
+import { NET_PROFILES, type CombatRules, type NetProfile } from './profiles';
+import type { GuardRules } from './guard';
+
 export type RoomMeta = Record<string, string | number | boolean>;
 
 /** Keep up to 8 short flat metadata keys (e.g. circuitId, region) so rooms and tickets stay tiny. */
@@ -46,6 +49,14 @@ export interface RealtimeGameDef {
   coBuild?: boolean;
   /** Peer relay: `{t:'relay', d}` is forwarded at once to the other seats (WebRTC signalling, and the input path when a direct link fails). */
   relay?: boolean;
+  /** Netcode tuning (profiles.ts): distance bands and byte budget here, motion smoothing on the client. */
+  net?: NetProfile;
+  /** Server-checked shooting. Health lives on the server; a client can only ask to fire. */
+  combat?: CombatRules;
+  /** Is there a wall between a shot and what it hit? Without it shots pass through the world. */
+  shotBlocked?(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, meta?: RoomMeta): boolean;
+  /** Refuse impossible movement (guard.ts). Leave out when the game teleports players itself. */
+  guard?: GuardRules;
   /** Server-authoritative result hook for this game. */
   referee(meta?: RoomMeta): Referee;
 }
@@ -76,7 +87,8 @@ const APEX_CIRCUIT_PACE: Readonly<Record<string, { laps: number; maxProgressPerS
 const apexRace: RealtimeGameDef = {
   id: APEX_RACE,
   title: 'Plajah Motorsport Apex · Circuit Race',
-  tickHz: 20,
+  tickHz: NET_PROFILES.racer.tickHz,
+  net: NET_PROFILES.racer,
   minPlayers: 2,
   maxPlayers: 12,
   countdownMs: 4000,
@@ -96,14 +108,22 @@ const apexRace: RealtimeGameDef = {
 const apexWorld: RealtimeGameDef = {
   id: APEX_WORLD,
   title: 'Plajah Motorsport Apex · Ironport Open World',
-  tickHz: 15,
+  tickHz: 30,
+  // An open world at racing speed: racer motion, crowd-style bands. A car 300 m off needs few updates to look right.
+  net: { ...NET_PROFILES.racer, bands: [{ within: 150, every: 1 }, { within: 400, every: 3 }, { within: 950, every: 8 }], bytesPerSec: 24_000 },
   minPlayers: 1,
   maxPlayers: 32,
   countdownMs: 0,
   reconnectGraceMs: 30_000,
   interestRadius: 950,
-  maxStateBytes: 512,
+  maxStateBytes: 640,
   dropIn: true,
+  // Racer one minute, on foot the next: each way of getting about has its own top speed (`by` in the player's state).
+  // Doors, fast travel and respawns move a player at once, so one jump every 2.5 s is accepted.
+  guard: {
+    maxSpeedMps: 140, maxFallMps: 90, jumpEveryMs: 2500,
+    modes: { drive: { maxSpeedMps: 140, maxFallMps: 90 }, foot: { maxSpeedMps: 13, maxFallMps: 60 }, ride: { maxSpeedMps: 50, maxFallMps: 60 }, air: { maxSpeedMps: 130, maxFallMps: 90 } },
+  },
   referee: () => new OpenWorldReferee(),
 };
 

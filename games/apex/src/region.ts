@@ -777,28 +777,41 @@ const withSceneMatrices = <T>(mode: 'once' | 'skip', fn: () => T): T => {
 frameProfiler.scene = scene;
 // Mount Plajah Motorsport: Apex onto the unified Playkit engine registry, supercar suspension spec,
 // live L2 SH9 GI probes, district LocalLookVolumes & clustered light manager
-const TV_MODE_BOOT = (() => { try { return new URLSearchParams(location.search).get('tv') === '1' || localStorage.getItem('apex.tv') === '1'; } catch { return false; } })();
-// First-class mobile-browser & Qualcomm Snapdragon/Adreno hardware profile (playkit/platform/mobileStandard.ts):
-// replaces legacy blanket IS_PHONE downgrades with silicon-aware 60 FPS budgets across GPU, CPU, NPU & LPDDR memory.
+// First-class cross-platform silicon, console, Quest XR, Fire TV & TCL/Android TV hardware profile (playkit/platform/mobileStandard.ts):
+// automatically scales from $199 TCL/Android TV & Fire TV Stick (24-30 FPS / hybrid cloud-world eligible) up to RTX / Spark GB10 desktops.
 const MOBILE_CLIENT = detectMobileBrowserClient();
-// Standalone XR headsets (Meta Quest 3S / Android XR) run on mobile Snapdragon unified LPDDR RAM shared with
+const TV_MODE_BOOT = (() => {
+  try {
+    const qtv = new URLSearchParams(location.search).get('tv');
+    if (qtv === '0') return false;
+    if (qtv === '1' || qtv === 'tcl' || qtv === 'android-tv' || qtv === 'google-tv' || qtv === 'ultra-low' || qtv === 'smart-tv') return true;
+    if (localStorage.getItem('apex.tv') === '1') return true;
+  } catch { /* ignore */ }
+  const isFireStick = MOBILE_CLIENT.fireOs === 'stick-4k-max' || MOBILE_CLIENT.fireOs === 'stick-4k' || MOBILE_CLIENT.fireOs === 'stick-lite' || MOBILE_CLIENT.fireOs === 'unknown';
+  return isFireStick || Boolean(MOBILE_CLIENT.smartTv) || MOBILE_CLIENT.xbox === 'one' || MOBILE_CLIENT.playStation === 'ps4';
+})();
+// Standalone XR headsets (Meta Quest 2/3/3S/Pro / Android XR) run on mobile Snapdragon unified LPDDR RAM shared with
 // the XR compositor + stereo swapchains (~3.5 GB browser ceiling). Opt them into Apex's mobile memory protections!
-const IS_PHONE = MOBILE_CLIENT.isMobile || XR_HEADSET_ENV;
-/** devices that take the lean race budgets below the high tier: every WebGPU machine, and phones and headsets on EITHER backend. These budgets used to ask for WebGPU
- *  alone, so a Quest 3S on WebGL2 loaded the desktop's 12-car grid and the system killed the tab seconds after START (measured 2026-12-27). */
-const leanDevice = (): boolean => USE_WEBGPU || IS_PHONE;
+const IS_PHONE = MOBILE_CLIENT.isMobile || XR_HEADSET_ENV || Boolean(MOBILE_CLIENT.quest);
+/** devices that take the lean race budgets below the high tier: every WebGPU machine, and phones, headsets and low-end TVs on EITHER backend. */
+const leanDevice = (): boolean => USE_WEBGPU || IS_PHONE || TV_MODE_BOOT;
 /** phones and headsets on WebGL2: one copy of each surface picture on the chip, at 1024 px (the road under the camera keeps 2048). The menu alone held 580 MB of
  *  uncompressed 2048 px pictures on a Quest 3S, the same steel set four times. Skies and data maps (masks, land class, flow) are left alone. ?leantex=0 turns it off. */
-const leanTextures = IS_PHONE && !USE_WEBGPU && !/[?&]leantex=0/.test(location.search) ? installLeanTextures({
-  maxDim: 1024,
+const leanTextures = (IS_PHONE || TV_MODE_BOOT) && !USE_WEBGPU && !/[?&]leantex=0/.test(location.search) ? installLeanTextures({
+  maxDim: TV_MODE_BOOT ? 512 : 1024,
   applies: (u) => /\/games\/apex\/(tex\/((web|bld)\/)?(tex-shared-|ground_|sky2_)|ironport\/textures-v[34]\/)/.test(u),
   // the sky over the race stays fine enough for soft clouds; the ones weather may bring in wait small (three skies were 141 MB)
-  dimFor: (u) => (/ground_asphalt_dry(_2048)?\./.test(u) ? 2048 : /sky2_(overcast|storm|night_cloudy|night_storm)/.test(u) ? 1024 : /sky2_/.test(u) ? 2560 : XR_HEADSET_ENV && /_(nrm|rgh|normal|roughness|ao|metal(ness)?)[._]/i.test(u) ? 512 : undefined),     // a headset: the relief and gloss of a wall at half size, its picture whole (the browser was killed at 2.9 GB, 2026-12-28)
+  dimFor: (u) => (/ground_asphalt_dry(_2048)?\./.test(u) ? (TV_MODE_BOOT ? 1024 : 2048) : /sky2_(overcast|storm|night_cloudy|night_storm)/.test(u) ? (TV_MODE_BOOT ? 512 : 1024) : /sky2_/.test(u) ? (TV_MODE_BOOT ? 1024 : 2560) : (XR_HEADSET_ENV || TV_MODE_BOOT) && /_(nrm|rgh|normal|roughness|ao|metal(ness)?)[._]/i.test(u) ? 512 : undefined),
 }) : null;
 let rawMobileProfile: MobileFirstProfile = classifySiliconProfile({
   isMobile: MOBILE_CLIENT.isMobile || XR_HEADSET_ENV,
   isTv: TV_MODE_BOOT || MOBILE_CLIENT.isTv,
   isAndroidApp: MOBILE_CLIENT.isAndroidApp,
+  xbox: MOBILE_CLIENT.xbox,
+  playStation: MOBILE_CLIENT.playStation,
+  fireOs: MOBILE_CLIENT.fireOs,
+  quest: MOBILE_CLIENT.quest,
+  smartTv: MOBILE_CLIENT.smartTv,
   hasWebGpu: USE_WEBGPU,
   logicalCores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 8,
   deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
@@ -837,11 +850,11 @@ if (webgpuLighting && localRadGi) webgpuLighting.uniforms.localRadiance = localR
 const radFeed = localRadMap && new URLSearchParams(location.search).get('radianceWorker') !== '0' ? RadianceFeed.create() : null;
 if (localRadMap) (window as unknown as { apexLocalRad?: RadianceMap }).apexLocalRad = localRadMap;   // dev/capture hook
 // Night light (nightLight.ts): real lamps and headlamps with bounced light on every material; ?nightlight=old keeps the terms painted into a few materials
-apexNight.on = USE_WEBGPU && !mobileProfile.isMobile && !/[?&]nightlight=old/.test(location.search);
+apexNight.on = USE_WEBGPU && !mobileProfile.isMobile && mobileProfile.autoScale.executionMode !== 'local-ultra-low' && !/[?&]nightlight=old/.test(location.search);
 const tslRegionCtx = USE_WEBGPU && webgpuLighting ? initRegionTslContext(webgpuLighting.uniforms, 246, mobileProfile.gpu.leanShaders) : null;
 tunnelRenderCfg.shared = tslRegionCtx?.shared;
-/** what the cars leave on the roads (roadMemory.ts); not on phones. ?roadmemory=0 goes without */
-const roadMemory: RoadMemory | null = tslRegionCtx && !mobileProfile.isMobile && !/[?&]roadmemory=0/.test(location.search) ? (tslRegionCtx.shared.memory = new RoadMemory()) : null;
+/** what the cars leave on the roads (roadMemory.ts); skipped on phones & ultra-low TVs. ?roadmemory=0 goes without */
+const roadMemory: RoadMemory | null = tslRegionCtx && !mobileProfile.isMobile && mobileProfile.autoScale.executionMode !== 'local-ultra-low' && !/[?&]roadmemory=0/.test(location.search) ? (tslRegionCtx.shared.memory = new RoadMemory()) : null;
 if (roadMemory) (window as unknown as { apexRoadMemory?: RoadMemory }).apexRoadMemory = roadMemory;   // capture tools
 let apexPostStage: ApexPostStageHandle | null = USE_WEBGPU ? createApexPostStage({ mobileTbdr: mobileProfile.isTbdr && mobileProfile.perfTier !== 'high' }) : null;
 let webgpuPost: PlaykitPostHandle | null = null;
@@ -912,7 +925,12 @@ const timerLine = MENU_PACED && !/[?&]timerline=0/.test(location.search) ? new T
 (window as unknown as { timerLine?: unknown }).timerLine = timerLine;
 if (MENU_PACED) { framePace.may = () => (!!driving && !driving.car.userData.scanReady) || workPace.may('cars', driving ? 1 : 3); framePace.spent = (ms) => workPace.spent(ms); }
 const nextFrameOr = (ms: number): Promise<void> => new Promise((r) => { let done = false; const go = (): void => { if (!done) { done = true; setTimeout(r, 0); } }; requestAnimationFrame(go); setTimeout(go, ms); });
-for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchmove'] as const) addEventListener(type, () => workPace.touch(performance.now()), { capture: true, passive: true });
+addEventListener('keydown', (e: KeyboardEvent) => {
+  const urgent = /^(Key[WASD]|Arrow(Up|Down|Left|Right)|Space|Enter)$/.test(e.code) || e.key === 'Select';
+  workPace.noteInput(performance.now(), urgent ? 'high' : 'normal');
+}, { capture: true, passive: true });
+for (const type of ['pointerdown', 'touchstart'] as const) addEventListener(type, () => workPace.noteInput(performance.now(), 'high'), { capture: true, passive: true });
+for (const type of ['pointermove', 'wheel', 'touchmove'] as const) addEventListener(type, () => workPace.noteInput(performance.now(), 'normal'), { capture: true, passive: true });
 const menuDeferMesh = (o: THREE.Object3D, sc: unknown): boolean => sc === scene && o !== terrain && o.name !== 'sky' && o.name !== 'water';
 const menuCovered = (): boolean => !bootDismissed || placeCover.up || clubCurtainUp() || !!rideCurtain;
 /** a track's page is open: the map behind it is a still picture (menuHoldDraw), so what it cost to draw goes to getting that race ready */
@@ -970,7 +988,9 @@ function driveBuildBudget(countdown: boolean): void {
   const carsPending = Boolean((driving && !driving.car.userData.scanReady) || carSchematics.activeCount > 0 || aiMeshes.some((m) => m.userData.oppReady === false || m.userData.isFallback === true));
   playerCarPace.on = onAir; const rolling = !!courseFilm?.playing;                                             // the browser plays the film by itself: a long frame behind it is not seen, and each frame's fixed cost is paid fewer times
   framePace.perFrame = rolling ? 110 : titles ? ((asyncPipelines?.compile?.stats().ahead ?? 0) > 0 ? 24 : 60) : onAir ? 30 : countdown ? 45 : (carsPending ? 14 : 3); drivePaced = drivePace.on && !titles && !onAir && !countdown; if (asyncPipelines?.compile) asyncPipelines.compile.ownTimers = drivePaced;
-  workPace.frame(performance.now(), !(MENU_PACED && (onAir || drivePaced)), drivePaced ? (carsPending ? CAR_LOAD_PACE : DRIVE_PACE) : AIR_PACE); timerLine?.frame();
+  const nowPace = performance.now();
+  const spawnWarming = !!driving && (nowPace - driving.readyStartedAt < 5000);
+  workPace.frame(nowPace, !(MENU_PACED && (onAir || drivePaced)), drivePaced ? (carsPending ? CAR_LOAD_PACE : DRIVE_PACE) : AIR_PACE, drivePaced && !carsPending && !spawnWarming); timerLine?.frame();
   if (texturePace) texturePace.budgetMs = titles ? 120 : onAir ? 12 : countdown ? 25 : (carsPending ? 6 : 2.5);
   if (!deferredBuilds?.deferMesh) return;
   if (SHADER_LIST === 'record') {
@@ -992,10 +1012,17 @@ function driveBuildBudget(countdown: boolean): void {
     if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = hold ? 22 : 16; asyncPipelines.compile.urgentMs = hold ? 44 : 32; asyncPipelines.compile.stretch = false; asyncPipelines.compile.atOnce = 6; }
     return;
   }
-  deferredBuilds.startsPerFrame = countdown ? 64 : 3;
-  deferredBuilds.startBudgetMs = countdown ? 10 : 2.0;
-  if (asyncPipelines?.compile) { asyncPipelines.compile.budgetMs = countdown ? 60 : 2.5; asyncPipelines.compile.urgentMs = countdown ? Infinity : drivePaced ? driveShare() : 6; }   // warm-ups; what the picture is missing
-  deferredBuilds.sliceMs = countdown ? 60 : 3;                 // between-frames starts: generous while held on grid, strictly bounded while driving!
+  // Never starve urgent on-screen road/ground shaders during the initial 5 s spawn window;
+  // once driving is underway, yield non-urgent background builds & warm-ups immediately during active input or frame pressure!
+  const inputFirstTight = drivePaced && !carsPending && !spawnWarming && (workPace.underPressure || workPace.isInputUrgent(nowPace));
+  deferredBuilds.startsPerFrame = countdown ? 64 : inputFirstTight ? 1 : 3;
+  deferredBuilds.startBudgetMs = countdown ? 10 : inputFirstTight ? 0.6 : 2.0;
+  if (texturePace && inputFirstTight) texturePace.budgetMs = Math.min(texturePace.budgetMs, 0.8);
+  if (asyncPipelines?.compile) {
+    asyncPipelines.compile.budgetMs = countdown ? 60 : inputFirstTight ? 0.8 : 2.5;
+    asyncPipelines.compile.urgentMs = countdown ? Infinity : drivePaced ? driveShare() : 6;
+  }
+  deferredBuilds.sliceMs = countdown ? 60 : inputFirstTight ? 1.2 : 3;                 // responsiveness-first: yield non-urgent background builds immediately during tight frames or active steering/braking!
 }
 /** the countdown waits (up to 10 s from the grid) for deferred shaders, running or still queued, so GO never lands on a half-built street */
 const deferredPending = (): number => { if (!deferredBuilds?.deferMesh) return 0; const b = deferredBuilds.stats(); return b.pending + b.queued + (asyncPipelines?.stats().pending ?? 0); };
@@ -1083,9 +1110,16 @@ try {
     siliconLabel: mobileProfile.label,
     isQualcomm: mobileProfile.isQualcomm,
     isAdreno: mobileProfile.isAdreno,
+    xbox: mobileProfile.xbox,
+    playStation: mobileProfile.playStation,
+    fireOs: mobileProfile.fireOs,
+    quest: mobileProfile.quest,
+    smartTv: mobileProfile.smartTv,
+    autoScale: mobileProfile.autoScale,
     targetFps: mobileProfile.thermal.targetFps,
     thermalStatus: thermalGovernor.thermalStatus,
     npu: apexNpu.stats,
+    network: typeof onlineSession !== 'undefined' ? onlineSession.networkStats : null,
     ktx2: getKtx2Diagnostics(),
     packageInstalled: activeGamePackage ? `${activeGamePackage.index.version} (${activeGamePackage.index.paths.length} files)` : null,
   }),
@@ -5815,8 +5849,10 @@ async function buildCity(): Promise<void> {
     catch (e) { groupFails++; if (groupFails <= 5) console.warn('city group skipped', entry.key, e); }
   };
   const wave0T0 = performance.now();
-  const wave0Conc = IS_PHONE ? Math.min(2, mobileProfile.cpu.assetFetchConcurrency) : (mobileProfile.isMobile ? mobileProfile.cpu.assetFetchConcurrency : (USE_WEBGPU ? 4 : 6));
-  const wave1Conc = (USE_WEBGPU && (fastHigh || perfTier !== 'high')) ? 2 : (driving ? 4 : 6);
+  const baseWave0Conc = IS_PHONE ? Math.min(2, mobileProfile.cpu.assetFetchConcurrency) : (mobileProfile.isMobile || mobileProfile.isTv ? mobileProfile.cpu.assetFetchConcurrency : (USE_WEBGPU ? 4 : 6));
+  const wave0Conc = onlineSession.netMonitor.recommendedAssetConcurrency(baseWave0Conc, onlineSession.mode !== 'offline');
+  const baseWave1Conc = (USE_WEBGPU && (fastHigh || perfTier !== 'high')) ? 2 : (driving ? 4 : 6);
+  const wave1Conc = onlineSession.netMonitor.recommendedAssetConcurrency(baseWave1Conc, onlineSession.mode !== 'offline');
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   // One queue for every building group, picked nearest-first: the groups within CITY_NEAR_R of the focused circuit's start line (cityFocus), then the rest of the
   // downtown core (wave 0), then the outer city (waves 1-2). Batched parts are drawn in a few flushes (the start line's groups, the core, the rest) instead of all
@@ -10138,6 +10174,7 @@ function endReplayMusic(): void {
 let driveViewShown = 0;
 const driveInput = new DriveInput();
 driveInput.stickDeadzone = assist.deadzone;
+driveInput.onActivity = (urgent, nowMs) => workPace.noteInput(nowMs, urgent ? 'high' : 'normal');
 driveInput.drivingOn = () => !!driving;
 driveInput.replayOn = () => replay.active;
 driveInput.photoOn = () => photo.active;
@@ -15328,9 +15365,15 @@ async function boot(): Promise<void> {
       if (perfTier !== 'high' && !explicitScale) {
         renderScale = mobileProfile.gpu.internalScaleStart;
       }
+      // Automatic ultra-low hardware scaling (TCL / Android TV / Fire TV Stick / PowerVR): disable shadows & post passes cleanly for playable 24-30 FPS
+      const ultraLowTv = mobileProfile.autoScale.executionMode === 'local-ultra-low';
+      if (ultraLowTv || mobileProfile.gpu.shadowMapSize === 0) {
+        sun.castShadow = false;
+        renderer.shadowMap.enabled = false;
+      }
       // Keep crisp 1536x1536 shadows on desktop Intel Arc iGPUs, 1024x1024 on flagship mobile (768x768 on low mobile)
-      const baseShadowSz = mobileProfile.gpu.shadowMapSize || (perfTier === 'low' ? 768 : 1024);
-      const wantShadowSz = fastHigh ? 1536 : !mobileProfile.isMobile && perfTier === 'mid' ? Math.max(1536, baseShadowSz) : baseShadowSz;
+      const baseShadowSz = mobileProfile.gpu.shadowMapSize || (ultraLowTv ? 512 : perfTier === 'low' ? 768 : 1024);
+      const wantShadowSz = fastHigh ? 1536 : !mobileProfile.isMobile && !mobileProfile.isTv && perfTier === 'mid' ? Math.max(1536, baseShadowSz) : baseShadowSz;
       if ((fastHigh || perfTier !== 'high') && sun.shadow.mapSize.x !== wantShadowSz) {
         sun.shadow.mapSize.set(wantShadowSz, wantShadowSz);
         sun.shadow.map?.dispose();
@@ -15381,24 +15424,24 @@ async function boot(): Promise<void> {
       };
       // Rebuild Apex post stage with confirmed mobile TBDR flag; mobile web browsers run direct WebGPU rendering by default
       // (zero offscreen full-res HDR/LUT/depth render targets) to eliminate mobile Edge/Chrome tab memory kills!
-      const useTbdrPost = !IS_PHONE && mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
+      const useTbdrPost = !IS_PHONE && !ultraLowTv && mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
       // edgeAa: FXAA at internal size on the lean desktop path (iGPU low tier drew with no AA at all); ?lowaa=0 is the old single tap
-      apexPostStage = createApexPostStage({ mobileTbdr: mobileProfile.isTbdr || useTbdrPost, edgeAa: !IS_PHONE && !mobileProfile.isMobile && !location.search.includes('lowaa=0') });
+      apexPostStage = createApexPostStage({ mobileTbdr: mobileProfile.isTbdr || useTbdrPost, edgeAa: !IS_PHONE && !mobileProfile.isMobile && !ultraLowTv && !location.search.includes('lowaa=0') });
       const forcePost = location.search.includes('post=1') || location.search.includes('ssr=1');
       // Browser-first 60 FPS: SSR (6 raymarch/blur passes + metalrough MRT G-buffer across every mesh) defaults to Plajah Desktop or ?ssr=1;
       // web browsers keep rich procedural sky/canyon/PMREM/carProbe reflections with 25% less G-buffer bandwidth.
-      const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && ((perfTier === 'high' && !fastHigh && IN_DESKTOP_APP) || location.search.includes('ssr=1'));
+      const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && !mobileProfile.isTv && ((perfTier === 'high' && !fastHigh && IN_DESKTOP_APP) || location.search.includes('ssr=1'));
       // stable edges: desktop discrete GPUs on the mid tier get the post pipeline too, for its TRAA (without it the mid tier drew with no AA at all:
       // shimmering windows, crawling fences and lane lines). ?midaa=0 is the old direct draw.
-      const midTraa = perfTier !== 'high' && !IS_PHONE && !mobileProfile.isMobile && !IS_INTEL_IGPU && !TV_MODE && HERO.aa && !location.search.includes('midaa=0');
-      const wantPostPipeline = !location.search.includes('post=0') && (forcePost || (!IS_PHONE && (perfTier === 'high' || useTbdrPost || midTraa)));
+      const midTraa = perfTier !== 'high' && !IS_PHONE && !mobileProfile.isMobile && !IS_INTEL_IGPU && !TV_MODE && !ultraLowTv && HERO.aa && !location.search.includes('midaa=0');
+      const wantPostPipeline = !location.search.includes('post=0') && (forcePost || (!IS_PHONE && !ultraLowTv && (perfTier === 'high' || useTbdrPost || midTraa)));
       if (perfTier === 'high' && HERO.tone !== 'aces') {
         renderer.toneMapping = HERO.tone === 'agx' ? THREE.AgXToneMapping : THREE.NeutralToneMapping;
         heroToneExp = HERO.tone === 'agx' ? 1.15 : 0.92;
       }
       // Step 3 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): shared 3D froxel air volume (sun shafts, headlight beams,
       // streetlamp halos, drifting fog banks) — off switch `?airvol=0` or `airVolume.enabled = false`.
-      if (wantPostPipeline && USE_WEBGPU && !IS_PHONE && !mobileProfile.isMobile && HERO.fog) {
+      if (wantPostPipeline && USE_WEBGPU && !IS_PHONE && !mobileProfile.isMobile && !ultraLowTv && mobileProfile.autoScale.volumetricFog && HERO.fog) {
         try {
           const airTier = IN_DESKTOP_APP ? 'ultra' : perfTier === 'high' && !fastHigh ? 'high' : 'low';
           airVolume = new AirVolume(renderer as unknown as THREE_GPU.WebGPURenderer, airTier);
@@ -15411,7 +15454,7 @@ async function boot(): Promise<void> {
       }
       // Step 4 (docs/PLAYKIT_LIGHT_AND_CAMERA.md): real 3D volumetric clouds synced with Step 1 cloudShade,
       // Step 2 PhysicalSky, and night city-underlighting — off switch `?volclouds=0` or `volumetricClouds.enabled = false`.
-      if (USE_WEBGPU && !IS_PHONE && !mobileProfile.isMobile) {
+      if (USE_WEBGPU && !IS_PHONE && !mobileProfile.isMobile && !ultraLowTv && mobileProfile.autoScale.volumetricClouds) {
         try {
           const cloudTier = IN_DESKTOP_APP ? 'ultra' : perfTier === 'high' && !fastHigh ? 'high' : 'low';
           volClouds = new VolumetricClouds({
@@ -15482,10 +15525,10 @@ async function boot(): Promise<void> {
             },
           )
         : null;
-      // Budgeted pixelRatio protects 3x-4x mobile OLEDs & 4K desktop browsers from excess fill-rate while holding crisp 60 FPS!
+      // Budgeted pixelRatio protects 3x-4x mobile OLEDs, 4K smart TVs/consoles & 4K desktop browsers from excess fill-rate!
       const highCapPr = fastHigh ? Math.min(1, Math.sqrt(2100000 / Math.max(1, innerWidth * innerHeight))) : IN_DESKTOP_APP ? 1.25 : 1.15;
-      const budgetedPr = mobileProfile.isMobile
-        ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, mobileProfile.gpu.maxRenderPixels, mobileProfile.gpu.maxPixelRatio)
+      const budgetedPr = mobileProfile.isMobile || mobileProfile.isTv
+        ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, mobileProfile.gpu.maxRenderPixels, mobileProfile.gpu.maxPixelRatio, ultraLowTv ? 0.50 : 0.65)
         : Math.min(devicePixelRatio, perfTier === 'high' ? highCapPr : 1.0);
       renderer.setPixelRatio(budgetedPr);
       webgpuPost?.setInternalScale(IS_INTEL_IGPU || mobileProfile.siliconClass === 'desktop-igpu' ? 1 : renderScale);
@@ -15550,7 +15593,11 @@ async function boot(): Promise<void> {
     }
   } else {
     setBootProgress(9, 'INITIALIZING WEBGL2 PIPELINE');
-    if (XR_HEADSET_ENV && !TIER_PINNED) {
+    if (mobileProfile.autoScale.executionMode === 'local-ultra-low' || mobileProfile.gpu.shadowMapSize === 0) {
+      sun.castShadow = false;
+      renderer.shadowMap.enabled = false;
+      if (!TIER_PINNED) applyPerfTier('low');
+    } else if (XR_HEADSET_ENV && !TIER_PINNED) {
       applyPerfTier('low');
       sun.shadow.mapSize.set(768, 768);
       sun.shadow.map?.dispose();
@@ -16999,9 +17046,9 @@ const RAIN_BUDGET: Record<PerfTier, number> = { low: 1800, mid: 3600, high: 7500
 wx.setBudget(RAIN_BUDGET[perfTier] ?? 5000);
 const MIST_BUDGET: Record<PerfTier, number> = { low: 10, mid: 18, high: 36 };
 wx.setMistBudget(MIST_BUDGET[perfTier] ?? 18);
-const TARGET_MS = TV_MODE ? 1000 / 30 : 1000 / 60;
-// On mobile OLEDs & integrated Intel GPUs, cap canvas DPR cleanly by silicon pixel budget so 60 FPS holds sustainably!
-const BASE_PR = Math.min(devicePixelRatio, TV_MODE ? 1 : mobileProfile.isMobile ? mobileProfile.gpu.maxPixelRatio : (IS_INTEL_IGPU && innerWidth * innerHeight > 1100 * 700 ? 1.0 : 1.5));
+const TARGET_MS = TV_MODE ? 1000 / 30 : (mobileProfile.thermal.targetFrameMs || 1000 / 60);
+// On mobile OLEDs, 4K TVs & integrated Intel GPUs, cap canvas DPR cleanly by silicon pixel budget so target FPS holds sustainably!
+const BASE_PR = Math.min(devicePixelRatio, TV_MODE ? 1 : (mobileProfile.isMobile || mobileProfile.isTv) ? mobileProfile.gpu.maxPixelRatio : (IS_INTEL_IGPU && innerWidth * innerHeight > 1100 * 700 ? 1.0 : 1.5));
 const explicitScale = (() => { try { const q = parseFloat(new URLSearchParams(location.search).get('scale') ?? ''); return Number.isFinite(q) && q >= 0.5 && q <= 1 ? q : null; } catch { return null; } })();
 let renderScale = explicitScale ?? (TV_MODE ? 0.75 : mobileProfile.isMobile ? mobileProfile.gpu.internalScaleStart : perfTier === 'low' ? 0.8 : (IS_INTEL_IGPU && fsrEnabled ? 0.67 : 1)), govAcc = 0, govN = 0, govMax = 0, govLast = 0, govHold = 0, govPrev = 0, govFrom = 1, govDropped = false, govNoDrop = 0, govAvgMs = 16.0;
 function applyPerfTier(next: PerfTier): void {
@@ -17155,8 +17202,12 @@ function governFrames(nowMs: number): void {
   if (govLast && frameDelta > 0 && !document.hidden) {
     govAcc += frameDelta; govN++; if (frameDelta > govMax) govMax = frameDelta;
     govAvgMs = govAvgMs * 0.92 + frameDelta * 0.08;
-    // Proactive NPU + thermal-headroom dynamic resolution scaling on mobile WebGPU (zero swapchain resize when webgpuPost active!)
-    if (mobileProfile.isMobile && cityCoreReady && nowMs >= 5000 && !(window as unknown as { govOff?: boolean }).govOff && (!USE_WEBGPU || webgpuPost)) {
+    // Responsiveness-first pacing: inform WorkPace of live driving frame pressure vs device target (only during active unlocked driving so menus & countdowns stream at full speed!)
+    if (driving && driving.lock <= 0 && !replayOn) {
+      workPace.noteFrameTime(frameDelta, mobileProfile.thermal.targetFrameMs || TARGET_MS);
+    }
+    // Proactive NPU + thermal-headroom dynamic resolution scaling across mobile, Quest, Fire TV, TCL/Android TV & consoles (zero swapchain resize when webgpuPost active!)
+    if ((mobileProfile.isMobile || mobileProfile.isTv || Boolean(mobileProfile.quest)) && cityCoreReady && nowMs >= 5000 && !(window as unknown as { govOff?: boolean }).govOff && (!USE_WEBGPU || webgpuPost)) {
       const advised = thermalGovernor.recordFrame(frameDelta, nowMs);
       if (advised !== null && Math.abs(advised - renderScale) > 0.015) {
         renderScale = advised;

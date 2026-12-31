@@ -287,7 +287,11 @@ export class PlaykitEngine {
     cores?: number;
     gpu?: string;
     isTv?: boolean;
+    xbox?: 'series-x' | 'series-s' | 'one' | 'unknown' | null;
+    playStation?: 'ps5' | 'ps4' | 'unknown' | null;
   }): QualityTier {
+    if (hints?.xbox === 'series-x' || hints?.xbox === 'series-s' || hints?.playStation === 'ps5') return 'medium';
+    if (hints?.xbox === 'one' || hints?.playStation === 'ps4') return 'low';
     if (hints?.isTv) return 'low';
     const mobile = hints?.isMobile ?? false;
     const webgpu = hints?.hasWebGPU ?? false;
@@ -295,7 +299,8 @@ export class PlaykitEngine {
     const cores = hints?.cores ?? 8;
     const g = (hints?.gpu ?? '').toLowerCase();
     if (mobile) {
-      const strongMobile = /adreno[- ]?[78]\d\d|sm8[5-9]\d\d|sm7[56]\d\d|immortalis|mali-g7[12]\d|mali-g9|xclipse|apple/.test(g);
+      if (/powervr|rogue|img\s*bxm|mali-g3[12]|mali-g5[12]|mali-4\d\d/.test(g)) return 'low';
+      const strongMobile = /adreno[- ]?[78]\d\d|sm8[5-9]\d\d|sm7[56]\d\d|immortalis|mali-g7[12]\d|mali-g9|dimensity\s*9\d\d\d|mt69\d\d|xclipse|apple/.test(g);
       return (strongMobile || (webgpu && mem >= 6)) ? 'medium' : 'low';
     }
     if (!webgpu) return 'medium';

@@ -14,13 +14,49 @@
 
 export type NpuBackend = 'webnn-npu' | 'webnn-gpu' | 'webnn-cpu' | 'simd-js';
 
+export type NpuVendor =
+  | 'qualcomm-hexagon'
+  | 'intel-ai-boost'
+  | 'amd-xdna'
+  | 'mediatek-apu'
+  | 'apple-ane'
+  | 'samsung-exynos-npu'
+  | 'generic';
+
 export interface NpuCapabilities {
   backend: NpuBackend;
   webnnSupported: boolean;
   hexagonDetected: boolean;
+  /** True when any hardware NPU/AI accelerator is detected on the host SoC (Hexagon, AI Boost, XDNA, APU, ANE, Exynos NPU). */
+  npuDetected?: boolean;
+  /** Identified NPU silicon family for vendor-specific WebNN / ONNX EP routing. */
+  npuVendor?: NpuVendor;
   nnapiAvailable: boolean;
   preferredOnnxEp: 'webnn' | 'webgpu' | 'wasm';
   socLabel: string;
+}
+
+export function detectNpuVendor(socLabel: string, hasHexagonHint = false): { vendor: NpuVendor; detected: boolean; hexagon: boolean } {
+  const s = (socLabel || '').toLowerCase();
+  if (hasHexagonHint || /qualcomm|snapdragon|adreno\s*[78x]|sm8[4-9]\d\d|sm7[4-6]\d\d|sxr2[12]|x1[ep]-|\bqti\b/.test(s)) {
+    return { vendor: 'qualcomm-hexagon', detected: true, hexagon: true };
+  }
+  if (/intel|core ultra|meteor lake|lunar lake|arrow lake|xe-lpg|xe2-lpg|arc\s*1[34]0[vt]|ai boost/.test(s)) {
+    return { vendor: 'intel-ai-boost', detected: true, hexagon: false };
+  }
+  if (/amd|ryzen|xdna|radeon\s*[78]\d0m|phoenix|hawk point|strix/.test(s)) {
+    return { vendor: 'amd-xdna', detected: true, hexagon: false };
+  }
+  if (/mediatek|dimensity|\bmt6[89]\d\d\b|immortalis/.test(s)) {
+    return { vendor: 'mediatek-apu', detected: true, hexagon: false };
+  }
+  if (/apple/.test(s)) {
+    return { vendor: 'apple-ane', detected: true, hexagon: false };
+  }
+  if (/exynos|xclipse/.test(s)) {
+    return { vendor: 'samsung-exynos-npu', detected: true, hexagon: false };
+  }
+  return { vendor: 'generic', detected: false, hexagon: false };
 }
 
 export interface FrameDriftInput {
@@ -165,6 +201,8 @@ export class PlaykitNpuRuntime {
     backend: 'simd-js',
     webnnSupported: false,
     hexagonDetected: false,
+    npuDetected: false,
+    npuVendor: 'generic',
     nnapiAvailable: false,
     preferredOnnxEp: 'wasm',
     socLabel: 'generic',
@@ -183,17 +221,19 @@ export class PlaykitNpuRuntime {
   private readonly driftOutBuf = new Float32Array(DRIFT_OUT);
   private racerOutBuf = new Float32Array(12 * RACER_OUT);
 
-  get stats(): { backend: NpuBackend; opsExecuted: number; lastInferMs: number; hexagonDetected: boolean; nnapiAvailable: boolean } {
+  get stats(): { backend: NpuBackend; opsExecuted: number; lastInferMs: number; hexagonDetected: boolean; npuVendor: NpuVendor; npuDetected: boolean; nnapiAvailable: boolean } {
     return {
       backend: this.capabilities.backend,
       opsExecuted: this.opsExecuted,
       lastInferMs: +this.lastInferMs.toFixed(3),
       hexagonDetected: this.capabilities.hexagonDetected,
+      npuVendor: this.capabilities.npuVendor ?? 'generic',
+      npuDetected: Boolean(this.capabilities.npuDetected || this.capabilities.hexagonDetected),
       nnapiAvailable: this.capabilities.nnapiAvailable,
     };
   }
 
-  /** Probe WebNN NPU (Qualcomm Hexagon / NNAPI / QNN) -> WebNN GPU -> WebNN CPU -> zero-alloc JS fallback. */
+  /** Probe WebNN NPU (Qualcomm Hexagon, Intel AI Boost, AMD XDNA, MediaTek APU, Apple ANE, Exynos NPU) -> WebNN GPU -> WebNN CPU -> zero-alloc JS fallback. */
   async init(hints?: {
     hasHexagonNpu?: boolean;
     nnapiAvailable?: boolean;
@@ -204,7 +244,8 @@ export class PlaykitNpuRuntime {
     this.initialized = true;
 
     const socLabel = hints?.socLabel ?? 'generic';
-    const hexagonDetected = Boolean(hints?.hasHexagonNpu) || /qualcomm|snapdragon|adreno|sm8[4-8]|sm7[4-6]|qti/i.test(socLabel);
+    const npuInfo = detectNpuVendor(socLabel, Boolean(hints?.hasHexagonNpu));
+    const hexagonDetected = npuInfo.hexagon;
     const nnapiAvailable = Boolean(hints?.nnapiAvailable);
     const webnn = getWebNn();
 
@@ -224,6 +265,8 @@ export class PlaykitNpuRuntime {
               backend: attempt.backend,
               webnnSupported: true,
               hexagonDetected,
+              npuDetected: npuInfo.detected || attempt.dt === 'npu',
+              npuVendor: npuInfo.vendor,
               nnapiAvailable,
               preferredOnnxEp: attempt.dt === 'npu' ? 'webnn' : (hints?.hasWebGpu ? 'webgpu' : 'wasm'),
               socLabel,
@@ -240,6 +283,8 @@ export class PlaykitNpuRuntime {
       backend: 'simd-js',
       webnnSupported: Boolean(webnn),
       hexagonDetected,
+      npuDetected: npuInfo.detected,
+      npuVendor: npuInfo.vendor,
       nnapiAvailable,
       preferredOnnxEp: hints?.hasWebGpu ? 'webgpu' : 'wasm',
       socLabel,

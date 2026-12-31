@@ -28,6 +28,10 @@ export interface TierEnv {
   q?: string | null;
   /** Edge on Xbox (playkit detectXboxBrowser): console budgets instead of the TV clamp */
   xbox?: 'series-x' | 'series-s' | 'one' | 'unknown' | null;
+  /** PlayStation Browser (playkit detectPlayStationBrowser): PS5 60 FPS / PS4 30 FPS console budgets */
+  playStation?: 'ps5' | 'ps4' | 'unknown' | null;
+  /** Amazon Fire OS / Fire TV (playkit detectFireOsDevice): Cube can target 60 FPS; Sticks hold 30 FPS lean */
+  fireOs?: 'cube' | 'stick-4k-max' | 'stick-4k' | 'stick-lite' | 'tablet' | 'silk' | 'unknown' | null;
 }
 
 export interface TierChoice {
@@ -42,14 +46,15 @@ const QUALITIES: Quality[] = ['low', 'medium', 'high', 'ultra'];
 
 function isCapableMobileSilicon(env: TierEnv): boolean {
   const g = (env.gpu ?? '').toLowerCase();
-  if (/adreno[- ]?[78]\d\d|\bsm8[4-9]\d\d\b|\bsm7[4-6]\d\d\b|snapdragon\s*[78]|immortalis|mali-g7[12]\d|mali-g78|mali-g9|xclipse|apple/.test(g)) {
+  if (/powervr|rogue|img\s*bxm|mali-g3[12]|mali-g5[12]|mali-4\d\d/.test(g)) return false;
+  if (/adreno[- ]?[78]\d\d|\bsm8[4-9]\d\d\b|\bsm7[4-6]\d\d\b|snapdragon\s*[78]|immortalis|mali-g7[12]\d|mali-g78|mali-g9|dimensity\s*9\d\d\d|\bmt69\d\d\b|xclipse|apple/.test(g)) {
     return true;
   }
   return Boolean(env.hasWebGpu && (env.deviceMemoryGb ?? 6) >= 6);
 }
 
 export function pickTier(env: TierEnv): TierChoice {
-  const slow = env.isMobile || env.isTv || Boolean(env.xbox);
+  const slow = env.isMobile || env.isTv || Boolean(env.xbox) || Boolean(env.playStation) || Boolean(env.fireOs);
   let tier: DeliveryTier = 'web';
   // a package is only used on the platform it was built for: a PC package never drives a phone and vice versa
   if (env.packageTier === 'native-pc' && env.inDesktopApp && !slow) tier = 'native-pc';
@@ -61,17 +66,26 @@ export function pickTier(env: TierEnv): TierChoice {
     tier === 'native-pc' ? (env.integrated ? 'high' : 'ultra')
       : tier === 'native-mobile' ? 'medium'
         : env.xbox ? (env.xbox === 'one' ? 'low' : 'medium')
-        : env.isTv ? 'low'
-          : env.isMobile ? (strongMobile ? 'medium' : 'low')
-            : env.inDesktopApp ? 'ultra'
-              : env.integrated ? 'medium'
-                : 'high';
+          : env.playStation ? (env.playStation === 'ps5' ? 'medium' : 'low')
+            : env.isTv || env.fireOs === 'cube' || env.fireOs === 'stick-4k-max' || env.fireOs === 'stick-4k' || env.fireOs === 'stick-lite' ? 'low'
+              : env.isMobile ? (strongMobile ? 'medium' : 'low')
+                : env.inDesktopApp ? 'ultra'
+                  : env.integrated ? 'medium'
+                    : 'high';
   if (env.q && (QUALITIES as string[]).includes(env.q)) quality = env.q as Quality;
 
   // The HQ surfaces are in the package; the web deployment ships the 1k/KTX2 set (a 2k request falls back to 1k per file).
   const textures = tier !== 'web' || quality === 'high' || quality === 'ultra' ? '2k' : '1k';
-  // Mobile-first 60 FPS standard (gpu-budgets.md §4): capable phones target 60 FPS (16.7 ms) via dynamic resolution + TBDR budgets; TVs hold 30 FPS.
-  // Xbox Series X|S aims for 60 in Edge; Xbox One holds 30.
-  const frameTargetMs = env.xbox ? (env.xbox === 'one' ? 33.3 : 16.7) : env.isTv ? 33.3 : 16.7;
+  // Mobile-first 60 FPS standard (gpu-budgets.md §4): capable phones, Xbox Series X|S, PS5, and Fire TV Cube aim for 60 FPS (16.7 ms);
+  // Xbox One, PS4, Fire TV Sticks, and TCL/Android TVs hold 24–30 FPS (33.3 ms) with aggressive visual shedding.
+  const frameTargetMs = env.xbox
+    ? (env.xbox === 'one' ? 33.3 : 16.7)
+    : env.playStation
+      ? (env.playStation === 'ps5' ? 16.7 : 33.3)
+      : env.fireOs === 'cube'
+        ? 16.7
+        : env.isTv
+          ? 33.3
+          : 16.7;
   return { tier, quality, textures, frameTargetMs };
 }

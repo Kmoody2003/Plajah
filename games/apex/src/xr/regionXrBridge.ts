@@ -33,18 +33,18 @@ const MODE_LABELS: Record<XrViewMode, string> = {
 const VIEW_LABELS = ['NEAR CHASE', 'FAR CHASE', 'HOOD', 'DASH', 'DRIVER', 'BUMPER'];
 
 /**
- * Pure WebXR feature detection (zero navigator.userAgent sniffing).
- * Returns true ONLY on dedicated XR headset browsers exposing WebGPU XR (`XRGPUBinding`)
- * or when `?xr=1` is explicitly passed for PCVR/emulator testing.
- * Regular desktop Chrome/Edge browsers (which define `XRWebGLBinding` without a headset)
- * return false so desktop Apex is 100% untouched.
+ * XR headset detection covering Meta Quest Horizon Browser (`OculusBrowser`, `Quest 2/3/3S/Pro`),
+ * Quest standalone APKs, WebGPU XR (`XRGPUBinding`), and explicit `?xr=1` / `?quest=...` emulation.
+ * Regular desktop Chrome/Edge browsers return false so desktop Apex is 100% untouched.
  */
 export function isXrHeadsetEnvironment(): boolean {
   if (typeof navigator === 'undefined') return false;
   const g = globalThis as Record<string, unknown>;
-  const queryXr =
-    typeof location !== 'undefined' && /[?&]xr=1(?:&|$)/.test(location.search);
-  if (queryXr) return true;
+  const search = typeof location !== 'undefined' ? location.search : '';
+  if (/[?&]xr=0(?:&|$)|[?&]quest=0(?:&|$)/.test(search)) return false;
+  if (/[?&]xr=1(?:&|$)|[?&]quest=(?!0\b)[^&]+/.test(search)) return true;
+  const ua = navigator.userAgent || '';
+  if (/OculusBrowser|Meta\s*Quest|Quest\s*(2|3|3S|Pro)|\bPacific\b|Android\s*XR/i.test(ua)) return true;
   const hasXr = 'xr' in navigator && Boolean((navigator as Navigator & { xr?: unknown }).xr);
   if (!hasXr) return false;
   return typeof g.XRGPUBinding !== 'undefined';

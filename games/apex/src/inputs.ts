@@ -173,6 +173,8 @@ export class DriveInput {
   menuNav: ((a: 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack') => boolean) | null = null;
   /** LB / RB outside Settings on a page with tabs of its own (the garage): -1 / +1; returns false when it did not use the press */
   tabNav: ((dir: 1 | -1) => boolean) | null = null;
+  /** High-priority input activity hook (wired to Playkit WorkPace so background work yields immediately during live steering/braking/UI input). */
+  onActivity: ((urgent: boolean, nowMs: number) => void) | null = null;
   toggleSettings: () => void = () => {
     const btn = document.getElementById('settingsBtn') ?? document.querySelector<HTMLElement>('[aria-label="Settings"]');
     btn?.click();
@@ -194,10 +196,53 @@ export class DriveInput {
       }
     });
     window.addEventListener('pointerdown', (e: PointerEvent) => {
+      this.onActivity?.(true, performance.now());
       if (e.pointerType === 'touch' && !this.touchCtrl) this.enableTouch();
       // Clear gamepad focus ring if the user switches back to mouse
       if (e.pointerType === 'mouse') this.clearFocus();
     }, { passive: true });
+    // Fire TV / TCL / Android TV D-pad remote & hardware back/media key support
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (!e.isTrusted) return;
+      const now = performance.now();
+      const k = e.key;
+      const c = e.code;
+      const isDriveKey = /^(Key[WASD]|Arrow(Up|Down|Left|Right)|Space)$/.test(c);
+      if (isDriveKey) this.onActivity?.(true, now);
+      if (k === 'MediaPlayPause' || c === 'MediaPlayPause') {
+        e.preventDefault();
+        this.onActivity?.(true, now);
+        this.toggleSettings();
+        this.focusPanelSoon();
+        return;
+      }
+      if (k === 'BrowserBack' || k === 'GoBack' || k === 'XF86Back' || c === 'BrowserBack') {
+        e.preventDefault();
+        this.onActivity?.(true, now);
+        if (this.settingsOpen()) {
+          this.toggleSettings();
+        } else {
+          const closeBtn = document.querySelector<HTMLElement>('#brief .x, #briefClose, #shClose, #backBtn');
+          if (closeBtn && isElementVisible(closeBtn)) closeBtn.click();
+          else press('Escape', 'Escape');
+        }
+        return;
+      }
+      const tvUi = typeof document !== 'undefined' && document.documentElement.classList.contains('tv');
+      const inMenu = !this.drivingOn() || this.settingsOpen();
+      if (tvUi && inMenu) {
+        if (k === 'Select' || (k === 'Enter' && this.focusedEl)) {
+          e.preventDefault();
+          this.onActivity?.(true, now);
+          if (!this.menuNav?.('confirm')) this.activateFocused();
+        } else if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight') {
+          const dir = k === 'ArrowUp' ? 'up' : k === 'ArrowDown' ? 'down' : k === 'ArrowLeft' ? 'left' : 'right';
+          e.preventDefault();
+          this.onActivity?.(true, now);
+          if (!this.menuNav?.(dir)) this.moveFocus(dir);
+        }
+      }
+    }, { capture: true });
 
     addEventListener('gamepadconnected', (e) => {
       const gp = (e as GamepadEvent).gamepad;
@@ -238,6 +283,12 @@ export class DriveInput {
       this.polled[i] = d;
     }
     const stick = Math.abs(pad.axes[0] ?? 0) > 0.52 || Math.abs(pad.axes[1] ?? 0) > 0.52;
+    const driveMove =
+      fresh ||
+      Math.abs(pad.axes[0] ?? 0) > this.stickDeadzone ||
+      (pad.buttons[6]?.value ?? 0) > 0.06 ||
+      (pad.buttons[7]?.value ?? 0) > 0.06;
+    if (driveMove || held) this.onActivity?.(driveMove, now);
     const menu = !this.drivingOn() || this.settingsOpen();
     if (menu && (fresh || held || stick || this.navLastDir)) this.tick();     // a fresh press, a held direction's repeat, or its release
   }
@@ -516,19 +567,30 @@ export class DriveInput {
     if (!pad || !pad.connected || pad.id !== this.pad.id) return ax;
     this.pad = pad;
     const { t, b } = this.pedalsOf(pad);
-    ax.throttle = t; ax.brake = b; ax.steer = -shapeSteerPad(pad.axes[0] ?? 0, this.stickDeadzone);
+    const nextSteer = -shapeSteerPad(pad.axes[0] ?? 0, this.stickDeadzone);
+    if (Math.abs(nextSteer - ax.steer) > 0.02 || Math.abs(t - ax.throttle) > 0.02 || Math.abs(b - ax.brake) > 0.02 || b > 0.05) {
+      this.onActivity?.(true, performance.now());
+    }
+    ax.throttle = t; ax.brake = b; ax.steer = nextSteer;
     ax.analogPedals = t > 0 || b > 0;
     return ax;
   }
 
-  /** RT/LT triggers + the DirectInput axis[4]/axis[5] fallback, calibrated with a dead zone and a progressive curve */
+  /** RT/LT triggers + PlayStation/Android/DirectInput axis fallback, calibrated for immediate bite with smooth modulation */
   private pedalsOf(pad: Gamepad): { t: number; b: number } {
-    let rawT = pad.buttons[7]?.value ?? 0, rawB = pad.buttons[6]?.value ?? 0;
-    if (pad.mapping !== 'standard' && !/xbox|xinput/i.test(pad.id) && pad.axes.length >= 6) {
-      if (rawT < 0.02 && pad.axes[5] !== undefined) rawT = Math.max(0, (pad.axes[5] + 1) * 0.5);
-      if (rawB < 0.02 && pad.axes[4] !== undefined) rawB = Math.max(0, (pad.axes[4] + 1) * 0.5);
+    let rawT = pad.buttons[7]?.value ?? (pad.buttons[7]?.pressed ? 1 : 0);
+    let rawB = pad.buttons[6]?.value ?? (pad.buttons[6]?.pressed ? 1 : 0);
+    if (pad.mapping !== 'standard' && !/xbox|xinput/i.test(pad.id)) {
+      if (pad.axes.length >= 6) {
+        if (rawT < 0.02 && pad.axes[5] !== undefined) rawT = Math.max(0, (pad.axes[5] + 1) * 0.5);
+        if (rawB < 0.02 && pad.axes[4] !== undefined) rawB = Math.max(0, (pad.axes[4] + 1) * 0.5);
+      } else if (pad.axes.length >= 5) {
+        if (rawT < 0.02 && pad.axes[4] !== undefined) rawT = Math.max(0, (pad.axes[4] + 1) * 0.5);
+        if (rawB < 0.02 && pad.axes[3] !== undefined) rawB = Math.max(0, (pad.axes[3] + 1) * 0.5);
+      }
     }
-    return { t: shapeTrigger(rawT, 0.15), b: shapeTrigger(rawB, 0.35) };
+    // Snappier brake progression (0.18 vs old 0.35) so corner-entry braking responds immediately on Xbox, DualSense, Quest & Fire TV pads
+    return { t: shapeTrigger(rawT, 0.12), b: shapeTrigger(rawB, 0.18) };
   }
 
   private liveDriving = false;
@@ -869,6 +931,7 @@ export class DriveInput {
         this.touch.moveX = s.x;
         this.touch.moveY = s.y;
         this.touch.sprint = s.sprint;
+        if (Math.abs(s.x) > 0.04 || Math.abs(s.y) > 0.04) this.onActivity?.(true, performance.now());
       },
       enableLookPad: true,
       shouldCaptureLook: (e) => {

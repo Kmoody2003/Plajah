@@ -8,12 +8,19 @@ export const BIN_MAGIC = 0x50; // 'P'
 export const BIN_VERSION = 1;
 export const BIN_KIND_STATE = 1;
 export const BIN_KIND_TICK = 2;
+/** Second generation (hello { v: 2 }): updates carry when they were taken, and only what changed is sent. */
+export const BIN_KIND_STATE2 = 3;
+export const BIN_KIND_TICK2 = 4;
 
 const KEY_DICT = [
   'x', 'y', 'z', 'yaw', 'pitch', 'vx', 'vy', 'vz',
   'speed', 'lap', 'splineT', 'hp', 'score', 'steer', 'gear', 'rpm',
   'drift', 'boost', 'action', 'car', 'vessel', 'team', 'grounded', 'alive',
+  // Second-generation frames only: a first-generation reader refuses ids it does not know. Add at the end.
+  'spd', 'brake', 'paint', 'foot', 'aim', 'crouch', 'weapon', 'anim', 'mount', 'level', 'role',
+  'by', 'act', 'room', 'px', 'py', 'pz', 'pyaw', 'roll',
 ] as const;
+const V1_KEYS = 24;
 
 const KEY_TO_ID = new Map<string, number>(KEY_DICT.map((k, i) => [k, i]));
 const CUSTOM_KEY_TAG = 0xff;
@@ -41,7 +48,7 @@ class Writer {
   private view: DataView;
   private pos = 0;
 
-  constructor(initial = 128) {
+  constructor(initial = 128, private keys = V1_KEYS) {
     this.buf = new Uint8Array(initial);
     this.view = new DataView(this.buf.buffer);
   }
@@ -77,7 +84,7 @@ class Writer {
     this.u8(entries.length);
     for (const [k, v] of entries) {
       const id = KEY_TO_ID.get(k);
-      if (id !== undefined) {
+      if (id !== undefined && id < this.keys) {
         this.u8(id);
       } else {
         const kb = enc.encode(k.slice(0, MAX_KEY_BYTES));
@@ -194,7 +201,41 @@ export function encodeServerTick(tickN: number, at: number, states: BinaryTickSt
   return w.finish();
 }
 
+/** Client -> server, second generation. `at` = server time the state was taken; `ack` = newest tick received. */
+export function encodeClientState2(state: BinaryStateMap, at: number, ack: number): Uint8Array {
+  const w = new Writer(96, KEY_DICT.length);
+  w.u8(BIN_MAGIC); w.u8(BIN_VERSION); w.u8(BIN_KIND_STATE2);
+  w.f64(at); w.u32(ack);
+  w.writeMap(state, false);
+  return w.finish();
+}
+
+/** One player's changed fields, encoded once and shared by everyone who needs the same change. */
+export function encodeStateMap(map: BinaryStateMap): Uint8Array {
+  const w = new Writer(96, KEY_DICT.length);
+  w.writeMap(map, true);
+  return w.finish();
+}
+export const SEAT_FULL = 1, SEAT_GONE = 2;
+/** full: replaces what the client had. gone: out of view, forget them. Otherwise merge over the last state. */
+export interface TickEntry { seat: number; flags: number; ageMs: number; body: Uint8Array | null }
+export const TICK2_HEAD_BYTES = 17, TICK2_SEAT_BYTES = 5;
+export function encodeServerTick2(tickN: number, at: number, entries: TickEntry[]): Uint8Array {
+  let size = TICK2_HEAD_BYTES;
+  for (const e of entries) size += TICK2_SEAT_BYTES + (e.body?.length ?? 1);
+  const w = new Writer(size);
+  w.u8(BIN_MAGIC); w.u8(BIN_VERSION); w.u8(BIN_KIND_TICK2);
+  w.u32(tickN); w.f64(at); w.u16(entries.length);
+  for (const e of entries) {
+    w.u16(e.seat); w.u8(e.flags); w.u16(Math.max(0, Math.min(65535, Math.round(e.ageMs))));
+    if (e.body) w.bytes(e.body); else w.u8(0);
+  }
+  return w.finish();
+}
+
 export type DecodedBinaryFrame =
+  | { kind: 'state2'; state: BinaryStateMap; at: number; ack: number }
+  | { kind: 'tick2'; n: number; at: number; seats: Array<{ seat: number; flags: number; at: number; state: BinaryStateMap }> }
   | { kind: 'state'; state: BinaryStateMap }
   | { kind: 'tick'; n: number; at: number; states: BinaryTickState[] };
 
@@ -217,6 +258,21 @@ export function decodeBinaryFrame(raw: unknown): DecodedBinaryFrame | null {
   if (kind === BIN_KIND_STATE) {
     const state = r.readMap();
     return state ? { kind: 'state', state } : null;
+  }
+  if (kind === BIN_KIND_STATE2) {
+    const at = r.f64(), ack = r.u32(), state = r.readMap();
+    return at !== null && Number.isFinite(at) && ack !== null && state ? { kind: 'state2', state, at, ack } : null;
+  }
+  if (kind === BIN_KIND_TICK2) {
+    const n = r.u32(), at = r.f64(), count = r.u16();
+    if (n === null || at === null || !Number.isFinite(at) || count === null || count > 1024) return null;
+    const seats: Array<{ seat: number; flags: number; at: number; state: BinaryStateMap }> = [];
+    for (let i = 0; i < count; i++) {
+      const seat = r.u16(), flags = r.u8(), age = r.u16(), state = r.readMap();
+      if (seat === null || flags === null || age === null || !state) return null;
+      seats.push({ seat, flags, at: at - age, state });
+    }
+    return { kind: 'tick2', n, at, seats };
   }
   if (kind === BIN_KIND_TICK) {
     const n = r.u32();

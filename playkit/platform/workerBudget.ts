@@ -40,12 +40,30 @@ function isMobileHost(): boolean {
   if (typeof navigator === 'undefined') return false;
   if (readWindowProp<AndroidHardwareHint>('__plajahAndroidHardware')) return true;
   const ua = navigator.userAgent || '';
-  return /Android|iPhone|iPad|iPod|Mobile|Silk|Quest|Android XR/i.test(ua);
+  return /Android|iPhone|iPad|iPod|Mobile|Silk|Quest|OculusBrowser|Android XR/i.test(ua);
+}
+
+function isLeanTvOrConsoleHost(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /AFT[A-Z0-9]+|FireTV|TCL|BeyondTV|PerceeTV|Android TV|GoogleTV|SmartTV|Smart-TV|Tizen|Web0S|webOS|BRAVIA|Xbox One|PlayStation 4|PLAYSTATION 4/i.test(ua);
+}
+
+function isQuestHost(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /OculusBrowser|Meta Quest|Quest\s*(2|3|3S|Pro)|Pacific|Android XR/i.test(ua);
+}
+
+function isCurrentGenConsoleHost(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Xbox Series [XS]|PlayStation 5|PLAYSTATION 5/i.test(ua);
 }
 
 /**
  * Recommended Web Worker count for a Playkit subsystem, balancing multi-core CPU throughput against
- * leaving prime/big cores free for the render thread and browser GPU/compositor processes.
+ * leaving prime/big cores free for the render thread, XR compositor, and browser GPU/compositor processes.
  */
 export function workerBudget(kind: WorkerPoolKind): number {
   const winHw = readWindowsHardware();
@@ -56,9 +74,27 @@ export function workerBudget(kind: WorkerPoolKind): number {
     ? winHw.totalMemMb / 1024
     : andHw?.totalMemMb
       ? andHw.totalMemMb / 1024
-      : (nav?.deviceMemory ?? (isMobileHost() ? 6 : 16));
-  const lowMem = Boolean(andHw?.lowMemory) || memGb <= 4;
+      : (nav?.deviceMemory ?? (isLeanTvOrConsoleHost() ? 2 : isMobileHost() ? 6 : 16));
+  const leanTv = isLeanTvOrConsoleHost();
+  const quest = isQuestHost();
+  const currentGenConsole = isCurrentGenConsoleHost();
+  const lowMem = Boolean(andHw?.lowMemory) || memGb <= 4 || leanTv;
   const mobile = isMobileHost();
+
+  // Ultra-low TV sticks / TCL Android TVs / Xbox One / PS4: strict 1-worker ceiling prevents OOM & thread starvation
+  if (leanTv || memGb <= 2.5) return 1;
+
+  // Meta Quest standalone headsets: reserve big cores strictly for XR compositor & 72/90 Hz render thread
+  if (quest) {
+    if (kind === 'build') return Math.max(1, Math.min(2, Math.floor(cores / 3)));
+    return 1;
+  }
+
+  // Current-gen consoles (Xbox Series X|S, PlayStation 5): Edge/WebKit browser runs in an app CPU slice
+  if (currentGenConsole) {
+    if (kind === 'build') return Math.max(2, Math.min(4, Math.floor(cores / 2)));
+    return 2;
+  }
 
   if (kind === 'build') {
     // PJWorld geometry merge + meshopt clustering workers
@@ -68,7 +104,7 @@ export function workerBudget(kind: WorkerPoolKind): number {
       const target = perfCores > 0 ? perfCores - 1 : Math.floor(cores / 2) - 1;
       return Math.max(2, Math.min(4, target));
     }
-    // Native Windows desktop / high-core desktop browser: scale up to 6 workers (leaves cores for main + GPU/D3D12)
+    // Native Windows desktop / high-core desktop browser: scale up to 8 workers (leaves cores for main + GPU/D3D12)
     const cap = winHw?.nativeDesktop ? 8 : 6;
     return Math.max(2, Math.min(cap, Math.floor((cores - 2) / 2)));
   }

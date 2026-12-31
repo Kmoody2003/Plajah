@@ -32,14 +32,23 @@ const KEEP = 32;
 
 export class RemoteMotion {
   private s: MotionSample[] = [];
+  private pool: MotionSample[] = [];
   private pose: MotionPose = { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
   private raw: MotionPose = { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
   private ox = 0; private oy = 0; private oz = 0; private oyaw = 0;
   private lastNow = 0;
   private need = 0;
   private delay: number;
+  private jitterMs = 0;
 
   constructor(private t: MotionTuning) { this.delay = t.minDelayMs; }
+
+  /** Inform motion predictor of live network jitter (ms) so visual error convergence glides smoothly without rubber-banding on cellular/Wi-Fi. */
+  setJitterMs(jitterMs: number): void {
+    if (Number.isFinite(jitterMs) && jitterMs >= 0) {
+      this.jitterMs = clamp(jitterMs, 0, 200);
+    }
+  }
 
   get latestAt(): number { return this.s.length ? this.s[this.s.length - 1].at : 0; }
   /** Interp delay in use now (ms). Send it with a shot so the server rewinds to what was on screen. */
@@ -54,16 +63,33 @@ export class RemoteMotion {
       this.need = this.need ? Math.max(0, this.need + (want > this.need ? this.t.cover : this.t.cover - 1) * 5) : want;
     }
     const shown = this.lastNow > 0 && !!last;
-    this.s.push({ ...m });
-    if (this.s.length > KEEP) this.s.shift();
+    // Reuse retired sample objects to eliminate 30 Hz per-vehicle V8 allocations on mobile & TV browsers
+    let slot: MotionSample;
+    if (this.s.length >= KEEP) {
+      slot = this.s.shift()!;
+    } else if (this.pool.length > 0) {
+      slot = this.pool.pop()!;
+    } else {
+      slot = { at: 0, x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
+    }
+    slot.at = m.at; slot.x = m.x; slot.y = m.y; slot.z = m.z; slot.vx = m.vx; slot.vz = m.vz; slot.yaw = m.yaw;
+    this.s.push(slot);
     if (!shown || this.t.mode !== 'predict') {
-      if (last && Math.hypot(m.x - last.x, m.z - last.z) > this.t.snapDistance) this.s.splice(0, this.s.length - 1);
+      if (last && Math.hypot(m.x - last.x, m.z - last.z) > this.t.snapDistance) {
+        const dropped = this.s.splice(0, this.s.length - 1);
+        for (let i = 0; i < dropped.length; i++) this.pool.push(dropped[i]);
+      }
       return;
     }
     // Keep what is on screen where it is; the difference to the new prediction fades out.
     this.predict(this.lastNow);
     const ex = this.pose.x - this.raw.x, ez = this.pose.z - this.raw.z;
-    if (Math.hypot(ex, ez) > this.t.snapDistance) { this.ox = this.oy = this.oz = this.oyaw = 0; this.s.splice(0, this.s.length - 1); return; }
+    if (Math.hypot(ex, ez) > this.t.snapDistance) {
+      this.ox = this.oy = this.oz = this.oyaw = 0;
+      const dropped = this.s.splice(0, this.s.length - 1);
+      for (let i = 0; i < dropped.length; i++) this.pool.push(dropped[i]);
+      return;
+    }
     this.ox = ex; this.oz = ez; this.oy = this.pose.y - this.raw.y; this.oyaw = wrap(this.pose.yaw - this.raw.yaw);
   }
 
@@ -74,7 +100,10 @@ export class RemoteMotion {
     this.lastNow = now;
     if (this.t.mode === 'predict') {
       this.predict(now);
-      const k = Math.exp(-dt / this.t.correctionMs);
+      const effCorrectionMs = this.jitterMs > 0
+        ? clamp(this.t.correctionMs * (1 + this.jitterMs / 100), this.t.correctionMs * 0.85, this.t.correctionMs * 1.65)
+        : this.t.correctionMs;
+      const k = Math.exp(-dt / effCorrectionMs);
       this.ox *= k; this.oy *= k; this.oz *= k; this.oyaw *= k;
     } else {
       const want = clamp(this.need + 4, this.t.minDelayMs, this.t.maxDelayMs);

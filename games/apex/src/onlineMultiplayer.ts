@@ -23,6 +23,7 @@ import type { CarState } from './physics';
 import type { PursuitRole } from './copsAndRobbers';
 import { RealtimeClient, type RtEvent, type RtStanding } from '../../../services/realtime/client';
 import { RemoteMotion } from '../../../playkit/net/remoteMotion';
+import { NetworkAdaptiveMonitor, quantizeAngle, quantizeCoord, quantizeVel, type NetworkSnapshot } from '../../../playkit/net/networkAdaptive';
 import { NET_PROFILES, ON_FOOT_MOTION } from '../../../services/realtime/profiles';
 import type { GameVoiceSession, GameVoiceState } from '../../../services/gamerNet/gameVoiceCore';
 
@@ -177,8 +178,23 @@ export class OnlineSessionManager {
   standings: RtStanding[] = [];
   private channel: BroadcastChannel | null = null;
   private ws: WebSocket | null = null;
+  /** Adaptive network quality monitor (RTT/jitter/cellular/Save-Data -> send Hz & asset fetch concurrency). */
+  readonly netMonitor = new NetworkAdaptiveMonitor();
   private sendAcc = 0;
-  private get sendInterval(): number { return this.rt ? 1 / NET_PROFILES.racer.sendHz : 0.05; }
+  private lastBrakingSent = false;
+  private lastDriftingSent = false;
+  private lastSteerSent = 0;
+  private readonly rtStateScratch: Record<string, number | boolean | string> = {};
+  private get sendHzNow(): number {
+    return this.netMonitor.recommendedSendHz(
+      this.rt ? NET_PROFILES.racer.sendHz : 20,
+      this.mode === 'online_race' ? 'race' : 'open-world',
+    );
+  }
+  private get sendInterval(): number { return 1 / Math.max(8, this.sendHzNow); }
+  get networkStats(): NetworkSnapshot & { sendHz: number } {
+    return { ...this.netMonitor.snapshot(), sendHz: this.sendHzNow };
+  }
   private onEvent?: (msg: string) => void;
   private me = { x: 0, y: 0, z: 0, vx: 0, vz: 0, by: 'drive' as GetAbout, room: '' };
   onChat?: (msg: { id: string; senderId: string; sender: string; channel: 'all' | 'lobby' | 'proximity'; text: string; at: number; quick?: string }) => void;
@@ -316,7 +332,11 @@ export class OnlineSessionManager {
         });
         const r = this.remotes.get(`seat:${st.seat}`);
         if (r) r.card = rt.cards.get(st.seat);
-        if (r && !r.out) (r.motion ??= new RemoteMotion(NET_PROFILES.racer.motion)).push({ at: Number(st.at) || rt.serverNow(), x: r.targetPos.x, y: r.targetPos.y, z: r.targetPos.z, vx: r.vel.x, vz: r.vel.z, yaw: r.targetYaw }, rt.serverNow());
+        if (r && !r.out) {
+          const motion = (r.motion ??= new RemoteMotion(NET_PROFILES.racer.motion));
+          motion.setJitterMs(rt.jitterMs);
+          motion.push({ at: Number(st.at) || rt.serverNow(), x: r.targetPos.x, y: r.targetPos.y, z: r.targetPos.z, vx: r.vel.x, vz: r.vel.z, yaw: r.targetYaw }, rt.serverNow());
+        }
       }
     } else if (e.type === 'card') { const r = this.remotes.get(`seat:${e.seat}`); if (r) r.card = e.card;
     } else if (e.type === 'left' || e.type === 'gone') { const r = this.remotes.get(`seat:${e.seat}`); r?.mesh?.parent?.remove(r.mesh); this.remotes.delete(`seat:${e.seat}`); }
@@ -405,6 +425,7 @@ export class OnlineSessionManager {
   private broadcastPacket(pkt: RemoteDriverPacket): void {
     this.channel?.postMessage(pkt);
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (pkt.type === 'state' && this.ws.bufferedAmount > 4096) return;
       this.ws.send(JSON.stringify(pkt));
     }
   }
@@ -517,20 +538,64 @@ export class OnlineSessionManager {
     if (this.mode === 'offline') return;
     this.track(dt, playerState, opts?.out ?? null);
 
-    // 1. Broadcast local car state (30 Hz on the realtime server). Carry the remainder so the rate holds at any frame rate.
+    // Feed live RealtimeClient RTT + jitter into the adaptive monitor
+    if (this.rt && this.rt.rttMs > 0) {
+      this.netMonitor.recordRtt(this.rt.rttMs, this.rt.jitterMs);
+    }
+
+    // 1. Broadcast local car state at adaptive RTT/jitter-aware rate (up to 30 Hz on clean fiber/5G, scaling cleanly under cellular congestion).
+    // Sudden braking, drift onset, or sharp steering inputs flush immediately (>= 25 ms burst floor) for razor-sharp online door-to-door racing!
     this.sendAcc += dt;
-    if (this.sendAcc >= this.sendInterval && this.rt) {
-      // Realtime server: compact state; lap = laps done this race, splineT = 0..1 round the lap (the server
-      // checks both against a progress-rate cap and the car's speed, then decides finishes itself).
-      this.sendAcc = Math.min(this.sendAcc - this.sendInterval, this.sendInterval);
-      this.rt.sendState({
-        x: playerState.pos.x, y: playerState.pos.y, z: playerState.pos.z, vx: playerState.vel.x, vz: playerState.vel.z,
-        yaw: playerState.yaw, steer: playerState.steerAngle, spd: playerState.speedMps, drift: playerState.isDrifting, brake: playerState.isBraking,
-        lap: opts?.lap ?? 0, splineT: opts?.splineT ?? 0, car: opts?.carId ?? 'kestrel', paint: opts?.paintHex ?? 0xc24d12,
-        ...this.whereabouts(playerState, opts?.out),
-      });
-    } else if (this.sendAcc >= this.sendInterval) {
+    const maneuverEdge =
+      playerState.isBraking !== this.lastBrakingSent ||
+      playerState.isDrifting !== this.lastDriftingSent ||
+      Math.abs(playerState.steerAngle - this.lastSteerSent) > 0.25;
+    const interval = this.sendInterval;
+    const shouldSend = this.sendAcc >= interval || (maneuverEdge && this.sendAcc >= 0.025);
+    if (shouldSend && this.rt) {
+      // Realtime server: compact quantized state in a reused scratch map (zero per-tick V8 allocations!)
+      this.sendAcc = this.sendAcc >= interval ? Math.min(this.sendAcc - interval, interval) : 0;
+      this.lastBrakingSent = playerState.isBraking;
+      this.lastDriftingSent = playerState.isDrifting;
+      this.lastSteerSent = playerState.steerAngle;
+      const st = this.rtStateScratch;
+      for (const k in st) delete st[k];
+      st.x = quantizeCoord(playerState.pos.x);
+      st.y = quantizeCoord(playerState.pos.y);
+      st.z = quantizeCoord(playerState.pos.z);
+      st.vx = quantizeVel(playerState.vel.x);
+      st.vz = quantizeVel(playerState.vel.z);
+      st.yaw = quantizeAngle(playerState.yaw);
+      st.steer = quantizeAngle(playerState.steerAngle);
+      st.spd = quantizeVel(playerState.speedMps);
+      st.drift = playerState.isDrifting;
+      st.brake = playerState.isBraking;
+      st.lap = opts?.lap ?? 0;
+      st.splineT = quantizeAngle(opts?.splineT ?? 0);
+      st.car = opts?.carId ?? 'kestrel';
+      st.paint = opts?.paintHex ?? 0xc24d12;
+      const wb = this.whereabouts(playerState, opts?.out);
+      st.by = wb.by; st.act = wb.act; st.room = wb.room;
+      if (wb.by !== 'drive') {
+        st.x = quantizeCoord(wb.x ?? playerState.pos.x);
+        st.y = quantizeCoord(wb.y ?? playerState.pos.y);
+        st.z = quantizeCoord(wb.z ?? playerState.pos.z);
+        st.vx = quantizeVel(wb.vx ?? 0);
+        st.vz = quantizeVel(wb.vz ?? 0);
+        st.yaw = quantizeAngle(wb.yaw ?? playerState.yaw);
+        st.pitch = quantizeAngle(wb.pitch ?? 0);
+        st.roll = quantizeAngle(wb.roll ?? 0);
+        st.px = quantizeCoord(wb.px ?? playerState.pos.x);
+        st.py = quantizeCoord(wb.py ?? playerState.pos.y);
+        st.pz = quantizeCoord(wb.pz ?? playerState.pos.z);
+        st.pyaw = quantizeAngle(wb.pyaw ?? playerState.yaw);
+      }
+      this.rt.sendState(st);
+    } else if (shouldSend) {
       this.sendAcc = 0;
+      this.lastBrakingSent = playerState.isBraking;
+      this.lastDriftingSent = playerState.isDrifting;
+      this.lastSteerSent = playerState.steerAngle;
       this.broadcastPacket({
         type: 'state',
         peerId: this.peerId,
@@ -539,21 +604,21 @@ export class OnlineSessionManager {
         paintHex: opts?.paintHex ?? 0xc24d12,
         mode: this.mode,
         roomId: this.roomId,
-        x: playerState.pos.x,
-        y: playerState.pos.y,
-        z: playerState.pos.z,
-        vx: playerState.vel.x,
-        vz: playerState.vel.z,
-        yaw: playerState.yaw,
-        steerAngle: playerState.steerAngle,
-        speedMps: playerState.speedMps,
+        x: quantizeCoord(playerState.pos.x),
+        y: quantizeCoord(playerState.pos.y),
+        z: quantizeCoord(playerState.pos.z),
+        vx: quantizeVel(playerState.vel.x),
+        vz: quantizeVel(playerState.vel.z),
+        yaw: quantizeAngle(playerState.yaw),
+        steerAngle: quantizeAngle(playerState.steerAngle),
+        speedMps: quantizeVel(playerState.speedMps),
         isDrifting: playerState.isDrifting,
         isBraking: playerState.isBraking,
         onFoot: opts?.onFoot,
         ...this.whereabouts(playerState, opts?.out),
         pursuitRole: opts?.pursuitRole,
         lap: opts?.lap,
-        splineT: opts?.splineT,
+        splineT: quantizeAngle(opts?.splineT ?? 0),
         ts: Date.now(),
       });
     }

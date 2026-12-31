@@ -77,7 +77,7 @@ export function verifyTicket(token: unknown, secret: string, now: number): Ticke
   );
   const fieldsOk = p && (p.k === 'join' || p.k === 'resume') && typeof p.room === 'string' && p.room.length > 0 && p.room.length <= 64
     && typeof p.game === 'string' && typeof p.uid === 'string' && p.uid.length > 0 && p.uid.length <= 128
-    && Number.isInteger(p.seat) && p.seat >= 0 && p.seat < 64 && typeof p.name === 'string'
+    && Number.isInteger(p.seat) && p.seat >= 0 && p.seat < 250 && typeof p.name === 'string'
     && Number.isInteger(p.min) && typeof p.rated === 'boolean' && typeof p.exp === 'number' && typeof p.iat === 'number' && metaOk;
   if (!fieldsOk) return { ok: false, reason: 'fields' };
   if (now > p.exp) return { ok: false, reason: 'expired' };

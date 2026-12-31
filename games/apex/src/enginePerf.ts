@@ -23,7 +23,11 @@ import * as THREE from 'three';
 import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import {
   classifySiliconProfile,
+  detectFireOsDevice,
+  detectMetaQuestDevice,
   detectMobileBrowserClient,
+  detectPlayStationBrowser,
+  detectSmartTvDevice,
   detectXboxBrowser,
   probeMobileRuntimeAsync,
   readInjectedAndroidHardware,
@@ -77,10 +81,37 @@ export const TIER_CONFIGS: Record<PerfTier, TierConfig> = {
   },
 };
 
-/** Compute silicon-tuned Apex culling & shadow config (tighter TBDR budgets on Qualcomm Adreno / MediaTek Mali / Samsung Exynos). */
+/** Compute silicon-tuned Apex culling & shadow config across mobile TBDR, Quest, consoles, Fire TV & TCL/Android TV sets. */
 export function tierConfigForProfile(tier: PerfTier, profile?: MobileFirstProfile | null): TierConfig {
   const base = TIER_CONFIGS[tier];
-  if (!profile || !profile.isMobile) return base;
+  if (!profile) return base;
+  // Ultra-low TV sets (TCL / Android TV / Fire TV Stick / PowerVR): strip shadows & tighten draw radius for locked 24-30 FPS
+  if (profile.autoScale?.executionMode === 'local-ultra-low') {
+    return {
+      tier: 'low',
+      cityViewDist: 320,
+      cityShadowDist: 0,
+      cullViewDist: 260,
+      cullShadowDist: 0,
+      shadowStride: 4,
+      aoEnabled: false,
+      aoStrength: 0,
+    };
+  }
+  // Fire TV Cube / Xbox One / PS4 / Quest XR2 Gen 1: lean low-tier culling with tight shadow stride
+  if (profile.siliconClass === 'tv-fire-cube' || profile.siliconClass === 'console-xbox-one' || profile.siliconClass === 'console-playstation-4' || profile.siliconClass === 'xr-quest-xr2g1') {
+    return {
+      tier: 'low',
+      cityViewDist: 440,
+      cityShadowDist: 56,
+      cullViewDist: 360,
+      cullShadowDist: 44,
+      shadowStride: Math.max(2, profile.gpu.shadowStride),
+      aoEnabled: false,
+      aoStrength: 0,
+    };
+  }
+  if (!profile.isMobile) return base;
   if (tier === 'mid') {
     const flagship =
       profile.siliconClass === 'mobile-adreno-8xx' ||
@@ -172,9 +203,22 @@ export function detectInitialTier(renderer: THREE.WebGLRenderer | any, tvMode: b
     if (q === 'low' || q === 'mid' || q === 'high') return q;
   } catch { /* ignore storage restrictions */ }
   if (tvMode) return 'low';
-  // Edge on Xbox: the console profile (Series X|S → mid, One → low), whatever the GPU string says
+  // Dedicated console, Fire TV, Meta Quest, and TCL/Smart TV profiles override generic GPU heuristics immediately
   const xbox = detectXboxBrowser();
-  if (xbox) return classifySiliconProfile({ xbox, hasWebGpu: Boolean(renderer?.isWebGPURenderer) }).perfTier;
+  const playStation = detectPlayStationBrowser();
+  const fireOs = detectFireOsDevice();
+  const quest = detectMetaQuestDevice();
+  const smartTv = detectSmartTvDevice();
+  if (xbox || playStation || fireOs || quest || smartTv) {
+    return classifySiliconProfile({
+      xbox,
+      playStation,
+      fireOs,
+      quest,
+      smartTv,
+      hasWebGpu: Boolean(renderer?.isWebGPURenderer),
+    }).perfTier;
+  }
   const client = detectMobileBrowserClient();
   const androidHw = readInjectedAndroidHardware();
   if (renderer?.isWebGPURenderer) {
