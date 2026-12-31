@@ -61,7 +61,8 @@ import { useRtcSession } from '../hooks/useRtcSession';
 import { HQ_AUDIO, IS_MOBILE_DEVICE, tuneVideoTrack } from '../services/rtcCore';
 import { beginBroadcastProfile, endBroadcastProfile, fpsBitrateFactor, setStreamFps, STREAM_FPS_OPTIONS, type StreamFps } from '../services/streamFps';
 import { CameraRig, isPhoneLike, type RigState } from '../services/camera/cameraRig';
-import { CameraProblem, CameraSheet, LensPills, LensRow, SheetToggle } from './live/CameraDeck';
+import { closeNativeLive, flipNativeLive, nativeLiveAvailable, nativeRecordingBlob, onNativeLive, openNativeLive, saveNativeToGallery, setNativeMute, setNativeZoom, startNativeLive, type NativeLiveHandle, type NativeLiveStatus } from '../services/nativeLive';
+import { CameraProblem, CameraSheet, CamModeToggle, LensPills, NativeZoomPills, LensRow, loadCamUiMode, PillChoice, ProPanel, saveCamUiMode, SheetToggle, type CamUiMode, type ProTab } from './live/CameraDeck';
 import { set as idbSet } from 'idb-keyval';
 
 // Bump on each camera/flip change so we can confirm on-device which build is actually running
@@ -589,6 +590,11 @@ export const LiveViewer: React.FC<{
 //  STREAMER SIDE
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Native camera mode: the page goes see-through so the camera behind the WebView shows; only the Go Live screen paints. */
+const NATIVE_CAM_CSS = `html.native-cam,html.native-cam body,html.native-cam #root{background:transparent!important}
+html.native-cam body *:not([data-native-cam-root],[data-native-cam-root] *){visibility:hidden}
+html.native-cam [data-native-cam-root]{visibility:visible}`;
+
 function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio, initialTitle, programOverlay, onLive }: { onClose: () => void; clubId?: string; isPrivate?: boolean; liveOverlay?: (streamId: string) => React.ReactNode; onOpenStudio?: () => void; initialTitle?: string; programOverlay?: (ctx: CanvasRenderingContext2D, W: number, H: number, dt: number) => void; onLive?: (streamId: string) => void }) {
   const [step, setStep] = useState<'setup' | 'live' | 'ended'>('setup');
   // Broadcast frame rate (24/30/60, default 30) at 720p — one setting for the whole pipeline.
@@ -689,6 +695,11 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     zoomBadgeTimer.current = setTimeout(() => setZoomBadge(null), 900);
   };
   const pinchDist = () => { const [a, b] = [...pinchPtsRef.current.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+  // The Android app's native camera (Simple mode). Set below, read here by pinch.
+  const nativeRef = useRef<NativeLiveStatus | null>(null);
+  const [nat, setNat] = useState<NativeLiveStatus | null>(null);
+  nativeRef.current = nat;
+  const nativeZoom = (v: number) => setNativeZoom(v, z => setNat(s => (s ? { ...s, zoom: z } : s)));
   // With effects on, the composer owns the camera: pinch drives that track's hardware zoom directly.
   const fxCamZoom = (): { track: MediaStreamTrack; min: number; max: number; value: number } | null => {
     const t = composerPublishedRef.current ? composerRef.current?.getActiveCameraTrack() : null;
@@ -712,6 +723,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const onPreviewPointerDown = (e: React.PointerEvent) => {
     pinchPtsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinchPtsRef.current.size !== 2) return;
+    if (nativeRef.current?.open) { pinchRef.current = { d0: Math.max(1, pinchDist()), z0: nativeRef.current.zoom ?? 1 }; pinchedRef.current = true; return; }
     const fx = fxCamZoom();
     const z0 = fx ? fx.value : (!composerPublishedRef.current && rigRef.current ? rigRef.current.virtualZoom() : null);
     if (z0 == null) return;
@@ -723,6 +735,12 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     pinchPtsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const p = pinchRef.current;
     if (!p || pinchPtsRef.current.size < 2) return;
+    const n = nativeRef.current;
+    if (n?.open) {
+      const v = Math.min(Math.min(n.zoomMax ?? 1, 10), Math.max(n.zoomMin ?? 1, p.z0 * (pinchDist() / p.d0)));
+      nativeZoom(v); showZoom(v);
+      return;
+    }
     const fx = fxCamZoom();
     if (fx) {
       const v = Math.min(fx.max, Math.max(fx.min, p.z0 * (pinchDist() / p.d0)));
@@ -742,6 +760,10 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   const [camMode, setCamMode] = useState<ComposerMode>('front');
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [lensRowOpen, setLensRowOpen] = useState(false);
+  // Simple: camera + zoom + Go Live. Pro: everything, in one tabbed panel.
+  const [camUi, setCamUiState] = useState<CamUiMode>(loadCamUiMode);
+  const setCamUi = (m: CamUiMode) => { setCamUiState(m); saveCamUiMode(m); };
+  const [proTab, setProTab] = useState<ProTab>('camera');
   // Phones fill the screen like a native camera. A desktop window shows the whole frame.
   const [previewFit] = useState<'cover' | 'contain'>(() => (isPhoneLike() ? 'cover' : 'contain'));
   const shownMode: ComposerMode = camMode === 'front' && rigFacingRef.current === 'environment' ? 'rear' : camMode;
@@ -1191,12 +1213,13 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     (window as any).__cameraRig = rig;
     return () => { rig.release(); rig.dispose(); rigRef.current = null; };
   }, []);
+  const rigReadoptRef = useRef(false);   // the web camera came back after the native one: re-adopt it
   // Hand the session's first capture to the rig.
   useEffect(() => {
     const cam = rtc.localStream?.getVideoTracks()[0];
     const phase = rigRef.current?.getState().phase;
     // Only the session's own capture (first open, or after Try again). The rig's switches come through here too.
-    if (cam && !composerPublishedRef.current && rigRef.current && (phase === 'idle' || phase === 'failed')) void rigRef.current.adopt(cam);
+    if (cam && !composerPublishedRef.current && rigRef.current && (phase === 'idle' || phase === 'failed' || rigReadoptRef.current)) { rigReadoptRef.current = false; void rigRef.current.adopt(cam); }
   }, [rtc.localStream]);
   rigFacingRef.current = rigState.facing;
   // A failed switch that left the camera running is a passing note, not a state to sit in.
@@ -1221,7 +1244,49 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
   }, [micOn]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { rtc.setVideo(camOn); }, [camOn]); // eslint-disable-line react-hooks/exhaustive-deps
   // Double-tap and the flip button. In both-cameras mode the two are already open, so flip swaps them.
+  // ── Native camera (Android app, Simple mode) ───────────────────────────────────────────────────
+  // The phone's own camera → hardware H.264 → RTMP to our origin. No canvas, no MediaRecorder, no
+  // server transcode: smooth at 30/60 with one zoom across the lenses. Pro mode (effects, looks,
+  // VTuber, screen share, guests) and private/club streams keep the WebView pipeline.
+  const [nativeOk, setNativeOk] = useState(false);
+  useEffect(() => { void nativeLiveAvailable().then(setNativeOk); }, []);
+  const nativeLiveRef = useRef<NativeLiveHandle | null>(null);
+  const stepRef = useRef(step); stepRef.current = step;
+  const streamFpsRef = useRef(streamFps); streamFpsRef.current = streamFps;
+  // Wait for the WebView's own first camera open to settle, so it can't grab the camera after native has it.
+  const [webCamSettled, setWebCamSettled] = useState(false);   // latched: once settled, stays settled
+  useEffect(() => { if (rtc.localStream || rtc.error) setWebCamSettled(true); }, [rtc.localStream, rtc.error]);
+  const wantNative = nativeOk && webCamSettled && camUi === 'simple' && !isPrivate && !clubId && !programOverlay && step !== 'ended';
+  useEffect(() => {
+    if (!wantNative) return;
+    let cancelled = false;
+    // Android lets one owner have the camera and mic: the WebView lets go first.
+    rigRef.current?.release();
+    rtc.localStream?.getTracks().forEach(t => t.stop());
+    document.documentElement.classList.add('native-cam');
+    const offCam = onNativeLive('camera', d => { if (!cancelled) setNat(d); });
+    const offErr = onNativeLive('error', d => { if (!cancelled) setGoLiveError(d?.message || 'The camera stopped.'); });
+    openNativeLive(rigFacingRef.current === 'user', streamFpsRef.current)
+      .then(st => { if (!cancelled) setNat(st); })
+      .catch(() => { if (!cancelled) setNativeOk(false); });   // → effect cleanup gives the WebView its camera back
+    return () => {
+      cancelled = true; offCam(); offErr();
+      setNat(null);
+      document.documentElement.classList.remove('native-cam');
+      nativeLiveRef.current?.stop(); nativeLiveRef.current = null;
+      void closeNativeLive().then(() => {
+        // Back to the WebView camera only on the setup screen (Simple → Pro). Ended/unmounted: nothing to reopen.
+        if (stepRef.current === 'setup') { rigReadoptRef.current = true; rtc.rejoin(); }
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantNative]);
+  useEffect(() => { if (nat?.open) void setNativeMute({ audio: !micOn, video: !camOn }); }, [micOn, camOn, nat?.open]);
+  // A WebView capture that shows up while native owns the camera (e.g. a session restart) is let go at once.
+  useEffect(() => { if (wantNative) rtc.localStream?.getTracks().forEach(t => { if (t.readyState === 'live') t.stop(); }); }, [rtc.localStream, wantNative]);
+
   const flipCamera = () => {
+    if (nativeRef.current?.open) { void flipNativeLive().then(setNat).catch(() => {}); return; }
     if (camMode === 'both') { composerRef.current?.swapBothCameras(); return; }
     void rigRef.current?.flip();
   };
@@ -1323,6 +1388,16 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     // A program overlay (e.g. a game board) is burned into what viewers get, so it rides on the composer.
     if (programOverlay) ensureComposer().then(c => c.setOverlayDrawer(programOverlay)).catch(() => {});
 
+    if (nativeRef.current?.open) {
+      // Native camera: the phone publishes to our origin itself and records the replay MP4 on the device.
+      nativeLiveRef.current?.stop();
+      nativeLiveRef.current = startNativeLive({
+        streamId: id,
+        fps: streamFps,
+        getToken: () => auth.currentUser?.getIdToken() ?? Promise.resolve(null),
+        onStatus: (st, d) => { setRelayStatus(st); setRelayDetail(d || ''); },
+      });
+    } else {
     // Durable on-device recording: commit every chunk as it records so a failed
     // upload or a closed tab never loses the stream. Best-effort — if the local
     // store can't init, the live still records to memory + uploads as before.
@@ -1360,6 +1435,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
         videoBitsPerSecond: Math.round((IS_MOBILE_DEVICE ? 1_600_000 : 2_500_000) * fpsBitrateFactor(streamFps)),
         fps: streamFps,
       });
+    }
     }
 
     // ── Lifecycle side effects (all fire-and-forget; the stream never blocks) ──
@@ -1411,6 +1487,16 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
 
   // ── End flow: stop everything, then prompt save vs delete ──────────────────
   const endStream = async () => {
+    const nativeLive = nativeLiveRef.current;
+    if (nativeLive) {
+      // Native camera: stop publishing (viewers see "ended"), then pick up the replay MP4 it recorded.
+      nativeLiveRef.current = null;
+      const file = await nativeLive.end().catch(() => ({ path: null as string | null }));
+      if (file?.path) {
+        if (storeLocal) saveNativeToGallery(file.path).catch(() => {});
+        recordedBlobRef.current = await nativeRecordingBlob(file.path);
+      }
+    } else {
     // Tell the relay first so the Mux live stream is torn down (viewers see "ended", not a stall).
     relayRef.current?.end(); relayRef.current = null;
     // Stop + keep the recording (the save/delete prompt uses it), then leave.
@@ -1420,6 +1506,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     try { cloudFinalizedRef.current = (await cloudSinkRef.current?.finalize()) || null; } catch { cloudFinalizedRef.current = null; }
     // Finalize the on-device copy (the high-quality backup).
     try { await localSinkRef.current?.close(false); } catch {}
+    }
     if (streamId) {
       await updateDoc(doc(db, 'streams', streamId), { isLive: false, endedAt: Date.now() }).catch(() => {});
     }
@@ -1473,7 +1560,8 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
       if (!video) {
         const blob = recordedBlobRef.current || await rtc.stopRecording();
         if (!blob || blob.size < 1000) throw new Error('No recording captured');
-        const file = new File([blob], `live-${Date.now()}.webm`, { type: blob.type || 'video/webm' });
+        const isMp4 = /mp4/.test(blob.type);
+        const file = new File([blob], `live-${Date.now()}.${isMp4 ? 'mp4' : 'webm'}`, { type: blob.type || 'video/webm' });
         video = await uploadVideo({ file, ...meta });
       }
       // The timeline post becomes the replay. Carry the Mux playback id + poster so the social
@@ -1586,8 +1674,72 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
     }
   };
 
+  const lensPills = nat?.open
+    ? <NativeZoomPills status={nat} onZoom={nativeZoom} />
+    : <LensPills rig={rigState} onLens={id => rigRef.current?.selectCamera(id)} onZoom={z => rigRef.current?.setZoom(z)} />;
+  const proTabs: Partial<Record<ProTab, React.ReactNode>> = {
+    camera: (
+      <div className="space-y-3">
+        <div className="flex justify-center">{lensPills}</div>
+        {step === 'setup' && (
+          <PillChoice label="720p" options={STREAM_FPS_OPTIONS} value={streamFps} onPick={pickFps} render={f => `${f} fps`} />
+        )}
+        {fpsNote && step === 'setup' && <p className="text-[11px] text-amber-300">{fpsNote}</p>}
+        <button onClick={async () => { const on = !nightOn; setNightOn(on); await (await ensureComposer()).setNightMode(on); }} role="switch" aria-checked={nightOn}
+          className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left ${nightOn ? 'bg-indigo-500/25' : 'bg-white/[0.06]'}`}>
+          <span className="text-[16px]">🌙</span>
+          <span className="flex-1 text-[13px] font-bold text-white">Low light</span>
+          <span className={`text-[10px] font-black uppercase ${nightOn ? 'text-indigo-300' : 'text-white/35'}`}>{nightOn ? 'On' : 'Off'}</span>
+        </button>
+        {rigState.cameras.length > 1 && (
+          <div className="flex flex-wrap gap-1.5">
+            {rigState.cameras.map((c, i) => (
+              <button key={c.deviceId} onClick={() => pickCameraDevice(c.deviceId)} aria-pressed={rigState.deviceId === c.deviceId}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold max-w-[160px] truncate ${rigState.deviceId === c.deviceId ? 'bg-white text-black' : 'bg-white/10 text-white/80'}`}>
+                {c.label || `Camera ${i + 1}`}
+              </button>
+            ))}
+          </div>
+        )}
+        <CameraProControls track={getActiveCamTrack()} />
+      </div>
+    ),
+    look: (
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-1.5">
+          {LOOKS.map(l => (
+            <button key={l.id} onClick={() => applyLook(l.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${lookId === l.id ? 'bg-white text-black' : 'bg-white/10 text-white/80'}`}>{l.label}</button>
+          ))}
+          <button onClick={() => cubeInputRef.current?.click()}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${lookId === 'custom' ? 'bg-white text-black' : 'bg-white/10 text-white/80'}`}>+ .cube LUT</button>
+        </div>
+        <LutStrip lookId={lookId} onPick={applyPlatformLut} />
+      </div>
+    ),
+    effects: <div className="-mx-3"><LensRow value={lensId} onChange={pickLens} status={lensStatus} /></div>,
+    audio: (
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Mic size={14} className="text-white/60 shrink-0" />
+          <select aria-label="Microphone" value={(micDeviceId ?? rtc.activeDevices.micId) || ''}
+            onFocus={() => rtc.refreshDevices()} onChange={e => pickMicDevice(e.target.value)}
+            className="flex-1 min-w-0 bg-transparent text-[12px] font-bold text-white focus:outline-none [&>option]:bg-zinc-900">
+            {rtc.devices.mics.length === 0 && <option value="">Default microphone</option>}
+            {rtc.devices.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
+          </select>
+        </div>
+        <LevelMeter source={rtc.localAudioTrack} label="Level" muted={!micOn} />
+        <button onClick={() => setMicOn(m => !m)} className={`w-full py-2 rounded-xl text-[12px] font-bold ${micOn ? 'bg-white/10 text-white' : 'bg-red-500/90 text-white'}`}>
+          {micOn ? 'Mic on' : 'Mic muted'}
+        </button>
+      </div>
+    ),
+  };
+
   return (
-    <div className="fixed inset-0 bg-black z-[200] flex flex-col select-none overflow-hidden" style={{ height: '100dvh' }}>
+    <div data-native-cam-root className={`fixed inset-0 z-[200] flex flex-col select-none overflow-hidden ${nat?.open ? 'bg-transparent' : 'bg-black'}`} style={{ height: '100dvh' }}>
+      {nat?.open && <style>{NATIVE_CAM_CSS}</style>}
       <input ref={cubeInputRef} type="file" accept=".cube" className="hidden"
         onChange={e => { uploadCube(e.target.files?.[0]); e.currentTarget.value = ''; }} />
       {/* Camera preview — shrinks to sit above the chat + dock stack when chat is open */}
@@ -1616,13 +1768,13 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
           else { lastTapRef.current = now; }
         }}
         className={`absolute top-0 left-0 right-0 w-full ${previewFit === 'cover' ? 'object-cover' : 'object-contain'} bg-black transition-[height,filter] duration-200`}
-        style={{ height: step === 'live' && (showChat || modeMenuOpen) ? `calc(100% - ${bottomH}px)` : '100%', transform: mirror ? 'scaleX(-1)' : 'none', filter: rigState.phase === 'opening' ? 'blur(14px) brightness(.8)' : 'none', touchAction: 'none' }}
+        style={{ height: step === 'live' && (showChat || modeMenuOpen) ? `calc(100% - ${bottomH}px)` : '100%', transform: mirror ? 'scaleX(-1)' : 'none', filter: rigState.phase === 'opening' ? 'blur(14px) brightness(.8)' : 'none', touchAction: 'none', ...(nat?.open ? { opacity: 0 } : {}) }}
       />
       {zoomBadge && (
         <div className="absolute left-1/2 -translate-x-1/2 z-[7] pointer-events-none px-3 py-1.5 rounded-full bg-black/55 backdrop-blur text-[14px] font-black text-amber-300"
           style={{ top: '42%' }}>{zoomBadge}</div>
       )}
-      {(permError || rigState.phase === 'failed') && step !== 'ended' && (
+      {(permError || rigState.phase === 'failed') && step !== 'ended' && !nat?.open && !wantNative && (
         <CameraProblem message={rigState.error || permError}
           onRetry={() => { setPermError(''); if (rigState.phase === 'failed') void rigRef.current?.retry(); else rtc.rejoin(); }} onClose={onClose} />
       )}
@@ -1654,6 +1806,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             <button onClick={onClose} aria-label="Close" className="w-11 h-11 rounded-full bg-black/35 backdrop-blur flex items-center justify-center">
               <X size={20} className="text-white" />
             </button>
+            <div className="pt-1.5"><CamModeToggle value={camUi} onChange={setCamUi} /></div>
             <div className="flex flex-col items-center gap-2">
               <button onClick={flipCamera} title="Switch camera" aria-label="Switch camera" className="w-11 h-11 rounded-full bg-black/35 backdrop-blur flex items-center justify-center active:scale-90 transition-transform">
                 <FlipHorizontal2 size={20} className="text-white" />
@@ -1669,24 +1822,15 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             </div>
           </div>
           <div className="pointer-events-auto flex flex-col items-center gap-3 bg-gradient-to-t from-black/70 via-black/25 to-transparent pt-10" style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}>
-            <LensPills rig={rigState} onLens={id => rigRef.current?.selectCamera(id)} onZoom={z => rigRef.current?.setZoom(z)} />
-            <LensRow value={lensId} onChange={pickLens} status={lensStatus} />
+            {camUi === 'pro'
+              ? <div className="w-full px-3"><ProPanel tab={proTab} onTab={setProTab}>{proTabs}</ProPanel></div>
+              : lensPills}
             <div className="w-full max-w-md px-4 flex flex-col gap-2.5">
               <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Add a title" maxLength={80} aria-label="Stream title"
                 className="w-full bg-transparent text-center text-[15px] font-semibold text-white placeholder-white/60 focus:outline-none py-1 drop-shadow" />
               {(goLiveError || fxError || rigState.error) && (
                 <button onClick={() => { setFxError(null); }} className="text-[12px] font-semibold text-white bg-red-500/85 rounded-xl px-3 py-2 text-center">{goLiveError || fxError || rigState.error}</button>
               )}
-              <div className="flex items-center justify-center gap-1.5" role="radiogroup" aria-label="Frame rate">
-                <span className="text-[11px] font-semibold text-white/70 mr-1 drop-shadow">720p</span>
-                {STREAM_FPS_OPTIONS.map(f => (
-                  <button key={f} type="button" role="radio" aria-checked={streamFps === f} onClick={() => pickFps(f)}
-                    className={`px-3 py-1.5 rounded-full text-[12px] font-bold backdrop-blur ${streamFps === f ? 'bg-white text-black' : 'bg-black/40 text-white'}`}>
-                    {f} fps
-                  </button>
-                ))}
-              </div>
-              {fpsNote && <p className="text-[11px] text-amber-300 text-center drop-shadow">{fpsNote}</p>}
               <button onClick={goLive} disabled={!rtc.localStream}
                 className="w-full py-3.5 rounded-full bg-red-500 active:scale-[.98] transition-transform font-bold text-white text-[15px] flex items-center justify-center gap-2 disabled:opacity-50">
                 <Radio size={17} /> Go Live
@@ -1697,44 +1841,11 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
       )}
       {step === 'setup' && setupFxOpen && (
         <CameraSheet title="Stream settings" onClose={() => setSetupFxOpen(false)}>
-          <div className="rounded-2xl bg-white/[0.05] px-3 py-3 space-y-2">
-            <p className="text-[11px] font-semibold text-white/50">Microphone</p>
-              <div className="flex items-center gap-2">
-                <Mic size={14} className="text-white/60 shrink-0" />
-                <select aria-label="Microphone" value={(micDeviceId ?? rtc.activeDevices.micId) || ''}
-                  onFocus={() => rtc.refreshDevices()} onChange={e => pickMicDevice(e.target.value)}
-                  className="flex-1 min-w-0 bg-transparent text-[12px] font-bold text-white focus:outline-none [&>option]:bg-zinc-900">
-                  {rtc.devices.mics.length === 0 && <option value="">Default microphone</option>}
-                  {rtc.devices.mics.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
-                </select>
-              </div>
-              <LevelMeter source={rtc.localAudioTrack} label="Level" muted={!micOn} />
-          </div>
-          {rigState.cameras.length > 0 && (
-            <div className="rounded-2xl bg-white/[0.05] p-2">
-              <p className="text-[11px] font-semibold text-white/50 px-1 pb-1">Camera</p>
-              {rigState.cameras.map(c => (
-                <button key={c.deviceId} onClick={() => pickCameraDevice(c.deviceId)} aria-pressed={rigState.deviceId === c.deviceId}
-                  className={`w-full flex items-center gap-2 px-2 py-2 rounded-xl text-left text-[13px] font-semibold text-white ${rigState.deviceId === c.deviceId ? 'bg-white/10' : ''}`}>
-                  <Camera size={15} className="text-white/60 shrink-0" /><span className="flex-1 truncate">{c.label || 'Camera'}</span>
-                  {rigState.deviceId === c.deviceId && <Check size={15} />}
-                </button>
-              ))}
-              <div className="pt-1 border-t border-white/10 mt-1"><CameraProControls track={getActiveCamTrack()} /></div>
-            </div>
-          )}
-          <div className="rounded-2xl bg-white/[0.05] p-3 space-y-2">
-            <p className="text-[11px] font-semibold text-white/50">Color</p>
-            <div className="flex flex-wrap gap-1.5">
-              {LOOKS.map(l => (
-                <button key={l.id} onClick={() => applyLook(l.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${lookId === l.id ? 'bg-white text-black' : 'bg-white/[0.08] text-white/80'}`}>{l.label}</button>
-              ))}
-              <button onClick={() => cubeInputRef.current?.click()}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${lookId === 'custom' ? 'bg-white text-black' : 'bg-white/[0.08] text-white/80'}`}>+ .cube LUT</button>
-            </div>
-            <LutStrip lookId={lookId} onPick={applyPlatformLut} />
-          </div>
+          <button onClick={() => { setSetupFxOpen(false); setCamUi('pro'); }} className="w-full flex items-center gap-3 px-3 py-3 text-left rounded-2xl bg-white/[0.05]">
+            <Camera size={18} className="text-white/60" />
+            <span className="flex-1"><span className="block text-[13px] font-semibold text-white">Camera, look, effects &amp; audio</span><span className="block text-[11px] text-white/45">In Pro mode, under the picture</span></span>
+            <span className="text-white/50">›</span>
+          </button>
           <SheetToggle on={storeLocal} onToggle={() => setStoreLocal(v => !v)} icon={<HardDriveDownload size={18} />}
             title="Save a copy on this device" hint="Recorded as you stream, so a failed upload never loses it." />
               {storeLocal && supportsFilePicker() && (
@@ -2237,8 +2348,9 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             </AnimatePresence>
             {lensRowOpen && !modeMenuOpen && (
               <div className="w-full flex flex-col items-center gap-2">
-                <LensPills rig={rigState} onLens={id => rigRef.current?.selectCamera(id)} onZoom={z => rigRef.current?.setZoom(z)} />
-                <LensRow value={lensId} onChange={pickLens} status={lensStatus} />
+                {camUi === 'pro'
+                  ? <div className="w-full px-1"><ProPanel tab={proTab} onTab={setProTab}>{proTabs}</ProPanel></div>
+                  : <>{lensPills}<LensRow value={lensId} onChange={pickLens} status={lensStatus} /></>}
               </div>
             )}
             {/* Controls */}

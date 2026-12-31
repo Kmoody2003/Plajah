@@ -63,8 +63,121 @@ class PlajahCameraPlugin : Plugin() {
     @PluginMethod
     fun isAvailable(call: PluginCall) {
         val hasCamera = context.packageManager?.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) == true
-        call.resolve(JSObject().put("available", hasCamera))
+        // live = this build has the native Go Live camera (PlajahLiveCamera).
+        call.resolve(JSObject().put("available", hasCamera).put("live", hasCamera))
     }
+
+    // ── Native Go Live camera (PlajahLiveCamera) ─────────────────────────────────────────────────
+    private var live: PlajahLiveCamera? = null
+
+    private fun toJs(m: Map<String, Any?>): JSObject {
+        val o = JSObject()
+        m.forEach { (k, v) -> o.put(k, v) }
+        return o
+    }
+
+    private fun liveCam(): PlajahLiveCamera =
+        live ?: PlajahLiveCamera(activity, bridge.webView) { type, data -> notifyListeners(type, toJs(data)) }.also { live = it }
+
+    private fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+
+    /** Open the native camera behind the (now transparent) page. { front?: boolean, fps?: 24|30|60 } */
+    @PluginMethod
+    fun openLive(call: PluginCall) {
+        if (!granted(Manifest.permission.CAMERA) || !granted(Manifest.permission.RECORD_AUDIO)) {
+            call.reject("Camera or microphone permission not granted", "PERMISSION"); return
+        }
+        val front = call.getBoolean("front", false) ?: false
+        val fps = call.getInt("fps", 30) ?: 30
+        activity.runOnUiThread {
+            try { call.resolve(toJs(liveCam().open(front, fps))) }
+            catch (e: Exception) { Log.e(TAG, "openLive", e); live?.close(); live = null; call.reject(e.message ?: "Camera didn't open") }
+        }
+    }
+
+    @PluginMethod
+    fun liveStatus(call: PluginCall) {
+        activity.runOnUiThread { call.resolve(toJs(live?.status() ?: mapOf("open" to false))) }
+    }
+
+    @PluginMethod
+    fun setLiveZoom(call: PluginCall) {
+        val v = (call.getFloat("value", 1f) ?: 1f)
+        activity.runOnUiThread { call.resolve(JSObject().put("zoom", live?.setZoom(v) ?: 1f)) }
+    }
+
+    @PluginMethod
+    fun flipLive(call: PluginCall) {
+        activity.runOnUiThread { call.resolve(toJs(live?.switchCamera() ?: mapOf("open" to false))) }
+    }
+
+    @PluginMethod
+    fun setLiveTorch(call: PluginCall) {
+        val on = call.getBoolean("on", false) ?: false
+        activity.runOnUiThread { call.resolve(JSObject().put("torch", live?.setTorch(on) ?: false)) }
+    }
+
+    @PluginMethod
+    fun setLiveExposure(call: PluginCall) {
+        val v = call.getInt("value", 0) ?: 0
+        activity.runOnUiThread { live?.setExposure(v); call.resolve() }
+    }
+
+    /** { audio?: boolean, video?: boolean } — true = muted. */
+    @PluginMethod
+    fun setLiveMute(call: PluginCall) {
+        val a = if (call.data.has("audio")) call.getBoolean("audio") else null
+        val v = if (call.data.has("video")) call.getBoolean("video") else null
+        activity.runOnUiThread { live?.setMute(a, v); call.resolve() }
+    }
+
+    /** Publish to our origin. { url: 'rtmp://…', record?: boolean } */
+    @PluginMethod
+    fun startLive(call: PluginCall) {
+        val url = call.getString("url")
+        if (url.isNullOrBlank() || !(url.startsWith("rtmp://") || url.startsWith("rtmps://"))) { call.reject("Bad ingest URL"); return }
+        val record = call.getBoolean("record", true) ?: true
+        activity.runOnUiThread {
+            try { call.resolve(toJs(liveCam().startStream(url, record))) }
+            catch (e: Exception) { Log.e(TAG, "startLive", e); call.reject(e.message ?: "Couldn't start the live") }
+        }
+    }
+
+    /** Stop publishing; resolves with the replay MP4 { path, bytes }. The camera stays open. */
+    @PluginMethod
+    fun stopLive(call: PluginCall) {
+        activity.runOnUiThread { call.resolve(toJs(live?.stopStream() ?: mapOf("path" to null))) }
+    }
+
+    /** Release the camera and restore the page. */
+    @PluginMethod
+    fun closeLive(call: PluginCall) {
+        activity.runOnUiThread { live?.close(); live = null; call.resolve() }
+    }
+
+    /** Copy a recorded MP4 into the phone's gallery (Movies/Plajah). { path } */
+    @PluginMethod
+    fun saveLiveToGallery(call: PluginCall) {
+        val path = call.getString("path") ?: run { call.reject("No path"); return }
+        Thread {
+            try {
+                val src = java.io.File(path)
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, src.name)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    if (android.os.Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Plajah")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Gallery refused the file")
+                context.contentResolver.openOutputStream(uri)?.use { out -> src.inputStream().use { it.copyTo(out) } }
+                call.resolve(JSObject().put("uri", uri.toString()))
+            } catch (e: Exception) { call.reject(e.message ?: "Couldn't save to the gallery") }
+        }.start()
+    }
+
+    override fun handleOnPause() { live?.onPause() }
+    override fun handleOnResume() { live?.onResume() }
+    override fun handleOnDestroy() { live?.close(); live = null }
 
     /**
      * Enumerate the real physical lenses via Camera2. Focal length → lens role so the UI can label

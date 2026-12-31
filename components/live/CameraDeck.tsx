@@ -91,3 +91,80 @@ export const SheetToggle: React.FC<{ on: boolean; onToggle: () => void; icon: Re
     </span>
   </button>
 );
+
+/** Simple = just the camera, zoom and Go Live. Pro = every control, in one tabbed panel. Remembered per device. */
+export type CamUiMode = 'simple' | 'pro';
+const CAM_MODE_KEY = 'plajah.camUiMode';
+export const loadCamUiMode = (): CamUiMode => {
+  try { return localStorage.getItem(CAM_MODE_KEY) === 'pro' ? 'pro' : 'simple'; } catch { return 'simple'; }
+};
+export const saveCamUiMode = (m: CamUiMode) => { try { localStorage.setItem(CAM_MODE_KEY, m); } catch { /* private mode */ } };
+
+export const CamModeToggle: React.FC<{ value: CamUiMode; onChange: (m: CamUiMode) => void }> = ({ value, onChange }) => (
+  <div className="flex p-0.5 rounded-full bg-black/40 backdrop-blur" role="radiogroup" aria-label="Camera mode">
+    {(['simple', 'pro'] as const).map(m => (
+      <button key={m} type="button" role="radio" aria-checked={value === m} onClick={() => onChange(m)}
+        className={`px-3.5 py-1.5 rounded-full text-[12px] font-black tracking-wide transition-colors ${value === m ? 'bg-white text-black' : 'text-white/80'}`}>
+        {m === 'simple' ? 'Simple' : 'Pro'}
+      </button>
+    ))}
+  </div>
+);
+
+export type ProTab = 'camera' | 'look' | 'effects' | 'audio';
+const PRO_TABS: { id: ProTab; label: string }[] = [
+  { id: 'camera', label: 'Camera' }, { id: 'look', label: 'Look' }, { id: 'effects', label: 'Effects' }, { id: 'audio', label: 'Audio' },
+];
+
+/** Pro mode: one translucent panel, four tabs. It sits under the picture, never over the middle of it. */
+export const ProPanel: React.FC<{ tab: ProTab; onTab: (t: ProTab) => void; children: Partial<Record<ProTab, React.ReactNode>> }> = ({ tab, onTab, children }) => (
+  <div className="w-full max-w-md mx-auto rounded-3xl bg-black/45 backdrop-blur-xl border border-white/10 overflow-hidden" data-pro-panel>
+    <div className="flex px-1.5 pt-1.5 gap-1" role="tablist">
+      {PRO_TABS.map(t => (
+        <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => onTab(t.id)}
+          className={`flex-1 py-2 rounded-2xl text-[12px] font-bold transition-colors ${tab === t.id ? 'bg-white/15 text-white' : 'text-white/55'}`}>{t.label}</button>
+      ))}
+    </div>
+    <div className="max-h-[30dvh] overflow-y-auto px-3 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children[tab]}</div>
+  </div>
+);
+
+/** A labelled row of pill choices, used across the Pro tabs. */
+export function PillChoice<T extends string | number>({ label, options, value, onPick, render }: {
+  label: string; options: readonly T[]; value: T; onPick: (v: T) => void; render?: (v: T) => React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-16 shrink-0 text-[11px] font-semibold text-white/55">{label}</span>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>
+        {options.map(o => (
+          <button key={String(o)} type="button" role="radio" aria-checked={value === o} onClick={() => onPick(o)}
+            className={`px-3 py-1.5 rounded-full text-[12px] font-bold ${value === o ? 'bg-white text-black' : 'bg-white/10 text-white'}`}>
+            {render ? render(o) : String(o)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Native camera (Android app): one zoom that walks the phone's lenses. Shows the stops the phone has. */
+export const NativeZoomPills: React.FC<{ status: { zoom?: number; zoomMin?: number; zoomMax?: number }; onZoom: (v: number) => void }> = ({ status, onZoom }) => {
+  const min = status.zoomMin ?? 1, max = status.zoomMax ?? 1, z = status.zoom ?? 1;
+  const stops = [min < 0.95 ? Math.max(min, 0.5) : null, 1, max >= 2 ? 2 : null, max >= 5 ? 5 : max >= 3 ? 3 : null].filter((v): v is number => v != null);
+  if (stops.length < 2) return null;
+  // The pill nearest the current zoom is lit, and shows the exact value while pinching between stops.
+  const near = stops.reduce((a, b) => (Math.abs(b - z) < Math.abs(a - z) ? b : a), stops[0]);
+  const label = (v: number) => (v < 1 ? `.${Math.round(v * 10)}` : `${v}`);
+  const base = 'min-w-9 h-9 px-1.5 rounded-full text-[12px] font-black grid place-items-center transition-colors active:scale-90';
+  return (
+    <div className="flex items-center gap-1 p-1 rounded-full bg-black/35 backdrop-blur" data-lens-pills>
+      {stops.map(v => {
+        const on = v === near;
+        const shown = on && Math.abs(z - v) > 0.05 ? `${z < 1 ? z.toFixed(1).replace(/^0/, '') : z.toFixed(1)}×` : label(v);
+        return <button key={v} onClick={() => onZoom(v)} aria-label={`Zoom ${v}x`} aria-pressed={on}
+          className={`${base} ${on ? 'bg-white text-black' : 'text-white'}`}>{shown}</button>;
+      })}
+    </div>
+  );
+};

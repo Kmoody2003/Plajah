@@ -61,3 +61,6 @@
 -keep class matter.jsontlv.** { *; }
 -dontwarn com.matter.casting.**
 -dontwarn chip.**
+# RootEncoder (native live camera) — encoders/GL filters are looked up reflectively in places.
+-keep class com.pedro.** { *; }
+-dontwarn com.pedro.**
