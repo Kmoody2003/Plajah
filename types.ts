@@ -2264,7 +2264,7 @@ export interface AdConfig {
 export type UserAdPromotedType =
   | 'MUSIC' | 'VIDEO' | 'PODCAST' | 'ARTICLE'
   | 'BOOK'  | 'FILM'  | 'TV'      | 'GAME'
-  | 'LIVE_EVENT' | 'SANCTUARY';
+  | 'LIVE_EVENT' | 'SANCTUARY' | 'HARVEST_MARKET';
 
 export interface UserAdTrack {
   id: string;

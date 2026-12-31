@@ -21,6 +21,6 @@ export default defineConfig({
     resolveId: (id) => (id === 'virtual:pwa-register' ? 'virtual-pwa-stub' : null),
     load: (id) => (id === 'virtual-pwa-stub' ? 'export const registerSW = () => () => {};' : null),
   }],
-  optimizeDeps: { entries: ['health-lab.html', 'health-hub-lab.html', 'health-trainers-lab.html'] },
+  optimizeDeps: { entries: ['health-lab.html', 'health-hub-lab.html', 'health-trainers-lab.html', 'health-market-lab.html'] },
   server: { host: '127.0.0.1', port: 3352, strictPort: true, hmr: false, watch: { ignored: [watchIgnored, '**/dist*/**', '**/docs/**', '**/public/**', '**/.claude/**', '**/tests/**', '**/scripts/**'] } },
 });

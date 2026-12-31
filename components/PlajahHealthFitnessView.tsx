@@ -6,10 +6,10 @@ import {
   Target, TrendingUp, Award, Book, X, Check, Loader2,
   Droplets, Wind, Flame, Moon, Sun, Shield, Cpu,
   BarChart2, Bookmark, Share2, ArrowLeft, Filter, Sparkles,
-  Coffee, ListMusic, Music2, Play, Pause, Leaf, Users,
+  Coffee, ListMusic, Music2, Play, Pause, Leaf, Users, Sprout,
 } from 'lucide-react';
 import CommunityPlaylistsView from './CommunityPlaylistsView';
-import HolisticHealthView from './holistic/HolisticHealthView';
+import HolisticHealthView, { type HolisticSourceRequest } from './holistic/HolisticHealthView';
 import { pickWgerImage, wgerText, type WgerCredit, type WgerImage } from '../services/health/wgerCredits';
 import { canSeeDrafts } from './health/draftIllustrations/drafts';
 import { healthEnabled } from '../services/health/healthPreview';
@@ -160,20 +160,29 @@ const ExerciseCard: React.FC<{ exercise: Exercise; added: boolean; onAdd: () => 
 );
 
 // ─── Main view ────────────────────────────────────────────────────────────────
+export type HealthHubTab = 'today' | 'fitness' | 'trainers' | 'holistic' | 'market' | 'health' | 'wellness';
+
 interface Props {
   currentUser?: any;
   onBack?: () => void;
   /** opens a Plajah channel in Live TV+; without it the Vigor card is left out */
   onOpenVigor?: () => void;
+  /** optional initial tab or highlighted local producer (e.g. from a Plajah Ad billboard click) */
+  initialTab?: HealthHubTab;
+  initialProducerId?: string | null;
+  onOpenStore?: (sellerUid: string) => void;
+  onOpenAdCreator?: () => void;
 }
 
-type Tab = 'today' | 'fitness' | 'trainers' | 'holistic' | 'health' | 'wellness';
+type Tab = HealthHubTab;
 const TrainersPanel = React.lazy(() => import('./health/trainers/TrainersPanel'));
+const LocalMarketPanel = React.lazy(() => import('./health/market/LocalMarketPanel'));
 
 const TABS: { id: Tab; label: string; icon: typeof Sun }[] = [
   { id: 'today',    label: 'Today',   icon: Sun },
   { id: 'fitness',  label: 'Fitness', icon: Dumbbell },
   { id: 'holistic', label: 'Herbal',  icon: Leaf },
+  { id: 'market',   label: 'Market',  icon: Sprout },
   { id: 'health',   label: 'Body',    icon: Heart },
   { id: 'wellness', label: 'Mind',    icon: Sparkles },
 ];
@@ -320,9 +329,22 @@ const BreathworkModule: React.FC = () => {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenVigor }) => {
-  const [tab, setTab]                   = useState<Tab>('today');
+const PlajahHealthFitnessView: React.FC<Props> = ({
+  currentUser, onBack, onOpenVigor, initialTab, initialProducerId, onOpenStore, onOpenAdCreator,
+}) => {
+  const [tab, setTab]                   = useState<Tab>(initialTab ?? (initialProducerId ? 'market' : 'today'));
   const [herbId, setHerbId]             = useState<string | undefined>(undefined);
+  const [sourcing, setSourcing]         = useState<HolisticSourceRequest | null>(null);
+  const [focusProducerId, setFocusProducerId] = useState<string | null>(initialProducerId ?? null);
+
+  useEffect(() => {
+    if (initialProducerId) {
+      setFocusProducerId(initialProducerId);
+      setTab('market');
+    } else if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab, initialProducerId]);
   const [exercises, setExercises]       = useState<Exercise[]>([]);
   const [exLoading, setExLoading]       = useState(false);
   const [exSearch, setExSearch]         = useState('');
@@ -335,9 +357,9 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
   const [healthLoading, setHealthLoading] = useState(false);
   const [showTracker, setShowTracker]   = useState(false);
   const workoutLog = useWorkoutLog(currentUser?.uid);
-  // The workout sits in a side rail on wide screens (not beside the herbal library), otherwise in a sheet.
+  // The workout sits in a side rail on wide screens (not beside the herbal library, trainers, or local market), otherwise in a sheet.
   const wide = useWideScreen();
-  const rail = wide && tab !== 'holistic' && tab !== 'trainers';
+  const rail = wide && tab !== 'holistic' && tab !== 'trainers' && tab !== 'market';
 
   // ── Fetch exercises from WGER ───────────────────────────────────────────────
   const fetchExercises = useCallback(async (offset = 0, reset = false) => {
@@ -538,6 +560,7 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
                 onWorkout={wide ? undefined : () => setShowTracker(true)}
                 onBreathe={() => openTab('wellness')}
                 onHerb={id => { openTab('holistic'); setHerbId(id); }}
+                onMarket={() => openTab('market')}
                 onVigor={onOpenVigor}
               />
             )}
@@ -548,7 +571,27 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
 
             {/* ── HOLISTIC TAB ─────────────────────────────────────────────── */}
             {tab === 'holistic' && (
-              <HolisticHealthView initialHerbId={herbId} />
+              <HolisticHealthView
+                initialHerbId={herbId}
+                onSourceIngredients={req => {
+                  setSourcing(req);
+                  setFocusProducerId(null);
+                  openTab('market');
+                }}
+              />
+            )}
+
+            {/* ── LOCAL MARKET TAB ────────────────── */}
+            {tab === 'market' && (
+              <React.Suspense fallback={null}>
+                <LocalMarketPanel
+                  sourcing={sourcing}
+                  onClearSourcing={() => setSourcing(null)}
+                  focusProducerId={focusProducerId}
+                  onOpenStore={onOpenStore}
+                  onOpenAdCreator={onOpenAdCreator}
+                />
+              </React.Suspense>
             )}
 
             {/* ── HEALTH TAB ───────────────────────────────────────────────── */}
@@ -852,7 +895,7 @@ const PlajahHealthFitnessView: React.FC<Props> = ({ currentUser, onBack, onOpenV
         </div>
 
         {/* ── Workout button and sheet, when there is no rail ───────────────────── */}
-        {!wide && tab !== 'holistic' && !showTracker && (
+        {!wide && tab !== 'holistic' && tab !== 'market' && !showTracker && (
           <button type="button" onClick={() => setShowTracker(true)}
             className={`sticky bottom-24 lg:bottom-6 mt-6 w-full h-14 px-6 flex items-center justify-between rounded-full text-white font-semibold shadow-2xl ${grad}`}>
             <span>Today's workout</span>

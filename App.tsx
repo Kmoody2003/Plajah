@@ -2428,6 +2428,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [creatorCourseId, setCreatorCourseId] = useState<string | undefined>(undefined);
   // A shared live channel deep-link opens the Live guide focused on that channel.
   const [liveChannelFocus, setLiveChannelFocus] = useState<{ ownerId?: string; plajahId?: string; number?: string; sourceId?: string } | null>(() => channelShareOnLoad);
+  // Deep-link focus when a user taps a Local Market billboard ad or promo into Health & Fitness → Market.
+  const [marketFocusProducerId, setMarketFocusProducerId] = useState<string | null>(null);
   // Account Switcher
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccount[]>([]);
@@ -5655,6 +5657,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                             const fullAlbum = albums.find(a => a.id === ad.promotedAssetId) || { id: ad.promotedAssetId, title: ad.promotedAssetTitle, coverImage: ad.promotedAssetImageUrl } as any;
                             setSelectedAlbum(fullAlbum);
                             setView('PLAYER');
+                          } else if (ad.promotedType === 'HARVEST_MARKET') {
+                            setMarketFocusProducerId(ad.promotedAssetId || ad.ownerId);
+                            setView('HEALTH_FITNESS');
                           }
                         }}
                         dotCount={dotTotal}
@@ -7529,7 +7534,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
             {view === 'HEALTH_FITNESS' && (
               <Suspense fallback={<div className="flex items-center justify-center h-full"><div className="w-8 h-8 border-2 border-[#E63946]/30 border-t-[#E63946] rounded-full animate-spin" /></div>}>
-                <PlajahHealthFitnessView currentUser={userProfile} onOpenVigor={() => { setLiveChannelFocus({ plajahId: 'vigor', number: '8.8' }); setView('LIVE_HUB'); }} />
+                <PlajahHealthFitnessView
+                  currentUser={userProfile}
+                  initialProducerId={marketFocusProducerId}
+                  onOpenVigor={() => { setLiveChannelFocus({ plajahId: 'vigor', number: '8.8' }); setView('LIVE_HUB'); }}
+                  onOpenStore={(sellerUid) => { setViewedUserId(sellerUid); setView('STORE'); }}
+                  onOpenAdCreator={() => { setView('AD_PACKAGES'); }}
+                />
               </Suspense>
             )}
 

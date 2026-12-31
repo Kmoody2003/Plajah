@@ -50,6 +50,7 @@
     "test:onair": "npx tsx --test tests/onair.test.ts",
     "test:prayer-call": "npx tsx --test tests/prayerCall.test.ts",
     "test:trainers": "npx tsx --test tests/trainers.test.ts && node ./node_modules/typescript/bin/tsc -p tsconfig.trainers.json",
+    "test:market": "npx tsx --test tests/market.test.ts && node ./node_modules/typescript/bin/tsc -p tsconfig.market.json",
     "test:health": "npx tsx --test tests/healthRecords.test.ts && node ./node_modules/typescript/bin/tsc -p tsconfig.health.json",
     "test:lexicon": "npx tsx --test tests/lexicon.test.ts",
     "test:terra-survey": "npx tsx --test tests/terraSurvey.test.ts tests/terraCodec.test.ts",

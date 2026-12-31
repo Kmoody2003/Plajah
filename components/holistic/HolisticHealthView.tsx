@@ -4,7 +4,7 @@ import {
   Sparkles, Search, Filter, BookOpen, Heart, Brain, Zap, Shield,
   Activity, ArrowRight, X, ChevronRight, Play, Pause, RotateCcw,
   CheckCircle2, AlertTriangle, ExternalLink, Leaf, Compass,
-  Flame, Droplets, Wind, Sun, Moon, Scale, Eye, Award
+  Flame, Droplets, Wind, Sun, Moon, Scale, Eye, Award, Sprout
 } from 'lucide-react';
 import {
   BOTANICAL_HERBS,
@@ -68,7 +68,12 @@ const Acknowledge: React.FC<{ onAccept(): void; onClose(): void }> = ({ onAccept
 const drawerShade = 'fixed inset-0 z-[60] flex items-end sm:items-center lg:items-stretch justify-center lg:justify-end p-3 lg:p-0 bg-black/80 lg:bg-black/55 backdrop-blur-sm';
 const drawerPanel = 'relative w-full max-h-[90vh] lg:max-h-none lg:h-full lg:max-w-xl overflow-y-auto bg-[#101017] border border-white/15 rounded-[28px] lg:rounded-r-none shadow-2xl p-6 space-y-6 text-white no-scrollbar';
 
-export const HolisticHealthView: React.FC<{ initialHerbId?: string }> = ({ initialHerbId }) => {
+export interface HolisticSourceRequest {
+  sourceLabel: string;
+  ingredients: string[];
+}
+
+export const HolisticHealthView: React.FC<{ initialHerbId?: string; onSourceIngredients?: (req: HolisticSourceRequest) => void }> = ({ initialHerbId, onSourceIngredients }) => {
   const [acknowledged, setAcknowledged] = useState(readAck);
   const [subSection, setSubSection] = useState<SubSection>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -938,6 +943,31 @@ export const HolisticHealthView: React.FC<{ initialHerbId?: string }> = ({ initi
                 </div>
               </div>
 
+              {onSourceIngredients && (
+                <div className="p-4 rounded-2xl bg-emerald-950/25 border border-emerald-400/30 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 flex-1 min-w-[14rem]">
+                    <p className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                      <Sprout size={14} className="text-emerald-400" /> Source fresh herbs, starts &amp; spices locally
+                    </p>
+                    <p className="text-[11px] text-stone-300">
+                      See local plant nurseries, herb farms, and botanical growers carrying {selectedHerb.name}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const label = selectedHerb.name;
+                      const items = [selectedHerb.name, selectedHerb.botanicalName];
+                      setSelectedHerb(null);
+                      onSourceIngredients({ sourceLabel: label, ingredients: items });
+                    }}
+                    className={primary}
+                  >
+                    Find in Local Market
+                  </button>
+                </div>
+              )}
+
             </motion.div>
           </div>
         )}
@@ -1148,9 +1178,23 @@ export const HolisticHealthView: React.FC<{ initialHerbId?: string }> = ({ initi
 
               {/* Dietary sources & Deficiency signs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 space-y-1">
+                <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 space-y-2">
                   <p className="text-[8px] font-black uppercase tracking-widest text-amber-300">Rich Food Sources</p>
                   <p className="text-xs text-stone-300 leading-relaxed">{selectedMineral.dietarySources.join(', ')}</p>
+                  {onSourceIngredients && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const label = `${selectedMineral.name} food sources`;
+                        const items = selectedMineral.dietarySources;
+                        setSelectedMineral(null);
+                        onSourceIngredients({ sourceLabel: label, ingredients: items });
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 hover:text-emerald-200 underline underline-offset-2 pt-1"
+                    >
+                      <Sprout size={13} /> Find these locally in Market →
+                    </button>
+                  )}
                 </div>
                 <div className="p-4 rounded-2xl bg-rose-950/20 border border-rose-500/20 space-y-1">
                   <p className="text-[8px] font-black uppercase tracking-widest text-rose-300">Deficiency Signs</p>
@@ -1295,14 +1339,43 @@ export const HolisticHealthView: React.FC<{ initialHerbId?: string }> = ({ initi
 
                 <div className="space-y-2">
                   <p className="text-[8px] font-black uppercase tracking-widest text-stone-400">Ingredients</p>
-                  <ul className="space-y-1 text-xs text-stone-200">
+                  <ul className="space-y-1.5 text-xs text-stone-200">
                     {selectedFood.recipeOrRitual.ingredients.map((ing, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="text-rose-400">✓</span>
-                        <span>{ing}</span>
+                      <li key={i} className="flex items-start justify-between gap-2">
+                        <span className="flex items-start gap-2">
+                          <span className="text-rose-400">✓</span>
+                          <span>{ing}</span>
+                        </span>
+                        {onSourceIngredients && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const label = `${selectedFood.name} · ${ing}`;
+                              setSelectedFood(null);
+                              onSourceIngredients({ sourceLabel: label, ingredients: [ing] });
+                            }}
+                            className="shrink-0 text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 underline underline-offset-2"
+                          >
+                            Find locally
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
+                  {onSourceIngredients && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const label = selectedFood.name;
+                        const items = selectedFood.recipeOrRitual.ingredients;
+                        setSelectedFood(null);
+                        onSourceIngredients({ sourceLabel: label, ingredients: items });
+                      }}
+                      className={`${primary} w-full mt-2`}
+                    >
+                      <Sprout size={15} /> Match all recipe ingredients in Local Market
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-2 pt-2 border-t border-white/5">

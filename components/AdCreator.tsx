@@ -2,11 +2,12 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   X, Upload, Film, Music2, BookOpen, Newspaper, Video, Gamepad2,
   Radio, Users, Tv, Zap, Heart, Gift, Play, Pause, Check, Loader2,
-  VolumeX, ChevronRight,
+  VolumeX, ChevronRight, Sprout,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserAd, UserAdPromotedType, Album, UserProfile } from '../types';
 import { saveUserAd, deleteUserAd, uploadFile, fetchUserContent, fetchUserVideos } from '../services/backendService';
+import { marketApi } from '../services/market/client';
 
 // ─── canvas dimensions (matches billboard aspect ratio 320:680) ─────────────
 const CW = 240;
@@ -24,6 +25,7 @@ const PTYPES: { kind: UserAdPromotedType; label: string; Icon: React.ComponentTy
   { kind: 'GAME',       label: 'Game Release',   Icon: Gamepad2,  color: '#06D6A0' },
   { kind: 'LIVE_EVENT', label: 'Live Event',     Icon: Users,     color: '#D40055' },
   { kind: 'SANCTUARY',  label: 'Backstage Page', Icon: Zap,       color: '#6B0099' },
+  { kind: 'HARVEST_MARKET', label: 'Local Market', Icon: Sprout,  color: '#06D6A0' },
 ];
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -106,6 +108,11 @@ const AdCreator: React.FC<AdCreatorProps> = ({ userProfile, existingAd, onClose,
           items = []; // live events fetched via a different path; show placeholder
         } else if (type === 'SANCTUARY') {
           items = [{ id: 'sanctuary', title: 'My Backstage', coverImage: userProfile.coverArt || userProfile.photoURL || '' }];
+        } else if (type === 'HARVEST_MARKET') {
+          const mine = await marketApi.myProducer().catch(() => null);
+          items = mine?.producer
+            ? [{ id: mine.producer.uid, title: `${mine.producer.name} (${mine.producer.city || 'Local Market'})`, coverImage: userProfile.coverArt || userProfile.photoURL || '' }]
+            : [{ id: userProfile.uid, title: `${userProfile.displayName || 'My Farm / Market'} · Local Market`, coverImage: userProfile.coverArt || userProfile.photoURL || '' }];
         }
         setPickerItems(items);
       } catch {

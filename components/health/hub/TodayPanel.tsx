@@ -1,6 +1,6 @@
 // The first screen of Health & Fitness: what is on Vigor now, your workout, a breathing pattern, one herb and the general guides.
 import React, { useEffect, useState } from 'react';
-import { Dumbbell, Play, Wind } from 'lucide-react';
+import { Dumbbell, Play, Sprout, Wind } from 'lucide-react';
 import { BOTANICAL_HERBS } from '../../../data/holisticHealthData';
 import { blockStart, buildBlock } from '../../../services/vigor/schedule';
 import { card, grad, ghost, muted, pillBase } from './ui';
@@ -36,10 +36,11 @@ interface Props {
   onWorkout?: () => void;
   onBreathe(): void;
   onHerb(id: string): void;
+  onMarket?: () => void;
   onVigor?: () => void;
 }
 
-export const TodayPanel: React.FC<Props> = ({ exerciseCount, onFitness, onWorkout, onBreathe, onHerb, onVigor }) => {
+export const TodayPanel: React.FC<Props> = ({ exerciseCount, onFitness, onWorkout, onBreathe, onHerb, onMarket, onVigor }) => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(t); }, []);
   const vigor = vigorNow(now);
@@ -92,6 +93,18 @@ export const TodayPanel: React.FC<Props> = ({ exerciseCount, onFitness, onWorkou
                 <h3 className="text-lg font-semibold text-white">{herb.name}</h3>
                 <p className={`text-sm flex-1 ${muted}`}>{herb.primaryActions.slice(0, 3).join(' · ')}. Used in {herb.traditions.join(', ')}.</p>
                 <button type="button" className={ghost} onClick={() => onHerb(herb.id)}>Benefits and cautions</button>
+              </div>
+            </article>
+          )}
+          {onMarket && (
+            <article className={tile}>
+              <div className="h-32 grid place-items-center bg-gradient-to-br from-emerald-800/70 to-teal-900/60">
+                <Sprout size={40} className="text-emerald-200" />
+              </div>
+              <div className="p-4 space-y-2 flex-1 flex flex-col items-start">
+                <h3 className="text-lg font-semibold text-white">Local Market</h3>
+                <p className={`text-sm flex-1 ${muted}`}>Farms, butchers, dairies, fresh seafood &amp; herb nurseries — order ahead for local pickup.</p>
+                <button type="button" className={ghost} onClick={onMarket}>Browse market</button>
               </div>
             </article>
           )}

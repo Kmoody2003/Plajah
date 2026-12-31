@@ -134,6 +134,8 @@ import { checkSaleRoute, feesFromMeta, fixedCutBreakdown, paymentRouting, saleMe
 import { createPpvRouter, fulfilPpvCheckout, revokePpvOnRefund, PPV_TYPE, type PpvStoreDeps } from './routes/ppv';
 import { createTrainersRouter } from './routes/trainers';
 import { stripeIdentity, trainerIsMinor, trainerStore } from './routes/trainersIo';
+import { createMarketRouter } from './routes/market';
+import { marketStore, marketUidOf } from './routes/marketIo';
 import { catalogItem, tierForPrice, itemForLookupKey, CATALOG as PLAN_CATALOG } from './services/payments/planCatalog';
 import { checkoutPriceFor, creatorCentsFor, priceForLookupKey } from './services/payments/catalogStripe';
 import { createPlanStoreRouter, createPlanAlertsRouter, onPlanCatalogCheckout, onPlanCatalogSubscription, onPlanCatalogRefund, makeCasUpdate, type PlanWebhookDeps } from './routes/planStore';
@@ -16858,6 +16860,11 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
     isAdmin: isPlatformAdminReq,
     origin: req => trustedRequestOrigin(req),
     authMiddleware, requireRegisteredUser,
+  }));
+  // Health & Wellness Local Market: farms, butchers, dairies, seafood, nurseries + wholesale RFQ.
+  app.use('/api/market', express.json({ limit: '32kb' }), createMarketRouter({
+    store: marketStore,
+    uidOf: marketUidOf,
   }));
   // Pulse 8.3 thumbs up / down: votes become a daily taste snapshot the composer leans on.
   app.use('/api/pulse', express.json({ limit: '4kb' }), createPulseTasteRouter({ authMiddleware }));
