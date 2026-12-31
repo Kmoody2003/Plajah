@@ -4,6 +4,7 @@
  * generated from the layout, guest seating on the same plan, conversational edits and grounded decor renders
  * across Plajah's model stack, and client review (thread, meeting, files, versions, approvals) on Plajah chat.
  */
+import { ComingSoonNote } from '../ui/ComingSoonNote';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Undo2, Redo2, Box, Square, Eye, MousePointer2, Ruler, MessageSquarePlus, Layers, Printer, Download, FileText, Sparkles, Lock, Unlock, Trash2, RotateCw, Wand2, ShieldCheck, Receipt, Users, MessagesSquare, Camera, LayoutGrid, Library, Palette, Radio, Truck } from 'lucide-react';
 import PlanCanvas2D, { type Tool } from './PlanCanvas2D';
@@ -182,6 +183,7 @@ export default function FloorPlanBuilder({ onBack, initialBrief, templateKey, in
 
   return (
     <div className="flex h-full min-h-[640px] flex-col bg-[#08080d] text-white">
+      <ComingSoonNote className="px-3 pt-2 text-white/70">Check measurements and fire exits with your venue before you rely on a plan.</ComingSoonNote>
       {/* Toolbar */}
       <header className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] bg-[#0c0c14]/95 px-3 py-2">
         {onBack && <button type="button" onClick={onBack} aria-label="Back" className="p-1 text-white/50 hover:text-white"><ArrowLeft size={16} /></button>}

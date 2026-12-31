@@ -3,6 +3,7 @@
  * Overview (readiness, what's missing, this week) · Floor plan · Guests (invite + tickets) · Budget · Timeline &
  * run of show · Team · Contracts. Links the existing systems instead of copying them.
  */
+import { ComingSoonNote } from '../ui/ComingSoonNote';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, CalendarDays, MapPin, Plus, Users, Wallet, ListChecks, LayoutGrid, Ticket, FileSignature, Gauge, Trash2, CheckCircle2, Circle, AlertTriangle, Loader2, Link2, ExternalLink } from 'lucide-react';
 import { autoComplete, budgetRollup, readiness, resolveFacts, syncPlanBudget, defaultScale, ROLE_CAN, type BudgetLine, type EventWorkspace, type SourceFacts, type WorkspaceRole, type WorkspaceTask, type RunOfShowItem } from '../../services/eventWorkspace/model';
@@ -60,6 +61,7 @@ function EventList({ onOpen, onBack, seed }: { onOpen: (id: string) => void; onB
   return (
     <div className="min-h-full bg-[#08080d] px-4 py-6 text-white sm:px-8">
       <div className="mx-auto max-w-5xl space-y-6">
+        <ComingSoonNote className="mb-3 text-white/70">Event workspaces are new. Keep your own copy of guest lists and budgets for now.</ComingSoonNote>
         <div className="flex items-center gap-3">
           {onBack && <button type="button" aria-label="Back" onClick={onBack} className="text-white/50 hover:text-white"><ArrowLeft size={16} /></button>}
           <div><h1 className="text-lg font-black tracking-wide">Events</h1><p className="text-[12px] text-white/45">Every event in one place — invitation, tickets, floor plan, vendors, budget, timeline and contracts.</p></div>

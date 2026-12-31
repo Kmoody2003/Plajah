@@ -3097,9 +3097,8 @@ useEffect(() => {
     // When audio is already playing on DJ deck or bus, taking to Program should NEVER
     // restart or duplicate the song. Keep the visual layers while slaving the audio.
     const isAlreadyPlaying = Boolean(
-      (busSnap?.deck?.track?.src && (busSnap.deck.playing || isDjPlaying)) ||
-      (activeDjTrack?.src && isDjPlaying) ||
-      (typeof audioBus !== 'undefined' && audioBus?.state?.deck?.track?.src && (audioBus.state.deck.playing || isDjPlaying))
+      (busSnap?.deck?.track?.src && busSnap.deck.playing) ||
+      (typeof audioBus !== 'undefined' && audioBus?.state?.deck?.track?.src && audioBus.state.deck.playing)
     );
 
     const slideToApply: Slide = isAlreadyPlaying

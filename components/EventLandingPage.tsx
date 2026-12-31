@@ -211,7 +211,7 @@ const PurchaseModal: React.FC<{ tier: TicketTier; event: PlajahEvent; currentUse
 
 // ── Main Landing Page ─────────────────────────────────────────────────────────
 
-const EventLandingPage: React.FC<Props> = ({ eventId, currentUser, onBack, onSignIn }) => {
+const EventLandingPage: React.FC<Props> = ({ eventId, currentUser, onBack, onSignIn, onOpenPhotoPool }) => {
   const [event, setEvent]             = useState<PlajahEvent | null>(null);
   const [loading, setLoading]         = useState(true);
   const [selectedTier, setSelectedTier] = useState<TicketTier | null>(null);

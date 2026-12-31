@@ -35,6 +35,7 @@ export const SlateWaveformVisualizer: React.FC<SlateWaveformVisualizerProps> = (
   onSelectTake,
   onSnapTake,
   voiceEngine = 'kokoro',
+  onGenerateWanVideoShot,
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackProgress, setPlaybackProgress] = useState(0); // 0 to 1
