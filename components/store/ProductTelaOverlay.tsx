@@ -10,6 +10,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2, Check, X, Pencil } from 'lucide-react';
 import type { StoreProduct, StoreProductMedia, TelaDoc } from '../../types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 // Loaded through import.meta.glob: Vite still splits Tela into its own chunk, and the store's typecheck
 // (tsconfig.store-shop.json / tsconfig.product-edit.json) doesn't pull in the whole Tela editor.
@@ -37,7 +38,7 @@ const ProductTelaOverlay: React.FC<{
     import('../../services/productTelaBridge')
       .then(b => b.prepareProductTelaDoc(product, item))
       .then(id => { if (alive) { setDocId(id); setPhase('editing'); } })
-      .catch(e => { if (alive) setErr(e?.message || 'Tela could not open this picture.'); });
+      .catch(e => { if (alive) setErr(e?.message || `${CANVAS_BRAND} could not open this picture.`); });
     return () => { alive = false; };
   }, []);  // once per open
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
@@ -49,7 +50,7 @@ const ProductTelaOverlay: React.FC<{
     try {
       const store = await import('../../services/telaStore');
       const doc = latest.current || await store.loadTelaDocFreshest(docId);
-      if (!doc) throw new Error('The Tela document could not be read back.');
+      if (!doc) throw new Error(`The ${CANVAS_BRAND} document could not be read back.`);
       if (latest.current) await store.saveTelaDoc(latest.current);
       const { renderTelaDocImage } = await import('../../services/productTelaBridge');
       const file = await renderTelaDocImage(doc);
@@ -74,7 +75,7 @@ const ProductTelaOverlay: React.FC<{
   };
 
   const body = (
-    <div className="fixed inset-0 z-[1400] bg-[#0b0a0f] text-white flex flex-col" role="dialog" aria-modal="true" aria-label={`Edit ${product.title} in Tela`}>
+    <div className="fixed inset-0 z-[1400] bg-[#0b0a0f] text-white flex flex-col" role="dialog" aria-modal="true" aria-label={`Edit ${product.title} in ${CANVAS_BRAND}`}>
       {phase === 'editing' && docId ? (
         <Suspense fallback={<div className="flex-1 grid place-items-center text-white/50"><Loader2 className="animate-spin" /></div>}>
           <div className="flex-1 min-h-0 relative">
@@ -85,14 +86,14 @@ const ProductTelaOverlay: React.FC<{
       ) : (
         <div className="flex-1 grid place-items-center p-4">
           <div className="w-[min(560px,100%)] rounded-3xl bg-[#15121c] border border-white/12 p-5 space-y-4">
-            <p className="text-[17px] font-bold">{phase === 'opening' ? 'Opening Tela…' : phase === 'saving' ? 'Working…' : 'Use this for the listing?'}</p>
+            <p className="text-[17px] font-bold">{phase === 'opening' ? `Opening ${CANVAS_BRAND}…` : phase === 'saving' ? 'Working…' : 'Use this for the listing?'}</p>
             {(phase === 'opening' || phase === 'saving') && !err && <Loader2 className="animate-spin text-white/50" />}
             {preview && phase !== 'opening' && (
               <div className="rounded-2xl overflow-hidden bg-black/40 aspect-square grid place-items-center">
-                <img src={preview.url} alt="Result from Tela" className="max-w-full max-h-full object-contain" />
+                <img src={preview.url} alt={`Result from ${CANVAS_BRAND}`} className="max-w-full max-h-full object-contain" />
               </div>
             )}
-            {phase === 'review' && !err && <p className="text-[14px] text-white/65">{item ? 'It replaces this picture in the gallery, in the same spot.' : 'It is added at the end of the gallery.'} The Tela file is kept, so you can reopen it with its layers.</p>}
+            {phase === 'review' && !err && <p className="text-[14px] text-white/65">{item ? 'It replaces this picture in the gallery, in the same spot.' : 'It is added at the end of the gallery.'} The {CANVAS_BRAND} file is kept, so you can reopen it with its layers.</p>}
             {err && <p role="alert" className="text-[14px] font-semibold text-red-300">{err}</p>}
             <div className="flex flex-wrap gap-2 justify-end">
               <button onClick={onClose} className="h-11 px-5 rounded-full bg-white/[0.07] hover:bg-white/12 text-[14px] font-semibold flex items-center gap-2"><X size={15} /> {phase === 'review' ? 'Discard' : 'Cancel'}</button>

@@ -3,6 +3,7 @@
 
 import type { Envelope, Field, Signer } from './signCore';
 import { sealWithPasskey } from '../../auth/passkeyClient';
+import { CANVAS_BRAND } from '../telaBrand';
 
 export class SignApiError extends Error {
   constructor(message: string, public status: number, public needs?: 'access_code' | 'plajah_account' | 'passkey_enrolment') { super(message); }
@@ -20,10 +21,10 @@ async function req<T>(path: string, init: RequestInit & { token?: string | null 
       headers: { ...(rest.body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(rest.headers || {}) },
     });
   } catch {
-    throw new SignApiError('Can’t reach Tela Sign. Check your connection.', 0);
+    throw new SignApiError(`Can’t reach ${CANVAS_BRAND} Sign. Check your connection.`, 0);
   }
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new SignApiError(j.error || `Tela Sign answered ${res.status}.`, res.status, j.needs);
+  if (!res.ok) throw new SignApiError(j.error || `${CANVAS_BRAND} Sign answered ${res.status}.`, res.status, j.needs);
   return j as T;
 }
 

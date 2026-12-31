@@ -869,6 +869,7 @@ import { ChoraNavBar, NavLayoutSwitcher, type NavPage } from './components/Chora
 const DesktopGlobalToolbar = retryLazy(() => import('./components/DesktopGlobalToolbar'));
 import { onNativeMessage, requestWindowState, toggleNativeFullscreen } from './services/windowsBridgeService';
 import { isTelecomAvailable, getTelecomStatus } from './services/phone/telecom';
+import { CANVAS_BRAND } from './services/tela/telaBrand';
 
 const App: React.FC = () => {
   // Dedicated physical output window for secondary displays, video walls, and switcher feeds.
@@ -6537,7 +6538,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
                       ARTIST_MANAGER: { label: 'Chora Artist Manager', icon: Music2 },
                       PLAJAH_STUDIO: { label: 'Marketing', icon: Megaphone },
-                      CREATOR: { label: 'Creator Hub', icon: Clapperboard },
+                      CREATOR: { label: 'Plajah Create', icon: Clapperboard },
                     };
                     // A television gets five destinations, in TV order. Everything else is
                     // uncontrollable with a remote, meaningless at ten feet, or too costly to
@@ -6637,7 +6638,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
                       ARTIST_MANAGER: { label: 'Chora Artist Manager', icon: Music2 },
                       PLAJAH_STUDIO: { label: 'Marketing', icon: Megaphone },
-                      CREATOR: { label: 'Creator Hub', icon: Clapperboard },
+                      CREATOR: { label: 'Plajah Create', icon: Clapperboard },
                     };
                     const allNavIds = ['USER_PROFILE', 'DASHBOARD', 'FEED', 'WORLDS', 'SEARCH', 'MUSIC', 'VIDEOS', 'MOVIES_TV', 'RADIO', 'GAMES', 'APPS', 'GLOBAL_PHOTOS', 'PLAJAH_SPORTS', 'HEALTH_FITNESS', 'ARTICLES', 'BOOKS', 'CLASSROOMS', 'PLAJAH_LABS', 'PLAJAH_HOME', 'CLUBS', 'CHAT', 'DISCUSSION', 'PLAJAH_ELEVATE', 'CHARITY', 'PAY_IT_FORWARD', 'SANCTUARY_HUB', 'STORE_HUB', 'LIVE_HUB', 'PLAJAH_FORGE', 'FABULA', 'PLAJAH_BUILD', 'TV_STUDIO', 'MEDIA_ROUTER', 'POSTMAN', 'HELP_CENTER', 'BROWSER', 'CREATOR', ...(user ? ['ARTIST_MANAGER', 'PLAJAH_STUDIO', 'BUSINESS_DASHBOARD', 'TERRA', 'AD_PACKAGES'] : [])];
                     const handleNavClick = (id: string) => {
@@ -9329,7 +9330,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </Suspense>
             )}
             {view === 'TELA' && (
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening Tela…</div>}>
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening {CANVAS_BRAND}…</div>}>
                 <TelaView
                   initialDocId={telaRequestedDocId}
                   startNew={telaStartNew}

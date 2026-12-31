@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Music4, ArrowRight } from 'lucide-react';
 import type { BreakdownLike } from '../../../../services/melos/composition/breakdownToTracks';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 interface StoredBreakdown extends BreakdownLike { trackId: string; savedAt?: number; }
 
@@ -39,7 +40,7 @@ export default function BreakdownImporter({ onImport, onClose }: Props) {
             <div className="py-16 text-center text-white/25">
               <Music4 size={28} className="mx-auto mb-3" />
               <p className="text-[11px] font-black uppercase tracking-widest">No breakdowns yet</p>
-              <p className="text-[11px] text-white/30 mt-2 max-w-xs mx-auto">Open a song in Chora and run its Breakdown — it'll show up here to score into Melos.</p>
+              <p className="text-[11px] text-white/30 mt-2 max-w-xs mx-auto">Open a song in Chora and run its Breakdown — it'll show up here to score into {MUSIC_ENGINE_BRAND}.</p>
             </div>
           ) : items.map((b) => {
             const roles = new Set((b.theory?.notes || []).map((n) => n.role));

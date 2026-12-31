@@ -8,6 +8,7 @@ import React, { useMemo, useState } from 'react';
 import { X, Search } from 'lucide-react';
 import { coverCss, accentFor, PRESET_NOTES } from '../../../../services/melos/instruments/presetArt';
 import { SELECT, SURFACE } from '../theme';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 export interface GalleryItem {
   id?: string;
@@ -82,7 +83,7 @@ export function PresetGallery<T extends GalleryItem>({ presets, engineLabel, cur
                       <span className="text-[13px] font-semibold text-white leading-tight line-clamp-2 flex-1" title={p.name}>{p.name}</span>
                       {active && <span className="text-[8px] font-mono px-1 rounded" style={{ background: `${SELECT}33`, color: '#FF9CC4' }}>loaded</span>}
                     </div>
-                    <span className="font-mono text-[9px] text-white/30 -mt-1">{p.author || 'Melos'}</span>
+                    <span className="font-mono text-[9px] text-white/30 -mt-1">{p.author || MUSIC_ENGINE_BRAND}</span>
                     <p className="text-[11px] leading-snug text-white/50">{noteFor(p)}</p>
                     <div className="flex gap-1 flex-wrap mt-0.5">
                       {(p.tags || []).slice(0, 3).map((t) => <span key={t} className="font-mono text-[8.5px] text-white/35 border border-white/10 rounded px-1.5 py-0.5">{t}</span>)}

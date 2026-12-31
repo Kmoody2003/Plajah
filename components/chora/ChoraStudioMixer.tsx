@@ -47,6 +47,7 @@ import {
   slabPanel,
   glassPanel
 } from '../melos/beats/theme';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 interface Props {
   onClose?: () => void;
@@ -382,7 +383,7 @@ export const ChoraStudioMixer: React.FC<Props> = ({ onClose, initialTracks, embe
               CHORA STUDIO
             </span>
             <span className="text-[9px] uppercase tracking-wider font-bold px-2 py-0.5 rounded border border-amber-500/30 text-amber-400 bg-amber-500/10 hidden sm:inline-block shrink-0">
-              Melos Console
+              {MUSIC_ENGINE_BRAND} Console
             </span>
           </div>
 

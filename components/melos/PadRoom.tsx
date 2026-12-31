@@ -43,6 +43,7 @@ import { buildNotation, notationToMusicXML, type NInputNote } from '../../servic
 import type { Transcription } from '../../services/audioTranscription';
 import { isAudioFile } from './melosAudioImport';
 import { ChoraSovereignWorshipDeck } from './ChoraSovereignWorshipDeck';
+import { CANVAS_BRAND, ENGINE_BRAND, MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 // ─── Helpers for Rhyme & Sheet Music ────────────────────────────────────────
 
@@ -1139,7 +1140,7 @@ const PadRoom: React.FC = () => {
         <div className="flex items-center gap-2 min-w-0">
           <ClipboardPaste size={14} style={{ color: 'var(--mel-accent)' }} className="shrink-0" />
           <span className="text-[11.5px]" style={{ color: 'var(--mel-dim)' }}>
-            Have a full song written? Paste it anywhere or click <b style={{ color: 'var(--mel-ink)' }}>Paste Full Song</b> to auto-break it into visual Tela blocks with a customizable preview first.
+            Have a full song written? Paste it anywhere or click <b style={{ color: 'var(--mel-ink)' }}>Paste Full Song</b> to auto-break it into visual {CANVAS_BRAND} blocks with a customizable preview first.
           </span>
         </div>
         <button
@@ -1388,14 +1389,14 @@ const PadRoom: React.FC = () => {
       >
         <div className="flex items-center justify-between">
           <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-amber-400">
-            Tela Document Engine
+            {ENGINE_BRAND} Document Engine
           </span>
           <span className="text-[9px] font-mono" style={{ color: 'var(--mel-ok)' }}>
             ● Bidirectional
           </span>
         </div>
         <p className="text-[10.5px] m-0 leading-relaxed" style={{ color: 'var(--mel-dim)' }}>
-          This song's visual blocks are live-backed by a <code className="text-[10px]">.tela</code> document. Edits in Tela or the Pad stay in sync automatically.
+          This song's visual blocks are live-backed by a <code className="text-[10px]">.tela</code> document. Edits in {CANVAS_BRAND} or the Pad stay in sync automatically.
         </p>
         <div className="flex items-center gap-1.5 pt-1">
           <button
@@ -1412,13 +1413,13 @@ const PadRoom: React.FC = () => {
             className="flex-1 h-7 px-2.5 rounded-lg text-[9.5px] font-bold uppercase tracking-wider flex items-center justify-center gap-1"
             style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
           >
-            <LayoutPanelTop size={11} />{openingTela ? 'Opening…' : 'Open in Tela'}
+            <LayoutPanelTop size={11} />{openingTela ? 'Opening…' : `Open in ${CANVAS_BRAND}`}
           </button>
           <button
             onClick={() => { void checkTelaUpdates(); }}
             className="h-7 px-2 rounded-lg text-[9.5px] font-bold uppercase tracking-wider flex items-center gap-1"
             style={{ background: 'var(--mel-hover)', color: 'var(--mel-dim)', border: '1px solid var(--mel-edge)' }}
-            title="Pull latest changes from Tela"
+            title={`Pull latest changes from ${CANVAS_BRAND}`}
           >
             <RefreshCw size={10} />Sync
           </button>
@@ -1992,7 +1993,7 @@ const PadRoom: React.FC = () => {
                   Full-Song Block Breakdown & Preview
                 </h3>
                 <p className="text-[11px] m-0" style={{ color: 'var(--mel-faint)' }}>
-                  Paste your full lyrics on the left — Melos + Tela automatically detect verses, hooks, bridges, and chords. Customize any block before applying.
+                  Paste your full lyrics on the left — {MUSIC_ENGINE_BRAND} + {CANVAS_BRAND} automatically detect verses, hooks, bridges, and chords. Customize any block before applying.
                 </p>
               </div>
             </div>
@@ -2274,7 +2275,7 @@ const PadRoom: React.FC = () => {
               className="h-7 px-2.5 rounded-lg text-[9.5px] font-extrabold uppercase tracking-wider flex items-center gap-1 shrink-0"
               style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
             >
-              <LayoutPanelTop size={10} />Tela
+              <LayoutPanelTop size={10} />{CANVAS_BRAND}
             </button>
           </div>
 
@@ -2441,9 +2442,9 @@ const PadRoom: React.FC = () => {
             }}
             className="h-8 px-3 rounded-[10px] text-[9px] font-extrabold uppercase tracking-[.12em] flex items-center gap-1.5"
             style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
-            title="Open the live lyrics, tracklist and song notebook as bidirectional Tela components"
+            title={`Open the live lyrics, tracklist and song notebook as bidirectional ${CANVAS_BRAND} components`}
           >
-            <LayoutPanelTop size={12} />{openingTela ? 'Opening…' : 'Open in Tela'}
+            <LayoutPanelTop size={12} />{openingTela ? 'Opening…' : `Open in ${CANVAS_BRAND}`}
           </button>
         </div>
 

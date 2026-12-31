@@ -10,6 +10,7 @@ import type { UserProfile } from '../../types';
 import { ago, btn, btnPrimary, card, initials, input, lbl } from './collabUi';
 import { TelaLinkShare } from '../tela/share/TelaLinkShare';
 import { TELA_DEFAULT_SHARE_ROLE, TELA_SHARE_ROLES, TELA_SHARE_ROLE_LABEL, telaShareLink, type TelaShareMode } from '../../services/tela/share/shareModes';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type ShareRole = Exclude<CoRole, 'owner'>;
 const ALL_ROLES: readonly ShareRole[] = ['editor', 'commenter', 'viewer'];
@@ -163,7 +164,7 @@ const MemberRow: React.FC<{ project: CoProject; uid: string; canManage: boolean;
               </option>
             ))}
           </select>
-          <button className="text-white/35 hover:text-red-300" title="Remove" onClick={() => confirm(`Remove ${name} from this project? Their access ends now and Tela removes its copy from their devices.`) && void revokeMember(project, uid)}>
+          <button className="text-white/35 hover:text-red-300" title="Remove" onClick={() => confirm(`Remove ${name} from this project? Their access ends now and ${CANVAS_BRAND} removes its copy from their devices.`) && void revokeMember(project, uid)}>
             <X size={12} />
           </button>
         </>
@@ -265,7 +266,7 @@ const Invite: React.FC<{ project: CoProject; shareModes: boolean }> = ({ project
       </div>
       {inviteError && <p role="alert" className="text-[.65rem] text-red-300 leading-relaxed">{inviteError}</p>}
       <p className="text-[.6rem] text-white/35 leading-relaxed">
-        {shareModes ? 'Viewers open a clean reader where they can sign and answer; Editors get all of Tela. ' : ''}Everyone you invite also joins the project's team chat.
+        {shareModes ? `Viewers open a clean reader where they can sign and answer; Editors get all of ${CANVAS_BRAND}. ` : ''}Everyone you invite also joins the project's team chat.
       </p>
     </section>
   );
@@ -294,7 +295,7 @@ const ShareLinks: React.FC<{ project: CoProject; isEditor: boolean }> = ({ proje
     <section className={`${card} p-2.5 flex flex-col gap-1.5`}>
       <div className={`${lbl} flex items-center gap-1`}><Link2 size={11} /> Links for people on this document</div>
       {row('view', <Eye size={13} />, 'Copy viewer link', 'Opens the reader: zoom, pages, signing and answers')}
-      {isEditor && row('edit', <PenSquare size={13} />, 'Copy editor link', 'Opens full Tela for editors; viewers still get the reader')}
+      {isEditor && row('edit', <PenSquare size={13} />, 'Copy editor link', `Opens full ${CANVAS_BRAND} for editors; viewers still get the reader`)}
       <p className="text-[.58rem] text-white/35 leading-relaxed">Only people on this document can open a link.</p>
     </section>
   );

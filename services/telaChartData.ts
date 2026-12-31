@@ -1,5 +1,6 @@
 import type { TelaBaseDevice, TelaChartDevice, TelaDevice, TelaGridDevice } from '../types';
 import { colLetter, displayValue, type TelaFormulaContext } from '../components/tela/TelaGrid';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export interface TelaResolvedChartSeries { id: string; name: string; values: number[]; color?: string }
 export interface TelaResolvedChartData { labels: string[]; series: TelaResolvedChartSeries[]; sourceName: string; errors: string[] }
@@ -34,7 +35,7 @@ function fromGrid(chart:TelaChartDevice, grid:TelaGridDevice, ctx?:TelaFormulaCo
     if(!keys.length) errors.push(`${item.name}: choose a valid A1 range.`);
     return {id:item.id,name:item.name,color:item.color,values:keys.map(key=>numberOf(displayValue(grid.cells,key,ctx)))};
   });
-  return {labels,series,sourceName:'Tela Grid',errors};
+  return {labels,series,sourceName:`${CANVAS_BRAND} Grid`,errors};
 }
 
 function fromBase(chart:TelaChartDevice, base:TelaBaseDevice):TelaResolvedChartData {
@@ -46,7 +47,7 @@ function fromBase(chart:TelaChartDevice, base:TelaBaseDevice):TelaResolvedChartD
     if(!field)errors.push(`${item.name}: choose a Base number field.`);
     return {id:item.id,name:item.name,color:item.color,values:base.rows.map(row=>numberOf(field ? row.values[field.id]:0))};
   });
-  return {labels,series,sourceName:base.name||'Tela Base',errors};
+  return {labels,series,sourceName:base.name||`${CANVAS_BRAND} Base`,errors};
 }
 
 export function resolveTelaChartData(chart:TelaChartDevice, devices:Record<string,TelaDevice>, ctx?:TelaFormulaContext):TelaResolvedChartData {
@@ -54,16 +55,16 @@ export function resolveTelaChartData(chart:TelaChartDevice, devices:Record<strin
   if(binding.sourceType==='GRID'){
     const source=binding.sourceDeviceId ? devices[binding.sourceDeviceId]:undefined;
     if(source?.type==='GRID')return fromGrid(chart,source,ctx);
-    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Grid',errors:['Select a Tela Grid source.']};
+    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Grid',errors:[`Select a ${CANVAS_BRAND} Grid source.`]};
   }
   if(binding.sourceType==='BASE'){
     const source=binding.sourceDeviceId ? devices[binding.sourceDeviceId]:undefined;
     if(source?.type==='BASE')return fromBase(chart,source);
-    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Base',errors:['Select a Tela Base source.']};
+    return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Detached Base',errors:[`Select a ${CANVAS_BRAND} Base source.`]};
   }
   return {labels:binding.labels||[],series:binding.series.map(s=>({id:s.id,name:s.name,color:s.color,values:s.values||[]})),sourceName:'Inline data',errors:[]};
 }
 
 export function makeTelaChart(id=`chart_${Date.now()}`):TelaChartDevice {
-  return {id,type:'CHART',name:'Data visualization',title:'Signal over time',subtitle:'Live from Tela',width:960,height:540,kind:'BAR',style:'PLAJAH',binding:{sourceType:'INLINE',labels:['Jan','Feb','Mar','Apr','May','Jun'],series:[{id:'series_1',name:'Audience',values:[32,48,44,68,74,92]},{id:'series_2',name:'Engagement',values:[22,31,39,51,63,79]}]},showLegend:true,showValues:true,interactive:true,animation:{preset:'CASCADE',durationMs:850,staggerMs:70},transition:{in:'WIPE',out:'FADE'},camera:{yaw:28,pitch:18,depth:26}};
+  return {id,type:'CHART',name:'Data visualization',title:'Signal over time',subtitle:`Live from ${CANVAS_BRAND}`,width:960,height:540,kind:'BAR',style:'PLAJAH',binding:{sourceType:'INLINE',labels:['Jan','Feb','Mar','Apr','May','Jun'],series:[{id:'series_1',name:'Audience',values:[32,48,44,68,74,92]},{id:'series_2',name:'Engagement',values:[22,31,39,51,63,79]}]},showLegend:true,showValues:true,interactive:true,animation:{preset:'CASCADE',durationMs:850,staggerMs:70},transition:{in:'WIPE',out:'FADE'},camera:{yaw:28,pitch:18,depth:26}};
 }

@@ -13,6 +13,7 @@ import {
 } from '../../services/templates/docTemplateLibrary';
 import { AN_CSS } from '../announcements/anStyles';
 import OrgTemplatePolicyPanel from './OrgTemplatePolicyPanel';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const thumbCache = new Map<string, { objects: TelaVectorObject[]; w: number; h: number }>();
 
@@ -148,7 +149,7 @@ export default function TemplateLibrary({ orgId, orgName, viewer, orgRole, isOrg
         {lib && !list.length && (
           <div className="card">
             <div className="t">{shelf === 'org' ? `No ${orgName || 'org'} templates yet` : shelf === 'mine' ? 'You haven’t saved any templates' : 'Nothing matches'}</div>
-            <div className="u">{shelf === 'platform' ? 'Try another search or category.' : 'In Tela, open a document and use Template › Save as template. Org templates show up here and in Content HQ.'}</div>
+            <div className="u">{shelf === 'platform' ? 'Try another search or category.' : `In ${CANVAS_BRAND}, open a document and use Template › Save as template. Org templates show up here and in Content HQ.`}</div>
           </div>
         )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 12 }}>

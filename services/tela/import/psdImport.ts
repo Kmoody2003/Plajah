@@ -29,6 +29,7 @@ import { COLOR_MODE_NAMES, cmykToRgb8, decodeComposite, decodeLayerMask, decodeL
 import { layerStyleFrom, psdColor, psdGradientPaint } from './layerStyles';
 import { ReportBuilder, type ImportEnv, type ImportedDocument, type ImportedPage, type ResolvedFont, type RgbaImage } from './types';
 import type { StudioGroup } from '../studio/model';
+import { CANVAS_BRAND, ENGINE_BRAND } from '../telaBrand';
 
 let canvasReady = false;
 function ensureCanvas() {
@@ -104,7 +105,7 @@ export async function importPsdDocument(bytes: Uint8Array, o: PsdImportOptions):
   finally { if (foreignMode) { bytes[24] = 0; bytes[25] = mode; } }
   const ctx: DecodeContext = { palette: psd.palette };
   const bits = psd.bitsPerChannel ?? 8;
-  if (mode === 4) report.note('CMYK colour', 'approx', 'converted to sRGB with Tela\'s ICC-less printer model; rich colours can shift slightly');
+  if (mode === 4) report.note('CMYK colour', 'approx', `converted to sRGB with ${ENGINE_BRAND}'s ICC-less printer model; rich colours can shift slightly`);
   if (mode === 9) report.note('Lab colour', 'approx', 'converted to sRGB');
   if (mode === 7 || mode === 8) report.warn(`${COLOR_MODE_NAMES[mode]} images come across as grayscale from the first channel.`);
   if (bits > 8) report.note(`${bits}-bit channels`, 'approx', 'reduced to 8 bits per channel for display');
@@ -172,7 +173,7 @@ export async function importPsdDocument(bytes: Uint8Array, o: PsdImportOptions):
           const warns: string[] = []; const adj = adjFromPsd(l.adjustment, s => warns.push(s));
           warns.forEach(w => report.warn(w));
           const typeName = (l.adjustment as { type: string }).type;
-          if (!adj) { report.note(`${typeName} adjustment`, 'dropped', 'no equivalent in Tela yet'); continue; }
+          if (!adj) { report.note(`${typeName} adjustment`, 'dropped', `no equivalent in ${CANVAS_BRAND} yet`); continue; }
           const fn = compileAdjustment(adj); const opacity = (l.opacity ?? 1) * scope.opacity;
           const mask = l.mask && !l.mask.disabled && l.mask.right !== undefined && l.rawData ? { layer: l, rect: { x: l.mask.left || 0, y: l.mask.top || 0, w: (l.mask.right || 0) - (l.mask.left || 0), h: (l.mask.bottom || 0) - (l.mask.top || 0) }, outside: l.mask.defaultColor ?? 0 } : undefined;
           const entry = { fn, opacity, name: `${typeName}: ${name}`, mask };

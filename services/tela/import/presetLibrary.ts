@@ -1,6 +1,7 @@
 // import/presetLibrary — imported brushes, shapes, swatches and patterns on this device.
 // IndexedDB, because tips and pattern tiles are binary and libraries reach thousands of swatches.
 import type { ImportedBrush, ImportedPattern, ImportedShape, ImportedSwatch, PresetBundle } from './presets';
+import { ENGINE_BRAND } from '../telaBrand';
 
 const DB = 'tela-preset-library', STORES = ['brushes', 'shapes', 'swatches', 'patterns'] as const;
 type StoreName = typeof STORES[number];
@@ -35,7 +36,7 @@ export async function importPresetFiles(files: File[]): Promise<{ added: string;
     await addPresetBundle(b); warnings.push(...b.warnings);
     totals.brushes += b.brushes.length; totals.shapes += b.shapes.length; totals.swatches += b.swatches.length; totals.patterns += b.patterns.length;
     const skipped = new Set(b.brushes.flatMap(x => x.unsupported || []));
-    if (skipped.size) warnings.push(`Some ${f.name} brushes use settings Tela's stamp engine skips: ${[...skipped].join(', ')}.`);
+    if (skipped.size) warnings.push(`Some ${f.name} brushes use settings ${ENGINE_BRAND}'s stamp engine skips: ${[...skipped].join(', ')}.`);
   }
   const added = (Object.entries(totals) as [string, number][]).filter(([, n]) => n).map(([k, n]) => `${n.toLocaleString()} ${n === 1 ? k.slice(0, -1).replace('swatche', 'swatch').replace('brushe', 'brush') : k}`).join(', ');
   return { added: added || 'nothing', warnings };

@@ -25,6 +25,7 @@ import { saveOnboardingPicks } from '../services/onboardingPicks';
 export const ONBOARDING_LANDING_VIEW = 'FEED';
 /** The escape hatch for people who want every home at once. */
 export const ONBOARDING_EVERYTHING_VIEW = 'DASHBOARD';
+import { CANVAS_BRAND, CANVAS_TAGLINE, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 export type StartScope = 'starter' | 'full';
 
@@ -47,9 +48,9 @@ type Pick = {
 };
 
 export const PICKS: Pick[] = [
-  { key: 'music', label: 'Music', desc: 'Listen on Chora, make it in Melos.', icon: Music2, color: '#8B5CF6', home: 'MUSIC', interests: ['Music'], medium: 'Music' },
+  { key: 'music', label: 'Music', desc: `Listen on Chora, make it in ${MUSIC_ENGINE_BRAND}.`, icon: Music2, color: '#8B5CF6', home: 'MUSIC', interests: ['Music'], medium: 'Music' },
   { key: 'film', label: 'Film & Video', desc: 'Cinema, Reello shorts and the Fabula editor.', icon: Clapperboard, color: '#D40055', home: 'MOVIES_TV', interests: ['Film'], medium: 'Film · Video' },
-  { key: 'books', label: 'Books & Writing', desc: 'Read in Lorea, write in Tela.', icon: BookOpen, color: '#FF9E2C', home: 'BOOKS', interests: ['Books'], medium: 'Books' },
+  { key: 'books', label: 'Books & Writing', desc: `Read in Lorea, write in ${CANVAS_BRAND}.`, icon: BookOpen, color: '#FF9E2C', home: 'BOOKS', interests: ['Books'], medium: 'Books' },
   { key: 'learn', label: 'Learning', desc: 'Academia — courses, classrooms, science.', icon: GraduationCap, color: '#3FB98E', home: 'CLASSROOMS', interests: ['Learning', 'Science'], medium: 'Learn' },
   { key: 'sports', label: 'Sports', desc: 'Teams, scores and highlights.', icon: Trophy, color: '#2E7BFF', home: 'PLAJAH_SPORTS', interests: ['Sports'] },
   { key: 'games', label: 'Games', desc: 'Play right in the browser, with friends.', icon: Gamepad2, color: '#22D3AA', home: 'GAMES', interests: ['Gaming'] },
@@ -61,7 +62,7 @@ type Row = { medium: string; apps: App[] };
 const ROWS: Row[] = [
   { medium: 'Music', apps: [
     { name: 'Chora', kind: 'Home', desc: 'Stream, release & build your music world.', icon: Music2, color: '#8B5CF6' },
-    { name: 'Melos', kind: 'Studio', desc: 'The full production room — beats, instruments, mixing.', icon: SlidersHorizontal, color: '#00DAF3' },
+    { name: MUSIC_ENGINE_BRAND, kind: 'Studio', desc: 'The full production room — beats, instruments, mixing.', icon: SlidersHorizontal, color: '#00DAF3' },
   ] },
   { medium: 'Film · Video', apps: [
     { name: 'Cinema', kind: 'Home', desc: 'Cinema-grade movies & series.', icon: Film, color: '#D40055' },
@@ -70,7 +71,7 @@ const ROWS: Row[] = [
   ] },
   { medium: 'Books', apps: [
     { name: 'Lorea', kind: 'Home', desc: 'Read & publish novels, comics, manga.', icon: BookOpen, color: '#FF9E2C' },
-    { name: 'Tela', kind: 'Studio', desc: 'The living document canvas — write & design.', icon: PenTool, color: '#22D3AA' },
+    { name: CANVAS_BRAND, kind: 'Studio', desc: `${CANVAS_TAGLINE} Write, design, present and play in one place.`, icon: PenTool, color: '#22D3AA' },
   ] },
   { medium: 'Learn', apps: [
     { name: 'Academia', kind: 'Home', desc: 'Classrooms, courses & a learner record.', icon: GraduationCap, color: '#3FB98E' },

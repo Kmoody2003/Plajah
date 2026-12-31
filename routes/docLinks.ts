@@ -20,6 +20,7 @@ import { fsDelete, fsGet, fsPatch, fsQuery, fsSet, getAccessToken, verifyIdToken
 import { addToChat, nameOf, writeAudit } from '../services/coeditAdmin';
 import { isLiveMember, isOrgSteward, mediaPidsIn } from '../services/telaDocPolicy';
 import { isLinkAccess, isLinkToken, linkablePid, withLinkKey, type DocLink, type DocLinkInfo, type DocLinkOpen } from '../services/tela/share/docLinks';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 const BUCKET = process.env.STORAGE_BUCKET || 'gen-lang-client-0665118474.firebasestorage.app';
 const MAX_DOC_BYTES = 40 * 1024 * 1024;
@@ -112,7 +113,7 @@ async function ownerGate(req: Request, res: Response): Promise<{ uid: string; pi
   if (!t) { res.status(401).json({ error: 'Sign in first.' }); return null; }
   const pid = String(req.params.pid);
   const parts = linkablePid(pid);
-  if (!parts) { res.status(400).json({ error: 'Links are for Tela documents.' }); return null; }
+  if (!parts) { res.status(400).json({ error: `Links are for ${CANVAS_BRAND} documents.` }); return null; }
   const head = await fsGet(`creativeProjects/${pid}`);
   if (!head) { res.status(409).json({ error: 'This document hasn’t reached the cloud yet. Give it a moment to save, then try again.' }); return null; }
   if (head.ownerId !== t.uid) { res.status(403).json({ error: 'Only the document’s owner can change its link.' }); return null; }

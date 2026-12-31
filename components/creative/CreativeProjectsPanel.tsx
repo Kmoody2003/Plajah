@@ -13,6 +13,7 @@ import { auth } from '../../services/firebase';
 import { appFor, filterEntries, type CreativeApp, type CreativeProjectEntry } from '../../services/creativeCloud/projectIndex';
 import { openCreativeProject, renameCreativeProject, subscribeCreativeProjects } from '../../services/creativeCloud/projectIndexClient';
 import { TelaLinkShare } from '../tela/share/TelaLinkShare';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const ICONS: Record<CreativeApp['icon'], React.ComponentType<{ size?: number; className?: string; style?: React.CSSProperties }>> = {
   doc: FileText, music: Music2, film: Film, image: ImageIcon, cube: Box, book: BookOpen, shirt: Shirt, slides: Presentation,
@@ -182,7 +183,7 @@ export const CreativeProjectsPanel: React.FC<{
         <div className="py-14 text-center flex flex-col items-center gap-2">
           <Clapperboard size={34} className="text-white/30" />
           <div className="text-[15px] font-semibold text-white/80">{q || kind ? 'No matching projects' : 'No projects yet'}</div>
-          <p className="text-[13px] text-white/45 max-w-sm">{q || kind ? 'Try another name or app.' : 'Documents, songs and films you make in Tela, Chora Studio, Fabula and the other creative tools show up here on their own.'}</p>
+          <p className="text-[13px] text-white/45 max-w-sm">{q || kind ? 'Try another name or app.' : `Documents, songs and films you make in ${CANVAS_BRAND}, Chora Studio, Fabula and the other creative tools show up here on their own.`}</p>
         </div>
       ) : (
         <div role="table" aria-label="Projects" className="flex flex-col">
@@ -208,8 +209,8 @@ export const CreativeProjectsPanel: React.FC<{
               <button className={iconBtn} onClick={() => setSharing(null)} aria-label="Close"><X size={16} /></button>
             </div>
             <TelaLinkShare localId={sharing.localId} kind={sharing.kind} signedIn canManage />
-            <button className={`${pill} self-start bg-white/[0.06] text-white/80 hover:bg-white/[0.1]`} onClick={() => { const e = sharing; setSharing(null); void open(e); setToast('Invite people from Share in Tela.'); }}>
-              <Check size={13} /> Invite people in Tela
+            <button className={`${pill} self-start bg-white/[0.06] text-white/80 hover:bg-white/[0.1]`} onClick={() => { const e = sharing; setSharing(null); void open(e); setToast(`Invite people from Share in ${CANVAS_BRAND}.`); }}>
+              <Check size={13} /> Invite people in {CANVAS_BRAND}
             </button>
           </div>
         </div>

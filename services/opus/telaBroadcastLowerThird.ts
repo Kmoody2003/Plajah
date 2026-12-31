@@ -17,6 +17,7 @@ import { ACOUSTIC_VENUES } from './chamberAcoustics';
 import { CONCERT_HALLS, type ConcertHallId } from './concertVenues';
 import { activeMovementAndSection } from './conservatoryNotes';
 import type { AcousticVenueId, OpusScore } from './types';
+import { CANVAS_BRAND, ENGINE_BRAND } from '../tela/telaBrand';
 
 /** Official Opus 8.4 Television Concert Hall Lower-Third Template (1920×1080 Tela Spec). */
 export const OPUS_TELA_LOWER_THIRD_SPEC: LowerThirdSpec = {
@@ -24,7 +25,7 @@ export const OPUS_TELA_LOWER_THIRD_SPEC: LowerThirdSpec = {
   name: 'Opus 8.4 Concert Hall TV',
   group: 'BROADCAST',
   family: 'CLASSICAL',
-  tagline: 'Velvet-ebony broadcast plate, antique-gold hairline, and Cormorant serif typography — live classical television graphics powered by Tela.',
+  tagline: `Velvet-ebony broadcast plate, antique-gold hairline, and Cormorant serif typography — live classical television graphics powered by ${ENGINE_BRAND}.`,
   format: 'lower-third',
   colors: {
     accent: '#DFB968',
@@ -157,9 +158,9 @@ export const OPUS_TELA_LOWER_THIRD_SPEC: LowerThirdSpec = {
   lesson: {
     principle: 'Classical television lower thirds enter gracefully in reading order — network kicker, gilded plate, serif title, then musical statistics — and exit smoothly so the stage remains supreme.',
     history: 'Inspired by PBS Great Performances and BBC Proms broadcast typography, pairing Cormorant serif titles with a compact tabular statistics ribbon.',
-    tryThis: 'Adjust the plate opacity or divider timing in Tela to match evening gala lighting.',
+    tryThis: `Adjust the plate opacity or divider timing in ${CANVAS_BRAND} to match evening gala lighting.`,
     interestTag: 'Concert Broadcast Graphics',
-    related: ['television', 'classical music', 'Tela'],
+    related: ['television', 'classical music', CANVAS_BRAND],
   },
   tags: ['opus', 'classical', 'television', 'broadcast', 'tela'],
 };

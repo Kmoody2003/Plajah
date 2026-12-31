@@ -11,6 +11,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { newGrooveDoc, grooveUid, type GrooveDoc, type Pattern, type ArrangeTrack } from '../grooveDoc';
 import { ingestSample } from '../sampleStore';
 import { APP_NAME, DRUM_KEY_BASE, MELO_KEY_BASE, type ForeignXml } from './exportDawproject';
+import { MUSIC_ENGINE_BRAND } from '../../../tela/telaBrand';
 
 export interface ImportResult {
   doc: GrooveDoc;
@@ -223,6 +224,6 @@ export async function importDawproject(zipBytes: Uint8Array, ownerId: string, ct
   }
   if (!doc.patterns.length) doc.patterns.push({ id: grooveUid(), name: 'Pattern A', length: 16, steps: {} });
   if (foreign.tracks!.length || foreign.lanes!.length) doc.foreignXml = JSON.stringify(foreign);
-  report.unshift(`Imported ${importedNoteTracks} note track(s), ${importedAudioTracks} audio track(s) at ${doc.bpm} bpm${isOwn ? ' (Melos Beats project — lossless)' : ''}`);
+  report.unshift(`Imported ${importedNoteTracks} note track(s), ${importedAudioTracks} audio track(s) at ${doc.bpm} bpm${isOwn ? ` (${MUSIC_ENGINE_BRAND} Beats project — lossless)` : ''}`);
   return { doc, samples, report };
 }

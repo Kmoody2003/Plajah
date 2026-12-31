@@ -11,6 +11,7 @@
 import type { PlanLink } from '../../services/plan/model';
 import type { WorkApp, WorkLaunch, WorkSeed } from '../../services/plan/intent';
 import type { TelaBlock, TelaDoc, TelaWriterDevice } from '../../types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /** Which app a view belongs to (for the companion panel). */
 const VIEW_APP: Record<string, WorkApp> = {
@@ -91,8 +92,8 @@ async function makeTela(l: WorkLaunch): Promise<PlanLink> {
     devices: { [wid]: writer }, bindings: [], createdAt: now, updatedAt: now,
   };
   const r = await saveTelaDoc(doc);
-  if (!r.ok) throw new Error('Tela could not save on this device.');
-  const label = l.kind === 'tela-characters' ? 'Characters' : l.kind === 'tela-manuscript' ? 'Manuscript' : 'Tela doc';
+  if (!r.ok) throw new Error(`${CANVAS_BRAND} could not save on this device.`);
+  const label = l.kind === 'tela-characters' ? 'Characters' : l.kind === 'tela-manuscript' ? 'Manuscript' : `${CANVAS_BRAND} document`;
   return link('tela', l.kind, doc.id, label, { params: { docId: doc.id } });
 }
 

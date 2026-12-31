@@ -10,6 +10,7 @@ import { deviceTakesInput, watcherMayTouch, type LiveDocMode } from '../../servi
 import { auth } from '../../services/backendService';
 import type { LiveDocSource } from '../../hooks/useLiveDocSource';
 import type { LiveDocFigureState } from '../../services/liveDocSource';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const CSS = `
 .lds{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:#17121f;color:#f4f1f7;font-family:Inter,system-ui,sans-serif}
@@ -238,7 +239,7 @@ export default function LiveDocStage({ src, children, onClose, ownHandQueue }: {
     <div className="lds">
       <style>{CSS}</style>
       <div className="lds-bar">
-        <span className="t">{state?.title || 'Tela document'}</span>
+        <span className="t">{state?.title || `${CANVAS_BRAND} document`}</span>
         {frames.length > 1 && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <button type="button" className="lds-b" aria-label="Previous page" disabled={index <= 0} onClick={() => goTo(index - 1)}><ChevronLeft size={14} /></button>
@@ -257,7 +258,7 @@ export default function LiveDocStage({ src, children, onClose, ownHandQueue }: {
           : <span>Sign in to raise your hand</span>)}
         {!isHost && canInteract && <span>You’re on</span>}
         {!isHost && canInteract && mode === 'OWN_COPY' && (
-          <button type="button" className="lds-b" onClick={async () => { if (await src.keepMyCopy()) setKept(true); }}>{kept ? 'Saved to your Tela' : 'Keep my copy'}</button>
+          <button type="button" className="lds-b" onClick={async () => { if (await src.keepMyCopy()) setKept(true); }}>{kept ? `Saved to your ${CANVAS_BRAND}` : 'Keep my copy'}</button>
         )}
         {isHost && <button type="button" className="lds-b" onClick={() => void src.stop()}>Stop presenting</button>}
         {onClose && <button type="button" className="lds-b" onClick={onClose}>Hide</button>}

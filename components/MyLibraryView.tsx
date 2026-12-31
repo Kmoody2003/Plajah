@@ -71,6 +71,7 @@ import {
   type OfflineCacheEntry,
 } from '../services/offlineStorageService';
 import { AdaptiveGrid } from '../src/lib/designSystem';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 interface MyLibraryViewProps {
   profile: UserProfile;
@@ -1396,7 +1397,7 @@ const MyLibraryView: React.FC<MyLibraryViewProps> = ({ profile, onUpdate, initia
               onClick={() => { if (selectedTracks.length) setMelosPickerTracks(selectedTracks); }}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[10px] font-black uppercase tracking-widest transition-all"
             >
-              <Layers size={14} /> Add to Melos
+              <Layers size={14} /> Add to {MUSIC_ENGINE_BRAND}
             </button>
             <button
               onClick={bulkRemoveFromLocker}

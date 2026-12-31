@@ -4,6 +4,7 @@
 // is (unknown fields survive the JSON round trip) rather than downgraded.
 
 import type { TelaDoc } from '../../types';
+import { CANVAS_BRAND } from './telaBrand';
 
 /** Bump when the stored shape changes, and add the step that upgrades from the previous version. */
 export const TELA_SCHEMA_VERSION = 1;
@@ -42,9 +43,9 @@ export function isFromNewerBuild(doc: unknown): boolean {
 
 /** Upgrades a parsed document to the current schema. Throws only when it isn't a document at all. */
 export function migrateTelaDoc<T = TelaDoc>(input: unknown): T {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Not a Tela document');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(`Not a ${CANVAS_BRAND} document`);
   let d = input as Raw;
-  if (typeof d.id !== 'string' || !d.id) throw new Error('Not a Tela document (no id)');
+  if (typeof d.id !== 'string' || !d.id) throw new Error(`Not a ${CANVAS_BRAND} document (no id)`);
   const from = schemaVersionOf(d);
   if (from > TELA_SCHEMA_VERSION) return d as T;
   for (let v = from; v < TELA_SCHEMA_VERSION; v++) d = MIGRATIONS[v](d);

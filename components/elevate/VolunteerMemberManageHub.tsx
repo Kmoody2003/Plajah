@@ -47,6 +47,7 @@ import {
 } from '../../services/chmsKinshipAndStatements';
 import { money, openPrintWindow, statementsHtml, yearRange } from '../../services/chmsFinanceReports';
 import { isDemoOrg } from '../../services/elevateTruth';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const MyGivingPanel = lazy(() => import('./chms/finance/MyGivingPanel'));
 
@@ -1064,7 +1065,7 @@ export const VolunteerMemberManageHub: React.FC<VolunteerMemberManageHubProps> =
                           }
                           className="px-2.5 py-1.5 rounded-xl bg-emerald-400/20 text-emerald-200 text-[10px] font-black inline-flex items-center gap-1"
                         >
-                          <Sparkles size={11} /> Tela
+                          <Sparkles size={11} /> {CANVAS_BRAND}
                         </button>
                       )}
                       {item.url && (

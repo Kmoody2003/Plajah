@@ -6,6 +6,7 @@ import { fetchThemePresets, fetchUserThemePresets, createThemePreset, updateThem
 // We assume there's a Firebase storage uploader helper or we can just use a fake simulated upload for now 
 // since we just need it visually working before hooking it up firmly
 import { uploadFile } from '../services/backendService';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface ThemePresetManagerProps {
   currentUser: UserProfile;
@@ -181,7 +182,7 @@ export const ThemePresetManager: React.FC<ThemePresetManagerProps> = ({ currentU
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-6">
         <div>
           <h2 className="text-4xl md:text-6xl font-black uppercase tracking-tighter italic">{isAdmin ? 'Theme Presets' : 'My Themes'}</h2>
-          <p className="text-white/40 text-sm font-bold uppercase tracking-widest mt-2">{isAdmin ? 'Manage Global Themes' : 'Your saved backgrounds · save pages from Tela here'}</p>
+          <p className="text-white/40 text-sm font-bold uppercase tracking-widest mt-2">{isAdmin ? 'Manage Global Themes' : `Your saved backgrounds · save pages from ${CANVAS_BRAND} here`}</p>
         </div>
         <button 
           onClick={() => setShowCreator(true)}

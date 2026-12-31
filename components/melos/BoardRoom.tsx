@@ -31,6 +31,7 @@ import { useViewport } from '../../hooks/useViewport';
 import {
   ingestMelosAudioFile, isAudioFile, isVideoFile, isImageFile, cleanMediaTitle,
 } from './melosAudioImport';
+import { CANVAS_BRAND, ENGINE_CREDIT, MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 const SWATCHES = ['#4A3D5C', '#7A4A2E', '#2F4547', '#5E5544', '#6B0099', '#D40055', '#E9A85C', '#00DAF3'];
 const STICKY_COLORS = ['#FEF08A', '#FDE68A', '#A7F3D0', '#BFDBFE', '#DDD6FE', '#FBCFE8'];
@@ -195,8 +196,8 @@ const BoardRoom: React.FC = () => {
       base.url = '';
     }
     if (kind === 'TELA' && !base.title) {
-      base.title = 'Tela Creative Spec';
-      base.text = 'Bidirectional Tela block on the Board — open in Tela to expand with tables, callouts, and embeds.';
+      base.title = `${CANVAS_BRAND} Creative Spec`;
+      base.text = `Bidirectional ${CANVAS_BRAND} block on the Board — open in ${CANVAS_BRAND} to expand with tables, callouts, and embeds.`;
     }
     if ((kind === 'TRACK' || kind === 'AUDIO' || kind === 'SAMPLE') && !base.title) {
       base.title = kind === 'TRACK' ? 'Unfinished Track Idea' : kind === 'SAMPLE' ? 'Sample Chop' : 'Audio Reference';
@@ -337,7 +338,7 @@ const BoardRoom: React.FC = () => {
       state: p.url ? 'DEMO' : 'SPARK',
       grooveId: groove.id,
       durationSec: p.durationSec || 180,
-      notes: p.note || p.text || 'Promoted from the Melos Work Board',
+      notes: p.note || p.text || `Promoted from the ${MUSIC_ENGINE_BRAND} Work Board`,
       trackRef: p.url
         ? {
             title,
@@ -514,7 +515,7 @@ const BoardRoom: React.FC = () => {
                 className="w-full py-1.5 px-2.5 rounded-lg text-[9.5px] font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5"
                 style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
               >
-                <LayoutPanelTop size={10} />Open in Tela Engine
+                <LayoutPanelTop size={10} />Open in {CANVAS_BRAND}
               </button>
             </div>
           )}
@@ -774,7 +775,7 @@ const BoardRoom: React.FC = () => {
           ['STICKY', 'Sticky', <StickyNote size={11} key="s" />],
           ['TRACK', 'Unfinished Track', <Disc3 size={11} key="tr" />],
           ['SAMPLE', 'Sample', <Music size={11} key="sa" />],
-          ['TELA', 'Tela Doc', <Sparkles size={11} key="te" />],
+          ['TELA', `${CANVAS_BRAND} document`, <Sparkles size={11} key="te" />],
           ['LINK', 'Link', <Link2 size={11} key="l" />],
           ['IMAGE', 'Image', <ImageIcon size={11} key="i" />],
           ['VIDEO', 'Video', <Video size={11} key="v" />],
@@ -814,10 +815,10 @@ const BoardRoom: React.FC = () => {
           }}
           className="px-3 py-1.5 rounded-lg text-[9.5px] font-extrabold uppercase tracking-[0.12em] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           style={{ background: 'linear-gradient(135deg,#6B0099,#D40055)', color: '#fff', border: 0 }}
-          title="Open the entire Work Board inside the Tela Document Engine"
+          title={`Open the entire Work Board in ${CANVAS_BRAND}`}
         >
           <LayoutPanelTop size={11} />
-          {openingTela ? 'Opening…' : 'Powered by Tela'}
+          {openingTela ? 'Opening…' : ENGINE_CREDIT}
         </button>
       </div>
 
@@ -832,7 +833,7 @@ const BoardRoom: React.FC = () => {
             ['NOTES', 'Notepads & Stickies'],
             ['AUDIO', 'Audio, Samples & Unfinished'],
             ['MEDIA', 'Images, Video & Links'],
-            ['TELA', 'Tela Docs'],
+            ['TELA', `${CANVAS_BRAND} documents`],
           ] as const).map(([k, label]) => (
             <button
               key={k}
@@ -904,7 +905,7 @@ const BoardRoom: React.FC = () => {
           {shown.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-[13px] m-0" style={{ color: 'var(--mel-faint)' }}>
-                Throw anything on the Board — sticky notes, Tela docs, links, images, videos, samples, or unfinished tracks.
+                Throw anything on the Board — sticky notes, {CANVAS_BRAND} docs, links, images, videos, samples, or unfinished tracks.
               </p>
             </div>
           ) : (

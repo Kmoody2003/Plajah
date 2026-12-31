@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Film } from 'lucide-react';
 import { openScreenplay } from '../../services/script/openScript';
 import type { ScriptFormat } from '../../types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export default function ScreenplayToTela({ scriptId, format, worldId, onBack, onOpened }: { scriptId?: string; format?: ScriptFormat; worldId?: string; onBack: () => void; onOpened?: (scriptId: string) => void }) {
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +23,7 @@ export default function ScreenplayToTela({ scriptId, format, worldId, onBack, on
             <p style={{ margin: 0 }}>{error}</p>
             <button type="button" onClick={onBack} style={{ padding: '9px 16px', borderRadius: 999, border: '1px solid rgba(255,255,255,.18)', background: 'none', color: '#fff', font: '600 13px Outfit, sans-serif', cursor: 'pointer' }}>Back to Lorea</button>
           </>
-        ) : <p style={{ margin: 0, color: 'rgba(255,255,255,.7)' }}>Opening your screenplay in Tela…</p>}
+        ) : <p style={{ margin: 0, color: 'rgba(255,255,255,.7)' }}>Opening your screenplay in {CANVAS_BRAND}…</p>}
       </div>
     </div>
   );

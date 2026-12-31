@@ -27,6 +27,7 @@ import { CallControlBar, ReactionBar, ReactionFloats } from './call/CallControls
 import { ChatProduction } from '../services/chatProduction';
 import { queueCallShow } from '../services/ambo/liveCallShows';
 import MeetingRefusal from './meetings/MeetingRefusal';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 export interface CallContact { uid: string; displayName: string; photoURL?: string }
 
@@ -423,7 +424,7 @@ const VideoChat: React.FC<VideoChatProps> = ({ room, onClose, user, callType = '
       </div>
 
       {toolsOpen && <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-white/10 text-xs bg-black/30">
-        {isPhone && !isGuest && <button onClick={() => setDocPick(n => n + 1)} className="rounded-lg px-3 py-2 bg-white/10">Present a Tela doc</button>}
+        {isPhone && !isGuest && <button onClick={() => setDocPick(n => n + 1)} className="rounded-lg px-3 py-2 bg-white/10">Present a {CANVAS_BRAND} document</button>}
         {handRaised && <span className="text-amber-300">Your hand is raised</span>}
         {[...raisedHands].filter(id => rtc.participants.some(p => p.id === id)).map(id => <span key={id} className="text-amber-300">✋ {nameFor(id)}</span>)}
         {!room.isIntimate && <label className="flex items-center gap-2"><input type="checkbox" checked={productionConsent} onChange={e => setProductionConsent(e.target.checked)} /> Allow my audio/video in live production</label>}

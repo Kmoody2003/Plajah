@@ -16,6 +16,7 @@ import { exportMarkdown, exportText, importMarkdown, importText } from './markdo
 import { exportOdt, importOdt } from './odt';
 import { exportRtf, importRtf } from './rtf';
 import { decodeText, isZip, readZip } from './zip';
+import { CANVAS_BRAND } from '../../tela/telaBrand';
 
 export type { DocFormat, ImportResult, ExportOptions } from './common';
 
@@ -74,7 +75,7 @@ export function importDocumentFile(name: string, bytes: Uint8Array): ImportResul
     case 'doc-binary': throw new Error('This is an old Word 97–2003 (.doc) file. Open it in Word, Google Docs or LibreOffice and save it as .docx, then import that — every word and picture will come across.');
     case 'pages': throw new Error('This is an Apple Pages file. In Pages choose File → Export To → Word (.docx), then import that file.');
     case 'pdf': throw new Error('This is a PDF. Open it with the PDF importer, which keeps every page exactly as it looks.');
-    default: throw new Error('Tela could not recognise this file. Supported documents: Word (.docx), OpenDocument (.odt), RTF, HTML, Markdown and text.');
+    default: throw new Error(`${CANVAS_BRAND} could not recognise this file. Supported documents: Word (.docx), OpenDocument (.odt), RTF, HTML, Markdown and text.`);
   }
 }
 
@@ -140,7 +141,7 @@ export const EXPORT_FORMATS: { format: DocFormat; label: string; ext: string; mi
 
 export async function exportDocument(doc: WriterDocument, format: DocFormat, opts: ExportOptions & { title?: string } = {}): Promise<{ bytes: Uint8Array; fileName: string; mime: string }> {
   const meta = EXPORT_FORMATS.find(f => f.format === format);
-  if (!meta) throw new Error(`Tela can’t export .${format} documents.`);
+  if (!meta) throw new Error(`${CANVAS_BRAND} can’t export .${format} documents.`);
   const name = (opts.title || doc.properties?.title || 'Document').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Document';
   const enc = (s: string) => new TextEncoder().encode(s);
   let bytes: Uint8Array;

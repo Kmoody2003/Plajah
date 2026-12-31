@@ -25,6 +25,7 @@ import { patchScriptLines, scriptLinesFor } from '../../../services/telaDomainAd
 import { useAriaSurface } from '../../../services/aria/useAriaSurface';
 import { auth } from '../../../services/firebase';
 import './scriptMode.css';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const TableRead = React.lazy(() => import('./TableRead'));
 type WorldPerson = { id: string; name: string; imageUrl?: string };
@@ -176,7 +177,7 @@ export default function TelaScriptMode(p: TelaScriptModeProps) {
         {p.onBack && (
           <button type="button" className="tsm-back" onClick={p.onBack}>{p.backLabel ? <><ArrowLeft size={14} /> Back to {p.backLabel}</> : <ChevronLeft size={16} />}</button>
         )}
-        <span className="tsm-mark" title="Tela · Lorea screenplay"><Film size={14} /></span>
+        <span className="tsm-mark" title={`${CANVAS_BRAND} · Lorea screenplay`}><Film size={14} /></span>
         <input className="tsm-title" value={title} onChange={e => setTitle(e.target.value)} aria-label="Screenplay title" />
         <span className="tsm-chip">{FORMAT_LABELS[meta.format]} · {pages} pp · {scenes.length} scenes</span>
         <span className="tsm-save" role="status">{p.saveLabel}</span>
@@ -184,7 +185,7 @@ export default function TelaScriptMode(p: TelaScriptModeProps) {
         <button type="button" className="tsm-icon" onClick={p.onUndo} disabled={!p.canUndo} aria-label="Undo" title="Undo (Ctrl+Z)"><Undo2 size={15} /></button>
         <button type="button" className="tsm-icon" onClick={p.onRedo} disabled={!p.canRedo} aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><Redo2 size={15} /></button>
         <button type="button" className="tsm-ghost" onClick={() => printScript(meta, elements)}><FileText size={14} /> PDF</button>
-        <button type="button" className="tsm-ghost" onClick={p.onAllTools} title="Open the full Tela canvas on this document"><LayoutGrid size={14} /> All tools</button>
+        <button type="button" className="tsm-ghost" onClick={p.onAllTools} title={`Open the full ${CANVAS_BRAND} canvas on this document`}><LayoutGrid size={14} /> All tools</button>
       </header>
 
       <div className="tsm-body">

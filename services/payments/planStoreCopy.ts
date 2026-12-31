@@ -6,6 +6,7 @@ import { INCLUDED_BYTES, ORG_LOCATION_BYTES, addOnBySku, GiB, TiB, type DrivePla
 import { TRANSFER_POLICY } from '../drive/transfers';
 import { PLAN_GRANTS, ORG_LOCATION_CREDITS, type PlanId } from '../genCloud/tiers';
 import { CREDIT_PACKS } from '../genCloud/packs';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 /** Credits per output, from services/genCloud/catalog.ts (Spark Image 4, Motion Lite 720p 13 per second). */
 export const QUICK_IMAGE_CREDITS = 4;
@@ -136,7 +137,7 @@ const cards = (skus: string[]) => skus.map(s => catalogItem(s)).filter(Boolean).
 
 export function storeSections(): StoreSection[] {
   return [
-    { id: 'plus', title: 'Plajah+ for you', blurb: 'Every plan backs the creator you pick. Chora Studio, Tela, Fabula, Stage, meetings and on-device AI come with all of them. Higher plans split your support across more creators.', cards: cards(['spark', 'glow', 'nova', 'all_access', 'studio_max']) },
+    { id: 'plus', title: 'Plajah+ for you', blurb: `Every plan backs the creator you pick. Chora Studio, ${CANVAS_BRAND}, Fabula, Stage, meetings and on-device AI come with all of them. Higher plans split your support across more creators.`, cards: cards(['spark', 'glow', 'nova', 'all_access', 'studio_max']) },
     { id: 'org', title: 'Organizations & businesses', blurb: 'One plan for the whole team. Pick the organization at checkout.', cards: cards(['org', 'business', 'entity_plus']) },
     { id: 'film', title: 'Plajah Film', blurb: 'One flat price for the whole crew. Cheaper when you release on Plajah. Early access: storage and AI credits work right away, and the production tools are in active beta.', cards: cards(['film_anywhere', 'film_plajah', 'film_fabula']) },
     { id: 'storage', title: 'Storage', blurb: 'Add space any time. Cancel and the space goes back. Your files stay.', cards: cards(CATALOG.filter(i => i.kind === 'storage_addon').map(i => i.sku)) },

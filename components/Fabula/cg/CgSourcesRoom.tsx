@@ -27,6 +27,7 @@ import { searchCg, libraryGraphic, CG_PACKAGES } from '../../../services/fabula/
 import { sharedPlayout, defaultSlotFor } from '../../../services/fabula/cg/cgPlayout';
 import type { CgGraphic, CgGraphicRef, CgLayer } from '../../../services/fabula/cg/cgTypes';
 import { CgThumb } from './CgThumb';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 type Tab = 'data' | 'visualizers' | 'simulators' | 'weather' | 'tracking' | 'avatars';
 const TABS: [Tab, string][] = [['data', 'DATA'], ['visualizers', 'VISUALIZERS'], ['simulators', 'SIMULATORS'], ['weather', 'WEATHER'], ['tracking', 'TRACKING'], ['avatars', 'AVATARS']];
@@ -98,7 +99,7 @@ const VisualPreview: React.FC<{ source: VisualSource | null; height?: number }> 
 
 // ── DATA ──────────────────────────────────────────────────────────────────────
 const KIND_HELP: Record<string, string> = {
-  'tela-sheet': 'A Tela Sheet or Base — row 1 is the header. Updates as rows are added.',
+  'tela-sheet': `A ${CANVAS_BRAND} Sheet or Base — row 1 is the header. Updates as rows are added.`,
   'csv-url': 'A published CSV (Google Sheets → File → Share → Publish to web → CSV).',
   'json-url': 'An API returning an array of records (optionally under a path like data.items).',
   'csv-text': 'Paste CSV — edit it here any time.',
@@ -118,7 +119,7 @@ const AddSourceForm: React.FC<{ onAdded: (s: LiveSource) => void; ping?: (m: str
   const kinds = liveAdapters().filter(a => !['weather', 'simulator'].includes(a.kind));
   const add = async () => {
     let config: Record<string, any> = {};
-    if (kind === 'tela-sheet') { if (!val) return ping?.('Pick a Tela document'); config = { docId: val }; }
+    if (kind === 'tela-sheet') { if (!val) return ping?.(`Pick a ${CANVAS_BRAND} document`); config = { docId: val }; }
     else if (kind === 'csv-url' || kind === 'json-url') { if (!/^https?:\/\//.test(val)) return ping?.('Enter an http(s) URL'); config = { url: val, path: extra }; }
     else if (kind === 'csv-text') config = { text: val };
     else if (kind === 'math') config = { expression: val || 'SEQUENCE(5,2)', columns: extra.split(',').map(s => s.trim()).filter(Boolean) };
@@ -137,7 +138,7 @@ const AddSourceForm: React.FC<{ onAdded: (s: LiveSource) => void; ping?: (m: str
       <select className="sel" value={kind} onChange={(e) => setKind(e.target.value)}>{kinds.map(k => <option key={k.kind} value={k.kind}>{k.label}</option>)}</select>
       <div className="dim small">{KIND_HELP[kind]}</div>
       <input className="in" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
-      {kind === 'tela-sheet' && <select className="sel" value={val} onChange={(e) => setVal(e.target.value)}><option value="">Choose a Tela document…</option>{docs.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}</select>}
+      {kind === 'tela-sheet' && <select className="sel" value={val} onChange={(e) => setVal(e.target.value)}><option value="">Choose a {CANVAS_BRAND} document…</option>{docs.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}</select>}
       {(kind === 'csv-url' || kind === 'json-url') && <><input className="in" placeholder="https://…" value={val} onChange={(e) => setVal(e.target.value)} />{kind === 'json-url' && <input className="in" placeholder="Path to the array (optional), e.g. data.items" value={extra} onChange={(e) => setExtra(e.target.value)} />}</>}
       {kind === 'csv-text' && <textarea className="in" rows={5} placeholder={'Name,Title\nJordan Ellis,Correspondent'} value={val} onChange={(e) => setVal(e.target.value)} />}
       {kind === 'math' && <><input className="in mono" placeholder="SEQUENCE(5,1,1,1)*t" value={val} onChange={(e) => setVal(e.target.value)} /><input className="in" placeholder="Column names, comma separated" value={extra} onChange={(e) => setExtra(e.target.value)} /></>}

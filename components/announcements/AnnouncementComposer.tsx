@@ -11,6 +11,7 @@ import {
 import { loadTelaDoc, saveTelaDoc } from '../../services/telaStore';
 import { instantiateTemplate, type LibraryTemplate } from '../../services/templates/docTemplateLibrary';
 import FlyerView from './FlyerView';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const TemplateLibrary = lazy(() => import('../templates/TemplateLibrary'));
 
@@ -120,7 +121,7 @@ export default function AnnouncementComposer({ orgId, orgName, viewer, authorRol
     const d = customDoc || flyerToTelaDoc(preset, fields, viewer.uid);
     const withOrigin: TelaDoc = { ...d, orgOrigin: { orgId, orgName } };
     const r = await saveTelaDoc(withOrigin);
-    if (!r.ok) { setErr('Couldn’t open this flyer in Tela. Try again.'); return; }
+    if (!r.ok) { setErr(`Couldn’t open this flyer in ${CANVAS_BRAND}. Try again.`); return; }
     const save: ComposerDraft = { orgId, programId: audience?.programId, mode, audienceKey, text, presetId, fields, telaDocId: withOrigin.id, poll, survey };
     try { sessionStorage.setItem(ANN_DRAFT_KEY, JSON.stringify(save)); } catch { /* */ }
     window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: withOrigin.id, returnTo: { label: returnLabel || 'announcement', programId: audience?.programId } } }));
@@ -194,8 +195,8 @@ export default function AnnouncementComposer({ orgId, orgName, viewer, authorRol
                 {customDoc ? (
                   <div className="card">
                     <div className="t">Using “{customDoc.title}”</div>
-                    <div className="u">This page was designed in Tela, so edit its words there. Your post text and any poll still go with it.</div>
-                    <div className="row wrap"><button type="button" className="btn sm" onClick={() => void openInTela()}>Edit in Tela</button><button type="button" className="btn sm" onClick={() => { setCustomDoc(null); setCustomId(undefined); }}>Back to the preset</button></div>
+                    <div className="u">This page was designed in {CANVAS_BRAND}, so edit its words there. Your post text and any poll still go with it.</div>
+                    <div className="row wrap"><button type="button" className="btn sm" onClick={() => void openInTela()}>Edit in {CANVAS_BRAND}</button><button type="button" className="btn sm" onClick={() => { setCustomDoc(null); setCustomId(undefined); }}>Back to the preset</button></div>
                   </div>
                 ) : (
                   <div className="stack">
@@ -228,7 +229,7 @@ export default function AnnouncementComposer({ orgId, orgName, viewer, authorRol
             {err && <div className="err" role="alert">{err}</div>}
             <div className="row wrap">
               <button type="button" className="btn p" disabled={!canPost || busy} onClick={() => void submit()}>{busy ? 'Posting…' : `Post to ${audience?.label || '…'}`}</button>
-              {mode !== 'POST' && <button type="button" className="btn" onClick={() => void openInTela()}>Customize in Tela</button>}
+              {mode !== 'POST' && <button type="button" className="btn" onClick={() => void openInTela()}>Customize in {CANVAS_BRAND}</button>}
             </div>
           </div>
 

@@ -5,6 +5,7 @@
  */
 
 import { PDFCheckBox, PDFDocument, PDFDropdown, PDFName, PDFOptionList, PDFRadioGroup, PDFString, PDFTextField, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { CANVAS_BRAND } from '../telaBrand';
 
 export type Rect = [number, number, number, number];
 
@@ -142,7 +143,7 @@ function addNoteAnnotation(doc: PDFDocument, page: any, at: [number, number], te
   const c = hex(color) as any;
   const annot = doc.context.obj({
     Type: 'Annot', Subtype: 'Text', Rect: [at[0], at[1] - 18, at[0] + 18, at[1]], Contents: PDFString.of(text), Name: 'Comment',
-    C: [c.red, c.green, c.blue], F: 4, T: PDFString.of('Tela'), M: PDFString.fromDate(new Date()),
+    C: [c.red, c.green, c.blue], F: 4, T: PDFString.of(CANVAS_BRAND), M: PDFString.fromDate(new Date()),
   });
   const ref = doc.context.register(annot);
   const annots = page.node.lookup(PDFName.of('Annots'));

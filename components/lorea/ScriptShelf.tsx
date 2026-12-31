@@ -7,6 +7,7 @@ import type { ScriptData, ScriptFormat } from '../../types';
 import { FORMAT_LABELS, SCRIPT_FORMATS, estimatePages } from '../../services/script/loreaScript';
 import { listMyScripts } from '../../services/script/scriptStore';
 import { openScreenplay } from '../../services/script/openScript';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export default function ScriptShelf({ onClose, onAddToCanvas }: { onClose: () => void; onAddToCanvas?: (script: ScriptData) => void }) {
   const [scripts, setScripts] = useState<ScriptData[] | null>(null);
@@ -24,8 +25,8 @@ export default function ScriptShelf({ onClose, onAddToCanvas }: { onClose: () =>
       <div style={{ maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div>
           <p style={{ font: '800 10px Outfit, sans-serif', letterSpacing: '.28em', textTransform: 'uppercase', color: '#FF8C00', margin: 0 }}>Lorea · Screenplays</p>
-          <h2 style={{ font: '700 26px Outfit, sans-serif', margin: '6px 0 4px' }}>Write in Tela</h2>
-          <p style={{ margin: 0, color: 'rgba(255,255,255,.6)' }}>Your scripts live in Lorea and are written on Tela’s page — scenes, beats, cast, worlds and Aria beside it.</p>
+          <h2 style={{ font: '700 26px Outfit, sans-serif', margin: '6px 0 4px' }}>Write in {CANVAS_BRAND}</h2>
+          <p style={{ margin: 0, color: 'rgba(255,255,255,.6)' }}>Your scripts live in Lorea and are written on {CANVAS_BRAND}’s page — scenes, beats, cast, worlds and Aria beside it.</p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <select value={format} onChange={e => setFormat(e.target.value as ScriptFormat)} aria-label="Format"

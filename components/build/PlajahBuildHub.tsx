@@ -10,6 +10,7 @@ import { ArrowLeft, ArrowRight, ClipboardCheck, ShieldCheck, Sparkles, Ruler, Sc
 import { useStudioAccess } from '../../services/gamestudio/access';
 import { auth } from '../../services/backendService';
 import { parseLaunch, routeIdea, PENDING_BUILD_KEY, type BuildLaunch, type Room } from '../../services/build/launch';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 export { routeIdea, parseLaunch, PENDING_BUILD_KEY, type BuildLaunch };
 
 const PlansRoom = React.lazy(() => import('../plans/PlansRoom'));
@@ -173,7 +174,7 @@ export default function PlajahBuildHub({ onBack }: { onBack?: () => void }) {
     <section className="pbh-stats" aria-label="By the numbers">
       {[['3-in-1', 'beginner studio: 3D, circuits, blocks'], ['8', 'products you can describe'], ['10', 'sewing & plush patterns'], ['23', 'fabrication processes'], ['35', 'suppliers & makers'], ['0%', 'of your money held']].map(([n, l]) => <div key={l}><b>{n}</b><span>{l}</span></div>)}
     </section>
-    <p className="pbh-note">Working in a Tela document? The same rooms are in Tela’s app menu and put schematics, drawings, layouts and parts lists right into your page.</p>
+    <p className="pbh-note">Working in a {CANVAS_BRAND} document? The same rooms are in {CANVAS_BRAND}’s app menu and put schematics, drawings, layouts and parts lists right into your page.</p>
 
     {room?.id === 'plans' && layer('the drawing check', <PlansRoom start={room.starter === 'example' || room.starter === 'learn' ? room.starter : undefined} drawing={room.drawing} getToken={getToken} onClose={close}/>)}
     {room?.id === 'exchange' && layer('Maker Exchange', <ExchangeRoom getToken={getToken} onClose={close}/>)}

@@ -22,6 +22,7 @@ import { isShortForm, videoSeconds, MAX_SHORT_SEC } from '../../services/reello/
 import { JobCard } from './upload/ReelloIntelDrafts';
 import { openStoryIntelWorkspace } from '../../services/storyIntel/open';
 import { findingsFromJob, stateOf } from '../../services/storyIntel/findings';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 const PeerTubePublishModal = React.lazy(() => import('../networks/PeerTubePublishModal'));
 
 const GENRES = ['General', 'Music', 'Vlog', 'Education', 'How-to', 'Comedy', 'Gaming', 'Faith', 'News', 'Sports', 'Food', 'Fashion', 'Business', 'Film & Animation'];
@@ -274,7 +275,7 @@ const IntelTab: React.FC<{ video: Video; onClose: () => void }> = ({ video, onCl
               <p className="text-sm font-semibold">Add it to a World</p>
               <p className="text-xs text-white/60">{people} {people === 1 ? 'person' : 'people'}, {fs.length - people} more findings{waiting ? `, ${waiting} not added yet` : ', all reviewed'}.</p>
             </div>
-            <button onClick={() => { openStoryIntelWorkspace({ videoId: job.videoId, view: 'desk' }); onClose(); }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7c5cff] text-white text-xs font-bold"><Sparkles size={13} />Open in Tela</button>
+            <button onClick={() => { openStoryIntelWorkspace({ videoId: job.videoId, view: 'desk' }); onClose(); }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#7c5cff] text-white text-xs font-bold"><Sparkles size={13} />Open in {CANVAS_BRAND}</button>
           </section>
         );
       })()}

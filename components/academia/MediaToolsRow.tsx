@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { SlidersHorizontal, Check } from 'lucide-react';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * "Make & present" — the creative tools that suit a classroom, and ONLY those. The social,
@@ -12,10 +13,10 @@ import { SlidersHorizontal, Check } from 'lucide-react';
 interface Tool { id: string; label: string; blurb: string; emoji: string; accent: string; view?: string; event?: string }
 
 export const MEDIA_TOOLS: Tool[] = [
-  { id: 'tela', label: 'Tela', blurb: 'Documents, worksheets, posters and slides', emoji: '📄', accent: '#FF8C00', view: 'TELA' },
+  { id: 'tela', label: CANVAS_BRAND, blurb: 'Documents, worksheets, posters and slides', emoji: '📄', accent: '#FF8C00', view: 'TELA' },
   { id: 'lorea', label: 'Lorea', blurb: 'Read free classics. Write and publish books', emoji: '📖', accent: '#D40055', view: 'BOOKS' },
   { id: 'fabula', label: 'Fabula', blurb: 'Edit a film, a newscast or a documentary', emoji: '🎬', accent: '#e23b6d', event: 'OPEN_FABULA' },
-  { id: 'melos', label: 'Melos', blurb: 'Compose, record and arrange music', emoji: '🎹', accent: '#FFD24A', view: 'MELOS' },
+  { id: 'melos', label: MUSIC_ENGINE_BRAND, blurb: 'Compose, record and arrange music', emoji: '🎹', accent: '#FFD24A', view: 'MELOS' },
   { id: 'pixels', label: 'Pixels', blurb: 'Visuals, animation and shader art', emoji: '✨', accent: '#7a2bd6', event: 'OPEN_PLAJAH_PIXELS' },
   { id: 'podcast', label: 'Podcast Studio', blurb: 'Record, edit and publish a show', emoji: '🎙️', accent: '#06D6A0', view: 'PODCAST_STUDIO' },
   { id: 'photo', label: 'Photo Studio', blurb: 'Photography, galleries and art history', emoji: '📷', accent: '#36c5f0', view: 'GLOBAL_PHOTOS' },

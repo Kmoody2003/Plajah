@@ -8,6 +8,7 @@ import { validateGeneratedNotes } from '../../../../services/melos/generation/ty
 import { briefToRenderRequest, type SongBrief } from '../../../../services/melos/direct/songBrief';
 import { MAGENTA_MAX_SECONDS, type MagentaDrums, type MagentaOptions } from '../../../../services/melos/generation/magentaRt';
 import { magentaGuideNotes, magentaGuideTracks } from '../../../../services/melos/generation/magentaGuide';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 export interface GenerationInsertion {
   result: GenerationResult;
@@ -200,7 +201,7 @@ export default function GenerationPanel({ doc, engines, startBeats, initialDesti
   return <aside aria-label="Generate music" className="w-[340px] max-w-full shrink-0 border-l border-white/10 bg-[#100b19] overflow-y-auto p-4 space-y-3 text-white">
     <div className="flex items-center justify-between"><h2 className="font-semibold flex items-center gap-2"><Sparkles size={16} /> Generate</h2><button aria-label="Close generation panel" onClick={onClose}><X size={16} /></button></div>
     <p className="text-[11px] text-white/50">Create a music track or an editable part. Use Full DAW Project in the timeline for an arrangement with platform synths.</p>
-    {!engines.some(engine => engine.runtimeConnected) && <p role="status" className="rounded-lg border border-amber-300/20 bg-amber-300/10 p-2 text-[11px] leading-relaxed text-amber-100">The interface is available for preview. Connect the Melos music-lab backend or run it locally to generate audio and scores.</p>}
+    {!engines.some(engine => engine.runtimeConnected) && <p role="status" className="rounded-lg border border-amber-300/20 bg-amber-300/10 p-2 text-[11px] leading-relaxed text-amber-100">The interface is available for preview. Connect the {MUSIC_ENGINE_BRAND} music-lab backend or run it locally to generate audio and scores.</p>}
     <fieldset disabled={running || inserting} className="space-y-3 disabled:opacity-60">
       <label className="block text-xs">Create<select className={field} value={kind} onChange={event => { setKind(event.target.value as GenerationKind); setReady(null); }}>
         <option value="audio">Music track / audio part</option><option value="midi">Editable MIDI part</option><option value="sample">Sample for a pad</option><option value="transcribe">Notes from a recording</option>

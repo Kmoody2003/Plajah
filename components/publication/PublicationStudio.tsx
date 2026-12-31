@@ -24,6 +24,7 @@ import { fromYmd } from '../../services/plan/model';
 import { Button } from '../ui';
 import './publicationStudio.css';
 import { useStories } from '../../services/journalismSchool/newsroomStore';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const planner = () => import('./issuePlanClient');
 const outlet = (publicationId: string, design = false) => window.dispatchEvent(new CustomEvent('plajah:openOutlet', { detail: { publicationId, design } }));

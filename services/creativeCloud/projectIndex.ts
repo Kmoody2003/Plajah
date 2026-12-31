@@ -11,6 +11,7 @@
 //
 // Pure: no Firebase, no DOM.
 
+import { CANVAS_BRAND } from '../tela/telaBrand';
 export type CreativeSource = 'cloud' | 'fabula' | 'script';
 
 export interface CreativeProjectEntry {
@@ -43,7 +44,7 @@ export interface CreativeApp {
 }
 
 export const CREATIVE_APPS: Record<string, CreativeApp> = {
-  tela: { label: 'Tela', badge: 'TELA', color: '#a5b4fc', icon: 'doc', open: { event: 'plajah:openTela', detail: (docId) => ({ docId, returnTo: { label: 'Drive' } }) }, share: 'link' },
+  tela: { label: CANVAS_BRAND, badge: 'TELA', color: '#a5b4fc', icon: 'doc', open: { event: 'plajah:openTela', detail: (docId) => ({ docId, returnTo: { label: 'Drive' } }) }, share: 'link' },
   comic: { label: 'Comic', badge: 'COMIC', color: '#fda4af', icon: 'book', open: { view: 'TELA' }, share: 'app' },
   beats: { label: 'Chora Studio', badge: 'CHORA', color: '#f0abfc', icon: 'music', open: { event: 'OPEN_MELOS_BEATS', detail: (grooveId) => ({ grooveId }) }, share: 'app' },
   melos: { label: 'Chora album', badge: 'CHORA', color: '#f0abfc', icon: 'music', open: { event: 'OPEN_MELOS_BEATS', detail: (id) => ({ productionId: melosProductionOf(id) }) }, share: 'app' },

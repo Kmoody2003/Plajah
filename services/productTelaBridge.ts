@@ -11,6 +11,7 @@
 // Content HQ original is never opened for writing and stays exactly as it was.
 
 import type { StoreProduct, StoreProductMedia, TelaDoc, TelaFrame, TelaImageDevice, TelaImageLayer, TelaVectorDevice } from '../types';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 const MAX_EDGE = 2048;
 
@@ -49,7 +50,7 @@ export function productTelaDoc(args: { id: string; ownerId: string; title: strin
 export async function prepareProductTelaDoc(product: StoreProduct, item: StoreProductMedia | null): Promise<string> {
   const { auth } = await import('./firebase');
   const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Sign in to edit in Tela.');
+  if (!uid) throw new Error(`Sign in to edit in ${CANVAS_BRAND}.`);
   const { loadTelaDocFreshest, saveTelaDoc } = await import('./telaStore');
   if (item?.telaDocId) {
     // The newest copy wherever it was last saved (this device or the cloud), so a shot edited on the phone
@@ -63,7 +64,7 @@ export async function prepareProductTelaDoc(product: StoreProduct, item: StorePr
   const size = src ? await naturalSize(src) : { w: 2048, h: 2048 };
   const doc = productTelaDoc({ id, ownerId: uid, title: `${product.title} — product shot`, src, w: size.w, h: size.h });
   const { ok } = await saveTelaDoc(doc);   // local copy + cloud sync (signed in)
-  if (!ok) throw new Error('Tela could not save on this device (storage is full or blocked).');
+  if (!ok) throw new Error(`${CANVAS_BRAND} could not save on this device (storage is full or blocked).`);
   return id;
 }
 
@@ -118,7 +119,7 @@ async function drawVectorDevice(ctx: CanvasRenderingContext2D, d: TelaVectorDevi
 /** The doc's first frame, every image and vector device stacked in order, as a JPEG. */
 export async function renderTelaDocImage(doc: TelaDoc, frameId?: string): Promise<File> {
   const frame = (frameId && doc.frames.find(f => f.id === frameId)) || doc.frames[0];
-  if (!frame) throw new Error('This Tela document has no page to use.');
+  if (!frame) throw new Error(`This ${CANVAS_BRAND} document has no page to use.`);
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(frame.w)); c.height = Math.max(1, Math.round(frame.h));
   const ctx = c.getContext('2d');
@@ -135,7 +136,7 @@ export async function renderTelaDocImage(doc: TelaDoc, frameId?: string): Promis
       else if (d.type === 'VECTOR') { await drawVectorDevice(ctx, d); drew++; }
     } finally { ctx.restore(); }
   }
-  if (!drew) throw new Error('Nothing on this Tela page can become a product photo yet (add an image or a drawing).');
+  if (!drew) throw new Error(`Nothing on this ${CANVAS_BRAND} page can become a product photo yet (add an image or a drawing).`);
   const blob: Blob | null = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
   if (!blob) throw new Error('The image could not be encoded.');
   return new File([blob], `${(doc.title || 'product').replace(/[^\w.-]+/g, '_').slice(0, 40)}.jpg`, { type: 'image/jpeg' });

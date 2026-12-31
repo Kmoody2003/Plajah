@@ -282,6 +282,7 @@ const ChoraRadio = React.lazy(() => import('./RadioView'));
 import DailyMixCard from './DailyMixCard';
 import RecentRail from './chora/RecentRail';
 import { useFollowing } from '../hooks/useFollowing';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 /** Which Chora tabs this device shows. */
 const CHORA_TABS = (): readonly TabType[] =>
@@ -1992,7 +1993,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                       )}
                       {onNavigate && (
                         <button role="menuitem" type="button" onClick={() => { setCreateOpen(false); onNavigate('MELOS'); }} className="w-full h-11 px-3 rounded-xl flex items-center gap-3 text-left text-sm font-medium text-white/90 hover:bg-white/[0.07]">
-                          <Disc size={16} className="text-[#FF6FA5]" /> Start a production in Melos
+                          <Disc size={16} className="text-[#FF6FA5]" /> Start a production in {MUSIC_ENGINE_BRAND}
                         </button>
                       )}
                       {onNavigate && (
@@ -2764,7 +2765,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
               <div className="mt-3 grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))' }}>
                 {onNavigate && (
                   <button type="button" onClick={() => onNavigate('MELOS')} className="h-[72px] px-5 rounded-[18px] text-left flex flex-col justify-center border hover:brightness-125 transition" style={{ background: 'linear-gradient(120deg, rgba(107,0,153,0.5), rgba(212,0,85,0.4))', borderColor: 'rgba(212,0,85,0.35)' }}>
-                    <b className="text-[15px] text-white">Melos</b><span className="text-xs text-white/75">Where your record gets made</span>
+                    <b className="text-[15px] text-white">{MUSIC_ENGINE_BRAND}</b><span className="text-xs text-white/75">Where your record gets made</span>
                   </button>
                 )}
                 {onNavigate && (

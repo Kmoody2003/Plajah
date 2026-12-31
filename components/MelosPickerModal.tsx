@@ -12,6 +12,7 @@ import {
   type MelosProduction,
   type MelosSong,
 } from '../services/melosService';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 interface MelosPickerModalProps {
   tracks: Track[];
@@ -123,7 +124,7 @@ export const MelosPickerModal: React.FC<MelosPickerModalProps> = ({
               </div>
               <div>
                 <h3 className="text-xl font-black uppercase tracking-tight text-white">
-                  Add to Melos Project
+                  Add to {MUSIC_ENGINE_BRAND} Project
                 </h3>
                 <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mt-0.5">
                   Import {tracks.length} track{tracks.length !== 1 ? 's' : ''} into DAW & Studio
@@ -145,7 +146,7 @@ export const MelosPickerModal: React.FC<MelosPickerModalProps> = ({
                 type="text"
                 value={newTitle}
                 onChange={e => setNewTitle(e.target.value)}
-                placeholder="New Melos Project Name..."
+                placeholder={`New ${MUSIC_ENGINE_BRAND} Project Name...`}
                 onKeyDown={e => { if (e.key === 'Enter') handleCreateAndAdd(); }}
                 className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-xs font-bold text-white outline-none focus:border-purple-400 transition-colors"
               />
@@ -179,7 +180,7 @@ export const MelosPickerModal: React.FC<MelosPickerModalProps> = ({
             ) : productions.length === 0 ? (
               <div className="py-12 text-center opacity-30">
                 <Layers size={36} className="mx-auto mb-2" />
-                <p className="text-[10px] font-black uppercase tracking-widest">No Melos projects found</p>
+                <p className="text-[10px] font-black uppercase tracking-widest">No {MUSIC_ENGINE_BRAND} projects found</p>
                 <p className="text-[8px] mt-1">Create one above to start tracking this record.</p>
               </div>
             ) : (

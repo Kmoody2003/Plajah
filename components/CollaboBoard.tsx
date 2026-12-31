@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { CollabProject } from '../types';
 import { updateCollabProject, listenToCollabProject } from '../services/backendService';
 import TelaCollaborationWorkspace from './chat/TelaCollaborationWorkspace';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface CollaboBoardProps {
   projectId: string;
@@ -94,7 +95,7 @@ const CollaboBoard: React.FC<CollaboBoardProps> = ({ projectId, onBack }) => {
             </button>
           )}
           <h2 className="text-sm font-black uppercase tracking-widest text-white/60">{project.name}</h2>
-          <button onClick={() => setShowTela(true)} className="px-3 py-2 rounded-xl bg-small-orange/20 text-small-orange text-xs font-semibold">Open Tela workspace</button>
+          <button onClick={() => setShowTela(true)} className="px-3 py-2 rounded-xl bg-small-orange/20 text-small-orange text-xs font-semibold">Open {CANVAS_BRAND} workspace</button>
         </div>
         <div className="flex items-center gap-2 bg-black/40 p-1 rounded-2xl border border-white/5">
           {[

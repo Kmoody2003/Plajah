@@ -17,6 +17,7 @@ import {
   nudgeLyricTime, setLyricTime, parseTimeInput, transcribeCaptions,
 } from '../../../../services/lyricSync';
 import { ARMED } from '../theme';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 interface TrackAssetsProps {
   track: ProjectTrack;
@@ -141,7 +142,7 @@ export const TrackAssets: React.FC<TrackAssetsProps> = ({ track, onPatch, onTogg
         <div className="flex flex-col gap-2">
           <textarea
             className={`${inputCls} min-h-[76px] resize-y`}
-            placeholder="Lyrics — one line per line. Pulled from the Melos song when you build from an arrangement."
+            placeholder={`Lyrics — one line per line. Pulled from the ${MUSIC_ENGINE_BRAND} song when you build from an arrangement.`}
             value={track.lyrics ?? ''}
             onChange={(e) => onPatch((tr) => { tr.lyrics = e.target.value; })}
             aria-label="Lyrics"

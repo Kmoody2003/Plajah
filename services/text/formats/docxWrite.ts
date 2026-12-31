@@ -11,6 +11,7 @@ import type { DocSection, ListDefinition, WriterDocument, WriterMedia } from '..
 import { XML_HEAD, escapeXml, x, type XChild } from './xml';
 import { writeZip, type ZipEntry } from './zip';
 import { type ExportOptions, LSEP, OBJ, extForMime, mediaBytes, nearestHighlight, pxToEmu, pxToHalfPt, pxToTwip, objectKind } from './common';
+import { CANVAS_BRAND } from '../../tela/telaBrand';
 
 const NS = {
   w: 'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
@@ -146,7 +147,7 @@ export async function exportDocx(doc: WriterDocument, opts: ExportOptions = {}):
     ...hfParts,
     { name: 'word/_rels/document.xml.rels', data: relsXml(w.rels) },
     { name: 'docProps/core.xml', data: coreXml(doc, opts) },
-    { name: 'docProps/app.xml', data: XML_HEAD + x('Properties', { xmlns: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties' }, x('Application', null, 'Plajah Tela')) },
+    { name: 'docProps/app.xml', data: XML_HEAD + x('Properties', { xmlns: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties' }, x('Application', null, `Plajah ${CANVAS_BRAND}`)) },
     ...w.media.map(m => ({ name: `word/media/${m.name}`, data: m.bytes, store: true })),
   ];
   return writeZip(entries);
@@ -216,7 +217,7 @@ function coreXml(doc: WriterDocument, opts: ExportOptions): string {
     'xmlns:dcterms': 'http://purl.org/dc/terms/', 'xmlns:xsi': 'http://www.w3.org/2001/XMLSchema-instance',
   },
   p.title && x('dc:title', null, t(p.title)), p.subject && x('dc:subject', null, t(p.subject)),
-  x('dc:creator', null, t(p.creator || opts.author || 'Plajah Tela')), p.description && x('dc:description', null, t(p.description)),
+  x('dc:creator', null, t(p.creator || opts.author || `Plajah ${CANVAS_BRAND}`)), p.description && x('dc:description', null, t(p.description)),
   p.keywords && x('cp:keywords', null, t(p.keywords)),
   x('dcterms:created', { 'xsi:type': 'dcterms:W3CDTF' }, now), x('dcterms:modified', { 'xsi:type': 'dcterms:W3CDTF' }, now));
 }

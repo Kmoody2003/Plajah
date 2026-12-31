@@ -19,6 +19,7 @@ import FactCheckBench from './FactCheckBench';
 import { useNewsroomList } from './useNewsroom';
 import EditorialCouncilPanel from '../editorial/council/EditorialCouncilPanel';
 import { articleToManuscript } from '../../services/editorial/council/editorialAdapters';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export type DeskTab = 'publish' | 'style' | 'headline' | 'facts' | 'council';
 
@@ -150,10 +151,10 @@ export const ArticleDesk: React.FC<Props> = (p) => {
               {article?.id && (
                 <div className="flex gap-2 text-xs items-center">Publish from:
                   <Chip interactive selected={source === 'blocks'} onClick={() => setSource('blocks')}>Block editor (rebuilds layout)</Chip>
-                  <Chip interactive selected={source === 'tela'} onClick={() => setSource('tela')}>My Tela edits</Chip>
+                  <Chip interactive selected={source === 'tela'} onClick={() => setSource('tela')}>My {CANVAS_BRAND} edits</Chip>
                 </div>
               )}
-              {source === 'tela' && <p className="text-xs" style={{ color: '#FF8C00' }}>Publishes the Tela document on this device as you left it. The block editor's text is ignored for the published layout.</p>}
+              {source === 'tela' && <p className="text-xs" style={{ color: '#FF8C00' }}>Publishes the {CANVAS_BRAND} document on this device as you left it. The block editor's text is ignored for the published layout.</p>}
             </section>
 
             <section className="flex flex-col gap-2">
@@ -237,7 +238,7 @@ export const ArticleDesk: React.FC<Props> = (p) => {
               {gate.warnings.map(w => <p key={w} className="text-xs flex gap-2" style={{ color: '#FF8C00' }}><AlertTriangle size={12} className="shrink-0 mt-0.5" />{w}</p>)}
               {gate.canPublish && gate.blockers.length === 0 && <p className="text-xs flex gap-2" style={{ color: 'var(--pj-success)' }}><Check size={13} />Ready.</p>}
               {result && !result.ok && <p role="alert" className="text-sm" style={{ color: 'var(--pj-danger)' }}>{result.error}</p>}
-              {result?.ok && <p role="status" className="text-sm" style={{ color: 'var(--pj-success)' }}>{result.status === 'SCHEDULED' ? 'Scheduled. It stays private until the embargo passes.' : 'Published as a frozen Tela version.'}</p>}
+              {result?.ok && <p role="status" className="text-sm" style={{ color: 'var(--pj-success)' }}>{result.status === 'SCHEDULED' ? 'Scheduled. It stays private until the embargo passes.' : `Published as a frozen ${CANVAS_BRAND} version.`}</p>}
               <div className="pj-actions">
                 <Button variant="secondary" onClick={() => void p.onSaveDraft()}>Save draft</Button>
                 <Button variant="primary" icon={<Rocket />} loading={busy} disabled={!gate.canPublish} onClick={publish}>

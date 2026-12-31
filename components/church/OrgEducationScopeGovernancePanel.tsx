@@ -33,6 +33,7 @@ import {
   type OrgEducationScopeTrackId,
   type OrgUploadedEducationResource,
 } from '../../services/orgEducationScopeService';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface OrgEducationScopeGovernancePanelProps {
   org: Organization;
@@ -212,7 +213,7 @@ export const OrgEducationScopeGovernancePanel: React.FC<OrgEducationScopeGoverna
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-black uppercase tracking-wider text-emerald-300">
-                {org.name} · Uploaded Body of Resources &amp; Extracted Tela Units
+                {org.name} · Uploaded Body of Resources &amp; Extracted {CANVAS_BRAND} Units
               </h4>
               <p className="text-[11px] text-white/55">
                 Materials uploaded by your department instructors, volunteers, and leaders.
@@ -240,7 +241,7 @@ export const OrgEducationScopeGovernancePanel: React.FC<OrgEducationScopeGoverna
 
           {uploadedResources.length === 0 ? (
             <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3 text-xs text-white/55">
-              No organization documents or Tela lessons have been uploaded yet. Use the{' '}
+              No organization documents or {CANVAS_BRAND} lessons have been uploaded yet. Use the{' '}
               <b className="text-white">Worksheet &amp; Doc Capture</b> tool in the Teacher&apos;s Toolbox or the{' '}
               <b className="text-white">Manage → Department Uploads</b> tab to add your church&apos;s study guides and handouts.
             </div>
@@ -271,7 +272,7 @@ export const OrgEducationScopeGovernancePanel: React.FC<OrgEducationScopeGoverna
                       }
                       className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold shrink-0 inline-flex items-center gap-1"
                     >
-                      <ExternalLink size={10} /> Open Tela
+                      <ExternalLink size={10} /> Open {CANVAS_BRAND}
                     </button>
                   )}
                 </div>

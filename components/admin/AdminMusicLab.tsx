@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { auth } from '../../services/backendService';
 import type { MUSIC_ENGINES } from '../../services/musicEnginePolicy';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 type Engine = typeof MUSIC_ENGINES[number] & {
   permissionRecorded: boolean;
@@ -32,8 +33,8 @@ export default function AdminMusicLab() {
     return () => controller.abort();
   }, []);
   return <section className="max-w-5xl space-y-6">
-    <div><h2 className="text-3xl font-bold">Melos music lab</h2>
-      <p className="text-white/60 mt-2">Configure private evaluation runtimes, then open Generate in Melos Studio to create audio, MIDI or samples.</p>
+    <div><h2 className="text-3xl font-bold">{MUSIC_ENGINE_BRAND} music lab</h2>
+      <p className="text-white/60 mt-2">Configure private evaluation runtimes, then open Generate in {MUSIC_ENGINE_BRAND} Studio to create audio, MIDI or samples.</p>
       <p className="text-white/60 mt-2">YuE2 and SheetSage2 are included. Written evaluation permission is required before testing their weights. All lab engines remain unavailable to public users.</p>
     </div>
     {loading && <p role="status">Loading engine status…</p>}

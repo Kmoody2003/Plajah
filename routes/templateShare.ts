@@ -19,6 +19,7 @@ import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery } from '../services/fireba
 import { stripOrgContent } from '../services/templates/stripOrgContent';
 import { defaultPolicy, orgsInDocument, resolveShareRoles, sharingBlockedForRoles, type OrgTemplatePolicy } from '../services/templates/templateSharePolicy';
 import type { TelaDoc } from '../types';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 
 const MAX_BYTES = 700_000;
@@ -68,7 +69,7 @@ export function createTemplateShareRouter({ verify, get, set, query }: TemplateS
     if (typeof bundleJson !== 'string' || bundleJson.length > 1_000_000) return res.status(400).json({ error: 'Missing or oversized document.' });
     let d: TelaDoc;
     try { d = JSON.parse(bundleJson); } catch { return res.status(400).json({ error: 'That document couldn’t be read.' }); }
-    if (!d || !Array.isArray(d.frames) || !d.frames.length || !d.devices || typeof d.devices !== 'object') return res.status(400).json({ error: 'That isn’t a Tela document.' });
+    if (!d || !Array.isArray(d.frames) || !d.frames.length || !d.devices || typeof d.devices !== 'object') return res.status(400).json({ error: `That isn’t a ${CANVAS_BRAND} document.` });
     const title = clip(name, 120) || clip(d.title, 120) || 'Untitled template';
     const cat = CATEGORIES.has(category) ? category : 'OTHER';
 

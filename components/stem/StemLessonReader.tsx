@@ -7,6 +7,7 @@ import type { StemBand, StemLesson } from '../../data/stem/types';
 import { BUILD_ROOM_LABEL, openBuild } from '../../services/stem/launch';
 import { lessonSeed, lessonWorksheet } from '../../services/stem/classwork';
 import StemAssignPanel from './StemAssignPanel';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export const STEM_ACCENT = '#0E8074';
 export const STEM_ACCENT_2 = '#F0603E';
@@ -48,7 +49,7 @@ const StemLessonReader: React.FC<{
         <ul className="mt-3 space-y-1 text-[14.5px] text-white/85">{l.objectives.map(o => <li key={o}>• {o}</li>)}</ul>
         <div className="mt-4 flex flex-wrap gap-2">
           <button onClick={() => openBuild(launch)} className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white" style={{ background: STEM_ACCENT }} data-testid="stem-open-build"><Hammer size={14} /> Open {BUILD_ROOM_LABEL[l.build.launch.room]}</button>
-          <button onClick={async () => { setWsBusy(true); try { await openWorksheet(l, user?.uid); } finally { setWsBusy(false); } }} disabled={wsBusy} className="inline-flex items-center gap-2 rounded-full border border-white/15 px-5 py-2.5 text-xs font-black uppercase tracking-wider hover:bg-white/10 disabled:opacity-60"><PenTool size={14} /> {wsBusy ? 'Laying out…' : 'Worksheet in Tela'}</button>
+          <button onClick={async () => { setWsBusy(true); try { await openWorksheet(l, user?.uid); } finally { setWsBusy(false); } }} disabled={wsBusy} className="inline-flex items-center gap-2 rounded-full border border-white/15 px-5 py-2.5 text-xs font-black uppercase tracking-wider hover:bg-white/10 disabled:opacity-60"><PenTool size={14} /> {wsBusy ? 'Laying out…' : `Worksheet in ${CANVAS_BRAND}`}</button>
           <button onClick={() => setAssign(a => !a)} className="inline-flex items-center gap-2 rounded-full border border-white/15 px-5 py-2.5 text-xs font-black uppercase tracking-wider hover:bg-white/10"><Send size={14} /> Assign as classwork</button>
           {l.museion && <button onClick={() => window.dispatchEvent(new CustomEvent('OPEN_LABS_DISCIPLINE', { detail: { disciplineId: l.museion } }))} className="inline-flex items-center gap-2 rounded-full border border-white/15 px-5 py-2.5 text-xs font-black uppercase tracking-wider hover:bg-white/10"><FlaskConical size={14} /> Museion</button>}
         </div>

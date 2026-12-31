@@ -7,6 +7,7 @@ import { X, Play, Scissors, Loader2 } from 'lucide-react';
 import { encodeWav } from '../../../services/audio/wavEncode';
 import { ingestSample, backupToLocker } from '../../../services/melos/beats/sampleStore';
 import { extractRegion, clipAllowed, makeFragment, type SampleClearance } from '../../../services/melos/sampling/clearance';
+import { MUSIC_ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 export interface SampleTrack { id: string; title: string; artist?: string; url?: string; duration?: number; peaks?: number[] | null; }
 
@@ -100,7 +101,7 @@ export const SampleThisModal: React.FC<Props> = ({ track, clearance, onClose, on
       // The rights-carrying fragment record (terms + attribution) for governance/payout.
       const fragment = makeFragment(clearance, sel.a, sel.b);
       void fragment; // persisted with the clearance rail in a follow-up; attribution rides the name for now
-      setStatus(`Added to your Melos Library · ${attribution}`);
+      setStatus(`Added to your ${MUSIC_ENGINE_BRAND} Library · ${attribution}`);
       onAdded?.(name);
       setTimeout(onClose, 900);
     } catch { setStatus('Clip failed'); }
@@ -159,7 +160,7 @@ export const SampleThisModal: React.FC<Props> = ({ track, clearance, onClose, on
                 </button>
               </div>
               {status && buffer && <p className="text-[10px] text-white/45 mt-2">{status}</p>}
-              <p className="text-[9.5px] text-white/25 mt-2 leading-relaxed">The clip lands in your Melos Library with attribution and the owner's terms. Use it in a groove; the rights record travels with it.</p>
+              <p className="text-[9.5px] text-white/25 mt-2 leading-relaxed">The clip lands in your {MUSIC_ENGINE_BRAND} Library with attribution and the owner's terms. Use it in a groove; the rights record travels with it.</p>
             </>
           )}
         </div>

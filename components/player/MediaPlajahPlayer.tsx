@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { WindowsPickedFile, isWindowsApp, startWindowDrag, minimizeWindow, maximizeWindow, closeWindow } from '../../services/windowsBridgeService';
 import { Album, Track } from '../../types';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 export interface MediaPlajahPlayerProps {
   file: WindowsPickedFile;
@@ -526,10 +527,10 @@ export const MediaPlajahPlayer: React.FC<MediaPlajahPlayerProps> = ({
               {/* Fast Studio Bridges */}
               <div className="mt-2 flex items-center gap-2">
                 <button
-                  onClick={() => onSendToMelos ? onSendToMelos(activeFile) : alert(`Opening ${activeFile.name} in Melos Workstation...`)}
+                  onClick={() => onSendToMelos ? onSendToMelos(activeFile) : alert(`Opening ${activeFile.name} in ${MUSIC_ENGINE_BRAND} Workstation...`)}
                   className="px-2.5 py-1 rounded-md text-[10px] font-mono bg-white/5 hover:bg-[#6B0099]/30 text-white/70 hover:text-white border border-white/10 transition-colors"
                 >
-                  Sample in Melos
+                  Sample in {MUSIC_ENGINE_BRAND}
                 </button>
                 <button
                   onClick={() => onAddToFabula ? onAddToFabula(activeFile) : alert(`Adding ${activeFile.name} to Fabula edit...`)}

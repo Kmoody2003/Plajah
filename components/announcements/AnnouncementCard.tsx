@@ -7,6 +7,7 @@ import {
 } from '../../services/announcements/announcementService';
 import { saveTelaDoc, newTelaId } from '../../services/telaStore';
 import FlyerView from './FlyerView';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const ago = (t: number) => {
   const s = Math.max(1, Math.round((Date.now() - t) / 1000));
@@ -55,7 +56,7 @@ export default function AnnouncementCard({ a, viewer, canManage, returnLabel }: 
         {manage && (
           <div className="row" style={{ gap: 4 }}>
             <button type="button" className="btn sm" onClick={() => void setAnnouncementPinned(a, !a.pinned)}>{a.pinned ? 'Unpin' : 'Pin'}</button>
-            {flyer && <button type="button" className="btn sm" onClick={() => void editCopy()} title="Opens an editable copy in Tela">Edit copy</button>}
+            {flyer && <button type="button" className="btn sm" onClick={() => void editCopy()} title={`Opens an editable copy in ${CANVAS_BRAND}`}>Edit copy</button>}
             {isAuthor && <button type="button" className="btn sm" onClick={() => { if (confirm('Delete this announcement for everyone?')) void deleteAnnouncement(a.id); }}>Delete</button>}
           </div>
         )}

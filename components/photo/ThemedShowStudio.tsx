@@ -37,6 +37,7 @@ import { SHOW_TRANSITIONS, THEME_TRANSITIONS } from '../../services/slideshow/tr
 import { saveLocal, listLocal, openLocal, saveToDrive, openFromDrive, driveSupported, type ShowProjectSummary } from '../../services/slideshow/projectStore';
 import { adjustmentToCssFilter, type PhotoEditRecipe } from '../../services/photoEditingService';
 import type { Photo } from '../../types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 // the platform photo editor (Photos → Develop), loaded only when a shot is edited
 const PhotoEditPanel = lazy(() => import('../PhotoEditPanel'));
 const ShowCropTool = lazy(() => import('./ShowCropTool'));
@@ -1054,7 +1055,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
               <Button size="sm" variant="secondary" icon={<Clapperboard />} disabled={!photos.length} onClick={toFabula}>Open in Fabula</Button>
             </div>
             <div className="border-t border-[var(--pj-border)] pt-2.5 flex flex-col gap-2">
-              <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Share without rendering: the show plays live in a post, in Stage or in a Tela document, as a timeline or interactively.</p>
+              <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>Share without rendering: the show plays live in a post, in Stage or in a {CANVAS_BRAND} document, as a timeline or interactively.</p>
               <div className="flex flex-wrap gap-1.5">
                 <Button size="sm" variant="secondary" icon={<Tv />} disabled={!photos.length} onClick={() => setPreviewing(true)}>Preview player</Button>
                 <Button size="sm" variant="accent" icon={<Send />} loading={!!publishing} disabled={!photos.length} onClick={postToPlajah}>Post to Plajah</Button>
@@ -1102,7 +1103,7 @@ export default function ThemedShowStudio({ library = [], onClose, initial, initi
               <IconButton size="sm" variant="ghost" aria-label="Close" onClick={() => setPreviewing(false)}><X /></IconButton>
             </div>
             <ShowPlayer spec={spec} mode="timeline" />
-            <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>This is how the show plays in a post, in Stage and in Tela: no rendering, switchable between the timeline and interactive.</p>
+            <p className="type-body-sm" style={{ color: 'var(--on-surface-variant)' }}>This is how the show plays in a post, in Stage and in {CANVAS_BRAND}: no rendering, switchable between the timeline and interactive.</p>
           </Surface>
         </div>
       )}

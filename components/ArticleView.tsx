@@ -27,6 +27,7 @@ import { OutletJoinCard, OutletMembershipBadge } from './journalist/OutletJoinCa
 import { fetchArticleBody, type ArticleBodyResult } from '../services/journalist/outletClient';
 import { isRetracted } from '../services/journalist/correctionLog';
 import { getJournalistBadge } from '../services/journalist/newsroomStore';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface ArticleViewProps {
   article: Article;
@@ -206,7 +207,7 @@ const ArticleView: React.FC<ArticleViewProps> = ({ article: articleProp, onBack,
               {article.disclosures.conflictOfInterest && <p>Conflict of interest: {article.disclosures.conflictNote || 'the author disclosed a relationship relevant to this story.'}</p>}
             </aside>
           )}
-          <button type="button" onClick={toggleClassic} className="mt-6 text-[10px] uppercase tracking-widest opacity-30 hover:opacity-70 underline">{useTela ? 'Classic view' : 'Tela view'}</button>
+          <button type="button" onClick={toggleClassic} className="mt-6 text-[10px] uppercase tracking-widest opacity-30 hover:opacity-70 underline">{useTela ? 'Classic view' : `${CANVAS_BRAND} view`}</button>
 
           {/* Content Blocks (classic view) */}
           <div className={useTela ? 'hidden' : 'space-y-12'}>

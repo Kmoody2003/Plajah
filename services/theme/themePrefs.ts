@@ -10,6 +10,7 @@
 //   look is Auto. Someone who chose a theme by hand keeps that theme in every app until they set an
 //   app themselves.
 
+import { CANVAS_BRAND } from '../tela/telaBrand';
 export type ThemeType = 'LIGHT' | 'DARK' | 'PASTEL' | 'PLAJAH' | 'BIG_SCREEN' | 'PHONE' | 'ETHEREAL' | 'NEBULA' | 'CITRUS';
 export type OverallChoice = ThemeType | 'AUTO';
 export type AppPref = 'follow' | 'auto' | 'light' | 'dark';
@@ -23,7 +24,7 @@ export const THEME_APPS: ThemeApp[] = [
   { id: 'cinema', label: 'Cinema', media: true,  views: ['MOVIES_TV', 'MOVIE_UX'] },
   { id: 'stage',  label: 'Stage',  media: true,  views: ['AMBO', 'AMBO_PRO', 'CROSSOVER'] },
   { id: 'fabula', label: 'Fabula', media: true,  views: ['FABULA'] },
-  { id: 'tela',   label: 'Tela',   media: false, views: ['TELA'] },
+  { id: 'tela',   label: CANVAS_BRAND,   media: false, views: ['TELA'] },
   { id: 'lorea',  label: 'Lorea',  media: false, views: ['BOOKS', 'BOOK_READER', 'BOOK_STUDIO', 'AUDIO_BOOK_STUDIO', 'LOREA_LEXICON', 'LOREA_EXHIBITS'] },
 ];
 

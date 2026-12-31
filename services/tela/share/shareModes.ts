@@ -9,6 +9,7 @@
 //
 // Pure: no Firebase, no DOM. The server and the browser both use it.
 
+import { CANVAS_BRAND } from '../telaBrand';
 export type TelaShareMode = 'view' | 'edit';
 export type TelaShareRole = 'owner' | 'editor' | 'commenter' | 'viewer';
 
@@ -17,7 +18,7 @@ export const TELA_SHARE_ROLES = ['viewer', 'editor'] as const;
 export const TELA_DEFAULT_SHARE_ROLE = 'viewer' as const;
 export const TELA_SHARE_ROLE_LABEL: Record<(typeof TELA_SHARE_ROLES)[number] | 'commenter', string> = {
   viewer: 'Viewer: reads, signs, answers',
-  editor: 'Editor: full Tela',
+  editor: `Editor: full ${CANVAS_BRAND}`,
   commenter: 'Viewer: reads, signs, answers',
 };
 

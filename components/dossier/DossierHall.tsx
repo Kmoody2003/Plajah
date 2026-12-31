@@ -11,6 +11,7 @@ import DossierLobby from './DossierLobby';
 import { ensureDossierFonts, prefersReducedMotion } from './dossierFonts';
 import { fetchHallFilm } from '../../services/dossier/experiences/experienceFilmClient';
 import type { ExperienceFilmPublic } from '../../services/dossier/experiences/experienceModel';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 // Prefers the Mux copy an admin published for this exhibit (experienceFilms), falls back to the live canvas film.
 const DossierFilmHost = React.lazy(() => import('./DossierFilmHost'));
@@ -429,11 +430,11 @@ function HallInner({ dossier, entry, onBack, backLabel = 'Back' }: { dossier: Do
           ))}
         </div>
         <details className="dh-tools">
-          <summary aria-label="More: replay the opening, watch the film, open in Tela or Fabula"><MoreHorizontal size={16} /> More</summary>
+          <summary aria-label={`More: replay the opening, watch the film, open in ${CANVAS_BRAND} or Fabula`}><MoreHorizontal size={16} /> More</summary>
           <div className="dh-tools-menu">
             {dossier.entrance && <button onClick={e => { setIntro(true); (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; }}>Replay the opening</button>}
             {(entry.film || hallFilm) && <button onClick={e => { setFilm(true); (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; }}>▶ Watch the film</button>}
-            {entry.telaTimeline && <button onClick={e => { openTimelineInTela(entry).catch(() => {}); (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; }}>Open the timeline in Tela</button>}
+            {entry.telaTimeline && <button onClick={e => { openTimelineInTela(entry).catch(() => {}); (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; }}>Open the timeline in {CANVAS_BRAND}</button>}
             {entry.fabulaFilm && <button onClick={e => { openFilmInFabula(entry).catch(() => {}); (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; }}>Open the film in Fabula</button>}
           </div>
         </details>

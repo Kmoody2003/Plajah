@@ -18,6 +18,7 @@ import { isAndroidFilesAvailable, readAndroidTextPreview } from './androidFilesB
 import type { StageMediaItem } from './unifiedVfs';
 import { isComicFileName, isTelaFileName } from './unifiedVfs';
 import { readWindowsTextPreview } from './windowsExplorerBridge';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export interface PreviewSourceTarget {
   id: string;
@@ -190,7 +191,7 @@ function revokeComicUrls(entry: CachedRichEntry): void {
 
 // ── 2. Tela Document Parser & Motion Scanner ─────────────────────────────────────────────────────
 
-export function parseTelaPreviewDocument(rawText: string, fallbackName = 'Tela Document'): TelaPreviewSummary | null {
+export function parseTelaPreviewDocument(rawText: string, fallbackName = `${CANVAS_BRAND} Document`): TelaPreviewSummary | null {
   if (!rawText || typeof rawText !== 'string') return null;
   let parsed: any;
   try {

@@ -6,6 +6,7 @@ import { CATEGORY_LABEL, TEMPLATES_CHANGED, deleteTemplateRecord, instantiateTem
 import { AN_CSS } from '../announcements/anStyles';
 import { Thumb } from './TemplateLibrary';
 import OrgTemplatePolicyPanel from './OrgTemplatePolicyPanel';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const TemplateLibrary = lazy(() => import('./TemplateLibrary'));
 
@@ -33,12 +34,12 @@ export default function HqTemplatesTab({ scope, canEdit, viewer }: { scope: { ki
       <div className="row wrap">
         <div className="grow">
           <h3 style={{ fontSize: '1rem', fontWeight: 900 }}>{isOrg ? `${scope.label || 'Org'} templates` : 'My templates'}</h3>
-          <div className="small">Lessons, worksheets, flyers and documents saved as templates. In Tela, use Templates › Save as template to add one.</div>
+          <div className="small">Lessons, worksheets, flyers and documents saved as templates. In {CANVAS_BRAND}, use Templates › Save as template to add one.</div>
         </div>
         <button type="button" className="btn sm" onClick={() => setLib(true)}>Browse all templates</button>
       </div>
       {items === null && <p className="small">Loading…</p>}
-      {items && !items.length && <div className="card"><div className="t">No templates yet</div><div className="u">Open any document in Tela and choose Templates › Save as template{isOrg ? ` › ${scope.label || 'Our org'}` : ''}.</div></div>}
+      {items && !items.length && <div className="card"><div className="t">No templates yet</div><div className="u">Open any document in {CANVAS_BRAND} and choose Templates › Save as template{isOrg ? ` › ${scope.label || 'Our org'}` : ''}.</div></div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 12 }}>
         {(items || []).map(t => (
           <div key={t.key} className="card" style={{ alignContent: 'start' }}>

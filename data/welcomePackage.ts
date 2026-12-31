@@ -1,3 +1,4 @@
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 /**
  * Welcome Package ("Boarding Plajah") content — the data behind the WELCOME_PACKAGE view.
  *
@@ -66,7 +67,7 @@ export const WP_PAYWAYS: WpStop[] = [
 
 /** Choose your cabin — role-tailored copy. */
 export const WP_ROLES: WpRole[] = [
-  { key: 'creator', label: 'Creator', title: 'Creator cabin', body: "Keep 100% of your sales with Plajah+ — 0% commerce fee — and get paid the moment a buyer pays, straight to your own account. Open Backstage for your inner circle: keep it free, or charge an access fee if you choose — you keep all of that too with Plajah+. Best part: every fan who joins Plajah+ on your page sends the majority of their membership straight to you. Recruit a fan, earn recurring. Make it in Chora, Melos, or Pixels; release through Reello, Cinema, and Lorea; post like it's social, because it is." },
+  { key: 'creator', label: 'Creator', title: 'Creator cabin', body: `Keep 100% of your sales with Plajah+ — 0% commerce fee — and get paid the moment a buyer pays, straight to your own account. Open Backstage for your inner circle: keep it free, or charge an access fee if you choose — you keep all of that too with Plajah+. Best part: every fan who joins Plajah+ on your page sends the majority of their membership straight to you. Recruit a fan, earn recurring. Make it in Chora, ${MUSIC_ENGINE_BRAND}, or Pixels; release through Reello, Cinema, and Lorea; post like it's social, because it is.` },
   { key: 'member', label: 'Member', title: 'Member cabin', body: 'Your Plajah+ works differently here: most of your membership goes to the creators you choose — not to us. Bind it all to one, or split it across the people you back. Support a creator just by joining Plajah+ on their page, and unlock their Backstage, their behind-the-scenes, and the whole platform while you\'re at it.' },
   { key: 'business', label: 'Business', title: 'Business cabin', body: 'Open a shop, build a team, take payments that settle straight into your own account — Plajah never holds your money, and Business Pro takes 0% rake on your own store. Storefront, POS, orders, and a marketing kit that treats your community like people, not a funnel — plus reach the whole Plajah audience, not just a checkout page.' },
   { key: 'teacher', label: 'Teacher', title: 'Teacher cabin', body: 'Free — always. A classroom that respects your time: assignments, a wall you control, open-education templates with licensing already sorted, and an integrity layer that has your back. Bring one class; add the rest once it\'s earned your trust.' },

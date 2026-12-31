@@ -2,6 +2,7 @@
 // reads its book from this registry by template id, so a remixer can change the words, names and characters and the same designs carry the new story.
 // Everything here is original to Plajah and released under a Creative Commons licence so anyone may remix it.
 
+import { ENGINE_BRAND } from '../../services/tela/telaBrand';
 export type Beat =
   | 'cover' | 'hero' | 'vignette' | 'strip' | 'quiet' | 'reveal' | 'panorama' | 'activity' | 'closing' | 'back';
 
@@ -72,4 +73,4 @@ export interface ShowcaseBook {
 }
 
 export const SHOWCASE_AUTHOR = 'Plajah Story Studio';
-export const SHOWCASE_AI_DISCLOSURE = 'Written and structured with AI (Claude, by Anthropic) at Plajah\'s direction. Illustrations are generated procedurally by Plajah\'s Tela design engine. No person\'s likeness or existing character is used.';
+export const SHOWCASE_AI_DISCLOSURE = `Written and structured with AI (Claude, by Anthropic) at Plajah's direction. Illustrations are generated procedurally by Plajah's ${ENGINE_BRAND} design engine. No person's likeness or existing character is used.`;

@@ -6,6 +6,7 @@ import { auth } from '../../services/firebase';
 import { revokeEveryone, revokeMember, ROLE_LABEL, setMemberExpiry, type CoProject } from '../../services/coedit/project';
 import { AUDIT_LABEL, auditCsv, listDocAudit, type DocAuditEvent } from '../../services/coedit/audit';
 import { cleanTelaDoc, THREAT_LABEL, type TelaThreat } from '../../services/tela/telaSecurity';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const heading = 'text-[10px] font-black uppercase tracking-widest text-white/40 mb-2';
 const smallBtn = 'h-7 px-2.5 rounded-[8px] text-[.68rem] font-bold bg-white/[.06] hover:bg-white/[.12] text-white/80 inline-flex items-center gap-1.5 disabled:opacity-50';
@@ -100,7 +101,7 @@ export const TelaSecurityPanel: React.FC<{
 
         <section>
           <div className={heading}>Unsafe content</div>
-          <p className="text-xs text-white/60 mb-2">Tela checks a document whenever it opens or changes from someone else. Code is removed before it can run; your words and images stay.</p>
+          <p className="text-xs text-white/60 mb-2">{CANVAS_BRAND} checks a document whenever it opens or changes from someone else. Code is removed before it can run; your words and images stay.</p>
           {threats.length > 0 && (
             <ul className="space-y-1.5 mb-2">
               {threats.slice(0, 30).map((t, i) => (

@@ -30,6 +30,7 @@ import {
   type NebulaGalaxyPhotoAsset,
   type VeoOmniVideoLoopAsset,
 } from '../../services/video/veoOmniNebulaLoopService';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 export type WorldsLandingDesignId = 'ASTRAL_GATEWAY';
 
@@ -345,7 +346,7 @@ export const COMMUNITY_FAN_VIDEOS: WorldCommunityFanVideo[] = [
     clubName: 'Sky-Skiff Cartographers Society',
     thumbnailUrl: '/worlds/council_world_archipelago.jpg',
     videoPreviewQuote:
-      '"Recorded live with Plajah Melos stems from the Zephyr Wind-Temple node—watch the aurora reactive shaders sync to the solo violin!"',
+      `"Recorded live with ${MUSIC_ENGINE_BRAND} stems from the Zephyr Wind-Temple node—watch the aurora reactive shaders sync to the solo violin!"`,
     linkedCanonNode: 'Yggdrasil-Sora Spire · Node #03',
   },
   {

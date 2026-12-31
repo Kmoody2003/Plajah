@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { EXPORT_FORMATS, type DocFormat } from '../../../services/text/formats';
 import type { ImageExportOptions, RasterImageFormat } from '../../../services/telaPageExport';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 export interface ExportActions {
   pageLabel: string;
@@ -91,13 +92,13 @@ export const ExportDialog: React.FC<{
           disabledReason: a.hasDocumentPages ? undefined : 'Add a Document page to export this format',
         })),
         { id: 'latex', label: 'LaTeX Archive', detail: 'Overleaf / journal bundle (.tex, .bib, assets)', ext: 'zip', icon: <FileText size={15} />, run: a.latex, disabledReason: a.hasDocumentPages ? undefined : 'Add a Document page to export this format' },
-        { id: 'tela', label: 'Tutto / Tela Project', detail: 'Full editable project file', ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
+        { id: 'tela', label: `${CANVAS_BRAND} project`, detail: 'Full editable project file', ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
       ]
     : [
         { id: 'pdf-page', label: 'PDF (This Page)', detail: 'Current page at exact artboard dimensions', ext: 'pdf', icon: <FileDown size={15} />, run: a.printPage },
         { id: 'html', label: 'Web Page', detail: 'Current page as standalone HTML', ext: 'html', icon: <Monitor size={15} />, run: a.pageHtml },
         { id: 'json', label: 'Page Data', detail: 'Structured editable JSON snapshot', ext: 'json', icon: <FileText size={15} />, run: a.pageData },
-        { id: 'tela', label: 'Tutto / Tela Project', detail: 'Full editable project file', ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
+        { id: 'tela', label: `${CANVAS_BRAND} project`, detail: 'Full editable project file', ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
       ];
 
   const visualDisabled = canVisualExport ? undefined : 'Switch to a Design or Image page';

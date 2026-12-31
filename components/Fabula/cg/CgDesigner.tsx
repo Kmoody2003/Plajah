@@ -12,6 +12,7 @@ import { saveUserGraphic, setCgDragData } from '../../../services/fabula/cg/cgLi
 import { cgCreditLine } from '../../../services/fabula/cg/cgCouncil';
 import type { VisualSource, VisualPaintMode } from '../../../services/visualFill/visualFill';
 import { CG_CATEGORIES, CG_W, CG_H, type CgGraphic, type CgLayer, type CgLayerKind, type CgMove, type CgMoveType, type CgEase, type CgLoopType, type CgColor, type CgPalette } from '../../../services/fabula/cg/cgTypes';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const MOVES: CgMoveType[] = ['none', 'fade', 'slideL', 'slideR', 'slideU', 'slideD', 'wipeL', 'wipeR', 'wipeU', 'wipeD', 'wipeCenterX', 'wipeCenterY', 'iris', 'growX', 'growY', 'pop', 'zoom', 'spin', 'drop', 'blur', 'flipX', 'flipY', 'skew'];
 const EASES: CgEase[] = ['out', 'in', 'inOut', 'linear', 'back', 'expo', 'quart', 'circ', 'elastic', 'bounce'];
@@ -222,7 +223,7 @@ export const CgDesigner: React.FC<{
           {onSendToTimeline && <button className="minibtn" onClick={() => onSendToTimeline(g)}>→ TIMELINE</button>}
           {onAddToRundown && <button className="minibtn" onClick={() => onAddToRundown(g)}>+ RUNDOWN</button>}
           {onTakeLive && <button className="minibtn" style={{ color: '#ff6b6b' }} onClick={() => onTakeLive(g)}>TAKE LIVE</button>}
-          {onOpenInTela && <button className="minibtn" onClick={() => onOpenInTela(g)} title="Open the resting frame in Tela as editable vectors">OPEN IN TELA</button>}
+          {onOpenInTela && <button className="minibtn" onClick={() => onOpenInTela(g)} title={`Open the resting frame in ${CANVAS_BRAND} as editable vectors`}>OPEN IN TELA</button>}
           <span draggable onDragStart={(e) => setCgDragData(e.dataTransfer, { ...g, custom: true, id: g.id === 'draft' ? `user.draft${Date.now().toString(36)}` : g.id })} className="minibtn" style={{ cursor: 'grab' }} title="Drag into the timeline, the switcher rundown or Stage">⠿ DRAG</span>
         </div>
         <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', background: ground === 'dark' ? 'linear-gradient(135deg,#1b2433,#2b2f3a 55%,#14161c)' : ground === 'light' ? '#d9dce3' : 'repeating-conic-gradient(#2a2a2a 0% 25%, #1c1c1c 0% 50%) 50% / 24px 24px' }}>

@@ -65,6 +65,7 @@ import {
   type IngestedCurriculumUnit,
 } from '../../services/curriculumIngestionService';
 import { LEVEL_NAME, LEVEL_COLOR, type SkillLevel } from '../../services/mastery';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const TeacherHub = lazy(() => import('../academia/TeacherHub'));
 const TeacherToolsView = lazy(() => import('../TeacherToolsView'));
@@ -252,8 +253,8 @@ const ChurchEducation: React.FC<{
       {
         senderName: target.leadInstructor || `${church.name} Catechist`,
         senderRole: 'INSTRUCTOR',
-        text: `Published interactive Tela unit "${unit.title}" (${unit.questions.length} auto-graded questions, ${unit.masterySkills.length} Mastery skills) from ${unit.sourceLabel}.`,
-        attachmentLabel: `Interactive Tela: ${unit.title}`,
+        text: `Published interactive ${CANVAS_BRAND} unit "${unit.title}" (${unit.questions.length} auto-graded questions, ${unit.masterySkills.length} Mastery skills) from ${unit.sourceLabel}.`,
+        attachmentLabel: `Interactive ${CANVAS_BRAND}: ${unit.title}`,
       }
     );
     await saveProgram(updated);
@@ -874,17 +875,17 @@ const ChurchEducation: React.FC<{
               {/* Card 3: Tela Lesson & Assignment Builder */}
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 space-y-2.5">
                 <div className="flex items-center gap-2 text-indigo-300 text-xs font-bold uppercase tracking-wider">
-                  <Sparkles size={14} /> Tela Lesson &amp; Study Guide
+                  <Sparkles size={14} /> {CANVAS_BRAND} Lesson &amp; Study Guide
                 </div>
                 <p className="text-xs text-white/65 leading-relaxed">
-                  Open this classroom&apos;s entire weekly syllabus and discussion prompts as an interactive Tela document.
+                  Open this classroom&apos;s entire weekly syllabus and discussion prompts as an interactive {CANVAS_BRAND} document.
                 </p>
                 <button
                   type="button"
                   onClick={() => handleOpenLessonInTela(p)}
                   className="px-3.5 py-1.5 rounded-xl bg-indigo-400 text-black text-[11px] font-black inline-flex items-center gap-1.5"
                 >
-                  <Sparkles size={12} /> Open Lesson in Tela
+                  <Sparkles size={12} /> Open Lesson in {CANVAS_BRAND}
                 </button>
               </div>
             </div>
@@ -1146,7 +1147,7 @@ const ChurchEducation: React.FC<{
                 }}
                 className="px-3 py-1.5 rounded-xl bg-purple-500/20 border border-purple-400/30 text-purple-200 hover:bg-purple-500/30 text-[11px] font-bold inline-flex items-center gap-1"
               >
-                <Sparkles size={12} /> Tela Classwork
+                <Sparkles size={12} /> {CANVAS_BRAND} Classwork
               </button>
               <button
                 type="button"

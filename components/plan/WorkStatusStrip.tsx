@@ -7,6 +7,7 @@ import './plan.css';
 import { PIPELINES, STAGE_LABEL, PLAN_SIGNAL_EVENT, type PlanSignal } from '../../services/plan/signals';
 import type { PlanTask } from '../../services/plan/model';
 import { AddToPlanButton } from './AddToPlanButton';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface WorkStatusApi {
   work(kind: string, id: string): Promise<{ stage: string | null; label: string | null; at: number | null; tasks: PlanTask[] }>;

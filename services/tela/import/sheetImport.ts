@@ -7,6 +7,7 @@
  * can use them), dates as ISO text, TRUE/FALSE, and Excel errors as shown.
  */
 
+import { CANVAS_BRAND } from '../telaBrand';
 export const SHEET_EXTENSIONS = ['xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'fods', 'numbers'] as const;
 export const SHEET_ACCEPT = SHEET_EXTENSIONS.map(e => `.${e}`).join(',');
 export const isSheetFile = (name: string) => (SHEET_EXTENSIONS as readonly string[]).includes((name.toLowerCase().split('.').pop() || '').trim());
@@ -42,7 +43,7 @@ export async function readSpreadsheet(buf: ArrayBuffer): Promise<{ sheets: Impor
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (/password|encrypt/i.test(msg)) throw new Error('This spreadsheet is password-protected. Open it in Excel, remove the password, and import it again.');
-    throw new Error(`Tela couldn’t read this spreadsheet (${msg}).`);
+    throw new Error(`${CANVAS_BRAND} couldn’t read this spreadsheet (${msg}).`);
   }
   const sheets: ImportedSheet[] = [];
   let truncated = false;

@@ -12,11 +12,12 @@ import { UserAvatar } from '../avatar/UserAvatar';
 import { calEventsToChips, type CalEventLike, type PlanCalChip } from '../../services/plan/calendarBridge';
 import { inferWorkKit } from '../../services/plan/intent';
 import { openPlanLink, PLAN_CHANGED_EVENT, setUpFromCalendarEvent } from './workLauncher';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 // Every project is a Tela document (services/plan/telaProject.ts). The bridge loads with Tela's store only when used.
 const bridge = () => import('./planTela');
 const PLAN_TELA: PlanTelaHooks = {
-  open: projectId => { void bridge().then(m => m.openPlanProjectInTela(projectId)).then(ok => { if (ok === false) window.alert('Sign in to open this project in Tela.'); }); },
+  open: projectId => { void bridge().then(m => m.openPlanProjectInTela(projectId)).then(ok => { if (ok === false) window.alert(`Sign in to open this project in ${CANVAS_BRAND}.`); }); },
   sync: store => {
     let stop: (() => void) | null = null, dead = false;
     void bridge().then(m => { if (!dead) stop = m.syncPlanToTela(store); });

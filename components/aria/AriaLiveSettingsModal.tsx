@@ -26,6 +26,7 @@ import {
   type PersonaPlexState,
 } from '../../services/aria/ariaPersonaPlex';
 import { isWindowsApp } from '../../services/windowsBridgeService';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 interface AriaLiveSettingsModalProps {
   isOpen: boolean;
@@ -437,7 +438,7 @@ export const AriaLiveSettingsModal: React.FC<AriaLiveSettingsModalProps> = ({
                       </li>
                       <li className="flex items-center gap-2">
                         <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
-                        &ldquo;Split vocal stems from the active track and send them to Melos.&rdquo;
+                        &ldquo;Split vocal stems from the active track and send them to {MUSIC_ENGINE_BRAND}.&rdquo;
                       </li>
                       <li className="flex items-center gap-2">
                         <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />

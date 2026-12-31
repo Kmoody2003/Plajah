@@ -59,6 +59,7 @@ import { TelaComicStudio } from '../tela/TelaComicStudio';
 import type { DirectorialLens, DirectorialLighting, DirectorialCameraAngle } from '../../services/localAi/plajahPipelineEngine';
 import { TelaLookGallery } from '../tela/color/TelaLookGallery';
 import { getLutById } from '../../services/color/cinematicLutLibrary';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /** What the host can show while the studio is minimised (a progress rail, a toolbar chip). */
 export interface LocalCreativeStudioProgress { loading: boolean; pct: number; msg: string }
@@ -1359,7 +1360,7 @@ export const LocalCreativeStudio: React.FC<LocalCreativeStudioProps> = ({
                                 {onSendToTela && (
                                   <button
                                     onClick={() => onSendToTela(item.url)}
-                                    title="Place onto Tela Canvas as an active layer"
+                                    title={`Place onto ${CANVAS_BRAND} Canvas as an active layer`}
                                     style={{
                                       flex: 1,
                                       padding: '6px 8px',
@@ -1377,7 +1378,7 @@ export const LocalCreativeStudio: React.FC<LocalCreativeStudioProps> = ({
                                     }}
                                   >
                                     <Layers size={12} />
-                                    <span>To Tela</span>
+                                    <span>To {CANVAS_BRAND}</span>
                                   </button>
                                 )}
 
@@ -2138,7 +2139,7 @@ export const LocalCreativeStudio: React.FC<LocalCreativeStudioProps> = ({
                     }}
                   >
                     <Layers size={14} />
-                    <span>Place in Tela Canvas</span>
+                    <span>Place in {CANVAS_BRAND} Canvas</span>
                   </button>
                 )}
               </div>

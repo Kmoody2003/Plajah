@@ -254,6 +254,7 @@ import { announceWork } from '../plan/workLauncher';
 import { isScriptWriter } from '../../services/script/screenplay';
 import { writerCoalesce } from './writer/writerModel';
 import { workStatusApi, reportStage } from '../plan/planClient';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const CHROME_H = 30;
 const TELA_ASSET_ACCEPT = [
@@ -784,7 +785,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [showMsg, setShowMsg] = useState<string | null>(null);
   useEffect(() => { if (!showMsg) return; const t = setTimeout(() => setShowMsg(null), 5000); return () => clearTimeout(t); }, [showMsg]);
   const askShow = async (open?: { owner: string; id: string }, doneLabel = 'Add to document') => {
-    try { return await openShowStudio({ source: 'tela', returnLabel: 'Tela', publish: true, doneLabel, open }); }
+    try { return await openShowStudio({ source: 'tela', returnLabel: CANVAS_BRAND, publish: true, doneLabel, open }); }
     catch (e: any) { setShowMsg(e?.message || 'The Themed Shows studio could not open.'); return null; }
   };
   useEffect(() => {
@@ -1567,7 +1568,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   useAriaSurface({
     surface: 'tela-writer',
     domain: 'writing',
-    title: `Writing on Tela${doc?.title ? `: ${doc.title}` : ''}`,
+    title: `Writing on ${CANVAS_BRAND}${doc?.title ? `: ${doc.title}` : ''}`,
     summary: aiActiveWriterId
       ? `${aiWriterBlocks.length} block(s) in the focused document. Co-author it: continue, rewrite, and structure the text.`
       : 'No writing frame is focused yet — ask the user to click into a text frame.',
@@ -2005,7 +2006,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   useAriaSurface({
     surface: posture === 'STUDIO' ? 'tela-designer' : '',
     domain: 'image',
-    title: `Designing in Tela${doc?.title ? `: ${doc.title}` : ''}`,
+    title: `Designing in ${CANVAS_BRAND}${doc?.title ? `: ${doc.title}` : ''}`,
     summary: `Art-direction workspace with ${TELA_CREATIVE_TEMPLATES.length} starting systems. Analyze visual references, explain their history and design language, then create original editable templates inspired by principles rather than copied composition.`,
     data: {
       templateCategories: ['DOCUMENT','POSTER','LOWER_THIRD','MENU','PRESENTATION','SOCIAL','WEB'],
@@ -2013,7 +2014,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     },
     actions: [{
       id: 'createInspiredTemplate',
-      label: 'Build an inspired Tela template',
+      label: `Build an inspired ${CANVAS_BRAND} template`,
       description: 'After analyzing an attached reference, create a new editable vector template from the study’s transferable design principles. Do not reproduce logos, characters, artwork, wording, or the original composition.',
       params: { study: 'the complete DESIGN_STUDY JSON object' },
     }],
@@ -2507,7 +2508,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       let prepared = file;
       if (isVectorFile(file)) {
         const raster = await rasterizeVector(file);
-        if (!raster) throw new Error('Tela could not decode this vector. For legacy Illustrator files, save a PDF-compatible AI, SVG, or PDF first.');
+        if (!raster) throw new Error(`${CANVAS_BRAND} could not decode this vector. For legacy Illustrator files, save a PDF-compatible AI, SVG, or PDF first.`);
         prepared = raster;
       }
       if (!prepared.type.startsWith('image/') && !isVisualDropFile(prepared)) throw new Error(`${file.name} is not a drawable image asset yet.`);
@@ -2525,7 +2526,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   };
   const addNotesFrame = (journal = false) => {
     const entry = makeTelaNoteEntry(journal ? 'JOURNAL' : 'NOTE', journal ? `Journal · ${new Date().toLocaleDateString()}` : 'Untitled note');
-    const notes: TelaNotesDevice = { id: uid('dev'), type: 'NOTES', name: journal ? 'Journal' : 'Tela Notes', entries: [entry], activeEntryId: entry.id, defaultKind: journal ? 'JOURNAL' : 'NOTE' };
+    const notes: TelaNotesDevice = { id: uid('dev'), type: 'NOTES', name: journal ? 'Journal' : `${CANVAS_BRAND} Notes`, entries: [entry], activeEntryId: entry.id, defaultKind: journal ? 'JOURNAL' : 'NOTE' };
     addFrame('BOARD', 'FREE', notes, notes.name!, { size: { w: 980, h: 680 } });
   };
   const studioAddVectorFile = async (device: TelaVectorDevice, file: File, artboardPos?: { x: number; y: number }) => {
@@ -2645,7 +2646,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     ];
   });
   const saveStudioPaint = async (device: TelaImageDevice, blob: Blob) => {
-    const file = new File([blob], `Tela paint ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: 'image/png' });
+    const file = new File([blob], `${CANVAS_BRAND} paint ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: 'image/png' });
     await studioAddImageFile(device.id, file); setStudioPaintOpen(false);
   };
   const studioAddImageUrl = (deviceId: string) => {
@@ -3347,7 +3348,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     const hit = routes.find(([re]) => has(re));
     setMakePrompt('');
     if (!hit) {
-      window.dispatchEvent(new CustomEvent('OPEN_ARIA', { detail: { prompt: `I'm making ${text} in Tela. Help me get started.` } }));
+      window.dispatchEvent(new CustomEvent('OPEN_ARIA', { detail: { prompt: `I'm making ${text} in ${CANVAS_BRAND}. Help me get started.` } }));
       setMakeNote(null);
       return;
     }
@@ -3357,7 +3358,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   // Tela → New → Photo show: the studio opens over Tela; the published show becomes a presentation doc.
   const createShowDocument = async () => {
-    const r = await askShow(undefined, 'Make Tela presentation');
+    const r = await askShow(undefined, `Make ${CANVAS_BRAND} presentation`);
     if (!r?.ref) return;
     const cur = docRef.current; if (cur) await saveTelaDoc(cur);
     openDoc(makeShowDoc(r.ref, auth.currentUser?.uid || 'local', newTelaId()));
@@ -3660,7 +3661,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       requestAnimationFrame(() => fitFrame(frames[0]));
       syncLocalPicturesToCloud(syncs);
     } catch (e: any) {
-      setImportError(e?.message || `Tela could not open ${file.name}.`);
+      setImportError(e?.message || `${CANVAS_BRAND} could not open ${file.name}.`);
     } finally {
       setImportBusy(false);
     }
@@ -3748,7 +3749,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
       logTelaExport(cur, EXPORT_FORMATS.find(f => f.format === format)?.label || format);
     } catch (e: any) {
-      setImportError(e?.message || `Tela could not export this document as .${format}.`);
+      setImportError(e?.message || `${CANVAS_BRAND} could not export this document as .${format}.`);
     }
   };
 
@@ -3770,7 +3771,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       if (ext === 'tela') {
         const bundle = JSON.parse(await file.text());
         const imported = cleanAndReport(migrateTelaDoc<TelaDoc>(bundle?.format === 'plajah-tela' ? bundle.document : bundle));
-        if (!imported?.id || !Array.isArray(imported.frames) || !imported.devices) throw new Error('This is not a valid Tela document.');
+        if (!imported?.id || !Array.isArray(imported.frames) || !imported.devices) throw new Error(`This is not a valid ${CANVAS_BRAND} document.`);
         openDoc({ ...imported, id: newTelaId(), ownerId: auth.currentUser?.uid || 'local', title: imported.title || file.name.replace(/\.tela$/i, ''), createdAt: Date.now(), updatedAt: Date.now(), locked: false, currentVersionId: undefined });
       } else if (ext === 'csv') {
         const rows = parseCsv(await file.text());
@@ -4203,7 +4204,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   const renameBoard = () => {
     const current = docRef.current; if (!current) return;
-    const title = window.prompt('Name this Tela board', current.title)?.trim();
+    const title = window.prompt(`Name this ${CANVAS_BRAND} board`, current.title)?.trim();
     if (title) dispatchOp({ type: 'SET_TITLE', title });
     setAppMenuOpen(null);
   };
@@ -4432,7 +4433,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   if (!doc) {
     return (
       <div className="flex-1 w-full h-full min-h-0 grid place-items-center text-white/30 text-sm" style={{ background: 'var(--bg-color, #070609)' }}>
-        Opening Tela…
+        Opening {CANVAS_BRAND}…
       </div>
     );
   }
@@ -4455,7 +4456,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       setPdfReader(r => r ? { ...r, deviceId: device.id } : r);
     };
     return <React.Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-[#0d0c12] text-white/60">Opening the PDF reader…</div>}>
-      <TelaPdfReader source={pdfReader.source} onClose={() => setPdfReader(null)} onSaveToTela={savePdf} saveLabel={target ? 'Save' : 'Save to Tela'} />
+      <TelaPdfReader source={pdfReader.source} onClose={() => setPdfReader(null)} onSaveToTela={savePdf} saveLabel={target ? 'Save' : `Save to ${CANVAS_BRAND}`} />
     </React.Suspense>;
   }
 
@@ -4508,7 +4509,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         initial={workspaceOpen}
         getToken={getToken}
         onClose={closeRooms}
-        backLabel={showHome ? 'Tela' : (doc.title || 'Untitled document')}
+        backLabel={showHome ? CANVAS_BRAND : (doc.title || 'Untitled document')}
         roomProps={{
           architecture: { ...cadHooks, initialFile: cadOpen?.file ?? null, loadInitial: cadOpen?.cad ? () => fetchCadSource(cadOpen.cad!) : undefined },
           mechanical: cadHooks,
@@ -4559,7 +4560,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
 
   // Plajah Make: say what you want; Aria plans it (free on this PC when it can, asks before using credits).
   const makeRequest = () => ({
-    context: { source: 'tela' as const, label: `Tela · ${doc?.title || 'Untitled document'}`, placeTarget: 'the page' },
+    context: { source: 'tela' as const, label: `${CANVAS_BRAND} · ${doc?.title || 'Untitled document'}`, placeTarget: 'the page' },
     useLabel: 'Add to page',
     onUse: async (outs: { url: string; mime: string }[]) => { const files = await Promise.all(outs.map((o, k) => outputToFile(o, `plajah-make-${Date.now()}-${k}`))); if (files.length) await insertAssetFiles(files); },
   });
@@ -4815,7 +4816,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           <button onClick={() => setAppMenuOpen(open => open === menu ? null : menu)} className={menuBarButton} style={{ color: appMenuOpen === menu ? '#fff' : 'rgba(255,255,255,.82)', background: appMenuOpen === menu ? 'rgba(255,255,255,.14)' : 'transparent' }}>{menu[0] + menu.slice(1).toLowerCase()}</button>
           {appMenuOpen === menu && <div role="menu" data-keep-dark="1" className="absolute z-[90] left-0 top-[31px] min-w-[270px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[12px]" style={{ background: 'rgba(20,14,32,.985)', border: '1px solid rgba(255,255,255,.16)', boxShadow: '0 18px 55px rgba(0,0,0,.62)' }} onMouseLeave={() => setAppMenuOpen(null)}>
             {menu === 'FILE' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Tela board · {doc.frames.length} pages</div>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">{CANVAS_BRAND} board · {doc.frames.length} pages</div>
               <button className={menuBarItem} onClick={() => void createCanvas()}><FilePlus2 size={14}/>New document<span className="ml-auto text-[9px] text-white/25">Ctrl+N</span></button>
               <button className={menuBarItem} onClick={() => { setTemplateMenu(null); setLibraryPanel(null); setDocTemplates('open'); setAppMenuOpen(null); }}><LayoutTemplate size={14}/>New from template…</button>
               <button className={menuBarItem} onClick={renameBoard}><Type size={14}/>Rename document</button>
@@ -4829,10 +4830,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               <div className="h-px my-1 bg-white/[.07]"/>
               <button className={menuBarItem} onClick={() => { setPrintFrameId('ALL'); setAppMenuOpen(null); }}><Printer size={14}/>Print…<span className="ml-auto text-[9px] text-white/25">Ctrl+P</span></button>
               <button className={menuBarItem} onClick={() => { setExportOpen('page'); setAppMenuOpen(null); }} data-testid="open-export"><FileDown size={14}/>Export…<span className="ml-auto text-[9.5px] text-white/55">PNG · PSD · AI · PDF</span></button>
-              <button className={menuBarItem} onClick={() => { void refreshList(); setShowHome(true); setAppMenuOpen(null); }}><X size={14}/>Close to Tela Home</button>
+              <button className={menuBarItem} onClick={() => { void refreshList(); setShowHome(true); setAppMenuOpen(null); }}><X size={14}/>Close to {CANVAS_BRAND} Home</button>
             </>}
             {menu === 'INSERT' && <>
-              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Add to this Tela document</div>
+              <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Add to this {CANVAS_BRAND} document</div>
               <button className={menuBarItem} onClick={() => { assetFileRef.current?.click(); setAppMenuOpen(null); }}><ImagePlus size={14}/>Media &amp; files<span className="ml-auto text-[9px] text-white/25">multi-select</span></button>
               <button className={menuBarItem} onClick={() => { setAppMenuOpen(null); setGenerateOpen('header'); }}><Wand2 size={14}/>Generate…<span className="ml-auto text-[9px] text-white/25">this computer · cloud</span></button>
               <button className={menuBarItem} data-testid="tela-insert-photo-show" onClick={() => { setAppMenuOpen(null); void insertShow(); }}><ShowIcon size={14}/>Photo show<span className="ml-auto text-[9px] text-white/25">Themed Shows</span></button>
@@ -5258,7 +5259,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               <button
                 type="button"
                 className="ml-2 font-bold text-[#8FF5FF] hover:underline"
-                onClick={() => { window.dispatchEvent(new CustomEvent('OPEN_ARIA', { detail: { prompt: `I'm making ${makeNote.prompt} in Tela. Help me get started.` } })); setMakeNote(null); }}
+                onClick={() => { window.dispatchEvent(new CustomEvent('OPEN_ARIA', { detail: { prompt: `I'm making ${makeNote.prompt} in ${CANVAS_BRAND}. Help me get started.` } })); setMakeNote(null); }}
               >Ask Aria to help</button>
             </div>
           )}
@@ -5948,7 +5949,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                             })}
                           </div>
                         ) : isVec && vec!.objects.length > 500 ? (
-                          <div className="grid place-items-center text-center p-8" style={{ width: Math.min(vec!.width, 720), minHeight: 420, background: '#fff' }}><div className="max-w-[430px]"><div className="mx-auto grid place-items-center w-12 h-12 rounded-[14px] text-white" style={{ background: 'var(--pj-grad-spatial,linear-gradient(135deg,#6B0099,#00DAF3))' }}><Sparkles size={21}/></div><h3 className="mt-4 font-display italic text-[#1B1523] text-[1.25rem]">This legacy trace needs consolidation</h3><p className="mt-2 text-[.76rem] leading-relaxed text-[#1B1523]/55">Tela found {vec!.objects.length.toLocaleString()} microscopic paths from the earlier tracer. Consolidate them before previewing so the browser is not forced to render thousands of invisible layers.</p><button className="mt-4 h-9 px-5 rounded-[10px] text-[.72rem] font-extrabold text-white" style={{ background: 'var(--pj-grad-brand,linear-gradient(135deg,#6B0099,#D40055))' }} onClick={() => dispatchOp({ type: 'REPLACE_VECTOR_OBJECTS', deviceId: vec!.id, objects: consolidateTelaTraceObjects(vec!.objects) })}>Consolidate and preview</button></div></div>
+                          <div className="grid place-items-center text-center p-8" style={{ width: Math.min(vec!.width, 720), minHeight: 420, background: '#fff' }}><div className="max-w-[430px]"><div className="mx-auto grid place-items-center w-12 h-12 rounded-[14px] text-white" style={{ background: 'var(--pj-grad-spatial,linear-gradient(135deg,#6B0099,#00DAF3))' }}><Sparkles size={21}/></div><h3 className="mt-4 font-display italic text-[#1B1523] text-[1.25rem]">This legacy trace needs consolidation</h3><p className="mt-2 text-[.76rem] leading-relaxed text-[#1B1523]/55">{CANVAS_BRAND} found {vec!.objects.length.toLocaleString()} microscopic paths from the earlier tracer. Consolidate them before previewing so the browser is not forced to render thousands of invisible layers.</p><button className="mt-4 h-9 px-5 rounded-[10px] text-[.72rem] font-extrabold text-white" style={{ background: 'var(--pj-grad-brand,linear-gradient(135deg,#6B0099,#D40055))' }} onClick={() => dispatchOp({ type: 'REPLACE_VECTOR_OBJECTS', deviceId: vec!.id, objects: consolidateTelaTraceObjects(vec!.objects) })}>Consolidate and preview</button></div></div>
                         ) : isVec && studioMode === 'pro' ? (
                           <StudioCtx.Provider value={studioApi}>
                             <StudioCanvas
@@ -6364,7 +6365,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           <select value={studioTracePreset} onChange={e => setStudioTracePreset(e.target.value as TelaTracePreset)} className="flex-1 min-w-0 h-8 px-2 rounded-[9px] text-[.69rem] text-white/80 outline-none" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.14)' }}>
                             <option value="LINE_ART">Line art · smallest</option><option value="LOGO">Shapes · balanced</option><option value="DETAILED">Detailed · more paths</option>
                           </select>
-                          <button title="Trace selected bitmap into editable Tela spline paths" onClick={() => void studioTraceImage(img)} disabled={studioTraceBusy || img.layers.length === 0} className="flex items-center justify-center gap-1 w-[88px] h-8 rounded-[9px] text-[.68rem] font-bold text-white disabled:opacity-40" style={{ background: 'var(--pj-grad-spatial, linear-gradient(135deg,#6B0099,#00DAF3))' }}>
+                          <button title={`Trace selected bitmap into editable ${CANVAS_BRAND} spline paths`} onClick={() => void studioTraceImage(img)} disabled={studioTraceBusy || img.layers.length === 0} className="flex items-center justify-center gap-1 w-[88px] h-8 rounded-[9px] text-[.68rem] font-bold text-white disabled:opacity-40" style={{ background: 'var(--pj-grad-spatial, linear-gradient(135deg,#6B0099,#00DAF3))' }}>
                             {studioTraceBusy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} Trace
                           </button>
                         </div>
@@ -6800,7 +6801,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
             });
           }}
         >
-          {assetDropActive && <div className="absolute inset-3 z-[85] pointer-events-none grid place-items-center rounded-[22px]" style={{ border: '2px dashed #D0BCFF', background: 'rgba(30,12,46,.78)', backdropFilter: 'blur(5px)', boxShadow: 'inset 0 0 80px rgba(107,0,153,.25)' }}><div className="text-center text-white"><FileUp size={42} className="mx-auto mb-3 text-[var(--pj-lilac,#D0BCFF)]"/><div className="text-lg font-black">Drop assets into Tela</div><div className="mt-1 text-xs text-white/55">Images, audio, video, 3D models, PDFs, fonts, archives, and more</div></div></div>}
+          {assetDropActive && <div className="absolute inset-3 z-[85] pointer-events-none grid place-items-center rounded-[22px]" style={{ border: '2px dashed #D0BCFF', background: 'rgba(30,12,46,.78)', backdropFilter: 'blur(5px)', boxShadow: 'inset 0 0 80px rgba(107,0,153,.25)' }}><div className="text-center text-white"><FileUp size={42} className="mx-auto mb-3 text-[var(--pj-lilac,#D0BCFF)]"/><div className="text-lg font-black">Drop assets into {CANVAS_BRAND}</div><div className="mt-1 text-xs text-white/55">Images, audio, video, 3D models, PDFs, fonts, archives, and more</div></div></div>}
           {/* World layer — zoom lives here, on the frame wrappers, never on resting text */}
           <div
             style={{
@@ -7259,7 +7260,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       {studioCreativeLibraryOpen && createPortal(
         <div className="fixed inset-0 z-[270] flex items-center justify-center p-3 sm:p-6" style={{ background:'rgba(5,3,9,.86)', backdropFilter:'blur(10px)' }} onPointerDown={event => { if (event.target === event.currentTarget) setStudioCreativeLibraryOpen(false); }}>
           <div className="w-full max-w-[1120px] max-h-[88vh] overflow-hidden rounded-[22px] flex flex-col" style={{ background:'linear-gradient(160deg,#181220,#0e0b14)', border:'1px solid rgba(255,255,255,.14)', boxShadow:'0 28px 90px rgba(0,0,0,.7)' }}>
-            <div className="flex items-center gap-3 p-4 sm:px-6" style={{ borderBottom:'1px solid rgba(255,255,255,.1)' }}><span className="grid place-items-center w-10 h-10 rounded-[12px] text-white" style={{ background:'var(--pj-grad-spatial,linear-gradient(135deg,#6B0099,#00DAF3))' }}><Shapes size={18}/></span><div><div className="font-display italic text-white text-[1.1rem]">Tela Creative Library</div><div className="text-[.66rem] text-white/42">Editable vector shapes and production-ready starting systems</div></div><button onClick={() => setStudioCreativeLibraryOpen(false)} className="ml-auto grid place-items-center w-9 h-9 rounded-[10px] text-white/55 bg-white/[.06]"><X size={16}/></button></div>
+            <div className="flex items-center gap-3 p-4 sm:px-6" style={{ borderBottom:'1px solid rgba(255,255,255,.1)' }}><span className="grid place-items-center w-10 h-10 rounded-[12px] text-white" style={{ background:'var(--pj-grad-spatial,linear-gradient(135deg,#6B0099,#00DAF3))' }}><Shapes size={18}/></span><div><div className="font-display italic text-white text-[1.1rem]">{CANVAS_BRAND} Creative Library</div><div className="text-[.66rem] text-white/42">Editable vector shapes and production-ready starting systems</div></div><button onClick={() => setStudioCreativeLibraryOpen(false)} className="ml-auto grid place-items-center w-9 h-9 rounded-[10px] text-white/55 bg-white/[.06]"><X size={16}/></button></div>
             <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-6">
               <div className="mb-6"><TelaTemplateGallery compact title="Add a designed page to this document" onUse={template => { addTemplateFrames(template); setStudioCreativeLibraryOpen(false); }}/></div>
               <button onClick={() => setStudioTemplateCategory('DOCUMENT')} className="mb-4 h-8 px-3 rounded-[9px] text-[9px] font-extrabold tracking-[.1em] text-white" style={{ background:studioTemplateCategory === 'DOCUMENT' ? 'linear-gradient(135deg,#6B0099,#D40055)' : 'rgba(255,255,255,.06)', border:'1px solid rgba(255,255,255,.1)' }}><FileText size={12} className="inline mr-1.5"/>DOCUMENT DESIGNS</button>
@@ -7280,7 +7281,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               <span className="grid place-items-center w-10 h-10 rounded-[12px] text-white" style={{ background: 'var(--pj-grad-spatial,linear-gradient(135deg,#6B0099,#00DAF3))' }}><Sparkles size={18}/></span>
               <div className="min-w-0">
                 <div className="font-display italic text-white text-[1.05rem] sm:text-[1.2rem] truncate">Review editable reconstruction</div>
-                <div className="text-[.68rem] text-white/45">Compare first. Tela will not add it until you approve.</div>
+                <div className="text-[.68rem] text-white/45">Compare first. {CANVAS_BRAND} will not add it until you approve.</div>
               </div>
               <button className="ml-auto grid place-items-center w-9 h-9 rounded-[10px] text-white/55 hover:text-white" style={{ background: 'rgba(255,255,255,.06)' }} onClick={() => setStudioTraceReview(null)}><X size={17}/></button>
             </div>

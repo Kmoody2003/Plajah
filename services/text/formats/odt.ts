@@ -15,6 +15,7 @@ import {
   type ExportOptions, type ImportResult, LSEP, OBJ, clean, cssColor, extForMime, imageRun, isEmptyObj, lengthToPx, mediaBytes, mimeForExt, newMedia,
   noteNumberRun, noteRefRun, objectKind, para, round2, story,
 } from './common';
+import { CANVAS_BRAND } from '../../tela/telaBrand';
 
 // ── Import ────────────────────────────────────────────────────────────────────────────────────
 
@@ -473,7 +474,7 @@ export async function exportOdt(doc: WriterDocument, opts: ExportOptions = {}): 
       'fo:margin-top': cm(setup.margins.top), 'fo:margin-bottom': cm(setup.margins.bottom), 'fo:margin-left': cm(setup.margins.left), 'fo:margin-right': cm(setup.margins.right),
     } : null, setup && setup.columns?.count > 1 && x('style:columns', { 'fo:column-count': setup.columns.count, 'fo:column-gap': cm(setup.columns.gap) })))),
     x('office:master-styles', null, x('style:master-page', { 'style:name': 'Standard', 'style:page-layout-name': 'pm1' })));
-  const meta = XML_HEAD + x('office:document-meta', NS_ATTRS, x('office:meta', null, x('meta:generator', null, 'Plajah Tela'), doc.properties?.title && x('dc:title', null, escapeXml(doc.properties.title)), doc.properties?.creator && x('dc:creator', null, escapeXml(doc.properties.creator))));
+  const meta = XML_HEAD + x('office:document-meta', NS_ATTRS, x('office:meta', null, x('meta:generator', null, `Plajah ${CANVAS_BRAND}`), doc.properties?.title && x('dc:title', null, escapeXml(doc.properties.title)), doc.properties?.creator && x('dc:creator', null, escapeXml(doc.properties.creator))));
   const manifest = XML_HEAD + x('manifest:manifest', { 'xmlns:manifest': 'urn:oasis:names:tc:opendocument:xmlns:manifest:1.0', 'manifest:version': '1.3' },
     x('manifest:file-entry', { 'manifest:full-path': '/', 'manifest:version': '1.3', 'manifest:media-type': 'application/vnd.oasis.opendocument.text' }),
     x('manifest:file-entry', { 'manifest:full-path': 'content.xml', 'manifest:media-type': 'text/xml' }),

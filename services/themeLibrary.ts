@@ -4,6 +4,7 @@
  * uploaded, can be applied from there, and is cloud-saved with their account.
  */
 import { auth, createThemePreset, uploadFile } from './backendService';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export interface SaveThemeInput {
   title: string;
@@ -21,7 +22,7 @@ export async function saveImageAsTheme({ title, image, description }: SaveThemeI
   const url = await uploadFile(`themes/${uid}/tela_${Date.now()}.${ext}`, image);
   const id = await createThemePreset({
     title: clean,
-    description: description || 'Made in Tela',
+    description: description || `Made in ${CANVAS_BRAND}`,
     mode: 'PHOTO_ONLY',
     isPublic: false,
     assets: [{ id: `a_${Date.now()}`, url, type: 'PHOTO' }],

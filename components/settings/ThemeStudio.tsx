@@ -12,6 +12,7 @@ import {
   type GradientKind, type GradientSpec, type PatternId, type ThemeBackground,
 } from '../../services/themeBackground';
 import { uploadFile } from '../../services/backendService';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /**
  * Theme Studio — one editor for personal themes (Settings → Appearance) and org themes
@@ -363,14 +364,14 @@ const ThemeStudio: React.FC<Props> = ({ value, scope, uploadPath, canEdit = true
                   {uploading ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} Add photos or videos
                 </button>
                 <button type="button" className={chip(false)} onClick={() => window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { brief: 'theme-background' } }))}>
-                  Create in Tela
+                  Create in {CANVAS_BRAND}
                 </button>
                 <label className="flex items-center gap-2 text-xs text-white/80 ml-auto">Seconds per photo
                   <input type="number" min={4} max={120} value={spec.slideSeconds ?? 12} onChange={e => set({ slideSeconds: +e.target.value })} className={field + ' w-16'} />
                 </label>
                 <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={e => uploadMedia(e.target.files)} />
               </div>
-              <p className="text-[11px] text-white/55">Photos play as a slideshow and videos play to their end, in this order. Make backgrounds in Tela, export, and add them here.</p>
+              <p className="text-[11px] text-white/55">Photos play as a slideshow and videos play to their end, in this order. Make backgrounds in {CANVAS_BRAND}, export, and add them here.</p>
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                 {(spec.mediaAssets ?? []).map(a => (
                   <div key={a.id} className="relative rounded-lg overflow-hidden border border-white/15 aspect-video bg-black/40">
