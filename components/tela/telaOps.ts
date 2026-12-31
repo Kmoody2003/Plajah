@@ -19,6 +19,7 @@ import { mirrorLegacyAdd, mirrorLegacyDelete, mirrorLegacyUpdate } from './image
 import { setCellInput as gridSetCellInput, type Workbook as GridWorkbook } from '../../services/tela/sheet';
 import { TELA_PAGE_SIZE_CATALOG } from '../../services/tela/pagePresets';
 import { reconcileVectorEdit } from '../../services/tela/studio/linking';
+import { retireTextPreviewOnEdit } from '../../services/tela/layerStyleUtils';
 
 // ── Presets ───────────────────────────────────────────────────────────────────
 // CSS px at 96dpi, so 816px prints as exactly 8.5in via @page.
@@ -100,7 +101,7 @@ export type TelaOp =
   /** Studio vector editor: one atomic, single-undo-step edit of a vector device — a full object
    *  list OR per-object patches, plus optional device-level Studio data (groups, symbols,
    *  swatches…). `coalesce` merges a scrub (slider, live drag) into one step; `label` names it. */
-  | { type: 'EDIT_VECTOR_DEVICE'; deviceId: string; objects?: TelaVectorObject[]; patches?: Record<string, Partial<TelaVectorObject>>; studio?: import('../../services/tela/studio/model').TelaStudioDeviceExt; size?: { width: number; height: number }; label?: string; coalesce?: string }
+  | { type: 'EDIT_VECTOR_DEVICE'; deviceId: string; objects?: TelaVectorObject[]; patches?: Record<string, Partial<TelaVectorObject>>; studio?: import('../../services/tela/studio/model').TelaStudioDeviceExt; size?: { width: number; height: number }; backgroundColor?: string | null; label?: string; coalesce?: string }
   // ── Image (raster) ops ──────────────────────────────────────────────────────
   | { type: 'ADD_IMAGE_LAYER'; deviceId: string; layer: TelaImageLayer }
   | { type: 'UPDATE_IMAGE_LAYER'; deviceId: string; layerId: string; patch: Partial<TelaImageLayer> }
@@ -373,7 +374,7 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
     case 'UPDATE_VECTOR_OBJECT': {
       const d = doc.devices[op.deviceId];
       if (!d || d.type !== 'VECTOR') return doc;
-      const objects = d.objects.map(o => o.id === op.objectId ? { ...o, ...op.patch } : o);
+      const objects = d.objects.map(o => o.id === op.objectId ? { ...o, ...retireTextPreviewOnEdit(o, op.patch) } : o);
       // Linked layers follow; linked copies move or update together (services/tela/studio/linking).
       const r = reconcileVectorEdit(d.objects, objects, [op.objectId], d.studio);
       return { ...doc, devices: { ...doc.devices, [op.deviceId]: { ...d, objects: r.objects, ...(r.studio ? { studio: r.studio } : {}) } }, updatedAt: now };
@@ -391,14 +392,39 @@ export function applyTelaOp(doc: TelaDoc, op: TelaOp): TelaDoc {
     case 'EDIT_VECTOR_DEVICE': {
       const d = doc.devices[op.deviceId];
       if (!d || d.type !== 'VECTOR') return doc;
-      let objects = op.objects ?? d.objects;
-      if (op.patches) { const P = op.patches; objects = objects.map(o => P[o.id] ? { ...o, ...P[o.id] } : o); }
       const prevById = new Map(d.objects.map(o => [o.id, o]));
+      let objects = op.objects ?? d.objects;
+      if (op.objects) {
+        objects = op.objects.map(o => {
+          const prev = prevById.get(o.id);
+          if (!prev || o.kind !== 'TEXT' || !o.geom?.textPreview) return o;
+          const textChanged =
+            o.text !== prev.text ||
+            o.blocks !== prev.blocks ||
+            o.fontSize !== prev.fontSize ||
+            o.fontFamily !== prev.fontFamily ||
+            o.fontWeight !== prev.fontWeight ||
+            o.fontStyle !== prev.fontStyle ||
+            o.fill !== prev.fill ||
+            o.textAlign !== prev.textAlign ||
+            o.underline !== prev.underline ||
+            o.strike !== prev.strike ||
+            o.backgroundColor !== prev.backgroundColor ||
+            o.studio?.type?.story !== prev.studio?.type?.story;
+          if (!textChanged) return o;
+          const nextGeom = { ...o.geom };
+          delete nextGeom.textPreview;
+          const hasKeys = Object.keys(nextGeom).some(k => k !== 'v' && (nextGeom as Record<string, unknown>)[k] !== undefined);
+          return { ...o, geom: hasKeys ? nextGeom : undefined };
+        });
+      }
+      if (op.patches) { const P = op.patches; objects = objects.map(o => P[o.id] ? { ...o, ...retireTextPreviewOnEdit(o, P[o.id]) } : o); }
       const changed = objects.filter(o => prevById.has(o.id) && prevById.get(o.id) !== o).map(o => o.id);
       const r = reconcileVectorEdit(d.objects, objects, changed, op.studio ?? d.studio);
       objects = r.objects;
       const studio = r.studio ?? op.studio;
-      const next = { ...d, objects, ...(studio ? { studio } : {}), ...(op.size ? { width: op.size.width, height: op.size.height } : {}) };
+      const bgPatch = op.backgroundColor !== undefined ? { backgroundColor: op.backgroundColor } : {};
+      const next = { ...d, objects, ...bgPatch, ...(studio ? { studio } : {}), ...(op.size ? { width: op.size.width, height: op.size.height } : {}) };
       return { ...doc, devices: { ...doc.devices, [op.deviceId]: next }, updatedAt: now };
     }
     case 'REPLACE_VECTOR_OBJECTS': {

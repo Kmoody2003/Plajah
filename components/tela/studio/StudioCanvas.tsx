@@ -34,6 +34,7 @@ import TextSurface from '../../text/TextSurface';
 import type { TextSystem } from '../../../services/text';
 import type { TextStory } from '../../../services/text/model';
 import { storyText } from '../../../services/text/model';
+import { retireTextPreviewOnEdit } from '../../../services/tela/layerStyleUtils';
 
 // ── Object layer (memoised) ─────────────────────────────────────────────────────────
 
@@ -45,7 +46,9 @@ const ObjectNode = memo(function ObjectNode({
   isSelected,
   isEditing,
   activeBlockIdx,
+  selectedLineIndices,
   onFocusBlock,
+  onSelectionLinesChange,
   onUpdateObject,
   onExitEdit,
 }: {
@@ -56,7 +59,9 @@ const ObjectNode = memo(function ObjectNode({
   isSelected?: boolean;
   isEditing?: boolean;
   activeBlockIdx?: number;
+  selectedLineIndices?: number[];
   onFocusBlock?: (idx: number) => void;
+  onSelectionLinesChange?: (indices: number[]) => void;
   onUpdateObject?: (id: string, patch: Partial<TelaVectorObject>) => void;
   onExitEdit?: () => void;
 }) {
@@ -69,7 +74,9 @@ const ObjectNode = memo(function ObjectNode({
         isSelected={isSelected}
         isEditing={isEditing}
         activeBlockIdx={activeBlockIdx}
+        selectedLineIndices={selectedLineIndices}
         onFocusBlock={onFocusBlock}
+        onSelectionLinesChange={onSelectionLinesChange}
         onUpdateObject={onUpdateObject ? patch => onUpdateObject(o.id, patch) : undefined}
         onExitEdit={onExitEdit}
       />
@@ -86,7 +93,9 @@ const ObjectLayer = memo(function ObjectLayer({
   selectedId,
   editingId,
   activeBlockIdx,
+  selectedLineIndices,
   onFocusBlock,
+  onSelectionLinesChange,
   onUpdateObject,
   onExitEdit,
 }: {
@@ -98,7 +107,9 @@ const ObjectLayer = memo(function ObjectLayer({
   selectedId?: string | null;
   editingId?: string | null;
   activeBlockIdx?: number;
+  selectedLineIndices?: number[];
   onFocusBlock?: (idx: number) => void;
+  onSelectionLinesChange?: (indices: number[]) => void;
   onUpdateObject?: (id: string, patch: Partial<TelaVectorObject>) => void;
   onExitEdit?: () => void;
 }) {
@@ -114,7 +125,9 @@ const ObjectLayer = memo(function ObjectLayer({
           isSelected={selectedId === o.id}
           isEditing={editingId === o.id}
           activeBlockIdx={activeBlockIdx}
+          selectedLineIndices={selectedLineIndices}
           onFocusBlock={onFocusBlock}
+          onSelectionLinesChange={onSelectionLinesChange}
           onUpdateObject={onUpdateObject}
           onExitEdit={onExitEdit}
         />
@@ -161,12 +174,13 @@ export interface StudioCanvasProps {
   onObjectContextMenu?: (e: React.MouseEvent, o: TelaVectorObject) => void;
   onCanvasContextMenu?: (e: React.MouseEvent, artboardPoint: Vec) => void;
   onResizeArtboard?: (w: number, h: number) => void;
+  onOpenEffects?: (objectId: string) => void;
   /** Width of the rulers (0 = hidden). */
   rulerSize?: number;
   viewportRef: React.RefObject<HTMLDivElement>;
 }
 
-export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu, onCanvasContextMenu, onResizeArtboard, viewportRef }) => {
+export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu, onCanvasContextMenu, onResizeArtboard, onOpenEffects, viewportRef }) => {
   const api = useStudio();
   const { device, objects, zoom, tool, selection, readOnly, prefs } = api;
   const W = device.width, H = device.height;
@@ -854,9 +868,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
   const insideRuler = (e: React.PointerEvent) => { const vp = viewportRef.current?.getBoundingClientRect(); return !!vp && (e.clientY - vp.top < 20 || e.clientX - vp.left < 20); };
 
   const [activeBlockIdx, setActiveBlockIdx] = useState(0);
+  const [selectedLineIndices, setSelectedLineIndices] = useState<number[]>([0]);
   const handleRichTextUpdate = useCallback((id: string, patch: Partial<TelaVectorObject>) => {
     const objs = api.latest().objects;
-    api.commit(objs.map(o => o.id === id ? { ...o, ...patch } : o), { label: 'Edit text box', coalesce: `text:${id}` });
+    api.commit(
+      objs.map(o => (o.id === id ? { ...o, ...retireTextPreviewOnEdit(o, patch) } : o)),
+      { label: 'Edit text box', coalesce: `text:${id}` },
+    );
   }, [api]);
 
   // ── Double click ───────────────────────────────────────────────────────────────────
@@ -1055,7 +1073,17 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
     const vw = Math.max(...frames.map(f => f.x + f.width)) - vx, vh = Math.max(...frames.map(f => f.y + f.height)) - vy;
     const onChange = (story: TextStory) => {
       const objs = api.latest().objects; const cur = objs.find(o => o.id === editing.id); if (!cur?.studio?.type) return;
-      api.commit(objs.map(o => o.id === cur.id ? { ...o, text: storyText(story), studio: { ...o.studio!, type: { ...o.studio!.type!, story } } } : o), { label: 'Typing', coalesce: `text:${cur.id}` });
+      api.commit(
+        objs.map(o => {
+          if (o.id !== cur.id) return o;
+          const nextPatch = retireTextPreviewOnEdit(o, {
+            text: storyText(story),
+            studio: { ...o.studio!, type: { ...o.studio!.type!, story } },
+          });
+          return { ...o, ...nextPatch };
+        }),
+        { label: 'Typing', coalesce: `text:${cur.id}` },
+      );
       api.rebakeType(cur.id, 'Typing');
     };
     return <div data-studio-text style={{ position: 'absolute', left: (vx + PAD) * zoom, top: (vy + PAD) * zoom, width: vw * zoom, zIndex: 5, background: t.mode === 'path' ? 'rgba(255,255,255,.96)' : 'transparent', boxShadow: t.mode === 'path' ? '0 8px 30px rgba(0,0,0,.35)' : undefined, outline: `1px dashed ${SEL}` }}
@@ -1084,20 +1112,30 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
   const SW = (W + PAD * 2) * zoom, SH = (H + PAD * 2) * zoom;
   const grid = prefs.showGrid && prefs.gridSize > 0;
 
+  const explicitArtboardBg = device.backgroundColor && device.backgroundColor !== 'transparent' ? device.backgroundColor : null;
+  const checkerSize = Math.max(8, Math.round(16 / Math.max(0.25, Math.min(2, zoom))));
+
   return (
     // The artboard sits on the stage box and rulers; the pasteboard hangs around it.
-    <div style={{ position: 'absolute', left: -PAD * zoom, top: -PAD * zoom, width: SW, height: SH }}>
+    <div data-tutto-canvas="1" style={{ position: 'absolute', left: -PAD * zoom, top: -PAD * zoom, width: SW, height: SH }}>
       <svg ref={svgRef} width={SW} height={SH} viewBox={`${-PAD} ${-PAD} ${W + PAD * 2} ${H + PAD * 2}`}
         style={{ display: 'block', touchAction: 'none', cursor: cursorCss, outline: 'none' }}
         className={prefs.outline ? 'tela-studio-outline' : undefined}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
         onPointerLeave={() => { setHover(null); setCursor(null); }} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}>
         <defs>
+          {!explicitArtboardBg && (
+            <pattern id="studio-checker" width={checkerSize * 2} height={checkerSize * 2} patternUnits="userSpaceOnUse">
+              <rect width={checkerSize * 2} height={checkerSize * 2} fill="#E4E3EC" />
+              <rect width={checkerSize} height={checkerSize} fill="#FFFFFF" />
+              <rect x={checkerSize} y={checkerSize} width={checkerSize} height={checkerSize} fill="#FFFFFF" />
+            </pattern>
+          )}
           {grid && <pattern id="studio-grid" width={prefs.gridSize} height={prefs.gridSize} patternUnits="userSpaceOnUse"><path d={`M${prefs.gridSize} 0H0V${prefs.gridSize}`} fill="none" stroke="rgba(30,80,200,.16)" strokeWidth={sw} /></pattern>}
           <filter id="studio-board-shadow" x="-5%" y="-5%" width="110%" height="110%"><feDropShadow dx="0" dy={6 / zoom} stdDeviation={10 / zoom} floodColor="#000" floodOpacity=".45" /></filter>
         </defs>
-        <rect x={-PAD} y={-PAD} width={W + PAD * 2} height={H + PAD * 2} fill="#1d1c24" />
-        <rect x={0} y={0} width={W} height={H} fill="#fff" filter="url(#studio-board-shadow)" />
+        <rect x={-PAD} y={-PAD} width={W + PAD * 2} height={H + PAD * 2} fill="#14111D" />
+        <rect x={0} y={0} width={W} height={H} fill={explicitArtboardBg ?? 'url(#studio-checker)'} filter="url(#studio-board-shadow)" />
         <ObjectLayer
           objects={objects}
           overrides={overrides}
@@ -1107,7 +1145,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
           selectedId={singleSel?.id ?? null}
           editingId={!isEngineEditing ? api.editingText : null}
           activeBlockIdx={activeBlockIdx}
+          selectedLineIndices={selectedLineIndices}
           onFocusBlock={setActiveBlockIdx}
+          onSelectionLinesChange={setSelectedLineIndices}
           onUpdateObject={handleRichTextUpdate}
           onExitEdit={() => api.setEditingText(null)}
         />
@@ -1129,11 +1169,14 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({ onObjectContextMenu,
           }}
           isEditing={api.editingText === singleSel.id}
           activeBlockIdx={activeBlockIdx}
+          selectedLineIndices={selectedLineIndices}
+          onOpenEffects={onOpenEffects ? () => onOpenEffects(singleSel.id) : undefined}
           onToggleEdit={() => {
             if (api.editingText === singleSel.id) {
               api.setEditingText(null);
             } else {
               setActiveBlockIdx(0);
+              setSelectedLineIndices([0]);
               api.setEditingText(singleSel.id);
             }
           }}

@@ -62,7 +62,7 @@ export function makeTypeObject(story: TextStory, mode: StudioType['mode'], box: 
 /** A whole-object typography change, in the legacy TEXT field names the options row edits. */
 export interface TypeStylePatch {
   fontFamily?: string; fontSize?: number; fontWeight?: number; fontStyle?: 'normal' | 'italic'; underline?: boolean;
-  fill?: string; textAlign?: 'left' | 'center' | 'right'; lineHeight?: number; letterSpacing?: number;
+  fill?: string; textAlign?: 'left' | 'center' | 'right' | 'justify'; lineHeight?: number; letterSpacing?: number;
   textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
 }
 
@@ -176,12 +176,14 @@ export function bakeType(system: TextSystem, objects: TelaVectorObject[], headId
     // Point type keeps its alignment anchor: left edge, centre or right edge stays put.
     const d = dominant(story); const dx = d.align === 'center' ? (head.w - W) / 2 : d.align === 'right' ? head.w - W : 0;
     const base = legacyFields(head, story);
-    return { patches: { [head.id]: { ...pick(base), x: head.x + (head.w ? dx : 0), w: W, h: Math.ceil(h), geom: { ...(head.geom ?? { v: 1 }), v: 1, glyphs } } }, overflow: false };
+    const { textPreview: _tp, ...restGeom } = head.geom ?? { v: 1 as const };
+    return { patches: { [head.id]: { ...pick(base), x: head.x + (head.w ? dx : 0), w: W, h: Math.ceil(h), geom: { ...restGeom, v: 1, glyphs } } }, overflow: false };
   }
   if (t.mode === 'path') {
     const glyphs = pathGlyphs(system, head, story, t);
     const base = legacyFields(head, story);
-    return { patches: { [head.id]: { ...pick(base), geom: { ...(head.geom ?? { v: 1 }), v: 1, glyphs } } }, overflow: false };
+    const { textPreview: _tp, ...restGeom } = head.geom ?? { v: 1 as const };
+    return { patches: { [head.id]: { ...pick(base), geom: { ...restGeom, v: 1, glyphs } } }, overflow: false };
   }
   // Area type, threaded through threadNext.
   const chain: TelaVectorObject[] = [head]; const seen = new Set([head.id]);
@@ -196,7 +198,8 @@ export function bakeType(system: TextSystem, objects: TelaVectorObject[], headId
     const glyphs = frameGlyphs(system, layout, i, o.x, o.y);
     const isHead = i === 0; const last = i === chain.length - 1;
     const st = { ...(o.studio?.type ?? { mode: 'area' as const }), overflow: last ? layout.overflow : false };
-    const p: Partial<TelaVectorObject> = { geom: { ...(o.geom ?? { v: 1 }), v: 1, glyphs }, studio: { ...(o.studio ?? { v: 1 }), type: st } };
+    const { textPreview: _tp, ...restGeom } = o.geom ?? { v: 1 as const };
+    const p: Partial<TelaVectorObject> = { geom: { ...restGeom, v: 1, glyphs }, studio: { ...(o.studio ?? { v: 1 }), type: st } };
     if (isHead) Object.assign(p, pick(legacyFields(o, story)));
     else { p.text = ''; p.fontFamily = head.fontFamily; p.fontSize = head.fontSize; p.fill = head.fill; }
     patches[o.id] = p;
@@ -261,7 +264,8 @@ function opsTransformed(ops: PathOp[], sx: number, sy: number, m: [number, numbe
 export function migrateLegacyText(o: TelaVectorObject): TelaVectorObject | null {
   if (o.kind !== 'TEXT' || o.studio?.type || o.boundWriterDeviceId) return null;
   const story = storyFromLegacy(o);
-  return { ...o, studio: { ...(o.studio ?? { v: 1 }), type: { mode: o.wrap ? 'area' : 'point', story } } };
+  const nextGeom = o.geom ? (() => { const g = { ...o.geom }; delete g.textPreview; return g; })() : undefined;
+  return { ...o, ...(nextGeom !== undefined ? { geom: nextGeom } : {}), studio: { ...(o.studio ?? { v: 1 }), type: { mode: o.wrap ? 'area' : 'point', story } } };
 }
 
 /** Text → type on a path: the path object becomes the baseline (Illustrator's Type on a Path tool). */

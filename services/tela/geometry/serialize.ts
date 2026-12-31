@@ -8,7 +8,7 @@
 // outside stroke alignment, material filter graphs, and clip paths.
 //
 // No React and no DOM, so it runs in node (tests, puppeteer proofs, export workers).
-import type { TelaVectorObject } from '../../../types';
+import type { TelaBlock, TelaVectorObject } from '../../../types';
 import type { Paint, FreeformPaint, MeshPaint } from './model';
 import { layoutTextLines } from '../telaText';
 import { cleanVectorObject } from '../telaSecurity';
@@ -187,14 +187,52 @@ export function objectToSvg(source: TelaVectorObject, writerTexts?: Record<strin
   } else if (o.kind === 'TEXT') {
     const size = o.fontSize || 24;
     const bound = o.boundWriterDeviceId ? writerTexts?.[o.boundWriterDeviceId] : undefined;
-    const lines = layoutTextLines(o, bound !== undefined && bound !== '' ? bound : (o.text ?? ''));
-    const align = o.textAlign || 'left';
-    const ax = align === 'center' ? bx + bw / 2 : align === 'right' ? bx + bw : bx;
-    const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
-    const leading = size * (o.lineHeight ?? 1.22);
+    const hasBg = !!(o.backgroundColor && o.backgroundColor !== 'transparent' && o.backgroundColor !== 'none');
+    const pad = o.padding ?? (hasBg ? 12 : 0);
+    const hasBlocks = !bound && Array.isArray(o.blocks) && o.blocks.length > 0;
     const outlined = o.stroke !== 'none' && o.strokeWidth > 0;
-    const attrs = `x="${num(ax)}" y="${num(by + size)}" fill="${fill}" opacity="${o.opacity}" font-size="${size}" font-family='${(o.fontFamily || 'system-ui, sans-serif').replace(/'/g, '"')}' font-weight="${o.fontWeight || 400}"${o.fontStyle === 'italic' ? ' font-style="italic"' : ''}${o.letterSpacing ? ` letter-spacing="${num(o.letterSpacing * size)}"` : ''} text-anchor="${anchor}"${outlined ? ` stroke="${o.stroke}" stroke-width="${num(o.strokeWidth)}" paint-order="stroke" stroke-linejoin="round"` : ''}${rot}${filter}${blend}`;
-    body = `<text ${attrs}>${lines.map((ln, i) => `<tspan x="${num(ax)}" dy="${i === 0 ? 0 : num(leading)}">${ln === '' ? ' ' : esc(ln)}</tspan>`).join('')}</text>`;
+    const fontFamily = (o.fontFamily || 'system-ui, sans-serif').replace(/'/g, '"');
+    if (hasBlocks || hasBg) {
+      const bgRect = hasBg
+        ? `<rect x="${num(bx)}" y="${num(by)}" width="${num(Math.max(0, bw))}" height="${num(Math.max(0, bh))}" rx="${o.rx ?? 6}" fill="${esc(o.backgroundColor!)}"${outlined ? ` stroke="${esc(o.stroke)}" stroke-width="${num(o.strokeWidth)}"` : ''}/>`
+        : '';
+      const blocks: TelaBlock[] = hasBlocks
+        ? o.blocks!
+        : (bound !== undefined && bound !== '' ? bound : (o.text ?? '')).split('\n').map((t, idx) => ({ id: `l${idx}`, kind: 'p' as const, text: t }));
+      let cursorY = by + pad;
+      let olCounter = 0;
+      const textParts: string[] = [];
+      for (const b of blocks) {
+        if (b.kind === 'ol') olCounter++; else olCounter = 0;
+        const bSize = b.kind === 'h1' ? Math.round(size * 1.6) : b.kind === 'h2' ? Math.round(size * 1.3) : size;
+        const bWeight = b.kind === 'h1' ? 800 : b.kind === 'h2' ? 700 : (o.fontWeight || 400);
+        const bItalic = b.kind === 'quote' || o.fontStyle === 'italic';
+        const prefix = b.kind === 'li' ? '• ' : b.kind === 'ol' ? `${olCounter}. ` : '';
+        const plain = (b.text || '').replace(/<[^>]+>/g, '');
+        const bAlign = b.align || o.textAlign || 'left';
+        const innerW = Math.max(8, bw - pad * 2);
+        const wrapped = layoutTextLines({ ...o, w: innerW, fontSize: bSize, fontWeight: bWeight, wrap: true }, prefix + plain);
+        const ax = bAlign === 'center' ? bx + bw / 2 : bAlign === 'right' ? bx + bw - pad : bx + pad + (b.kind === 'quote' ? 12 : 0);
+        const anchor = bAlign === 'center' ? 'middle' : bAlign === 'right' ? 'end' : 'start';
+        const leading = bSize * (o.lineHeight ?? 1.28);
+        if (b.kind === 'quote') {
+          const qH = Math.max(leading, wrapped.length * leading);
+          textParts.push(`<rect x="${num(bx + pad)}" y="${num(cursorY + 2)}" width="3" height="${num(qH - 4)}" rx="1.5" fill="${fill}" opacity="0.45"/>`);
+        }
+        const tAttrs = `x="${num(ax)}" y="${num(cursorY + bSize)}" fill="${fill}" font-size="${bSize}" font-family='${fontFamily}' font-weight="${bWeight}"${bItalic ? ' font-style="italic"' : ''}${o.letterSpacing ? ` letter-spacing="${num(o.letterSpacing * bSize)}"` : ''} text-anchor="${anchor}"`;
+        textParts.push(`<text ${tAttrs}>${wrapped.map((ln, i) => `<tspan x="${num(ax)}" dy="${i === 0 ? 0 : num(leading)}">${ln === '' ? ' ' : esc(ln)}</tspan>`).join('')}</text>`);
+        cursorY += wrapped.length * leading + (b.kind === 'h1' || b.kind === 'h2' ? 6 : 2);
+      }
+      body = `<g opacity="${o.opacity}"${rot}${filter}${blend}>${bgRect}${textParts.join('')}</g>`;
+    } else {
+      const lines = layoutTextLines(o, bound !== undefined && bound !== '' ? bound : (o.text ?? ''));
+      const align = o.textAlign || 'left';
+      const ax = align === 'center' ? bx + bw / 2 : align === 'right' ? bx + bw : bx;
+      const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
+      const leading = size * (o.lineHeight ?? 1.22);
+      const attrs = `x="${num(ax)}" y="${num(by + size)}" fill="${fill}" opacity="${o.opacity}" font-size="${size}" font-family='${fontFamily}' font-weight="${o.fontWeight || 400}"${o.fontStyle === 'italic' ? ' font-style="italic"' : ''}${o.letterSpacing ? ` letter-spacing="${num(o.letterSpacing * size)}"` : ''} text-anchor="${anchor}"${outlined ? ` stroke="${o.stroke}" stroke-width="${num(o.strokeWidth)}" paint-order="stroke" stroke-linejoin="round"` : ''}${rot}${filter}${blend}`;
+      body = `<text ${attrs}>${lines.map((ln, i) => `<tspan x="${num(ax)}" dy="${i === 0 ? 0 : num(leading)}">${ln === '' ? ' ' : esc(ln)}</tspan>`).join('')}</text>`;
+    }
   }
   return (defs.length ? `<defs>${defs.join('')}</defs>` : '') + withClip(o, body);
 }

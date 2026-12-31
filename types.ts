@@ -7863,7 +7863,7 @@ export interface TelaFrame {
   comicPageSnapshot?: unknown;
 }
 
-export type TelaBlockKind = 'h1' | 'h2' | 'p' | 'li';
+export type TelaBlockKind = 'h1' | 'h2' | 'p' | 'li' | 'ol' | 'quote';
 
 /** Creative-writing meaning is data, not just formatting. */
 export type TelaTextSemanticKind = 'LYRIC' | 'POETRY' | 'NOTE' | 'JOURNAL' | 'QUOTE';
@@ -7902,6 +7902,8 @@ export interface TelaBlock {
   id: string;
   kind: TelaBlockKind;
   text: string;
+  /** Optional per-line alignment override inside rich text boxes / Writer. */
+  align?: 'left' | 'center' | 'right' | 'justify';
   /** Assignment authoring semantics captured from a Writer text selection. */
   assignmentRole?: 'QUESTION' | 'INSTRUCTION';
   assignmentFieldId?: string;
@@ -8338,7 +8340,7 @@ export interface TelaVectorObject {
   fontWeight?: number;
   // ── Typography controls (template engine) ──
   fontStyle?: 'normal' | 'italic';
-  textAlign?: 'left' | 'center' | 'right';
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
   /** Tracking as a fraction of the font size (0.12 = 12%). */
   letterSpacing?: number;
   /** Leading as a multiple of the font size (default 1.22). */
@@ -8479,6 +8481,8 @@ export interface TelaVectorDevice {
   /** Artboard size in px; objects are positioned within. */
   width: number;
   height: number;
+  /** Optional explicit artboard background color; unset / null / 'transparent' displays a transparency checkerboard. */
+  backgroundColor?: string | null;
   /** Index 0 = back of the stack, last = front. */
   objects: TelaVectorObject[];
   trace?: {
@@ -8576,6 +8580,8 @@ export interface TelaImageLayer {
   blend: TelaBlendMode;
   visible: boolean;
   adjust: TelaImageAdjust;
+  /** Optional Photoshop-style non-destructive layer effects (drop shadow, glow, stroke, bevel, overlays). */
+  styles?: import('./services/tela/geometry/materials/filters').LayerStyleSpec;
 }
 
 /** Raster design surface — a stack of image layers (z-order = array order). */

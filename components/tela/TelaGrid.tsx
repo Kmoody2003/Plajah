@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { TelaGridDevice } from '../../types';
 import { engineFor } from './grid/runtime';
+import { useContextMenu, type MenuNode } from '../ui/ContextMenu';
 
 // ── A1 helpers ────────────────────────────────────────────────────────────────
 
@@ -243,6 +244,68 @@ const TelaGrid: React.FC<TelaGridProps> = ({ device, onSetCell, readOnly, formul
     }
   }, [editing, draft, device, onSetCell]);
 
+  const cellContextMenu = useContextMenu<{ key: string }>(ctx => {
+    const raw = device.cells[ctx.key] ?? '';
+    const shown = displayValue(device.cells, ctx.key, formulaContext);
+    const items: MenuNode<{ key: string }>[] = [
+      { kind: 'header', label: `Cell ${ctx.key}` },
+      {
+        id: 'cut',
+        label: 'Cut',
+        shortcut: 'Ctrl+X',
+        disabled: readOnly || !raw,
+        onSelect: () => {
+          navigator.clipboard?.writeText(raw).catch(() => {});
+          onSetCell(ctx.key, '');
+        },
+      },
+      {
+        id: 'copy',
+        label: 'Copy',
+        shortcut: 'Ctrl+C',
+        disabled: !raw,
+        onSelect: () => {
+          navigator.clipboard?.writeText(raw).catch(() => {});
+        },
+      },
+      {
+        id: 'copy-val',
+        label: 'Copy Value',
+        disabled: !shown,
+        onSelect: () => {
+          navigator.clipboard?.writeText(shown).catch(() => {});
+        },
+      },
+      {
+        id: 'paste',
+        label: 'Paste',
+        shortcut: 'Ctrl+V',
+        disabled: readOnly,
+        onSelect: () => {
+          navigator.clipboard?.readText().then(txt => {
+            if (txt !== undefined) onSetCell(ctx.key, txt.split(/\r?\n/)[0] ?? '');
+          }).catch(() => {});
+        },
+      },
+      { kind: 'separator' },
+      {
+        id: 'edit',
+        label: 'Edit Cell',
+        disabled: readOnly,
+        onSelect: () => beginEdit(ctx.key),
+      },
+      {
+        id: 'clear',
+        label: 'Clear Contents',
+        shortcut: 'Del',
+        disabled: readOnly || !raw,
+        danger: true,
+        onSelect: () => onSetCell(ctx.key, ''),
+      },
+    ];
+    return items;
+  });
+
   return (
     <div
       className="tela-grid custom-scrollbar"
@@ -290,6 +353,12 @@ const TelaGrid: React.FC<TelaGridProps> = ({ device, onSetCell, readOnly, formul
                   <td
                     key={key}
                     onClick={() => { setSelected(key); if (!isEd) beginEdit(key); }}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelected(key);
+                      cellContextMenu.openAt(e.clientX, e.clientY, { key });
+                    }}
                     style={{
                       width: CELL_W, minWidth: CELL_W, height: CELL_H,
                       border: isSel ? '2px solid var(--pj-purple, #6B0099)' : '1px solid #E6E2EC',
@@ -328,6 +397,7 @@ const TelaGrid: React.FC<TelaGridProps> = ({ device, onSetCell, readOnly, formul
           ))}
         </tbody>
       </table>
+      {cellContextMenu.node}
     </div>
   );
 };

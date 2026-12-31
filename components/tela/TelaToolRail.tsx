@@ -148,14 +148,14 @@ export const TelaToolRail: React.FC<{ sections: TelaRailSection[] }> = ({ sectio
             aria-label={section.title}
             {...tipProps({ title: section.title, desc: section.blurb })}
             onClick={() => { hideTip(); toggleSection(section); }}
-            className={`w-full text-left hover:bg-white/[.05] transition-colors ${compact ? 'px-1 pt-2 pb-1' : 'px-3 pt-2.5 pb-1.5'} ${FOCUS_RING}`}
+            className={`w-full text-left hover:bg-white/[.08] transition-colors ${compact ? 'px-1 pt-2 pb-1' : 'px-3 pt-2.5 pb-1.5'} ${FOCUS_RING}`}
           >
             <span className={`flex items-center gap-1 ${compact ? 'justify-center' : ''}`}>
-              {!compact && <ChevronRight size={13} aria-hidden className="shrink-0 text-white/60 transition-transform" style={{ transform: collapsed ? 'none' : 'rotate(90deg)' }} />}
-              <span className={`font-bold text-white/85 truncate ${compact ? 'text-[10px]' : 'text-[12px]'}`}>{compact ? section.shortTitle : section.title}</span>
+              {!compact && <ChevronRight size={13} aria-hidden className="shrink-0 text-white/75 transition-transform" style={{ transform: collapsed ? 'none' : 'rotate(90deg)' }} />}
+              <span className={`font-bold text-white/95 truncate ${compact ? 'text-[10px]' : 'text-[12px]'}`}>{compact ? section.shortTitle : section.title}</span>
               {runningInside && <span aria-hidden className="w-1.5 h-1.5 rounded-full shrink-0 bg-[#00DAF3]" />}
             </span>
-            {!compact && <span className="block pl-[17px] mt-0.5 text-[11px] leading-[1.3] text-white/60" style={{ whiteSpace: 'normal' }}>{section.blurb}</span>}
+            {!compact && <span className="block pl-[17px] mt-0.5 text-[11px] leading-[1.3] text-white/68" style={{ whiteSpace: 'normal' }}>{section.blurb}</span>}
           </button>
         </h3>
         <div id={bodyId} hidden={collapsed} className={compact ? 'flex flex-col items-center gap-0.5' : 'flex flex-col gap-0.5 px-1.5'}>
@@ -172,8 +172,8 @@ export const TelaToolRail: React.FC<{ sections: TelaRailSection[] }> = ({ sectio
                   disabled={item.disabled}
                   {...tipProps({ title: item.label, desc: item.desc, shortcut: item.shortcut })}
                   onClick={() => { hideTip(); item.onClick(); }}
-                  className={`relative flex items-center rounded-[8px] transition-colors disabled:opacity-45 disabled:cursor-wait ${compact ? 'w-9 h-9 justify-center' : 'w-full h-8 gap-2.5 px-2'} ${item.active ? 'text-white' : 'text-white/80 hover:text-white hover:bg-white/[.08]'} ${FOCUS_RING}`}
-                  style={item.active ? { background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' } : undefined}
+                  className={`relative flex items-center rounded-[8px] transition-colors disabled:opacity-45 disabled:cursor-wait ${compact ? 'w-9 h-9 justify-center' : 'w-full h-8 gap-2.5 px-2'} ${item.active ? 'text-white shadow-sm' : 'text-white/90 hover:text-white hover:bg-white/[.11]'} ${FOCUS_RING}`}
+                  style={item.active ? { background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))', border: '1px solid rgba(255,255,255,0.2)' } : { border: '1px solid transparent' }}
                 >
                   <span aria-hidden className="shrink-0 grid place-items-center">{item.icon}</span>
                   {!compact && <span className="flex-1 min-w-0 text-left text-[12.5px] font-medium truncate">{item.label}</span>}
@@ -194,14 +194,15 @@ export const TelaToolRail: React.FC<{ sections: TelaRailSection[] }> = ({ sectio
     <div
       ref={railRef}
       role="toolbar"
+      data-keep-dark="1"
       aria-orientation="vertical"
-      aria-label="Tela tools"
+      aria-label="Tutto tools"
       onKeyDown={onKeyDown}
       onScroll={hideTip}
       className="shrink-0 flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar select-none z-30"
-      style={{ width: compact ? 60 : 188, height: '100%', maxHeight: '100%', borderRight: '1px solid rgba(255,255,255,0.08)', background: '#0b0a10' }}
+      style={{ width: compact ? 60 : 192, height: '100%', maxHeight: '100%', borderRight: '1px solid rgba(255,255,255,0.11)', background: 'linear-gradient(180deg, #120E1C 0%, #0C0913 100%)' }}
     >
-      <div className={`sticky top-0 z-10 flex items-center h-9 shrink-0 ${compact ? 'justify-center' : 'justify-between pl-3 pr-1.5'}`} style={{ background: '#0b0a10', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+      <div className={`sticky top-0 z-10 flex items-center h-9 shrink-0 ${compact ? 'justify-center' : 'justify-between pl-3 pr-1.5'}`} style={{ background: '#120E1C', borderBottom: '1px solid rgba(255,255,255,0.11)' }}>
         {!compact && <span className="text-[12px] font-bold text-white/90">Tools</span>}
         <button
           type="button"
@@ -242,8 +243,17 @@ export const TelaToolRail: React.FC<{ sections: TelaRailSection[] }> = ({ sectio
       {tip && createPortal(
         <div
           role="tooltip"
+          data-keep-dark="1"
           className="fixed pointer-events-none rounded-[10px] px-3 py-2 max-w-[260px]"
-          style={{ left: tip.x, top: tip.y, transform: 'translateY(-50%)', zIndex: 10000, background: '#1b1724', border: '1px solid rgba(255,255,255,.16)', boxShadow: '0 10px 28px rgba(0,0,0,.5)' }}
+          style={{
+            left: Math.min(tip.x, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 272),
+            top: Math.max(48, Math.min(tip.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 64)),
+            transform: 'translateY(-50%)',
+            zIndex: 10000,
+            background: '#1B1429',
+            border: '1px solid rgba(255,255,255,.20)',
+            boxShadow: '0 12px 30px rgba(0,0,0,.6)',
+          }}
         >
           <div className="flex items-center justify-between gap-3">
             <span className="text-[12.5px] font-bold text-white">{tip.title}</span>

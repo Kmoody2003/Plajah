@@ -131,9 +131,10 @@ html body.theme-light .text-purple-300, html body.theme-light .text-purple-400, 
 html body.theme-light .text-indigo-300, html body.theme-light .text-indigo-400, html body.theme-light .text-fuchsia-300, html body.theme-light .text-fuchsia-400,
 html body.theme-light .text-pink-300, html body.theme-light .text-pink-400 { color: #6d28d9 !important; }
 
-/* Icons keep their own colour (the old rule forced every svg orange). */
-html body:is(.theme-light, .theme-pastel) svg { stroke: currentColor !important; }
-html body:is(.theme-light, .theme-pastel) svg:not(:where([class*="text-"])) { color: inherit !important; }
+/* Icons keep their own colour (the old rule forced every svg orange).
+   Exclude Tutto/Tela artwork canvases and explicit dark studio chrome so vector strokes stay untouched. */
+html body:is(.theme-light, .theme-pastel) svg:not([data-tutto-canvas] svg):not(.tela-vector svg):not([data-keep-dark] svg) { stroke: currentColor !important; }
+html body:is(.theme-light, .theme-pastel) svg:not(:where([class*="text-"])):not([data-tutto-canvas] svg):not(.tela-vector svg):not([data-keep-dark] svg) { color: inherit !important; }
 
 /* ── Frosted glass surfaces (Light) ──────────────────────────────────────── */
 /* Token-START matching (^= / " x"): the old [class*=] form also hit hover:bg-white/… and
@@ -913,6 +914,35 @@ html body .pj-dark-stage [class*="text-[#FF8C00]"] { color: #FFB45A !important; 
 html body .pj-dark-stage :is(.text-small-orange, .text-orange-400, .text-amber-400) { color: #FFB45A !important; }
 html body .pj-dark-stage :is(.text-green-300, .text-green-400, .text-emerald-300, .text-emerald-400) { color: #4ADE80 !important; }
 html body .pj-dark-stage [class*="text-[#C56BFF]"], html body .pj-dark-stage [class*="text-[#D0BCFF]"] { color: #D9A8FF !important; }
+
+/* Explicit dark studio chrome (Tutto / Tela toolbars, panels, dialogs, floating toolbars):
+   Never let Light/Pastel theme text remaps flip white controls into dark ink on dark chrome
+   or wash out buttons against light surfaces. */
+html body:is(.theme-light, .theme-pastel) [data-keep-dark] {
+  color: #F4F2F8 !important;
+}
+html body:is(.theme-light, .theme-pastel) [data-keep-dark] :is(.text-white, .text-primary, [class^="text-white/9"], [class*=" text-white/9"], [class^="text-white/8"], [class*=" text-white/8"], [class^="text-white/7"], [class*=" text-white/7"]) {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+html body:is(.theme-light, .theme-pastel) [data-keep-dark] :is([class^="text-white/6"], [class*=" text-white/6"], [class^="text-white/5"], [class*=" text-white/5"], [class^="text-white/4"], [class*=" text-white/4"]) {
+  color: rgba(255, 255, 255, 0.68) !important;
+}
+html body:is(.theme-light, .theme-pastel) [data-keep-dark] :is([class^="text-white/3"], [class*=" text-white/3"], [class^="text-white/2"], [class*=" text-white/2"]) {
+  color: rgba(255, 255, 255, 0.52) !important;
+}
+html body:is(.theme-light, .theme-pastel) [data-keep-dark] :is(input:not([type="color"]):not([type="range"]), textarea, select) {
+  color: #F4F2F8 !important;
+}
+html body:is(.theme-light, .theme-pastel) [data-keep-dark] :is(input::placeholder, textarea::placeholder) {
+  color: rgba(255, 255, 255, 0.45) !important;
+}
+/* Crisp light-surface toolbars (Writer / Workbook): keep buttons clearly distinct from paper */
+.tela-writer-tools button {
+  color: #2B213B !important;
+}
+.tela-writer-tools button:hover {
+  background: rgba(107, 0, 153, 0.12) !important;
+}
 
 /* ═══ Creative apps: frosted glass ═════════════════════════════════════════════
    App.tsx tags <body data-pj-creative> on Chora, Melos, Fabula, Stage, Tela, Pixels and the other

@@ -15,9 +15,9 @@ import { onBeforeSignOut, whenAuthKnown } from '../../services/userScope';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  BarChart3, Blend, BookHeart, BookOpen, Brush, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, Clipboard, Copy, CopyPlus, Database, Eye, EyeOff, Feather, FileDown, FilePlus2, FileText, FileUp, FlipHorizontal, Folder, FormInput,
-  Grid3X3, Hand, Hexagon, Image as ImageIcon, ImagePlus, Lasso, Layers, LayoutPanelTop, Link as LinkIcon, Link2, Loader2, Maximize2, Minimize2,
-  Atom, Minus, Monitor, ShieldAlert, ShieldCheck, MousePointer2, MousePointerClick, Music2, Paintbrush, Eraser, Palette, Pencil, PenLine, PenTool, Pipette, Plus, SquarePlus, Redo2, Cpu, Images, Library as LibraryIcon, Scan, Shapes, Sliders, Sparkles, Spline, Square, Star, TextQuote, Trash2, Type, Undo2, Wand2, X, ZoomIn, History as HistoryIcon, Printer, Box as BoxIcon, MoreHorizontal, GraduationCap, LayoutTemplate, Ruler, Dna, CircuitBoard, Scissors } from 'lucide-react';
+  BarChart3, Blend, BookHeart, BookOpen, Brush, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Circle, CircleHelp, Clipboard, ClipboardCopy, ClipboardPaste, Copy, CopyPlus, Crop, Database, Eye, EyeOff, Feather, FileDown, FilePlus2, FileText, FileUp, FlipHorizontal, FlipVertical, Folder, FormInput, Group,
+  Grid3X3, Hand, Hexagon, Image as ImageIcon, ImagePlus, Lasso, Layers, LayoutPanelTop, Link as LinkIcon, Link2, Loader2, Lock, Maximize2, Minimize2,
+  Atom, Minus, Monitor, ShieldAlert, ShieldCheck, MousePointer2, MousePointerClick, Music2, Paintbrush, Eraser, Palette, Pencil, PenLine, PenTool, Pipette, Plus, SquarePlus, Redo2, RotateCcw, RotateCw, Cpu, Images, Library as LibraryIcon, Scan, Shapes, Sliders, Sparkles, Spline, Square, Star, TextQuote, Trash2, Type, Undo2, Ungroup, Unlink, Unlock, Wand2, X, ZoomIn, History as HistoryIcon, Printer, Box as BoxIcon, MoreHorizontal, GraduationCap, LayoutTemplate, Ruler, Dna, CircuitBoard, Scissors, Ban } from 'lucide-react';
 import { NON_PRINTING_LABEL, isNonPrinting, type SpotColor } from '../../services/print/types';
 import { defaultSpecFor } from '../../services/print/products';
 import { vehiclePlacements, type WrapJob } from '../../services/print/wrap';
@@ -73,7 +73,17 @@ import { classifyTelaAsset, instantiateTelaTemplate, makeShapeObject, TELA_CREAT
 import { answerLayoutForObject, findTelaLayoutMatch, makeAnswerGuide, makeTelaQuestionField, rememberApprovedTelaLayout, type TelaQuestionDraft } from '../../services/telaAssignmentEngine';
 import { autoFormatTelaAssignment, type TelaAutoFormatReport } from '../../services/telaAssignmentAutoFormat';
 import { downloadTelaHtml } from '../../services/telaHtmlExport';
-import { downloadTelaBoard, downloadTelaPage, downloadTelaVectorPng, downloadTelaVectorSvg, telaVectorPngBlob } from '../../services/telaPageExport';
+import {
+  downloadTelaAi,
+  downloadTelaBoard,
+  downloadTelaImageRaster,
+  downloadTelaPage,
+  downloadTelaPsd,
+  downloadTelaVectorImage,
+  downloadTelaVectorPng,
+  downloadTelaVectorSvg,
+  telaVectorPngBlob,
+} from '../../services/telaPageExport';
 import { saveImageAsTheme } from '../../services/themeLibrary';
 import { hydrateTelaDomainDoc, syncTelaBaseCellToDomain, syncTelaBaseRowsToDomain, syncTelaNotesToDomain, syncTelaWriterToDomain } from '../../services/telaDomainAdapters';
 import { consolidateTelaTraceObjects, traceBitmapToTela, type TelaTracePreset } from '../../services/telaImageTrace';
@@ -91,6 +101,17 @@ import { PageTypeMenu, pageTypes, type PageTypeHandlers } from './shell/pageType
 import ExportDialog, { type ExportActions } from './shell/ExportDialog';
 import { GenerateMenu, PdfOpenChoice, ShareMenu } from './shell/ShellMenus';
 import { layerCommand, type LayerCommand } from '../../services/tela/studio/linking';
+import {
+  clearImageLayerStyle,
+  clearVectorLayerStyle,
+  copyImageLayerStyle,
+  copyVectorLayerStyle,
+  countImageLayerEffects,
+  countVectorEffects,
+  pasteImageLayerStyle,
+  pasteVectorLayerStyle,
+  type LayerStyleClipboard,
+} from '../../services/tela/layerStyleUtils';
 import { useAriaSurface } from '../../services/aria/useAriaSurface';
 import { normalizeDesignReferenceStudy, studyToTelaTemplate } from '../../services/aria/designReferenceStudy';
 import TelaGrid, { cellKey, type TelaBaseLite, type TelaFormulaContext } from './TelaGrid';
@@ -509,6 +530,43 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [posture, setPosture] = useState<Posture>('STUDIO');
   const [studioDocView, setStudioDocView] = useState<'focus' | 'continuous'>('focus');
   const [studioRightTab, setStudioRightTab] = useState<'layers' | 'pages' | 'comic'>('layers');
+  const [layersPanelWidth, setLayersPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('tutto.layersPanel.width'));
+      if (Number.isFinite(saved) && saved >= 248 && saved <= 560) return saved;
+    } catch { /* ignore */ }
+    return 304;
+  });
+  const [resizingLayersPanel, setResizingLayersPanel] = useState(false);
+  const [styleClipboard, setStyleClipboard] = useState<LayerStyleClipboard | null>(null);
+  const [openFxLayerId, setOpenFxLayerId] = useState<string | null>(null);
+  const [styleToast, setStyleToast] = useState<string | null>(null);
+  const styleToastTimer = useRef<number | null>(null);
+  const flashStyleToast = useCallback((msg: string) => {
+    setStyleToast(msg);
+    if (styleToastTimer.current) window.clearTimeout(styleToastTimer.current);
+    styleToastTimer.current = window.setTimeout(() => setStyleToast(null), 2200);
+  }, []);
+  const startLayersPanelResize = useCallback((e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = layersPanelWidth;
+    setResizingLayersPanel(true);
+    let latestW = startW;
+    const onMove = (ev: PointerEvent) => {
+      latestW = Math.max(248, Math.min(560, Math.round(startW + (startX - ev.clientX))));
+      setLayersPanelWidth(latestW);
+    };
+    const onUp = () => {
+      setResizingLayersPanel(false);
+      try { localStorage.setItem('tutto.layersPanel.width', String(latestW)); } catch { /* ignore */ }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [layersPanelWidth]);
   // First visit opens in Simple view: Select, Text and Layers up front, every other tool tucked
   // behind "More tools" (nothing removed). "All tools" switches for good. The choice lives on the
   // account (users/{uid}/prefs/tela) so it follows the user; localStorage paints first and covers
@@ -2121,9 +2179,13 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       objectLabel: `Text Box Layer ${textBoxNum}`,
       x: Math.round(targetFrame.w * 0.08) + ((textBoxNum - 1) % 4) * 18,
       y: 120 + ((textBoxNum - 1) % 4) * 18,
-      w: Math.min(380, Math.round(targetFrame.w * 0.84)),
-      h: 170,
+      w: Math.min(280, Math.round(targetFrame.w * 0.84)),
+      h: 64,
       fill: typeDefaults.fill,
+      stroke: 'none',
+      strokeWidth: 0,
+      rotation: 0,
+      opacity: 1,
       fontSize: typeDefaults.fontSize,
       fontFamily: typeDefaults.fontFamily,
       fontWeight: typeDefaults.fontWeight,
@@ -2134,17 +2196,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       letterSpacing: typeDefaults.letterSpacing,
       textTransform: typeDefaults.textTransform,
       wrap: true,
-      backgroundColor: '#FFFFFF',
-      padding: 16,
-      rx: 8,
-      shadowColor: 'rgba(0,0,0,0.12)',
-      shadowBlur: 14,
-      shadowOffsetY: 4,
-      blocks: [
-        { id: uid('blk'), kind: 'h2', text: 'Typography & Text Box' },
-        { id: uid('blk'), kind: 'p', text: 'Double-click inside this text box to freely type, edit, and format text.' },
-      ],
-      text: 'Typography & Text Box\nDouble-click inside this text box to freely type, edit, and format text.',
+      backgroundColor: 'transparent',
+      padding: 4,
+      rx: 0,
+      text: 'Type text…',
     };
 
     dispatchOp({
@@ -2154,6 +2209,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     });
     setActiveFrameId(targetFrame.id);
     setStudioSel(boxId);
+    setTextEditRequest({ id: boxId, nonce: Date.now() });
+    setEditingText(boxId);
     setStudioRightTab('layers');
   };
 
@@ -2707,101 +2764,278 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     dispatchOp({ type: 'ADD_IMAGE_LAYER', deviceId, layer }); setStudioSel(layer.id); return layer;
   };
 
+  const handleCopyVectorStyle = useCallback((object: TelaVectorObject) => {
+    setStyleClipboard(copyVectorLayerStyle(object));
+    flashStyleToast(`Copied Layer Style from "${object.objectLabel || object.text?.slice(0, 18) || object.kind}"`);
+  }, [flashStyleToast]);
+
+  const handlePasteVectorStyle = useCallback((deviceId: string, ids: string[], mode: 'effects' | 'appearance' = 'effects') => {
+    if (!styleClipboard || !ids.length) return;
+    const dev = docRef.current?.devices[deviceId];
+    if (!dev || dev.type !== 'VECTOR') return;
+    const patches: Record<string, Partial<TelaVectorObject>> = {};
+    for (const id of ids) {
+      const target = dev.objects.find(o => o.id === id);
+      if (target) patches[id] = pasteVectorLayerStyle(target, styleClipboard, mode);
+    }
+    if (!Object.keys(patches).length) return;
+    dispatchOp({
+      type: 'EDIT_VECTOR_DEVICE',
+      deviceId,
+      patches,
+      label: mode === 'appearance' ? 'Paste Full Appearance' : 'Paste Layer Style',
+    });
+    flashStyleToast(
+      mode === 'appearance'
+        ? `Pasted appearance to ${Object.keys(patches).length} layer${Object.keys(patches).length > 1 ? 's' : ''}`
+        : `Pasted Layer Style to ${Object.keys(patches).length} layer${Object.keys(patches).length > 1 ? 's' : ''}`,
+    );
+  }, [styleClipboard, dispatchOp, flashStyleToast]);
+
+  const handleClearVectorStyle = useCallback((deviceId: string, ids: string[]) => {
+    const dev = docRef.current?.devices[deviceId];
+    if (!dev || dev.type !== 'VECTOR' || !ids.length) return;
+    const patches: Record<string, Partial<TelaVectorObject>> = {};
+    for (const id of ids) {
+      const target = dev.objects.find(o => o.id === id);
+      if (target) patches[id] = clearVectorLayerStyle(target);
+    }
+    dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId, patches, label: 'Clear Layer Style' });
+    flashStyleToast('Cleared Layer Style');
+  }, [dispatchOp, flashStyleToast]);
+
+  const handleCopyImageStyle = useCallback((layer: TelaImageLayer) => {
+    setStyleClipboard(copyImageLayerStyle(layer));
+    flashStyleToast(`Copied Layer Style from "${layer.name || 'Image Layer'}"`);
+  }, [flashStyleToast]);
+
+  const handlePasteImageStyle = useCallback((deviceId: string, ids: string[]) => {
+    if (!styleClipboard || !ids.length) return;
+    const dev = docRef.current?.devices[deviceId];
+    if (!dev || dev.type !== 'IMAGE') return;
+    const ops: TelaOp[] = [];
+    for (const id of ids) {
+      const target = dev.layers.find(l => l.id === id);
+      if (target) ops.push({ type: 'UPDATE_IMAGE_LAYER', deviceId, layerId: id, patch: pasteImageLayerStyle(target, styleClipboard) });
+    }
+    if (!ops.length) return;
+    dispatchOp(ops.length === 1 ? ops[0] : { type: 'BATCH', ops, label: 'Paste Layer Style' });
+    flashStyleToast(`Pasted Layer Style to ${ops.length} image layer${ops.length > 1 ? 's' : ''}`);
+  }, [styleClipboard, dispatchOp, flashStyleToast]);
+
+  const handleClearImageStyle = useCallback((deviceId: string, ids: string[]) => {
+    const dev = docRef.current?.devices[deviceId];
+    if (!dev || dev.type !== 'IMAGE' || !ids.length) return;
+    const ops: TelaOp[] = [];
+    for (const id of ids) {
+      const target = dev.layers.find(l => l.id === id);
+      if (target) ops.push({ type: 'UPDATE_IMAGE_LAYER', deviceId, layerId: id, patch: clearImageLayerStyle(target) });
+    }
+    if (ops.length) dispatchOp(ops.length === 1 ? ops[0] : { type: 'BATCH', ops, label: 'Clear Layer Style' });
+    flashStyleToast('Cleared Layer Style');
+  }, [dispatchOp, flashStyleToast]);
+
+  const alignVectorObjects = useCallback((deviceId: string, ids: string[], how: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') => {
+    const dev = docRef.current?.devices[deviceId];
+    if (!dev || dev.type !== 'VECTOR' || !ids.length) return;
+    const targets = dev.objects.filter(o => ids.includes(o.id));
+    if (!targets.length) return;
+    const bounds = targets.map(o => ({ o, b: objBounds(o) }));
+    const refBox = targets.length === 1
+      ? { x: 0, y: 0, w: dev.width, h: dev.height }
+      : {
+          x: Math.min(...bounds.map(t => t.b.x)),
+          y: Math.min(...bounds.map(t => t.b.y)),
+          w: Math.max(...bounds.map(t => t.b.x + t.b.w)) - Math.min(...bounds.map(t => t.b.x)),
+          h: Math.max(...bounds.map(t => t.b.y + t.b.h)) - Math.min(...bounds.map(t => t.b.y)),
+        };
+    const patches: Record<string, Partial<TelaVectorObject>> = {};
+    for (const { o, b } of bounds) {
+      let dx = 0, dy = 0;
+      if (how === 'left') dx = refBox.x - b.x;
+      if (how === 'center') dx = refBox.x + refBox.w / 2 - (b.x + b.w / 2);
+      if (how === 'right') dx = refBox.x + refBox.w - (b.x + b.w);
+      if (how === 'top') dy = refBox.y - b.y;
+      if (how === 'middle') dy = refBox.y + refBox.h / 2 - (b.y + b.h / 2);
+      if (how === 'bottom') dy = refBox.y + refBox.h - (b.y + b.h);
+      if (dx || dy) {
+        patches[o.id] = {
+          x: Math.round(o.x + dx),
+          y: Math.round(o.y + dy),
+          ...(o.points ? { points: o.points.map((v, i) => v + (i % 2 === 0 ? dx : dy)) } : {}),
+        };
+      }
+    }
+    if (Object.keys(patches).length) {
+      dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId, patches, label: `Align ${how}` });
+    }
+  }, [dispatchOp]);
+
   const vectorContextMenu = useContextMenu<{ deviceId: string; object: TelaVectorObject }>(ctx => {
     const device = docRef.current?.devices[ctx.deviceId];
-    const objects = device?.type === 'VECTOR' ? device.objects : [];
+    const vecDev = device?.type === 'VECTOR' ? device : null;
+    const objects = vecDev ? vecDev.objects : [];
     const index = objects.findIndex(o => o.id === ctx.object.id);
+    const activeIds = studioSelIds.includes(ctx.object.id) ? studioSelIds : [ctx.object.id];
     const flyingRef: FlyingRef = { kind: ctx.object.kind === 'TEXT' ? 'vector-text' : 'vector-shape', deviceId: ctx.deviceId, objectId: ctx.object.id };
+    const isText = ctx.object.kind === 'TEXT';
+    const textHasBg = isText && !!(ctx.object.backgroundColor && ctx.object.backgroundColor !== 'transparent' && ctx.object.backgroundColor !== 'none');
+    const fxCount = countVectorEffects(ctx.object);
+    const hasClearableStyle = fxCount > 0 || (ctx.object.blendMode && ctx.object.blendMode !== 'normal');
+    const runLayerCmd = (cmd: LayerCommand) => {
+      if (!vecDev) return;
+      const r = layerCommand(cmd, vecDev.objects, vecDev.studio, activeIds);
+      if (r) {
+        dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: ctx.deviceId, objects: r.objects, studio: r.studio, label: r.label });
+        if (r.select) setStudioSelection(r.select);
+      }
+    };
+    const flipObject = (axis: 'h' | 'v') => {
+      const o = ctx.object;
+      if (o.points && o.points.length >= 2) {
+        const b = objBounds(o);
+        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        const pts = o.points.map((v, i) => (axis === 'h' ? (i % 2 === 0 ? 2 * cx - v : v) : (i % 2 === 1 ? 2 * cy - v : v)));
+        dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: o.id, patch: { points: pts } });
+      } else {
+        dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: o.id, patch: { rotation: ((o.rotation || 0) + 180) % 360 } });
+      }
+    };
+
     return [
-      { kind: 'header', label: ctx.object.objectLabel || (ctx.object.kind === 'TEXT' ? ctx.object.text || 'Text' : ctx.object.kind), swatch: ctx.object.fill !== 'none' ? ctx.object.fill : ctx.object.stroke },
-      { id: 'edit', label: 'Edit in place', icon: <MousePointerClick size={15}/>, onSelect: () => { setStudioSel(ctx.object.id); setFlying({ ref: flyingRef, anchor: { x: Math.max(16, window.innerWidth - 330), y: 110 } }); } },
-      { id: 'duplicate', label: 'Duplicate', shortcut: 'Ctrl+D', icon: <CopyPlus size={15}/>, onSelect: () => duplicateVectorObject(ctx.deviceId, ctx.object) },
+      { kind: 'header', label: ctx.object.objectLabel || (isText ? (ctx.object.text?.split('\n')[0] || 'Text Box') : ctx.object.kind), swatch: ctx.object.fill !== 'none' ? ctx.object.fill : ctx.object.stroke },
+      ...(isText ? [
+        { id: 'edit-text', label: 'Edit Text', shortcut: 'Double-click', icon: <Type size={15}/>, onSelect: () => { setStudioSel(ctx.object.id); setEditingText(ctx.object.id); setTextEditRequest({ id: ctx.object.id, nonce: Date.now() }); } },
+        { id: 'toggle-text-bg', label: textHasBg ? 'Turn Off Text Box Background' : 'Add Text Box Background', icon: textHasBg ? <Ban size={15}/> : <Palette size={15}/>, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { backgroundColor: textHasBg ? 'transparent' : 'rgba(255,255,255,0.96)', padding: textHasBg ? 4 : Math.max(12, ctx.object.padding || 12), rx: textHasBg ? 0 : (ctx.object.rx || 8), shadow: textHasBg ? undefined : ctx.object.shadow } }) },
+        { kind: 'separator' as const },
+      ] : []),
+      { id: 'fx', label: fxCount > 0 ? `Layer Effects (fx · ${fxCount})…` : 'Layer Effects (fx)…', icon: <Sparkles size={15}/>, onSelect: () => { setStudioRightTab('layers'); setStudioSel(ctx.object.id); setOpenFxLayerId(ctx.object.id); } },
+      { id: 'copy-style', label: 'Copy Layer Style', shortcut: 'Ctrl+Alt+C', icon: <ClipboardCopy size={15}/>, onSelect: () => handleCopyVectorStyle(ctx.object) },
+      { id: 'paste-style', label: activeIds.length > 1 ? `Paste Layer Style (${activeIds.length} layers)` : 'Paste Layer Style', shortcut: 'Ctrl+Alt+V', icon: <ClipboardPaste size={15}/>, disabled: !styleClipboard, onSelect: () => handlePasteVectorStyle(ctx.deviceId, activeIds, 'effects') },
+      { id: 'paste-appearance', label: 'Paste Full Appearance (Fill, Stroke & Type)', icon: <Palette size={15}/>, disabled: !styleClipboard || styleClipboard.sourceKind !== 'VECTOR', onSelect: () => handlePasteVectorStyle(ctx.deviceId, activeIds, 'appearance') },
+      { id: 'clear-style', label: 'Clear Layer Style', icon: <RotateCcw size={15}/>, disabled: !hasClearableStyle, onSelect: () => handleClearVectorStyle(ctx.deviceId, activeIds) },
+      { kind: 'separator' },
+      { id: 'cut', label: 'Cut', shortcut: 'Ctrl+X', icon: <Scissors size={15}/>, onSelect: () => { vectorClipboard.current = structuredClone(ctx.object); dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id }); setStudioSel(null); } },
       { id: 'copy', label: 'Copy', shortcut: 'Ctrl+C', icon: <Copy size={15}/>, onSelect: () => { vectorClipboard.current = structuredClone(ctx.object); } },
       { id: 'paste', label: 'Paste', shortcut: 'Ctrl+V', icon: <Clipboard size={15}/>, disabled: !vectorClipboard.current, onSelect: () => { if (vectorClipboard.current) duplicateVectorObject(ctx.deviceId, vectorClipboard.current, 24); } },
+      { id: 'paste-in-place', label: 'Paste in Place', shortcut: 'Ctrl+Shift+V', icon: <Clipboard size={15}/>, disabled: !vectorClipboard.current, onSelect: () => { if (vectorClipboard.current) duplicateVectorObject(ctx.deviceId, vectorClipboard.current, 0); } },
+      { id: 'duplicate', label: 'Duplicate Layer', shortcut: 'Ctrl+D', icon: <CopyPlus size={15}/>, onSelect: () => duplicateVectorObject(ctx.deviceId, ctx.object) },
+      { id: 'rename', label: 'Rename Layer…', icon: <PenLine size={15}/>, onSelect: () => { const next = window.prompt('Layer name', ctx.object.objectLabel || (isText ? ctx.object.text?.slice(0, 32) : ctx.object.kind) || ''); if (next !== null) dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { objectLabel: next.trim() || undefined } }); } },
+      { id: 'edit', label: 'Quick Properties Popup', icon: <MousePointerClick size={15}/>, onSelect: () => { setStudioSel(ctx.object.id); setFlying({ ref: flyingRef, anchor: { x: Math.max(16, window.innerWidth - 330), y: 110 } }); } },
       { kind: 'separator' },
+      { id: 'layer-org', label: 'Group, Mask & Link', icon: <Group size={15}/>, submenu: [
+        { id: 'group', label: 'Group into Folder', shortcut: 'Ctrl+G', icon: <Group size={14}/>, onSelect: () => runLayerCmd('group') },
+        { id: 'ungroup', label: 'Ungroup', shortcut: 'Ctrl+Shift+G', icon: <Ungroup size={14}/>, disabled: !ctx.object.groupId, onSelect: () => runLayerCmd('ungroup') },
+        { id: 'clip', label: 'Create Clipping Mask', shortcut: 'Ctrl+7', icon: <Crop size={14}/>, disabled: activeIds.length < 2, onSelect: () => runLayerCmd('clip') },
+        { id: 'link', label: 'Link Selected Layers', icon: <Link2 size={14}/>, disabled: activeIds.length < 2, onSelect: () => runLayerCmd('link') },
+        { id: 'unlink', label: 'Unlink Layers', icon: <Unlink size={14}/>, disabled: !ctx.object.linkId, onSelect: () => runLayerCmd('unlink') },
+        { id: 'linked-copy', label: 'Create Linked Copy', shortcut: 'Ctrl+Alt+D', icon: <Copy size={14}/>, onSelect: () => runLayerCmd('copy') },
+      ] },
+      { id: 'align', label: 'Align', icon: <Grid3X3 size={15}/>, submenu: [
+        { id: 'align-left', label: 'Align Left', onSelect: () => alignVectorObjects(ctx.deviceId, activeIds, 'left') },
+        { id: 'align-center', label: 'Align Horizontal Center', onSelect: () => alignVectorObjects(ctx.deviceId, activeIds, 'center') },
+        { id: 'align-right', label: 'Align Right', onSelect: () => alignVectorObjects(ctx.deviceId, activeIds, 'right') },
+        { kind: 'separator' },
+        { id: 'align-top', label: 'Align Top', onSelect: () => alignVectorObjects(ctx.deviceId, activeIds, 'top') },
+        { id: 'align-middle', label: 'Align Vertical Middle', onSelect: () => alignVectorObjects(ctx.deviceId, activeIds, 'middle') },
+        { id: 'align-bottom', label: 'Align Bottom', onSelect: () => alignVectorObjects(ctx.deviceId, activeIds, 'bottom') },
+      ] },
       { id: 'transform', label: 'Transform', icon: <Scan size={15}/>, submenu: [
-        { id: 'flip-h', label: 'Flip horizontal', onSelect: () => {
-          const cx = ('x' in ctx.object && typeof ctx.object.x === 'number' && 'width' in ctx.object && typeof ctx.object.width === 'number')
-            ? ctx.object.x + ctx.object.width / 2
-            : ('cx' in ctx.object && typeof ctx.object.cx === 'number') ? ctx.object.cx : 0;
-          dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: {
-            transform: `scale(-1, 1) translate(${-2 * cx}, 0) ${ctx.object.transform || ''}`.trim()
-          } });
-        } },
-        { id: 'flip-v', label: 'Flip vertical', onSelect: () => {
-          const cy = ('y' in ctx.object && typeof ctx.object.y === 'number' && 'height' in ctx.object && typeof ctx.object.height === 'number')
-            ? ctx.object.y + ctx.object.height / 2
-            : ('cy' in ctx.object && typeof ctx.object.cy === 'number') ? ctx.object.cy : 0;
-          dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: {
-            transform: `scale(1, -1) translate(0, ${-2 * cy}) ${ctx.object.transform || ''}`.trim()
-          } });
-        } },
-        { id: 'rot-90-cw', label: 'Rotate 90° CW', onSelect: () => {
-          dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: {
-            rotation: ((ctx.object.rotation || 0) + 90) % 360
-          } });
-        } },
-        { id: 'rot-90-ccw', label: 'Rotate 90° CCW', onSelect: () => {
-          dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: {
-            rotation: ((ctx.object.rotation || 0) - 90 + 360) % 360
-          } });
-        } },
+        { id: 'rot-90-cw', label: 'Rotate 90° CW', icon: <RotateCw size={14}/>, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { rotation: ((ctx.object.rotation || 0) + 90) % 360 } }) },
+        { id: 'rot-90-ccw', label: 'Rotate 90° CCW', icon: <RotateCcw size={14}/>, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { rotation: ((ctx.object.rotation || 0) - 90 + 360) % 360 } }) },
+        { id: 'rot-180', label: 'Rotate 180°', onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { rotation: ((ctx.object.rotation || 0) + 180) % 360 } }) },
+        { id: 'rot-reset', label: 'Reset Rotation', disabled: !ctx.object.rotation, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { rotation: 0 } }) },
+        { kind: 'separator' },
+        { id: 'flip-h', label: 'Flip Horizontal', icon: <FlipHorizontal size={14}/>, onSelect: () => flipObject('h') },
+        { id: 'flip-v', label: 'Flip Vertical', icon: <FlipVertical size={14}/>, onSelect: () => flipObject('v') },
       ] },
       { id: 'arrange', label: 'Arrange', icon: <Layers size={15}/>, submenu: [
-        { id: 'front', label: 'Bring to front', shortcut: 'Ctrl+Shift+]', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: Math.max(0, objects.length - 1) }) },
-        { id: 'forward', label: 'Bring forward', shortcut: 'Ctrl+]', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: index + 1 }) },
-        { id: 'backward', label: 'Send backward', shortcut: 'Ctrl+[', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: index - 1 }) },
-        { id: 'back', label: 'Send to back', shortcut: 'Ctrl+Shift+[', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: 0 }) },
+        { id: 'front', label: 'Bring to Front', shortcut: 'Ctrl+Shift+]', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: Math.max(0, objects.length - 1) }) },
+        { id: 'forward', label: 'Bring Forward', shortcut: 'Ctrl+]', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: index + 1 }) },
+        { id: 'backward', label: 'Send Backward', shortcut: 'Ctrl+[', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: Math.max(0, index - 1) }) },
+        { id: 'back', label: 'Send to Back', shortcut: 'Ctrl+Shift+[', onSelect: () => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, toIndex: 0 }) },
       ] },
       { kind: 'separator' },
-      { id: 'lock', label: ctx.object.locked ? 'Unlock object' : 'Lock object', shortcut: 'Ctrl+L', icon: <CheckCircle2 size={15}/>, checked: !!ctx.object.locked, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { locked: !ctx.object.locked } }) },
-      { id: 'hide', label: ctx.object.hidden ? 'Show object' : 'Hide object', shortcut: 'Ctrl+3', icon: <Minus size={15}/>, checked: !ctx.object.hidden, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { hidden: !ctx.object.hidden } }) },
+      { id: 'lock', label: ctx.object.locked ? 'Unlock Layer' : 'Lock Layer', shortcut: 'Ctrl+L', icon: ctx.object.locked ? <Unlock size={15}/> : <Lock size={15}/>, checked: !!ctx.object.locked, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { locked: !ctx.object.locked } }) },
+      { id: 'hide', label: ctx.object.hidden ? 'Show Layer' : 'Hide Layer', shortcut: 'Ctrl+3', icon: ctx.object.hidden ? <Eye size={15}/> : <EyeOff size={15}/>, checked: !ctx.object.hidden, onSelect: () => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id, patch: { hidden: !ctx.object.hidden } }) },
       { kind: 'separator' },
-      { id: 'ai-creative', label: 'AI Creative Suite', icon: <Sparkles size={15}/>, submenu: [
-        { id: 'ai-relight', label: '✨ 3D Relight in Cinema Studio', onSelect: () => {
-          setPosture('STUDIO');
-        } },
-        { id: 'ai-enhance', label: '✨ Micro-Texture Detail Upscale', onSelect: () => {
-          setPosture('STUDIO');
-        } },
-        { id: 'ai-vector-forge', label: '✨ Vector Forge Refine Edge', onSelect: () => {
-          if (ctx.object.kind === 'IMAGE') refineSelectedRegion(device as TelaVectorDevice, ctx.object);
-        } }
-      ] },
-      { kind: 'separator' },
-      { id: 'delete', label: 'Delete', shortcut: 'Del', icon: <Trash2 size={15}/>, danger: true, onSelect: () => { dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id }); setStudioSel(null); } },
+      { id: 'delete', label: 'Delete Layer', shortcut: 'Del', icon: <Trash2 size={15}/>, danger: true, onSelect: () => { dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: ctx.deviceId, objectId: ctx.object.id }); setStudioSel(null); } },
     ];
   });
 
   const canvasContextMenu = useContextMenu<{ deviceId: string; point: { x: number; y: number } }>(ctx => {
+    const dev = docRef.current?.devices[ctx.deviceId];
+    const vecDev = dev?.type === 'VECTOR' ? dev : null;
+    const currentBg = vecDev?.backgroundColor || null;
     return [
-      { kind: 'header', label: 'Artboard Actions' },
+      { kind: 'header', label: 'Canvas & Artboard' },
       { id: 'paste-here', label: 'Paste Here', shortcut: 'Ctrl+V', icon: <Clipboard size={15}/>, disabled: !vectorClipboard.current, onSelect: () => {
         if (vectorClipboard.current) {
           const o = structuredClone(vectorClipboard.current);
           o.id = uid('vec');
-          if ('x' in o && typeof o.x === 'number') o.x = Math.round(ctx.point.x);
-          if ('y' in o && typeof o.y === 'number') o.y = Math.round(ctx.point.y);
+          o.x = Math.round(ctx.point.x);
+          o.y = Math.round(ctx.point.y);
           dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: o });
           setStudioSel(o.id);
         }
       } },
+      { id: 'paste-in-place', label: 'Paste in Place', shortcut: 'Ctrl+Shift+V', icon: <Clipboard size={15}/>, disabled: !vectorClipboard.current, onSelect: () => {
+        if (vectorClipboard.current) duplicateVectorObject(ctx.deviceId, vectorClipboard.current, 0);
+      } },
       { id: 'select-all', label: 'Select All', shortcut: 'Ctrl+A', icon: <MousePointer2 size={15}/>, onSelect: () => {
-        const device = docRef.current?.devices[ctx.deviceId];
-        if (device?.type === 'VECTOR') setStudioSelection(device.objects.map(o => o.id));
+        if (vecDev) setStudioSelection(vecDev.objects.map(o => o.id));
       } },
       { id: 'deselect', label: 'Deselect All', shortcut: 'Esc', onSelect: () => {
         setStudioSelection([]);
         setStudioSel(null);
       } },
       { kind: 'separator' },
+      ...(vecDev ? [{
+        id: 'canvas-bg',
+        label: 'Canvas Background',
+        icon: <Palette size={15}/>,
+        submenu: [
+          { id: 'bg-transparent', label: 'Transparent (Checkerboard)', checked: !currentBg || currentBg === 'transparent', onSelect: () => dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: ctx.deviceId, backgroundColor: null, label: 'Transparent background' }) },
+          { id: 'bg-white', label: 'Solid White (#FFFFFF)', checked: currentBg === '#FFFFFF', onSelect: () => dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: ctx.deviceId, backgroundColor: '#FFFFFF', label: 'White background' }) },
+          { id: 'bg-paper', label: 'Warm Studio Paper (#F7F5FA)', checked: currentBg === '#F7F5FA', onSelect: () => dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: ctx.deviceId, backgroundColor: '#F7F5FA', label: 'Paper background' }) },
+          { id: 'bg-dark', label: 'Plajah Dark (#120D1C)', checked: currentBg === '#120D1C', onSelect: () => dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: ctx.deviceId, backgroundColor: '#120D1C', label: 'Dark background' }) },
+        ],
+      }] : []),
+      { id: 'quick-insert', label: 'Insert Object Here', icon: <Plus size={15}/>, submenu: [
+        { id: 'ins-text', label: 'Text Box', shortcut: 'T', icon: <Type size={14}/>, onSelect: () => {
+          const id = uid('obj');
+          dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: {
+            id, kind: 'TEXT', x: Math.round(ctx.point.x), y: Math.round(ctx.point.y), w: 280, h: 64,
+            fill: '#1B1523', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1,
+            text: 'Type text…', fontSize: 20, fontFamily: 'Inter, system-ui, sans-serif', fontWeight: 400,
+            lineHeight: 1.4, textAlign: 'left', wrap: true, backgroundColor: 'transparent', padding: 4, rx: 0,
+          } });
+          setStudioSel(id);
+          setEditingText(id);
+        } },
+        { id: 'ins-rect', label: 'Rectangle', shortcut: 'R', icon: <Square size={14}/>, onSelect: () => {
+          const id = uid('obj');
+          dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: {
+            id, kind: 'RECT', x: Math.round(ctx.point.x - 70), y: Math.round(ctx.point.y - 45), w: 140, h: 90, rx: 8,
+            fill: '#6B0099', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1,
+          } });
+          setStudioSel(id);
+        } },
+        { id: 'ins-circle', label: 'Ellipse / Circle', shortcut: 'E', icon: <Circle size={14}/>, onSelect: () => {
+          const id = uid('obj');
+          dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: {
+            id, kind: 'ELLIPSE', x: Math.round(ctx.point.x - 55), y: Math.round(ctx.point.y - 55), w: 110, h: 110,
+            fill: '#D40055', stroke: 'none', strokeWidth: 0, rotation: 0, opacity: 1,
+          } });
+          setStudioSel(id);
+        } },
+      ] },
       { id: 'view', label: 'View & Zoom', icon: <ZoomIn size={15}/>, submenu: [
         { id: 'zoom-100', label: 'Zoom 100%', shortcut: 'Ctrl+1', onSelect: () => setStudioZoom(1.0) },
         { id: 'zoom-fit', label: 'Fit Viewport', shortcut: 'Ctrl+0', onSelect: () => {
           const device = docRef.current?.devices[ctx.deviceId];
           const el = studioScrollRef.current;
           if (!el || (device?.type !== 'VECTOR' && device?.type !== 'IMAGE')) return;
-          // Leaves room for the stage padding and rulers around the canvas.
           setStudioZoom(Math.max(.1, Math.min(4, (el.clientWidth - 96) / device.width, (el.clientHeight - 116) / device.height)));
         } },
       ] },
@@ -2815,24 +3049,6 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         { id: 'clear-guides', label: 'Clear All Guides', danger: true, onSelect: () => setStudioGuides({ x: [], y: [] }) },
       ] },
       { kind: 'separator' },
-      { id: 'quick-insert', label: 'Insert Object', icon: <Plus size={15}/>, submenu: [
-        { id: 'ins-rect', label: 'Rectangle', shortcut: 'R', icon: <Square size={14}/>, onSelect: () => {
-          dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: {
-            id: uid('vec'), kind: 'RECT', x: Math.round(ctx.point.x - 60), y: Math.round(ctx.point.y - 40), width: 120, height: 80, rx: 0, ry: 0, fill: '#00DAF3', stroke: 'none', strokeWidth: 0, opacity: 1, visible: true
-          } });
-        } },
-        { id: 'ins-circle', label: 'Ellipse / Circle', shortcut: 'E', icon: <Circle size={14}/>, onSelect: () => {
-          dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: {
-            id: uid('vec'), kind: 'ELLIPSE', cx: Math.round(ctx.point.x), cy: Math.round(ctx.point.y), rx: 50, ry: 50, fill: '#D40055', stroke: 'none', strokeWidth: 0, opacity: 1, visible: true
-          } });
-        } },
-        { id: 'ins-text', label: 'Text Block', shortcut: 'T', icon: <Type size={14}/>, onSelect: () => {
-          dispatchOp({ type: 'ADD_VECTOR_OBJECT', deviceId: ctx.deviceId, object: {
-            id: uid('vec'), kind: 'TEXT', x: Math.round(ctx.point.x), y: Math.round(ctx.point.y), text: 'Heading', fontSize: 24, fontFamily: 'Inter', fontWeight: 'bold', fill: '#ffffff', stroke: 'none', strokeWidth: 0, opacity: 1, visible: true
-          } });
-        } },
-      ] },
-      { kind: 'separator' },
       { id: 'writing-studio', label: 'Screenplay & Writing Desk (Lorea)', icon: <FileText size={15}/>, onSelect: () => setWritingStudioOpen(true) },
     ];
   });
@@ -2841,28 +3057,37 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     const device = docRef.current?.devices[ctx.deviceId]; const layers = device?.type === 'IMAGE' ? device.layers : [];
     const groups = device?.type === 'IMAGE' ? (device.groups || []) : [];
     const index = layers.findIndex(l => l.id === ctx.layer.id);
+    const activeIds = studioSelIds.includes(ctx.layer.id) ? studioSelIds : [ctx.layer.id];
+    const fxCount = countImageLayerEffects(ctx.layer);
     return [
       { kind: 'header', label: ctx.layer.name || 'Image layer' },
-      { id: 'edit', label: 'Layer controls', icon: <MousePointerClick size={15}/>, onSelect: () => setStudioSel(ctx.layer.id) },
-      { id: 'duplicate', label: 'Duplicate layer', shortcut: 'Ctrl+J', icon: <CopyPlus size={15}/>, onSelect: () => duplicateImageLayer(ctx.deviceId, ctx.layer) },
-      { id: 'copy', label: 'Copy layer', shortcut: 'Ctrl+C', icon: <Copy size={15}/>, onSelect: () => { imageClipboard.current = structuredClone(ctx.layer); } },
-      { id: 'paste', label: 'Paste layer', shortcut: 'Ctrl+V', icon: <Clipboard size={15}/>, disabled: !imageClipboard.current, onSelect: () => { if (imageClipboard.current) duplicateImageLayer(ctx.deviceId, imageClipboard.current, 24); } },
+      { id: 'fx', label: fxCount > 0 ? `Layer Effects (fx · ${fxCount})…` : 'Layer Effects (fx)…', icon: <Sparkles size={15}/>, onSelect: () => { setStudioRightTab('layers'); setStudioSel(ctx.layer.id); setOpenFxLayerId(ctx.layer.id); } },
+      { id: 'copy-style', label: 'Copy Layer Style', shortcut: 'Ctrl+Alt+C', icon: <ClipboardCopy size={15}/>, onSelect: () => handleCopyImageStyle(ctx.layer) },
+      { id: 'paste-style', label: activeIds.length > 1 ? `Paste Layer Style (${activeIds.length} layers)` : 'Paste Layer Style', shortcut: 'Ctrl+Alt+V', icon: <ClipboardPaste size={15}/>, disabled: !styleClipboard, onSelect: () => handlePasteImageStyle(ctx.deviceId, activeIds) },
+      { id: 'clear-style', label: 'Clear Layer Style', icon: <RotateCcw size={15}/>, disabled: fxCount === 0 && ctx.layer.blend === 'normal', onSelect: () => handleClearImageStyle(ctx.deviceId, activeIds) },
       { kind: 'separator' },
-      { id: 'visible', label: ctx.layer.visible ? 'Hide layer' : 'Show layer', checked: ctx.layer.visible, onSelect: () => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { visible: !ctx.layer.visible } }) },
-      { id: 'smart-cutout', label: 'Smart cutout · on device', icon: <Sparkles size={15}/>, onSelect: () => void smartCutoutImageLayer(ctx.deviceId, ctx.layer) },
-      { id: 'group', label: 'Group / matte', submenu: [
-        { id: 'new-group', label: 'New group from layer', onSelect: () => { const id = uid('group'); dispatchOp({ type: 'ADD_IMAGE_GROUP', deviceId: ctx.deviceId, group: { id, name: `${ctx.layer.name || 'Layer'} group`, visible: true, opacity: 1, blend: 'normal' } }); dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { groupId: id } }); } },
+      { id: 'cut', label: 'Cut Layer', shortcut: 'Ctrl+X', icon: <Scissors size={15}/>, onSelect: () => { imageClipboard.current = structuredClone(ctx.layer); dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id }); setStudioSel(null); } },
+      { id: 'copy', label: 'Copy Layer', shortcut: 'Ctrl+C', icon: <Copy size={15}/>, onSelect: () => { imageClipboard.current = structuredClone(ctx.layer); } },
+      { id: 'paste', label: 'Paste Layer', shortcut: 'Ctrl+V', icon: <Clipboard size={15}/>, disabled: !imageClipboard.current, onSelect: () => { if (imageClipboard.current) duplicateImageLayer(ctx.deviceId, imageClipboard.current, 24); } },
+      { id: 'duplicate', label: 'Duplicate Layer', shortcut: 'Ctrl+J', icon: <CopyPlus size={15}/>, onSelect: () => duplicateImageLayer(ctx.deviceId, ctx.layer) },
+      { id: 'rename', label: 'Rename Layer…', icon: <PenLine size={15}/>, onSelect: () => { const next = window.prompt('Layer name', ctx.layer.name || 'Layer'); if (next !== null) dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { name: next.trim() || ctx.layer.name } }); } },
+      { id: 'edit', label: 'Layer Controls', icon: <MousePointerClick size={15}/>, onSelect: () => setStudioSel(ctx.layer.id) },
+      { kind: 'separator' },
+      { id: 'visible', label: ctx.layer.visible ? 'Hide Layer' : 'Show Layer', icon: ctx.layer.visible ? <EyeOff size={15}/> : <Eye size={15}/>, checked: ctx.layer.visible, onSelect: () => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { visible: !ctx.layer.visible } }) },
+      { id: 'smart-cutout', label: 'Smart Cutout · on device', icon: <Sparkles size={15}/>, onSelect: () => void smartCutoutImageLayer(ctx.deviceId, ctx.layer) },
+      { id: 'group', label: 'Group / Folder', icon: <Folder size={15}/>, submenu: [
+        { id: 'new-group', label: 'New Folder from Layer', onSelect: () => { const id = uid('group'); dispatchOp({ type: 'ADD_IMAGE_GROUP', deviceId: ctx.deviceId, group: { id, name: `${ctx.layer.name || 'Layer'} folder`, visible: true, opacity: 1, blend: 'normal' } }); dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { groupId: id } }); } },
         ...(groups.map(group => ({ id: `group-${group.id}`, label: `Move to ${group.name}`, checked: ctx.layer.groupId === group.id, onSelect: () => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { groupId: group.id } }) }))),
-        ...(ctx.layer.groupId ? [{ id: 'ungroup', label: 'Remove from group', onSelect: () => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { groupId: undefined } }) }] : []),
+        ...(ctx.layer.groupId ? [{ id: 'ungroup', label: 'Remove from Folder', onSelect: () => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, patch: { groupId: undefined } }) }] : []),
       ] },
-      { id: 'arrange', label: 'Arrange', submenu: [
-        { id: 'front', label: 'Bring to front', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: Math.max(0, layers.length - 1) }) },
-        { id: 'forward', label: 'Bring forward', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: index + 1 }) },
-        { id: 'backward', label: 'Send backward', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: index - 1 }) },
-        { id: 'back', label: 'Send to back', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: 0 }) },
+      { id: 'arrange', label: 'Arrange', icon: <Layers size={15}/>, submenu: [
+        { id: 'front', label: 'Bring to Front', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: Math.max(0, layers.length - 1) }) },
+        { id: 'forward', label: 'Bring Forward', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: index + 1 }) },
+        { id: 'backward', label: 'Send Backward', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: Math.max(0, index - 1) }) },
+        { id: 'back', label: 'Send to Back', onSelect: () => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id, toIndex: 0 }) },
       ] },
       { kind: 'separator' },
-      { id: 'delete', label: 'Delete layer', icon: <Trash2 size={15}/>, shortcut: 'Del', danger: true, onSelect: () => { dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id }); setStudioSel(null); } },
+      { id: 'delete', label: 'Delete Layer', icon: <Trash2 size={15}/>, shortcut: 'Del', danger: true, onSelect: () => { dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: ctx.deviceId, layerId: ctx.layer.id }); setStudioSel(null); } },
     ];
   });
 
@@ -2895,6 +3120,35 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       }
       if (event.key === 'Escape') { setStudioSel(null); setStudioTool('select'); setFlying(null); return; }
 
+      if (mod && event.altKey && key === 'c' && studioSel) {
+        event.preventDefault();
+        if (focus.type === 'VECTOR') {
+          const object = focus.objects.find(o => o.id === studioSel);
+          if (object) handleCopyVectorStyle(object);
+        } else {
+          const layer = focus.layers.find(l => l.id === studioSel);
+          if (layer) handleCopyImageStyle(layer);
+        }
+        return;
+      }
+      if (mod && event.altKey && key === 'v' && styleClipboard) {
+        event.preventDefault();
+        const ids = studioSelIds.length ? studioSelIds : (studioSel ? [studioSel] : []);
+        if (focus.type === 'VECTOR') handlePasteVectorStyle(focus.id, ids, 'effects');
+        else handlePasteImageStyle(focus.id, ids);
+        return;
+      }
+      if (mod && key === 'x' && studioSel) {
+        event.preventDefault();
+        if (focus.type === 'VECTOR') {
+          const object = focus.objects.find(o => o.id === studioSel);
+          if (object) { vectorClipboard.current = structuredClone(object); dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: focus.id, objectId: object.id }); setStudioSel(null); }
+        } else {
+          const layer = focus.layers.find(l => l.id === studioSel);
+          if (layer) { imageClipboard.current = structuredClone(layer); dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: focus.id, layerId: layer.id }); setStudioSel(null); }
+        }
+        return;
+      }
       if (mod && key === 'c' && studioSel) {
         if (focus.type === 'VECTOR') {
           const object = focus.objects.find(o => o.id === studioSel); if (object) vectorClipboard.current = structuredClone(object);
@@ -2904,8 +3158,9 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         return;
       }
       if (mod && key === 'v') {
-        if (focus.type === 'VECTOR' && vectorClipboard.current) { event.preventDefault(); duplicateVectorObject(focus.id, vectorClipboard.current, 24); }
-        if (focus.type === 'IMAGE' && imageClipboard.current) { event.preventDefault(); duplicateImageLayer(focus.id, imageClipboard.current, 24); }
+        const offset = event.shiftKey ? 0 : 24;
+        if (focus.type === 'VECTOR' && vectorClipboard.current) { event.preventDefault(); duplicateVectorObject(focus.id, vectorClipboard.current, offset); }
+        if (focus.type === 'IMAGE' && imageClipboard.current) { event.preventDefault(); duplicateImageLayer(focus.id, imageClipboard.current, offset); }
         return;
       }
       if (mod && ((focus.type === 'VECTOR' && key === 'd') || (focus.type === 'IMAGE' && key === 'j'))) {
@@ -2928,7 +3183,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     };
     window.addEventListener('keydown', onStudioKey);
     return () => window.removeEventListener('keydown', onStudioKey);
-  }, [posture, studioDevId, studioSel, studioSelIds, studioTool, dispatchOp, setStudioSelection, setStudioSel]);
+  }, [posture, studioDevId, studioSel, studioSelIds, studioTool, dispatchOp, setStudioSelection, setStudioSel, styleClipboard, handleCopyVectorStyle, handlePasteVectorStyle, handleCopyImageStyle, handlePasteImageStyle]);
 
   // Frame dragging by its chrome.
   const dragState = useRef<{ id: string; px: number; py: number; fx: number; fy: number } | null>(null);
@@ -4118,7 +4373,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     : 'Saved';
 
   const openEmbedDemo = () => { const cur = docRef.current; if (cur) void saveTelaDoc(cur); window.dispatchEvent(new CustomEvent('plajah:openTelaEmbedDemo', { detail: { docId: cur?.id } })); };
-  const topBtn = 'inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[.78rem] font-semibold text-white/80 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] transition-colors shrink-0';
+  const topBtn = 'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[.75rem] font-semibold text-white/92 hover:text-white bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.16] hover:border-white/[0.28] transition-colors shrink-0';
   // The header collapses with its own width (container queries) instead of overflowing the frame:
   // secondary labels go icon-only, then the primary ones, then the extras fold into "More".
   const hdrLabel = '@max-[1720px]:hidden';
@@ -4126,17 +4381,17 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const hdrExtra = '@max-[1100px]:hidden';
 
   const menuStyle: React.CSSProperties = {
-    position: 'absolute', top: '110%', left: 0, zIndex: 60, minWidth: 230,
-    background: 'linear-gradient(160deg,#1A1424,#120D1C)',
-    border: '1px solid rgba(255,255,255,0.12)',
-    borderRadius: 'var(--pj-radius-md, 16px)',
-    boxShadow: 'var(--pj-elev-4, 0 20px 48px rgba(0,0,0,0.55))',
+    position: 'absolute', top: '110%', left: 0, zIndex: 60, minWidth: 236,
+    background: 'linear-gradient(160deg,#1B1429,#120D1D)',
+    border: '1px solid rgba(255,255,255,0.16)',
+    borderRadius: 'var(--pj-radius-md, 14px)',
+    boxShadow: 'var(--pj-elev-4, 0 20px 48px rgba(0,0,0,0.62))',
     padding: 6, overflow: 'hidden',
   };
   const docThreats = doc ? threatsByDoc[doc.id] || [] : [];
-  const menuItem = 'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[10px] text-left text-[.8rem] font-semibold text-white/85 hover:bg-white/[0.08] transition-colors';
-  const menuBarButton = 'h-7 px-2.5 rounded-[7px] text-[.68rem] font-semibold transition-colors';
-  const menuBarItem = 'w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] text-left text-[.72rem] font-semibold text-white/78 hover:text-white hover:bg-white/[.075]';
+  const menuItem = 'w-full flex items-center gap-2.5 px-3 py-2 rounded-[9px] text-left text-[.78rem] font-semibold text-white/92 hover:text-white hover:bg-white/[0.11] transition-colors';
+  const menuBarButton = 'h-7 px-2.5 rounded-[7px] text-[.7rem] font-semibold transition-colors';
+  const menuBarItem = 'w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] text-left text-[.73rem] font-semibold text-white/90 hover:text-white hover:bg-white/[0.11] disabled:opacity-40';
 
   // Plajah Make's bar follows the open doc. These hooks sit above the early returns below: React needs the
   // same hooks on every render, and the first render has no doc yet (they used to sit below, React #310).
@@ -4376,17 +4631,53 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     design: addVectorArtboard, image: addImageCanvas, comic: () => addComicPageFrame('action-4-grid'), chart: addChartFrame, compute: () => addComputeFrame(),
     screen: addScreenFrame, lyrics: addSongwritingPage, poetry: addPoetryPage,
   };
+  const activeImageDevice = (): TelaImageDevice | null => {
+    if (!activeFrame || !doc) return null;
+    for (const id of activeFrame.deviceIds) {
+      const d = doc.devices[id];
+      if (d?.type === 'IMAGE') return d;
+    }
+    return null;
+  };
   const exportActions: ExportActions = {
     pageLabel: activeFrame?.label || 'Page',
     hasDocumentPages: doc.frames.some(f => f.deviceIds.some(id => doc.devices[id]?.type === 'WRITER')),
     hasVectorPage: !!activeVectorDevice(),
+    hasImagePage: !!activeImageDevice(),
     printPage: exportPdf,
     printAll: () => { logTelaExport(doc, 'PDF / print (all pages)'); setPrintFrameId('ALL'); },
     documentAs: format => void exportWriterDocument(format),
     latex: () => void saveLatex(),
     pageHtml: () => { if (activeFrame) downloadTelaHtml(doc, activeFrame.id); },
-    pageSvg: () => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Vector SVG'); downloadTelaVectorSvg(v, activeFrame?.label || doc.title); } },
-    pagePng: () => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Rendered page (PNG)'); void downloadTelaVectorPng(v, activeFrame?.label || doc.title); } },
+    pageSvg: opts => { const v = activeVectorDevice(); if (v) { logTelaExport(doc, 'Vector SVG'); downloadTelaVectorSvg(v, activeFrame?.label || doc.title, opts); } },
+    pagePng: async opts => {
+      const v = activeVectorDevice();
+      const im = activeImageDevice();
+      const label = activeFrame?.label || doc.title;
+      if (v) { logTelaExport(doc, 'Rendered page (PNG)'); await downloadTelaVectorPng(v, label, opts); }
+      else if (im) { logTelaExport(doc, 'Rendered image (PNG)'); await downloadTelaImageRaster(im, label, 'png', opts); }
+    },
+    pageRaster: async (format, opts) => {
+      const v = activeVectorDevice();
+      const im = activeImageDevice();
+      const label = activeFrame?.label || doc.title;
+      if (v) { logTelaExport(doc, `Image (${format.toUpperCase()})`); await downloadTelaVectorImage(v, label, format, opts); }
+      else if (im) { logTelaExport(doc, `Image (${format.toUpperCase()})`); await downloadTelaImageRaster(im, label, format, opts); }
+    },
+    pagePsd: async opts => {
+      const v = activeVectorDevice();
+      const im = activeImageDevice();
+      const label = activeFrame?.label || doc.title;
+      const target = v || im;
+      if (target) { logTelaExport(doc, 'Photoshop (.psd)'); await downloadTelaPsd(target, label, opts); }
+    },
+    pageAi: async opts => {
+      const v = activeVectorDevice();
+      const im = activeImageDevice();
+      const label = activeFrame?.label || doc.title;
+      const target = v || im;
+      if (target) { logTelaExport(doc, 'Illustrator (.ai)'); await downloadTelaAi(target, label, opts); }
+    },
     pageData: () => { if (activeFrame) downloadTelaPage(doc, activeFrame); },
     telaFile: () => downloadTelaBoard(doc),
     printProduction: () => setPrepressOpen(true),
@@ -4430,6 +4721,21 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       </React.Suspense>}
       {exportOpen && <ExportDialog actions={exportActions} initialScope={exportOpen} onClose={() => setExportOpen(null)} />}
       {generateOpen === 'rail' && <div className="fixed z-[95]" style={{ left: 232, top: 140 }}><GenerateMenu style={{ left: 0, top: 0 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onMake={openMakeForPage} onCreations={() => setPaiGalleryOpen(true)} /></div>}
+      {styleToast && (
+        <div
+          role="status"
+          data-keep-dark="1"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[99995] flex items-center gap-2 px-3.5 h-9 rounded-full text-[11.5px] font-semibold text-white pointer-events-none"
+          style={{
+            background: 'rgba(18, 13, 28, 0.96)',
+            border: '1px solid rgba(0, 218, 243, 0.45)',
+            boxShadow: '0 12px 32px rgba(0,0,0,0.55)',
+          }}
+        >
+          <Sparkles size={13} className="text-[#00DAF3]" />
+          <span>{styleToast}</span>
+        </div>
+      )}
       {trashNotice && (
         <div role="status" data-testid="trash-notice" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[320] flex items-center gap-3 pl-4 pr-2 h-11 rounded-[12px] text-[.78rem] text-white"
           style={{ background: 'rgba(20,13,30,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 14px 40px rgba(0,0,0,.5)' }}>
@@ -4464,15 +4770,20 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           }}
         />
       ) : <>
-      {/* ── Streamlined Top Toolbar ─────────────────────────────────────────── */}
+      {/* ── Streamlined Top Toolbar (Plajah Tutto Studio Chrome) ─────────────── */}
       <header
         ref={collabAnchorRef}
+        data-keep-dark="1"
         className="@container shrink-0 flex items-center gap-1.5 px-3 h-12 border-b min-w-0 relative z-[95]"
-        style={{ borderColor: 'var(--border-color, rgba(255,255,255,0.08))', background: 'linear-gradient(180deg,#140D20,#0E0A16)' }}
+        style={{
+          borderColor: 'rgba(255,255,255,0.12)',
+          background: 'linear-gradient(180deg, #171024 0%, #100B19 100%)',
+          boxShadow: '0 2px 14px rgba(0,0,0,0.35)',
+        }}
       >
         {returnTo ? (
           <button
-            className="shrink-0 flex items-center gap-1 h-8 px-2.5 rounded-full text-[.7rem] font-bold text-white bg-white/[0.07] border border-white/[0.14] hover:bg-white/[0.12]"
+            className="shrink-0 flex items-center gap-1 h-8 px-2.5 rounded-full text-[.72rem] font-bold text-white bg-white/[0.10] border border-white/[0.18] hover:bg-white/[0.18]"
             onClick={returnTo.onReturn}
             title={`Back to ${returnTo.label}`}
           >
@@ -4481,18 +4792,18 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         ) : onBack && (
           <button className={topBtn} onClick={onBack} title="Back"><ChevronLeft size={15} /></button>
         )}
-        <button onClick={() => { void refreshList(); setShowHome(true); }} className="flex items-center gap-1.5 pr-1 shrink-0" title="Tela Home">
-          <span className="w-7 h-7 rounded-[9px] grid place-items-center text-white" style={{ background: 'var(--pj-grad-warm, linear-gradient(135deg,#6B0099,#D40055,#FF8C00))' }}>
+        <button onClick={() => { void refreshList(); setShowHome(true); }} className="flex items-center gap-2 pr-1.5 shrink-0" title="Tutto Home">
+          <span className="w-7 h-7 rounded-[9px] grid place-items-center text-white shadow-sm" style={{ background: 'var(--pj-grad-warm, linear-gradient(135deg,#6B0099,#D40055,#FF8C00))' }}>
             <LayoutPanelTop size={15} />
           </span>
-          <span className="font-display italic text-white text-[1rem] leading-none select-none">Tela</span>
+          <span className="font-display italic font-bold text-white text-[1.02rem] leading-none select-none tracking-tight">Tutto</span>
         </button>
 
         <input
           value={doc.title}
           onChange={e => dispatchOp({ type: 'SET_TITLE', title: e.target.value })}
           placeholder="Untitled document"
-          className="bg-transparent border border-transparent hover:border-white/[0.12] focus:border-white/[0.25] rounded-[8px] outline-none text-white text-[.85rem] font-semibold px-2 h-8 w-[170px] @max-[1500px]:w-[130px] @max-[1100px]:w-[100px] min-w-0 transition-colors"
+          className="bg-white/[0.04] border border-white/[0.10] hover:border-white/[0.22] focus:border-[#00DAF3]/65 rounded-[8px] outline-none text-white text-[.82rem] font-semibold px-2.5 h-8 w-[168px] @max-[1500px]:w-[128px] @max-[1100px]:w-[96px] min-w-0 truncate transition-colors"
         />
         {/* Plajah Plan: where this doc is (drafting → approved → sent to printer → printed → delivered) + tasks that follow it */}
         <span className="shrink-0 @max-[1100px]:hidden"><WorkStatusStrip kind="tela" id={doc.id} title={doc.title || 'Untitled document'} api={telaWorkApi} /></span>
@@ -4500,8 +4811,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         {/* Menus live in the header: one row for File · Edit · Select · Insert · Document */}
         <div className="flex items-center shrink-0" data-testid="header-menus">
         {(['FILE','EDIT','SELECT','INSERT','DOCUMENT','ASSIGNMENT'] as const).filter(menu => menu !== 'ASSIGNMENT' || !simpleView || classwork || isEducator).map(menu => <div key={menu} className="relative">
-          <button onClick={() => setAppMenuOpen(open => open === menu ? null : menu)} className={menuBarButton} style={{ color: appMenuOpen === menu ? '#fff' : 'rgba(255,255,255,.58)', background: appMenuOpen === menu ? 'rgba(255,255,255,.09)' : 'transparent' }}>{menu[0] + menu.slice(1).toLowerCase()}</button>
-          {appMenuOpen === menu && <div role="menu" className="absolute z-[90] left-0 top-[31px] min-w-[265px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[11px]" style={{ background: 'rgba(20,13,30,.985)', border: '1px solid rgba(255,255,255,.13)', boxShadow: '0 18px 55px rgba(0,0,0,.55)' }} onMouseLeave={() => setAppMenuOpen(null)}>
+          <button onClick={() => setAppMenuOpen(open => open === menu ? null : menu)} className={menuBarButton} style={{ color: appMenuOpen === menu ? '#fff' : 'rgba(255,255,255,.82)', background: appMenuOpen === menu ? 'rgba(255,255,255,.14)' : 'transparent' }}>{menu[0] + menu.slice(1).toLowerCase()}</button>
+          {appMenuOpen === menu && <div role="menu" data-keep-dark="1" className="absolute z-[90] left-0 top-[31px] min-w-[270px] max-h-[calc(100vh-100px)] overflow-y-auto custom-scrollbar p-1.5 rounded-[12px]" style={{ background: 'rgba(20,14,32,.985)', border: '1px solid rgba(255,255,255,.16)', boxShadow: '0 18px 55px rgba(0,0,0,.62)' }} onMouseLeave={() => setAppMenuOpen(null)}>
             {menu === 'FILE' && <>
               <div className="px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-[.12em] text-white/28">Tela board · {doc.frames.length} pages</div>
               <button className={menuBarItem} onClick={() => void createCanvas()}><FilePlus2 size={14}/>New document<span className="ml-auto text-[9px] text-white/25">Ctrl+N</span></button>
@@ -4516,7 +4827,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               <button className={menuBarItem} onClick={() => { setHistoryOpen(true); setAppMenuOpen(null); }}><HistoryIcon size={14}/>Version history</button>
               <div className="h-px my-1 bg-white/[.07]"/>
               <button className={menuBarItem} onClick={() => { setPrintFrameId('ALL'); setAppMenuOpen(null); }}><Printer size={14}/>Print…<span className="ml-auto text-[9px] text-white/25">Ctrl+P</span></button>
-              <button className={menuBarItem} onClick={() => { setExportOpen('all'); setAppMenuOpen(null); }} data-testid="open-export"><FileDown size={14}/>Export…<span className="ml-auto text-[9px] text-white/25">PDF · Word · web</span></button>
+              <button className={menuBarItem} onClick={() => { setExportOpen('page'); setAppMenuOpen(null); }} data-testid="open-export"><FileDown size={14}/>Export…<span className="ml-auto text-[9.5px] text-white/55">PNG · PSD · AI · PDF</span></button>
               <button className={menuBarItem} onClick={() => { void refreshList(); setShowHome(true); setAppMenuOpen(null); }}><X size={14}/>Close to Tela Home</button>
             </>}
             {menu === 'INSERT' && <>
@@ -4774,7 +5085,13 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           <FileUp size={14} /> <span className={hdrLabel2}>{importBusy ? 'Opening…' : 'Open'}</span>
         </button>
 
-        <button className={topBtn} onClick={() => setExportOpen('all')} title="Export the document or this page (PDF, Word, web page and more)" data-testid="export-button">
+        <button
+          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[.75rem] font-bold text-white border border-white/20 hover:brightness-110 transition shrink-0 shadow-sm"
+          style={{ background: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}
+          onClick={() => setExportOpen('page')}
+          title="Export Images (PNG, JPG, WebP, SVG), Adobe (.psd, .ai), PDF, Word & more"
+          data-testid="export-button"
+        >
           <FileDown size={14} /> <span className={hdrLabel2}>Export</span>
         </button>
 
@@ -5025,7 +5342,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           y: [...new Set([0, focusHeight / 2, focusHeight, ...studioGuides.y, ...printTargetsY, ...videoTargetsY])],
         };
         const xTicks = rulerTicks(focusWidth, studioUnit), yTicks = rulerTicks(focusHeight, studioUnit);
-        const panelLbl = 'text-[.6rem] font-extrabold uppercase tracking-[.14em] text-white/40';
+        const panelLbl = 'text-[.62rem] font-extrabold uppercase tracking-[.12em] text-white/68';
 
         const commit = (after: TelaVectorObject[], opts?: any) => {
           if (!vec) return;
@@ -5459,7 +5776,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           style={{
                             width: frame.w,
                             minHeight: frame.h,
-                            background: '#FFFFFF',
+                            background: (!comicPg && (doc.devices[frame.deviceIds[0]]?.type === 'VECTOR' || doc.devices[frame.deviceIds[0]]?.type === 'IMAGE')) ? 'transparent' : '#FFFFFF',
                             borderRadius: 4,
                             boxShadow: active
                               ? '0 0 0 2px var(--pj-magenta, #D40055), 0 20px 50px rgba(0,0,0,0.65)'
@@ -5638,6 +5955,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                               onObjectContextMenu={(event, object) => vectorContextMenu.openAt(event.clientX, event.clientY, { deviceId: activeDevice.id, object })}
                               onCanvasContextMenu={(event, point) => canvasContextMenu.openAt(event.clientX, event.clientY, { deviceId: activeDevice.id, point })}
                               onResizeArtboard={(w, h) => dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: activeDevice.id, size: { width: w, height: h } })}
+                              onOpenEffects={objectId => { setStudioRightTab('layers'); setStudioSel(objectId); setOpenFxLayerId(objectId); }}
                             />
                           </StudioCtx.Provider>
                         ) : isVec ? (
@@ -5896,9 +6214,38 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               </>
             ) : (
             <div
-              className="shrink-0 hidden md:flex flex-col min-h-0 h-full select-none z-30"
-              style={{ width: 268, height: '100%', maxHeight: '100%', flexShrink: 0, borderLeft: '1px solid rgba(255,255,255,0.08)', background: '#0e0d14' }}
+              className="relative shrink-0 hidden md:flex flex-col min-h-0 h-full select-none z-30"
+              data-keep-dark="1"
+              style={{
+                width: layersPanelWidth,
+                height: '100%',
+                maxHeight: '100%',
+                flexShrink: 0,
+                borderLeft: '1px solid rgba(255,255,255,0.12)',
+                background: 'linear-gradient(180deg, #130F1D 0%, #0D0A14 100%)',
+              }}
             >
+              {/* Drag-to-resize handle on left edge of Layers / Inspector panel */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Layers panel"
+                title="Drag to resize Layers panel (double-click to reset width)"
+                onPointerDown={startLayersPanelResize}
+                onDoubleClick={() => {
+                  setLayersPanelWidth(304);
+                  try { localStorage.setItem('tutto.layersPanel.width', '304'); } catch { /* ignore */ }
+                }}
+                className="group absolute left-0 top-0 bottom-0 w-2 -ml-1 cursor-col-resize z-40 flex items-center justify-center"
+              >
+                <span
+                  className={`w-[3px] h-16 rounded-full transition-all ${
+                    resizingLayersPanel
+                      ? 'bg-[#00DAF3] h-32 shadow-[0_0_10px_rgba(0,218,243,0.85)]'
+                      : 'bg-white/15 group-hover:bg-[#00DAF3] group-hover:h-28'
+                  }`}
+                />
+              </div>
               {/* Header Tabs — Layers first, Pages reorderable outline second, Comic page creator third */}
               <div className="flex items-center gap-1 px-2.5 h-9 shrink-0 border-b border-white/[0.08]">
                 <button
@@ -6064,9 +6411,15 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           onSelect={setStudioSelection}
                           onEdit={edit => { dispatchOp({ type: 'EDIT_VECTOR_DEVICE', deviceId: currentVecDev.id, objects: edit.objects, studio: edit.studio, label: edit.label }); if (edit.select) setStudioSelection(edit.select); }}
                           onUpdate={(objectId, patch) => dispatchOp({ type: 'UPDATE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId, patch })}
-                          onDelete={objectId => { dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId }); if (studioSel === objectId) setStudioSel(null); }}
+                          onDelete={objectId => { dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId }); if (studioSel === objectId) setStudioSel(null); if (openFxLayerId === objectId) setOpenFxLayerId(null); }}
                           onReorder={(objectId, toIndex) => dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId, toIndex })}
                           bindContextMenu={object => vectorContextMenu.bind({ deviceId: currentVecDev.id, object })}
+                          openFxId={openFxLayerId}
+                          onOpenFxId={setOpenFxLayerId}
+                          styleClipboard={styleClipboard}
+                          onCopyLayerStyle={handleCopyVectorStyle}
+                          onPasteLayerStyle={ids => handlePasteVectorStyle(currentVecDev.id, ids, 'effects')}
+                          onClearLayerStyle={ids => handleClearVectorStyle(currentVecDev.id, ids)}
                         />
                       )}
 
@@ -6078,6 +6431,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           onLayerToFolder={(layerId, groupId) => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: img.id, layerId, patch: { groupId: groupId ?? undefined } })}
                           onFolderPatch={(groupId, patch) => dispatchOp({ type: 'UPDATE_IMAGE_GROUP', deviceId: img.id, groupId, patch })}
                           onNewFolder={layerIds => { const groupId = uid('group'); dispatchOp({ type: 'BATCH', label: 'New folder', ops: [{ type: 'ADD_IMAGE_GROUP', deviceId: img.id, group: { id: groupId, name: `Folder ${(img.groups?.length || 0) + 1}`, visible: true, opacity: 1, blend: 'normal' } }, ...layerIds.map(layerId => ({ type: 'UPDATE_IMAGE_LAYER' as const, deviceId: img.id, layerId, patch: { groupId } }))] }); }}
+                          onReorderLayer={(layerId, toIndex) => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: img.id, layerId, toIndex })}
                           renderLayer={(l, idx) => (
                         <ImageLayerRow
                           key={l.id} layer={l} selected={studioSel === l.id}
@@ -6086,7 +6440,14 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                           onToggle={() => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: img.id, layerId: l.id, patch: { visible: !l.visible } })}
                           onForward={() => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: img.id, layerId: l.id, toIndex: idx + 1 })}
                           onBack={() => dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: img.id, layerId: l.id, toIndex: idx - 1 })}
-                          onDelete={() => { dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: img.id, layerId: l.id }); if (studioSel === l.id) setStudioSel(null); }}
+                          onDelete={() => { dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: img.id, layerId: l.id }); if (studioSel === l.id) setStudioSel(null); if (openFxLayerId === l.id) setOpenFxLayerId(null); }}
+                          onUpdate={patch => dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: img.id, layerId: l.id, patch })}
+                          fxOpen={openFxLayerId === l.id}
+                          onToggleFx={() => { setStudioSel(l.id); setOpenFxLayerId(cur => (cur === l.id ? null : l.id)); }}
+                          styleClipboard={styleClipboard}
+                          onCopyStyle={() => handleCopyImageStyle(l)}
+                          onPasteStyle={() => handlePasteImageStyle(img.id, studioSelIds.includes(l.id) ? studioSelIds : [l.id])}
+                          onClearStyle={() => handleClearImageStyle(img.id, [l.id])}
                         />
                           )}
                         />
@@ -6568,13 +6929,13 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                       <Trash2 size={12} />
                     </button>
                   </div>
-                  {/* Frame body — light paper on the dark shell */}
+                  {/* Frame body — transparency checkerboard for vector/image artboards, crisp paper for docs */}
                   <div
                     style={{
                       width: frame.w,
                       height: isPaper ? undefined : frame.h,
                       minHeight: isPaper ? frame.h : undefined,
-                      background: '#FFFFFF',
+                      background: (!frame.isComicPage && (doc.devices[frame.deviceIds[0]]?.type === 'VECTOR' || doc.devices[frame.deviceIds[0]]?.type === 'IMAGE')) ? 'transparent' : '#FFFFFF',
                       borderRadius: 3,
                       overflow: isPaper ? 'visible' : 'hidden',
                       boxShadow: active

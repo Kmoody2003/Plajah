@@ -490,12 +490,20 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
   };
   /** The block a paste writes, for the protection check. */
   const pasteRect = (clip: { rows: unknown[][] }): Rect => ({ r1: sel.active.row, c1: sel.active.col, r2: sel.active.row + Math.max(1, clip.rows.length) - 1, c2: sel.active.col + Math.max(1, ...clip.rows.map(r => r.length)) - 1 });
-  const pasteFromSystem = async () => {
+  const [copiedCellStyle, setCopiedCellStyle] = useState<typeof activeStyle | null>(null);
+  const pasteFromSystem = async (mode: 'all' | 'values' = 'all') => {
     try {
       const text = await navigator.clipboard.readText();
       const clip = parseClipboard({ text }, sel.active);
-      applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, 'all'), 'Paste', [pasteRect(clip)]);
+      applyOp(w => pasteClipboard(w, sheet.id, sel.active, clip, mode), mode === 'values' ? 'Paste values' : 'Paste', [pasteRect(clip)]);
     } catch { setNotice({ title: 'Paste from the menu isn’t available here', message: 'Press Ctrl+V to paste.', tone: 'info' }); }
+  };
+  const copyCellStyle = () => {
+    setCopiedCellStyle(JSON.parse(JSON.stringify(activeStyle)));
+  };
+  const pasteCellStyle = () => {
+    if (!copiedCellStyle) return;
+    applyOp(w => setStyle(w, sheet.id, ranges, copiedCellStyle as any), 'Paste cell formatting', sel.ranges);
   };
   const copyViaMenu = (cut: boolean) => { focusRef.current?.focus(); const ok = document.execCommand(cut ? 'cut' : 'copy'); if (!ok) setNotice({ title: 'Copy from the menu isn’t available here', message: `Press Ctrl+${cut ? 'X' : 'C'}.`, tone: 'info' }); };
   const dvOptions = !readOnly ? listOptions(engine, wb, sheet.id, sel.active.row, sel.active.col) : null;
@@ -761,7 +769,13 @@ const TelaWorkbook: React.FC<Props> = ({ device, readOnly, formulaContext, onWor
     const items: MenuItem[] = [
       { label: 'Cut', hint: 'Ctrl+X', onSelect: () => copyViaMenu(true), disabled: ro },
       { label: 'Copy', hint: 'Ctrl+C', onSelect: () => copyViaMenu(false) },
-      { label: 'Paste', hint: 'Ctrl+V', onSelect: () => void pasteFromSystem(), disabled: ro },
+      { label: 'Paste', hint: 'Ctrl+V', onSelect: () => void pasteFromSystem('all'), disabled: ro },
+      { label: 'Paste values only', hint: 'Ctrl+Shift+V', onSelect: () => void pasteFromSystem('values'), disabled: ro },
+      { label: '', separator: true },
+      { label: 'Copy formatting (Format Painter)', onSelect: copyCellStyle },
+      { label: 'Paste formatting', onSelect: pasteCellStyle, disabled: ro || !copiedCellStyle },
+      { label: mergedHere ? 'Unmerge cells' : 'Merge cells', onSelect: toggleMerge, disabled: ro },
+      { label: activeStyle.align?.wrap ? 'Disable text wrap' : 'Wrap text', onSelect: toggleWrap, disabled: ro },
       { label: '', separator: true },
     ];
     if (kind !== 'cols') items.push({ label: 'Insert row above', onSelect: () => insRows(false), disabled: ro }, { label: 'Insert row below', onSelect: () => insRows(true), disabled: ro });

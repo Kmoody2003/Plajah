@@ -185,6 +185,97 @@ export function moveTo(objects: TelaVectorObject[], ids: string[], aboveId: stri
   return [...rest.slice(0, i + 1), ...moving, ...rest.slice(i + 1)];
 }
 
+/**
+ * Precise Layers-panel drop relative to a target object row.
+ * Note: Layers panel renders front-to-back (higher array index = visually above).
+ * - `position === 'above'`: place in front of `targetId` (higher z-index).
+ * - `position === 'below'`: place behind `targetId` (lower z-index).
+ */
+export function moveRelative(
+  objects: TelaVectorObject[],
+  ids: string[],
+  targetId: string,
+  position: 'above' | 'below',
+  intoGroup?: string | null,
+): TelaVectorObject[] {
+  const sel = new Set(ids);
+  if (!sel.size || sel.has(targetId)) return objects;
+  const moving = objects
+    .filter(o => sel.has(o.id))
+    .map(o => (intoGroup === undefined ? o : intoGroup ? { ...o, groupId: intoGroup } : withoutGroup(o)));
+  const rest = objects.filter(o => !sel.has(o.id));
+  const i = rest.findIndex(o => o.id === targetId);
+  if (i < 0) return objects;
+  const insertAt = position === 'above' ? i + 1 : i;
+  return [...rest.slice(0, insertAt), ...moving, ...rest.slice(insertAt)];
+}
+
+/**
+ * Drop layers or a subgroup into, above, or below a folder/group.
+ * Automatically keeps group members contiguous and expands the target folder when nesting inside.
+ */
+export function moveRelativeToGroup(
+  objects: TelaVectorObject[],
+  groups: Groups,
+  draggedIds: string[],
+  targetGroupId: string,
+  position: 'above' | 'below' | 'inside',
+  draggedGroupId?: string | null,
+): { objects: TelaVectorObject[]; groups: Groups } {
+  const G: Groups = { ...groups };
+  if (draggedGroupId && (draggedGroupId === targetGroupId || groupWithin(targetGroupId, draggedGroupId, G))) {
+    return { objects, groups };
+  }
+  const sel = new Set(draggedIds);
+  if (!sel.size) return { objects, groups };
+
+  const targetMembers = groupMembers(objects, targetGroupId, G).filter(id => !sel.has(id));
+  const parentGroup = position === 'inside' ? targetGroupId : (G[targetGroupId]?.parent ?? null);
+
+  let nextObjects: TelaVectorObject[];
+  if (draggedGroupId) {
+    // Re-parent the dragged group itself; keep member object groupIds intact
+    G[draggedGroupId] = {
+      ...(G[draggedGroupId] ?? { id: draggedGroupId }),
+      parent: parentGroup ?? undefined,
+    };
+    const moving = objects.filter(o => sel.has(o.id));
+    const rest = objects.filter(o => !sel.has(o.id));
+    const memberIndices = rest.map((o, i) => (targetMembers.includes(o.id) ? i : -1)).filter(i => i >= 0);
+    if (!memberIndices.length) {
+      nextObjects = [...rest, ...moving];
+    } else if (position === 'below') {
+      const minIdx = memberIndices[0];
+      nextObjects = [...rest.slice(0, minIdx), ...moving, ...rest.slice(minIdx)];
+    } else {
+      // 'above' or 'inside' -> place at the top of the folder's slice
+      const maxIdx = memberIndices[memberIndices.length - 1];
+      nextObjects = [...rest.slice(0, maxIdx + 1), ...moving, ...rest.slice(maxIdx + 1)];
+    }
+  } else {
+    const moving = objects
+      .filter(o => sel.has(o.id))
+      .map(o => (parentGroup ? { ...o, groupId: parentGroup } : withoutGroup(o)));
+    const rest = objects.filter(o => !sel.has(o.id));
+    const memberIndices = rest.map((o, i) => (targetMembers.includes(o.id) ? i : -1)).filter(i => i >= 0);
+    if (!memberIndices.length) {
+      nextObjects = [...rest, ...moving];
+    } else if (position === 'below') {
+      const minIdx = memberIndices[0];
+      nextObjects = [...rest.slice(0, minIdx), ...moving, ...rest.slice(minIdx)];
+    } else {
+      const maxIdx = memberIndices[memberIndices.length - 1];
+      nextObjects = [...rest.slice(0, maxIdx + 1), ...moving, ...rest.slice(maxIdx + 1)];
+    }
+  }
+
+  if (position === 'inside' && G[targetGroupId]) {
+    // Auto-open the folder so its nested contents cascade visibly
+    G[targetGroupId] = { ...G[targetGroupId], collapsed: false };
+  }
+  return { objects: nextObjects, groups: G };
+}
+
 // ── Compound paths (Ctrl+8 / Ctrl+Alt+8) ────────────────────────────────────────────
 
 /** Make compound path: all selected paths become one object (paint of the topmost), evenodd holes. */

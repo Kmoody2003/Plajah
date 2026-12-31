@@ -33,6 +33,14 @@ import { CREATIVE_LOOKS } from '../../services/photoEditingService';
 import { getLutById, lutToCssFilter } from '../../services/color/cinematicLutLibrary';
 import { TelaLookGallery } from './color/TelaLookGallery';
 import { useTelaFillModels } from './useTelaFillModels';
+import { AnimatePresence } from 'motion/react';
+import {
+  countImageLayerEffects,
+  layerStyleToCssFilter,
+  layerStyleToInnerBoxShadow,
+  type LayerStyleClipboard,
+} from '../../services/tela/layerStyleUtils';
+import LayerEffectsDrawer from './layers/LayerEffectsDrawer';
 
 export const NEUTRAL_ADJUST: TelaImageAdjust = {
   brightness: 1,
@@ -771,14 +779,25 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
   return (
     <div
       className="tela-image"
-      style={{ position: 'relative', width: device.width, height: device.height, background: '#fff', overflow: 'hidden', cursor: eyedropperActive ? 'crosshair' : 'default' }}
+      data-tutto-canvas="1"
+      style={{ position: 'relative', width: device.width, height: device.height, background: 'transparent', overflow: 'hidden', cursor: eyedropperActive ? 'crosshair' : 'default' }}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerDown={onCanvasPointerDown}
     >
-      {/* Checker ground so transparency reads clearly (editing only — print stays white). */}
+      {/* Crisp transparency checkerboard ground by default so alpha & white layers read clearly */}
       {!readOnly && (
-        <div style={{ position: 'absolute', inset: 0, backgroundImage: 'linear-gradient(45deg,#eee 25%,transparent 25%),linear-gradient(-45deg,#eee 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eee 75%),linear-gradient(-45deg,transparent 75%,#eee 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0', opacity: 0.5 }} onPointerDown={() => select(null)} />
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: '#FFFFFF',
+            backgroundImage: 'linear-gradient(45deg,#E2E1EB 25%,transparent 25%),linear-gradient(-45deg,#E2E1EB 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#E2E1EB 75%),linear-gradient(-45deg,transparent 75%,#E2E1EB 75%)',
+            backgroundSize: '16px 16px',
+            backgroundPosition: '0 0,0 8px,8px -8px,-8px 0',
+          }}
+          onPointerDown={() => select(null)}
+        />
       )}
 
       {device.layers.map(l => { const group = l.groupId ? device.groups?.find(item => item.id === l.groupId) : undefined;
@@ -787,6 +806,10 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
         for (let g = group, guard = 0; g && guard < 32; g = g.parentGroupId ? device.groups?.find(item => item.id === g!.parentGroupId) : undefined, guard++) { if (g.visible === false) groupHidden = true; groupOpacity *= g.opacity ?? 1; }
         if (!l.visible || groupHidden) return null;
         let computedFilter = imageFilter(l.adjust);
+        const fxCssFilter = layerStyleToCssFilter(l.styles);
+        if (fxCssFilter) {
+          computedFilter = computedFilter === 'none' ? fxCssFilter : `${computedFilter} ${fxCssFilter}`;
+        }
         if (softProofing) {
           computedFilter += ' sepia(0.06) contrast(0.96) brightness(0.97)';
         }
@@ -799,11 +822,14 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
         } else if (cmykPlate === 'black') {
           computedFilter += ' grayscale(100%)';
         }
+        const innerShadowCss = layerStyleToInnerBoxShadow(l.styles);
+        const fillOp = l.styles?.fillOpacity ?? 1;
 
         const layerStyle: React.CSSProperties = {
              position: 'absolute', left: l.x, top: l.y,
              transform: `rotate(${l.rotation || 0}deg) scale(${l.scale})`, transformOrigin: 'top left',
-             opacity: l.opacity * groupOpacity, mixBlendMode: (group?.blend && group.blend !== 'normal' ? group.blend : l.blend) as any, filter: computedFilter,
+             opacity: l.opacity * groupOpacity * fillOp, mixBlendMode: (group?.blend && group.blend !== 'normal' ? group.blend : l.blend) as any, filter: computedFilter,
+             boxShadow: innerShadowCss || undefined,
              ...imageMaskStyle(l.mask || group?.mask),
              maxWidth: 'none', cursor: readOnly ? 'default' : eyedropperActive ? 'crosshair' : 'move',
              outline: !readOnly && selectedIds.includes(l.id) ? `2px solid ${l.id === selectedId ? 'var(--pj-magenta,#D40055)' : 'var(--pj-cyan,#00DAF3)'}` : 'none',
@@ -1148,7 +1174,7 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
   );
 };
 
-// A single row in the layers list (exported for the Studio panel).
+// A single row in the layers list (exported for the Studio panel), with cascading Layer Effects (fx).
 export const ImageLayerRow: React.FC<{
   layer: TelaImageLayer;
   selected: boolean;
@@ -1158,23 +1184,114 @@ export const ImageLayerRow: React.FC<{
   onBack: () => void;
   onDelete: () => void;
   onContextMenu?: (event: React.MouseEvent) => void;
-}> = ({ layer, selected, onSelect, onToggle, onForward, onBack, onDelete, onContextMenu }) => (
-  <div
-    onClick={onSelect}
-    onContextMenu={onContextMenu ? e => { e.preventDefault(); e.stopPropagation(); onContextMenu(e); } : undefined}
-    style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '5px 6px', marginBottom: 3, borderRadius: 8, cursor: 'pointer', background: selected ? 'rgba(255,255,255,0.09)' : 'transparent', border: selected ? '1px solid rgba(255,255,255,0.14)' : '1px solid transparent' }}
-  >
-    {layer.mediaKind === 'LOTTIE' ? <span style={{ width:24,height:24,borderRadius:5,display:'grid',placeItems:'center',flex:'none',fontSize:8,fontWeight:900,color:'#00DAF3',background:'rgba(0,218,243,.12)' }}>LOT</span> : layer.mediaKind === 'VIDEO' ? <video src={layer.src} muted style={{ width:24,height:24,borderRadius:5,objectFit:'cover',flex:'none',opacity:layer.visible?1:.4 }}/> : <img src={layer.src} alt="" style={{ width: 24, height: 24, borderRadius: 5, objectFit: 'cover', flex: 'none', opacity: layer.visible ? 1 : 0.4 }} draggable={false} />}
-    <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: layer.visible ? '#fff' : 'rgba(255,255,255,0.4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{layer.name || 'Layer'}</span>
-    {layer.groupId && <span title="Grouped layer" style={{ fontSize: 8, fontWeight: 900, color: 'var(--pj-cyan,#00DAF3)', border: '1px solid rgba(0,218,243,.35)', borderRadius: 4, padding: '1px 3px' }}>GRP</span>}
-    {layer.mask?.enabled && (
-      <span title="Layer mask" style={{ width: 13, height: 13, borderRadius: 3, background: 'linear-gradient(90deg,#000,#fff)', border: '1px solid rgba(255,255,255,.3)' }}/>
-    )}
-    <button title={layer.visible ? 'Hide' : 'Show'} onClick={e => { e.stopPropagation(); onToggle(); }} style={{ display: 'grid', placeItems: 'center', width: 22, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.55)', cursor: 'pointer' }}>{layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
-    <button title="Bring forward" onClick={e => { e.stopPropagation(); onForward(); }} style={{ display: 'grid', placeItems: 'center', width: 18, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.5)', cursor: 'pointer' }}><ChevronUp size={13} /></button>
-    <button title="Send back" onClick={e => { e.stopPropagation(); onBack(); }} style={{ display: 'grid', placeItems: 'center', width: 18, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.5)', cursor: 'pointer' }}><ChevronDown size={13} /></button>
-    <button title="Delete" onClick={e => { e.stopPropagation(); onDelete(); }} style={{ display: 'grid', placeItems: 'center', width: 20, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.4)', cursor: 'pointer' }}><Trash2 size={12} /></button>
-  </div>
-);
+  onUpdate?: (patch: Partial<TelaImageLayer>) => void;
+  fxOpen?: boolean;
+  onToggleFx?: () => void;
+  styleClipboard?: LayerStyleClipboard | null;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onClearStyle?: () => void;
+}> = ({
+  layer,
+  selected,
+  onSelect,
+  onToggle,
+  onForward,
+  onBack,
+  onDelete,
+  onContextMenu,
+  onUpdate,
+  fxOpen,
+  onToggleFx,
+  styleClipboard,
+  onCopyStyle,
+  onPasteStyle,
+  onClearStyle,
+}) => {
+  const [localFx, setLocalFx] = useState(false);
+  const isFxOpen = fxOpen !== undefined ? fxOpen : localFx;
+  const toggleFx = () => {
+    if (onToggleFx) onToggleFx();
+    else setLocalFx(v => !v);
+  };
+  const fxCount = countImageLayerEffects(layer);
+
+  return (
+    <div style={{ marginBottom: 3 }}>
+      <div
+        onClick={onSelect}
+        onContextMenu={onContextMenu ? e => { e.preventDefault(); e.stopPropagation(); onContextMenu(e); } : undefined}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '5px 6px',
+          borderRadius: 8,
+          cursor: 'pointer',
+          background: selected ? 'linear-gradient(90deg, rgba(107,0,153,0.22), rgba(0,218,243,0.12))' : 'transparent',
+          border: selected ? '1px solid rgba(0,218,243,0.45)' : '1px solid transparent',
+        }}
+      >
+        {layer.mediaKind === 'LOTTIE' ? (
+          <span style={{ width: 24, height: 24, borderRadius: 5, display: 'grid', placeItems: 'center', flex: 'none', fontSize: 8, fontWeight: 900, color: '#00DAF3', background: 'rgba(0,218,243,.14)' }}>LOT</span>
+        ) : layer.mediaKind === 'VIDEO' ? (
+          <video src={layer.src} muted style={{ width: 24, height: 24, borderRadius: 5, objectFit: 'cover', flex: 'none', opacity: layer.visible ? 1 : .4 }} />
+        ) : (
+          <img src={layer.src} alt="" style={{ width: 24, height: 24, borderRadius: 5, objectFit: 'cover', flex: 'none', opacity: layer.visible ? 1 : 0.4, border: '1px solid rgba(255,255,255,0.18)' }} draggable={false} />
+        )}
+        <span style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 500, color: layer.visible ? '#F4F2F8' : 'rgba(255,255,255,0.48)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {layer.name || 'Layer'}
+        </span>
+        {layer.mask?.enabled && (
+          <span title="Layer mask" style={{ width: 13, height: 13, borderRadius: 3, background: 'linear-gradient(90deg,#000,#fff)', border: '1px solid rgba(255,255,255,.35)', flexShrink: 0 }} />
+        )}
+        {onUpdate && (
+          <button
+            type="button"
+            title={fxCount > 0 ? `Layer Effects (${fxCount} active)` : 'Layer Effects (fx)'}
+            onClick={e => { e.stopPropagation(); toggleFx(); }}
+            style={{
+              height: 20,
+              padding: '0 6px',
+              borderRadius: 5,
+              border: isFxOpen || fxCount > 0 ? '1px solid rgba(0,218,243,0.55)' : '1px solid rgba(255,255,255,0.14)',
+              background: isFxOpen || fxCount > 0 ? 'rgba(0,218,243,0.2)' : 'rgba(255,255,255,0.06)',
+              color: isFxOpen || fxCount > 0 ? '#9FF3FF' : 'rgba(255,255,255,0.75)',
+              fontSize: 9.5,
+              fontWeight: 800,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            fx{fxCount > 0 ? ` ${fxCount}` : ''}
+          </button>
+        )}
+        <button title={layer.visible ? 'Hide' : 'Show'} onClick={e => { e.stopPropagation(); onToggle(); }} style={{ display: 'grid', placeItems: 'center', width: 22, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.72)', cursor: 'pointer' }}>{layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
+        <button title="Bring forward" onClick={e => { e.stopPropagation(); onForward(); }} style={{ display: 'grid', placeItems: 'center', width: 18, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.65)', cursor: 'pointer' }}><ChevronUp size={13} /></button>
+        <button title="Send back" onClick={e => { e.stopPropagation(); onBack(); }} style={{ display: 'grid', placeItems: 'center', width: 18, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.65)', cursor: 'pointer' }}><ChevronDown size={13} /></button>
+        <button title="Delete" onClick={e => { e.stopPropagation(); onDelete(); }} style={{ display: 'grid', placeItems: 'center', width: 20, height: 22, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.58)', cursor: 'pointer' }}><Trash2 size={12} /></button>
+      </div>
+      <AnimatePresence initial={false}>
+        {isFxOpen && onUpdate && (
+          <LayerEffectsDrawer
+            layerName={layer.name || 'Image Layer'}
+            style={layer.styles ?? {}}
+            opacity={layer.opacity ?? 1}
+            blendMode={layer.blend ?? 'normal'}
+            blur={layer.adjust?.blur ?? 0}
+            onChangeStyle={styles => onUpdate({ styles })}
+            onChangeOpacity={opacity => onUpdate({ opacity })}
+            onChangeBlendMode={blend => onUpdate({ blend })}
+            onChangeBlur={blur => onUpdate({ adjust: { ...layer.adjust, blur } })}
+            onCopyStyle={onCopyStyle}
+            onPasteStyle={onPasteStyle}
+            canPasteStyle={!!styleClipboard}
+            onClearStyle={onClearStyle}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
 
 export default TelaImage;

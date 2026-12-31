@@ -14,7 +14,8 @@
 import { sanitizeRichText } from '../../services/tela/telaSecurity';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bold, BookHeart, CircleHelp, Feather, Italic, Heading1, Heading2, List, Music2, Pilcrow, StickyNote, TextQuote } from 'lucide-react';
+import { Bold, BookHeart, CircleHelp, Feather, Italic, Heading1, Heading2, List, ListOrdered, Music2, Pilcrow, RemoveFormatting, StickyNote, TextQuote, Underline } from 'lucide-react';
+import { useContextMenu, type MenuNode } from '../ui/ContextMenu';
 import type { TelaBlock, TelaBlockKind, TelaTextSemanticKind, TelaWriterDevice } from '../../types';
 import TextSurface from '../text/TextSurface';
 import { createTextSystem, type TextSystem, type TextStory, type TextOp, type TextFrame, type TextRange, storyText, sliceStory } from '../../services/text';
@@ -67,6 +68,8 @@ const BLOCK_STYLE: Record<TelaBlockKind, React.CSSProperties> = {
   h2: { fontSize: '1.45em', fontWeight: 700, lineHeight: 1.25, margin: '1em 0 0.35em', letterSpacing: '-0.01em' },
   p:  { fontSize: '1em', lineHeight: 1.62, margin: '0 0 0.85em' },
   li: { fontSize: '1em', lineHeight: 1.62, margin: '0 0 0.3em 1.4em', display: 'list-item', listStyle: 'disc outside' },
+  ol: { fontSize: '1em', lineHeight: 1.62, margin: '0 0 0.3em 1.5em', display: 'list-item', listStyle: 'decimal outside' },
+  quote: { fontSize: '1em', lineHeight: 1.62, margin: '0.4em 0 0.85em', paddingLeft: '14px', borderLeft: '3px solid #6B0099', fontStyle: 'italic', color: '#4A3D5C' },
 };
 
 interface BlockElProps {
@@ -404,12 +407,98 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
     handleEngineChange(setParagraphStyle(doc.story, [id], styleId), [op]);
   };
 
-  const exec = useCallback((cmd: 'bold' | 'italic') => {
+  const exec = useCallback((cmd: 'bold' | 'italic' | 'underline' | 'removeFormat') => {
     document.execCommand(cmd);
     const id = focusedId;
     const el = id ? els.current.get(id) : null;
     if (id && el) handleInput(id, el.innerHTML);
   }, [focusedId, handleInput]);
+
+  const clearBlockFormatting = useCallback(() => {
+    const blocks = blocksRef.current;
+    const id = focusedId ?? blocks[blocks.length - 1]?.id;
+    const i = blocks.findIndex(b => b.id === id);
+    if (i < 0) return;
+    const plain = (els.current.get(blocks[i].id)?.innerText ?? blocks[i].text.replace(/<[^>]+>/g, ''));
+    const next = [...blocks];
+    next[i] = { id: blocks[i].id, kind: 'p', text: plain };
+    onChangeBlocks(next);
+  }, [focusedId, onChangeBlocks]);
+
+  const writerContextMenu = useContextMenu<{ hasSelection: boolean; selectedText: string }>(ctx => {
+    const items: MenuNode<{ hasSelection: boolean; selectedText: string }>[] = [
+      { kind: 'header', label: 'Document Text' },
+      {
+        id: 'cut',
+        label: 'Cut',
+        shortcut: 'Ctrl+X',
+        disabled: readOnly || !ctx.hasSelection,
+        onSelect: () => {
+          if (ctx.selectedText) navigator.clipboard?.writeText(ctx.selectedText).catch(() => {});
+          document.execCommand('cut');
+          const el = focusedId ? els.current.get(focusedId) : null;
+          if (focusedId && el) handleInput(focusedId, el.innerHTML);
+        },
+      },
+      {
+        id: 'copy',
+        label: 'Copy',
+        shortcut: 'Ctrl+C',
+        disabled: !ctx.hasSelection,
+        onSelect: () => {
+          if (ctx.selectedText) navigator.clipboard?.writeText(ctx.selectedText).catch(() => {});
+          else document.execCommand('copy');
+        },
+      },
+      {
+        id: 'paste-plain',
+        label: 'Paste Plain Text',
+        shortcut: 'Ctrl+Shift+V',
+        disabled: readOnly,
+        onSelect: () => {
+          navigator.clipboard?.readText().then(txt => {
+            if (!txt) return;
+            document.execCommand('insertText', false, txt);
+            const el = focusedId ? els.current.get(focusedId) : null;
+            if (focusedId && el) handleInput(focusedId, el.innerHTML);
+          }).catch(() => {});
+        },
+      },
+      {
+        id: 'select-all',
+        label: 'Select All',
+        shortcut: 'Ctrl+A',
+        onSelect: () => document.execCommand('selectAll'),
+      },
+      { kind: 'separator' },
+      {
+        id: 'format',
+        label: 'Font Style',
+        disabled: readOnly,
+        submenu: [
+          { id: 'bold', label: 'Bold', shortcut: 'Ctrl+B', onSelect: () => exec('bold') },
+          { id: 'italic', label: 'Italic', shortcut: 'Ctrl+I', onSelect: () => exec('italic') },
+          { id: 'underline', label: 'Underline', shortcut: 'Ctrl+U', onSelect: () => exec('underline') },
+          { id: 'clear-inline', label: 'Clear Formatting', onSelect: clearBlockFormatting },
+        ],
+      },
+      {
+        id: 'paragraph',
+        label: 'Paragraph Role',
+        disabled: readOnly,
+        submenu: [
+          { id: 'role-p', label: 'Body Paragraph', checked: focusedKind === 'p', onSelect: () => setKind('p') },
+          { id: 'role-h1', label: 'Heading 1', checked: focusedKind === 'h1', onSelect: () => setKind('h1') },
+          { id: 'role-h2', label: 'Heading 2', checked: focusedKind === 'h2', onSelect: () => setKind('h2') },
+          { id: 'role-li', label: 'Bullet List', checked: focusedKind === 'li', onSelect: () => setKind(focusedKind === 'li' ? 'p' : 'li') },
+          { id: 'role-ol', label: 'Numbered List', checked: focusedKind === 'ol', onSelect: () => setKind(focusedKind === 'ol' ? 'p' : 'ol') },
+          { id: 'role-quote', label: 'Block Quote', checked: focusedKind === 'quote', onSelect: () => setKind(focusedKind === 'quote' ? 'p' : 'quote') },
+        ],
+      },
+      { id: 'clear-fmt', label: 'Clear Formatting', disabled: readOnly, onSelect: clearBlockFormatting },
+    ];
+    return items;
+  });
 
   const captureSelection = useCallback((anchor?: { x: number; y: number; context?: boolean }) => {
     if (readOnly) return;
@@ -485,12 +574,16 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
               <button title="Heading 1 (# )" style={toolBtn(focusedKind === 'h1')} onClick={() => setKind('h1')}><Heading1 size={14} /></button>
               <button title="Heading 2 (## )" style={toolBtn(focusedKind === 'h2')} onClick={() => setKind('h2')}><Heading2 size={14} /></button>
               <button title="Paragraph" style={toolBtn(focusedKind === 'p')} onClick={() => setKind('p')}><Pilcrow size={14} /></button>
-              <button title="List item (- )" style={toolBtn(focusedKind === 'li')} onClick={() => setKind('li')}><List size={14} /></button>
+              <button title="Bullet list (- )" style={toolBtn(focusedKind === 'li')} onClick={() => setKind(focusedKind === 'li' ? 'p' : 'li')}><List size={14} /></button>
+              <button title="Numbered list" style={toolBtn(focusedKind === 'ol')} onClick={() => setKind(focusedKind === 'ol' ? 'p' : 'ol')}><ListOrdered size={14} /></button>
+              <button title="Quote" style={toolBtn(focusedKind === 'quote')} onClick={() => setKind(focusedKind === 'quote' ? 'p' : 'quote')}><TextQuote size={14} /></button>
             </>
           )}
           <span style={{ width: 1, height: 16, background: '#E3DEEA', margin: '0 2px' }} />
-          <button title="Bold (Ctrl B)" style={toolBtn(false)} onClick={() => exec('bold')}><Bold size={14} /></button>
-          <button title="Italic (Ctrl I)" style={toolBtn(false)} onClick={() => exec('italic')}><Italic size={14} /></button>
+          <button title="Bold (Ctrl+B)" style={toolBtn(false)} onClick={() => exec('bold')}><Bold size={14} /></button>
+          <button title="Italic (Ctrl+I)" style={toolBtn(false)} onClick={() => exec('italic')}><Italic size={14} /></button>
+          <button title="Underline (Ctrl+U)" style={toolBtn(false)} onClick={() => exec('underline')}><Underline size={14} /></button>
+          <button title="Clear formatting" style={toolBtn(false)} onClick={clearBlockFormatting}><RemoveFormatting size={14} /></button>
         </div>
       )}
 
@@ -552,11 +645,13 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
           onPointerUp={() => setTimeout(captureSelection, 0)}
           onKeyUp={() => setTimeout(captureSelection, 0)}
           onContextMenu={event => {
+            if (readOnly) return;
+            event.preventDefault();
+            event.stopPropagation();
             const selected = window.getSelection();
-            if (!readOnly && selected && !selected.isCollapsed && selected.toString().trim()) {
-              event.preventDefault();
-              captureSelection({ x: event.clientX, y: event.clientY, context: true });
-            }
+            const selectedText = selected && !selected.isCollapsed ? selected.toString() : '';
+            if (selectedText.trim()) captureSelection({ x: event.clientX, y: event.clientY, context: true });
+            writerContextMenu.openAt(event.clientX, event.clientY, { hasSelection: !!selectedText.trim(), selectedText });
           }}
         >
           {device.blocks.map(b => (
@@ -572,6 +667,7 @@ const TelaWriter: React.FC<TelaWriterProps> = ({ device, onChangeBlocks, onWrite
           ))}
         </div>
       )}
+      {writerContextMenu.node}
       {!readOnly && !isScript && engineMode === 'platform' && <CitePopup deviceId={device.id} story={doc.story} at={caretSel?.focus} page={pageRef} />}
       {!readOnly && selectionTool && createPortal(
         <div onMouseDown={event => event.preventDefault()} style={{ position: 'fixed', left: selectionTool.x, top: selectionTool.y, transform: 'translateX(-50%)', zIndex: 420, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 3, maxWidth: 460, padding: 4, borderRadius: 11, background: 'rgba(20,13,32,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 12px 36px rgba(0,0,0,.35)' }}>
