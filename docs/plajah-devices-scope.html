@@ -1,0 +1,454 @@
+<title>Plajah Devices Scope</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: Plajah VIP-room theme. One long reading column, with a split "two experiences" band and a mock device card that shows both skill levels. */
+:root {
+  --bg: #1a0026;
+  --bg-deep: #10001a;
+  --fg: #ffffff;
+  --muted: rgba(255,255,255,0.68);
+  --faint: rgba(255,255,255,0.42);
+  --magenta: #d40055;
+  --orange: #ff8c00;
+  --card: rgba(107,0,153,0.15);
+  --card-strong: rgba(107,0,153,0.28);
+  --border: rgba(212,0,85,0.2);
+  --hair: rgba(255,255,255,0.08);
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --glow: radial-gradient(1200px 600px at 85% -10%, rgba(212,0,85,0.35), transparent 60%), radial-gradient(900px 500px at -10% 10%, rgba(255,140,0,0.16), transparent 60%);
+  --font-display: 'Outfit', 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', 'Manrope', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --r-3xl: 28px;
+  --r-md: 14px;
+  --lift: transform .8s cubic-bezier(.4,0,.2,1), box-shadow .8s cubic-bezier(.4,0,.2,1);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f8fafc; --bg-deep: #eef1f6; --fg: #0f172a; --muted: rgba(15,23,42,0.72); --faint: rgba(15,23,42,0.5);
+    --magenta: #b8004a; --orange: #c25e00; --card: rgba(255,255,255,0.6); --card-strong: rgba(255,255,255,0.9);
+    --border: rgba(184,0,74,0.18); --hair: rgba(15,23,42,0.08); --ok: #059669; --warn: #b45309; --bad: #dc2626;
+    --glow: radial-gradient(1200px 600px at 85% -10%, rgba(212,0,85,0.12), transparent 60%), radial-gradient(900px 500px at -10% 10%, rgba(255,140,0,0.12), transparent 60%);
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f8fafc; --bg-deep: #eef1f6; --fg: #0f172a; --muted: rgba(15,23,42,0.72); --faint: rgba(15,23,42,0.5);
+  --magenta: #b8004a; --orange: #c25e00; --card: rgba(255,255,255,0.6); --card-strong: rgba(255,255,255,0.9);
+  --border: rgba(184,0,74,0.18); --hair: rgba(15,23,42,0.08); --ok: #059669; --warn: #b45309; --bad: #dc2626;
+  --glow: radial-gradient(1200px 600px at 85% -10%, rgba(212,0,85,0.12), transparent 60%), radial-gradient(900px 500px at -10% 10%, rgba(255,140,0,0.12), transparent 60%);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg);
+  background-image: var(--glow);
+  background-attachment: fixed;
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.prose { max-width: 68ch; }
+
+h1, h2, h3, h4 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.6rem, 7vw, 5rem); font-weight: 800; letter-spacing: -0.04em; line-height: 0.95; }
+h2 { font-size: clamp(1.7rem, 3.6vw, 2.4rem); font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; }
+h3 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
+h4 { font-size: 0.95rem; font-weight: 600; }
+p { margin: 0; color: var(--muted); }
+strong { color: var(--fg); font-weight: 600; }
+
+.eyebrow {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.42em;
+  color: var(--orange);
+}
+.mono { font-family: var(--font-mono); font-size: 0.82em; }
+
+/* Header */
+.hero { padding-block: 72px 48px; display: grid; gap: 28px; }
+.hero .lede { font-size: 1.2rem; max-width: 60ch; }
+.hero h1 span { color: var(--magenta); }
+.meta { display: flex; flex-wrap: wrap; gap: 10px; }
+.chip {
+  font-family: var(--font-display); font-size: 0.78rem; font-weight: 500;
+  padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--card); color: var(--muted);
+  backdrop-filter: blur(12px) saturate(180%); -webkit-backdrop-filter: blur(12px) saturate(180%);
+}
+.chip.hot { color: var(--fg); border-color: var(--magenta); }
+
+section { padding-block: 56px; border-top: 1px solid var(--hair); display: grid; gap: 28px; }
+.sec-head { display: grid; gap: 12px; }
+
+/* Two experiences */
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.exp {
+  border-radius: var(--r-3xl);
+  border: 1px solid var(--border);
+  background: var(--card);
+  backdrop-filter: blur(12px) saturate(180%); -webkit-backdrop-filter: blur(12px) saturate(180%);
+  padding: 32px;
+  display: grid; gap: 18px; align-content: start;
+  transition: var(--lift);
+  min-width: 0;
+}
+.exp:hover { transform: translateY(-6px); box-shadow: 0 30px 60px -12px rgba(0,0,0,0.5); }
+.exp.easy { border-top: 3px solid var(--orange); }
+.exp.adv { border-top: 3px solid var(--magenta); }
+.exp .name { font-family: var(--font-display); font-size: 2rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+.exp.easy .tag { color: var(--orange); }
+.exp.adv .tag { color: var(--magenta); }
+.exp .promise { font-size: 1.05rem; color: var(--fg); font-style: italic; }
+.kv { display: grid; grid-template-columns: 7.5rem 1fr; gap: 8px 14px; font-size: 0.92rem; }
+.kv dt { font-family: var(--font-display); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.18em; color: var(--faint); padding-top: 3px; }
+.kv dd { margin: 0; color: var(--muted); }
+
+/* Comparison table */
+.tablebox { overflow-x: auto; border-radius: var(--r-md); border: 1px solid var(--hair); }
+table { width: 100%; border-collapse: collapse; min-width: 640px; font-size: 0.93rem; }
+th, td { text-align: left; padding: 14px 18px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+thead th { font-family: var(--font-display); font-weight: 700; font-size: 0.95rem; background: var(--card-strong); }
+thead th.e { color: var(--orange); }
+thead th.a { color: var(--magenta); }
+tbody th { font-family: var(--font-display); font-weight: 500; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: var(--faint); width: 9rem; }
+td { color: var(--muted); }
+tr:last-child th, tr:last-child td { border-bottom: none; }
+
+/* Mock device cards */
+.mock-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.mock-label { font-family: var(--font-display); font-size: 0.72rem; letter-spacing: 0.3em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px; }
+.device {
+  border-radius: 22px; border: 1px solid var(--hair); background: var(--bg-deep);
+  padding: 18px; display: grid; gap: 14px; min-width: 0;
+}
+.screen {
+  aspect-ratio: 16 / 9; max-width: 100%; border-radius: 12px; overflow: hidden; position: relative;
+  background: linear-gradient(135deg, #2a0040, #d40055 140%);
+  display: grid; place-items: center; color: #fff; font-family: var(--font-display); font-weight: 700; font-size: 1.1rem;
+}
+.screen small { position: absolute; left: 12px; bottom: 10px; font-family: var(--font-mono); font-weight: 400; font-size: 0.68rem; opacity: 0.75; }
+.devhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.devhead h4 { font-family: var(--font-display); font-size: 1.05rem; }
+.pill { font-family: var(--font-display); font-size: 0.75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; display: inline-flex; gap: 6px; align-items: center; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.actions span {
+  font-family: var(--font-display); font-size: 0.78rem; font-weight: 500; text-align: center;
+  padding: 9px 4px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--fg);
+}
+.alert { font-size: 0.85rem; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 12%, transparent); color: var(--fg); }
+.specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--hair); border-radius: 10px; overflow: hidden; }
+.specs div { background: var(--bg-deep); padding: 8px 10px; display: grid; gap: 2px; min-width: 0; }
+.specs b { font-family: var(--font-mono); font-size: 0.82rem; font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.specs i { font-style: normal; font-family: var(--font-display); font-size: 0.64rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); }
+.adv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.adv-actions span { font-family: var(--font-mono); font-size: 0.72rem; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--hair); color: var(--muted); }
+
+/* Feature lists */
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px 32px; }
+.feat { display: grid; gap: 6px; padding-top: 14px; border-top: 1px solid var(--hair); min-width: 0; }
+.feat h4 { font-family: var(--font-display); font-size: 1rem; }
+.feat p { font-size: 0.93rem; }
+.hidden-note { font-size: 0.9rem; padding: 14px 18px; border-radius: var(--r-md); border: 1px dashed var(--border); color: var(--muted); }
+
+/* Roles */
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.role { padding: 18px; border-radius: 18px; background: var(--card); border: 1px solid var(--hair); display: grid; gap: 6px; align-content: start; min-width: 0; }
+.role .who { font-family: var(--font-display); font-size: 0.7rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--orange); }
+.role h4 { font-family: var(--font-display); font-size: 1.05rem; }
+.role p { font-size: 0.88rem; }
+
+/* Bridge */
+.bridge { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.bridge > div { padding: 20px; border-radius: 18px; border: 1px solid var(--hair); display: grid; gap: 6px; align-content: start; }
+.bridge h4 { font-family: var(--font-display); font-size: 1rem; }
+.bridge p { font-size: 0.9rem; }
+
+/* Unique */
+.unique { display: grid; gap: 0; border-radius: var(--r-3xl); overflow: hidden; border: 1px solid var(--border); }
+.u { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: 8px 32px; padding: 22px 28px; background: var(--card); border-bottom: 1px solid var(--hair); }
+.u:last-child { border-bottom: none; }
+.u h3 { font-size: 1.1rem; }
+.u p { font-size: 0.95rem; }
+.u .eg { display: block; margin-top: 8px; font-family: var(--font-mono); font-size: 0.8rem; color: var(--fg); padding: 8px 12px; border-radius: 10px; background: var(--card-strong); border-left: 2px solid var(--magenta); }
+@media (max-width: 640px) { .u { grid-template-columns: 1fr; padding: 20px; } }
+
+/* Tiers */
+.tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.tier { padding: 22px; border-radius: 22px; border: 1px solid var(--hair); background: var(--card); display: grid; gap: 10px; align-content: start; }
+.tier.feature { border-color: var(--magenta); background: var(--card-strong); }
+.tier .price { font-family: var(--font-mono); font-size: 0.78rem; color: var(--orange); }
+.tier ul { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: 0.9rem; display: grid; gap: 4px; }
+
+/* Risks */
+.risks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.risk { padding: 18px 20px; border-radius: 16px; border: 1px solid var(--hair); display: grid; gap: 6px; }
+.risk h4 { font-family: var(--font-display); display: flex; gap: 8px; align-items: center; }
+.risk h4::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--warn); }
+.risk p { font-size: 0.9rem; }
+
+/* Phasing: a real sequence, so numbered */
+.phases { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; counter-reset: ph; }
+.phases li { counter-increment: ph; display: grid; grid-template-columns: 3.2rem minmax(0,1fr) auto; gap: 16px; align-items: baseline; padding: 18px 0; border-bottom: 1px solid var(--hair); }
+.phases li::before { content: counter(ph, decimal-leading-zero); font-family: var(--font-mono); color: var(--magenta); font-size: 0.95rem; }
+.phases h4 { font-family: var(--font-display); font-size: 1.05rem; }
+.phases p { font-size: 0.9rem; }
+.phases .lvl { font-family: var(--font-display); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.lvl.e { color: var(--orange); border: 1px solid color-mix(in srgb, var(--orange) 40%, transparent); }
+.lvl.a { color: var(--magenta); border: 1px solid color-mix(in srgb, var(--magenta) 40%, transparent); }
+.lvl.u2 { color: var(--fg); border: 1px solid var(--hair); }
+@media (max-width: 560px) { .phases li { grid-template-columns: 2.4rem minmax(0,1fr); } .phases .lvl { grid-column: 2; justify-self: start; } }
+
+footer { padding-block: 40px 64px; border-top: 1px solid var(--hair); color: var(--faint); font-size: 0.85rem; }
+
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .exp { transition: none; } .exp:hover { transform: none; } }
+</style>
+
+<div class="wrap">
+
+<header class="hero">
+  <div class="eyebrow">Roadmap · Late 2027 – 2028</div>
+  <h1>Plajah <span>Devices</span></h1>
+  <p class="lede">A future way for businesses, churches, nonprofits and small schools to run their screens, kiosks and shared devices without IT staff. There are two experiences for two skill levels, both on one engine.</p>
+  <div class="meta">
+    <span class="chip hot">Plajah Business</span>
+    <span class="chip hot">Elevate (Orgs)</span>
+    <span class="chip hot">Academia</span>
+    <span class="chip hot">Target: late 2027 – 2028</span>
+    <span class="chip">Scope draft · Dec 2026</span>
+  </div>
+</header>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">The core idea</div>
+    <h2>Two experiences, one engine</h2>
+    <p class="prose">Every org starts in the simple view. Anyone can switch to the advanced view at any time, and nothing is lost or migrated. Devices, roles and history stay the same; Advanced shows more controls.</p>
+  </div>
+  <div class="duo">
+    <article class="exp easy">
+      <div class="eyebrow tag">Easy</div>
+      <div class="name">Screens</div>
+      <p class="promise">If you can set up a smart TV, you can run all your screens.</p>
+      <dl class="kv">
+        <dt>For</dt><dd>Owners, office managers, church volunteers, solo teachers</dd>
+        <dt>Thinks in</dt><dd>“My screens and what they're doing”</dd>
+        <dt>Size</dt><dd>About 1–25 devices, 1–3 locations</dd>
+      </dl>
+    </article>
+    <article class="exp adv">
+      <div class="eyebrow tag">Advanced</div>
+      <div class="name">Device Studio</div>
+      <p class="promise">Enterprise-grade control at small-org prices, without needing an enterprise IT team.</p>
+      <dl class="kv">
+        <dt>For</dt><dd>Multi-site businesses, larger churches, small schools, tech-savvy staff, local IT partners</dd>
+        <dt>Thinks in</dt><dd>“My device fleet, its policies and its people”</dd>
+        <dt>Size</dt><dd>25 to 1,000+ devices across many sites</dd>
+      </dl>
+    </article>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Same device, two views</div>
+    <h2>What each person sees</h2>
+    <p class="prose">This is the same lobby TV at a coffee shop. The owner sees a status, a picture and four buttons. The IT partner sees the details behind it.</p>
+  </div>
+  <div class="mock-row">
+    <div>
+      <div class="mock-label">Screens view</div>
+      <div class="device">
+        <div class="devhead"><h4>Lobby TV</h4><span class="pill warn">Needs attention</span></div>
+        <div class="screen">Today's Specials<small>Main St store</small></div>
+        <div class="alert">Wi-Fi is weak. Showing saved menu. Move the router closer or plug in a cable.</div>
+        <div class="actions"><span>Restart</span><span>Change</span><span>Lock</span><span>Get help</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="mock-label">Device Studio view</div>
+      <div class="device">
+        <div class="devhead"><h4>main-st / lobby-tv-01</h4><span class="pill warn">Degraded</span></div>
+        <div class="specs">
+          <div><i>Role</i><b>signage.menu v4</b></div>
+          <div><i>App</i><b>Tizen 7.2.1</b></div>
+          <div><i>Signal</i><b>−78 dBm</b></div>
+          <div><i>Uptime</i><b>99.2% / 30d</b></div>
+          <div><i>Cache</i><b>Offline 12m</b></div>
+          <div><i>Ring</i><b>Stable</b></div>
+        </div>
+        <div class="adv-actions"><span>take-control</span><span>pull-logs</span><span>swap-role</span><span>pin-version</span><span>clear-cache</span><span>re-pair</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Side by side</div>
+    <h2>How the two experiences differ</h2>
+  </div>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th></th><th class="e">Screens (Easy)</th><th class="a">Device Studio (Advanced)</th></tr></thead>
+      <tbody>
+        <tr><th>Setup</th><td>Scan a QR code, pick a role, done</td><td>Bulk enroll, policy templates, groups, integrations</td></tr>
+        <tr><th>Language</th><td>Plain: “Lobby TV is offline”</td><td>Precise: status, versions, network, logs</td></tr>
+        <tr><th>Remote help</th><td>“Get help” and “View screen”, always with consent</td><td>Take control, unattended access on org-owned kiosks, session recording, log pull</td></tr>
+        <tr><th>Automation</th><td>Built in and invisible</td><td>Rules you write: “If this happens, do that”</td></tr>
+        <tr><th>Who can act</th><td>Owner or admin, plus staff who can ask for help</td><td>Granular roles, per-site admins, delegated partners</td></tr>
+        <tr><th>Updates</th><td>Automatic, overnight</td><td>Staged: pilot group first, pin versions</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Easy</div>
+    <h2>Screens</h2>
+    <p class="prose">Built for the person who opens the store, runs the Sunday booth or teaches the class. It uses no IT words and installs nothing on web devices.</p>
+  </div>
+  <div class="cols">
+    <div class="feat"><h4>QR pairing</h4><p>Open <span class="mono">plajah.com/pair</span> in a browser, the Plajah app or a TV app, then scan or type the 6-letter code. Name it from suggestions like “Front counter”.</p></div>
+    <div class="feat"><h4>Pick a job, not settings</h4><p>Choosing a role sets lockdown, sleep schedule, reset behavior and content in one step.</p></div>
+    <div class="feat"><h4>One dashboard</h4><p>Device cards with a live picture and a green, yellow or red status, grouped by location.</p></div>
+    <div class="feat"><h4>Four actions only</h4><p>Restart, Change what's showing, Lock or Unlock, Get help.</p></div>
+    <div class="feat"><h4>Schedules in human terms</h4><p>“Store hours”, “Sunday service”, “School day”, read from hours already set elsewhere in Plajah.</p></div>
+    <div class="feat"><h4>Fixes itself first</h4><p>Auto-reconnect, auto-restart, overnight updates and offline content caching. A person is asked only when Plajah can't recover.</p></div>
+    <div class="feat"><h4>Plain alerts</h4><p>Text or email with the likely cause and fix. “Lobby TV has been offline 15 min. It usually lost Wi-Fi or was unplugged.”</p></div>
+    <div class="feat"><h4>Help that asks first</h4><p>Staff tap “Need help?” on the device. The admin taps “View screen”. The device asks permission and shows a border while connected.</p></div>
+    <div class="feat"><h4>Lost device</h4><p>One button signs it out of Plajah and clears local data.</p></div>
+  </div>
+  <p class="hidden-note"><strong>Kept out of sight in Screens:</strong> versions, IP addresses, logs, policies and permission grids. They are one tap away through “Show advanced options”.</p>
+
+  <div class="sec-head" style="margin-top:12px">
+    <h3>Role templates</h3>
+    <p class="prose">Each role is a locked, preset policy built on surfaces Plajah already has: kiosk, store kiosk, attendance kiosk and display mode.</p>
+  </div>
+  <div class="roles">
+    <div class="role"><span class="who">Business</span><h4>Checkout / POS</h4><p>Locked to the register, no browsing, wakes on touch.</p></div>
+    <div class="role"><span class="who">Business</span><h4>Self-order kiosk</h4><p>Menu only, resets after 60 seconds idle.</p></div>
+    <div class="role"><span class="who">Business · Org</span><h4>Lobby or menu screen</h4><p>Signage playlist on a schedule, dims after hours.</p></div>
+    <div class="role"><span class="who">Org</span><h4>Check-in kiosk</h4><p>Attendance check-in, label printer pairing, privacy reset between people.</p></div>
+    <div class="role"><span class="who">Org</span><h4>Livestream / AV booth</h4><p>Broadcast panel with remote help pinned on for volunteers.</p></div>
+    <div class="role"><span class="who">Academia · Org</span><h4>Classroom or lab</h4><p>Lesson view; the teacher can see and lock screens during class time only.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Advanced</div>
+    <h2>Device Studio</h2>
+    <p class="prose">For the org with many sites, or the volunteer or partner who handles tech for others. It gives fine control while keeping safe defaults.</p>
+  </div>
+  <div class="cols">
+    <div class="feat"><h4>Bulk enrollment</h4><p>CSV or printable QR sheets, enrollment links per site, roles assigned by location.</p></div>
+    <div class="feat"><h4>Policies</h4><p>Custom role templates covering allowed pages, idle reset, brightness, audio, network and peripherals. Versioned with rollback.</p></div>
+    <div class="feat"><h4>Groups and sites</h4><p>Nested groups like All stores › West › Store 12, with overrides per group.</p></div>
+    <div class="feat"><h4>Automation rules</h4><p>“If a checkout device is offline 10 min during open hours, text the shift lead.” “At 9pm switch lobby screens to the after-hours loop.”</p></div>
+    <div class="feat"><h4>Advanced remote access</h4><p>Full take control, unattended access for org-owned kiosks only, session recording, diagnostic and log pull, quick fixes like clear cache or re-pair.</p></div>
+    <div class="feat"><h4>Staged updates</h4><p>Pilot group first, then everyone. Pin versions on critical devices.</p></div>
+    <div class="feat"><h4>Inventory and health</h4><p>OS, app version, battery, storage, network quality, printers, scanners, card readers, uptime history.</p></div>
+    <div class="feat"><h4>Granular roles</h4><p>Site admin, AV lead, teacher, support partner and read-only auditor, all recorded in an audit log.</p></div>
+    <div class="feat"><h4>Integrations</h4><p>Deploy through Intune, Google Admin, Jamf or Android Enterprise. SSO, webhooks, Slack and email.</p></div>
+    <div class="feat"><h4>Compliance pack</h4><p>For schools and orgs that serve minors: monitoring windows, parent disclosure, retention controls, FERPA- and COPPA-aligned defaults.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Moving between levels</div>
+    <h2>How the two connect</h2>
+  </div>
+  <div class="bridge">
+    <div><h4>Show advanced options</h4><p>A link on any card reveals the matching Device Studio control in place. No mode switch needed.</p></div>
+    <div><h4>Gentle nudges</h4><p>“You have 30 devices in 4 locations. Device Studio can group them.” A suggestion, never forced.</p></div>
+    <div><h4>Handoff</h4><p>An owner can invite a tech-savvy volunteer or IT partner as an advanced admin and keep the simple view.</p></div>
+    <div><h4>One data model</h4><p>Device, role, site, policy and session records are shared. Easy roles are locked, preset policies.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Why Plajah</div>
+    <h2>What makes it unique</h2>
+    <p class="prose">Most device tools manage the hardware. Plajah would manage <strong>what the device is for</strong> and the content it runs, because that content already lives in Plajah.</p>
+  </div>
+  <div class="unique">
+    <div class="u"><h3>Devices know your business</h3><p>Screens understand your menu, inventory, events, service order, class schedule and livestream. Change the menu once and every screen updates.</p></div>
+    <div class="u"><h3>Ask Plajah</h3><p>Plain-language troubleshooting. The AI checks status, network and schedule, then offers the fix.<span class="eg">“Why is the lobby TV black?” → “It's in after-hours mode until 7am. Turn it on now?”</span></p></div>
+    <div class="u"><h3>Plajah as your IT person</h3><p>Opt-in Plajah Support or a certified local partner can step in, always with consent. This opens room for a marketplace of vetted local helpers.</p></div>
+    <div class="u"><h3>Impact-aware alerts</h3><p>Device health tied to revenue, attendance or class time, so owners know what matters now.<span class="eg">“Checkout iPad offline. Saturday 2–3pm normally does about $400 here.”</span></p></div>
+    <div class="u"><h3>Run-of-show mode</h3><p>One tap puts the AV booth, lobby screens, check-in kiosks and livestream into “Sunday service” or “Event night” together.</p></div>
+    <div class="u"><h3>Shared role recipes</h3><p>Orgs publish and copy setups like “Coffee shop order screen” or “Youth check-in”, so every new org starts faster.</p></div>
+    <div class="u"><h3>Trust you can see</h3><p>Visible indicators, plain-language session logs and clear privacy defaults. This matters most to schools and churches.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Exploratory</div>
+    <h2>Packaging ideas</h2>
+    <p class="prose">Prices are left open. The shape is what matters at this stage.</p>
+  </div>
+  <div class="tiers">
+    <div class="tier"><h4>Included</h4><span class="price">In Business, Elevate and Academia plans</span><ul><li>Screens (Easy)</li><li>Up to about 5 devices</li><li>View screen</li></ul></div>
+    <div class="tier"><h4>Screens Plus</h4><span class="price">Per device / month</span><ul><li>Unlimited devices</li><li>Alerts and schedules</li><li>Get help</li></ul></div>
+    <div class="tier feature"><h4>Device Studio</h4><span class="price">Per device / month, higher</span><ul><li>Policies and automation</li><li>Take control, staged updates</li><li>Roles and integrations</li></ul></div>
+    <div class="tier"><h4>Add-ons</h4><span class="price">As needed</span><ul><li>Plajah Support sessions</li><li>Compliance pack</li><li>Partner access</li></ul></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">Keep in view</div>
+    <h2>Risks and boundaries</h2>
+  </div>
+  <div class="risks">
+    <div class="risk"><h4>Privacy</h4><p>Especially for minors. Consent, visible indicators, monitoring windows and retention limits are requirements.</p></div>
+    <div class="risk"><h4>Security</h4><p>Remote control is a prime attack target. Short-lived sessions, role checks, audit logs, and unattended access only on org-owned devices.</p></div>
+    <div class="risk"><h4>Scope creep</h4><p>Stay at “manage Plajah surfaces and help people”. Full OS control stays with existing MDM tools through integrations.</p></div>
+    <div class="risk"><h4>Platform limits</h4><p>iOS restricts remote control and lockdown without supervision. Android and the web and TV apps are the easiest first targets.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <div class="eyebrow">When it's time</div>
+    <h2>Possible phasing</h2>
+  </div>
+  <ol class="phases">
+    <li><div><h4>Pair and see</h4><p>QR pairing, role templates, dashboard, View screen.</p></div><span class="lvl e">Screens</span></li>
+    <li><div><h4>Run itself</h4><p>Schedules, alerts, self-healing, Get help.</p></div><span class="lvl e">Screens</span></li>
+    <li><div><h4>Scale up</h4><p>Groups, policies, staged updates, roles.</p></div><span class="lvl a">Studio</span></li>
+    <li><div><h4>The Plajah layer</h4><p>Ask Plajah, run-of-show, impact alerts, partner network.</p></div><span class="lvl u2">Both</span></li>
+    <li><div><h4>Go deep</h4><p>Automation rules, integrations, Compliance pack.</p></div><span class="lvl a">Studio</span></li>
+  </ol>
+</section>
+
+<footer>Plajah Devices is parked for the late 2027 – 2028 roadmap. Revisit this scope before building; companion note: docs/PLAJAH_DEVICES_ROADMAP_NOTE.md.</footer>
+
+</div>
