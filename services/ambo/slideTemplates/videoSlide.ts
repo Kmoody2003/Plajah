@@ -22,6 +22,7 @@ import { attachVideo, getVideoSyncRole } from '../videoSync';
 import { registerLiveDrawer, onHostDispose, type LiveEnv, type SlideHost } from './live';
 import type { SlideObj, SlideTheme } from './types';
 import { frameNowSec } from '../frameClock';
+import { markStageMedia } from '../stageSession';
 
 // ── fields → settings ───────────────────────────────────────────────────────
 
@@ -203,7 +204,7 @@ function runtimeFor(host: SlideHost, s: VideoSettings): Runtime | null {
   if (rt && rt.url === s.url) return rt;
   if (rt) release(host.id);
   const warm = host.audible || getVideoSyncRole() === 'follower' ? takeWarmVideo(s.url) : null;   // loaded while cued; Program's, never a monitor's
-  const v = warm ?? document.createElement('video');
+  const v = warm ?? markStageMedia(document.createElement('video'));
   v.crossOrigin = 'anonymous';
   v.playsInline = true;
   v.preload = 'auto';

@@ -1,3 +1,4 @@
+import { markStageMedia } from './stageSession';
 // mediaWarm — pictures and clips loaded BEFORE the take that needs them.
 //
 // Each window has its own copy of this module: the studio fills it from what is cued in Preview,
@@ -57,7 +58,7 @@ export function warmVideos(want: Array<{ src: string; inSec?: number }>): void {
   for (const { src, inSec } of want.filter(v => v.src && !isHls(v.src)).slice(0, VIDEO_MAX)) {
     const have = videos.get(src);
     if (have) { have.wantedAt = now; continue; }
-    const el = document.createElement('video');
+    const el = markStageMedia(document.createElement('video'));
     el.crossOrigin = 'anonymous';
     el.playsInline = true;
     el.muted = true;
