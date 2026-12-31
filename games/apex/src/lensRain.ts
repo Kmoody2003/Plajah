@@ -137,8 +137,8 @@ export class LensRain {
   private running = false;
 
   constructor(private random: () => number = Math.random, tier: 'low' | 'mid' | 'high' = 'mid') {
-    this.W = tier === 'high' ? 512 : tier === 'mid' ? 384 : 320; this.H = Math.round(this.W * 9 / 16);
-    this.maxDrops = tier === 'high' ? 110 : tier === 'mid' ? 64 : 36;
+    this.W = tier === 'high' ? 384 : tier === 'mid' ? 320 : 256; this.H = Math.round(this.W * 9 / 16);
+    this.maxDrops = tier === 'high' ? 84 : tier === 'mid' ? 52 : 30;
     this.canvas = document.createElement('canvas'); this.canvas.width = this.W; this.canvas.height = this.H;
     this.ctx = this.canvas.getContext('2d')!;
     this.ctx.imageSmoothingEnabled = true;
@@ -309,7 +309,7 @@ export class LensRain {
     this.uniforms.uLensWaterOn.value = this.amount;
     if (this.amount === 0 && !hadWater) return;
     this.redraw -= dt;
-    if (this.redraw <= 0) { this.paint(); this.redraw = this.running ? 1 / 24 : 1 / 12; }
+    if (this.redraw <= 0) { this.paint(); this.redraw = this.running ? 1 / 15 : 1 / 8; }
   }
 
   private paint(): void {

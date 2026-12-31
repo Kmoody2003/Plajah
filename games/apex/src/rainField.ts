@@ -15,7 +15,7 @@ export class RainField {
   private g = new THREE.InstancedBufferGeometry();
   private blown = new THREE.Vector2(); private fell = 0;
   /** how strongly the streaks show. The picture's smoothing mixes each frame with those before it, and a streak is in one place for one frame: drawn at its true strength it all but vanishes */
-  gain = 2.6;
+  gain = 2.95;
   private u = { blown: uniform(new THREE.Vector2()), fell: uniform(0), wind: uniform(new THREE.Vector2()), cam: uniform(new THREE.Vector3()), camV: uniform(new THREE.Vector3()), gust: uniform(0), op: uniform(0), thick: uniform(2.3), flash: uniform(0),
     sky: uniform(new THREE.Color(0.5, 0.55, 0.6)), sun: uniform(new THREE.Vector3(0, 1, 0)), sunCol: uniform(new THREE.Color(0, 0, 0)), lamp: uniform(new THREE.Vector3()), lampDir: uniform(new THREE.Vector3(0, 0, 1)), lampK: uniform(0) };
   constructor(readonly most: number) {

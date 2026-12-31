@@ -11,7 +11,20 @@ import { AnchorVoice, RaceDayAnchor, clipInfo, type AnchorClipId } from './ancho
 import { freshest, lineCaption, markRheaSaid, rheaFor, rheaSaid, sayingSec, type RheaBeat } from './rheaLines';
 import type { CarCue } from '../carSchematics';
 
-export interface IntroGridCar { name: string; car: string; isPlayer: boolean; pos: THREE.Vector3; yaw: number }
+export interface IntroCarStats {
+  manufacturer?: string;
+  classLabel?: string;
+  hp?: number;
+  torqueNm?: number;
+  topMph?: number;
+  weightKg?: number;
+  drivetrain?: string;
+  engineLabel?: string;
+  paintHex?: string;
+  carNumber?: number;
+}
+
+export interface IntroGridCar { name: string; car: string; isPlayer: boolean; pos: THREE.Vector3; yaw: number; stats?: IntroCarStats }
 
 export interface IntroDeps {
   camera: THREE.PerspectiveCamera;
@@ -48,6 +61,8 @@ export interface IntroDeps {
   store?: Pick<Storage, 'getItem' | 'setItem'> | null;
   /** the circuit's id: the recorded anchor lines that name a circuit play only there */
   circuitId?: string;
+  /** optional physical door sound hook (e.g. garage bay door rolling open on hand-off) */
+  onDoor?(kind: 'garage-door' | 'car-door', action: 'open' | 'shut'): void;
   /** the game's audio graph (context and the bus the anchor's recorded voice plays into); without it the show stays on captions */
   audio?(): { ctx: AudioContext; dest: AudioNode } | null;
 }
@@ -131,7 +146,7 @@ export class BroadcastIntro {
   private garageAt = { x: 0, y: 0, z: 0, yaw: 0 };
   private atPit = false;
   private root: HTMLDivElement;
-  private ui: Record<'bug' | 'strap' | 'caption' | 'card' | 'board' | 'skip' | 'top' | 'bottom', HTMLDivElement>;
+  private ui: Record<'bug' | 'strap' | 'caption' | 'card' | 'board' | 'spotlight' | 'skip' | 'top' | 'bottom', HTMLDivElement>;
   private clouds: HTMLDivElement;
   private cloudLayers: HTMLCanvasElement[] = [];
   private cloudFade = -1;
@@ -189,6 +204,7 @@ export class BroadcastIntro {
       caption: div('position:absolute;left:3.2vw;bottom:calc(7.5vh + 22px);max-width:min(64vw,980px);padding:12px 18px;border-radius:6px;background:rgba(8,10,18,.74);backdrop-filter:blur(10px);border-left:4px solid var(--acc);font:500 clamp(15px,1.35vw,21px) Inter,sans-serif;line-height:1.35;opacity:0;transition:opacity .35s'),
       card: div('position:absolute;left:3.2vw;top:calc(7.5vh + 64px);max-width:44vw;opacity:0;transform:translateY(10px);transition:opacity .5s,transform .5s'),
       board: div('position:absolute;right:3vw;top:calc(7.5vh + 64px);width:min(330px,26vw);opacity:0;transform:translateX(24px);transition:opacity .5s,transform .5s'),
+      spotlight: div('position:absolute;left:3.2vw;bottom:calc(7.5vh + 94px);width:min(460px,42vw);opacity:0;transform:translateY(14px);transition:opacity .35s,transform .35s'),
       skip: div('position:absolute;right:3vw;bottom:calc(7.5vh + 22px);font:700 12px Outfit,sans-serif;letter-spacing:.2em;color:rgba(255,255,255,.75);padding:8px 14px;border-radius:999px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.2);display:none'),
     };
     this.ui.bug.innerHTML = news
@@ -252,15 +268,15 @@ export class BroadcastIntro {
     const fill = choose('filler', wet ? ['filler-a', 'filler-c'] : ['filler-a', 'filler-c', 'filler-b'], 9);
     this.fillerClips = fill.map((l) => l.id); this.lines.filler = fill.map((l) => line('filler', l));
     markRheaSaid([...Object.values(c), ...this.fillerClips.slice(0, 2)], store);
-    // every clip plays to its end on its own shot
+    // every clip plays to its end on its own shot; Rhea opens on camera for every circuit (even caption-only lines when no pre-recorded mp3 exists for that venue)
     const sec = (id?: string): number => (id ? length.get(id) ?? 0 : 0);
-    this.anchorOpen = !this.d.film && !!c.open && !!clipInfo(c.open);
+    this.anchorOpen = !this.d.film && !!c.open;
     if (c.open) tm.open = Math.max(tm.open, OPEN_CUT + 0.15 + sec(c.open) + 0.45);
     if (c.track) tm.track = Math.max(tm.track, sec(c.track) + 0.7);
     tm.lineup = Math.max(tm.lineup, sec(c.lineup) + 0.8);
     tm.hero = Math.max(tm.hero, sec(c.hero) + 0.6);
     tm.filler = Math.max(tm.filler, ...this.fillerClips.map((id) => sec(id) + 0.7));
-    tm.garageSec = PIT_LEAD + sec(c.garage) + PIT_TAIL + CRANE_SEC;
+    tm.garageSec = PIT_LEAD + Math.max(3.6, sec(c.garage)) + PIT_TAIL + CRANE_SEC;
     tm.capSec = Math.max(tm.capSec, tm.open + tm.track + tm.lineup + tm.hero + 2);
     this.voice = new AnchorVoice(() => this.d.audio?.() ?? null);
     if (tm.scenic) tm.scenic = Math.max(tm.scenic, ...this.scenicClips.map((id) => sec(id) + 0.6));
@@ -482,7 +498,7 @@ export class BroadcastIntro {
   private show(el: HTMLDivElement, on: boolean, html?: string): void {
     if (html !== undefined && el.innerHTML !== html) el.innerHTML = html;
     const o = on ? '1' : '0';
-    if (el.style.opacity !== o) { el.style.opacity = o; el.style.transform = on ? 'none' : el === this.ui.board ? 'translateX(24px)' : el === this.ui.strap ? 'translateX(-20px)' : el === this.ui.card ? 'translateY(10px)' : ''; }
+    if (el.style.opacity !== o) { el.style.opacity = o; el.style.transform = on ? 'none' : el === this.ui.board ? 'translateX(24px)' : el === this.ui.strap ? 'translateX(-20px)' : (el === this.ui.card || el === this.ui.spotlight) ? 'translateY(12px)' : ''; }
   }
 
   private lineFor(st: IntroState): IntroLine | null {
@@ -536,7 +552,40 @@ export class BroadcastIntro {
         return bar && `<div style="display:flex;gap:10px;align-items:center;padding:5px 10px;border-radius:4px;background:${on ? 'rgba(89,198,255,.2)' : 'transparent'};color:#a9e0ff;font:${on ? 700 : 500} 13px Inter,sans-serif"><b style="width:26px;font:800 13px Outfit,sans-serif">P${i + 1}</b><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(g.name)}</span>${bar}</div>` || `<div style="display:flex;gap:10px;align-items:center;padding:5px 10px;border-radius:4px;background:${on ? 'rgba(255,255,255,.16)' : 'transparent'};${me ? `color:${acc2};` : ''}font:${on ? 700 : 500} 13px Inter,sans-serif"><b style="width:26px;font:800 13px Outfit,sans-serif;color:${me ? acc2 : 'rgba(255,255,255,.6)'}">P${i + 1}</b><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(g.name)}</span><span style="font:500 11px Inter,sans-serif;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%">${escHtml(g.car)}</span></div>`;
       }).join('');
       this.show(this.ui.board, true, `<div style="padding:12px 10px;border-radius:8px;background:rgba(8,10,18,.72);backdrop-filter:blur(10px);border-top:3px solid var(--acc)"><div style="font:800 12px Outfit,sans-serif;letter-spacing:.28em;padding:0 10px 8px">STARTING GRID</div>${rows}</div>`);
-    } else this.show(this.ui.board, false);
+      // Broadcast Special-FX Driver Profile + Model & Spec Telemetry Card synced to the active grid car as its holographic blueprint sweeps into real bodywork!
+      const spotIdx = this.d.grid.findIndex((g) => g.name === current);
+      const spotCar = spotIdx >= 0 ? this.d.grid[spotIdx] : null;
+      if (spotCar && this.focus === null && !this.onFilm) {
+        const sc = spotCar.stats;
+        const paint = sc?.paintHex || (spotCar.isPlayer ? '#ff7a2f' : '#59c6ff');
+        const made = this.d.building?.(spotIdx) ?? null;
+        const holoTag = made !== null
+          ? `<span style="padding:2px 7px;border-radius:3px;background:rgba(89,198,255,.22);border:1px solid rgba(127,212,255,.65);color:#9be2ff;font:700 10px Outfit,sans-serif;letter-spacing:.18em">HOLO-SCAN ${Math.min(99, Math.round(made * 100))}%</span>`
+          : `<span style="padding:2px 7px;border-radius:3px;background:rgba(255,209,102,.18);border:1px solid rgba(255,209,102,.55);color:${acc2};font:700 10px Outfit,sans-serif;letter-spacing:.18em">GRID READY</span>`;
+        const initials = spotCar.name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase();
+        const num = sc?.carNumber ?? (spotIdx + 1);
+        // Deterministic stylized racing driver portrait (helmet + tinted visor reflection + racing suit collar in team livery)
+        const portraitSvg = `<svg viewBox="0 0 84 84" width="76" height="76" style="display:block;border-radius:6px;background:linear-gradient(155deg,#101c2f 0%,#060b14 100%);border:1px solid rgba(89,198,255,.35);flex:none">
+          <defs><linearGradient id="v${spotIdx}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8be4ff" stop-opacity=".92"/><stop offset="55%" stop-color="#17385c"/><stop offset="100%" stop-color="#050a14"/></linearGradient></defs>
+          <path d="M10 84 C12 63 24 56 42 56 C60 56 72 63 74 84 Z" fill="${paint}" opacity=".9"/>
+          <path d="M29 57 L42 68 L55 57 L59 84 L25 84 Z" fill="#101520" opacity=".88"/>
+          <rect x="33" y="48" width="18" height="12" rx="4" fill="#1e2430"/>
+          <ellipse cx="42" cy="34" rx="20" ry="21" fill="#e8eef7"/>
+          <path d="M22 31 C22 17 31 12 42 12 C53 12 62 17 62 31 L58 26 C52 21 32 21 26 26 Z" fill="${paint}"/>
+          <path d="M24 31 C30 27 54 27 60 31 C59 40 53 44 42 44 C31 44 25 40 24 31 Z" fill="url(#v${spotIdx})"/>
+          <path d="M28 32 C34 29.5 44 29.5 52 31" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".55" fill="none"/>
+          <text x="7" y="16" fill="rgba(255,255,255,.78)" font-family="Outfit,sans-serif" font-weight="800" font-size="11">#${num}</text>
+          <text x="76" y="79" text-anchor="end" fill="rgba(255,255,255,.7)" font-family="Outfit,sans-serif" font-weight="700" font-size="10">${escHtml(initials)}</text>
+        </svg>`;
+        const statsRow = sc?.hp
+          ? `<div style="display:flex;gap:12px;margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,.12);font:700 11px Outfit,sans-serif;letter-spacing:.12em;color:rgba(255,255,255,.88)"><span><b style="color:${acc2}">${Math.round(sc.hp)}</b> HP</span>${sc.topMph ? `<span><b style="color:#7fd4ff">${Math.round(sc.topMph)}</b> MPH</span>` : ''}${sc.weightKg ? `<span><b>${Math.round(sc.weightKg)}</b> KG</span>` : ''}${sc.drivetrain ? `<span style="opacity:.75">${escHtml(sc.drivetrain)}</span>` : ''}${sc.classLabel ? `<span style="margin-left:auto;color:#7fd4ff">${escHtml(sc.classLabel)}</span>` : ''}</div>`
+          : '';
+        this.show(this.ui.spotlight, true, `<div style="display:flex;gap:13px;align-items:center;padding:12px 14px;border-radius:8px;background:linear-gradient(125deg,rgba(7,14,28,.88),rgba(11,18,34,.78));backdrop-filter:blur(12px);border-left:4px solid ${paint};box-shadow:0 12px 32px rgba(0,0,0,.45)">${portraitSvg}<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:3px"><span style="padding:2px 7px;border-radius:3px;background:var(--acc);font:800 11px Outfit,sans-serif;letter-spacing:.14em">P${spotIdx + 1}</span>${holoTag}</div><div style="font:800 20px Outfit,sans-serif;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(spotCar.name)}</div><div style="font:700 13px Inter,sans-serif;color:#a9e0ff;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(spotCar.car)}</div>${sc?.engineLabel ? `<div style="font:600 11px Outfit,sans-serif;letter-spacing:.12em;color:rgba(255,255,255,.68);margin-top:2px">${escHtml(sc.engineLabel)}</div>` : ''}${statsRow}</div></div>`);
+      } else this.show(this.ui.spotlight, false);
+    } else {
+      this.show(this.ui.board, false);
+      this.show(this.ui.spotlight, false);
+    }
     this.ui.skip.style.display = this.timeline.skippable && flex ? 'block' : 'none';
   }
 
@@ -578,11 +627,16 @@ export class BroadcastIntro {
   /** the titles are lifting: the clock starts now */
   goLive(): void { this.prepT = -1; }
 
-  /** when a grid car is drawn in light and when it becomes the real thing: as the camera comes to it, so the building is what the shot is about */
+  /** Keep each grid car in its glowing blueprint until the live lineup pan reaches it, then sweep seamlessly into its pre-loaded painted bodywork on camera! */
   carCue(at: THREE.Vector3, isPlayer: boolean): CarCue {
     const st = this.timeline.state, c = this.d.camera.position, d = Math.hypot(c.x - at.x, c.z - at.z);
-    if (st.beat === 'open' || st.beat === 'track' || st.beat === 'scenic') return { draw: false, reveal: false };
-    if (st.beat === 'lineup') return { draw: d < 75 || st.beatU > 0.10, reveal: d < 36 || st.beatU > 0.45 };
+    if (this.onFilm || st.beat === 'open' || st.beat === 'track' || st.beat === 'scenic') return { draw: false, reveal: false };
+    if (st.beat === 'lineup') {
+      return {
+        draw: d < 42 || st.beatU > 0.72,
+        reveal: d < 24 || st.beatU > 0.80 || (isPlayer && st.beatU > 0.65),
+      };
+    }
     if (st.beat === 'hero') return { draw: true, reveal: true };
     return { draw: true, reveal: true };
   }
@@ -605,7 +659,7 @@ export class BroadcastIntro {
     const st = this.timeline.step(this.prepT >= 0 ? 0 : presentationDt, this.d.ready(), this.d.set?.() ?? true);
     const cut = st.changed;
     this.garage?.update(dt);
-    if (cut && st.beat === 'garage') this.garage?.setDoor(true);
+    if (cut && st.beat === 'garage') { this.garage?.setDoor(true); this.d.onDoor?.('garage-door', 'open'); }
     let current = '';
     this.focus = null;
     if (this.onFilm) { /* the film is the picture: the camera stands for the live shots to come (region.ts) */ }
@@ -616,12 +670,22 @@ export class BroadcastIntro {
           this.aerial(st.beatU, cut, this.player.yaw + Math.PI * 1.15, 1.12);
         break;
       case 'track': this.trackDolly(st.beatU, cut, 60, 260, 1, 4.5); break;
-      case 'lineup': current = this.lineup(st.beatU, cut); break;
+      case 'lineup': {
+        // When a course film covered the opening beat, give Rhea a crisp 2.6 s live on-camera intro before gliding down the grid!
+        const liveWelcomeSec = this.d.film && !this.anchorOpen && this.anchor?.ready ? 2.6 : 0;
+        if (liveWelcomeSec > 0 && st.beatT < liveWelcomeSec && this.anchorShot('open', st.beatT / liveWelcomeSec, this.anchorCut('lineup-welcome', st), st.elapsed)) {
+          current = this.d.grid[0]?.name ?? '';
+        } else {
+          const gridU = liveWelcomeSec > 0 ? clamp((st.beatT - liveWelcomeSec) / Math.max(0.5, st.beatDur - liveWelcomeSec), 0, 1) : st.beatU;
+          current = this.lineup(gridU, cut || (liveWelcomeSec > 0 && this.cutTo('lineup-grid')));
+        }
+        break;
+      }
       case 'hero': this.hero(st.beatU, cut); break;
       case 'filler': this.filler(st.beatU, cut, st.fillerIndex); break;
       case 'garage': {
         // her last link, from pit lane, then the crane up past the garage to the sky
-        const link = this.voice && this.anchor?.ready ? st.beatDur - CRANE_SEC : 0;   // no anchor on camera: the crane takes the whole beat
+        const link = this.anchor?.ready ? Math.max(0, st.beatDur - CRANE_SEC) : 0;   // no anchor on camera: the crane takes the whole beat
         if (link > 0 && st.beatT < link && this.anchorShot('pit', st.beatT / link, this.anchorCut('garage', st), st.elapsed)) break;
         const u = link > 0 ? clamp((st.beatT - link) / CRANE_SEC, 0, 1) : st.beatU;
         this.garageShot('garage', u, cut || this.cutTo('crane'));
@@ -679,7 +743,17 @@ export class BroadcastIntro {
     const a = this.anchor;
     if (!a || !a.group.visible) return;
     const near = this.d.camera.position.distanceToSquared(a.group.position) < 90 * 90;
-    if (near || !a.ready) a.update(Math.min(dt, 0.1), this.voice?.level() ?? 0, this.d.camera.position, this.voice?.formants() ?? null);
+    if (near || !a.ready) {
+      let lvl = this.voice?.level() ?? 0;
+      const fm = this.voice?.formants() ?? null;
+      // Caption-only circuit lines (without a pre-recorded mp3): synthesize natural syllable cadence while on camera so she speaks livelily instead of freezing!
+      if (lvl <= 0.01 && this.focus !== null && this.ui.caption.style.opacity === '1') {
+        const el = this.timeline.state.elapsed;
+        const phrase = Math.sin(el * 1.45) > -0.58 ? 1 : 0;
+        lvl = phrase * (0.24 + 0.44 * Math.abs(Math.sin(el * 6.8 + Math.sin(el * 2.3) * 1.4)) * (0.65 + 0.35 * Math.sin(el * 11.7)));
+      }
+      a.update(Math.min(dt, 0.1), lvl, this.d.camera.position, fm);
+    }
   }
 
   dispose(): void {

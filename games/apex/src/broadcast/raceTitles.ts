@@ -3,7 +3,19 @@
 import { carSchematicFile } from '../carSchematics';
 import type { SchematicData } from '../../../../playkit/render/schematicData';
 
-export interface TitleFacts { circuit: string; tag: string; lines: string[]; car: string; carId: string; paint: string; number?: number; route: { x: number; z: number }[] }
+export interface TitleCarStats {
+  manufacturer: string;
+  classLabel: string;
+  engine: string;
+  drivetrain: string;
+  hp: number;
+  torqueNm: number;
+  topMph: number;
+  weightKg: number;
+  gripPct: number;
+  aeroPct: number;
+}
+export interface TitleFacts { circuit: string; tag: string; lines: string[]; car: string; carId: string; paint: string; number?: number; route: { x: number; z: number }[]; stats?: TitleCarStats }
 const esc = (t: string): string => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const ICE = '#59c6ff', EASE = 'cubic-bezier(.2,0,0,1)';
 type View = 'side' | 'plan' | 'front';
@@ -58,8 +70,21 @@ export class RaceTitles {
         return `<div style="position:relative;width:${w}px;height:${h}px;--w:${w}px"><div style="overflow:hidden;width:100%;height:100%;will-change:transform;animation:rtOpen ${sec}s ${delay}s linear both"><div id="${id}" style="will-change:transform;animation:rtHold ${sec}s ${delay}s linear both"></div></div>
 <div style="position:absolute;left:0;top:0;width:3px;height:100%;background:#fff;box-shadow:0 0 18px 5px ${ICE};will-change:transform;opacity:0;animation:rtPen ${sec}s ${delay}s linear both"></div>
 <div style="position:absolute;left:0;top:0;width:12%;height:100%;background:linear-gradient(90deg,transparent,rgba(120,210,255,.22),transparent);will-change:transform;opacity:0;animation:rtScan 3.4s ${delay + sec}s linear infinite both"></div></div>`; };
+      const st = f.stats;
+      const bar = (label: string, pct: number, val: string): string => {
+        const clamped = Math.max(8, Math.min(100, Math.round(pct)));
+        return `<div style="display:flex;align-items:center;gap:10px;font:700 10px Outfit,sans-serif;letter-spacing:.18em;color:rgba(180,228,255,.88)"><span style="width:68px">${label}</span><div style="flex:1;height:5px;border-radius:3px;background:rgba(89,198,255,.16);overflow:hidden"><div style="width:${clamped}%;height:100%;background:linear-gradient(90deg,#2da4ff,#8be4ff);box-shadow:0 0 10px rgba(89,198,255,.75)"></div></div><span style="width:64px;text-align:right;color:#fff;letter-spacing:.1em">${val}</span></div>`;
+      };
+      const specsHtml = st ? `<div style="margin-top:12px;padding:12px 14px;border-radius:6px;background:rgba(7,19,38,.78);border:1px solid rgba(89,198,255,.32);box-shadow:0 10px 28px rgba(0,0,0,.35);animation:rtIn .65s 1.05s ${EASE} both">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;font:700 11px Outfit,sans-serif;letter-spacing:.2em;color:#ffd166"><span>${esc(st.engine.toUpperCase())}</span><span>${esc(st.drivetrain)} · ${esc(st.classLabel)}</span></div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:7px 22px">
+${bar('POWER', (st.hp / 1050) * 100, `${Math.round(st.hp)} HP`)}
+${bar('TOP SPEED', (st.topMph / 245) * 100, `${Math.round(st.topMph)} MPH`)}
+${bar('GRIP', st.gripPct, `${Math.round(st.gripPct)} / 100`)}
+${bar('AERO', st.aeroPct, `${Math.round(st.weightKg)} KG`)}
+</div></div>` : '';
       box.innerHTML = `${pane('side', W, H, 0.1, 1.5)}<div style="display:flex;gap:${W * 0.04}px;margin-top:10px">${pane('plan', W * 0.6, W * 0.29, 0.7, 1.4)}${pane('front', W * 0.36, W * 0.29, 1.3, 1.0)}</div>
-<div style="display:flex;justify-content:space-between;margin-top:12px;font:700 12px Outfit,sans-serif;letter-spacing:.26em;color:${ICE};animation:rtIn .6s .9s ${EASE} both"><span>${esc(f.car.toUpperCase())}</span><span style="opacity:.7">${f.number ? `CAR ${f.number}` : ''}</span></div>`;
+<div style="display:flex;justify-content:space-between;margin-top:12px;font:700 12px Outfit,sans-serif;letter-spacing:.26em;color:${ICE};animation:rtIn .6s .9s ${EASE} both"><span>${esc(f.car.toUpperCase())}</span><span style="opacity:.7">${f.number ? `CAR ${f.number}` : ''}</span></div>${specsHtml}`;
     });
   }
   get seconds(): number { return (performance.now() - this.from) / 1000; }

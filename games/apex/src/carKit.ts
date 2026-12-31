@@ -355,10 +355,14 @@ export function createDamage(root: THREE.Object3D, meshes: THREE.Mesh[], dims: {
       }
     }
   };
+  let lastDentAt = -1e9;
   return {
     levels,
     hit(dx, dz, dv) {
       if (!(dv > 2.5)) return null;
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+      if (nowMs - lastDentAt < 180) return null;
+      lastDentAt = nowMs;
       const n = Math.hypot(dx, dz);
       if (n < 1e-6) return null;
       dx /= n; dz /= n;

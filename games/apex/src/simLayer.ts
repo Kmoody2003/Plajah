@@ -56,6 +56,8 @@ export class SimLayer {
   private carGroup = new THREE.Group();
   private carBuckets = new Map<LibraryVehicleRole, THREE.InstancedMesh>();
   private carRoles: LibraryVehicleRole[] = [];
+  private heavyRolesList: LibraryVehicleRole[] = [];
+  private bucketCounts = new Map<LibraryVehicleRole, number>();
   private trafficVisible = true;
   /** stop lines, crosswalks, signals and stop signs, from the sim's junction control */
   readonly junctions: IntersectionLayer;
@@ -74,7 +76,7 @@ export class SimLayer {
   constructor(private plan: SimPlan, private o: { streetHeight?: (id:string,x:number,z:number)=>number|null; ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean; roadDist?: (x: number, z: number) => number; /** where a crosswalk may be painted (city and town streets, off the race courses) */ crosswalkOk?: (x: number, z: number) => boolean }) {
     this.group.name = 'sim-layer';
     const isMidGpuInit = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
-    this.world = new SimWorld({ roads: plan.data.roads, zones: plan.data.zones, services: plan.data.services, rail: plan.net, airport: plan.L, water: o.water, maxCars: isMidGpuInit ? 72 : 240, downtown: plan.tall?.length ? denseArea(plan.tall) : undefined });
+    this.world = new SimWorld({ roads: plan.data.roads, zones: plan.data.zones, services: plan.data.services, rail: plan.net, airport: plan.L, water: o.water, maxCars: isMidGpuInit ? 64 : 136, downtown: plan.tall?.length ? denseArea(plan.tall) : undefined });
     this.junctions = buildIntersections(this.world.signals, this.world.graph, o.carGround ?? o.ground, o.keepOut, o.crosswalkOk);
     this.group.add(this.junctions.group);
     this.rail = plan.net ? buildRailScenes({ net: plan.net, sim: this.world.trains, ground: o.ground, surface: o.carGround, keepOut: o.buildingKeepOut, roadDist: o.roadDist }) : null;
@@ -92,18 +94,17 @@ export class SimLayer {
     void loadCarLibraryModels().then((models) => {
       const heavyRoles = new Set<LibraryVehicleRole>(['truck', 'semi', 'bus', 'tow', 'hauler', 'carrier', 'tactical']);
       const isMidGpu = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
+      // Keep rich traffic visual variety while capping InstancedMesh bucket draw calls (12 roles on high vs 26 previously -> saves ~14 draw calls in heavy downtown traffic!)
       const roles: LibraryVehicleRole[] = isMidGpu
         ? ['sedan', 'suv', 'pickup', 'muscle', 'truck']
-        : [
-            'sedan', 'suv', 'coupe', 'pickup', 'estate', 'luxsuv', 'crew', 'van', 'taxi', 'police',
-            'sport_gt', 'muscle', 'ev_sedan', 'overland', 'hatch', 'hd_pickup', 'municipal', 'commander', 'shuttle',
-            'truck', 'semi', 'bus', 'tow', 'hauler', 'carrier', 'tactical',
-          ];
+        : ['sedan', 'suv', 'coupe', 'pickup', 'van', 'taxi', 'police', 'sport_gt', 'muscle', 'ev_sedan', 'truck', 'bus'];
+      this.carRoles.length = 0;
+      this.heavyRolesList.length = 0;
       for (const role of roles) {
         const mod = models.get(role);
         if (!mod) continue;
         const mat = createTrafficLibraryMaterial(role, mod.size);
-        const cap = heavyRoles.has(role) ? 48 : 64;
+        const cap = heavyRoles.has(role) ? 32 : 48;
         const im = new THREE.InstancedMesh(mod.geometry, mat, cap);
         im.frustumCulled = false;
         im.count = 0;
@@ -111,7 +112,8 @@ export class SimLayer {
         im.receiveShadow = true;
         this.carBuckets.set(role, im);
         this.carGroup.add(im);
-        if (!heavyRoles.has(role)) this.carRoles.push(role);
+        if (heavyRoles.has(role)) this.heavyRolesList.push(role);
+        else this.carRoles.push(role);
       }
       this.carGroup.visible = this.trafficVisible;
       const detail = streetCars();
@@ -188,12 +190,12 @@ export class SimLayer {
     const m4 = this._m4, q = this._q, up = this._up, sc = this._sc, p = this._p, col = this._col;
     const gc = this.groundCache;
     const gFn = this.o.carGround ?? this.o.ground;
-    const maxVisDist2 = isMidGpu ? 240 * 240 : 380 * 380;
-    const counts = new Map<LibraryVehicleRole, number>();
+    const maxVisDist2 = isMidGpu ? 210 * 210 : 280 * 280;
+    const counts = this.bucketCounts;
+    counts.clear();
     for (const role of this.carBuckets.keys()) counts.set(role, 0);
 
-    // nearest first: when a model's instance slots or the 320-car budget run out, it is the farthest cars that go (the sim's own list order
-    // dropped cars right beside the player, and they blinked as others crossed the radius)
+    // nearest first: when a model's instance slots or the draw budget run out, it is the farthest cars that go (zero per-car array allocations!)
     const list = this.world.cars, near = this._near;
     near.length = 0;
     for (let i = 0; i < list.length; i++) {
@@ -203,10 +205,11 @@ export class SimLayer {
     near.sort((a, b) => a - b);
     const detail = streetCars();
     detail?.beginMoving();
-    for (let n = 0; n < near.length && n < 320; n++) {
+    const maxDraw = isMidGpu ? 72 : 128;
+    const heavyPool = this.heavyRolesList;
+    for (let n = 0; n < near.length && n < maxDraw; n++) {
       const i = near[n] % 4096;
       const c = list[i];
-      const heavyPool: LibraryVehicleRole[] = ['truck', 'semi', 'bus', 'tow', 'hauler', 'carrier', 'tactical'].filter((r) => this.carBuckets.has(r as LibraryVehicleRole)) as LibraryVehicleRole[];
       const role: LibraryVehicleRole = c.kind === 'truck'
         ? (heavyPool[i % Math.max(1, heavyPool.length)] ?? 'pickup')
         : this.carRoles[i % Math.max(1, this.carRoles.length)] ?? 'sedan';

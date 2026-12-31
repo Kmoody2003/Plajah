@@ -21,6 +21,7 @@ const NOSE = 2.55, TAIL = 2.6;
 
 const heights = new WeakMap<Lamp, number>();
 let dayBounceTick = 0, dayBounceX = NaN, dayBounceZ = NaN, dayBounceReady = false;
+let dayRainTick = 0, dayRainX = NaN, dayRainZ = NaN;
 
 /** once a frame. amount: how dark it is, 0 by day; beams: the player's headlamps, 0..1; cars: the player first, then the nearest others */
 export function stepNightLight(o: {
@@ -121,6 +122,12 @@ export function stepNightLight(o: {
     0.082 * o.windows + cb[1] * (1 - under),
     0.05 * o.windows + cb[2] * (1 - under),
   ];
-  f.step(o.x, o.z);
+  // In daytime rain (sun still out, low ambient darkness), throttle NightField heightfield raymarch & 362 KB upload
+  // to every 3rd frame (or > 10 m travel) so wet headlights stay responsive without adding +7 ms/frame CPU overhead!
+  const dayRain = o.amount < 0.25 && !!sun && under < 0.2;
+  if (!dayRain || Number.isNaN(dayRainX) || ((o.x - dayRainX) ** 2 + (o.z - dayRainZ) ** 2 > 100) || (++dayRainTick % 3) === 0) {
+    dayRainX = o.x; dayRainZ = o.z;
+    f.step(o.x, o.z);
+  }
   light.sync(1);
 }

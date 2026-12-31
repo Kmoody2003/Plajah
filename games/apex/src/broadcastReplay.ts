@@ -178,6 +178,9 @@ export class Replay {
   private droneFloorY = 0;
   private droneFloorInit = false;
   private frameDt = 0;
+  private replayFrame = 0;
+  private cachedOpps: ReplayOpponentSource[] = [];
+  private lastClearNow = true;
   private sheared = false;
   private dashTunnel = false;
   /** the action cam's fisheye (the post pass's barrel amount, 0 = off) and its auto-exposure lag (a multiplier on the frame's exposure) */
@@ -388,7 +391,10 @@ export class Replay {
         c.userData.__replayCarBox = this.carBox;
       }
     }
-    this.savedOpps = (this.d.opponents?.() ?? []).map((o) => ({
+    this.cachedOpps = this.d.opponents?.() ?? [];
+    this.replayFrame = 0;
+    this.lastClearNow = true;
+    this.savedOpps = this.cachedOpps.map((o) => ({
       mesh: o.mesh,
       x: o.mesh.position.x,
       y: o.mesh.position.y,
@@ -433,6 +439,7 @@ export class Replay {
     }
     this.savedCar = null;
     this.savedOpps = [];
+    this.cachedOpps = [];
     const env = this.d.env;
     if (env && this.savedEnv) {
       env.apply(this.savedEnv, true);
@@ -813,16 +820,21 @@ export class Replay {
       (car.userData.update as CarUpdate | undefined)?.(s.speed, s.steerAngle, stepDt, (s.flags & REPLAY_FLAG_HEADLIGHTS) !== 0 || s.wetNight > 0.25, s.brake, s.wetNight, wt as readonly [number, number, number, number] | undefined, s.wheelSpeed, s.brakeHeat);
     }
     if (!opps.length) return;
-    const live = this.d.opponents?.() ?? [];
+    const live = this.cachedOpps.length ? this.cachedOpps : (this.d.opponents?.() ?? []);
+    const camX = this.camPos.x, camZ = this.camPos.z;
     for (const p of opps) {
       const src = live[p.slot];
       if (!src) continue;
       const m = src.mesh;
-      const ofl = this.d.floorAt ? this.d.floorAt(p.x, p.z, p.yaw, p.y) : -Infinity;
+      const dx = p.x - camX, dz = p.z - camZ;
+      const nearCam = m.visible && (dx * dx + dz * dz) < 75 * 75;
+      const ofl = nearCam && this.d.floorAt ? this.d.floorAt(p.x, p.z, p.yaw, p.y) : -Infinity;
       m.position.set(p.x, Number.isFinite(ofl) ? Math.max(p.y, ofl) : p.y, p.z);
       m.rotation.order = 'YXZ';
       m.rotation.set(p.pitch, p.yaw, p.roll);
-      const owt = this.d.wheelTravel ? this.d.wheelTravel(m, (m.userData.__replayTravel as number[] | undefined) ?? (m.userData.__replayTravel = [0, 0, 0, 0])) : p.wheelComp ?? undefined;
+      const owt = nearCam && this.d.wheelTravel
+        ? this.d.wheelTravel(m, (m.userData.__replayTravel as number[] | undefined) ?? (m.userData.__replayTravel = [0, 0, 0, 0]))
+        : p.wheelComp ?? undefined;
       (m.userData.update as CarUpdate | undefined)?.(p.speed, p.steer, stepDt, p.wetNight > 0.25, p.brake, p.wetNight, owt as readonly [number, number, number, number] | undefined);
     }
   }
@@ -914,9 +926,12 @@ export class Replay {
       : baseShot;
     let rig = this.computeRigFrame(activeType, rigShot, u, s, opps, anchorStart, anchorEnd, hasAnchor && (useManualAnchor || rigShot === baseShot || !baseShot.scenic));
 
-    // Live mid-shot 3D occlusion watchdog: if a building/bridge/cliff blocks sightline for > 0.14s,
-    // cleanly cut to an unobstructed camera-car dolly / tunnel-chase rig!
-    const clearNow = isSegmentClear3D(this.world, rig.want.x, rig.want.y, rig.want.z, s.x, s.y + 0.72, s.z, 0.85);
+    // Live mid-shot 3D occlusion watchdog: evaluate immediately on cuts and every 4th frame (~15 Hz) mid-shot
+    // so Replay avoids 60 Hz building+foliage raywalks while still cutting clear within 0.14s if occluded!
+    this.replayFrame++;
+    const clearNow = (this.cameraCut || (this.replayFrame & 3) === 0 || !this.lastClearNow)
+      ? (this.lastClearNow = isSegmentClear3D(this.world, rig.want.x, rig.want.y, rig.want.z, s.x, s.y + 0.72, s.z, 0.85))
+      : this.lastClearNow;
     if (!clearNow) {
       this.occludedTimer += playDt;
       // (the heli gets a moment to swing or climb clear; it opens on its best bearing, so a shot that opens blocked has none: never open on a wall)

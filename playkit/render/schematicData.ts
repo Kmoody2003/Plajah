@@ -33,7 +33,7 @@ export function unpackSchematic(b: ArrayBuffer): SchematicData | null {
 /** where an object's drawing stands. `draw` 0..1: the pen; `sweep` 0..1: the line of light that leaves the finished object behind it */
 export interface SchematicState { phase: 'waiting' | 'drawing' | 'held' | 'revealing' | 'done'; draw: number; sweep: number }
 export interface SchematicTiming { drawSec: number; revealSec: number; /** the finished drawing stays up at least this long */ holdSec: number }
-export const SCHEMATIC_TIMING: SchematicTiming = { drawSec: 1.5, holdSec: 0.25, revealSec: 1.15 };
+export const SCHEMATIC_TIMING: SchematicTiming = { drawSec: 0.65, holdSec: 0.12, revealSec: 0.78 };
 /** The order of things: drawn when asked, held until the real object is in AND its moment has come, then revealed. A slow load only ever makes the hold longer. */
 export class SchematicClock {
   readonly s: SchematicState = { phase: 'waiting', draw: 0, sweep: 0 };

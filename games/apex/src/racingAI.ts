@@ -528,10 +528,12 @@ export class CompetitionEngine {
       }
 
       const drv = this.drivers.get(entry);
+      let anyBackfire = false;
       for (let k = 0; k < nSub; k++) {
         const input = this.computeAIInput(entry, i, h, this.goElapsed - reactionDelay - (nSub - 1 - k) * h);
         entry.brakeAmt = input.brake;
         stepAiCar(entry.state, entry.spec, input, h, terrainHeight, surfaceAt, colliders, this.aiAid);
+        if (entry.state.backfireEvent) anyBackfire = true;
 
         // Slipstream draft bonus when within 14m directly behind another car
         this.applySlipstreamDraft(entry, i, h);
@@ -628,6 +630,7 @@ export class CompetitionEngine {
           st.isAirborne = false;
         }
       }
+      if (anyBackfire) entry.state.backfireEvent = true;
     }
 
     // 2. Update spline progress, laps, sectors, and finish status for all racers

@@ -6,6 +6,71 @@ import type { CarState } from './physics';
 import { ChoraRadioManager, type RadioPreset } from './choraRadio';
 import { InCarEngineSynth } from './inCarEngineAudio';
 import { TunnelEcho } from './tunnelEcho';
+import {
+  PlaykitPhysicalAudioEngine,
+  type SpatialExhaustPopOptions,
+} from '../../../playkit/audio/physicalAudioEngine';
+import type { AspirationKind, EngineTopologyId, ExhaustSetupId } from '../../../playkit/audio/engineAcoustics';
+import type {
+  AcousticMaterialId,
+  DoorAcousticAction,
+  DoorAcousticKind,
+  SurfaceAcousticId,
+} from '../../../playkit/audio/modalMaterials';
+
+export interface PhysicalDriveAudioContext {
+  wetness?: number;
+  cabinMix?: number;
+  windMps?: number;
+  surfaceOverride?: SurfaceAcousticId;
+}
+
+export function inferPhysicalEngineProfile(spec: CarSpec): {
+  topology: EngineTopologyId;
+  exhaust: ExhaustSetupId;
+  aspiration: AspirationKind;
+} {
+  const bank = (spec.engine.soundBank ?? '').toLowerCase();
+  const layout = (spec.engine.layout ?? '').toLowerCase();
+  const name = (spec.engine.name ?? '').toLowerCase();
+  const upg = spec.engine.soundUpgradeLevel ?? 0;
+
+  if (spec.engine.aspiration === 'Electric' || spec.vehicleClass === 'ev') {
+    return { topology: 'electric', exhaust: 'ev-silent', aspiration: 'electric' };
+  }
+
+  let topology: EngineTopologyId = 'v8-crossplane';
+  if (bank.includes('w16') || layout.includes('w16')) topology = 'w16';
+  else if (bank.includes('v12') || layout.includes('v12')) topology = 'v12';
+  else if (bank.includes('v10') || layout.includes('v10')) topology = 'v10';
+  else if (bank.includes('rotary') || layout.includes('rotary')) topology = 'rotary-twin';
+  else if (bank.includes('hypercar_tt_v8') || layout.includes('flat-plane') || name.includes('flat-plane')) topology = 'v8-flatplane';
+  else if (bank.includes('i5')) topology = 'inline-5';
+  else if (bank.includes('i6')) topology = 'inline-6';
+  else if (bank.includes('v6')) topology = 'v6-twin-turbo';
+  else if (bank.includes('20t') || bank.includes('crossover')) topology = 'inline-4';
+  else if (bank.includes('v8') || layout.includes('v8')) topology = 'v8-crossplane';
+  else if (layout.includes('i5') || layout.includes('inline-5')) topology = 'inline-5';
+  else if (layout.includes('flat-6') || layout.includes('boxer') || name.includes('boxer')) topology = 'flat-6';
+  else if (layout.includes('i6') || layout.includes('inline-6')) topology = 'inline-6';
+  else if (layout.includes('v6')) topology = 'v6-twin-turbo';
+  else if (layout.includes('i4') || layout.includes('inline-4')) topology = 'inline-4';
+  else if (spec.vehicleClass === 'rally') topology = 'inline-5';
+  else if (spec.vehicleClass === 'track') topology = 'v8-flatplane';
+
+  const aspiration: AspirationKind =
+    spec.engine.aspiration === 'Supercharged' ? 'supercharger'
+      : spec.engine.aspiration === 'Twin-Turbo' || bank.includes('turbo') || bank.includes('20t') || bank.includes('tt') ? 'turbo'
+      : 'na';
+
+  let exhaust: ExhaustSetupId = 'sport-dual';
+  if (upg >= 3 || spec.vehicleClass === 'track') exhaust = topology === 'v10' || topology === 'v12' || topology === 'v8-flatplane' ? 'titanium-straight' : 'side-exit-race';
+  else if (upg >= 2 || spec.vehicleClass === 'rally' || bank.includes('supercar') || bank.includes('hypercar')) exhaust = 'titanium-straight';
+  else if (upg >= 1 || spec.vehicleClass === 'gt' || spec.vehicleClass === 'muscle') exhaust = 'valved-active';
+  else if (bank.includes('stock') || bank.includes('lux') || bank.includes('crossover') || bank.includes('pickup')) exhaust = 'stock-muffled';
+
+  return { topology, exhaust, aspiration };
+}
 
 export type StationInfo = RadioPreset;
 export type SirenMode = 'wail' | 'yelp' | 'phaser';
@@ -17,6 +82,11 @@ export interface NearbyVehicleAudioSample {
   pitchBaseHz: number;
   isEv?: boolean;
   isPoliceSiren?: boolean;
+  pan?: number;
+  throttle?: number;
+  topology?: EngineTopologyId;
+  aspiration?: AspirationKind;
+  relSpeedMps?: number;
 }
 
 export class GameAudio {
@@ -25,6 +95,7 @@ export class GameAudio {
   private engineBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private inCarEngine: InCarEngineSynth | null = null;
+  private physicalAudio = new PlaykitPhysicalAudioEngine();
   private echo: TunnelEcho | null = null;
   private engOsc1: OscillatorNode | null = null;
   private engOsc2: OscillatorNode | null = null;
@@ -144,11 +215,10 @@ export class GameAudio {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
-    // 'balanced' (≈20-40 ms of output buffer) rather than the default 'interactive' (≈10 ms): with the bare minimum buffer, a busy CPU (shader compiles when
-    // the weather turns, the city streaming in) made the audio thread miss its deadline and the engine and SFX dropped out, while the music, which plays
-    // through its own <audio> element with a deep buffer, never did. The weather's rain and thunder share this context (one audio thread, not two).
+    // 'playback' (~80-120 ms hardware-safe audio buffer) rather than 'interactive'/'balanced': prevents Web Audio engine/SFX
+    // underrun crackles when VRAM paging, shader compiles, or background apps (e.g. Resolve) transiently load the CPU/GPU!
     let ctx: AudioContext;
-    try { ctx = new AudioCtx({ latencyHint: 'balanced' }); } catch { ctx = new AudioCtx(); }
+    try { ctx = new AudioCtx({ latencyHint: 'playback' }); } catch { ctx = new AudioCtx(); }
     this.ctx = ctx;
 
     const master = ctx.createGain();
@@ -238,6 +308,9 @@ export class GameAudio {
 
     // Authentic RPM-locked in-car multi-cylinder engine synthesizer (routes through engineBus so slider dials smoothly to 0%)
     this.inCarEngine = new InCarEngineSynth(ctx, engineBus, noiseBuf);
+    // Playkit off-thread AudioWorklet physical acoustic engine (firing-order exhaust resonance, surface rolling, stick-slip screech, wind, modal impacts & doors!)
+    this.physicalAudio.init(ctx, engineBus, sfxBus, noiseBuf);
+    this.physicalAudio.setActive(!this.muted && !this.paused);
 
     // Asphalt tire screech
     const noiseSrc = ctx.createBufferSource();
@@ -501,18 +574,49 @@ export class GameAudio {
 
   /** Update nearby closest rival / pursuit cruiser engine & distant Doppler siren */
   updateNearbyVehicles(closest: NearbyVehicleAudioSample | null, closestAiCop: { distanceM: number; approachMps: number } | null, dt = 0.016): void {
+    this.updateNearbyVehiclesList(closest ? [closest] : [], closestAiCop, dt);
+  }
+
+  /**
+   * Update up to 4 nearest spatialized rival/traffic vehicles using authentic off-thread physical
+   * V8/supercharger/V10/V12/I5/EV combustion synthesis (replaces the old single toy oscillator!).
+   */
+  updateNearbyVehiclesList(
+    vehicles: readonly NearbyVehicleAudioSample[],
+    closestAiCop: { distanceM: number; approachMps: number } | null,
+    dt = 0.016,
+  ): void {
     if (!this.ctx || !this.rivalGain || !this.rivalOscA || !this.rivalOscB || !this.rivalFilter) return;
     const now = this.ctx.currentTime;
-    if (closest && closest.distanceM < 78) {
-      const att = Math.max(0, 1 - closest.distanceM / 78);
-      const doppler = Math.max(0.76, Math.min(1.28, 340 / Math.max(240, 340 - closest.approachMps)));
-      const hz = Math.max(38, (closest.pitchBaseHz + (closest.rpm / 60) * (closest.isEv ? 4.2 : 1.35)) * doppler);
-      this.rivalOscA.frequency.setTargetAtTime(hz, now, 0.035);
-      this.rivalOscB.frequency.setTargetAtTime(hz * (closest.isEv ? 1.5 : 2.02), now, 0.035);
-      this.rivalFilter.frequency.setTargetAtTime(closest.isEv ? 2200 : 320 + att * 1150, now, 0.04);
-      this.rivalGain.gain.setTargetAtTime(att * att * (closest.isEv ? 0.07 : 0.13), now, 0.05);
+
+    if (this.physicalAudio.isWorkletActive) {
+      // Mute legacy raw sawtooth/triangle toy oscillator completely — off-thread physical AudioWorklet synthesizes up to 4 realistic engines!
+      this.rivalGain.gain.setTargetAtTime(0, now, 0.04);
+      this.physicalAudio.updateSpatialVehicles(
+        vehicles.map((v) => ({
+          topology: v.topology ?? (v.isEv ? 'electric' : 'v8-crossplane'),
+          aspiration: v.aspiration ?? (v.isEv ? 'electric' : 'na'),
+          rpm: v.rpm,
+          throttle: v.throttle ?? 0.65,
+          distanceM: v.distanceM,
+          approachMps: v.approachMps,
+          pan: v.pan ?? 0,
+          relSpeedMps: v.relSpeedMps ?? v.approachMps,
+        })),
+      );
     } else {
-      this.rivalGain.gain.setTargetAtTime(0, now, 0.08);
+      const closest = vehicles[0] ?? null;
+      if (closest && closest.distanceM < 78) {
+        const att = Math.max(0, 1 - closest.distanceM / 78);
+        const doppler = Math.max(0.76, Math.min(1.28, 340 / Math.max(240, 340 - closest.approachMps)));
+        const hz = Math.max(38, (closest.pitchBaseHz + (closest.rpm / 60) * (closest.isEv ? 4.2 : 1.15)) * doppler);
+        this.rivalOscA.frequency.setTargetAtTime(hz, now, 0.035);
+        this.rivalOscB.frequency.setTargetAtTime(hz * (closest.isEv ? 1.5 : 1.5), now, 0.035);
+        this.rivalFilter.frequency.setTargetAtTime(closest.isEv ? 1800 : 180 + att * 460, now, 0.04);
+        this.rivalGain.gain.setTargetAtTime(att * att * (closest.isEv ? 0.05 : 0.08), now, 0.05);
+      } else {
+        this.rivalGain.gain.setTargetAtTime(0, now, 0.08);
+      }
     }
 
     if (this.aiSirenOsc && this.aiSirenGain) {
@@ -558,15 +662,36 @@ export class GameAudio {
 
   setPaused(p: boolean) {
     this.paused = p;
+    this.physicalAudio.setActive(!p && !this.muted);
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(p || this.muted ? 0 : this.level, this.ctx.currentTime, 0.05);
   }
 
   toggleMute(): boolean {
     this.muted = !this.muted;
+    this.physicalAudio.setActive(!this.paused && !this.muted);
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(this.muted ? 0 : this.level, this.ctx.currentTime, 0.04);
     }
     return this.muted;
+  }
+
+  /** Spatial physically modeled exhaust backfire pop (player car or nearby AI rival with speed-of-sound delay & stereo pan). */
+  playSpatialBackfire(opts: SpatialExhaustPopOptions): void {
+    if (!this.ctx || this.muted || this.paused) return;
+    this.physicalAudio.triggerExhaustBackfire(opts);
+  }
+
+  /** Physically modeled door shut/open/latch acoustics (car doors, garage bay doors, building doors). */
+  playDoor(kind: DoorAcousticKind, action: DoorAcousticAction = 'shut', force01 = 0.72, distanceM = 0, pan = 0): void {
+    this.ensureStarted();
+    if (!this.ctx || this.muted || this.paused) return;
+    this.physicalAudio.triggerDoor(kind, action, force01, distanceM, pan);
+  }
+
+  /** Physically modeled material-pair impact acoustics (sheet-metal, concrete-wall, steel-barrier, glass, carbon-fiber). */
+  playModalImpact(matA: AcousticMaterialId, matB: AcousticMaterialId, velocityMps: number, massKg = 1400, distanceM = 0, pan = 0): void {
+    if (!this.ctx || this.muted || this.paused) return;
+    this.physicalAudio.triggerImpact(matA, matB, velocityMps, massKg, distanceM, pan);
   }
 
   cycleStation(dir: 1 | -1): StationInfo {
@@ -588,7 +713,7 @@ export class GameAudio {
     return `${p.stageName}: "Clean lap! ${phrases[2] ?? 'Stay locked in with Plajah FM.'}"`;
   }
 
-  update(state: CarState, spec: CarSpec, throttle: number) {
+  update(state: CarState, spec: CarSpec, throttle: number, env?: PhysicalDriveAudioContext) {
     if (!this.ctx || !this.engOsc1 || !this.engOsc2 || !this.engFilter || !this.engGain || !this.screechGain) return;
 
     const now = this.ctx.currentTime;
@@ -597,6 +722,44 @@ export class GameAudio {
     const rpmFrac = (state.rpm - spec.engine.idleRpm) / Math.max(1, spec.engine.redlineRpm - spec.engine.idleRpm);
     const isEv = spec.engine.aspiration === 'Electric';
     const baseHz = spec.engine.pitchBaseHz + rpmFrac * spec.engine.pitchBaseHz * 2.55;
+
+    // Update Playkit off-thread physical acoustic engine (firing order, exhaust pipe comb, surface rolling, wet hydro-hiss, kerb ribs, cabin wind)
+    const physProf = inferPhysicalEngineProfile(spec);
+    this.physicalAudio.setEngineProfile(physProf.topology, physProf.exhaust, physProf.aspiration);
+    const wetness = Math.max(0, Math.min(1, env?.wetness ?? 0));
+    const maxSlipRaw = Math.max(state.wheelSlip[0], state.wheelSlip[1], state.wheelSlip[2], state.wheelSlip[3]);
+    const latSlide = Math.min(1, Math.max(maxSlipRaw, Math.max(0, (Math.abs(state.lateralSpeed) - 1.5) / 4.8)));
+    const physSurf: SurfaceAcousticId = env?.surfaceOverride
+      ?? (state.surface === 'gravel' || state.surface === 'sand' ? 'gravel-dirt'
+        : state.surface === 'grass' ? 'grass-mud'
+        : wetness > 0.32 ? 'asphalt-wet'
+        : 'asphalt-dry');
+    this.physicalAudio.updateVehicleFrame(
+      {
+        rpm: state.rpm,
+        idleRpm: spec.engine.idleRpm,
+        redlineRpm: spec.engine.redlineRpm,
+        throttle: Math.max(0, Math.min(1, throttle)),
+        brake: state.isBraking ? 0.85 : 0,
+        gear: state.gear,
+        speedMps: Math.abs(state.speedMps),
+        turboBoost: state.turboBoost,
+        shiftTimer: state.shiftTimer,
+        surface: physSurf,
+        wetness01: wetness,
+        slip01: latSlide,
+        load01: 0.55 + Math.min(0.65, Math.abs(state.lateralSpeed) * 0.08 + throttle * 0.25),
+        isAirborne: state.isAirborne,
+        isBraking: state.isBraking,
+        cabinMix: env?.cabinMix ?? 0,
+        windMps: env?.windMps ?? 0,
+        // Blend deeper physical combustion/exhaust comb + helical supercharger whine cleanly beneath engine clips for immersive V8/race authority!
+        engineMix: isEv ? 0.28 : 0.48,
+        sfxMix: 0.82,
+      },
+      dt,
+    );
+    const workletOn = this.physicalAudio.isWorkletActive;
 
     this.engOsc1.frequency.setTargetAtTime(baseHz, now, 0.025);
     this.engOsc2.frequency.setTargetAtTime(baseHz * 2.01, now, 0.025);
@@ -650,34 +813,36 @@ export class GameAudio {
     const scrub = Math.max(burnout, rolling * (state.isDrifting ? 0.95 : slide));
     const asphalt = state.surface === 'asphalt' && !state.isAirborne;
     const pitch = 710 + 380*scrub + Math.min(230,state.speedMps*5) + 17*Math.sin(now*49);
-    // the squeal comes in early and loud (a curve, not a line): a tyre near its limit is heard well before it lets go
-    const squeal = asphalt ? Math.pow(scrub, 0.7) : 0;
-    const sqPitch = 0.86 * pitch * (1 - 0.18 * Math.min(1, state.isBraking ? 1 : 0));   // a locked-up brake squeal sits a little lower than a cornering one
+    // the squeal comes in early and loud (a curve, not a line), damped naturally when wet or when off-thread physical worklet carries surface/screech
+    const wetDamp = 1 - wetness * 0.52;
+    const squeal = asphalt ? Math.pow(scrub, 0.7) * wetDamp * (workletOn ? 0.55 : 1.0) : 0;
+    const sqPitch = 0.86 * pitch * (1 - 0.18 * Math.min(1, state.isBraking ? 1 : 0)) * (1 - wetness * 0.12);
     this.rubberVoices.forEach((o,i)=>o.frequency.setTargetAtTime(sqPitch*[1, 2.01, 2.97][i],now,0.022));
     this.squealWobble?.gain.setTargetAtTime(22 + 70*squeal, now, 0.05);
     this.rubberLevel?.gain.setTargetAtTime(0.3*squeal, now, 0.03);
-    this.scrubRoar?.gain.setTargetAtTime(asphalt ? 0.2*scrub*Math.min(1, state.speedMps/18) : 0, now, 0.05);
+    this.scrubRoar?.gain.setTargetAtTime(asphalt ? 0.2*scrub*Math.min(1, state.speedMps/18)*(workletOn ? 0.45 : 1.0) : 0, now, 0.05);
     this.squealBand?.frequency.setTargetAtTime(850 + 480*slide + 8*Math.min(62,state.speedMps), now, 0.045);
     this.squealBand?.Q.setTargetAtTime(3.8 + 5*scrub, now, 0.055);
     this.screechGain.gain.setTargetAtTime(0.2*squeal, now, 0.035);
 
     const offroadFactor = state.surface !== 'asphalt' && !state.isAirborne ? Math.min(1, state.speedMps / 16) * (0.25 + maxSlip * 0.75) : 0;
     if (this.gravelGain) {
-      this.gravelGain.gain.setTargetAtTime(this.gravelSampleGain ? offroadFactor * 0.025 : offroadFactor * 0.11, now, 0.05);
+      this.gravelGain.gain.setTargetAtTime((this.gravelSampleGain ? offroadFactor * 0.025 : offroadFactor * 0.11) * (workletOn ? 0.35 : 1.0), now, 0.05);
     }
-    this.gravelSampleGain?.gain.setTargetAtTime(offroadFactor * 0.34, now, 0.05);
+    this.gravelSampleGain?.gain.setTargetAtTime(offroadFactor * (workletOn ? 0.18 : 0.34), now, 0.05);
 
-    // Wind and road roar
+    // Wind and road roar (attenuated automatically when off-thread Playkit physical wind/surface worklet is active to prevent double-layering!)
+    const legacyAirMul = workletOn ? 0.32 : 1.0;
+    const cabinAtten = 1 - (env?.cabinMix ?? 0) * 0.45;
     if (this.windGain && this.windFilter) {
       const sf = speedFeel(state.speedMps);
-      // 12-13: the wind was 0.02 at 70 mph (inaudible under the engine); now ~0.05 there and it opens up brighter past 100 mph
-      this.windGain.gain.setTargetAtTime(sf.wind * 0.11 + sf.danger * 0.075, now, 0.12);
-      this.windFilter.frequency.setTargetAtTime(420 + 2400 * sf.wind + 1600 * sf.danger, now, 0.12);
+      this.windGain.gain.setTargetAtTime((sf.wind * 0.11 + sf.danger * 0.075) * legacyAirMul * cabinAtten, now, 0.12);
+      this.windFilter.frequency.setTargetAtTime((420 + 2400 * sf.wind + 1600 * sf.danger) * cabinAtten, now, 0.12);
     }
     if (this.roarGain && this.roarFilter) {
       const sf = speedFeel(state.speedMps);
       const onRoad = !state.isAirborne ? (state.surface === 'asphalt' ? 1 : 0.6) : 0;
-      this.roarGain.gain.setTargetAtTime(sf.roar * 0.07 * onRoad, now, 0.1);
+      this.roarGain.gain.setTargetAtTime(sf.roar * 0.07 * onRoad * legacyAirMul, now, 0.1);
       this.roarFilter.frequency.setTargetAtTime(140 + 320 * sf.roar, now, 0.1);
     }
 
@@ -689,10 +854,10 @@ export class GameAudio {
     }
     this.brakeSampleGain?.gain.setTargetAtTime(targetBrakeHiss * 3.0, now, 0.04);
 
-    // One-shot physical events: exhaust backfire pop & suspension thump
-    if (state.backfireEvent && now - this.lastBackfireAt > 0.18) {
+    // One-shot physical events: exhaust backfire pop (routed through physical exhaust pipe resonator!) & suspension thump
+    if (state.backfireEvent && !isEv && now - this.lastBackfireAt > 0.14) {
       this.lastBackfireAt = now;
-      this.triggerBackfire(now);
+      this.triggerBackfire(now, rpmFrac, throttle);
     }
     if (state.suspensionImpact > 0.18 && now - this.lastThumpAt > 0.12) {
       this.lastThumpAt = now;
@@ -711,36 +876,26 @@ export class GameAudio {
     }
   }
 
-  private triggerBackfire(t: number) {
+  private triggerBackfire(t: number, rpmFrac = 0.7, throttle = 0) {
     const out = this.sfxBus ?? this.master;
     if (!this.ctx || !out) return;
+    // Always fire physically modeled exhaust detonation crack through the car's exhaust pipe resonator!
+    const intensity = Math.min(1.15, 0.68 + Math.max(0, rpmFrac) * 0.42);
+    this.physicalAudio.triggerExhaustBackfire({
+      intensity,
+      distanceM: 0,
+      doublePop: throttle < 0.2 && rpmFrac > 0.48,
+    });
     const realBuf = this.sampleBuffers.get('backfire');
     if (realBuf) {
       const src = this.ctx.createBufferSource();
       src.buffer = realBuf;
       const g = this.ctx.createGain();
-      g.gain.value = 0.42;
+      g.gain.value = 0.26;
       src.connect(g);
       g.connect(out);
       src.start(t);
-      return;
     }
-    if (!this.noiseBuffer) return;
-    const ctx = this.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filt = ctx.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(360, t);
-    filt.Q.value = 1.4;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.24, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
-    src.connect(filt);
-    filt.connect(g);
-    g.connect(out);
-    src.start(t);
-    src.stop(t + 0.09);
   }
 
   /**
@@ -796,7 +951,15 @@ export class GameAudio {
 
     if (now - this.lastCrashAt < 0.095) return;
     this.lastCrashAt = now;
-    ring(kind === 'car' ? 432 : 302, 0, 0.34, 0.14);
+    // Physically modeled modal material-pair crash synthesis (sheet-metal vs car/barrier/concrete, mass & velocity scaled!)
+    const estVelMps = 4 + power * 24;
+    this.physicalAudio.triggerImpact(
+      'sheet-metal',
+      kind === 'car' ? 'sheet-metal' : 'concrete-wall',
+      estVelMps,
+      1450,
+    );
+    ring(kind === 'car' ? 432 : 302, 0, 0.34, 0.08);
     ring(kind === 'car' ? 1171 : 782, 0.013, 0.21, 0.075);
     if (power > 0.45) ring(2860, 0.042, 0.085, 0.11);
     ring(1560,0.006,0.17,0.12);

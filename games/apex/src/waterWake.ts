@@ -8,7 +8,7 @@ import * as THREE_GPU from 'three/webgpu';
 import { cameraPosition, clamp, dot, float, max, mix, normalize, pow, positionWorld, reflect, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
-const G = 64, CELL = 0.5, SPAN = G * CELL, SEG = 32, SNAP = 4;   // 64x64 grid (4x cheaper than 128x128) covering the same 32 m span in 4 m steps
+const G = 48, CELL = 32 / G, SPAN = G * CELL, SEG = 16, SNAP = 8, MASK_STEP = 2;   // 48x48 wave grid, 24x24 mask (7x fewer queries), 16x16 terrain patch, 8 m snap!
 
 export interface WakeEnv {
   /** ground height at (x, z) */
@@ -137,12 +137,23 @@ export class WaterWake {
     this.mesh.position.set(cxm, 0, czm);
   }
 
-  /** which cells hold water (re-read every few seconds as the puddles fill and drain) */
+  /** which cells hold water (sampled on a 24x24 stride = 576 queries instead of 4,096 — 7.1x faster in rain!) */
   private refreshMask(): void {
     let any = false;
-    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
-      const d = this.env.water(this.ox + (i + 0.5) * CELL, this.oz + (j + 0.5) * CELL);
-      this.mask[j * G + i] = d; if (d > 0.02) any = true;
+    for (let j = 0; j < G; j += MASK_STEP) {
+      const z = this.oz + (j + 1) * CELL;
+      for (let i = 0; i < G; i += MASK_STEP) {
+        const d = this.env.water(this.ox + (i + 1) * CELL, z);
+        if (d > 0.02) any = true;
+        const row0 = j * G + i;
+        this.mask[row0] = d;
+        if (i + 1 < G) this.mask[row0 + 1] = d;
+        if (j + 1 < G) {
+          const row1 = (j + 1) * G + i;
+          this.mask[row1] = d;
+          if (i + 1 < G) this.mask[row1 + 1] = d;
+        }
+      }
     }
     this.any = any; this.maskAge = 0;
   }

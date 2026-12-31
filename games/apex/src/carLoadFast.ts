@@ -90,33 +90,60 @@ async function serve(): Promise<void> {
     // Drop dead/cancelled car builds before spending a frame slot on them
     let k = nextInLine(line);
     if (line[k].alive && !line[k].alive!()) { line.splice(k, 1)[0].fail(new StaleCarBuildError()); continue; }
-    const w0 = performance.now(); await turn(); lineStats.waited += performance.now() - w0;
-    if (!line.length) break;
+    const w0 = performance.now(); const seq = await turn(); lineStats.waited += performance.now() - w0;
+    if (!line.length) { finishStep(seq, 0); break; }
     k = nextInLine(line);
     const item = line.splice(k, 1)[0];
-    if (item.alive && !item.alive()) { item.fail(new StaleCarBuildError()); continue; }
+    if (item.alive && !item.alive()) { finishStep(seq, 0); item.fail(new StaleCarBuildError()); continue; }
     lineStats.who = item.rank === 1 ? 'person' : 'car';
-    item.go(); void hear();
+    item.go(); void hear(seq);
   }
   serving = false;
 }
 /** when the step just let go stopped working. It runs in this same task, between these hops; the message that follows may only be heard after a frame has been drawn and
  *  shaders built, and that was all counted as the step's own (22 s for 5.5 s of work): each frame's allowance was gone after one step, and the cars waited behind the people */
-async function hear(): Promise<void> { for (let i = 0; i < 24; i++) { await null; stepEnd = performance.now(); } }
+async function hear(seq: number): Promise<void> {
+  for (let i = 0; i < 24; i++) { await null; stepEnd = performance.now(); }
+  // Behind titles/courseFilm/intro/countdown (perFrame >= 24), drain multiple small slices within the frame's
+  // own ms budget directly instead of paying a 150-250 ms macrotask MessageChannel turnaround per tiny slice!
+  if (seq === activeSeq && heard && framePace.perFrame >= 24) {
+    const ms = Math.max(0, stepEnd - stepAt);
+    if (frameUsed + ms < framePace.perFrame && (!framePace.may || framePace.may())) {
+      finishStep(seq, ms);
+    }
+  }
+}
 /** set by the game: whether a step may run in this frame, how long the last one took (region.ts, its shared allowance), and what the steps of one frame may take together */
 export const framePace: { may: (() => boolean) | null; spent: ((ms: number) => void) | null; perFrame: number } = { may: null, spent: null, perFrame: 3 };
 const channel = typeof MessageChannel === 'undefined' ? null : new MessageChannel();
-let stepAt = 0, stepEnd = 0, frameUsed = Infinity, heard: (() => void) | null = null;
+let stepAt = 0, stepEnd = 0, frameUsed = Infinity, heard: (() => void) | null = null, activeSeq = 0;
+function finishStep(seq: number, ms: number): void {
+  if (seq !== activeSeq || !heard) return;
+  frameUsed += ms;
+  { const s = lineStats[lineStats.who]; s.n++; s.ms += ms; if (ms > s.max) s.max = ms; }
+  framePace.spent?.(ms);
+  const h = heard; heard = null; h();
+}
 if (channel) {
-  channel.port1.onmessage = (): void => { const ms = Math.max(0, stepEnd - stepAt); frameUsed += ms; { const s = lineStats[lineStats.who]; s.n++; s.ms += ms; if (ms > s.max) s.max = ms; } framePace.spent?.(ms); const h = heard; heard = null; h?.(); };
+  channel.port1.onmessage = (ev: MessageEvent): void => {
+    const seq = typeof ev.data === 'number' ? ev.data : activeSeq;
+    finishStep(seq, Math.max(0, stepEnd - stepAt));
+  };
   for (const p of [channel.port1, channel.port2]) (p as unknown as { unref?(): void }).unref?.();
 }
 let running: Promise<void> | null = null;                                       // the step let through last, until it has been timed
-async function turn(): Promise<void> {
+async function turn(): Promise<number> {
   if (running) await running;
-  // a new frame since the last step? then its allowance is new too
-  if (frameNow() !== frameAt || frameUsed >= framePace.perFrame || (framePace.may && !framePace.may())) { do await nextFrame(); while (framePace.may && !framePace.may()); frameUsed = 0; frameAt = frameNow(); }
-  if (channel) { running = new Promise((r) => { heard = r; }); stepAt = stepEnd = performance.now(); channel.port2.postMessage(0); }      // heard right after the step that starts now
+  // A new animation frame arrived since the last step: refresh this frame's budget WITHOUT skipping it!
+  const nowF = frameNow();
+  if (nowF !== frameAt) { frameUsed = 0; frameAt = nowF; }
+  if (framePace.perFrame <= 0 || frameUsed >= framePace.perFrame || (framePace.may && !framePace.may())) {
+    do await nextFrame(); while (framePace.perFrame <= 0 || (framePace.may && !framePace.may()));
+    frameUsed = 0; frameAt = frameNow();
+  }
+  const seq = ++activeSeq;
+  if (channel) { running = new Promise((r) => { heard = r; }); stepAt = stepEnd = performance.now(); channel.port2.postMessage(seq); }      // heard right after the step that starts now
+  return seq;
 }
 let frameAt = -1;
 /** the page's own frame clock where there is one: the same all through a frame */

@@ -103,7 +103,7 @@ export async function loadGroundArrays(upload?: (texture: THREE.Texture) => Prom
     const nn = pixels(nrm, 128);
     const rr = pixels(rgh, 220), aa = pixels(ao, 255), o = L * SIZE * SIZE * 4;
     for (let i = 0; i < SIZE * SIZE; i++) { P[o + i * 4] = nn[i * 4]; P[o + i * 4 + 1] = nn[i * 4 + 1]; P[o + i * 4 + 2] = rr[i * 4]; P[o + i * 4 + 3] = aa[i * 4]; }
-    await new Promise((r) => setTimeout(r, 16));                              // yield between layers so frame pacing & GPU upload stay smooth
+    await new Promise((r) => setTimeout(r, 28));                              // yield between layers so frame pacing & GPU upload stay smooth
   }
   const mk = (data: Uint8Array, cs: THREE.ColorSpace): THREE.DataArrayTexture => {
     const t = new THREE.DataArrayTexture(data, SIZE, SIZE, n);
@@ -114,8 +114,9 @@ export async function loadGroundArrays(upload?: (texture: THREE.Texture) => Prom
   const oldA = groundU.tGA.value, oldP = groundU.tGP.value;
   const albedo = mk(A, THREE.SRGBColorSpace), surface = mk(P, THREE.NoColorSpace);
   if (upload) {
-    // Initialize on separate frames, then publish both uniforms together.
+    // Initialize on separate frames with breathing room between the two 8 MB mipmap array uploads
     await upload(albedo).catch(() => {});
+    await new Promise((r) => setTimeout(r, 48));
     await upload(surface).catch(() => {});
   }
   groundU.tGA.value = albedo;

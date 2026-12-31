@@ -357,8 +357,9 @@ export class RaceDayAnchor {
       this.group.updateMatrixWorld(true);
       av.dresser?.springs?.reset();
       this.group.visible = true;                                              // before the compile: a hidden object's shaders are not compiled
-      // ready once her shaders are built: WebGPU skips drawing an object while its pipeline compiles (her clothes showed, her body did not)
-      await Promise.race([Promise.resolve(this.compile?.(this.group)), new Promise((r) => setTimeout(r, 45_000))]);      // (8 s called her ready with her shaders still in line: on air, only her microphone showed)
+      // ready once her shaders are built: never cut to Rhea with uncompiled skin/clothes (floating mic!)
+      await Promise.race([Promise.resolve(this.compile?.(this.group)), new Promise((r) => setTimeout(r, 30_000))]);
+      this.group.userData.broadcastHero = true;
       this.ready = true; lap();
       console.info('[apex intro] Rhea is ready: figure, skin, shaders at', at.join(', '), 'ms');
       if (this.prewarmed) this.group.removeFromParent();                       // compiled: off the scene until the show adopts her
