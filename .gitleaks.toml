@@ -5,6 +5,8 @@ useDefault = true
 
 [allowlist]
 description = "Allow Plajah client-side browser storage key names (localStorage/sessionStorage)"
+# level.json holds a content hash named "key" (Playkit world compiler), not a credential
+paths = ['''^public/games/[a-z0-9-]+/world/level\.json$''']
 regexTarget = "secret"
 regexes = [
   '''^plajah[._][a-zA-Z0-9._-]+[._]v\d+$''',
