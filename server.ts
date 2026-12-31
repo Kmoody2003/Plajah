@@ -104,6 +104,7 @@ import { createFastAdsRouter } from './routes/fastAds';
 import { createFastWatchRouter, twilioText } from './routes/fastWatch';
 import { firestoreAdStore } from './services/fast/adStore';
 import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
+import { createPointsAwardsRouter, firestoreRestIO as pointsFirestoreIO } from './routes/pointsAwards';
 import { createMuseumRouter } from './routes/museum';
 import { createMuseionRouter } from './routes/museion';
 import { createAccountDeletionRouter, runDeletionTimer } from './routes/accountDeletion';
@@ -16622,6 +16623,11 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   });
   fastVotePledgeHook = fastVote.onPledgeCheckoutCompleted;
   app.use(fastVote.router);
+  // users/{uid}.totalPoints is server-only (firestore.rules): client-triggered awards are verified and paid here.
+  app.use(createPointsAwardsRouter({
+    authMiddleware, requireRegisteredUser, limiter: apiLimiter,
+    ...pointsFirestoreIO(() => firestoreAuthHeaders()),
+  }));
   app.use(createMuseumRouter({ limiter: apiLimiter }));
   // Museion peer review, replications and sealed files. Server-only collections: no Firestore rule grants them.
   app.use(createMuseionRouter({ limiter: apiLimiter, admin: [authMiddleware, requireVerifiedAdmin] }));

@@ -13,16 +13,17 @@ import { collection, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, query, whe
 import { onSnapshot } from './safeSnapshot';
 import { db, auth } from './backendService';
 import { Debate, DebatePost, DebateStatus, DebateSide, DebateVerdict } from '../types';
+import { checkPostContent } from './pointsAwardsCore';
+import { claimPointsAward } from './pointsAwardClient';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const DAILY_CHALLENGE_LIMIT = 3;
 const DEBATE_DURATION_MS    = 24 * 60 * 60 * 1000;   // 24 hours
 const ACCEPT_WINDOW_MS      = 6 * 60 * 60 * 1000;    // 6 hours to accept
-const POINTS_CHALLENGE_ISSUED  = 10;
-const POINTS_DEBATE_ACCEPTED   = 20;
-const POINTS_DEBATE_POSTED     = 5;   // per post in debate
-// Win/draw points are awarded server-side (routes/socialServer.ts) from the same constants.
+// Points are paid server-side only (users/{uid}.totalPoints is frozen for clients by firestore.rules):
+//   challenge issued / accepted / per post → POST /api/points/award/:kind (routes/pointsAwards.ts, amounts in
+//   services/pointsAwardsCore.ts); win/draw → POST /api/debates/award-points (routes/socialServer.ts).
 export { POINTS_DEBATE_WIN, POINTS_DEBATE_DRAW } from './socialServerCore';
 
 /** Firestore THROWS on `undefined` field values (the DB has no ignoreUndefinedProperties) — drop them. */
@@ -38,23 +39,8 @@ export function stripUndefinedDeep<T>(v: T): T {
 
 // ── Content moderation ────────────────────────────────────────────────────────
 
-// Minimal list — only covers clearest violations; Aria does full review at judgment
-const DISQUALIFYING_PATTERNS = [
-  /\b(idiot|moron|stupid|dumb|fool|loser|pathetic|ignorant|retard|imbecile)\b/i,
-  /\b(shut up|go to hell|go f[^\s]*k yourself|kiss my|f[^\s]*k you)\b/i,
-  /\b(racist|sexist|bigot|nazi|fascist)\b.*\byou\b/i,
-  // Profanity catch-all (participant posts only)
-  /\b(f[u\*]+ck|sh[i\*]+t|b[i\*]+tch|a[s\*]+hole|c[u\*]+nt|d[i\*]+ck)\b/i,
-];
-
-export function checkPostContent(text: string): { ok: boolean; reason?: string } {
-  for (const re of DISQUALIFYING_PATTERNS) {
-    if (re.test(text)) {
-      return { ok: false, reason: 'Post contains language that violates civil discourse rules and has been flagged for disqualification.' };
-    }
-  }
-  return { ok: true };
-}
+// The pattern list lives in pointsAwardsCore so the server's points award applies the same check.
+export { checkPostContent };
 
 // ── Daily challenge limit ─────────────────────────────────────────────────────
 
@@ -148,7 +134,7 @@ export async function issuePostDebateChallenge(payload: PostChallengePayload): P
   };
 
   await setDoc(ref, stripUndefinedDeep(debate));
-  await updateDoc(doc(db, 'users', uid), { totalPoints: increment(POINTS_CHALLENGE_ISSUED) });
+  void claimPointsAward('debateChallenge', { debateId: ref.id });
 
   await addDoc(collection(db, 'notifications'), {
     userId:      payload.defenderId,
@@ -212,8 +198,8 @@ export async function issueDebateChallenge(payload: ChallengePayload): Promise<s
   };
   await setDoc(ref, stripUndefinedDeep(debate));
 
-  // Award points for issuing challenge
-  await updateDoc(doc(db, 'users', uid), { totalPoints: increment(POINTS_CHALLENGE_ISSUED) });
+  // Award points for issuing challenge (server-verified)
+  void claimPointsAward('debateChallenge', { debateId: ref.id });
 
   // Notify defender
   await addDoc(collection(db, 'notifications'), {
@@ -243,7 +229,7 @@ export async function acceptDebate(debateId: string): Promise<void> {
     acceptedAt: now,
     endsAt: now + DEBATE_DURATION_MS,
   });
-  if (uid) await updateDoc(doc(db, 'users', uid), { totalPoints: increment(POINTS_DEBATE_ACCEPTED) });
+  if (uid) void claimPointsAward('debateAccepted', { debateId });
 
   // System opening post from defender side
   const debate = (await getDoc(doc(db, 'debates', debateId))).data() as Debate;
@@ -317,11 +303,11 @@ export async function postToDebate(
     reactions: {},
   };
 
-  await addDoc(collection(db, 'debates', debateId, 'posts'), stripUndefinedDeep(post));
+  const postRef = await addDoc(collection(db, 'debates', debateId, 'posts'), stripUndefinedDeep(post));
   await updateDoc(doc(db, 'debates', debateId), { postCount: increment(1) });
 
-  // Award points for participating
-  await updateDoc(doc(db, 'users', uid), { totalPoints: increment(POINTS_DEBATE_POSTED) });
+  // Award points for participating (server-verified; disqualified posts earn nothing)
+  void claimPointsAward('debatePost', { debateId, postId: postRef.id });
 
   if (!contentCheck.ok && isParticipant) {
     // Log disqualification on debate doc
