@@ -105,6 +105,7 @@ import { createFastWatchRouter, twilioText } from './routes/fastWatch';
 import { firestoreAdStore } from './services/fast/adStore';
 import { cleanRedeemUnits, isInternalPushLink, muxAssetReadable, muxOwnerOf, muxOwnerTag, pushMatchesNotification, ticketActionAllowed } from './services/serverGuards';
 import { createPointsAwardsRouter, firestoreRestIO as pointsFirestoreIO } from './routes/pointsAwards';
+import { createFirstWeekRouter } from './routes/firstWeek';
 import { createMuseumRouter } from './routes/museum';
 import { createMuseionRouter } from './routes/museion';
 import { createAccountDeletionRouter, runDeletionTimer } from './routes/accountDeletion';
@@ -16627,6 +16628,14 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use(createPointsAwardsRouter({
     authMiddleware, requireRegisteredUser, limiter: apiLimiter,
     ...pointsFirestoreIO(() => firestoreAuthHeaders()),
+  }));
+  // First-week checklist: progress on the account, completion bonus paid server-side exactly once.
+  app.use(createFirstWeekRouter({
+    authMiddleware, requireRegisteredUser, limiter: apiLimiter,
+    firestoreAuthHeaders: () => firestoreAuthHeaders(),
+    read: (c, id) => firestoreGetDeep(c, id),
+    patch: (c, id, f) => firestorePatchDeep(c, id, f),
+    query: (c, f, n) => fsQueryDocs(c, f, n),
   }));
   app.use(createMuseumRouter({ limiter: apiLimiter }));
   // Museion peer review, replications and sealed files. Server-only collections: no Firestore rule grants them.

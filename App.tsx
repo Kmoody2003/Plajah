@@ -10,6 +10,9 @@ import { motion, AnimatePresence } from 'motion/react';
 import { recoverFromStaleChunk } from './src/lib/staleChunk';
 import { startClockAutoSync } from './services/platformClock';
 import { resolvePostLoginDefaultView } from './services/postLoginRouting';
+import { questForView } from './services/firstWeekQuests';
+import { recordQuest } from './services/firstWeekApi';
+import { readOnboardingPicks } from './services/onboardingPicks';
 
 // Suppress Firestore SDK internal assertion errors that occur during onSnapshot teardown.
 // This is a known Firestore SDK bug (ID: b815/ca9) where the watch stream delivers
@@ -357,6 +360,8 @@ import {
 // school-provisioned/verified-teacher/school-admin) get an education-tailored bar —
 // Academia (their role landing) + Labs up front, Chat (education-scoped: canDM policy +
 // no Nibbles), and the media apps (Chora/Reello/…) demoted into the "More" overflow.
+// Social leads: it's the familiar starting point, and the full set of homes lives one tap
+// away under Explore (the all-homes dashboard) instead of competing for the first tap.
 const DEFAULT_BOTTOM_TABS = [
   { id: 'MUSIC',     icon: Music2,        label: 'Chora'  },
   { id: 'VIDEOS',    icon: VideoIcon,     label: 'Reello' },
@@ -696,6 +701,22 @@ const AD_RAIL_QUIET_VIEWS = new Set<string>([
   'TELEPROMPTER', 'SMART_DIRECTOR', 'TV_STUDIO', 'PLAJAH_STUDIO', 'FABULA', 'SCRIPT_STUDIO', 'BOOK_STUDIO', 'AUDIO_BOOK_STUDIO', 'PUBLICATION_STUDIO',
   'PITCH_DECK_STUDIO', 'AVATAR_STUDIO', 'ARTICLE_EDITOR', 'GALLERY_EDIT', 'PLAJAH_BUILD', 'PLAJAH_FORGE', 'LIVE_FX_LAB', 'LD_MODE', 'VIDEO_MANAGER', 'WORLD_MANAGER',
 ]);
+
+/** Views handleGlobalNavigate may open directly (no params/setup). Deliberately a list, not a
+ *  catch-all: some callers pass targets that aren't views (e.g. 'QUEUE'), which must stay no-ops. */
+const PLAIN_NAV_VIEWS: ReadonlySet<string> = new Set([
+  'FEED', 'MUSIC', 'BOOKS', 'TELA', 'CLASSROOMS', 'PLAJAH_SPORTS', 'GAMES', 'MELOS', 'MOVIES_TV', 'VIDEOS',
+  'CLUBS', 'LIVE_HUB',
+]);
+
+// Left nav pillar: hover-open, auto-close (see isSidebarPinned in App).
+const SIDEBAR_PINNED_KEY = 'plajah_sidebar_pinned_v1';
+/** Close after this long with no pointer activity inside the open pillar. */
+const SIDEBAR_IDLE_CLOSE_MS = 8000;
+/** Close this long after the pointer leaves the pillar. */
+const SIDEBAR_LEAVE_CLOSE_MS = 1500;
+/** With the pillar collapsed, the floating mini player hides this long after playback stops. */
+const NANO_IDLE_HIDE_MS = 5000;
 
 // Theme base backgrounds — matched to index.css per-theme gradients.
 // Rendered as inline styles so they are immune to CSS cascade / Tailwind layer conflicts.
@@ -2052,8 +2073,40 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedWorld, setSelectedWorld] = useState<IPWorld | null>(null);
   const [worldFocus, setWorldFocus] = useState<{ worldId: string; characterId?: string } | null>(null);
-  // The side pillar starts folded to its icon strip everywhere (Kenne, 12-05).
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
+  // The left nav pillar rests COLLAPSED (icons only) so a newcomer isn't met by every page at
+  // once. Hovering opens it over the content; it closes itself after a short spell of no pointer
+  // activity. Clicking the logo pins it open (or unpins it) — that choice is remembered.
+  const [isSidebarPinned, setIsSidebarPinned] = useState<boolean>(() => {
+    try { return localStorage.getItem(SIDEBAR_PINNED_KEY) === '1'; } catch { return false; }
+  });
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => !isSidebarPinned);
+  const sidebarIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearSidebarIdle = () => { if (sidebarIdleTimer.current) { clearTimeout(sidebarIdleTimer.current); sidebarIdleTimer.current = null; } };
+  const scheduleSidebarClose = (ms: number) => {
+    clearSidebarIdle();
+    sidebarIdleTimer.current = setTimeout(() => setIsSidebarCollapsed(true), ms);
+  };
+  const onSidebarHoverIn = () => {
+    if (isSidebarPinned) return;
+    setIsSidebarCollapsed(false);
+    scheduleSidebarClose(SIDEBAR_IDLE_CLOSE_MS);
+  };
+  const onSidebarActivity = () => {
+    if (isSidebarPinned || isSidebarCollapsed) return;
+    scheduleSidebarClose(SIDEBAR_IDLE_CLOSE_MS);
+  };
+  const onSidebarHoverOut = () => {
+    if (isSidebarPinned) return;
+    scheduleSidebarClose(SIDEBAR_LEAVE_CLOSE_MS);
+  };
+  const toggleSidebarPinned = () => {
+    clearSidebarIdle();
+    const next = !isSidebarPinned;
+    setIsSidebarPinned(next);
+    setIsSidebarCollapsed(!next);
+    try { localStorage.setItem(SIDEBAR_PINNED_KEY, next ? '1' : '0'); } catch { /* non-fatal */ }
+  };
+  useEffect(() => () => clearSidebarIdle(), []);
   const [isDockedFlipped, setIsDockedFlipped] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<'og' | 'grouped' | 'pinned'>(() =>
     (localStorage.getItem('plajah_sidebar_mode_v1') as 'og' | 'grouped' | 'pinned') || 'og'
@@ -2381,13 +2434,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Curated primary destinations for the compact top bar (Concept C). The full sidebar
   // config still lives in the vertical rail; the bar shows the headline pages + "More".
   const barPages: NavPage[] = [
-    { id: 'DASHBOARD', label: 'Home', icon: Home },
+    { id: 'FEED', label: 'Social', icon: Rss },
+    { id: 'DASHBOARD', label: 'Explore', icon: Compass },
     { id: 'MUSIC', label: 'Chora', icon: Music2 },
     { id: 'VIDEOS', label: 'Reello', icon: VideoIcon },
     { id: 'MOVIES_TV', label: 'Cinema', icon: Film },
     { id: 'PLAJAH_SPORTS', label: 'Sports', icon: Zap },
     { id: 'BOOKS', label: 'Lorea', icon: BookOpen },
-    { id: 'FEED', label: 'Social', icon: Rss },
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
     { id: 'GAMES', label: 'Games', icon: Gamepad2 },
     { id: 'APPS', label: 'Apps', icon: AppWindow },
@@ -2521,15 +2574,43 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     if (isPublicView && view === 'PLAYER') { setIsNanoView(false); setIsNanoDocked(false); }
   }, [isPublicView, view, setIsNanoView, setIsNanoDocked]);
 
-  // Side-pillar collapse should not hide the player: the docked nano card drops to the
-  // bottom full-player state automatically so playback remains visible and accessible.
+  // Mini player vs the nav pillar. While the pillar rests collapsed (unpinned), there's no room
+  // to dock the nano card in it, so the nano FLOATS — but only while media is playing. When
+  // nothing has played for a few seconds it gets out of the way, and a play button in the rail
+  // brings it back. Pinning the pillar open re-docks the nano card in it.
+  const railNanoMode = !isPhoneMode && !isSidebarPinned && !isPublicView && !navLayout.isBar && !shellNext.enabled && !getPlatformInfo().isTV;
+  const railNanoModeRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (!isPhoneMode && isSidebarCollapsed && !isPublicView && !navLayout.isBar) {
+    const prev = railNanoModeRef.current;
+    railNanoModeRef.current = railNanoMode;
+    if (prev === railNanoMode) return;
+    if (railNanoMode) {
       setIsNanoDocked(false);
-      setIsNanoView(false);
-      setIsMinimized(false);
+      setIsNanoView(true);
+    } else if (prev === true && isSidebarPinned) {
+      // The user just pinned the pillar open: put the nano card back in it.
+      setIsNanoDocked(true);
+      setIsNanoView(true);
     }
-  }, [isPhoneMode, isSidebarCollapsed, isPublicView, navLayout.isBar, setIsNanoDocked, setIsNanoView, setIsMinimized]);
+  }, [railNanoMode, isSidebarPinned, setIsNanoDocked, setIsNanoView]);
+
+  // "Awake" = the floating nano is showing. Playback wakes it; it hides NANO_IDLE_HIDE_MS after
+  // playback stops. summonNano (the rail's play button) wakes it until the next play→stop cycle.
+  const [nanoAwake, setNanoAwake] = useState(false);
+  useEffect(() => {
+    if (isPlaying) { setNanoAwake(true); return; }
+    const t = setTimeout(() => setNanoAwake(false), NANO_IDLE_HIDE_MS);
+    return () => clearTimeout(t);
+  }, [isPlaying]);
+  const floatingNanoHidden = railNanoMode && !nanoAwake;
+
+  // First-week checklist marks: playing something, tuning a channel, visiting a picked home. Saved on
+  // the device and the account (services/firstWeekApi); only the first time hits the network.
+  useEffect(() => { if (isPlaying) recordQuest('listen'); }, [isPlaying]);
+  useEffect(() => {
+    const q = questForView(view, readOnboardingPicks()?.homes ?? []);
+    if (q) recordQuest(q);
+  }, [view]);
 
   // Horizontal-bar (Concept C) nav: the floating nano player fights the top bar and hides the
   // transport — keep the full global bottom bar instead. If the user tries to turn nano ON here,
@@ -3700,6 +3781,19 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       if (!user) { loginWithGoogle(); return; }
       setDashboardInitialTab('BROADCAST');
       setView('CREATOR');
+    } else if (target === 'GAME_PLAYER') {
+      // Launch a game directly (e.g. from Social's Watch & Play tab); counts the play like Games does.
+      if (params?.game) handleSelectGame(params.game);
+      else setView('GAMES');
+    } else if (target === 'MOVIE_UX') {
+      // Open a Cinema title page directly (e.g. from Social's Watch tab). Same item shape Cinema
+      // itself passes: a public `videos` doc, album, or archive item.
+      if (params?.movie) { setSelectedMovieItem(params.movie); setView('MOVIE_UX'); }
+      else setView('MOVIES_TV');
+    } else if (PLAIN_NAV_VIEWS.has(target)) {
+      // Homes that need no setup. Without this, NAVIGATE to e.g. MUSIC or FEED fell through every
+      // branch and silently did nothing (onboarding's "take me to my feed", feed spotlight cards).
+      setView(target as AppView);
     }
   };
 
@@ -3726,9 +3820,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         const pendingPortal = onLanding ? peekPortalSignIn() : null;
         const holdForChooser = onLanding && !pendingPortal && !getPlatformInfo().isTV && !isWindowsApp();
         if (holdForChooser) setPortalChooser(true);
-        // Immediately route away from LANDING — device-aware, with a dedicated
-        // profile landing for the enabled New UX shell. Otherwise new users end up
-        // on the dashboard and never see their own profile page after login.
+        // Immediately route away from LANDING — device-aware. Phones and the web open on
+        // Plajah Social (a familiar feed that points into the rest of Plajah) rather than
+        // the all-homes dashboard; the New UX shell keeps its profile landing on desktop.
         setViewInternal(prev => {
           if (prev === 'LANDING' && (pendingPortal || holdForChooser)) return prev;
           if (prev === 'LANDING') {
@@ -5201,14 +5295,23 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     }).catch(() => {});
   }, []);
 
-  // Variable-duration timer: profile = 15s, album = 45s, plus = 25s
+  // Variable-duration timer: profile = 15s, album = 45s, plus = 25s; a promo spot runs its full
+  // length. The rotation holds while the tab is hidden, so nobody comes back to a skipped queue.
+  const [docHidden, setDocHidden] = useState(() => typeof document !== 'undefined' && document.hidden);
   useEffect(() => {
-    if (adSlots.length === 0) return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  useEffect(() => {
+    if (adSlots.length === 0 || docHidden) return;
     const current = adSlots[adSlotIdx % adSlots.length];
-    const duration = AD_DURATION[current.kind];
+    const duration = current.kind === 'promo' && current.promo.durationSec
+      ? current.promo.durationSec * 1000
+      : AD_DURATION[current.kind];
     const t = setTimeout(() => setAdSlotIdx(i => i + 1), duration);
     return () => clearTimeout(t);
-  }, [adSlotIdx, adSlots]);
+  }, [adSlotIdx, adSlots, docHidden]);
 
   // Second cell rotates on its own clock.
   useEffect(() => {
@@ -5641,6 +5744,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       dotCount={dotTotal}
                       dotIdx={dotActive}
                       onTune={ch => { setLiveChannelFocus({ plajahId: ch.plajahId, ownerId: ch.ownerId }); setView('LIVE_HUB' as AppView); }}
+                      onOpen={v => setView(v as AppView)}
                     />
                   );
                 } else if (currentSlot.kind === 'game') {
@@ -5943,7 +6047,6 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                     className="absolute inset-0"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
                     transition={{ duration: fadeS, ease: 'linear' }}
                     onClickCapture={() => { const ident = adSlotIdentity(currentSlot as AdSlot); reportAdEvent(ident.id, 'click', ident.kind); }}
                   >
@@ -6076,12 +6179,24 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 ) : undefined}
               />
             ) : (
-            <aside className={`${isSidebarCollapsed ? 'w-24' : (theme === 'BIG_SCREEN' ? 'w-24 hover:w-80' : (navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80')} border-r border-white/[0.07] hidden lg:flex flex-col ${(navLayout.isSlim || navLayout.isSplit) && !isSidebarCollapsed ? 'p-3 lg:p-4' : 'p-4 lg:p-6'} sticky top-0 h-screen glass-high transition-colors duration-300 group/sidebar z-50 overflow-x-hidden shrink-0`}>
+            /* The wrapper holds the layout width: the icon rail (w-24) unless pinned open. The
+               pillar itself is absolutely positioned, so hover-opening it floats over the content
+               instead of shoving the page sideways. */
+            <div
+              className={`hidden lg:block sticky top-0 h-screen z-50 shrink-0 transition-[width] duration-300 ${isSidebarPinned && theme !== 'BIG_SCREEN' ? ((navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80') : 'w-24'}`}
+              onMouseEnter={theme === 'BIG_SCREEN' ? undefined : onSidebarHoverIn}
+              onMouseMove={theme === 'BIG_SCREEN' ? undefined : onSidebarActivity}
+              onPointerDown={theme === 'BIG_SCREEN' ? undefined : onSidebarActivity}
+              onWheel={theme === 'BIG_SCREEN' ? undefined : onSidebarActivity}
+              onMouseLeave={theme === 'BIG_SCREEN' ? undefined : onSidebarHoverOut}
+            >
+            <aside className={`${isSidebarCollapsed ? 'w-24' : (theme === 'BIG_SCREEN' ? 'w-24 hover:w-80' : (navLayout.isSlim || navLayout.isSplit) ? 'w-52' : 'w-80')} ${!isSidebarCollapsed && !isSidebarPinned ? 'shadow-[12px_0_40px_rgba(0,0,0,0.55)]' : ''} border-r border-white/[0.07] hidden lg:flex flex-col ${(navLayout.isSlim || navLayout.isSplit) && !isSidebarCollapsed ? 'p-3 lg:p-4' : 'p-4 lg:p-6'} absolute top-0 left-0 h-screen glass-high transition-[width,box-shadow] duration-300 group/sidebar z-50 overflow-x-hidden`}>
               <div className={`flex items-center gap-4 mb-10 px-1 h-14 ${isSidebarCollapsed ? 'justify-center' : (theme === 'BIG_SCREEN' ? 'justify-center group-hover/sidebar:justify-start' : '')}`}>
                 <button 
-                  onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                  className="w-12 h-12 rounded-xl bg-transparent flex items-center justify-center shadow-2xl hover:bg-white/5 transition-all shrink-0 border border-white/20 cursor-pointer hover:scale-105"
-                  title={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+                  onClick={toggleSidebarPinned}
+                  className={`w-12 h-12 rounded-xl bg-transparent flex items-center justify-center shadow-2xl hover:bg-white/5 transition-all shrink-0 border cursor-pointer hover:scale-105 ${isSidebarPinned ? 'border-small-orange/60' : 'border-white/20'}`}
+                  title={isSidebarPinned ? 'Unpin sidebar (opens on hover)' : 'Pin sidebar open'}
+                  aria-pressed={isSidebarPinned}
                 >
                   <Logo size={28} />
                 </button>
@@ -6714,8 +6829,35 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </div>
               </div>
 
-              {/* ── Docked Nano Player ── always above the profile card */}
-              {!isSidebarCollapsed && (
+              {/* Mini player is hidden (pillar collapsed, nothing playing) — this brings it back.
+                  With nothing loaded it opens Chora instead, since there's nothing to control. */}
+              {floatingNanoHidden && (
+                <div className={`pt-3 pb-2 border-t border-white/[0.06] ${isSidebarCollapsed ? 'flex justify-center' : 'px-2'}`}>
+                  <button
+                    onClick={() => {
+                      if (currentTrack) { setIsMinimized(false); setNanoAwake(true); }
+                      else setView('MUSIC');
+                    }}
+                    title={currentTrack ? `Show player — ${currentTrack.title || 'now loaded'}` : 'Play something on Chora'}
+                    aria-label={currentTrack ? 'Show mini player' : 'Open Chora'}
+                    className={`group/np relative flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] transition-all ${isSidebarCollapsed ? 'w-12 h-12 justify-center' : 'w-full h-12 px-3'}`}
+                  >
+                    <span className="relative w-8 h-8 rounded-xl overflow-hidden shrink-0 grid place-items-center bg-gradient-to-br from-[#6B0099] via-[#D40055] to-[#FF8C00]">
+                      {currentAlbum?.coverImage && <img src={currentAlbum.coverImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-60" />}
+                      <Play size={14} className="relative text-white fill-white ml-0.5" />
+                    </span>
+                    {!isSidebarCollapsed && (
+                      <span className="min-w-0 text-left">
+                        <span className="block text-[10px] font-black uppercase tracking-widest text-white/70 truncate">{currentTrack ? 'Show player' : 'Play music'}</span>
+                        {currentTrack?.title && <span className="block text-[10px] text-white/40 truncate">{currentTrack.title}</span>}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {/* ── Docked Nano Player ── always above the profile card (only while docked) */}
+              {!isSidebarCollapsed && !railNanoMode && (
                 <div className="px-2 pt-3 pb-2 border-t border-white/[0.06]">
                   {(currentTrack || isNanoView) ? (() => {
                     const pct = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -7036,6 +7178,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 </p>
               </div>
             </aside>
+            </div>
             )
           )}
 
@@ -9614,8 +9757,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           )}
 
           {/* First-login onboarding — runs AFTER the Welcome Package letter (its "Continue"
-              opens this). Two pages: "what brings you here?" + the Homes & Studios map,
-              then lands the user on their chosen home. */}
+              opens this). "What are you into?" → "Find your people" → the Homes & Studios
+              map, then lands the user on Plajah Social (or the dashboard via "show me everything"). */}
           {showFirstRunOnboarding && (
             <Suspense fallback={null}>
               <Onboarding viewer={userProfile} onDone={(home, scope) => {
@@ -9667,6 +9810,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           <Suspense fallback={null}>
           <GlobalPlayer
             onNavigate={handleGlobalNavigate}
+            nanoHidden={floatingNanoHidden}
             bottomOffset={(isMobile || theme === 'PHONE') ? "0px" : "0px"} 
             topOffset={undefined}
             isMobile={isMobile}

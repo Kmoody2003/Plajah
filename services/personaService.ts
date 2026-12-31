@@ -55,6 +55,7 @@ export const DEFAULT_PERSONAS: Record<PersonaKey, PersonaConfig> = {
     gradient: 'linear-gradient(135deg, #6B0099 0%, #D40055 50%, #FF8C00 100%)',
     defaultView: 'FEED',
     notificationCount: 2,
+    // Social first (the familiar starting point); every other home is under Explore.
     tabs: [
       // Home is Plajah Social (the main street, same as desktop's entry); Front Row keeps a tab.
       { id: 'FEED', label: 'Home', icon: Home },

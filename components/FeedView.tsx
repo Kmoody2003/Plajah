@@ -94,6 +94,9 @@ import SavedPostsView from './feed/posting/SavedPostsView';
 import TrendingTopicsCard from './feed/posting/TrendingTopicsCard';
 import WeeklyRecapCard from './feed/retention/WeeklyRecapCard';
 import MilestoneCard from './feed/retention/MilestoneCard';
+import FirstWeekChecklist from './feed/retention/FirstWeekChecklist';
+const WatchTab = React.lazy(() => import('./feed/WatchTab'));
+import { recordQuest } from '../services/firstWeekApi';
 import StreakChip from './feed/retention/StreakChip';
 import { fetchPendingMilestones } from '../services/retentionService';
 import { withAltText, linkPreviewMedia } from '../services/postingLogic';
@@ -220,7 +223,7 @@ interface FeedViewProps {
   viewerProfile?: UserProfile | null;
 }
 
-type FeedTab = 'GLOBAL' | 'NEWS' | 'LIVETALK' | 'ONAIR' | 'NOW' | 'PULSE' | 'MINE' | 'TRENDING' | 'TOP_10' | 'MOST_SHARED';
+type FeedTab = 'GLOBAL' | 'NEWS' | 'LIVETALK' | 'ONAIR' | 'NOW' | 'PULSE' | 'MINE' | 'WATCH' | 'TRENDING' | 'TOP_10' | 'MOST_SHARED';
 const SPORT_LEAGUES = ['NBA', 'NFL', 'NHL', 'MLB', 'NCAA', 'FIFA', 'MLS', 'ESPORTS', 'F1', 'NASCAR', 'INDYCAR'] as const;
 const NEWS_TOPICS = [['HEADLINES', 'Top stories'], ['SPORTS', 'Your teams'], ['SCIENCE', 'Science'], ['FINANCE', 'Markets']] as const;
 
@@ -1812,6 +1815,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
       case 'MUSEUM_PIECE': saveFeedScrollRef.current(); openSlug('museum'); break;
       case 'CONSERVATORY_EAR': saveFeedScrollRef.current(); openSlug('conservatory'); break;
       case 'FACTOID': saveFeedScrollRef.current(); openPlace('learn', !!viewerUid); break;
+      case 'HOME_SPOTLIGHT': nav(item.data.home); break;
     }
   }, [onVisitUser, viewerUid]);
 
@@ -1889,6 +1893,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     }
     sessionPostTexts.current = [data.text, ...sessionPostTexts.current].slice(0, 10);
     setPostToToday(false);
+    if (newPostId) recordQuest('post');
 
     // Share out AFTER the Plajah post exists: the server re-reads the stored post, so the Bluesky version links back
     // to the real post and records where it landed. A failure here never undoes the Plajah post.
@@ -2516,7 +2521,7 @@ const toggleFavoriteTeam = async (team: string) => {
     lorea: featuredBook ? { line: `Today · ${featuredBook.title}`, id: featuredBook.id } : undefined,
   };
   const scrollFeedTop = () => requestAnimationFrame(() => { try { feedScrollRef.current?.scrollTo({ top: 0 }); } catch { /* */ } });
-  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'RESEARCH' | 'ELEVATE' | 'TV') => {
+  const openLens = (lens: 'ALL' | 'FOLLOWING' | 'WATCH' | 'NEWS' | 'FRONT' | 'LEARN' | 'RESEARCH' | 'ELEVATE' | 'TV') => {
     // Front Row, Learn, Research, Elevate and Plajah TV are destinations, not feed views: leave Social for them (the pill brings you back here).
     if (lens === 'FRONT' || lens === 'LEARN' || lens === 'RESEARCH' || lens === 'ELEVATE' || lens === 'TV') {
       saveFeedScroll();
@@ -2569,7 +2574,7 @@ const toggleFavoriteTeam = async (team: string) => {
         which on a laptop left the posts region with no height — so the feed could not scroll at all. */}
     <div ref={feedScrollRef} className="plajah-social-signal relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
       <SocialHeader
-        lens={activeTab === 'NEWS' ? 'NEWS' : activeTab === 'GLOBAL' && !hashtagView && plajahFilter !== 'LIKED' ? plajahFilter : null}
+        lens={activeTab === 'NEWS' ? 'NEWS' : activeTab === 'WATCH' ? 'WATCH' : activeTab === 'GLOBAL' && !hashtagView && plajahFilter !== 'LIKED' ? plajahFilter : null}
         scopeLabel={socialScopeLabel}
         onClearScope={() => openLens('ALL')}
         onLens={openLens}
@@ -2638,6 +2643,12 @@ const toggleFavoriteTeam = async (team: string) => {
               <p className="text-[10px] font-black uppercase tracking-[0.2em] text-white/25">Sign in to see Platform Pulse</p>
             </div>
           )}
+        </div>
+      ) : activeTab === 'WATCH' ? (
+        <div className="max-w-[1600px] mx-auto w-full">
+          <Suspense fallback={null}>
+            <WatchTab viewerUid={viewerUid} />
+          </Suspense>
         </div>
       ) : activeTab === 'NOW' ? (
         <div>
@@ -3143,6 +3154,16 @@ const toggleFavoriteTeam = async (team: string) => {
             <HashtagFeedHeader tag={hashtagView} onBack={() => setHashtagView(null)} />
           ) : currentUser && plajahFilter !== 'LIKED' ? (
             <div className="px-3 sm:px-4 pt-3 space-y-3">
+              {viewerUid && (
+                <FirstWeekChecklist
+                  uid={viewerUid}
+                  profile={userProfile}
+                  followCount={following.list.length}
+                  clubCount={myClubIds.length}
+                  onFindPeople={() => setShowPeoplePage('default')}
+                  onCompose={() => openComposer()}
+                />
+              )}
               {userProfile && (
                 <MeetNewPeopleRow
                   viewer={userProfile}
