@@ -335,9 +335,21 @@ struct Bank {
     n: usize,
     sig: [f64; MAXM],
     om: [f64; MAXM],
-    a: [C64; MAXM],
-    e: [C64; MAXM],
-    x: [C64; MAXM],
+    // Struct-of-arrays state so the per-sample loop is a straight run of multiply-adds.
+    ar: [f64; MAXM],
+    ai: [f64; MAXM],
+    er: [f64; MAXM],
+    ei: [f64; MAXM],
+    xr: [f64; MAXM],
+    xi: [f64; MAXM],
+    /// Each mode's pole times dt at scale 1 (half-valve shaping included), for cheap rescaling.
+    sdr: [f64; MAXM],
+    sdi: [f64; MAXM],
+    sd_max: f64,
+    sum_ar: f64,
+    /// Present half-step from `step`, folded into the next `v` instead of a second pass.
+    pend: f64,
+    upd: u32,
     r0: f64,
     zc: f64,
     zeff: f64,
@@ -347,18 +359,47 @@ struct Bank {
 
 impl Bank {
     fn empty() -> Self {
-        Bank { n: 0, sig: [0.0; MAXM], om: [0.0; MAXM], a: [C64::ZERO; MAXM], e: [C64::ZERO; MAXM], x: [C64::ZERO; MAXM], r0: 0.0, zc: 1.0, zeff: 0.0, scale: 0.0, half: -1.0 }
+        Bank {
+            n: 0,
+            sig: [0.0; MAXM],
+            om: [0.0; MAXM],
+            ar: [0.0; MAXM],
+            ai: [0.0; MAXM],
+            er: [0.0; MAXM],
+            ei: [0.0; MAXM],
+            xr: [0.0; MAXM],
+            xi: [0.0; MAXM],
+            sdr: [0.0; MAXM],
+            sdi: [0.0; MAXM],
+            sd_max: 0.0,
+            sum_ar: 0.0,
+            pend: 0.0,
+            upd: 0,
+            r0: 0.0,
+            zc: 1.0,
+            zeff: 0.0,
+            scale: 0.0,
+            half: -1.0,
+        }
     }
     fn load(&mut self, t: &BrassBankT, zc: f64, keep_state: bool) {
         self.n = t.modes.len().min(MAXM);
+        let mut sum = 0.0;
         for (i, m) in t.modes.iter().take(MAXM).enumerate() {
             self.sig[i] = m[0] as f64;
             self.om[i] = m[1] as f64;
-            self.a[i] = C64::new(m[2] as f64, m[3] as f64);
+            self.ar[i] = m[2] as f64;
+            self.ai[i] = m[3] as f64;
+            sum += m[2] as f64;
             if !keep_state {
-                self.x[i] = C64::ZERO;
+                self.xr[i] = 0.0;
+                self.xi[i] = 0.0;
             }
         }
+        if !keep_state {
+            self.pend = 0.0;
+        }
+        self.sum_ar = sum;
         self.r0 = t.r0 as f64;
         self.zc = zc;
         self.scale = 0.0;
@@ -368,44 +409,68 @@ impl Bank {
         if (scale - self.scale).abs() < 1e-7 && (half - self.half).abs() < 1e-4 {
             return;
         }
-        self.scale = scale;
-        self.half = half;
-        let damp = 1.0 + 7.0 * half;
-        let drop = 1.0 - 0.035 * half;
-        let mut z = self.r0.max(0.0);
-        for i in 0..self.n {
-            // Only the bore's real resonances (sharp peaks) feel a half-open valve; the broad
-            // high fitting modes come in cancelling pairs and must keep their shape (damping
-            // them alone makes the bank non-passive and the lips run away).
-            let sharp = self.om[i].abs() > 8.0 * self.sig[i].abs();
-            let s = C64::new(self.sig[i] * scale * if sharp { damp } else { 1.0 }, self.om[i] * scale * if sharp { drop } else { 1.0 });
-            self.e[i] = (s * dt).exp();
-            z += (self.a[i] * scale).re * dt;
+        let ds = scale - self.scale;
+        if (half - self.half).abs() < 1e-4 && self.scale != 0.0 && self.upd < 256 && self.sd_max * ds.abs() < 1e-3 {
+            // A small pitch move (vibrato, glides): rotate each pole by exp(s·dt·Δscale) from a
+            // short series (error below 1e-13) instead of a full complex exp per mode; a full
+            // recompute every 256 updates keeps rounding from accumulating.
+            for i in 0..self.n {
+                let (zr, zi) = (self.sdr[i] * ds, self.sdi[i] * ds);
+                let (z2r, z2i) = (zr * zr - zi * zi, 2.0 * zr * zi);
+                let (z3r, z3i) = (z2r * zr - z2i * zi, z2r * zi + z2i * zr);
+                let (pr, pi) = (1.0 + zr + 0.5 * z2r + z3r / 6.0, zi + 0.5 * z2i + z3i / 6.0);
+                let (er, ei) = (self.er[i], self.ei[i]);
+                self.er[i] = er * pr - ei * pi;
+                self.ei[i] = er * pi + ei * pr;
+            }
+            self.upd += 1;
+        } else {
+            self.half = half;
+            self.upd = 0;
+            let damp = 1.0 + 7.0 * half;
+            let drop = 1.0 - 0.035 * half;
+            let mut mx = 0.0f64;
+            for i in 0..self.n {
+                // Only the bore's real resonances (sharp peaks) feel a half-open valve; the broad
+                // high fitting modes come in cancelling pairs and must keep their shape (damping
+                // them alone makes the bank non-passive and the lips run away).
+                let sharp = self.om[i].abs() > 8.0 * self.sig[i].abs();
+                self.sdr[i] = self.sig[i] * if sharp { damp } else { 1.0 } * dt;
+                self.sdi[i] = self.om[i] * if sharp { drop } else { 1.0 } * dt;
+                mx = mx.max(self.sdr[i].hypot(self.sdi[i]));
+                let e = (C64::new(self.sdr[i], self.sdi[i]) * scale).exp();
+                self.er[i] = e.re;
+                self.ei[i] = e.im;
+            }
+            self.sd_max = mx;
         }
-        self.zeff = z.max(0.02) * self.zc;
+        self.scale = scale;
+        self.zeff = (self.r0.max(0.0) + scale * dt * self.sum_ar).max(0.02) * self.zc;
     }
     /// Past-only part of the cup pressure; advances each mode by the past half-step (the state
     /// then holds e·(x + h·u_prev), and `step` adds the present half-step).
     #[inline]
     fn v(&mut self, u_prev: f64, dt: f64) -> f64 {
         let mut v = 0.0;
-        let h = 0.5 * dt * u_prev;
-        for i in 0..self.n {
-            let x = self.x[i];
-            let e = self.e[i];
-            let xr = x.re + h;
-            let w = C64::new(e.re * xr - e.im * x.im, e.re * x.im + e.im * xr);
-            self.x[i] = w;
-            v += self.a[i].re * w.re - self.a[i].im * w.im;
+        let h = self.pend + 0.5 * dt * u_prev;
+        self.pend = 0.0;
+        let n = self.n;
+        let (xr, xi) = (&mut self.xr[..n], &mut self.xi[..n]);
+        let (er, ei, ar, ai) = (&self.er[..n], &self.ei[..n], &self.ar[..n], &self.ai[..n]);
+        for i in 0..n {
+            let r = xr[i] + h;
+            let im = xi[i];
+            let wr = er[i] * r - ei[i] * im;
+            let wi = er[i] * im + ei[i] * r;
+            xr[i] = wr;
+            xi[i] = wi;
+            v += ar[i] * wr - ai[i] * wi;
         }
         2.0 * v * self.scale * self.zc
     }
     #[inline]
     fn step(&mut self, u: f64, dt: f64) {
-        let h1 = 0.5 * dt * u;
-        for i in 0..self.n {
-            self.x[i].re += h1;
-        }
+        self.pend += 0.5 * dt * u;
     }
 }
 
@@ -466,7 +531,8 @@ pub struct BrassCore {
     growl_ph: f64,
     growl_f: f64,
     flut_ph: f64,
-    vib_ph: f64,
+    vib_c: f64,
+    vib_s: f64,
     t: u64,
     // pitch
     target_hz: f64,
@@ -504,7 +570,7 @@ pub struct BrassCore {
     warp_k: f64,
     dc: f64,
     // output
-    hb: [f64; HB_N],
+    hb: [f64; HB_N * 2],
     hb_pos: usize,
     hb_taps: [f64; HB_N],
     fir: [[[f32; FIR_N]; 2]; 2],
@@ -567,7 +633,8 @@ impl BrassCore {
             growl_ph: 0.0,
             growl_f: 110.0,
             flut_ph: 0.0,
-            vib_ph: 0.0,
+            vib_c: 1.0,
+            vib_s: 0.0,
             t: 0,
             target_hz: 440.0,
             base_scale: 1.0,
@@ -601,7 +668,7 @@ impl BrassCore {
             warp_j: 0,
             warp_k: 0.0,
             dc: 0.0,
-            hb: [0.0; HB_N],
+            hb: [0.0; HB_N * 2],
             hb_pos: 0,
             hb_taps: [0.0; HB_N],
             fir: [[[0.0; FIR_N]; 2]; 2],
@@ -631,6 +698,11 @@ impl BrassCore {
             let sinc = if x == 0.0 { 1.0 } else { (std::f64::consts::PI * x * 0.45).sin() / (std::f64::consts::PI * x * 0.45) };
             let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (HB_N - 1) as f64).cos() + 0.08 * (4.0 * std::f64::consts::PI * i as f64 / (HB_N - 1) as f64).cos();
             self.hb_taps[i] = sinc * w;
+        }
+        for i in 0..HB_N / 2 {
+            self.hb_taps[HB_N - 1 - i] = self.hb_taps[i];
+        }
+        for i in 0..HB_N {
             sum += self.hb_taps[i];
         }
         for t in self.hb_taps.iter_mut() {
@@ -826,7 +898,8 @@ impl BrassCore {
             self.u_prev = 0.0;
             self.p_prev = 0.0;
             self.t = 0;
-            self.vib_ph = 0.0;
+            self.vib_c = 1.0;
+            self.vib_s = 0.0;
             self.period_est = 0.0;
             self.lip_glide = 1.0;
             self.slide_glide = 1.0;
@@ -947,7 +1020,8 @@ impl BrassCore {
     pub fn render(&mut self, mod_wheel: f32) -> f32 {
         let a = self.core_sample(mod_wheel);
         self.hb[self.hb_pos] = a;
-        self.hb_pos = (self.hb_pos + 1) % HB_N;
+        self.hb[self.hb_pos + HB_N] = a;
+        self.hb_pos = if self.hb_pos + 1 == HB_N { 0 } else { self.hb_pos + 1 };
         let b = self.core_sample(mod_wheel);
         let y = self.push_hb(b) as f32;
         // History written twice so the newest FIR_N samples are always one contiguous slice.
@@ -995,13 +1069,16 @@ impl BrassCore {
 
     #[inline]
     fn push_hb(&mut self, x: f64) -> f64 {
+        // History written twice so the window is one contiguous slice (oldest first); the taps are
+        // symmetric, so mirrored pairs share a multiply.
         self.hb[self.hb_pos] = x;
-        self.hb_pos = (self.hb_pos + 1) % HB_N;
-        let mut s = 0.0;
-        let mut j = self.hb_pos;
-        for i in 0..HB_N {
-            s += self.hb_taps[i] * self.hb[j];
-            j = (j + 1) % HB_N;
+        self.hb[self.hb_pos + HB_N] = x;
+        self.hb_pos = if self.hb_pos + 1 == HB_N { 0 } else { self.hb_pos + 1 };
+        let w = &self.hb[self.hb_pos..self.hb_pos + HB_N];
+        let m = HB_N / 2;
+        let mut s = self.hb_taps[m] * w[m];
+        for i in 0..m {
+            s += self.hb_taps[i] * (w[i] + w[HB_N - 1 - i]);
         }
         s
     }
@@ -1046,17 +1123,22 @@ impl BrassCore {
         for i in 0..3 {
             self.wander[i] += (self.wander_t[i] - self.wander[i]) * rates[i] * dt;
         }
-        let drift = (0.02 * self.wander[0] + 0.025 * self.wander[1] + 0.015 * self.wander[2]) * dbg_k("BR_DW");
-        let pitch_wander = (0.0008 * self.wander[0] + 0.0012 * self.wander[1]) * dbg_k("BR_PW");
+        let drift = (0.02 * self.wander[0] + 0.025 * self.wander[1] + 0.015 * self.wander[2]);
+        let pitch_wander = (0.0008 * self.wander[0] + 0.0012 * self.wander[1]);
         // ── vibrato: the lip (pitch and a little breath) ──
         let vib_on = (tsec - c.vib_delay_s as f64).max(0.0);
         let bloom = (vib_on / 0.3).min(1.0);
         let depth = ((c.vib_depth as f64) + 0.7 * mod_wheel as f64).min(1.0) * bloom;
-        self.vib_ph += 2.0 * std::f64::consts::PI * (c.vib_rate_hz as f64) * (1.0 + 0.04 * self.wander[1]) * dt;
-        if self.vib_ph > 2.0 * std::f64::consts::PI {
-            self.vib_ph -= 2.0 * std::f64::consts::PI;
-        }
-        let vib = self.vib_ph.sin() * depth;
+        // A rotating phasor instead of sin(): the step is tiny (< 1e-3 rad), so short series for its
+        // cos/sin are exact to rounding; renormalised every sample.
+        let th = 2.0 * std::f64::consts::PI * (c.vib_rate_hz as f64) * (1.0 + 0.04 * self.wander[1]) * dt;
+        let th2 = th * th;
+        let (cs, sn) = (1.0 - th2 * 0.5 + th2 * th2 / 24.0, th * (1.0 - th2 / 6.0 + th2 * th2 / 120.0));
+        let (vc, vs) = (self.vib_c * cs - self.vib_s * sn, self.vib_s * cs + self.vib_c * sn);
+        let g = 1.5 - 0.5 * (vc * vc + vs * vs);
+        self.vib_c = vc * g;
+        self.vib_s = vs * g;
+        let vib = self.vib_s * depth;
         // ── shake: the lips trill to the partial above ──
         let mut shake_lip = 1.0;
         if self.shake > 0.0 {
@@ -1143,14 +1225,14 @@ impl BrassCore {
             // Blowing harder, the player also braces the lips (more compression in the corners),
             // so the static opening grows slower than the pressure and the lips keep closing every
             // cycle at ff instead of being blown open into a dull, sine-like buzz.
-            self.kdyn = (self.p_ref / self.pm.max(1.0)).clamp(0.02, 1.0).powf(0.5);
+            self.kdyn = (self.p_ref / self.pm.max(1.0)).clamp(0.02, 1.0).sqrt();
         }
         self.lip_f = lip_f;
         // ── lips: outward-striking valve pushed by mouth over cup pressure ──
         let x0 = lip.x0 * (1.4 - 0.8 * c.lip as f64);
         let dp = pm - self.p_prev;
         let h_raw = self.x_prev;
-        let ec = lip.x0 * close_w();
+        let ec = lip.x0 * CLOSE_W;
         let contact = 4.0 / self.lip_k * 0.5 * ((h_raw * h_raw + ec * ec).sqrt() - h_raw - ec);
         let (a1, a2, b) = self.lc;
         let mut y_new = a1 * self.y - a2 * self.y1 + b * (dp + contact);
@@ -1165,7 +1247,7 @@ impl BrassCore {
         self.x_prev = x;
         // Lips meet over a little width, not at a point: a rounded closure (soft max with a width of
         // a fraction of the rest opening) instead of a hard corner, which would alias into hiss.
-        let e = lip.x0 * close_w();
+        let e = lip.x0 * CLOSE_W;
         let h = if self.tongue > 0 { 0.0 } else { 0.5 * (x + (x * x + e * e).sqrt()) };
         // ── flow, solved with the bore ──
         let u_lip = lip.w * 0.0015 * dx * if h > 0.0 { 1.0 } else { 0.0 };
@@ -1236,7 +1318,7 @@ impl BrassCore {
         let m = self.warp_m;
         let shift = (self.warp_k * x).clamp(-(WARP_D - 2.0), WARP_D - 2.0);
         let prev_a = self.warp_a[((m + WARP_N as u64 - 1) % WARP_N as u64) as usize];
-        let a = (m as f64 + WARP_D - shift).max(prev_a + shock_gap());
+        let a = (m as f64 + WARP_D - shift).max(prev_a + SHOCK_GAP);
         let idx = (m % WARP_N as u64) as usize;
         self.warp_x[idx] = x;
         self.warp_a[idx] = a;
@@ -1333,33 +1415,43 @@ fn fft(a: &mut [C64], fwd: bool) {
 
 /// Minimum spacing of arrivals at the shock front (internal samples): a real shock has a finite
 /// rise time, and a zero-width step aliases into fizz.
-#[cfg(not(test))]
-#[inline]
-fn shock_gap() -> f64 { SHOCK_GAP }
-#[cfg(test)]
-fn shock_gap() -> f64 { std::env::var("BR_GAP").ok().and_then(|v| v.parse().ok()).unwrap_or(SHOCK_GAP) }
 const SHOCK_GAP: f64 = 0.6;
-
-#[cfg(not(test))]
-#[inline]
-fn breath_k(b: f64) -> f64 { BREATH_BASE + BREATH_GAIN * b }
-#[cfg(test)]
-fn breath_k(b: f64) -> f64 {
-    let g: f64 = std::env::var("BR_BG").ok().and_then(|v| v.parse().ok()).unwrap_or(BREATH_GAIN);
-    BREATH_BASE + g * b
-}
 const BREATH_BASE: f64 = 0.01;
 const BREATH_GAIN: f64 = 0.2;
-
-#[cfg(not(test))]
 #[inline]
-fn dbg_k(_: &str) -> f64 { 1.0 }
-#[cfg(test)]
-fn dbg_k(k: &str) -> f64 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(1.0) }
-
-#[cfg(not(test))]
-#[inline]
-fn close_w() -> f64 { CLOSE_W }
-#[cfg(test)]
-fn close_w() -> f64 { std::env::var("BR_CW").ok().and_then(|v| v.parse().ok()).unwrap_or(CLOSE_W) }
+fn breath_k(b: f64) -> f64 {
+    BREATH_BASE + BREATH_GAIN * b
+}
+/// Rounded lip closure width, as a fraction of the rest opening.
 const CLOSE_W: f64 = 0.3;
+
+#[cfg(test)]
+impl BrassCore {
+    /// Timing split: (core pair only, core pair + decimator) per host sample, seconds per second.
+    pub(crate) fn bench_split(&mut self, n: usize) -> (f64, f64) {
+        let t0 = std::time::Instant::now();
+        let mut a = 0.0;
+        for _ in 0..n {
+            a += self.core_sample(0.0) + self.core_sample(0.0);
+        }
+        let t1 = t0.elapsed().as_secs_f64();
+        let t0 = std::time::Instant::now();
+        for _ in 0..n {
+            let x = self.core_sample(0.0);
+            self.hb[self.hb_pos] = x;
+            self.hb[self.hb_pos + HB_N] = x;
+            self.hb_pos = if self.hb_pos + 1 == HB_N { 0 } else { self.hb_pos + 1 };
+            let y = self.core_sample(0.0);
+            a += self.push_hb(y);
+        }
+        let t2 = t0.elapsed().as_secs_f64();
+        std::hint::black_box(a);
+        (t1, t2)
+    }
+    /// Energy of the current radiation filter past each length, relative to its total (dB).
+    pub(crate) fn fir_tail_db(&self, lens: &[usize]) -> Vec<f64> {
+        let f = &self.fir[self.cur][0];
+        let tot: f64 = f.iter().map(|v| (*v as f64).powi(2)).sum::<f64>().max(1e-30);
+        lens.iter().map(|&n| 10.0 * (f[n.min(FIR_N)..].iter().map(|v| (*v as f64).powi(2)).sum::<f64>().max(1e-30) / tot).log10()).collect()
+    }
+}

@@ -255,13 +255,17 @@ fn brass_cost() {
             s.habit_override = Some((1.0, 0.75, 1500.0, 5.0));
             let c = BrassControls { inst, mute, plunger: 0.5, dynamic: 0.6, ..Default::default() };
             s.trigger(midi, c, false, 1);
-            let n = (4.0 * SR) as usize;
-            let t0 = std::time::Instant::now();
+            // Best of three 1.5 s runs: other work on the machine only ever adds time.
+            let n = (1.5 * SR) as usize;
             let mut acc = 0.0f32;
-            for _ in 0..n {
-                acc += s.render(0.0);
+            let mut cost = f64::MAX;
+            for _ in 0..3 {
+                let t0 = std::time::Instant::now();
+                for _ in 0..n {
+                    acc += s.render(0.0);
+                }
+                cost = cost.min(t0.elapsed().as_secs_f64() / 1.5);
             }
-            let cost = t0.elapsed().as_secs_f64() / 4.0;
             eprintln!("{} mute {mute}: {:.2}% of a core ({acc:.1})", BRASS_NAMES[inst], cost * 100.0);
         }
     }
@@ -1427,5 +1431,142 @@ fn super_brass_map(model: u32, variant: u32) -> (usize, usize) {
         }
     } else {
         ([2usize, 5, 3, 4, 6, 7][variant.min(5) as usize], MUTE_OPEN)
+    }
+}
+
+/// Tone fingerprints for speed work: pitch, level, centroid and band balance per case. Writes
+/// `BR_FP_OUT` (default D:/plajah-tmp/brass_fp.txt); with `BR_FP_CMP` set, prints the change
+/// against that file and the worst deltas.
+#[test]
+#[ignore]
+fn brass_fingerprint() {
+    let mut cases: Vec<(usize, f32, f32, usize, f32, bool)> = Vec::new();
+    for inst in 0..BRASS_INSTS.len() {
+        let notes = BRASS_INSTS[inst].notes;
+        let lo = notes[0].midi;
+        let hi = notes[notes.len() - 1].midi;
+        for &(off, d) in &[(0.25f32, 0.5f32), (0.5, 0.2), (0.5, 0.9), (0.75, 0.6)] {
+            let m = (lo + (hi - lo) * off).round();
+            cases.push((inst, m, d, 0, 0.0, false));
+        }
+        cases.push((inst, (lo + (hi - lo) * 0.5).round(), 0.6, 0, 0.0, true));
+    }
+    for &mute in &[1usize, 2, 4, 5] {
+        cases.push((0, 70.0, 0.6, mute, 0.6, false));
+        cases.push((3, 58.0, 0.6, mute, 0.6, false));
+    }
+    let cases: &'static Vec<(usize, f32, f32, usize, f32, bool)> = Box::leak(Box::new(cases));
+    let rows = par(cases.len(), move |i| {
+        let (inst, midi, d, mute, plunger, slur) = cases[i];
+        let mut s = BrassCore::new(SR);
+        let c = BrassControls { inst, dynamic: d, mute, plunger, vib_depth: 0.25, breath: 0.3, ..Default::default() };
+        s.trigger(midi, c, false, 11);
+        let n = (1.4 * SR) as usize;
+        let mut x = Vec::with_capacity(n);
+        for k in 0..n {
+            if slur && k == (0.5 * SR) as usize {
+                s.trigger(midi + 2.0, c, true, 11);
+            }
+            if k == (1.1 * SR) as usize {
+                s.release();
+            }
+            x.push(s.render(0.0));
+        }
+        let m2 = if slur { midi + 2.0 } else { midi };
+        let seg = &x[(0.75 * SR) as usize..(1.05 * SR) as usize];
+        let t = midi_hz(m2);
+        let (f, _) = f0(seg, SR, t * 0.45, t * 2.2);
+        let cents = if f > 0.0 { 1200.0 * (f / t).log2() } else { 9999.0 };
+        let db = 20.0 * rms(seg).max(1e-9).log10();
+        let tail = 20.0 * rms(&x[(1.25 * SR) as usize..]).max(1e-9).log10();
+        let att = 20.0 * rms(&x[..(0.08 * SR) as usize]).max(1e-9).log10();
+        let v = [cents, db, centroid(seg), band(seg, 0.0, 500.0), band(seg, 500.0, 2000.0), band(seg, 2000.0, 6000.0), band(seg, 6000.0, 24000.0), att, tail];
+        (format!("{} {} {:.0} {} {:.1} {}", BRASS_NAMES[inst].replace(' ', "_"), midi, d * 10.0, mute, plunger, slur), v)
+    });
+    let out = std::env::var("BR_FP_OUT").unwrap_or("D:/plajah-tmp/brass_fp.txt".into());
+    let mut txt = String::new();
+    for (k, v) in &rows {
+        txt.push_str(&format!("{k}|{}\n", v.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(" ")));
+    }
+    std::fs::write(&out, &txt).unwrap();
+    if let Ok(cmp) = std::env::var("BR_FP_CMP") {
+        let base = std::fs::read_to_string(cmp).unwrap();
+        let mut worst = [0.0f32; 9];
+        for (line, (k, v)) in base.lines().zip(rows.iter()) {
+            let b: Vec<f32> = line.split('|').nth(1).unwrap().split(' ').map(|s| s.parse().unwrap()).collect();
+            let d = [v[0] - b[0], v[1] - b[1], (v[2] / b[2] - 1.0) * 100.0, (v[3] - b[3]) * 100.0, (v[4] - b[4]) * 100.0, (v[5] - b[5]) * 100.0, (v[6] - b[6]) * 100.0, v[7] - b[7], v[8] - b[8]];
+            eprintln!("{k:<34} dc {:+6.2}  ddB {:+5.2}  dcent% {:+5.2}  bands {:+5.2} {:+5.2} {:+5.2} {:+5.2}  att {:+5.2} tail {:+6.1}", d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8]);
+            for i in 0..9 {
+                if d[i].abs() > worst[i].abs() {
+                    worst[i] = d[i];
+                }
+            }
+        }
+        eprintln!("WORST cents {:+.2}  dB {:+.2}  centroid% {:+.2}  bands(pp) {:+.2} {:+.2} {:+.2} {:+.2}  attack dB {:+.2}  tail dB {:+.1}", worst[0], worst[1], worst[2], worst[3], worst[4], worst[5], worst[6], worst[7], worst[8]);
+    }
+}
+
+#[test]
+#[ignore]
+fn brass_fir_tails() {
+    let lens = [48usize, 64, 96, 128, 160, 192];
+    let mut worst = vec![-999.0f64; lens.len()];
+    for inst in 0..BRASS_INSTS.len() {
+        for mute in 0..6 {
+            if BRASS_INSTS[inst].banks[mute].is_empty() {
+                continue;
+            }
+            for note in BRASS_INSTS[inst].notes.iter() {
+                let mut s = BrassCore::new(SR);
+                s.trigger(note.midi, BrassControls { inst, mute, ..Default::default() }, false, 1);
+                let t = s.fir_tail_db(&lens);
+                for i in 0..lens.len() {
+                    worst[i] = worst[i].max(t[i]);
+                }
+            }
+        }
+        eprintln!("{} worst tail dB after {:?}: {:?}", BRASS_NAMES[inst], lens, worst.iter().map(|v| (v * 10.0).round() / 10.0).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+#[ignore]
+fn brass_cost_split() {
+    for inst in [0usize, 3] {
+        let midi = BRASS_INSTS[inst].notes[0].midi + 14.0;
+        let mut s = BrassCore::new(SR);
+        let c = BrassControls { inst, dynamic: 0.6, ..Default::default() };
+        s.trigger(midi, c, false, 1);
+        let n = (1.5 * SR) as usize;
+        let (mut core, mut hb, mut full) = (f64::MAX, f64::MAX, f64::MAX);
+        for _ in 0..3 {
+            let (a, b) = s.bench_split(n);
+            core = core.min(a / 1.5);
+            hb = hb.min(b / 1.5);
+            let t0 = std::time::Instant::now();
+            let mut acc = 0.0;
+            for _ in 0..n {
+                acc += s.render(0.0);
+            }
+            std::hint::black_box(acc);
+            full = full.min(t0.elapsed().as_secs_f64() / 1.5);
+        }
+        eprintln!("{}: core {:.2}%  +decimator {:.2}%  full {:.2}%", BRASS_NAMES[inst], core * 100.0, hb * 100.0, full * 100.0);
+    }
+}
+
+#[test]
+#[ignore]
+fn brass_mode_stats() {
+    for inst in 0..BRASS_INSTS.len() {
+        let b = &BRASS_INSTS[inst].banks[0][0];
+        let n = b.modes.len();
+        let mut row = String::new();
+        for m in b.modes.iter() {
+            let f = m[1] as f64 / (2.0 * std::f64::consts::PI);
+            let peak = (m[2] as f64).hypot(m[3] as f64) / (m[0] as f64).abs().max(1e-9);
+            row.push_str(&format!(" {:.0}Hz/{:.0}/{:.2e}", f, (m[1] / m[0]).abs(), peak));
+        }
+        eprintln!("{} open: {n} modes:{row}", BRASS_NAMES[inst]);
     }
 }
